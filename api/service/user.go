@@ -105,21 +105,12 @@ func (us *UserService) GenerateToken(u *model.User) string {
 
 // Login 
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
-	token := us.GenerateToken(u)
-	ut := &model.UserToken{
-		UserId:     u.Id,
-		Token:      token,
-		DeviceUuid: llog.Uuid,
-		DeviceId:   llog.DeviceId,
-		ExpiredAt:  us.UserTokenExpireTimestamp(),
+	// Legacy callers (e.g. registration) must never bypass an enabled factor.
+	token, challenge, err := us.BeginLogin(u, llog)
+	if err != nil || challenge != "" {
+		return nil
 	}
-	DB.Create(ut)
-	llog.UserTokenId = ut.Id
-	DB.Create(llog)
-	if llog.Uuid != "" {
-		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)
-	}
-	return ut
+	return token
 }
 
 // CurUser 

@@ -68,7 +68,7 @@ import (
 // (B-006), 269 `github_run_id` for restart-safe GitHub Actions polling (B-003).
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 285
+	DatabaseVersion                         = 286
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 )
@@ -487,6 +487,7 @@ func Migrate(version uint) error {
 			&model.Version{},
 			&model.User{},
 			&model.UserToken{},
+			&model.MFAChallenge{},
 			&model.Tag{},
 			&model.AddressBook{},
 			&model.Peer{},
