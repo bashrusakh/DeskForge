@@ -1,0 +1,113 @@
+<template>
+  <page-section :title="T('MFATitle')" :subtitle="T('MFADescription')">
+    <div v-if="status" class="mfa-settings">
+      <el-tag :type="status.enabled ? 'success' : 'info'">{{ T(status.enabled ? 'MFAEnabled' : 'MFADisabled') }}</el-tag>
+      <el-button v-if="!status.enabled" :disabled="!status.configured" :loading="busy" @click="setup">{{ T('MFAEnable') }}</el-button>
+      <el-button v-else type="danger" :loading="busy" @click="disableDialog = true">{{ T('MFADisable') }}</el-button>
+      <el-alert v-if="!status.configured" :title="T('MFAKeyRequired')" type="warning" :closable="false" />
+    </div>
+    <el-dialog v-model="enrollDialog" :title="T('MFAEnable')" width="min(480px, 95vw)" @closed="clearEnrollment">
+      <div v-if="enrollment" class="mfa-enrollment">
+        <p>{{ T('MFAScan') }}</p>
+        <img :src="enrollment.qr" alt="TOTP QR" width="200" height="200" />
+        <el-input :model-value="enrollment.secret" readonly />
+        <el-input v-model="code" :placeholder="T('MFACode')" autocomplete="one-time-code" maxlength="6" />
+        <el-button type="primary" :loading="busy" :disabled="code.length !== 6" @click="enable">{{ T('Confirm') }}</el-button>
+      </div>
+    </el-dialog>
+    <el-dialog v-model="disableDialog" :title="T('MFADisable')" width="min(480px, 95vw)" @closed="code = ''">
+      <p>{{ T('MFASessionNotice') }}</p>
+      <el-input v-model="code" :placeholder="T('MFACode')" autocomplete="one-time-code" maxlength="64" />
+      <template #footer>
+        <el-button type="danger" :loading="busy" :disabled="!code.trim()" @click="disable">{{ T('Confirm') }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="recoveryDialog" :title="T('MFARecovery')" width="min(540px, 95vw)"
+               :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false">
+      <p>{{ T('MFARecoveryNotice') }}</p>
+      <el-input type="textarea" :rows="10" :model-value="recovery.join('\n')" readonly />
+      <template #footer>
+        <el-button type="primary" @click="signOut">{{ T('MFASaved') }}</el-button>
+      </template>
+    </el-dialog>
+  </page-section>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { T } from '@/utils/i18n'
+import request from '@/utils/request'
+import { removeToken, removeCode } from '@/utils/auth'
+import PageSection from '@/components/ui/PageSection.vue'
+
+const status = ref(null)
+const enrollment = ref(null)
+const recovery = ref([])
+const code = ref('')
+const busy = ref(false)
+const enrollDialog = ref(false)
+const disableDialog = ref(false)
+const recoveryDialog = ref(false)
+
+const post = (path, data = {}) => request({ url: '/user/2fa/' + path, method: 'post', data })
+onMounted(async () => {
+  const res = await request({ url: '/user/2fa', method: 'get' }).catch(() => null)
+  status.value = res?.data ?? null
+})
+
+const clearEnrollment = () => {
+  enrollment.value = null
+  code.value = ''
+}
+const setup = async () => {
+  if (busy.value) return
+  busy.value = true
+  try {
+    enrollment.value = (await post('setup')).data
+    code.value = ''
+    enrollDialog.value = true
+  } catch (_) {
+    clearEnrollment()
+  } finally {
+    busy.value = false
+  }
+}
+const enable = async () => {
+  if (busy.value || !enrollment.value) return
+  busy.value = true
+  try {
+    recovery.value = (await post('enable', { proof: enrollment.value.proof, code: code.value })).data.recovery_codes
+    enrollDialog.value = false
+    clearEnrollment()
+    recoveryDialog.value = true
+  } catch (_) {
+    code.value = ''
+  } finally {
+    busy.value = false
+  }
+}
+const signOut = () => {
+  recovery.value = []
+  removeToken()
+  removeCode()
+  localStorage.removeItem('user_info')
+  window.location.reload()
+}
+const disable = async () => {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await post('disable', { code: code.value.trim() })
+    signOut()
+  } catch (_) {
+    code.value = ''
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<style scoped>
+.mfa-settings { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.mfa-enrollment { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+</style>

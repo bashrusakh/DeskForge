@@ -3,7 +3,7 @@ import { current, login, logout as logoutRequest } from '@/api/user'
 import { getToken, setToken, removeToken, setCode, removeCode } from '@/utils/auth'
 import { useRouteStore } from '@/store/router'
 import { useAppStore } from '@/store/app'
-import { oidcAuth, oidcQuery } from '@/api/login'
+import { oidcAuth, oidcQuery, verifyMFA } from '@/api/login'
 
 let pendingLogout = null
 
@@ -64,13 +64,22 @@ export const useUserStore = defineStore({
     async login (form) {
       const res = await login(form).catch(e => e)
       if (!res.code) {
-        useAppStore().loadConfig()
         const userData = res.data
+        if (userData.mfa_required) return userData
+        if (!userData.token) throw new Error('Missing access token')
         this.saveUserData(userData)
+        useAppStore().loadConfig()
         return userData
       } else {
         return Promise.reject(res)
       }
+    },
+    async verifyMFA (challenge, code) {
+      const res = await verifyMFA({ challenge, code })
+      if (!res.data?.token) throw new Error('Missing access token')
+      this.saveUserData(res.data)
+      useAppStore().loadConfig()
+      return res.data
     },
     async info () {
       const res = await current().catch(_ => false)
@@ -114,9 +123,11 @@ export const useUserStore = defineStore({
       const res = await oidcQuery(params).catch(_ => false)
       if (res) {
         removeCode()
-        useAppStore().loadConfig()
         const userData = res.data
+        if (userData.mfa_required) return userData
+        if (!userData.token) throw new Error('Missing access token')
         this.saveUserData(userData)
+        useAppStore().loadConfig()
         return userData
       }
       return false

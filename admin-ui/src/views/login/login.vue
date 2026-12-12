@@ -14,9 +14,20 @@
 
     <div class="login-card">
       <img src="@/assets/logo.png" alt="logo" class="login-logo"/>
-      <h2>{{ T('Login') }}</h2>
+      <h2>{{ T(mfaChallenge ? 'MFATitle' : 'Login') }}</h2>
 
-      <el-form v-if="!disablePwd" label-position="top" class="login-form">
+      <el-form v-if="mfaChallenge" label-position="top" class="login-form" @submit.prevent="completeMFA">
+        <el-form-item :label="T('MFACode')">
+          <el-input v-model="mfaCode" autocomplete="one-time-code" maxlength="64"
+                    @keyup.enter="completeMFA" class="login-input" />
+        </el-form-item>
+        <el-form-item>
+          <el-button :loading="mfaBusy" type="primary" class="login-button" @click="completeMFA">{{ T('Confirm') }}</el-button>
+          <el-button :disabled="mfaBusy" class="login-button" @click="cancelMFA">{{ T('Cancel') }}</el-button>
+        </el-form-item>
+      </el-form>
+
+      <el-form v-else-if="!disablePwd" label-position="top" class="login-form">
         <el-form-item :label="T('Username')">
           <el-input v-model="form.username" type="username" class="login-input"></el-input>
         </el-form-item>
@@ -38,11 +49,11 @@
         </el-form-item>
       </el-form>
 
-      <div class="divider" v-if="options.length > 0 && !disablePwd">
+      <div class="divider" v-if="!mfaChallenge && options.length > 0 && !disablePwd">
         <span>{{ T('or login in with') }}</span>
       </div>
 
-      <div class="oidc-options">
+      <div v-if="!mfaChallenge" class="oidc-options">
         <div v-for="(option, index) in options" :key="index" class="oidc-option">
           <el-button @click="handleOIDCLogin(option.name)" class="oidc-btn">
             <img :src="getProviderImage(option.name)" alt="provider" class="oidc-icon"/>
@@ -96,11 +107,40 @@
 
   const captchaCode = ref('')
   const redirect = route.query?.redirect
+  const mfaChallenge = ref('')
+  const mfaCode = ref('')
+  const mfaBusy = ref(false)
+
+  const acceptLogin = (res) => {
+    if (res?.mfa_required && res.challenge) {
+      mfaChallenge.value = res.challenge
+      form.password = ''
+      return
+    }
+    if (!res?.token) return
+    ElMessage.success(T('LoginSuccess'))
+    router.push({ path: redirect || '/dashboard', replace: true })
+  }
+  const completeMFA = async () => {
+    if (mfaBusy.value || !mfaCode.value.trim()) return
+    mfaBusy.value = true
+    try {
+      acceptLogin(await userStore.verifyMFA(mfaChallenge.value, mfaCode.value.trim()))
+    } catch (_) {
+      mfaCode.value = ''
+    } finally {
+      mfaBusy.value = false
+    }
+  }
+  const cancelMFA = () => {
+    mfaChallenge.value = ''
+    mfaCode.value = ''
+    loadLoginOptions()
+  }
   const login = async () => {
     const res = await userStore.login(form).catch(e => e)
-    if (!res.code) {
-      ElMessage.success(T('LoginSuccess'))
-      router.push({ path: redirect || '/dashboard', replace: true })
+    if (res?.token || res?.mfa_required) {
+      acceptLogin(res)
       return
     }
     if (res.code === 110) {
@@ -168,8 +208,7 @@
       if (res) {
         // 删除code，确保跳转之前对code进行清楚
         removeCode()
-        ElMessage.success(T('LoginSuccess'))
-        router.push({ path: redirect || '/dashboard', replace: true })
+        acceptLogin(res)
       }
     } else {
       // 如果code不存在, 现实登陆页面
