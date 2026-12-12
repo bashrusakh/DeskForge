@@ -17,9 +17,8 @@
     </el-dialog>
     <el-dialog v-model="disableDialog" :title="T('MFADisable')" width="min(480px, 95vw)" @closed="code = ''">
       <p>{{ T('MFASessionNotice') }}</p>
-      <el-input v-model="code" :placeholder="T('MFACode')" autocomplete="one-time-code" maxlength="64" />
       <template #footer>
-        <el-button type="danger" :loading="busy" :disabled="!code.trim()" @click="disable">{{ T('Confirm') }}</el-button>
+        <el-button type="danger" :loading="busy" @click="disable">{{ T('Confirm') }}</el-button>
       </template>
     </el-dialog>
     <el-dialog v-model="recoveryDialog" :title="T('MFARecovery')" width="min(540px, 95vw)"
@@ -97,7 +96,7 @@ const disable = async () => {
   if (busy.value) return
   busy.value = true
   try {
-    await post('disable', { code: code.value.trim() })
+    await post('disable')
     signOut()
   } catch (_) {
     code.value = ''

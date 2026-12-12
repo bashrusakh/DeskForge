@@ -371,34 +371,42 @@ func (us *UserService) EnableMFA(userID uint, token, proof, code string) ([]stri
 	return codes, nil
 }
 
-func (us *UserService) DisableMFA(userID uint, token, code string) error {
-	disabled := false
-	err := DB.Transaction(func(tx *gorm.DB) error {
+func clearMFA(tx *gorm.DB, u *model.User) error {
+	if err := tx.Model(u).Updates(map[string]interface{}{
+		"mfa_secret": "", "mfa_recovery": "", "mfa_last_step": 0,
+		"mfa_failures": 0, "mfa_blocked_until": 0,
+	}).Error; err != nil {
+		return err
+	}
+	return revokeMFASessions(tx, u.Id)
+}
+
+func (us *UserService) DisableMFA(userID uint, token string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
 		u, err := lockedAccount(tx, userID)
 		if err != nil {
 			return err
 		}
+		if u.MFASecret == "" {
+			return ErrMFASetup
+		}
+		// All sessions issued for an enrolled account have already passed
+		// MFA, and enrollment revoked every earlier session. A recent full
+		// login is sufficient, including login with the last recovery code.
 		if err := recentSession(tx, userID, token); err != nil {
 			return err
 		}
-		valid, err := verifyFactor(tx, u, code, time.Now())
-		if err != nil || !valid {
-			return err
-		}
-		if err := tx.Model(u).Updates(map[string]interface{}{
-			"mfa_secret": "", "mfa_recovery": "", "mfa_last_step": 0,
-			"mfa_failures": 0, "mfa_blocked_until": 0,
-		}).Error; err != nil {
-			return err
-		}
-		disabled = true
-		return revokeMFASessions(tx, userID)
+		return clearMFA(tx, u)
 	})
-	if err != nil {
-		return err
-	}
-	if !disabled {
-		return ErrMFA
-	}
-	return nil
+}
+
+// ResetMFA is reserved for the local server operator's recovery command.
+func (us *UserService) ResetMFA(username string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var u model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("username = ?", username).First(&u).Error; err != nil {
+			return err
+		}
+		return clearMFA(tx, &u)
+	})
 }

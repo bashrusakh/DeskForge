@@ -120,6 +120,19 @@ var resetPwdCmd = &cobra.Command{
 		global.Logger.Info("reset password success! ")
 	},
 }
+var resetMFACmd = &cobra.Command{
+	Use: "reset-2fa [username]",
+	Short: "Reset an account's 2FA and revoke its sessions (local recovery)",
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := service.AllService.UserService.ResetMFA(args[0]); err != nil {
+			return fmt.Errorf("reset 2FA failed: %w", err)
+		}
+		global.Logger.WithField("username", args[0]).Info("Account 2FA reset; sessions revoked")
+		return nil
+	},
+}
+
 var resetUserPwdCmd = &cobra.Command{
 	Use:     "reset-pwd [userId] [pwd]",
 	Example: "reset-pwd 2 123456",
@@ -153,7 +166,7 @@ var resetUserPwdCmd = &cobra.Command{
 
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {

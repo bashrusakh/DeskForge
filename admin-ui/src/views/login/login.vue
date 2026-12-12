@@ -135,6 +135,7 @@
   const cancelMFA = () => {
     mfaChallenge.value = ''
     mfaCode.value = ''
+    options.splice(0)
     loadLoginOptions()
   }
   const login = async () => {

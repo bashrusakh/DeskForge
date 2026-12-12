@@ -274,7 +274,9 @@ func (us *UserService) Update(u *model.User) error {
 			return errors.New("The last admin user cannot be disabled or demoted")
 		}
 	}
-	return DB.Model(u).Updates(u).Error
+	// Generic account updates (including LDAP sync) must not overwrite
+	// concurrent authentication state loaded in an older user snapshot.
+	return DB.Model(u).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
 }
 
 // FlushToken token

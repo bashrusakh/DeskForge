@@ -46,16 +46,9 @@ func (m *MFA) Enable(c *gin.Context) {
 }
 
 func (m *MFA) Disable(c *gin.Context) {
-	var f struct {
-		Code string `json:"code"`
-	}
-	if err := c.ShouldBindJSON(&f); err != nil {
-		response.Fail(c, 101, "Invalid verification")
-		return
-	}
 	u := service.AllService.UserService.CurUser(c)
-	if err := service.AllService.UserService.DisableMFA(u.Id, c.GetString("token"), f.Code); err != nil {
-		response.Fail(c, 101, "Invalid verification or login no longer recent")
+	if err := service.AllService.UserService.DisableMFA(u.Id, c.GetString("token")); err != nil {
+		response.Fail(c, 101, "Sign in again before changing two-factor authentication")
 		return
 	}
 	global.Logger.WithField("user_id", u.Id).Info("Account 2FA disabled; sessions revoked")
