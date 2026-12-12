@@ -943,4 +943,62 @@
   "APIOnlineDevices": {
     "One": "Онлайн по API heartbeat"
   }
+,
+  "UsersAndGroups": {
+    "One": "Пользователи и группы"
+  },
+  "AllCollections": {
+    "One": "Все коллекции"
+  },
+  "AllContacts": {
+    "One": "Все контакты"
+  },
+  "AllTags": {
+    "One": "Все теги"
+  },
+  "AllSharedSessions": {
+    "One": "Все общие сеансы"
+  },
+  "PersonalResources": {
+    "One": "Личные ресурсы"
+  },
+  "MyProfile": {
+    "One": "Мой профиль"
+  },
+  "MyLoginHistory": {
+    "One": "История моих входов"
+  },
+  "Devices": {
+    "One": "Устройства"
+  },
+  "MyDevices": {
+    "One": "Мои устройства"
+  },
+  "AllDevices": {
+    "One": "Все устройства"
+  },
+  "MyCollections": {
+    "One": "Мои коллекции"
+  },
+  "MyContacts": {
+    "One": "Мои контакты"
+  },
+  "MyTags": {
+    "One": "Мои теги"
+  },
+  "MySharedSessions": {
+    "One": "Мои общие сеансы"
+  },
+  "Monitoring": {
+    "One": "Мониторинг"
+  },
+  "Users": {
+    "One": "Пользователи"
+  },
+  "Groups": {
+    "One": "Группы"
+  },
+  "AccountInfo": {
+    "One": "Учётная запись"
+  }
 }
