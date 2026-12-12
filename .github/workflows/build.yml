@@ -191,10 +191,69 @@ jobs:
           echo "ARM64 container did not become healthy in 180 seconds"
           exit 1
 
-  publish-image:
-    name: Publish GHCR image
+  publish-image-platform:
+    name: Build and stage GHCR platform image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [go, admin-ui, rust, docker, docker-arm64]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set SOURCE_DATE_EPOCH
+        id: source-date
+        run: echo "epoch=$(git show -s --format=%ct "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+      - name: Verify native runner architecture
+        run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Log in to GHCR
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and stage by digest
+        id: build
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/bashrusakh/deskforge,push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            SOURCE_DATE_EPOCH=${{ steps.source-date.outputs.epoch }}
+      - name: Save platform digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digests/$PLATFORM"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image-digest-${{ matrix.platform }}
+          path: ${{ runner.temp }}/digests/${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish-image:
+    name: Promote GHCR multi-platform image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [publish-image-platform]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -207,6 +266,66 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Download platform digest artifacts
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: image-digest-*
+          path: ${{ runner.temp }}/digests
+      - name: Verify digest handoff and prepare candidate manifest
+        id: refs
+        run: |
+          set -eu
+          test -s "$RUNNER_TEMP/digests/image-digest-amd64/amd64"
+          test -s "$RUNNER_TEMP/digests/image-digest-arm64/arm64"
+          amd64="$(cat "$RUNNER_TEMP/digests/image-digest-amd64/amd64")"
+          arm64="$(cat "$RUNNER_TEMP/digests/image-digest-arm64/arm64")"
+          for digest in "$amd64" "$arm64"; do
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          done
+          [ "$(printf '%s\n' "$amd64" "$arm64" | sort -u | wc -l)" -eq 2 ]
+          echo "amd64=ghcr.io/bashrusakh/deskforge@$amd64" >> "$GITHUB_OUTPUT"
+          echo "arm64=ghcr.io/bashrusakh/deskforge@$arm64" >> "$GITHUB_OUTPUT"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Log in to GHCR
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Prepare and validate multi-platform manifest
+        env:
+          AMD64: ${{ steps.refs.outputs.amd64 }}
+          ARM64: ${{ steps.refs.outputs.arm64 }}
+        run: |
+          set -eu
+          cat > "$RUNNER_TEMP/validate-index.jq" <<'JQ'
+          def attestation:
+            .annotations["vnd.docker.reference.type"] == "attestation-manifest" and
+            .platform.os == "unknown" and
+            .platform.architecture == "unknown" and
+            (.annotations["vnd.docker.reference.digest"] | type == "string" and test("^sha256:[0-9a-f]{64}$"));
+          . as $index |
+          ($index.manifests | type == "array") and
+          ([$index.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length == 1) and
+          ([$index.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1) and
+          all($index.manifests[];
+            if attestation then true
+            else
+              .platform.os == "linux" and
+              (.platform.architecture == "amd64" or .platform.architecture == "arm64")
+            end
+          ) and
+          all($index.manifests[] | select(attestation);
+            .annotations["vnd.docker.reference.digest"] as $subject |
+            any($index.manifests[];
+              .digest == $subject and .platform.os == "linux" and
+              (.platform.architecture == "amd64" or .platform.architecture == "arm64")
+            )
+          )
+          JQ
+          docker buildx imagetools create --dry-run "$AMD64" "$ARM64" > "$RUNNER_TEMP/candidate.json"
+          jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/candidate.json" >/dev/null
       - name: Confirm no newer image inputs are on main
         run: |
           git fetch --no-tags origin main
@@ -215,7 +334,6 @@ jobs:
             echo "Cannot establish that $GITHUB_SHA is an ancestor of main ($main_sha)"
             exit 1
           fi
-
           if [ "$main_sha" != "$GITHUB_SHA" ]; then
             changed_image_inputs=0
             while IFS= read -r -d '' path; do
@@ -229,35 +347,36 @@ jobs:
                   ;;
               esac
             done < <(git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha")
-
             if [ "$changed_image_inputs" -eq 1 ]; then
               echo "main advanced with image inputs to $main_sha; refusing stale $GITHUB_SHA"
               exit 1
             fi
-            echo "main advanced only outside image inputs; publishing $GITHUB_SHA remains valid"
+            echo "main advanced only outside image inputs; promoting $GITHUB_SHA remains valid"
           fi
-      - name: Set SOURCE_DATE_EPOCH
-        id: source-date
-        run: echo "epoch=$(git show -s --format=%ct "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3.6.0
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      - name: Log in to GHCR
-        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Build and publish
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/bashrusakh/deskforge:latest
-            ghcr.io/bashrusakh/deskforge:sha-${{ github.sha }}
-          build-args: |
-            SOURCE_DATE_EPOCH=${{ steps.source-date.outputs.epoch }}
+      - name: Promote verified platform digests
+        env:
+          AMD64: ${{ steps.refs.outputs.amd64 }}
+          ARM64: ${{ steps.refs.outputs.arm64 }}
+        run: |
+          docker buildx imagetools create \
+            --tag ghcr.io/bashrusakh/deskforge:latest \
+            --tag "ghcr.io/bashrusakh/deskforge:sha-${GITHUB_SHA}" \
+            "$AMD64" "$ARM64"
+      - name: Verify promoted platform index
+        run: |
+          set -eu
+          latest_digest=
+          sha_digest=
+          for tag in latest "sha-${GITHUB_SHA}"; do
+            index_file="$RUNNER_TEMP/index-${tag}.json"
+            docker buildx imagetools inspect --format '{{json .Manifest}}' \
+              "ghcr.io/bashrusakh/deskforge:$tag" > "$index_file"
+            jq -e -f "$RUNNER_TEMP/validate-index.jq" "$index_file" >/dev/null
+            index_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$index_file")"
+            if [ "$tag" = latest ]; then
+              latest_digest="$index_digest"
+            else
+              sha_digest="$index_digest"
+            fi
+          done
+          test "$latest_digest" = "$sha_digest"
