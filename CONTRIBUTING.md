@@ -3,15 +3,15 @@
 ## Project Context
 
 Repository: `bashrusakh/DeskForge` — default branch: `main`.
-Project purpose and current state: [README.md](README.md) (showcase) and
-[PLAN.md](PLAN.md) (single source of truth).
+Project purpose: [README.md](README.md). Current behavior is defined by the code and
+its tests; open work is tracked in [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues).
 
 ## Where facts live (cross-link, do not copy)
 
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - monorepo layout and frozen-status labels → [AGENTS.md](AGENTS.md)
-- schema/migration + dispatch evidence → [PLAN.md §2](PLAN.md#2-architecture); fork/pin topology, sync rules, and workflow ownership → [docs/FORKS-AND-PINS.md](docs/FORKS-AND-PINS.md)
-- pin + patch record → [`libs/hbb_common/UPSTREAM.md`](libs/hbb_common/UPSTREAM.md); new-upstream maintenance procedure → [PLAN.md §7](PLAN.md#7-fork-maintenance-procedure-for-a-new-upstream-rustdesk-client-release)
+- schema/migration and dispatch contract → [API README](api/README.md); client builds → [Client Builder](github-build/README.md)
+- fork maintenance → [docs/FORKS-AND-PINS.md](docs/FORKS-AND-PINS.md); pin and patch record → [`libs/hbb_common/UPSTREAM.md`](libs/hbb_common/UPSTREAM.md)
 
 ## Branch Model
 
@@ -73,6 +73,7 @@ Rust (from repository root):
 
 ```bash
 (cd server && cargo build --release && cargo clippy && cargo test)
+(cd libs/hbb_common && cargo test)
 ```
 
 Go (from repository root):
@@ -95,7 +96,7 @@ After installing dependencies, run the development server instead of the build c
 (cd admin-ui && npm run dev)
 ```
 
-Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`); no live Redis run is recorded.
+Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 
 ## Before Submitting
 
@@ -185,7 +186,7 @@ upstream sources:
 - **Append** your modification line below it, don't replace.
 - New original files: standard AGPL header is fine; add yours.
 
-See [NOTICE](NOTICE) for the full list of bundled components and their copyrights.
+See [NOTICE](NOTICE) for the recorded bundled components and their copyrights.
 
 <!-- carry-forward: bashrusakh/DeskForge@9017b71340563bced7ea6571f271087ceb4d692c; section: Local development -->
 ## Local development

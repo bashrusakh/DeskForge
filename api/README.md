@@ -24,10 +24,10 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | Path | Description |
 | --- | --- |
 | `/admin/` | Admin UI (SPA) |
-| `/api/admin/*` | Admin REST API (admin only) |
+| `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged administrator routes |
 | `/api/*` | PC client API (login, address book, peers) |
-| `/admin/swagger/*` | Swagger docs |
-| `/webclient/` | Web client |
+| `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
+| `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default) |
 
 ## CLI
 
@@ -97,7 +97,7 @@ returned. Provider or configuration failures give `500`, `502` or `503`.
 Approval requires all of:
 
 - an annotated tag that the provider reports as `verified=true` with an accepted reason;
-- a modern repository ruleset protecting exactly that tag, with `bypass_actors: []`,
+- active repository tag rulesets providing effective update and deletion protection, with `bypass_actors: []`,
   `current_user_can_bypass: "never"` and no tag/branch name collision;
 - the mapped workflow present at the tag's immutable commit, declaring `workflow_dispatch`
   and containing the marker `# deskforge-workflow-identity-guard: v1` (legacy tags without
@@ -110,23 +110,25 @@ is not atomically bound to that SHA, so the verified tag and the ruleset are com
 Success returns the secret-free `model.GithubBuildConfigSafe`. Invalid selectors give `400`;
 malformed JSON or `confirm != true` keeps the legacy HTTP 200 error envelope.
 
-Dispatch sends only `ref` and the required `inputs`; the API-version pin is described in
-[PLAN.md](../PLAN.md#2-architecture). Known limitation: a provider dispatch can succeed while
+Dispatch sends only `ref` and the required `inputs`, uses GitHub API version
+`2026-03-10` for the HTTP 200 run-details contract, and does not infer a run from
+list order. Other GitHub requests use `2022-11-28`. Known limitation: a provider dispatch can succeed while
 the local `pending → building` write fails, because there is no outbox or distributed lease.
 
 ### GitHub fine-grained PAT permissions
 
-Repository permissions for the stored token:
-
-- **Metadata**: Read
-- **Contents**: Read
-- **Actions**: Read and write (write is needed to dispatch workflows)
-- **Administration**: Read and write (GitHub returns ruleset `bypass_actors` only to callers
-  with write access, so read alone cannot verify protection)
-- **Secrets**: Read and write (to sync repository secrets)
+See the [Client Builder setup](../github-build/README.md#1-prepare-github-once) for the
+required fine-grained PAT permissions.
 
 ## Secrets and schema
 
-Secrets are encrypted at rest (`SECRET_ENCRYPTION_KEY`) and never returned by the safe
-configuration view; see [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md). Schema versions and
-migration notes: [PLAN.md](../PLAN.md#2-architecture).
+New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
+The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+The current schema is **285** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
+preset provenance snapshots; 285 validates existing branding fields before migration.
+SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
+coverage is not established by those tests.
+
+User setup: [Client Builder](../github-build/README.md).

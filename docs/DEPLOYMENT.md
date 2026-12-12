@@ -40,6 +40,38 @@ defined in the root [`compose.yaml`](../compose.yaml); allow the required TCP/UD
 through the host firewall and any upstream firewall. The default publishes TCP 21114,
 21115, 21116, 21117, 21118 and UDP 21116; relay WebSocket port 21119 is not published.
 
+## Updates and backups
+
+The published image supports Linux amd64 and arm64 hosts. Before updating, back up
+the deployment's `.env`, Compose file, server keys and database, API database and
+uploads, and the actual Compose project's named `rdgen-data` volume (client build
+outputs). Stop the service or use a consistent database backup; external databases
+need their own backup. Keep the encryption/JWT keys and backups private.
+
+From the existing Compose directory, using the existing project name:
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose ps
+docker compose logs --tail=100
+```
+
+Use sudo if required by your installation's file and Docker permissions. Check that
+the container is healthy, open the admin panel, and verify client connectivity.
+The installer preserves an existing `compose.yaml`; review changes to the published
+Compose file separately rather than assuming a rerun updates it. For a fixed image
+version, replace `latest` with a published `sha-<full commit SHA>` tag in your Compose file.
+
+For rollback after a database migration, stop the new deployment and restore the
+matching pre-upgrade data, configuration and named-volume backup before starting
+the previous image. Do not assume the previous binary can read a newer schema.
+
+## Client Builder
+
+See [Client Builder](../github-build/README.md) for GitHub setup, workflow
+approval, first build and downloads.
+
 ## Moving an existing installation
 
 ### RustDesk OSS or SCTGDesk to DeskForge
@@ -112,7 +144,7 @@ sudo docker compose -p "$project" up -d
 
 Confirm the service and `data/server/id_ed25519.pub`. To roll back, stop DeskForge first
 (it uses the same ports), then restart the old deployment with its original project name,
-Compose file, and data.
+Compose file, and pre-upgrade data backup if the new deployment migrated the database.
 
 ## Source build
 
