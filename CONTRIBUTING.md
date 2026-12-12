@@ -49,24 +49,50 @@ Go (`api/go.mod`), Node (`admin-ui/package.json`). Working directories: reposito
 For the root Compose commands, first create `.env` from `.env.example` and set a
 unique nonempty `RUSTDESK_API_JWT_KEY`; see [deployment setup](docs/DEPLOYMENT.md).
 
+Published image (from repository root):
+
 ```bash
-# Docker (published image)
 docker compose pull && docker compose up -d
-# Docker (source build; details and pull/tag safety in docs/DEPLOYMENT.md)
+```
+
+Alternatively, build from source (from repository root; details and pull/tag safety in
+[deployment docs](docs/DEPLOYMENT.md)):
+
+```bash
 docker compose -f compose.yaml -f docker/compose.source.yaml build rustdesk
 docker compose -f compose.yaml -f docker/compose.source.yaml up --no-build --pull never -d
+```
+
+API development services (from repository root):
+
+```bash
 (cd api && docker compose -f docker-compose-dev.yaml up -d)
+```
 
-# Rust
-cd server && cargo build --release && cargo clippy && cargo test
+Rust (from repository root):
 
-# Go
-cd api && go build -o release/apimain cmd/apimain.go
-GOWORK=off go vet ./...
-GOWORK=off go test ./...
+```bash
+(cd server && cargo build --release && cargo clippy && cargo test)
+```
 
-# Admin UI
-cd admin-ui && npm install && npm run dev && npm run build
+Go (from repository root):
+
+```bash
+(cd api && go build -o release/apimain cmd/apimain.go)
+(cd api && GOWORK=off go vet ./...)
+(cd api && GOWORK=off go test ./...)
+```
+
+Admin UI (install/build, from repository root):
+
+```bash
+(cd admin-ui && npm install && npm run build)
+```
+
+After installing dependencies, run the development server instead of the build command:
+
+```bash
+(cd admin-ui && npm run dev)
 ```
 
 Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`); no live Redis run is recorded.
@@ -164,6 +190,6 @@ See [NOTICE](NOTICE) for the full list of bundled components and their copyright
 <!-- carry-forward: bashrusakh/DeskForge@9017b71340563bced7ea6571f271087ceb4d692c; section: Local development -->
 ## Local development
 
-Working tree is **Windows-friendly** (LF/CRLF auto-conversion). If you want
-explicit control, the repo doesn't ship a `.gitattributes` yet — feel free to
-add one in a PR. To run the server stack, see "Dev Commands" above.
+Tracked `.gitattributes` files currently apply under `api/` and
+`api/resources/web/js/`; there is no repository-root `.gitattributes`. To run
+the server stack, see "Dev Commands" above.
