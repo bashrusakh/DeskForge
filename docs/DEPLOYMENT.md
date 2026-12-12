@@ -12,6 +12,20 @@ downloads the root `compose.yaml` and `.env.example` from the same `main` ref as
 clone the repository, build an image, or install Docker. A published commit can be pinned
 by changing the image to `ghcr.io/bashrusakh/deskforge:sha-<full-commit-sha>`.
 
+### First package publication
+
+The first successful GitHub Container Registry (GHCR) publication may create the package
+with private visibility. After that first successful publish from `main`, a maintainer
+must open the package's GitHub **Settings**, check its visibility, and change it to
+**Public** if needed so unauthenticated installs work. GitHub does not allow a public
+package to be made private again. This is a one-time package setup; later successful
+`main` publications update the stable and commit-tagged images automatically.
+
+Do not treat successful workflow checks or image publication alone as proof that the
+public installer works. Verify an unauthenticated pull of
+`ghcr.io/bashrusakh/deskforge:latest` and complete an installed smoke test without registry
+credentials before considering first-publication setup verified.
+
 The installation directory contains the Compose file and `.env`, loaded together there,
 plus `data/server` → container `/data`, `data/api` → `/app/data`, and `data/uploads` →
 `/app/resources/public/upload`.
