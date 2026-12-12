@@ -7,8 +7,12 @@ Variable defaults are in [`.env.example`](../.env.example).
 Install Docker Engine with Compose v2, start the daemon, then use the installer command
 in the [README quick start](../README.md#quick-start). It also requires `curl` and runs
 as root. It pulls `ghcr.io/bashrusakh/deskforge:latest` and starts DeskForge under
-`/opt/stacks/deskforge/`. The directory and `.env` are root-only; edit configuration and
-restart with:
+`/opt/stacks/deskforge/`. The install directory and `.env` are root-only. The existing
+`/opt/stacks` parent may be root-owned or owned by the sudo-invoking account; it must not
+be a symlink or group/other-writable. If that account owns it, it can control its contents,
+so preserve its ownership. `/opt` and the install directory remain root-owned.
+
+Edit configuration and restart with:
 
 ```bash
 sudoedit /opt/stacks/deskforge/.env
