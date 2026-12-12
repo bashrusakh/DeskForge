@@ -14,8 +14,8 @@ cat >"$TMP/bin/curl" <<'EOF'
 #!/bin/sh
 [ "${DOWNLOAD_FAIL:-0}" = 0 ] || exit 1
 case "$2" in
-    */compose.yaml) cp "$ROOT/compose.yaml" "$4" ;;
-    */.env.example) cp "$ROOT/.env.example" "$4" ;;
+    */compose.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.yaml" "$4" ;;
+    */.env.example) [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/.env.example" "$4" ;;
     *) exit 1 ;;
 esac
 EOF
@@ -106,6 +106,23 @@ reject "$D" DOWNLOAD_FAIL=1
 [ ! -e "$D/.env" ]
 run "$D"
 echo 'PASS download failure and retry'
+
+# Interrupted installation: Compose was published, but .env download failed.
+D=$TMP/partial
+: >"$TMP/log"
+reject "$D" ENV_DOWNLOAD_FAIL=1
+cmp "$ROOT/compose.yaml" "$D/compose.yaml"
+[ ! -e "$D/.env" ]
+no_start
+before=$(stat -c '%i %a %u %g' "$D/compose.yaml")
+# Retry must not download or replace the already published Compose file.
+run "$D" COMPOSE_DOWNLOAD_FAIL=1
+cmp "$ROOT/compose.yaml" "$D/compose.yaml"
+[ "$before" = "$(stat -c '%i %a %u %g' "$D/compose.yaml")" ]
+grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
+[ "$(stat -c %a "$D/.env")" = 600 ]
+grep -q ' up --no-build -d$' "$TMP/log"
+echo 'PASS interrupted install and retry without replacing Compose'
 
 # Configuration, pull and start errors do not modify an existing configuration.
 D=$TMP/failure
