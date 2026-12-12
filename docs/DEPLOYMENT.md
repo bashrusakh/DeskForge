@@ -4,15 +4,21 @@ Variable defaults are in [`.env.example`](../.env.example).
 
 ## Fresh install
 
-Install Docker Engine with Compose v2, start the daemon, then use the installer command
-in the [README quick start](../README.md#quick-start). It also requires `curl` and runs
-as root. It pulls `ghcr.io/bashrusakh/deskforge:latest` and starts DeskForge under
-`/opt/stacks/deskforge/`. The install directory and `.env` are root-only. The existing
-`/opt/stacks` parent may be root-owned or owned by the sudo-invoking account; it must not
-be a symlink or group/other-writable. If that account owns it, it can control its contents,
-so preserve its ownership. `/opt` and the install directory remain root-owned.
+Install Docker Engine with Compose v2 and start the daemon. The installer needs:
 
-Edit configuration and restart with:
+- **Docker access** - run as root (`sudo sh`) or as an account in the `docker` group.
+  Docker access is root-equivalent; only trusted administrators should have it.
+- **Install-directory access** - the install directory must be writable and traversable
+  by the invoking account (owner, group or ACL). It does not have to be root-owned, and
+  existing directories keep their owner and mode.
+- **`.env` holds secrets** - it contains the JWT key, is created `600`, and is only
+  rewritten when a JWT must be generated or replaced.
+
+It pulls `ghcr.io/bashrusakh/deskforge:latest` and starts DeskForge from
+`/opt/stacks/deskforge/`; override with an absolute `DESKFORGE_INSTALL_DIR` (no `.`/`..`
+components), for example `... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
+
+Edit configuration and restart with (prefix with `sudo` when the files are root-owned):
 
 ```bash
 sudoedit /opt/stacks/deskforge/.env
@@ -21,8 +27,9 @@ sudo sh -c 'cd /opt/stacks/deskforge && docker compose up -d'
 
 Set remote `RUSTDESK_API_RUSTDESK_*` addresses in `.env` to values clients can reach;
 `RELAY` may remain blank or name the externally reachable relay. Use `https://`/`wss://`
-only when TLS is configured. The installer generates a JWT key when the variable is blank
-or has the old shared placeholder; `.env` must contain `RUSTDESK_API_JWT_KEY`. Persistent
+only when TLS is configured. The installer generates a unique JWT key when the variable
+is missing, blank, or has the old shared placeholder; `.env` is the single active source
+and must contain `RUSTDESK_API_JWT_KEY`. Persistent
 directories are `data/server` (`/data`),
 `data/api` (`/app/data`), and `data/uploads` (`/app/resources/public/upload`). Admin panel:
 `http://<host>:21114/admin/`, login `admin`. The generated password is printed once in
@@ -39,6 +46,20 @@ the API is `http://<host>:21114`. Set the client's key to the public key in
 defined in the root [`compose.yaml`](../compose.yaml); allow the required TCP/UDP ports
 through the host firewall and any upstream firewall. The default publishes TCP 21114,
 21115, 21116, 21117, 21118 and UDP 21116; relay WebSocket port 21119 is not published.
+
+## Configuration trust model
+
+`compose.yaml` and `.env` are trusted local configuration: whoever can write them, or use
+Docker, can control the containers, which is root-equivalent on the host. Keep the install
+directory administrator-only.
+
+The installer checks Docker access, install-directory access, and that the paths it writes
+are not symlinks; it never changes the ownership or mode of existing directories. Parent
+components of the install path follow normal Linux semantics and must be trusted. Shared
+administrators either share `data/` by setup or use `sudo` for data; existing data
+ownership is never changed. A rewritten `.env` is set to `600` (shared administrators can
+`chmod 640`); the in-place update keeps owner, group and ACLs but is not atomic, and the
+replace fallback used when it cannot be tightened changes owner and drops ACLs.
 
 ## Updates and backups
 
@@ -57,8 +78,11 @@ docker compose ps
 docker compose logs --tail=100
 ```
 
-Use sudo if required by your installation's file and Docker permissions. Check that
-the container is healthy, open the admin panel, and verify client connectivity.
+Use sudo if required by your installation's file and Docker permissions. A failed
+`pull` leaves the running containers unchanged, but a partially failed `up` can leave
+some containers on the new JWT and others on the old one; fix the reported error and
+rerun until `up` succeeds (sessions may be invalidated meanwhile). Check that the
+container is healthy, open the admin panel, and verify client connectivity.
 The installer preserves an existing `compose.yaml`; review changes to the published
 Compose file separately rather than assuming a rerun updates it. For a fixed image
 version, replace `latest` with a published `sha-<full commit SHA>` tag in your Compose file.
