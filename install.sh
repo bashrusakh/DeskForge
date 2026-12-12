@@ -64,8 +64,14 @@ printf '%s\n' "$values" | awk '
 ' || fail "set a unique RUSTDESK_API_JWT_KEY in $INSTALL_DIR/.env before starting (existing file unchanged)"
 unset values
 
-# Protect newly created persistent directories; leave existing data alone.
-[ -e data ] || (umask 077; mkdir -p data/server data/api data/uploads)
+# New data directories are private to the deployment owner/group.
+# Never re-own or chmod existing data.
+if [ ! -e data ]; then
+    (umask 007; mkdir -p data/server data/api data/uploads)
+    if [ "$(id -u)" -eq 0 ]; then
+        chown --reference=. data data/server data/api data/uploads
+    fi
+fi
 compose pull
 compose up --no-build -d
 printf '\nDeskForge started.\n\n'

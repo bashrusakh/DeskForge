@@ -79,6 +79,7 @@ jobs:
       - run: |
           docker compose version
           sh tests/install_test.sh
+          sudo sh tests/install_test.sh
 
   admin-ui:
     name: Admin UI build

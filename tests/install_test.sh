@@ -67,7 +67,10 @@ jwt=$(sed -n 's/^RUSTDESK_API_JWT_KEY=//p' "$D/.env")
 if grep -Fq "$jwt" "$TMP/fresh.out"; then exit 1; fi
 [ "$(stat -c %a "$D/.env")" = 600 ]
 [ "$(stat -c %a "$D/compose.yaml")" = 644 ]
-for p in server api uploads; do [ -d "$D/data/$p" ]; done
+for p in data data/server data/api data/uploads; do
+    [ -d "$D/$p" ]
+    [ "$(stat -c %a "$D/$p")" = 770 ]
+done
 printf 'persistent\n' >"$D/data/server/test"
 before=$(snapshot "$D")
 run "$D" DOWNLOAD_FAIL=1 RUSTDESK_API_JWT_KEY=ignored >"$TMP/rerun.out"
@@ -80,6 +83,22 @@ unset jwt
 if grep -E '\|ignored\|compose --env-file' "$TMP/log"; then exit 1; fi
 awk -F'|' -v d="$D" '$3 ~ /^compose --env-file/ && $1 != d {exit 1}' "$TMP/log"
 echo 'PASS fresh install and unchanged rerun'
+
+# A root invocation into a user-owned deployment creates user/group-owned data.
+if [ "$(id -u)" -eq 0 ]; then
+    D=$TMP/owned
+    mkdir "$D"
+    chown 65534:65534 "$D"
+    run "$D"
+    for p in data data/server data/api data/uploads; do
+        [ "$(stat -c '%u:%g %a' "$D/$p")" = '65534:65534 770' ]
+    done
+    chmod 750 "$D/data"
+    before=$(stat -c '%i %u:%g %a' "$D/data")
+    run "$D" DOWNLOAD_FAIL=1
+    [ "$before" = "$(stat -c '%i %u:%g %a' "$D/data")" ]
+    echo 'PASS root install respects deployment ownership and existing data'
+fi
 
 # A second fresh installation receives a different key.
 run "$TMP/second"
