@@ -50,6 +50,35 @@ directories use mode `770`, Compose `640`, and `.env` `600`. With sudo, new file
 and directories belong to the invoking user and group. Existing permissions and ownership
 are unchanged.
 
+## Standalone HTTPS
+
+Use the default Compose deployment behind a reverse proxy (HTTP port `21114`), or
+use [`compose.standalone.yaml`](../compose.standalone.yaml) for automatic HTTPS with
+Let's Encrypt. Both use the same persistent data and image.
+
+For standalone, keep a valid `.env` with a unique JWT key, set
+`DESKFORGE_DOMAIN=desk.example.org`, point public DNS to the server, and allow inbound
+TCP 80/443 in addition to the RustDesk ports. Ports 80/443 must be free. Download
+`compose.standalone.yaml` beside `.env` and run:
+
+```bash
+docker compose -f compose.standalone.yaml up -d
+```
+
+Open `https://desk.example.org/admin/`. The first TLS connection obtains the
+certificate automatically; Go renews it and caches it in `data/api/acme/` (keep
+this directory private and backed up). HTTP is used only for the ACME challenge
+and redirect; the plaintext API on 21114 is not served in this mode.
+The standalone file sets the advertised ID, relay and API addresses to the
+domain; adjust it for nonstandard ports or separate nodes. This enables HTTPS
+for the admin/API, not TLS termination for the separate HBBS/HBBR WebSocket
+listeners. Browser web-client WSS configuration remains separate.
+
+When switching an existing deployment, stop it first and use the same Compose
+project name. Continue using the selected Compose file for updates. Leave
+`DESKFORGE_DOMAIN` unset for external TLS termination; configure public API
+addresses and trusted proxy settings for your reverse proxy.
+
 ## Updates and backups
 
 The published image supports Linux amd64 and arm64 hosts. Before updating, back up

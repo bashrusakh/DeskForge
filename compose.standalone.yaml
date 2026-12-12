@@ -1,0 +1,34 @@
+networks:
+  rustdesk-net:
+    external: false
+
+volumes:
+  rdgen-data:
+
+services:
+  rustdesk:
+    image: ghcr.io/bashrusakh/deskforge:latest
+    env_file:
+      - .env
+    environment:
+      DESKFORGE_DOMAIN: "${DESKFORGE_DOMAIN:?Set DESKFORGE_DOMAIN in .env}"
+      RUSTDESK_API_RUSTDESK_ID_SERVER: "${DESKFORGE_DOMAIN}:21116"
+      RUSTDESK_API_RUSTDESK_RELAY_SERVER: "${DESKFORGE_DOMAIN}:21117"
+      RUSTDESK_API_RUSTDESK_API_SERVER: "https://${DESKFORGE_DOMAIN}"
+      RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER: "https://${DESKFORGE_DOMAIN}"
+    ports:
+      - 80:80
+      - 443:443
+      - 21115:21115
+      - 21116:21116
+      - 21116:21116/udp
+      - 21117:21117
+      - 21118:21118
+    volumes:
+      - ./data/server:/data
+      - ./data/api:/app/data
+      - ./data/uploads:/app/resources/public/upload
+      - rdgen-data:/rdgen-data
+    networks:
+      - rustdesk-net
+    restart: unless-stopped

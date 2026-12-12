@@ -37,7 +37,12 @@ probe_port() {
     fi
 }
 
-probe_port 127.0.0.1 21114 api
+if [ -n "${DESKFORGE_DOMAIN:-}" ]; then
+    probe_port 127.0.0.1 80 acme-http
+    probe_port 127.0.0.1 443 api-https
+else
+    probe_port 127.0.0.1 21114 api
+fi
 probe_port 127.0.0.1 "${HBBS_PORT}" hbbs
 probe_port 127.0.0.1 "${HBBR_PORT}" hbbr
 

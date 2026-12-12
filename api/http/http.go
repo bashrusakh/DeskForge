@@ -7,6 +7,7 @@ import (
 	"rustdesk-server/api/http/router"
 	"github.com/sirupsen/logrus"
 	"net/http"
+	"os"
 	"strings"
 )
 
@@ -37,5 +38,11 @@ func ApiInit() {
 	router.WebInit(g)
 	router.Init(g)
 	router.ApiInit(g)
+	if domain := os.Getenv("DESKFORGE_DOMAIN"); domain != "" {
+		if err := runACME(g, domain); err != nil {
+			global.Logger.Fatalf("standalone HTTPS: %v", err)
+		}
+		return
+	}
 	Run(g, global.Config.Gin.ApiAddr)
 }
