@@ -33,7 +33,7 @@ Persistent directories are `data/server` (`/data`),
 the container log; retrieve it without exposing other log lines:
 
 ```bash
-sudo sh -c 'cd /opt/stacks/deskforge && docker compose logs | grep "Admin Password"'
+sudo docker compose --project-directory /opt/stacks/deskforge logs | grep "Admin Password"
 ```
 
 Configure RustDesk clients with ID server `<host>:21116` and relay `<host>:21117`;
@@ -45,9 +45,10 @@ through the host firewall and any upstream firewall. The default publishes TCP 2
 21115, 21116, 21117, 21118 and UDP 21116; relay WebSocket port 21119 is not published.
 
 Keep the deployment directory and `.env` accessible only to trusted administrators.
-Docker access is root-equivalent for a standard rootful daemon. New data directories
-use mode `770`; when run as root, the installer uses the deployment directory's owner
-and group. Existing permissions and ownership are unchanged.
+Docker access is root-equivalent for a standard rootful daemon. New deployment and data
+directories use mode `770`, Compose `640`, and `.env` `600`. With sudo, new files
+and directories belong to the invoking user and group. Existing permissions and ownership
+are unchanged.
 
 ## Updates and backups
 

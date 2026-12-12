@@ -2,6 +2,8 @@
 # Installer contract tests: stub downloads/daemon operations, use real Compose
 # for config parsing when available. Run in a disposable directory.
 set -eu
+# Run baseline cases independently of how the test harness itself was invoked.
+unset SUDO_UID SUDO_GID
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -61,12 +63,13 @@ grep -Fq 'Admin panel (default): http://<server-ip>:21114/admin/' "$TMP/fresh.ou
 grep -Fq 'Login (default):       admin' "$TMP/fresh.out"
 grep -Fq "Install directory:     $D" "$TMP/fresh.out"
 grep -Fq 'JWT secret:            generated in .env' "$TMP/fresh.out"
-grep -Fq 'docker compose --env-file .env -f compose.yaml logs | grep "Admin Password"' "$TMP/fresh.out"
+grep -Fq "docker compose --project-directory '$D' logs | grep \"Admin Password\"" "$TMP/fresh.out"
 grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
 jwt=$(sed -n 's/^RUSTDESK_API_JWT_KEY=//p' "$D/.env")
 if grep -Fq "$jwt" "$TMP/fresh.out"; then exit 1; fi
 [ "$(stat -c %a "$D/.env")" = 600 ]
-[ "$(stat -c %a "$D/compose.yaml")" = 644 ]
+[ "$(stat -c %a "$D/compose.yaml")" = 640 ]
+[ "$(stat -c %a "$D")" = 770 ]
 for p in data data/server data/api data/uploads; do
     [ -d "$D/$p" ]
     [ "$(stat -c %a "$D/$p")" = 770 ]
@@ -84,25 +87,36 @@ if grep -E '\|ignored\|compose --env-file' "$TMP/log"; then exit 1; fi
 awk -F'|' -v d="$D" '$3 ~ /^compose --env-file/ && $1 != d {exit 1}' "$TMP/log"
 echo 'PASS fresh install and unchanged rerun'
 
-# A root invocation into a user-owned deployment creates user/group-owned data.
+# Direct root and sudo-user ownership; check both absent and existing destinations.
 if [ "$(id -u)" -eq 0 ]; then
-    D=$TMP/owned
-    mkdir "$D"
-    chown 65534:65534 "$D"
-    run "$D"
-    for p in data data/server data/api data/uploads; do
-        [ "$(stat -c '%u:%g %a' "$D/$p")" = '65534:65534 770' ]
+    for p in . .env compose.yaml data data/server data/api data/uploads; do
+        [ "$(stat -c '%u:%g' "$D/$p")" = '0:0' ]
     done
-    chmod 750 "$D/data"
-    before=$(stat -c '%i %u:%g %a' "$D/data")
-    run "$D" DOWNLOAD_FAIL=1
-    [ "$before" = "$(stat -c '%i %u:%g %a' "$D/data")" ]
-    echo 'PASS root install respects deployment ownership and existing data'
+    for kind in fresh existing; do
+        D=$TMP/sudo-$kind
+        if [ "$kind" = existing ]; then
+            mkdir -m 750 "$D"
+            chown 65534:65534 "$D"
+        fi
+        run "$D" SUDO_UID=65534 SUDO_GID=65534 >"$TMP/sudo.out"
+        grep -Fq "sudo docker compose --project-directory '$D' logs | grep \"Admin Password\"" "$TMP/sudo.out"
+        [ "$(stat -c '%u:%g %a' "$D")" = "65534:65534 $(if [ "$kind" = fresh ]; then echo 770; else echo 750; fi)" ]
+        [ "$(stat -c '%u:%g %a' "$D/.env")" = '65534:65534 600' ]
+        [ "$(stat -c '%u:%g %a' "$D/compose.yaml")" = '65534:65534 640' ]
+        for p in data data/server data/api data/uploads; do
+            [ "$(stat -c '%u:%g %a' "$D/$p")" = '65534:65534 770' ]
+        done
+        chmod 750 "$D/data"
+        before=$(snapshot "$D"; stat -c '%i %u:%g %a' "$D/data")
+        run "$D" SUDO_UID=65533 SUDO_GID=65533 DOWNLOAD_FAIL=1
+        [ "$before" = "$(snapshot "$D"; stat -c '%i %u:%g %a' "$D/data")" ]
+    done
+    echo 'PASS sudo ownership and unchanged existing objects'
 fi
 
 # A second fresh installation receives a different key.
 run "$TMP/second"
-if cmp -s "$D/.env" "$TMP/second/.env"; then exit 1; fi
+if cmp -s "$TMP/fresh/deskforge/.env" "$TMP/second/.env"; then exit 1; fi
 echo 'PASS unique generated key'
 
 # Existing JWTs, including invalid ones, are never rewritten.
