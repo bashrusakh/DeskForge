@@ -7,6 +7,7 @@ import (
 	"rustdesk-server/api/http/router"
 	"github.com/sirupsen/logrus"
 	"net/http"
+	"os"
 	"strings"
 )
 
@@ -16,7 +17,12 @@ func ApiInit() {
 
 	//[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.
 	//Please check https://pkg.go.dev/github.com/gin-gonic/gin#readme-don-t-trust-all-proxies for details.
-	if global.Config.Gin.TrustProxy != "" {
+	if os.Getenv("DESKFORGE_DOMAIN") != "" {
+		// Direct TLS: do not trust client-supplied forwarding headers.
+		if err := g.SetTrustedProxies(nil); err != nil {
+			panic(err)
+		}
+	} else if global.Config.Gin.TrustProxy != "" {
 		pro := strings.Split(global.Config.Gin.TrustProxy, ",")
 		err := g.SetTrustedProxies(pro)
 		if err != nil {
@@ -37,5 +43,11 @@ func ApiInit() {
 	router.WebInit(g)
 	router.Init(g)
 	router.ApiInit(g)
+	if domain := os.Getenv("DESKFORGE_DOMAIN"); domain != "" {
+		if err := runACME(g, domain); err != nil {
+			global.Logger.Fatalf("standalone HTTPS: %v", err)
+		}
+		return
+	}
 	Run(g, global.Config.Gin.ApiAddr)
 }
