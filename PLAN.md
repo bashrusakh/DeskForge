@@ -190,33 +190,19 @@ Historical reference: `rdgen/.github/workflows/generator-windows.yml` — not th
 
 ## 6. Open roadmap
 
-- [ ] **Linux + Android** — guarded platform picker; readiness gate and required evidence: §6.1 `B-012`
+- [ ] **Linux + Android** — guarded platform picker; readiness gate and required evidence: [issue #112](https://github.com/bashrusakh/DeskForge/issues/112)
 - [ ] **Full client rebrand** — About, URLs, icons — in workflow, not in the fork
 - [ ] **Smoke test** for built binary (`--version`)
 - [ ] **Ballast cleanup** — remove MinGW leftovers, test containers
 
-### 6.1. Open findings & tracker IDs
+### Findings
 
-Live findings and retired IDs still cited from code. The complete historical tracker is
-preserved in [`BUGS.md` at its pre-fold revision](https://github.com/bashrusakh/DeskForge/blob/7c7ed485e997dc993438852f41d4e54dc1e02954/BUGS.md).
-Legend: `[ ]` open · `[~]` partial · `[x]` fixed.
-
-| ID | Status | Essence | Where |
-| --- | --- | --- | --- |
-| `AU-M-022` | `[ ]` open · security | `POST /api/sysinfo`, `/api/heartbeat`, `/api/audit/conn`, and `/api/audit/file` register before `RustAuth()`, with potential anonymous `Peer` mutation/audit injection; `/api/shared-peer` asserts `share_token` unchecked. Protocol-design confirmation is needed because the PC client calls these before auth; runtime reproduction is not claimed. | `api/http/router/api.go`; `api/http/controller/api/webClient.go` |
-| `RD-B6` | `[~]` partial · frozen | `download`/`get_png`/`get_zip` remain unauthenticated by protocol; TTL hardening and path/UUID validation are in place. Signed expiring URLs remain a design follow-up. | `rdgen/rdgenerator/views.py`; `rdgen/docker-compose.yml` |
-| `B-012` | `[~]` partial | Linux/Android remain gated pending PR11 live Actions and end-to-end artifact-path evidence; `bridge.yml` must exist on both branches. `B-013` is a retired duplicate; this gate is not passed and the guarded picker must not enable either platform before validation. | Fork `.github/workflows/rustqs-linux.yml` and `rustqs-android.yml`; reference templates in `github-build/` and `rdgen/` |
-| `B-014` | `[~]` partial · decision needed | `GET /api/admin/custom_build/public/detailByKey/:key` has no known UI caller and remains available. Decide its intended consumer and owner before removal; this is not evidence of a defect. | `api/http/router/admin.go:63` |
-
-Retired IDs still cited from code: `AU-C-001`, `B-003`, `B-006`, `B-008`, `B-009`,
-`AU-M-021`, `AU-S-001`, `AU-L-007`, `AU-L-011`, `AU-L-015`, `AU-L-016`, `RD-B5`.
-Their descriptions and code traces are preserved in the
-[baseline PLAN §6.1 (lines 210–227)](https://github.com/bashrusakh/DeskForge/blob/8b7e4cdc91e5478dd1a513c5cb876b85cbf5b51e/PLAN.md#L210-L227).
-For earlier retired entries and history beyond that index, see the original `BUGS.md` above.
-
-Tracker maintenance: assign new findings a fresh `B-NNN`, `AU-*`, or `RD-*` ID here;
-when fixed, update its status and record the PR/commit; owner won't-fix uses `[skip]`
-with a one-line reason.
+Current findings are tracked in GitHub Issues: [#110](https://github.com/bashrusakh/DeskForge/issues/110),
+[#112](https://github.com/bashrusakh/DeskForge/issues/112), and
+[#113](https://github.com/bashrusakh/DeskForge/issues/113).
+Historical tracker IDs and descriptions remain available in the
+[baseline PLAN §6.1 (lines 210–227)](https://github.com/bashrusakh/DeskForge/blob/8b7e4cdc91e5478dd1a513c5cb876b85cbf5b51e/PLAN.md#L210-L227)
+and [`BUGS.md` at its pre-fold revision](https://github.com/bashrusakh/DeskForge/blob/7c7ed485e997dc993438852f41d4e54dc1e02954/BUGS.md).
 
 ---
 
