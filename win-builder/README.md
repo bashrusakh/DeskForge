@@ -1,37 +1,19 @@
-# win-builder: historical, not in use
+# win-builder — frozen historical material
 
-A standalone Windows builder for `rustqs.exe` on a separate Windows Server, fed through an
-SMB share. It is superseded by GitHub Actions ([github-build/](../github-build/README.md)),
-is not a fallback, and its scripts are untested (no Windows host was available).
+This standalone SMB-queue builder is **not in use**, a supported fallback, or part
+of the API build path. The active client-build path is owned-fork GitHub Actions;
+see [PLAN.md §2](../PLAN.md#2-architecture) and
+[`docs/FORKS-AND-PINS.md`](../docs/FORKS-AND-PINS.md). Its scripts are retained
+as historical material and are not verified on a Windows host.
 
-## Files
+The historical scripts remain:
 
-- `setup.ps1`: installs the toolchain (VS BuildTools, Flutter, Rust, vcpkg, LLVM)
-- `agent.ps1`: polls the SMB queue, applies the three injection layers, builds
+- `setup.ps1` installs the Windows build toolchain.
+- `agent.ps1` polls the SMB queue, applies client configuration, and runs the build.
 
-## Flow
-
-```
-admin-ui → Go API writes job.json → Z:\rdgen-data\jobs\ (SMB)
-  → agent.ps1 → clone → config.rs → custom_.txt → branding
-  → build.py → rustqs.exe → Z:\rdgen-data\output\<id>\ → admin-ui download
-```
-
-## Setup checklist (for reference)
-
-- Windows Server 2022 or Win 11 Pro, 8+ vCPU, 32 GB RAM, 250 GB NVMe (VM or physical)
-- `LongPathsEnabled` and `git config core.longpaths true`
-- Defender exclusions: `C:\rustdesk-build`, `C:\vcpkg`, `%USERPROFILE%\.cargo`
-- `setup.ps1 -KitPath D:\offline-kit\artifacts`
-- On the Linux host, export the `rdgen-data` volume over Samba
-  (`path = /var/lib/docker/volumes/rdgen-data/_data`); on Windows, `net use Z: \\PROD_HOST\rdgen-data`
-- Copy `rdgen/.github/patches/*` to `Z:\rdgen-data\patches\`
-- Run `agent.ps1` as the Scheduled Task `rustqs-build-agent`
-- Smoke test: put `Z:\rdgen-data\jobs\test-001.json`, expect `Z:\rdgen-data\output\test-001\rustqs.exe`
-
-Known gaps: `RustDeskTempTopMostWindow` is not built, the branding `sed` is shortened
-(see `rdgen/.github/workflows/generator-windows.yml`), Rust install paths and vcpkg overlay
-ports are unverified.
-
-Security: private network only, no public RDP/SMB; the SMB user `builder` gets minimum
-rights on the share.
+The old flow used an API-written job, an SMB share, and a separate Windows host.
+Known gaps include missing `RustDeskTempTopMostWindow` build support, shortened
+branding edits, and unverified Rust install paths and vcpkg overlay ports. Do not
+use these notes as setup instructions or a security endorsement. For archive
+recovery only, the [full historical README at the immutable baseline](https://github.com/bashrusakh/DeskForge/blob/8b7e4cdc91e5478dd1a513c5cb876b85cbf5b51e/win-builder/README.md)
+retains the old setup and security notes; it is not current guidance.

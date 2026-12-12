@@ -15,7 +15,7 @@ network-denied full client build.
 | `verify.sh`                        | Read-only, fail-closed local manifest/pin verifier     |
 | `tests/`                           | Read-only local check fixtures (`verify-fixtures.sh`)  |
 | `license-inventory.sh`             | Deterministic license-evidence inventory; known gaps are reported |
-| `FORK-PROCEDURE.md`               | Historical fork procedure; not sovereignty proof      |
+| [`FORK-PROCEDURE.md`](FORK-PROCEDURE.md) | Frozen pointer to archived procedure; not proof |
 | `artifacts/`                      | Local output of freeze.sh (**not in git**)             |
 
 ## How it works
