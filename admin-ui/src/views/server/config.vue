@@ -4,9 +4,14 @@
         :title="T('ServerConfig')"
         subtitle="Read-only server endpoints and feature flags used by the admin UI, API, and web client."
         eyebrow="Server"
-        pulse="online"
-    />
-    <el-row :gutter="20">
+    >
+      <template #actions>
+        <el-button :loading="loading" @click="loadData">{{ T('Refresh') }}</el-button>
+      </template>
+    </page-header>
+    <div v-if="loading" role="status">{{ T('DashboardLoading') }}</div>
+    <el-alert v-else-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
+    <el-row v-else :gutter="20">
       <el-col :xs="24" :lg="12">
         <page-section :title="T('ServerConfig')" subtitle="Connection endpoints and public key material.">
           <el-descriptions :column="1" border v-loading="loading">
@@ -35,22 +40,22 @@
               <span>{{ cfg.title || '-' }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="Web Client">
-              <el-tag :type="cfg.web_client === 1 ? 'success' : 'info'" size="small">{{ cfg.web_client === 1 ? T('Available') : T('NotAvailable') }}</el-tag>
+              <el-tag :type="featureState(cfg.web_client) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.web_client)) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item :label="T('Register')">
-              <el-tag :type="cfg.register ? 'success' : 'info'" size="small">{{ cfg.register ? T('Available') : T('NotAvailable') }}</el-tag>
+              <el-tag :type="featureState(cfg.register) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.register)) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="Swagger">
-              <el-tag :type="cfg.show_swagger === 1 ? 'success' : 'info'" size="small">{{ cfg.show_swagger === 1 ? T('Available') : T('NotAvailable') }}</el-tag>
+              <el-tag :type="featureState(cfg.show_swagger) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.show_swagger)) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="Personal API">
-              <el-tag :type="cfg.personal === 1 ? 'success' : 'info'" size="small">{{ cfg.personal === 1 ? T('Available') : T('NotAvailable') }}</el-tag>
+              <el-tag :type="featureState(cfg.personal) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.personal)) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="Language">
-              <span>{{ cfg.lang || 'en' }}</span>
+              <span>{{ cfg.lang || '—' }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="Token Expiry">
-              <span>{{ cfg.token_expire || '-' }}</span>
+              <span>{{ cfg.token_expire ?? '—' }}</span>
             </el-descriptions-item>
           </el-descriptions>
         </page-section>
@@ -63,6 +68,7 @@
 import { defineComponent, ref, onMounted } from 'vue'
 import { all as fetchAllConfig } from '@/api/config'
 import { T } from '@/utils/i18n'
+import { featureState } from '@/utils/dashboardState'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 
@@ -72,14 +78,19 @@ export default defineComponent({
   setup () {
     const cfg = ref({})
     const loading = ref(true)
+    const error = ref(false)
 
     const loadData = async () => {
+      loading.value = true
+      error.value = false
+      cfg.value = {}
       try {
         const res = await fetchAllConfig()
-        cfg.value = res.data || {}
+        if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid configuration response')
+        cfg.value = res.data
       } catch (e) {
         // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
-        console.error('Failed to load server config:', e?.message || String(e))
+        error.value = true
       } finally {
         loading.value = false
       }
@@ -87,7 +98,7 @@ export default defineComponent({
 
     onMounted(loadData)
 
-    return { cfg, loading, T }
+    return { cfg, loading, error, loadData, featureState, T }
   },
 })
 </script>

@@ -955,5 +955,29 @@
   },
   "APIOnlineDevices": {
     "One": "API 心跳在线设备"
+  },
+  "DashboardLoading": {
+    "One": "加载中…"
+  },
+  "DashboardUnknown": {
+    "One": "未知"
+  },
+  "DashboardProbeReachable": {
+    "One": "控制端口可达"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "控制端口不可达"
+  },
+  "LocalControlPort": {
+    "One": "本地控制端口"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "中继活动数据不可用"
+  },
+  "DashboardNoConnections": {
+    "One": "没有活动连接"
+  },
+  "DashboardNoActivity": {
+    "One": "没有近期活动"
   }
 }

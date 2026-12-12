@@ -132,7 +132,7 @@
               <span class="activity-time">{{ log.created_at }}</span>
             </div>
           </div>
-          <el-empty v-else :description="T('NoData')" />
+          <el-empty v-else :description="T('DashboardNoActivity')" />
         </el-card>
       </el-col>
     </el-row>

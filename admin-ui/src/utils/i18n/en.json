@@ -1299,5 +1299,29 @@
   },
   "APIOnlineDevices": {
     "One": "Online via API heartbeat"
+  },
+  "DashboardLoading": {
+    "One": "Loading…"
+  },
+  "DashboardUnknown": {
+    "One": "Unknown"
+  },
+  "DashboardProbeReachable": {
+    "One": "Control port reachable"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Control port unreachable"
+  },
+  "LocalControlPort": {
+    "One": "Local control port"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Relay activity data unavailable"
+  },
+  "DashboardNoConnections": {
+    "One": "No active connections"
+  },
+  "DashboardNoActivity": {
+    "One": "No recent activity"
   }
 }
