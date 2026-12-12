@@ -19,7 +19,9 @@ umask 077
 secure_dir() {
     [ ! -L "$1" ] || fail "refusing symlinked install path: $1"
     [ -d "$1" ] || fail "install path is not a directory: $1"
-    [ "$(stat -c %u "$1")" = 0 ] || fail "install directory is not root-owned: $1"
+    owner=$(stat -c %u "$1") || fail "cannot inspect install directory: $1"
+    [ "$owner" = 0 ] || [ "$owner" = "$2" ] ||
+        fail "install directory has an untrusted owner: $1"
     mode=$(stat -c %a "$1") || fail "cannot inspect install directory: $1"
     case "$mode" in
         *[2367][0-7]|*[0-7][2367]) fail "install directory is writable by non-root users: $1" ;;
@@ -37,15 +39,20 @@ secure_file() {
 for path in /opt /opt/stacks "$INSTALL_DIR"; do
     [ ! -L "$path" ] || fail "refusing symlinked install path: $path"
 done
-secure_dir /opt
+secure_dir /opt 0
 if [ ! -e /opt/stacks ]; then
     mkdir -m 755 /opt/stacks || fail "cannot create /opt/stacks"
 fi
-secure_dir /opt/stacks
+stacks_owner=0
+case "${SUDO_UID-}" in
+    ''|*[!0-9]*) ;;
+    *) stacks_owner=$SUDO_UID ;;
+esac
+secure_dir /opt/stacks "$stacks_owner"
 if [ ! -e "$INSTALL_DIR" ]; then
     mkdir -m 700 "$INSTALL_DIR" || fail "cannot create $INSTALL_DIR"
 fi
-secure_dir "$INSTALL_DIR"
+secure_dir "$INSTALL_DIR" 0
 chmod 700 "$INSTALL_DIR" || fail "cannot secure $INSTALL_DIR"
 for path in "$INSTALL_DIR/compose.yaml" "$INSTALL_DIR/.env"; do
     [ ! -e "$path" ] || secure_file "$path"
