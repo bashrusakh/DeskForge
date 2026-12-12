@@ -29,6 +29,7 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | `/api/*` | PC client API (login, address book, peers) |
 | `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default) |
+| `/ws/id`, `/ws/relay` | Same-origin WebSocket gateway to local HBBS/HBBR; enabled by standalone HTTPS or `DESKFORGE_WS_PROXY=1` |
 
 ## Dashboard statistics
 

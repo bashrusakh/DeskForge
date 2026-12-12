@@ -233,8 +233,9 @@ ENV TZ=UTC
 # 21115: NAT type test
 # 21116: ID server (TCP/UDP)
 # 21117: Relay server
-# 21118: WebSocket
-EXPOSE 21114 21115 21116 21116/udp 21117 21118
+# 21118: HBBS WebSocket
+# 21119: HBBR WebSocket
+EXPOSE 80 443 21114 21115 21116 21116/udp 21117 21118 21119
 
 # Volumes for persistent data
 VOLUME /data

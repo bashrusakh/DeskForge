@@ -17,6 +17,7 @@ services:
       - 21116:21116/udp
       - 21117:21117
       - 21118:21118
+      - 21119:21119
     volumes:
       - ./data/server:/data
       - ./data/api:/app/data

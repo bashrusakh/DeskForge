@@ -42,7 +42,8 @@ the API is `http://<host>:21114`. Set the client's key to the public key in
 `sudo cat /opt/stacks/deskforge/data/server/id_ed25519.pub`). Published host ports are
 defined in the root [`compose.yaml`](../compose.yaml); allow the required TCP/UDP ports
 through the host firewall and any upstream firewall. The default publishes TCP 21114,
-21115, 21116, 21117, 21118 and UDP 21116; relay WebSocket port 21119 is not published.
+21115–21119 and UDP 21116. TCP 21118/21119 are the ID/relay WebSocket ports;
+existing Compose files must be updated manually if direct WebSocket access is needed.
 
 Keep the deployment directory and `.env` accessible only to trusted administrators.
 Docker access is root-equivalent for a standard rootful daemon. New deployment and data
@@ -74,18 +75,25 @@ The standalone file sets the advertised ID, relay and API addresses to the
 domain; adjust it for nonstandard ports or separate nodes. Configure native clients
 with API `https://desk.example.org`.
 
-**Web client limitation:** this mode secures the admin and REST API only. Browser
-remote-desktop sessions also require WSS to HBBS (21118) and HBBR (21119); the
-standalone file does not configure these routes, and the default Compose does not
-publish 21119. Do not treat HTTPS admin access as working browser remote access.
-Native TCP/UDP clients do not require these WebSocket ports.
+The built-in Web Client uses the same certificate and HTTPS listener for WSS:
+`wss://desk.example.org/ws/id` → HBBS 21118 and `wss://desk.example.org/ws/relay`
+→ HBBR 21119. The raw WebSocket ports stay internal in standalone Compose.
+Native TCP/UDP clients continue using the existing ID/relay ports.
 
 When switching an existing deployment, stop it first and use the same Compose
 project name. Use `docker compose -f compose.standalone.yaml` for subsequent logs,
 updates and restarts. Leave `DESKFORGE_DOMAIN` unset for external TLS termination;
 configure public API addresses and trusted proxy settings for your reverse proxy.
-For browser remote access, configure both WSS backends at the proxy, following
-[the RustDesk documentation](https://rustdesk.com/docs/en/self-host/rustdesk-server-pro/faq/#8-add-websocket-secure-wss-support-for-the-id-server-and-relay-server-to-enable-secure-communication-for-all-platforms).
+For a single-node deployment behind Traefik or another TLS reverse proxy, set
+`DESKFORGE_WS_PROXY=1` in `.env`, recreate the container, and forward the entire
+host (including `/ws/id` and `/ws/relay` with WebSocket upgrades) to HTTP 21114.
+Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR so client IPs
+are preserved. Restrict direct access to backend HTTP/WS ports; do not apply
+interactive web-login middleware to protocol WebSocket routes.
+
+The same-origin gateway targets the local HBBS/HBBR only. For distributed
+ID/relay servers or existing dedicated WSS endpoints, leave the gateway off in
+external-proxy mode and configure each WebSocket endpoint separately.
 
 ## Updates and backups
 
