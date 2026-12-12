@@ -930,5 +930,17 @@
   },
   "RelayEndpointPlaceholder": {
     "One": "например, your-server.com или your-server.com:21117 (по умолчанию, если порт не указан)"
+  },
+  "HBBSRegisteredIDs": {
+    "One": "Зарегистрированные ID (HBBS)"
+  },
+  "HBBSOnlineIDs": {
+    "One": "ID онлайн (HBBS)"
+  },
+  "APIDevices": {
+    "One": "Устройства API"
+  },
+  "APIOnlineDevices": {
+    "One": "Онлайн по API heartbeat"
   }
 }

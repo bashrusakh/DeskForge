@@ -943,5 +943,17 @@
   },
   "RelayEndpointPlaceholder": {
     "One": "例如 your-server.com 或 your-server.com:21117（未填写端口时使用默认端口）"
+  },
+  "HBBSRegisteredIDs": {
+    "One": "已注册 ID (HBBS)"
+  },
+  "HBBSOnlineIDs": {
+    "One": "在线 ID (HBBS)"
+  },
+  "APIDevices": {
+    "One": "API 设备"
+  },
+  "APIOnlineDevices": {
+    "One": "API 心跳在线设备"
   }
 }

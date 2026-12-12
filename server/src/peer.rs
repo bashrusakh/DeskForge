@@ -168,6 +168,19 @@ impl PeerMap {
         tmp
     }
 
+    // The map also contains cached offline peers and unregistered placeholders.
+    // Count only persisted registrations that are still fresh.
+    pub(crate) async fn online_count(&self, timeout_ms: u128) -> usize {
+        let peers: Vec<_> = self.map.read().await.values().cloned().collect();
+        let mut count = 0;
+        for peer in peers {
+            if is_online(&*peer.read().await, timeout_ms) {
+                count += 1;
+            }
+        }
+        count
+    }
+
     #[inline]
     pub(crate) async fn get_in_memory(&self, id: &str) -> Option<LockPeer> {
         self.map.read().await.get(id).cloned()
@@ -176,5 +189,31 @@ impl PeerMap {
     #[inline]
     pub(crate) async fn is_in_memory(&self, id: &str) -> bool {
         self.map.read().await.contains_key(id)
+    }
+}
+
+fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
+    !peer.guid.is_empty()
+        && !peer.pk.is_empty()
+        && peer.last_reg_time.elapsed().as_millis() < timeout_ms
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn online_count_excludes_placeholders_and_expired_registrations() {
+        let mut peer = Peer {
+            last_reg_time: Instant::now(),
+            ..Default::default()
+        };
+        assert!(!is_online(&peer, 30_000));
+        peer.guid = vec![1];
+        peer.pk = Bytes::from_static(b"pk");
+        assert!(is_online(&peer, 30_000));
+        peer.last_reg_time = Instant::now() - Duration::from_secs(31);
+        assert!(!is_online(&peer, 30_000));
     }
 }

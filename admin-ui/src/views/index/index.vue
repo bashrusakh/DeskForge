@@ -37,8 +37,26 @@
         <div class="stat-inner">
           <div class="stat-icon devices"><el-icon><Monitor /></el-icon></div>
           <div class="stat-body">
+            <div class="stat-num">{{ stats.registered_ids ?? '—' }}</div>
+            <div class="stat-label">{{ T('HBBSRegisteredIDs') }}</div>
+          </div>
+        </div>
+      </el-card>
+      <el-card shadow="hover" class="stat-card">
+        <div class="stat-inner">
+          <div class="stat-icon online"><el-icon><Connection /></el-icon></div>
+          <div class="stat-body">
+            <div class="stat-num">{{ stats.online_ids ?? '—' }}</div>
+            <div class="stat-label">{{ T('HBBSOnlineIDs') }}</div>
+          </div>
+        </div>
+      </el-card>
+      <el-card shadow="hover" class="stat-card">
+        <div class="stat-inner">
+          <div class="stat-icon devices"><el-icon><Monitor /></el-icon></div>
+          <div class="stat-body">
             <div class="stat-num">{{ stats.total_peers }}</div>
-            <div class="stat-label">{{ T('TotalPeers') }}</div>
+            <div class="stat-label">{{ T('APIDevices') }}</div>
           </div>
         </div>
       </el-card>
@@ -47,7 +65,7 @@
           <div class="stat-icon online"><el-icon><Connection /></el-icon></div>
           <div class="stat-body">
             <div class="stat-num">{{ stats.online_peers }}</div>
-            <div class="stat-label stat-label-pulse"><connection-pulse status="online" />{{ T('OnlinePeers') }}</div>
+            <div class="stat-label stat-label-pulse"><connection-pulse status="online" />{{ T('APIOnlineDevices') }}</div>
           </div>
         </div>
       </el-card>
@@ -130,6 +148,8 @@ export default defineComponent({
   setup () {
     const appStore = useAppStore()
     const stats = ref({
+      registered_ids: null,
+      online_ids: null,
       total_users: 0,
       total_peers: 0,
       online_peers: 0,

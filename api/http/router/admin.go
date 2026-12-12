@@ -364,8 +364,9 @@ func MyBind(rg *gin.RouterGroup) {
 
 func DashboardBind(rg *gin.RouterGroup) {
 	cont := &admin.Dashboard{}
-	rg.GET("/dashboard/stats", cont.Stats)
-	rg.GET("/dashboard/health", cont.Health)
+	dashboard := rg.Group("/dashboard").Use(middleware.AdminPrivilege())
+	dashboard.GET("/stats", cont.Stats)
+	dashboard.GET("/health", cont.Health)
 }
 
 func ShareRecordBind(rg *gin.RouterGroup) {

@@ -93,6 +93,12 @@ impl Database {
         Ok(())
     }
 
+    pub async fn count_peers(&self) -> ResultType<i64> {
+        Ok(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM peer")
+            .fetch_one(self.pool.get().await?.deref_mut())
+            .await?)
+    }
+
     pub async fn get_peer(&self, id: &str) -> ResultType<Option<Peer>> {
         Ok(sqlx::query_as!(
             Peer,
