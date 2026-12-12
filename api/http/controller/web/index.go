@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 )
 
@@ -52,7 +53,8 @@ localStorage.setItem(ws2_prefix+'api-server', '%v');
 
 window.webclient_magic_queryonline = %d;
 window.ws_host = '%v';
-`, apiServer, idServer, apiServer, magicQueryonline, global.Config.Rustdesk.WsHost)
+window.deskforgeWsProxy = %t;
+`, apiServer, idServer, apiServer, magicQueryonline, global.Config.Rustdesk.WsHost, config.WebsocketProxyEnabled())
 	//	tmp := `
 	//localStorage.setItem('api-server', "` + apiServer + `")
 	//const ws2_prefix = 'wc-'
@@ -60,6 +62,7 @@ window.ws_host = '%v';
 	//
 	//window.webclient_magic_queryonline = ` + magicQueryonline + ``
 
+	c.Header("Cache-Control", "no-store")
 	c.Header("Content-Type", "application/javascript")
 	c.String(200, tmp)
 }

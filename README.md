@@ -38,7 +38,7 @@ to create missing files in `/opt/stacks/deskforge` (override with
 curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh
 ```
 
-For public deployments, choose [standalone HTTPS with automatic Let's Encrypt certificates](docs/DEPLOYMENT.md#standalone-https)
+For public deployments, choose [standalone HTTPS/WSS with automatic Let's Encrypt certificates](docs/DEPLOYMENT.md#standalone-https)
 or terminate TLS at an existing reverse proxy. See [Deployment](docs/DEPLOYMENT.md)
 for configuration, upgrades, and migration from RustDesk OSS or SCTGDesk.
 

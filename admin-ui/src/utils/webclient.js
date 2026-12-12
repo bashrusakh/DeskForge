@@ -19,13 +19,16 @@ export async function getPeerSlat (id) {
     return
   }
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-  const ws = new Websock(`${scheme}://${addr}:21118`, true)
+  const wsUrl = (relay) => app.setting.appConfig.ws_proxy
+    ? `${scheme}://${location.host}/ws/${relay ? 'relay' : 'id'}`
+    : `${scheme}://${addr}:${relay ? 21119 : 21118}`
+  const ws = new Websock(wsUrl(false), true)
   await ws.open()
   const conn_type = rendezvous.ConnType.DEFAULT_CONN
   const nat_type = rendezvous.NatType.SYMMETRIC
   const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
     id,
-    licence_key: app.setting.rustdeskConfig.value.key || undefined,
+    licence_key: app.setting.rustdeskConfig.key || undefined,
     conn_type,
     nat_type,
     token: undefined,
@@ -60,7 +63,7 @@ export async function getPeerSlat (id) {
     return false
   } else if (rr) {
     const uuid = rr.uuid
-    const _ws = new Websock(`${scheme}://${addr}:21119`, false)
+    const _ws = new Websock(wsUrl(true), false)
     await _ws.open()
     const request_relay = rendezvous.RequestRelay.fromPartial({
       licence_key: app.setting.rustdeskConfig.key || undefined,
