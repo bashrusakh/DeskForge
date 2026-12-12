@@ -23,6 +23,9 @@ for file in compose.yaml .env; do
     fi
 done
 
+jwt_status=preserved
+[ -e .env ] || jwt_status=generated
+
 # Stage downloads privately and publish only new files, never overwrite.
 if [ ! -e compose.yaml ] || [ ! -e .env ]; then
     (
@@ -65,4 +68,10 @@ unset values
 [ -e data ] || (umask 077; mkdir -p data/server data/api data/uploads)
 compose pull
 compose up --no-build -d
-printf 'DeskForge started. Files and data are in %s\n' "$INSTALL_DIR"
+printf '\nDeskForge started.\n\n'
+printf 'Admin panel (default): http://<server-ip>:21114/admin/\n'
+printf 'Login (default):       admin\n'
+printf 'Install directory:     %s\n' "$INSTALL_DIR"
+printf 'JWT secret:            %s in .env\n' "$jwt_status"
+printf '\nInitial admin password (from the install directory; use sudo if needed):\n'
+printf '  docker compose --env-file .env -f compose.yaml logs | grep "Admin Password"\n'

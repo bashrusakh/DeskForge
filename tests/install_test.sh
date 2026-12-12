@@ -56,14 +56,24 @@ no_start() { if grep -Eq ' (pull|up --no-build -d)$' "$TMP/log"; then echo 'unex
 
 # Fresh install and rerun: same files, key, modes, inode and data.
 D=$TMP/fresh/deskforge
-run "$D"
+run "$D" >"$TMP/fresh.out"
+grep -Fq 'Admin panel (default): http://<server-ip>:21114/admin/' "$TMP/fresh.out"
+grep -Fq 'Login (default):       admin' "$TMP/fresh.out"
+grep -Fq "Install directory:     $D" "$TMP/fresh.out"
+grep -Fq 'JWT secret:            generated in .env' "$TMP/fresh.out"
+grep -Fq 'docker compose --env-file .env -f compose.yaml logs | grep "Admin Password"' "$TMP/fresh.out"
 grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
+jwt=$(sed -n 's/^RUSTDESK_API_JWT_KEY=//p' "$D/.env")
+if grep -Fq "$jwt" "$TMP/fresh.out"; then exit 1; fi
 [ "$(stat -c %a "$D/.env")" = 600 ]
 [ "$(stat -c %a "$D/compose.yaml")" = 644 ]
 for p in server api uploads; do [ -d "$D/data/$p" ]; done
 printf 'persistent\n' >"$D/data/server/test"
 before=$(snapshot "$D")
-run "$D" DOWNLOAD_FAIL=1 RUSTDESK_API_JWT_KEY=ignored
+run "$D" DOWNLOAD_FAIL=1 RUSTDESK_API_JWT_KEY=ignored >"$TMP/rerun.out"
+grep -Fq 'JWT secret:            preserved in .env' "$TMP/rerun.out"
+if grep -Fq "$jwt" "$TMP/rerun.out"; then exit 1; fi
+unset jwt
 [ "$before" = "$(snapshot "$D")" ]
 [ "$(cat "$D/data/server/test")" = persistent ]
 [ "$(grep -c ' up --no-build -d$' "$TMP/log")" -eq 2 ]
@@ -131,6 +141,7 @@ before=$(snapshot "$D")
 for error in CONFIG_FAIL PULL_FAIL UP_FAIL DAEMON_FAIL; do
     : >"$TMP/log"
     reject "$D" "$error=1"
+    if grep -Fq 'DeskForge started.' "$TMP/error"; then exit 1; fi
     [ "$before" = "$(snapshot "$D")" ]
     case $error in CONFIG_FAIL|DAEMON_FAIL) no_start ;; PULL_FAIL) if grep -q ' up --no-build -d$' "$TMP/log"; then exit 1; fi ;; esac
 done
