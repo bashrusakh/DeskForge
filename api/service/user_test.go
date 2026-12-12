@@ -77,3 +77,50 @@ func TestUserServiceLogout(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteUserRemovesPendingMFA(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{},
+		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}); err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldServices := DB, AllService
+	t.Cleanup(func() { DB, AllService = oldDB, oldServices })
+	DB = db
+	us := &UserService{}
+	AllService = &Service{UserService: us, PeerService: &PeerService{}}
+	admin, ordinary := true, false
+	owner := &model.User{Username: "admin", IsAdmin: &admin}
+	target := &model.User{Username: "target", IsAdmin: &ordinary}
+	for _, u := range []*model.User{owner, target} {
+		if err := db.Create(u).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.MFAChallenge{UserId: u.Id, Digest: u.Username,
+			ExpiresAt: time.Now().Add(time.Minute).Unix()}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := us.Delete(owner); err == nil {
+		t.Fatal("last admin was deleted")
+	}
+	if err := us.Delete(target); err != nil {
+		t.Fatal(err)
+	}
+	var rows []model.MFAChallenge
+	if err := db.Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].UserId != owner.Id {
+		t.Fatalf("unexpected remaining challenges: %+v", rows)
+	}
+}

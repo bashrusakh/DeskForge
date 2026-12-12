@@ -225,6 +225,10 @@ func (us *UserService) Delete(u *model.User) error {
 		tx.Rollback()
 		return err
 	}
+	if err := tx.Where("user_id = ?", u.Id).Delete(&model.MFAChallenge{}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 	//  OAuth 
 	if err := tx.Where("user_id = ?", u.Id).Delete(&model.UserThird{}).Error; err != nil {
 		tx.Rollback()
