@@ -1313,4 +1313,11 @@
   "AccountSelfProtection": {
     "One": "You cannot disable, demote or delete your own account."
   }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "Create without a local password (SSO)"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "Use only when the account will sign in through an external identity provider."
+  }
 }

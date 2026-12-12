@@ -46,13 +46,13 @@ func (ct *User) Detail(c *gin.Context) {
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.UserForm true "User form payload"
+// @Param body body admin.CreateUserForm true "New account with optional local password"
 // @Success 200 {object} response.Response{data=model.User}
 // @Failure 500 {object} response.Response
 // @Router /admin/user/create [post]
 // @Security token
 func (ct *User) Create(c *gin.Context) {
-	f := &admin.UserForm{}
+	f := &admin.CreateUserForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestStatusChange, isValidAccountPassword, canManageAccount } from '../src/views/user/composables/accountActions.mjs'
+import { requestStatusChange, isValidAccountPassword, canManageAccount, buildCreateAccountPayload } from '../src/views/user/composables/accountActions.mjs'
 
 test('status changes are submitted without mutating the confirmed row; duplicate requests are rejected', async () => {
   const row = { id: 7, status: 1, username: 'operator' }
@@ -42,4 +42,13 @@ test('account management rejects self, missing identity and invalid IDs', () => 
   assert.equal(canManageAccount({ id: 7 }, undefined), false)
   assert.equal(canManageAccount({ id: 0 }, 7), false)
   assert.equal(canManageAccount({ username: 'operator' }, 7), false)
+})
+
+test('account creation sends one valid password and omits UI-only fields', () => {
+  const account = { username: 'operator', group_id: 1, status: 1, is_admin: false }
+  const form = { ...account, password: 'some-password', confirmPassword: 'some-password', withoutLocalPassword: false }
+  assert.deepEqual(buildCreateAccountPayload(form), { ...account, password: 'some-password' })
+  assert.equal(buildCreateAccountPayload({ ...form, confirmPassword: 'different' }), null)
+  assert.equal(buildCreateAccountPayload({ ...form, password: '', confirmPassword: '' }), null)
+  assert.deepEqual(buildCreateAccountPayload({ ...form, withoutLocalPassword: true }), account)
 })

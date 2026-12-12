@@ -24,3 +24,12 @@ export function canManageAccount(row, currentId) {
   return Number.isSafeInteger(currentId) && currentId > 0 &&
     Number.isSafeInteger(row?.id) && row.id > 0 && row.id !== currentId
 }
+
+// Only the creation request carries a local password. Never send the confirmation
+// field or an old password after the administrator chooses passwordless provisioning.
+export function buildCreateAccountPayload(form) {
+  const { password, confirmPassword, withoutLocalPassword, ...account } = form
+  if (withoutLocalPassword === true) return account
+  if (!isValidAccountPassword(password) || password !== confirmPassword) return null
+  return { ...account, password }
+}

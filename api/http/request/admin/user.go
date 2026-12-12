@@ -8,7 +8,6 @@ type UserForm struct {
 	Id       uint   `json:"id"`
 	Username string `json:"username" validate:"required,gte=2,lte=32"`
 	Email    string `json:"email"` //validate:"required,email" email
-	//Password string           `json:"password" validate:"required,gte=4,lte=20"`
 	Nickname string           `json:"nickname"`
 	Avatar   string           `json:"avatar"`
 	GroupId  uint             `json:"group_id" validate:"required"`
@@ -41,6 +40,20 @@ func (uf *UserForm) ToUser() *model.User {
 	user.Status = uf.Status
 	user.Remark = uf.Remark
 	return user
+}
+
+// CreateUserForm accepts a local password only when creating an account.
+// Omitting it preserves pre-provisioned SSO accounts and leaves no local credential.
+type CreateUserForm struct {
+	UserForm
+	Password string `json:"password,omitempty" validate:"omitempty,gte=4,lte=32"`
+}
+
+func (f *CreateUserForm) ToUser() *model.User {
+	u := f.UserForm.ToUser()
+	u.Id = 0
+	u.Password = f.Password
+	return u
 }
 
 type PageQuery struct {

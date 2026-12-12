@@ -10,6 +10,20 @@
       <el-form-item :label="T('Nickname')" prop="nickname">
         <el-input v-model="form.nickname"></el-input>
       </el-form-item>
+      <template v-if="!isEditing">
+        <el-form-item :label="T('Password')" prop="password" v-if="!form.withoutLocalPassword">
+          <el-input v-model="form.password" type="password" show-password autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item :label="T('ConfirmPassword')" prop="confirmPassword" v-if="!form.withoutLocalPassword">
+          <el-input v-model="form.confirmPassword" type="password" show-password autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item>
+          <div>
+            <el-checkbox v-model="form.withoutLocalPassword" @change="clearLocalPassword">{{ T('AccountWithoutLocalPassword') }}</el-checkbox>
+            <p class="password-help">{{ T('AccountWithoutLocalPasswordHelp') }}</p>
+          </div>
+        </el-form-item>
+      </template>
       <el-form-item :label="T('Group')" prop="group_id">
         <el-select v-model="form.group_id">
           <el-option
@@ -61,11 +75,20 @@
   const isEditing = Number(route.params.id) > 0
   const canManageAccess = computed(() => !isEditing || canManageAccount(item.value, userStore.id))
 
+  const clearLocalPassword = () => {
+    form.value.password = ''
+    form.value.confirmPassword = ''
+  }
+
   const { root, rules, validate, submit, submitting, cancel } = useSubmit(form, route.params.id, ready)
 
 </script>
 
 <style lang="scss" scoped>
-.form-card {
+.password-help {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 </style>

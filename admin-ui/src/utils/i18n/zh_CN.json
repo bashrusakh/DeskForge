@@ -969,4 +969,11 @@
   "AccountSelfProtection": {
     "One": "不能禁用、降级或删除自己的账户。"
   }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "创建无本地密码的账户（SSO）"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "仅在账户通过外部身份提供商登录时使用。"
+  }
 }
