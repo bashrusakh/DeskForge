@@ -23,7 +23,7 @@ workflow in your own RustDesk fork.
 | `api/` | Go REST API (Gin + GORM): auth, users, address book, audit, client builds |
 | `admin-ui/` | Vue 3 + Element Plus admin panel, served at `/admin/` |
 | `libs/hbb_common/` | Shared Rust library (tracked copy of our fork, with patches) |
-| `docker/` | Single-image (s6-overlay) packaging and compose file |
+| `docker/` | Single-image (s6-overlay) packaging and source-build Compose overlay |
 
 `github-build/`, `rdgen/`, `win-builder/` and `offline-kit/` are reference or historical
 material, not part of the running system.
@@ -46,20 +46,39 @@ remote scripts, HA, backup/restore.
 ## Quick start
 
 ```bash
-git clone https://github.com/bashrusakh/DeskForge.git
-cd DeskForge
-cp .env.example .env            # set SECRET_ENCRYPTION_KEY at least
-cd docker
-# in docker-compose.yml: set RUSTDESK_API_JWT_KEY and replace the
-# localhost addresses with your server's public address
-docker compose up -d
-docker compose exec rustdesk cat /data/id_ed25519.pub   # server public key
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh
 ```
 
+- This installs the official `ghcr.io/bashrusakh/deskforge:latest` image and Compose
+  files under `/opt/stacks/deskforge`; it does not install Docker. Installer details,
+  configuration, upgrades, and migration limitations are in
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+- To configure operational addresses, edit `/opt/stacks/deskforge/.env` with
+  `sudoedit`; set them to addresses clients can reach. The installer makes this
+  directory root-only, so run Compose through a root shell:
+
+  ```bash
+  sudoedit /opt/stacks/deskforge/.env
+  sudo sh -c 'cd /opt/stacks/deskforge && docker compose up -d'
+  ```
+- To pin a specific published commit instead of `latest`, change the Compose image to
+  `ghcr.io/bashrusakh/deskforge:sha-<full-commit-sha>`.
 - **Admin panel:** `http://your-server:21114/admin/`, login `admin`; the generated
-  password is printed once in the container log (`docker compose logs | grep "Admin Password"`).
+  password is printed once in the container log:
+  `sudo sh -c 'cd /opt/stacks/deskforge && docker compose logs | grep "Admin Password"'`.
 - **RustDesk client:** ID server `your-server:21116`, relay `your-server:21117`,
-  API `http://your-server:21114`, key = the public key printed above.
+  API `http://your-server:21114`, key = the server public key at
+  `/opt/stacks/deskforge/data/server/id_ed25519.pub` (read it with
+  `sudo cat /opt/stacks/deskforge/data/server/id_ed25519.pub`).
+
+### Moving from RustDesk OSS or SCTGDesk
+
+Only the server identity keypair can be carried over: back up the old installation,
+stop it, and copy `id_ed25519` plus `id_ed25519.pub` into
+`/opt/stacks/deskforge/data/server/` **before** running the installer. Do not copy
+the old database or API data; accounts, address books, and other application data
+do not migrate. See [the migration steps and rollback notes](docs/DEPLOYMENT.md#moving-an-existing-installation),
+including the [SCTGDesk server](https://github.com/sctg-development/sctgdesk-server) case.
 
 All settings are documented in [`.env.example`](.env.example); details, upgrade notes and
 the custom-builder address settings are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
@@ -79,7 +98,8 @@ the custom-builder address settings are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.
 
 | Task | Directory | Command |
 | --- | --- | --- |
-| Full image | `docker/` | `docker compose build && docker compose up -d` |
+| Published image | repository root | `docker compose pull && docker compose up -d` |
+| Source build | repository root | see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#source-build) |
 | API dev stack | `api/` | `docker compose -f docker-compose-dev.yaml up -d` |
 | Rust server | `server/` | `cargo build --release && cargo clippy && cargo test` |
 | Go API | `api/` | `go build -o release/apimain cmd/apimain.go` |

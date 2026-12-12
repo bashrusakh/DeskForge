@@ -43,12 +43,15 @@ Production base images are pinned by both version and digest; the s6-overlay rel
 
 ## Verification Commands
 
-```bash
-# Build
-cd docker && docker compose build --no-cache
+From a clean checkout, first create the repository-root `.env` from `.env.example` and
+set a unique nonempty `RUSTDESK_API_JWT_KEY`; see [deployment setup](DEPLOYMENT.md).
 
-# Run
-docker compose up -d
+```bash
+# Build the source image from repository root
+docker compose -f compose.yaml -f docker/compose.source.yaml build rustdesk
+
+# Run the already-built local image without pulling the published image
+docker compose -f compose.yaml -f docker/compose.source.yaml up --no-build --pull never -d
 
 # Health check
 docker compose ps

@@ -1,0 +1,27 @@
+networks:
+  rustdesk-net:
+    external: false
+
+volumes:
+  rdgen-data:
+
+services:
+  rustdesk:
+    image: ghcr.io/bashrusakh/deskforge:latest
+    env_file:
+      - .env
+    ports:
+      - 21114:21114
+      - 21115:21115
+      - 21116:21116
+      - 21116:21116/udp
+      - 21117:21117
+      - 21118:21118
+    volumes:
+      - ./data/server:/data
+      - ./data/api:/app/data
+      - ./data/uploads:/app/resources/public/upload
+      - rdgen-data:/rdgen-data
+    networks:
+      - rustdesk-net
+    restart: unless-stopped
