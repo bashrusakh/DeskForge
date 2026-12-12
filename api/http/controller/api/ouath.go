@@ -61,40 +61,39 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 	})
 }
 
-func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken) {
+func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken, string) {
 	var u *model.User
-	var ut *model.UserToken
 	q := &api.OidcAuthQuery{}
 
 	if err := c.ShouldBindQuery(q); err != nil {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+": "+err.Error())
-		return nil, nil
+		return nil, nil, ""
 	}
 
 	//  OAuth
 	v := service.AllService.OauthService.GetOauthCache(q.Code)
 	if v == nil {
 		response.Error(c, response.TranslateMsg(c, "OauthExpired"))
-		return nil, nil
+		return nil, nil, ""
 	}
 
 	//  UserId  0пјЊ
 	if v.UserId == 0 {
 		//fix: 1.4.2 webclient oidc
 		c.JSON(http.StatusOK, gin.H{"message": "Authorization in progress, please login and bind", "error": "No authed oidc is found"})
-		return nil, nil
+		return nil, nil, ""
 	}
 
 	u = service.AllService.UserService.InfoById(v.UserId)
-	if u == nil {
+	if u == nil || u.Id == 0 || !service.AllService.UserService.CheckUserEnable(u) {
 		response.Error(c, response.TranslateMsg(c, "UserNotFound"))
-		return nil, nil
+		return nil, nil, ""
 	}
 
 	//  OAuth
 	service.AllService.OauthService.DeleteOauthCache(q.Code)
 
-	ut = service.AllService.UserService.Login(u, &model.LoginLog{
+	ut, challenge, err := service.AllService.UserService.BeginLogin(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   v.DeviceType,
 		DeviceId: v.Id,
@@ -104,12 +103,12 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken)
 		Platform: v.DeviceOs,
 	})
 
-	if ut == nil {
+	if err != nil {
 		response.Error(c, response.TranslateMsg(c, "LoginFailed"))
-		return nil, nil
+		return nil, nil, ""
 	}
 
-	return u, ut
+	return u, ut, challenge
 }
 
 // OidcAuthQuery exchanges a completed OIDC authorization state for a login token.
@@ -121,7 +120,11 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken)
 // @Failure 400 {object} response.ErrorResponse "OIDC authorization query failed"
 // @Router /oidc/auth-query [get]
 func (o *Oauth) OidcAuthQuery(c *gin.Context) {
-	u, ut := o.OidcAuthQueryPre(c)
+	u, ut, challenge := o.OidcAuthQueryPre(c)
+	if challenge != "" {
+		writeMFAChallenge(c, u, challenge)
+		return
+	}
 	if u == nil || ut == nil {
 		return
 	}

@@ -84,7 +84,7 @@ func (ct *Login) Login(c *gin.Context) {
 		return
 	}
 
-	ut := service.AllService.UserService.Login(u, &model.LoginLog{
+	ut, challenge, err := service.AllService.UserService.BeginLogin(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   model.LoginLogClientWebAdmin,
 		Uuid:     "", //must be empty
@@ -93,7 +93,14 @@ func (ct *Login) Login(c *gin.Context) {
 		Platform: f.Platform,
 	})
 
-	// пјЊ
+	if err != nil {
+		response.Fail(c, 101, "Login failed")
+		return
+	}
+	if challenge != "" {
+		responseMFARequired(c, challenge)
+		return
+	}
 	loginLimiter.RemoveAttempts(clientIp)
 	responseLoginSuccess(c, u, ut.Token)
 }
@@ -237,7 +244,11 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 // @Router /admin/oidc/auth-query [get]
 func (ct *Login) OidcAuthQuery(c *gin.Context) {
 	o := &api.Oauth{}
-	u, ut := o.OidcAuthQueryPre(c)
+	u, ut, challenge := o.OidcAuthQueryPre(c)
+	if challenge != "" {
+		responseMFARequired(c, challenge)
+		return
+	}
 	if ut == nil {
 		return
 	}
@@ -250,4 +261,29 @@ func responseLoginSuccess(c *gin.Context, u *model.User, token string) {
 	lp.Token = token
 	lp.RouteNames = service.AllService.UserService.RouteNames(u)
 	response.Success(c, lp)
+}
+
+func responseMFARequired(c *gin.Context, challenge string) {
+	c.Header("Cache-Control", "no-store")
+	response.Success(c, gin.H{"mfa_required": true, "challenge": challenge})
+}
+
+// VerifyMFA completes a password or OIDC login; the challenge is not a token.
+func (ct *Login) VerifyMFA(c *gin.Context) {
+	var f struct {
+		Challenge string `json:"challenge"`
+		Code string `json:"code"`
+	}
+	if err := c.ShouldBindJSON(&f); err != nil {
+		response.Fail(c, 101, "Invalid verification")
+		return
+	}
+	u, ut, err := service.AllService.UserService.FinishLogin(f.Challenge, f.Code)
+	if err != nil {
+		response.Fail(c, 101, service.ErrMFA.Error())
+		return
+	}
+	global.LoginLimiter.RemoveAttempts(c.ClientIP())
+	c.Header("Cache-Control", "no-store")
+	responseLoginSuccess(c, u, ut.Token)
 }
