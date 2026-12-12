@@ -198,7 +198,6 @@ Historical reference: `rdgen/.github/workflows/generator-windows.yml` — not th
 ### Findings
 
 Current findings are tracked in GitHub Issues: [#110](https://github.com/bashrusakh/DeskForge/issues/110),
-[#111](https://github.com/bashrusakh/DeskForge/issues/111),
 [#112](https://github.com/bashrusakh/DeskForge/issues/112), and
 [#113](https://github.com/bashrusakh/DeskForge/issues/113).
 Historical tracker IDs and descriptions remain available in the
