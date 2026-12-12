@@ -59,10 +59,10 @@ no_start() { if grep -Eq ' (pull|up --no-build -d)$' "$TMP/log"; then echo 'unex
 # Fresh install and rerun: same files, key, modes, inode and data.
 D=$TMP/fresh/deskforge
 run "$D" >"$TMP/fresh.out"
-grep -Fq 'Admin panel (default): http://<server-ip>:21114/admin/' "$TMP/fresh.out"
-grep -Fq 'Login (default):       admin' "$TMP/fresh.out"
-grep -Fq "Install directory:     $D" "$TMP/fresh.out"
-grep -Fq 'JWT secret:            generated in .env' "$TMP/fresh.out"
+printf '%s\n' 'Admin panel (default): http://<server-ip>:21114/admin/' 'Login (default):       admin' \
+    "Install directory:     $D" 'JWT secret:            generated in .env' >"$TMP/summary.expected"
+sed -n '/^Admin panel (default):/,+3p' "$TMP/fresh.out" >"$TMP/summary.actual"
+cmp "$TMP/summary.expected" "$TMP/summary.actual"
 grep -Fq "docker compose --project-directory '$D' logs | grep \"Admin Password\"" "$TMP/fresh.out"
 grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
 jwt=$(sed -n 's/^RUSTDESK_API_JWT_KEY=//p' "$D/.env")

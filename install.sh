@@ -88,10 +88,10 @@ fi
 compose pull
 compose up --no-build -d
 printf '\nDeskForge started.\n\n'
-printf 'Admin panel (default): http://<server-ip>:21114/admin/\n'
-printf 'Login (default):       admin\n'
-printf 'Install directory:     %s\n' "$INSTALL_DIR"
-printf 'JWT secret:            %s in .env\n' "$jwt_status"
+printf '%-22s %s\n' 'Admin panel (default):' 'http://<server-ip>:21114/admin/' \
+    'Login (default):' 'admin' \
+    'Install directory:' "$INSTALL_DIR" \
+    'JWT secret:' "$jwt_status in .env"
 printf '\nInitial admin password:\n'
 quoted_dir=$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")
 printf '  %sdocker compose --project-directory '\''%s'\'' logs | grep "Admin Password"\n' "$sudo_prefix" "$quoted_dir"
