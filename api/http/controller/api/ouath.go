@@ -72,7 +72,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 
 	//  OAuth
 	v := service.AllService.OauthService.GetOauthCache(q.Code)
-	if v == nil {
+	if v == nil || v.Action != service.OauthActionTypeLogin {
 		response.Error(c, response.TranslateMsg(c, "OauthExpired"))
 		return nil, nil, ""
 	}

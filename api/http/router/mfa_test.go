@@ -1,0 +1,182 @@
+package router
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/nicksnyder/go-i18n/v2/i18n"
+	"github.com/pquerna/otp/totp"
+	"github.com/sirupsen/logrus"
+	"golang.org/x/text/language"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/controller/api"
+	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/lib/jwt"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/service"
+	"rustdesk-server/api/utils"
+)
+
+func TestAccountMFALoginRoutes(t *testing.T) {
+	t.Setenv("SECRET_ENCRYPTION_KEY", "mfa-route-test-key")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}); err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldServices, oldConfig, oldJWT := service.DB, service.AllService, service.Config, service.Jwt
+	oldGlobalConfig, oldGlobalJWT := global.Config, global.Jwt
+	oldLimiter, oldLogger, oldLocalizer, oldValidator := global.LoginLimiter, global.Logger, global.Localizer, global.Validator.ValidStruct
+	t.Cleanup(func() {
+		service.DB, service.AllService, service.Config, service.Jwt = oldDB, oldServices, oldConfig, oldJWT
+		global.Config, global.Jwt = oldGlobalConfig, oldGlobalJWT
+		global.LoginLimiter, global.Logger, global.Localizer, global.Validator.ValidStruct = oldLimiter, oldLogger, oldLocalizer, oldValidator
+	})
+	global.Config = config.Config{App: config.App{TokenExpire: time.Hour}}
+	global.Jwt = jwt.NewJwt("route-test-jwt", time.Hour)
+	global.Logger = logrus.New()
+	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 10, BanThreshold: 20})
+	global.Validator.ValidStruct = func(*gin.Context, interface{}) []string { return nil }
+	bundle := i18n.NewBundle(language.English)
+	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}); err != nil {
+		t.Fatal(err)
+	}
+	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
+	service.DB, service.Config, service.Jwt = db, &global.Config, global.Jwt
+	service.AllService = &service.Service{UserService: &service.UserService{}, OauthService: &service.OauthService{}}
+
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := utils.EncryptSecret(key.Secret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, err := utils.EncryptPassword("valid-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes, hashes []string
+	for _, ch := range []string{"a", "b", "c", "d"} {
+		code := strings.Repeat(ch, 32)
+		digest := sha256.Sum256([]byte(code))
+		codes = append(codes, code)
+		hashes = append(hashes, hex.EncodeToString(digest[:]))
+	}
+	isAdmin := true
+	u := &model.User{Username: "test", Password: password, IsAdmin: &isAdmin,
+		Status: model.COMMON_STATUS_ENABLE, MFASecret: seed, MFARecovery: strings.Join(hashes, ",")}
+	if err := db.Create(u).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	LoginBind(r.Group("/api/admin"))
+	r.POST("/api/login", (&api.Login{}).Login)
+	r.GET("/api/oidc/auth-query", (&api.Oauth{}).OidcAuthQuery)
+	r.GET("/protected", middleware.BackendUserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := func(method, path, body string) map[string]interface{} {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		var result map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatalf("%s %s: %v: %s", method, path, err, w.Body.String())
+		}
+		return result
+	}
+	checkProtected := func(token string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		req.Header.Set("api-token", token)
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("protected status %d, want %d", w.Code, want)
+		}
+		if want == http.StatusOK && !strings.Contains(w.Body.String(), "\"code\":403") {
+			t.Fatal("challenge authorized")
+		}
+	}
+
+	for i, entry := range []struct {
+		path string
+		native bool
+		oidc bool
+	}{
+		{"/api/admin/login", false, false},
+		{"/api/login", true, false},
+		{"/api/admin/oidc/auth-query", false, true},
+		{"/api/oidc/auth-query", true, true},
+	} {
+		var first map[string]interface{}
+		if entry.oidc {
+			state := "mfa-test-" + codes[i]
+			service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
+				UserId: u.Id, Action: service.OauthActionTypeLogin,
+			}, 0)
+			first = request(http.MethodGet, entry.path+"?code="+state, "")
+		} else {
+			first = request(http.MethodPost, entry.path, `{"username":"test","password":"valid-password","type":"account"}`)
+		}
+		var challenge string
+		if entry.native {
+			if first["type"] != "email_check" || first["tfa_type"] != "tfa_check" || first["access_token"] != nil {
+				t.Fatalf("native first factor returned wrong response: %v", first)
+			}
+			challenge, _ = first["secret"].(string)
+		} else {
+			data, _ := first["data"].(map[string]interface{})
+			if data["mfa_required"] != true || data["token"] != nil {
+				t.Fatalf("web first factor returned wrong response: %v", first)
+			}
+			challenge, _ = data["challenge"].(string)
+		}
+		if challenge == "" {
+			t.Fatal("missing challenge")
+		}
+		var count int64
+		if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || count != int64(i) {
+			t.Fatalf("token issued before second factor: count=%d, err=%v", count, err)
+		}
+		checkProtected(challenge, http.StatusOK)
+
+		var token string
+		if entry.native {
+			payload, _ := json.Marshal(map[string]string{"type": "email_code", "secret": challenge, "tfaCode": codes[i]})
+			result := request(http.MethodPost, "/api/login", string(payload))
+			token, _ = result["access_token"].(string)
+		} else {
+			payload, _ := json.Marshal(map[string]string{"challenge": challenge, "code": codes[i]})
+			result := request(http.MethodPost, "/api/admin/login/2fa", string(payload))
+			data, _ := result["data"].(map[string]interface{})
+			token, _ = data["token"].(string)
+		}
+		if token == "" {
+			t.Fatalf("second factor did not issue token for %s", entry.path)
+		}
+		checkProtected(token, http.StatusNoContent)
+	}
+}
