@@ -64,6 +64,13 @@ func runACME(handler http.Handler, rawDomain string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	tlsServer.TLSConfig.MinVersion = tls.VersionTLS12
+	getCertificate := tlsServer.TLSConfig.GetCertificate
+	tlsServer.TLSConfig.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if !strings.EqualFold(hello.ServerName, domain) {
+			return nil, errors.New("unconfigured TLS hostname")
+		}
+		return getCertificate(hello)
+	}
 
 	plain, err := net.Listen("tcp", ":80")
 	if err != nil {

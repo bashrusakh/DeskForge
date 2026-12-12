@@ -58,8 +58,9 @@ Let's Encrypt. Both use the same persistent data and image.
 
 For standalone, keep a valid `.env` with a unique JWT key, set
 `DESKFORGE_DOMAIN=desk.example.org`, point public DNS to the server, and allow inbound
-TCP 80/443 in addition to the RustDesk ports. Ports 80/443 must be free. Download
-`compose.standalone.yaml` beside `.env` and run:
+TCP 80/443 in addition to the RustDesk ports. Ports 80/443 must be free. Start with a prepared deployment directory (the installer uses the default HTTP
+Compose file; set the domain only after preparing `.env` and stopping the HTTP
+deployment). Download `compose.standalone.yaml` beside `.env` and run:
 
 ```bash
 docker compose -f compose.standalone.yaml up -d
