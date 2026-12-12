@@ -4,7 +4,7 @@
 
 **Self-hosted, RustDesk-compatible server in a single Docker image**
 
-ID/relay servers · REST API · web admin panel · custom Windows client builder
+ID/relay servers · REST API · web admin panel · custom client builder
 
 [![License](https://img.shields.io/badge/License-AGPL--3.0-14b8a6?style=for-the-badge)](LICENSE)
 [![Stack](https://img.shields.io/badge/Stack-Rust_%7C_Go_%7C_Vue_3-64748b)](AGENTS.md)
@@ -12,14 +12,14 @@ ID/relay servers · REST API · web admin panel · custom Windows client builder
 </div>
 
 DeskForge runs the RustDesk backend on your own server with a browser admin panel.
-It can also build a branded Windows client through GitHub Actions in your RustDesk fork.
+It can also build branded Windows and Linux clients through GitHub Actions in your RustDesk fork.
 
 ## Features
 
 - Users, groups, tags, personal/shared address books, guest sharing, and audit log
 - JWT, OAuth (GitHub, Google, OIDC), LDAP, captcha, and brute-force protection
 - English, Russian, and Chinese admin UI with light/dark themes
-- Custom Windows client builder (Linux and Android builds are not enabled)
+- Custom Windows x64 and Linux x64 client builder (Android is not enabled)
 
 Not implemented compared with RustDesk Pro: 2FA, RBAC, session recording, device policy,
 remote scripts, HA, and backup/restore.
@@ -39,6 +39,10 @@ curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.s
 
 For runtime configuration, upgrades, and migration from RustDesk OSS or SCTGDesk, see
 [Deployment](docs/DEPLOYMENT.md).
+
+## Build your own client
+
+[Client Builder — setup and usage](github-build/README.md) explains how to connect your GitHub repository, configure builds, customize a client, and download the result.
 
 ## Contributing
 
