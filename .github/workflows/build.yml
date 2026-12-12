@@ -20,6 +20,7 @@ on:
       - "compose.yaml"
       - ".env.example"
       - "install.sh"
+      - "tests/**"
       - ".github/workflows/**"
   pull_request:
     paths:
@@ -39,6 +40,7 @@ on:
       - "compose.yaml"
       - ".env.example"
       - "install.sh"
+      - "tests/**"
       - ".github/workflows/**"
   workflow_dispatch:
 
@@ -66,6 +68,15 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: go build -o /tmp/deskforge-apimain ./cmd/apimain.go
+
+  installer:
+    name: Installer checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh tests/install_test.sh
 
   admin-ui:
     name: Admin UI build

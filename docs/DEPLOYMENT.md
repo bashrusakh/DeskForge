@@ -4,26 +4,19 @@ Variable defaults are in [`.env.example`](../.env.example).
 
 ## Fresh install
 
-Install Docker Engine with Compose v2 and start the daemon. The installer needs `curl`
-and access to the Docker daemon: run it as root (`sudo sh`), or as an account in the
-`docker` group. Docker group access is root-equivalent on the host, so only trusted
-administrators should have it. It pulls `ghcr.io/bashrusakh/deskforge:latest` and starts
-DeskForge from `/opt/stacks/deskforge/`; override the location with an absolute
-`DESKFORGE_INSTALL_DIR` without `.`/`..` components, for example
-`... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
+Install Docker Engine with Compose v2 and start the daemon. The installer needs:
 
-The installer uses ordinary Linux filesystem access. The install directory only has to
-be writable and traversable by the invoking account (directly, through its group, or with
-ACLs); it does not have to be root-owned, and existing user-owned or group-administered
-directories are used as-is. It never changes the owner or mode of an existing directory.
-A new install directory is `700`, a new `compose.yaml` is `644`, a new `.env` is `600`,
-and new `data/` directories are `700`.
-Re-running the installer preserves existing `compose.yaml`, `.env` content, the JWT key
-and data; `.env` is only rewritten when a JWT key must be generated or replaced. A
-rewritten `.env` is installed `600`, or `640` when its original group is preserved and
-was group-readable; group/other write and other read are always removed. Root can
-preserve owner and group; a non-root rewrite can change them. See
-[Configuration trust model](#configuration-trust-model).
+- **Docker access** - run as root (`sudo sh`) or as an account in the `docker` group.
+  Docker access is root-equivalent; only trusted administrators should have it.
+- **Install-directory access** - the install directory must be writable and traversable
+  by the invoking account (owner, group or ACL). It does not have to be root-owned, and
+  existing directories keep their owner and mode.
+- **`.env` holds secrets** - it contains the JWT key, is created `600`, and is only
+  rewritten when a JWT must be generated or replaced.
+
+It pulls `ghcr.io/bashrusakh/deskforge:latest` and starts DeskForge from
+`/opt/stacks/deskforge/`; override with an absolute `DESKFORGE_INSTALL_DIR` (no `.`/`..`
+components), for example `... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
 
 Edit configuration and restart with (prefix with `sudo` when the files are root-owned):
 
@@ -56,35 +49,17 @@ through the host firewall and any upstream firewall. The default publishes TCP 2
 
 ## Configuration trust model
 
-`compose.yaml` and `.env` in the install directory are trusted local configuration.
-Whoever can write them chooses the image, mounts, ports and environment, and Docker
-access is already root-equivalent on the host. Treat the install directory as
-administrator-only (no other-write, and only a trusted group for shared administration).
+`compose.yaml` and `.env` are trusted local configuration: whoever can write them, or use
+Docker, can control the containers, which is root-equivalent on the host. Keep the install
+directory administrator-only.
 
-The installer enforces Docker daemon access and the Compose v2 plugin, write access to
-the install directory, no symlinks at the paths it writes (`compose.yaml`, `.env`,
-`data/` and its subdirectories, or the install directory itself), regular file/directory
-types, a valid Compose configuration, and a nonempty non-placeholder JWT key in `.env`
-(it generates a random key when the value is missing, blank or the legacy placeholder; it
-does not verify uniqueness of a user-supplied value).
-
-Parent components of the install path are resolved with normal Linux semantics, so point
-`DESKFORGE_INSTALL_DIR` at a trusted location; no owner checks are performed.
-
-It deliberately does not enforce ownership or modes of existing directories, ACLs beyond
-the invoking account's own access, whether other accounts can read an unchanged `.env`
-(it warns), or the trustworthiness of the Docker daemon, which is shared with everything
-else on the host. `.env` holds the JWT key: keep it `600`, or `640` for a trusted
-administrator group. When a JWT is generated or replaced, `.env` is rewritten with a safe
-mode: never group/other-write or other-read, group-read only if the original group is
-preserved, otherwise `600` with a warning. The `data/` directories hold the server
-identity private key and the database; they are created `700`, and the container (running
-as root) writes them regardless of which account installed the stack. For shared
-administration, either give the administrator group access to `data/` yourself or use
-`sudo` for data operations; the installer never changes the ownership of existing data
-directories. If `data/` exists but its subdirectories cannot be created by the invoking
-account, it warns and continues, since the container runs as root and Docker creates
-missing bind sources at `up`.
+The installer checks Docker access, install-directory access, and that the paths it writes
+are not symlinks; it never changes the ownership or mode of existing directories. Parent
+components of the install path follow normal Linux semantics and must be trusted. Shared
+administrators either share `data/` by setup or use `sudo` for data; existing data
+ownership is never changed. A rewritten `.env` is set to `600` (shared administrators can
+`chmod 640`); the in-place update keeps owner, group and ACLs but is not atomic, and the
+replace fallback used when it cannot be tightened changes owner and drops ACLs.
 
 ## Updates and backups
 
