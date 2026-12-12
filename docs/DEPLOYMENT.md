@@ -45,8 +45,9 @@ through the host firewall and any upstream firewall. The default publishes TCP 2
 21115, 21116, 21117, 21118 and UDP 21116; relay WebSocket port 21119 is not published.
 
 Keep the deployment directory and `.env` accessible only to trusted administrators.
-Docker access is root-equivalent for a standard rootful daemon. The installer
-does not manage ownership, group permissions or ACLs.
+Docker access is root-equivalent for a standard rootful daemon. New data directories
+use mode `770`; when run as root, the installer uses the deployment directory's owner
+and group. Existing permissions and ownership are unchanged.
 
 ## Updates and backups
 
@@ -85,8 +86,9 @@ approval, first build and downloads.
 
 ### RustDesk OSS or SCTGDesk to DeskForge
 
-Only the server identity keys migrate; DeskForge creates a fresh database, not accounts,
-groups, or address books. Back up and stop the old service. Find both key files in its
+Transfer only `id_ed25519` and `id_ed25519.pub`. Database migration is not supported;
+do not transfer the old databases, `.env`, or JWT secret. Back up and stop the old
+service. Find both key files in its
 actual data storage: common container paths are classic OSS `/root`, OSS s6 `/data`, and
 SCTGDesk `/usr/local/share/sctgdesk`. A bind mount uses its host path. For a named volume,
 copy both files from the stopped container into a private host directory, using the actual
@@ -128,8 +130,8 @@ restarting the old service with its original data and configuration.
 
 Back up `.env` and data, then run the current root `compose.yaml` from the directory
 containing the existing `.env`, `data/server`, `data/api`, and `data/uploads`. Preserve
-the JWT key/settings; move needed values formerly supplied by the old Compose file into
-`.env` using the template above. Use the old Compose project name so its named volumes are reused
+the JWT and `SECRET_ENCRYPTION_KEY` (if configured); move needed values formerly
+supplied by the old Compose file into `.env` using the template above. Use the old Compose project name so its named volumes are reused
 (for the former `docker/docker-compose.yml` run from `docker/`, commonly `docker`; check
 the actual name).
 
