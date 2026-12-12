@@ -77,7 +77,6 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          command -v jq
           docker compose version
           sh tests/install_test.sh
 

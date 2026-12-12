@@ -4,20 +4,18 @@ Variable defaults are in [`.env.example`](../.env.example).
 
 ## Fresh install
 
-Install Docker Engine with Compose v2, start the daemon, and ensure `curl` and `jq`
-are installed. The installer needs:
+Install Docker Engine with Compose v2 and `curl`. Run the installer from the
+[README](../README.md#quick-start) with access to Docker and permission to create
+missing files in the chosen directory. Use sudo if needed. The default is
+`/opt/stacks/deskforge/`; override with an absolute `DESKFORGE_INSTALL_DIR`,
+for example `... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
 
-- **Docker access** - run as root (`sudo sh`) or as an account in the `docker` group.
-  Docker access is root-equivalent; only trusted administrators should have it.
-- **Install-directory access** - the install directory must be writable and traversable
-  by the invoking account (owner, group or ACL). It does not have to be root-owned, and
-  existing directories keep their owner and mode.
-- **`.env` holds secrets** - it contains the JWT key, is created `600`, and is only
-  rewritten when a JWT must be generated or replaced.
-
-It pulls `ghcr.io/bashrusakh/deskforge:latest` and starts DeskForge from
-`/opt/stacks/deskforge/`; override with an absolute `DESKFORGE_INSTALL_DIR` (no `.`/`..`
-components), for example `... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
+The installer creates missing configuration files, generates a unique JWT for a
+new `.env` (mode `600`), validates Compose, pulls the image and starts the service.
+It never rewrites existing Compose or `.env` files or changes their permissions.
+If an existing `.env` has no usable JWT, set `RUSTDESK_API_JWT_KEY` manually
+(for example, generate a key with `openssl rand -hex 32`) before retrying.
+Custom Compose environment overrides are managed by the administrator.
 
 Edit configuration and restart with (prefix with `sudo` when the files are root-owned):
 
@@ -28,10 +26,8 @@ sudo sh -c 'cd /opt/stacks/deskforge && docker compose up -d'
 
 Set remote `RUSTDESK_API_RUSTDESK_*` addresses in `.env` to values clients can reach;
 `RELAY` may remain blank or name the externally reachable relay. Use `https://`/`wss://`
-only when TLS is configured. The installer generates a unique JWT key when the variable
-is missing, blank, or has the old shared placeholder; `.env` is the single active source
-and must contain `RUSTDESK_API_JWT_KEY`. Persistent
-directories are `data/server` (`/data`),
+only when TLS is configured. Keep the existing JWT on subsequent deployments.
+Persistent directories are `data/server` (`/data`),
 `data/api` (`/app/data`), and `data/uploads` (`/app/resources/public/upload`). Admin panel:
 `http://<host>:21114/admin/`, login `admin`. The generated password is printed once in
 the container log; retrieve it without exposing other log lines:
@@ -48,21 +44,9 @@ defined in the root [`compose.yaml`](../compose.yaml); allow the required TCP/UD
 through the host firewall and any upstream firewall. The default publishes TCP 21114,
 21115, 21116, 21117, 21118 and UDP 21116; relay WebSocket port 21119 is not published.
 
-## Configuration trust model
-
-`compose.yaml` and `.env` are trusted local configuration: whoever can write them, or use
-Docker, can control the containers, which is root-equivalent on the host. Keep the install
-directory administrator-only.
-
-The installer checks Docker access, install-directory access, and that the paths it writes
-are not symlinks; it never changes the ownership or mode of existing directories. Parent
-components of the install path follow normal Linux semantics and must be trusted. Shared
-administrators either share `data/` by setup or use `sudo` for data; existing data
-ownership is never changed. When repairing a JWT, the installer stages a replacement with the existing group and
-permissions (including ACLs where supported), removes other access, and restores the
-original file if Compose validation fails. A non-root rewrite can change the owner.
-A forced termination or power loss during replacement may leave the original in the
-private `.install.*` directory; recover it before restarting the installer.
+Keep the deployment directory and `.env` accessible only to trusted administrators.
+Docker access is root-equivalent for a standard rootful daemon. The installer
+does not manage ownership, group permissions or ACLs.
 
 ## Updates and backups
 
@@ -81,11 +65,9 @@ docker compose ps
 docker compose logs --tail=100
 ```
 
-Use sudo if required by your installation's file and Docker permissions. A failed
-`pull` leaves the running containers unchanged. A failed `up` after JWT repair can leave
-the running service using the previous key; fix the reported error and rerun until
-`up` succeeds (sessions may be invalidated meanwhile). Check that the
-container is healthy, open the admin panel, and verify client connectivity.
+Use sudo if required. Check that the container is healthy, open the admin panel,
+and verify client connectivity. If `pull` or `up` fails, correct the reported error
+and retry; the installer does not change existing configuration.
 The installer preserves an existing `compose.yaml`; review changes to the published
 Compose file separately rather than assuming a rerun updates it. For a fixed image
 version, replace `latest` with a published `sha-<full commit SHA>` tag in your Compose file.
