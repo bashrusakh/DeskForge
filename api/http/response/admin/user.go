@@ -3,13 +3,14 @@
 import "rustdesk-server/api/model"
 
 type LoginPayload struct {
-	Id         uint     `json:"id"`
-	Username   string   `json:"username"`
-	Email      string   `json:"email"`
-	Avatar     string   `json:"avatar"`
-	Token      string   `json:"token"`
-	RouteNames []string `json:"route_names"`
-	Nickname   string   `json:"nickname"`
+	Id               uint     `json:"id"`
+	Username         string   `json:"username"`
+	Email            string   `json:"email"`
+	Avatar           string   `json:"avatar"`
+	Token            string   `json:"token"`
+	RouteNames       []string `json:"route_names"`
+	Nickname         string   `json:"nickname"`
+	HasLocalPassword bool     `json:"has_local_password"`
 }
 
 func (lp *LoginPayload) FromUser(user *model.User) {
@@ -18,6 +19,7 @@ func (lp *LoginPayload) FromUser(user *model.User) {
 	lp.Email = user.Email
 	lp.Avatar = user.Avatar
 	lp.Nickname = user.Nickname
+	lp.HasLocalPassword = user.Password != ""
 }
 
 type UserOauthItem struct {

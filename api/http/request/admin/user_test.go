@@ -32,6 +32,11 @@ func TestChangeCurPasswordFormValidation(t *testing.T) {
 			valid: false,
 		},
 		{
+			name: "allows omitted old password for accounts without local credentials",
+			form: ChangeCurPasswordForm{NewPassword: "new-password"},
+			valid: true,
+		},
+		{
 			name: "keeps old password minimum length",
 			form: ChangeCurPasswordForm{
 				OldPassword: strings.Repeat("o", 3),

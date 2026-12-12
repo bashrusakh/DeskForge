@@ -963,4 +963,8 @@
   "AccountWithoutLocalPasswordHelp": {
     "One": "Используйте только для входа через внешний провайдер идентификации."
   }
+,
+  "AccountSetPassword": {
+    "One": "Установить пароль"
+  }
 }

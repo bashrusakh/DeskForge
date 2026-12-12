@@ -1320,4 +1320,8 @@
   "AccountWithoutLocalPasswordHelp": {
     "One": "Use only when the account will sign in through an external identity provider."
   }
+,
+  "AccountSetPassword": {
+    "One": "Set password"
+  }
 }

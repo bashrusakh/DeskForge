@@ -976,4 +976,8 @@
   "AccountWithoutLocalPasswordHelp": {
     "One": "仅在账户通过外部身份提供商登录时使用。"
   }
+,
+  "AccountSetPassword": {
+    "One": "设置密码"
+  }
 }
