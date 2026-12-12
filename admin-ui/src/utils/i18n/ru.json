@@ -447,7 +447,7 @@
     "One": "Пользователи"
   },
   "UserAdd": {
-    "One": "Добавить пользователя"
+    "One": "Создать пользователя"
   },
   "UserEdit": {
     "One": "Редактировать пользователя"
@@ -966,5 +966,63 @@
 ,
   "AccountSetPassword": {
     "One": "Установить пароль"
+  }
+,
+  "AccountIdentity": {
+    "One": "Учётная запись"
+  },
+  "AccountDisplayName": {
+    "One": "Отображаемое имя (необязательно)"
+  },
+  "AccountEmailOptional": {
+    "One": "Email (необязательно)"
+  },
+  "AccountCredentials": {
+    "One": "Данные для входа"
+  },
+  "AccountAccess": {
+    "One": "Права доступа"
+  },
+  "AccountAdminRoleHelp": {
+    "One": "Может управлять пользователями, устройствами, безопасностью и настройками сервера."
+  },
+  "AccountUserRoleHelp": {
+    "One": "Может работать со своими устройствами и доступными общими ресурсами."
+  },
+  "AccountChooseGroup": {
+    "One": "Выберите группу"
+  },
+  "AccountGroupsLoadError": {
+    "One": "Не удалось загрузить группы."
+  },
+  "AccountActive": {
+    "One": "Активен"
+  },
+  "AccountBlocked": {
+    "One": "Заблокирован"
+  },
+  "AccountManageStatusInList": {
+    "One": "Заблокировать или разблокировать аккаунт можно в списке пользователей."
+  },
+  "AccountActiveOnCreate": {
+    "One": "Новые учётные записи активны по умолчанию."
+  },
+  "AccountAdditionalOptions": {
+    "One": "Дополнительные параметры"
+  },
+  "AccountLoading": {
+    "One": "Загрузка учётной записи…"
+  },
+  "AccountLoadError": {
+    "One": "Не удалось загрузить учётную запись."
+  },
+  "AccountBlock": {
+    "One": "Заблокировать"
+  },
+  "AccountUnblock": {
+    "One": "Разблокировать"
+  },
+  "AccountBlockConfirm": {
+    "One": "Заблокировать учётную запись «{username}» и запретить вход?"
   }
 }
