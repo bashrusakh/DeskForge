@@ -955,5 +955,8 @@
   },
   "APIOnlineDevices": {
     "One": "API 心跳在线设备"
+  },
+  "AccountPasswordLength": {
+    "One": "请输入 4–32 个字符，UTF-8 编码不超过 72 字节。"
   }
 }

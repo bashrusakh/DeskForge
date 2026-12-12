@@ -41,6 +41,7 @@ export function useGetDetail (id) {
 
 export function useSubmit (form, id) {
   const root = ref(null)
+  const submitting = ref(false)
   const router = useRouter()
   const rules = reactive({
     username: [{ required: true, message: T('ParamRequired', { param: T('Username') }) }],
@@ -71,15 +72,17 @@ export function useSubmit (form, id) {
   const submitFunc = id > 0 ? submitUpdate : submitCreate
 
   const submit = async () => {
-    const v = await validate()
-    if (!v) {
-      return
-    }
-
-    const res = await submitFunc()
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      router.back()
+    if (submitting.value) return
+    submitting.value = true
+    try {
+      if (!await validate()) return
+      const res = await submitFunc()
+      if (res) {
+        ElMessage.success(T('OperationSuccess'))
+        router.back()
+      }
+    } finally {
+      submitting.value = false
     }
   }
 
@@ -92,6 +95,7 @@ export function useSubmit (form, id) {
     rules,
     validate,
     submit,
+    submitting,
     cancel,
   }
 }

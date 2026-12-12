@@ -942,5 +942,8 @@
   },
   "APIOnlineDevices": {
     "One": "Онлайн по API heartbeat"
+  },
+  "AccountPasswordLength": {
+    "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
   }
 }

@@ -1,6 +1,6 @@
 <template>
   <div class="form-card">
-    <el-form ref="root" label-width="120px" :model="form" :rules="rules">
+    <el-form ref="root" label-width="120px" :model="form" :rules="rules" :disabled="submitting">
       <el-form-item :label="T('Username')" prop="username">
         <el-input v-model="form.username"></el-input>
       </el-form-item>
@@ -37,7 +37,7 @@
       </el-form-item>
       <el-form-item>
         <el-button @click="cancel">{{ T('Cancel') }}</el-button>
-        <el-button @click="submit" type="primary">{{ T('Submit') }}</el-button>
+        <el-button @click="submit" type="primary" :loading="submitting">{{ T('Submit') }}</el-button>
       </el-form-item>
     </el-form>
   </div>
@@ -52,7 +52,7 @@
   const route = useRoute()
   const { form, item, getDetail, groupsList } = useGetDetail(route.params.id)
 
-  const { root, rules, validate, submit, cancel } = useSubmit(form, route.params.id)
+  const { root, rules, validate, submit, submitting, cancel } = useSubmit(form, route.params.id)
 
 </script>
 

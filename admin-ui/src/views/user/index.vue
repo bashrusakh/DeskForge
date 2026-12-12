@@ -59,7 +59,9 @@
                      v-model="row.status"
                      :active-value="ENABLE_STATUS"
                      :inactive-value="DISABLE_STATUS"
-                     @change="changeStatus(row)"
+                     :loading="pendingStatus.has(row.id)"
+                     :before-change="() => changeStatus(row)"
+                     @change="getList"
           ></el-switch>
         </template>
       </data-table>
@@ -82,7 +84,8 @@
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
   import { update } from '@/api/user'
   import { ElMessage } from 'element-plus'
-  import { onMounted, ref, watch } from 'vue'
+  import { onMounted, reactive, watch } from 'vue'
+  import { requestStatusChange } from './composables/accountActions.mjs'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
@@ -118,12 +121,15 @@
     label: T('User'),
   })
 
+  const pendingStatus = reactive(new Set())
   const changeStatus = async (row) => {
-    const res = await update(row).catch(_ => false)
-    if (res) {
+    const next = row.status === ENABLE_STATUS ? DISABLE_STATUS : ENABLE_STATUS
+    const accepted = await requestStatusChange(row, next, pendingStatus, update)
+    if (accepted) {
       ElMessage.success(T('OperationSuccess'))
-      getList(listQuery)
     }
+    // Element Plus commits v-model only if before-change resolves to true.
+    return accepted
   }
 
 </script>

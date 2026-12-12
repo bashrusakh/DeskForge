@@ -1299,5 +1299,8 @@
   },
   "APIOnlineDevices": {
     "One": "Online via API heartbeat"
+  },
+  "AccountPasswordLength": {
+    "One": "Use 4–32 characters, no more than 72 UTF-8 bytes."
   }
 }
