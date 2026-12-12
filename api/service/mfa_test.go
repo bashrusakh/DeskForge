@@ -290,3 +290,48 @@ func TestMFASessionFreshnessAndRecoveryReplacement(t *testing.T) {
 		t.Fatalf("new recovery code failed: %v", err)
 	}
 }
+
+type legacyMFASession struct {
+	model.IdModel
+	UserId uint
+	DeviceUuid string
+	DeviceId string
+	Token string
+	ExpiredAt int64
+	model.TimeModel
+}
+
+func (legacyMFASession) TableName() string { return "user_tokens" }
+
+func TestMFALegacySessionMigration(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	if err := db.AutoMigrate(&legacyMFASession{}); err != nil {
+		t.Fatal(err)
+	}
+	old := &legacyMFASession{UserId: 7, Token: "legacy-session", ExpiredAt: time.Now().Add(time.Hour).Unix()}
+	if err := db.Create(old).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.UserToken{}); err != nil {
+		t.Fatal(err)
+	}
+	var migrated model.UserToken
+	if err := db.First(&migrated, old.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Token != old.Token || migrated.UserId != old.UserId || migrated.ExpiredAt != old.ExpiredAt || migrated.AuthenticatedAt != 0 {
+		t.Fatal("migration changed existing session or invented a login instant")
+	}
+	if err := recentSession(db, old.UserId, old.Token); err == nil {
+		t.Fatal("legacy session was accepted for changing MFA")
+	}
+}

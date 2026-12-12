@@ -27,6 +27,7 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 286 adds account MFA state, login challenges and an absolute login timestamp.
 // DatabaseVersion bumped to 285 so the branding preflight below actually runs
 // on an install that is already at 284 — the pre-PR tip of `main`. The 283->284
 // bump added the preflight but gated it at migration version 284; because

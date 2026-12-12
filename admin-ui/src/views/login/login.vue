@@ -214,17 +214,23 @@
   onMounted(async () => {
     const code = getCode()
     if (code) {
-      // 如果code存在，进行query获取user info
-      const res = await userStore.query(code)
-      if (res) {
-        // 删除code，确保跳转之前对code进行清楚
-        removeCode()
-        acceptLogin(res)
+      // Do not race an OIDC callback exchange against a manual login.
+      loginBusy.value = true
+      try {
+        const res = await userStore.query(code)
+        if (res) {
+          removeCode()
+          acceptLogin(res)
+          return
+        }
+      } catch (_) {
+        // The request interceptor reports the error.
+      } finally {
+        loginBusy.value = false
       }
-    } else {
-      // 如果code不存在, 现实登陆页面
-      loadLoginOptions() // 组件挂载后调用登录选项加载函数
+      removeCode()
     }
+    loadLoginOptions()
   })
 
   const register = () => {
