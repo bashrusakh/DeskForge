@@ -1,7 +1,8 @@
 # DeskForge API
 
-Go REST API server of [DeskForge](../README.md). Gin + GORM on port 21114; it also serves
-the admin UI and the web client as static files. The production image copies the Vue build
+Go REST API server of [DeskForge](../README.md). Gin + GORM; serves the admin UI and
+web client as static files. The default HTTP listener is on port 21114; standalone HTTPS
+uses Go ACME on ports 80/443 when `DESKFORGE_DOMAIN` is set (see [Deployment](../docs/DEPLOYMENT.md#standalone-https)). The production image copies the Vue build
 from `admin-ui/dist` into `/app/resources/admin`; Gin serves it at `/admin/`.
 
 **Stack:** Go 1.25 · Gin 1.9 · GORM 1.25 · JWT · LDAP · OIDC · Swagger.

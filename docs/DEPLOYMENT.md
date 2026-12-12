@@ -58,9 +58,9 @@ Let's Encrypt. Both use the same persistent data and image.
 
 For standalone, keep a valid `.env` with a unique JWT key, set
 `DESKFORGE_DOMAIN=desk.example.org`, point public DNS to the server, and allow inbound
-TCP 80/443 in addition to the RustDesk ports. Ports 80/443 must be free. Start with a prepared deployment directory (the installer uses the default HTTP
-Compose file; set the domain only after preparing `.env` and stopping the HTTP
-deployment). Download `compose.standalone.yaml` beside `.env` and run:
+TCP 80/443 in addition to the RustDesk ports. Ports 80/443 must be free. The installer
+uses the default HTTP Compose file; prepare `.env` and stop that deployment before
+setting the domain. Download `compose.standalone.yaml` beside `.env` and run:
 
 ```bash
 docker compose -f compose.standalone.yaml up -d
@@ -71,24 +71,33 @@ certificate automatically; Go renews it and caches it in `data/api/acme/` (keep
 this directory private and backed up). HTTP is used only for the ACME challenge
 and redirect; the plaintext API on 21114 is not served in this mode.
 The standalone file sets the advertised ID, relay and API addresses to the
-domain; adjust it for nonstandard ports or separate nodes. This enables HTTPS
-for the admin/API, not TLS termination for the separate HBBS/HBBR WebSocket
-listeners. Browser web-client WSS configuration remains separate.
+domain; adjust it for nonstandard ports or separate nodes. Configure native clients
+with API `https://desk.example.org`.
+
+**Web client limitation:** this mode secures the admin and REST API only. Browser
+remote-desktop sessions also require WSS to HBBS (21118) and HBBR (21119); the
+standalone file does not configure these routes, and the default Compose does not
+publish 21119. Do not treat HTTPS admin access as working browser remote access.
+Native TCP/UDP clients do not require these WebSocket ports.
 
 When switching an existing deployment, stop it first and use the same Compose
-project name. Continue using the selected Compose file for updates. Leave
-`DESKFORGE_DOMAIN` unset for external TLS termination; configure public API
-addresses and trusted proxy settings for your reverse proxy.
+project name. Use `docker compose -f compose.standalone.yaml` for subsequent logs,
+updates and restarts. Leave `DESKFORGE_DOMAIN` unset for external TLS termination;
+configure public API addresses and trusted proxy settings for your reverse proxy.
+For browser remote access, configure both WSS backends at the proxy, following
+[the RustDesk documentation](https://rustdesk.com/docs/en/self-host/rustdesk-server-pro/faq/#8-add-websocket-secure-wss-support-for-the-id-server-and-relay-server-to-enable-secure-communication-for-all-platforms).
 
 ## Updates and backups
 
 The published image supports Linux amd64 and arm64 hosts. Before updating, back up
 the deployment's `.env`, Compose file, server keys and database, API database and
 uploads, and the actual Compose project's named `rdgen-data` volume (client build
-outputs). Stop the service or use a consistent database backup; external databases
+outputs). Standalone certificates are included in `data/api/acme/`. Stop the service
+or use a consistent database backup; external databases
 need their own backup. Keep the encryption/JWT keys and backups private.
 
-From the existing Compose directory, using the existing project name:
+From the existing Compose directory, using the existing project name (add
+`-f compose.standalone.yaml` to each command for standalone HTTPS):
 
 ```bash
 docker compose pull
