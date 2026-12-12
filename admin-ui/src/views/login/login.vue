@@ -186,7 +186,7 @@
 .login-container {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 420px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 420px) minmax(0, 1fr);
   gap: 34px;
   align-items: center;
   min-height: 100vh;
@@ -224,7 +224,7 @@
 .auth-visual h1 {
   max-width: 640px;
   margin: 0;
-  font-size: clamp(40px, 6vw, 72px);
+  font-size: clamp(32px, 3.2vw, 64px);
   line-height: 0.95;
   letter-spacing: -0.06em;
 }
@@ -271,6 +271,8 @@
 }
 
 .login-card {
+  grid-column: 2;
+  justify-self: center;
   width: 100%;
   max-width: 420px;
   padding: 34px;
@@ -391,7 +393,7 @@ h2 {
   }
 }
 
-@media (max-width: 980px) {
+@media (max-width: 1280px) {
   .login-container {
     grid-template-columns: 1fr;
   }
@@ -401,7 +403,7 @@ h2 {
   }
 
   .login-card {
-    margin: 0 auto;
+    grid-column: 1;
   }
 }
 
