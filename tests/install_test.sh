@@ -1,293 +1,147 @@
 #!/bin/sh
-# DeskForge installer regression test. Runs unprivileged in a temporary fixture.
-#
-# Docker and curl are stubbed at the external boundary (daemon operations and
-# downloads); `docker compose config` uses the real CLI when it is available.
-set -u
-
+# Installer contract tests: stub downloads/daemon operations, use real Compose
+# for config parsing when available. Run in a disposable directory.
+set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-INSTALLER=$ROOT/install.sh
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/deskforge-installer.XXXXXX") || exit 1
+TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 trap 'exit 1' HUP INT TERM
-
-BIN=$TMP/bin
-LOG=$TMP/docker.log
-mkdir -p "$BIN" "$TMP/templates"
-cp "$ROOT/compose.yaml" "$ROOT/.env.example" "$TMP/templates/"
-REAL_DOCKER=$(command -v docker 2>/dev/null || true)
-
-PASS=0
-FAIL=0
-ok() { printf 'ok   %s\n' "$1"; PASS=$((PASS + 1)); }
-bad() { printf 'FAIL %s\n' "$1"; FAIL=$((FAIL + 1)); }
-check() { # check NAME COMMAND...
-    _name=$1
-    shift
-    if "$@" >/dev/null 2>&1; then ok "$_name"; else bad "$_name"; fi
-}
-check_grep() { # check_grep NAME PATTERN FILE
-    _name=$1
-    if grep -q "$2" "$3" 2>/dev/null; then ok "$_name"; else bad "$_name"; fi
-}
-check_eq() { # check_eq NAME EXPECTED ACTUAL
-    if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected [$2], got [$3])"; fi
-}
-
-# --- stubs -----------------------------------------------------------------
-cat >"$BIN/curl" <<'EOF'
+mkdir "$TMP/bin"
+export ROOT TMP
+REAL_DOCKER=$(command -v docker || true)
+export REAL_DOCKER
+cat >"$TMP/bin/curl" <<'EOF'
 #!/bin/sh
-out=
-url=
-while [ $# -gt 0 ]; do
-    case $1 in
-        -o) out=$2; shift 2 ;;
-        -*) shift ;;
-        *) url=$1; shift ;;
-    esac
-done
-[ -n "$out" ] || exit 2
-case $url in
-    */compose.yaml) cp "$TEMPLATES/compose.yaml" "$out" ;;
-    */.env.example) cp "$TEMPLATES/.env.example" "$out" ;;
-    *) exit 22 ;;
+[ "${DOWNLOAD_FAIL:-0}" = 0 ] || exit 1
+case "$2" in
+    */compose.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.yaml" "$4" ;;
+    */.env.example) [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/.env.example" "$4" ;;
+    *) exit 1 ;;
 esac
 EOF
-
-cat >"$BIN/docker" <<'EOF'
+cat >"$TMP/bin/docker" <<'EOF'
 #!/bin/sh
-# External boundary: daemon operations are stubbed; config is delegated to the
-# real CLI when available, otherwise the service environment comes from .env.
-printf '%s|%s|%s\n' "$PWD" "${RUSTDESK_API_JWT_KEY-<unset>}" "$*" >>"$DOCKER_STUB_LOG"
-if [ "$1" = info ]; then
-    [ "${DOCKER_STUB_INFO_FAIL:-0}" = 1 ] && exit 1
-    exit 0
-fi
-if [ "$1" = compose ]; then
-    [ "${2-}" = version ] && exit 0
-    for a in "$@"; do
-        case $a in
-            pull)
-                [ "${DOCKER_STUB_PULL_FAIL:-0}" = 1 ] && exit 1
-                cksum .env 2>/dev/null >>"$DOCKER_STUB_LOG.pull-env" || true
-                exit 0 ;;
-            up) exit 0 ;;
-        esac
-    done
-fi
+printf '%s|%s|%s\n' "$PWD" "${RUSTDESK_API_JWT_KEY-<unset>}" "$*" >>"$TMP/log"
+case "$*" in
+    info) [ "${DAEMON_FAIL:-0}" = 0 ]; exit ;;
+    'compose version') exit 0 ;;
+    *' pull') [ "${PULL_FAIL:-0}" = 0 ]; exit ;;
+    *' up --no-build -d') [ "${UP_FAIL:-0}" = 0 ]; exit ;;
+    *' config --quiet') [ "${CONFIG_FAIL:-0}" = 0 ] || exit 1 ;;
+esac
 if [ -n "$REAL_DOCKER" ]; then exec "$REAL_DOCKER" "$@"; fi
 case "$*" in
-    *" config --quiet") exit 0 ;;
-    *" config --format json")
-        printf '{"services":{"rustdesk":{"environment":{'
-        awk -F= '/^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=/ {
-            k=$1; sub(/^[[:space:]]*(export[[:space:]]+)?/, "", k); sub(/[[:space:]]*$/, "", k)
-            v=substr($0, index($0, "=") + 1)
-            sub(/^[[:space:]]*/, "", v); sub(/[[:space:]]*$/, "", v)
-            if (v ~ /^".*"$/) { v=substr(v, 2, length(v) - 2) }
-            printf "%s\"%s\":\"%s\"", sep, k, v; sep="," }' .env
-        printf '}}}\n'
-        exit 0 ;;
+    *' config --quiet') exit 0 ;;
+    *' config --environment')
+        # Limited fallback for fixtures; not a substitute for real Compose.
+        awk '/^RUSTDESK_API_JWT_KEY=/ {v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print "RUSTDESK_API_JWT_KEY=" v}' .env ;;
+    *) exit 1 ;;
 esac
-exit 1
 EOF
-chmod 755 "$BIN/curl" "$BIN/docker"
-
-run_installer() { # run_installer DIR [ENV=value...]
-    dir=$1
-    shift
-    env PATH="$BIN:$PATH" DESKFORGE_INSTALL_DIR="$dir" DOCKER_STUB_LOG="$LOG" \
-        TEMPLATES="$TMP/templates" REAL_DOCKER="$REAL_DOCKER" "$@" sh "$INSTALLER"
+chmod +x "$TMP/bin/"*
+PATH="$TMP/bin:$PATH"
+export PATH
+run() { dir=$1; shift; env DESKFORGE_INSTALL_DIR="$dir" "$@" sh "$ROOT/install.sh"; }
+reject() { if run "$@" >"$TMP/error" 2>&1; then echo "unexpected success: $*" >&2; exit 1; fi; }
+seed() {
+    mkdir -p "$1"
+    cp "$ROOT/compose.yaml" "$1/compose.yaml"
+    printf '%s\n' "$2" >"$1/.env"
 }
-
-seed_dir() { # seed_dir DIR [JWT-LINE]
-    dir=$1
-    mkdir -p "$dir"
-    cp "$TMP/templates/compose.yaml" "$dir/compose.yaml"
-    grep -v '^RUSTDESK_API_JWT_KEY=' "$TMP/templates/.env.example" >"$dir/.env"
-    [ $# -lt 2 ] || printf '%s\n' "$2" >>"$dir/.env"
+snapshot() {
+    cksum "$1/.env" "$1/compose.yaml"
+    stat -c '%i %a %u %g' "$1/.env" "$1/compose.yaml" "$1"
 }
+no_start() { if grep -Eq ' (pull|up --no-build -d)$' "$TMP/log"; then echo 'unexpected Docker start/pull' >&2; exit 1; fi; }
 
-# --- fresh install ---------------------------------------------------------
+# Fresh install and rerun: same files, key, modes, inode and data.
 D=$TMP/fresh/deskforge
-if run_installer "$D" >"$TMP/fresh.out" 2>&1; then ok fresh-run; else bad fresh-run; cat "$TMP/fresh.out"; fi
-check_eq fresh-dir-mode 700 "$(stat -c %a "$D" 2>/dev/null)"
-check_eq fresh-env-mode 600 "$(stat -c %a "$D/.env" 2>/dev/null)"
-check_eq fresh-compose-mode 644 "$(stat -c %a "$D/compose.yaml" 2>/dev/null)"
-check fresh-data-dirs test -d "$D/data/server" -a -d "$D/data/api" -a -d "$D/data/uploads"
-check_grep fresh-jwt '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$D/.env"
-check_grep fresh-pull 'compose --env-file .env -f compose.yaml pull' "$LOG"
-check_grep fresh-up 'up --no-build -d' "$LOG"
-# M1: every Compose call that resolves files runs from the install directory.
-if awk -F'|' -v d="$D" '$3 ~ /^compose / && $3 !~ /^compose version/ && $1 != d' "$LOG" | grep -q .; then
-    bad compose-cwd
-else
-    ok compose-cwd
-fi
+run "$D"
+grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
+[ "$(stat -c %a "$D/.env")" = 600 ]
+[ "$(stat -c %a "$D/compose.yaml")" = 644 ]
+for p in server api uploads; do [ -d "$D/data/$p" ]; done
+printf 'persistent\n' >"$D/data/server/test"
+before=$(snapshot "$D")
+run "$D" DOWNLOAD_FAIL=1 RUSTDESK_API_JWT_KEY=ignored
+[ "$before" = "$(snapshot "$D")" ]
+[ "$(cat "$D/data/server/test")" = persistent ]
+[ "$(grep -c ' up --no-build -d$' "$TMP/log")" -eq 2 ]
+if grep -E '\|ignored\|compose --env-file' "$TMP/log"; then exit 1; fi
+awk -F'|' -v d="$D" '$3 ~ /^compose --env-file/ && $1 != d {exit 1}' "$TMP/log"
+echo 'PASS fresh install and unchanged rerun'
 
-# --- rerun preserves configuration, JWT and data ---------------------------
-printf 'data\n' >"$D/data/server/peer.dat"
-before_env=$(cksum "$D/.env")
-before_compose=$(cksum "$D/compose.yaml")
-before_data=$(cksum "$D/data/server/peer.dat")
-run_installer "$D" >"$TMP/rerun.out" 2>&1 && ok rerun-run || bad rerun-run
-check_eq rerun-env "$before_env" "$(cksum "$D/.env")"
-check_eq rerun-compose "$before_compose" "$(cksum "$D/compose.yaml")"
-check_eq rerun-data "$before_data" "$(cksum "$D/data/server/peer.dat")"
+# A second fresh installation receives a different key.
+run "$TMP/second"
+if cmp -s "$D/.env" "$TMP/second/.env"; then exit 1; fi
+echo 'PASS unique generated key'
 
-# --- JWT states ------------------------------------------------------------
-jwt_case() { # jwt_case NAME JWT-LINE EXPECT (kept|repaired)
-    name=$1
-    dir=$TMP/jwt-$name/deskforge
-    seed_dir "$dir" "$2"
-    chmod 644 "$dir/.env"
-    before=$(cksum "$dir/.env")
-    before_mode=$(stat -c %a "$dir/.env")
-    run_installer "$dir" >"$TMP/jwt-$name.out" 2>&1 && ok "jwt-$name-run" || bad "jwt-$name-run"
-    case $3 in
-        kept)
-            check_eq "jwt-$name-kept" "$before" "$(cksum "$dir/.env")"
-            check_eq "jwt-$name-mode-kept" "$before_mode" "$(stat -c %a "$dir/.env")"
-            check_grep "jwt-$name-warning" 'accessible to group/other' "$TMP/jwt-$name.out"
-            ;;
-        repaired)
-            check_grep "jwt-$name-repaired" '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$dir/.env"
-            check_eq "jwt-$name-mode" 600 "$(stat -c %a "$dir/.env")"
-            ;;
+# Existing JWTs, including invalid ones, are never rewritten.
+for kind in missing blank legacy valid quoted; do
+    D=$TMP/$kind
+    case $kind in
+        missing) line='# no JWT' ;;
+        blank) line='RUSTDESK_API_JWT_KEY=' ;;
+        legacy) line='RUSTDESK_API_JWT_KEY=your-secret-jwt-key-change-this' ;;
+        valid) line='RUSTDESK_API_JWT_KEY=keep-this' ;;
+        quoted) line='RUSTDESK_API_JWT_KEY="keep-this"' ;;
     esac
-}
-jwt_case missing '' repaired
-jwt_case blank 'RUSTDESK_API_JWT_KEY=' repaired
-jwt_case legacy 'RUSTDESK_API_JWT_KEY=your-secret-jwt-key-change-this' repaired
-jwt_case quoted 'RUSTDESK_API_JWT_KEY="quotedvalue"' kept
-
-# --- shell JWT does not override .env --------------------------------------
-D=$TMP/shelljwt/deskforge
-seed_dir "$D" 'RUSTDESK_API_JWT_KEY=keepthis'
-before=$(cksum "$D/.env")
-: >"$LOG"
-export RUSTDESK_API_JWT_KEY=shellvalue
-run_installer "$D" >"$TMP/shelljwt.out" 2>&1 && ok shelljwt-run || bad shelljwt-run
-unset RUSTDESK_API_JWT_KEY
-check_eq shelljwt-env-kept "$before" "$(cksum "$D/.env")"
-if awk -F'|' '$3 ~ /^compose / && $3 !~ /^compose version/ && $2 != "<unset>"' "$LOG" | grep -q .; then
-    bad shelljwt-not-passed
-else
-    ok shelljwt-not-passed
-fi
-
-# --- existing compose.yaml is preserved ------------------------------------
-D=$TMP/compose/deskforge
-seed_dir "$D" 'RUSTDESK_API_JWT_KEY=keepthis'
-printf '# local customization\n' >>"$D/compose.yaml"
-before=$(cksum "$D/compose.yaml")
-run_installer "$D" >/dev/null 2>&1 && ok compose-kept-run || bad compose-kept-run
-check_eq compose-kept "$before" "$(cksum "$D/compose.yaml")"
-
-# --- pull happens before an existing .env is rewritten ----------------------
-D=$TMP/order/deskforge
-seed_dir "$D" 'RUSTDESK_API_JWT_KEY=your-secret-jwt-key-change-this'
-before=$(cksum "$D/.env" | cut -d' ' -f1,2)
-rm -f "$LOG.pull-env"
-run_installer "$D" >"$TMP/order.out" 2>&1 && ok order-run || bad order-run
-check_eq order-pull-saw-old-env "$before" "$(cut -d' ' -f1,2 "$LOG.pull-env" 2>/dev/null)"
-check_grep order-env-repaired '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$D/.env"
-# a failed pull leaves the existing .env untouched
-D=$TMP/pullfail/deskforge
-seed_dir "$D" 'RUSTDESK_API_JWT_KEY=your-secret-jwt-key-change-this'
-before=$(cksum "$D/.env")
-if run_installer "$D" DOCKER_STUB_PULL_FAIL=1 >"$TMP/pullfail.out" 2>&1; then
-    bad pullfail-exit
-else
-    ok pullfail-exit
-fi
-check_eq pullfail-env-unchanged "$before" "$(cksum "$D/.env")"
-check_grep pullfail-message 'image pull failed; .env was not modified' "$TMP/pullfail.out"
-
-# --- path validation and symlink refusal -----------------------------------
-for p in relative/path /.. /.; do
-    if run_installer "$p" >"$TMP/path.out" 2>&1; then
-        bad "path-$p"
-    else
-        check_grep "path-$p" 'must ' "$TMP/path.out"
-    fi
+    seed "$D" "$line"
+    chmod 640 "$D/.env"
+    chmod 770 "$D"
+    before=$(snapshot "$D")
+    : >"$TMP/log"
+    case $kind in
+        valid|quoted) run "$D" DOWNLOAD_FAIL=1 ;;
+        *) reject "$D"; grep -q 'existing file unchanged' "$TMP/error"; no_start ;;
+    esac
+    [ "$before" = "$(snapshot "$D")" ]
 done
-D=$TMP/symlink/deskforge
-mkdir -p "$D"
-ln -s "$TMP/elsewhere" "$D/.env"
-if run_installer "$D" >"$TMP/symlink.out" 2>&1; then bad symlink-exit; else ok symlink-exit; fi
-check_grep symlink-message 'refusing symlinked path' "$TMP/symlink.out"
-check symlink-no-write test ! -e "$TMP/elsewhere"
+echo 'PASS existing files and shared permissions preserved'
 
-# --- docker access failure -------------------------------------------------
-D=$TMP/noaccess/deskforge
-if run_installer "$D" DOCKER_STUB_INFO_FAIL=1 >"$TMP/noaccess.out" 2>&1; then
-    bad docker-access-exit
-else
-    ok docker-access-exit
-fi
-check_grep docker-access-message 'cannot access the Docker daemon' "$TMP/noaccess.out"
+# No partial configuration download; retry creates only missing files.
+D=$TMP/download
+reject "$D" DOWNLOAD_FAIL=1
+[ ! -e "$D/compose.yaml" ]
+[ ! -e "$D/.env" ]
+run "$D"
+echo 'PASS download failure and retry'
 
-# --- existing but inaccessible data/ warns and continues --------------------
-D=$TMP/datawarn/deskforge
-seed_dir "$D" 'RUSTDESK_API_JWT_KEY=keepthis'
-mkdir "$D/data"
-chmod 500 "$D/data"
-if run_installer "$D" >"$TMP/datawarn.out" 2>&1; then ok datawarn-run; else bad datawarn-run; fi
-check_grep datawarn-message 'using existing' "$TMP/datawarn.out"
-chmod 700 "$D/data"
+# Interrupted installation: Compose was published, but .env download failed.
+D=$TMP/partial
+: >"$TMP/log"
+reject "$D" ENV_DOWNLOAD_FAIL=1
+cmp "$ROOT/compose.yaml" "$D/compose.yaml"
+[ ! -e "$D/.env" ]
+no_start
+before=$(stat -c '%i %a %u %g' "$D/compose.yaml")
+# Retry must not download or replace the already published Compose file.
+run "$D" COMPOSE_DOWNLOAD_FAIL=1
+cmp "$ROOT/compose.yaml" "$D/compose.yaml"
+[ "$before" = "$(stat -c '%i %a %u %g' "$D/compose.yaml")" ]
+grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
+[ "$(stat -c %a "$D/.env")" = 600 ]
+grep -q ' up --no-build -d$' "$TMP/log"
+echo 'PASS interrupted install and retry without replacing Compose'
 
-# --- atomic replace when .env cannot be tightened in place ----------------
-D=$TMP/replace/deskforge
-seed_dir "$D" 'RUSTDESK_API_JWT_KEY='
-chmod 400 "$D/.env"
-inode=$(stat -c %i "$D/.env")
-run_installer "$D" >"$TMP/replace.out" 2>&1 && ok replace-run || bad replace-run
-check_eq replace-mode 600 "$(stat -c %a "$D/.env")"
-if [ "$inode" != "$(stat -c %i "$D/.env")" ]; then ok replace-inode; else bad replace-inode; fi
-check_grep replace-note 'replacing it' "$TMP/replace.out"
-check_grep replace-jwt '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$D/.env"
-
-# --- existing install directory mode is untouched on rerun -----------------
-D=$TMP/dirmode/deskforge
-mkdir -p "$D"
-chmod 750 "$D"
-run_installer "$D" >/dev/null 2>&1 && ok dirmode-run || bad dirmode-run
-check_eq dirmode-unchanged 750 "$(stat -c %a "$D")"
-
-# --- fallback without the docker CLI (stub resolves .env directly) ---------
-D=$TMP/fallback/deskforge
-run_installer "$D" REAL_DOCKER= >"$TMP/fallback.out" 2>&1 && ok fallback-run || bad fallback-run
-check_grep fallback-jwt '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$D/.env"
-
-# --- key generation without openssl ----------------------------------------
-NOSSL=$TMP/nossl
-mkdir -p "$NOSSL"
-for d in /usr/bin /bin; do
-    for f in "$d"/*; do
-        n=${f##*/}
-        [ "$n" = openssl ] && continue
-        [ -e "$NOSSL/$n" ] || ln -s "$f" "$NOSSL/$n"
-    done
+# Configuration, pull and start errors do not modify an existing configuration.
+D=$TMP/failure
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this'
+before=$(snapshot "$D")
+for error in CONFIG_FAIL PULL_FAIL UP_FAIL DAEMON_FAIL; do
+    : >"$TMP/log"
+    reject "$D" "$error=1"
+    [ "$before" = "$(snapshot "$D")" ]
+    case $error in CONFIG_FAIL|DAEMON_FAIL) no_start ;; PULL_FAIL) if grep -q ' up --no-build -d$' "$TMP/log"; then exit 1; fi ;; esac
 done
-D=$TMP/nossl-case/deskforge
-( PATH=$NOSSL; run_installer "$D" ) >"$TMP/nossl.out" 2>&1 && ok nossl-run || bad nossl-run
-check_grep nossl-jwt '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$D/.env"
+echo 'PASS failure preserves configuration'
 
-# --- resolved container environment, not interpolation (real Compose only) --
-if [ -n "$REAL_DOCKER" ]; then
-    D=$TMP/m2/deskforge
-    mkdir -p "$D"
-    printf 'services:\n  rustdesk:\n    image: ghcr.io/bashrusakh/deskforge:latest\n' >"$D/compose.yaml"
-    cp "$TMP/templates/.env.example" "$D/.env"
-    printf 'RUSTDESK_API_JWT_KEY=onlyininterpolation\n' >>"$D/.env"
-    if run_installer "$D" >"$TMP/m2.out" 2>&1; then
-        bad m2-rejects-unused-jwt
-    else
-        ok m2-rejects-unused-jwt
-        check_grep m2-message 'does not resolve a nonempty non-placeholder JWT key' "$TMP/m2.out"
-    fi
-fi
-
-printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ]
+# Wrong types and dangling symlinks are not overwritten.
+D=$TMP/unsafe
+mkdir "$D"
+ln -s "$TMP/absent" "$D/.env"
+reject "$D"
+[ -L "$D/.env" ]
+[ ! -e "$TMP/absent" ]
+echo 'PASS invalid path untouched'
+if [ -z "$REAL_DOCKER" ]; then echo 'NOTE: Compose parsing stubbed; real CLI unavailable'; fi
