@@ -1345,4 +1345,53 @@
   "MFARegenerateNotice": {
     "One": "Replace all existing recovery codes? This signs out all API sessions."
   }
+,
+  "ProfileSettings": {
+    "One": "My profile"
+  },
+  "ProfileDetails": {
+    "One": "Account details"
+  },
+  "ProfileDisplayName": {
+    "One": "Display name"
+  },
+  "ProfileEmail": {
+    "One": "Email"
+  },
+  "ProfilePasswordHelp": {
+    "One": "Manage the local password used to sign in to your account."
+  },
+  "ProfileSignInMethods": {
+    "One": "Connected sign-in methods"
+  },
+  "ProfileSignInMethodsHelp": {
+    "One": "Connect or disconnect an external identity provider. Refresh after completing sign-in in another window."
+  },
+  "ProfileProvidersLoading": {
+    "One": "Loading sign-in methods…"
+  },
+  "ProfileProvidersError": {
+    "One": "Could not load sign-in methods. Refresh to try again."
+  },
+  "ProfileNoProviders": {
+    "One": "No providers configured"
+  },
+  "ProfileNoProvidersHelp": {
+    "One": "External identity providers are configured by your administrator."
+  },
+  "ProfileProviderConnected": {
+    "One": "Connected"
+  },
+  "ProfileProviderDisconnected": {
+    "One": "Not connected"
+  },
+  "ProfileConnectProvider": {
+    "One": "Connect"
+  },
+  "ProfileDisconnectProvider": {
+    "One": "Disconnect"
+  },
+  "ProfileDisconnectConfirm": {
+    "One": "Disconnect {provider} from your account?"
+  }
 }
