@@ -168,6 +168,19 @@ impl PeerMap {
         tmp
     }
 
+    // The map also contains cached offline peers and unregistered placeholders.
+    // Count only persisted registrations that are still fresh.
+    pub(crate) async fn online_count(&self, timeout_ms: u128) -> usize {
+        let peers: Vec<_> = self.map.read().await.values().cloned().collect();
+        let mut count = 0;
+        for peer in peers {
+            if is_online(&*peer.read().await, timeout_ms) {
+                count += 1;
+            }
+        }
+        count
+    }
+
     #[inline]
     pub(crate) async fn get_in_memory(&self, id: &str) -> Option<LockPeer> {
         self.map.read().await.get(id).cloned()
@@ -176,5 +189,69 @@ impl PeerMap {
     #[inline]
     pub(crate) async fn is_in_memory(&self, id: &str) -> bool {
         self.map.read().await.contains_key(id)
+    }
+}
+
+fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
+    !peer.guid.is_empty()
+        && !peer.pk.is_empty()
+        && peer.last_reg_time.elapsed().as_millis() < timeout_ms
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hbb_common::tokio;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn counts_include_registered_key_only_peers() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-counts-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let mut pm = PeerMap {
+            map: Default::default(),
+            db,
+        };
+        let peer = pm.get_or("123456789").await;
+        assert_eq!(pm.db.count_peers().await.unwrap(), 0);
+        assert_eq!(pm.online_count(30_000).await, 0);
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                peer.clone(),
+                "127.0.0.1:12345".parse().unwrap(),
+                Bytes::from_static(b"uuid"),
+                Bytes::from_static(b"pk"),
+                "127.0.0.1".to_owned(),
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert_eq!(pm.online_count(30_000).await, 1);
+        peer.write().await.last_reg_time = Instant::now() - Duration::from_secs(31);
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert_eq!(pm.online_count(30_000).await, 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn online_count_excludes_placeholders_and_expired_registrations() {
+        let mut peer = Peer {
+            last_reg_time: Instant::now(),
+            ..Default::default()
+        };
+        assert!(!is_online(&peer, 30_000));
+        peer.guid = vec![1];
+        peer.pk = Bytes::from_static(b"pk");
+        assert!(is_online(&peer, 30_000));
+        peer.last_reg_time = Instant::now() - Duration::from_secs(31);
+        assert!(!is_online(&peer, 30_000));
     }
 }

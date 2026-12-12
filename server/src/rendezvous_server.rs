@@ -1136,7 +1136,7 @@ impl RendezvousServer {
         match fds.next() {
             Some("h") => {
                 res = format!(
-                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                     "relay-servers(rs) <separated by ,>",
                     "reload-geo(rg)",
                     "ip-blocker(ib) [<ip>|<number>] [-]",
@@ -1144,6 +1144,7 @@ impl RendezvousServer {
                     "always-use-relay(aur) [Y|N]",
                     "test-geo(tg) <ip1> <ip2>",
                     "must-login(ml) [Y|N]",
+                    "peer-counts",
                 )
             }
             Some("relay-servers" | "rs") => {
@@ -1267,6 +1268,15 @@ impl RendezvousServer {
                             res = format!("{:?}", self.get_relay_server(a, a));
                         }
                     }
+                }
+            }
+            Some("peer-counts") => {
+                let online = self.pm.online_count(REG_TIMEOUT as u128).await;
+                match self.pm.db.count_peers().await {
+                    Ok(registered) => {
+                        let _ = writeln!(res, "{} {}", registered, online);
+                    }
+                    Err(err) => log::error!("peer-counts: {}", err),
                 }
             }
             Some("must-login" | "ml") => {

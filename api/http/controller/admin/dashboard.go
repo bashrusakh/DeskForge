@@ -46,7 +46,15 @@ func (ct *Dashboard) Stats(c *gin.Context) {
 	recentSince := time.Now().UTC().Add(-24 * time.Hour)
 	global.DB.Model(&model.LoginLog{}).Where("created_at > ?", recentSince).Count(&recentLogins)
 
+	// HBBS registrations are independent of API inventory and user login.
+	var registeredIDs, onlineIDs *int64
+	if raw, err := service.AllService.ServerCmdService.SendCmd(global.Config.Admin.IdServerPort-1, "peer-counts", ""); err == nil {
+		registeredIDs, onlineIDs = parsePeerCounts(raw)
+	}
+
 	response.Success(c, gin.H{
+		"registered_ids": registeredIDs,
+		"online_ids":     onlineIDs,
 		"total_users":   totalUsers,
 		"total_peers":   totalPeers,
 		"total_groups":  totalGroups,
@@ -54,6 +62,23 @@ func (ct *Dashboard) Stats(c *gin.Context) {
 		"total_logins":  totalLoginLogs,
 		"recent_logins": recentLogins,
 	})
+}
+
+// A failed or unsupported HBBS command is unknown, not zero devices.
+func parsePeerCounts(raw string) (*int64, *int64) {
+	parts := strings.Fields(raw)
+	if len(parts) != 2 {
+		return nil, nil
+	}
+	registered, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || registered < 0 {
+		return nil, nil
+	}
+	online, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || online < 0 || online > registered {
+		return nil, nil
+	}
+	return &registered, &online
 }
 
 func parseRelayValue(raw string) float64 {

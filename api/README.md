@@ -30,6 +30,21 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default) |
 
+## Dashboard statistics
+
+Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`
+require server-administrator privileges.
+
+- `registered_ids` and `online_ids`: HBBS database registrations and live
+  registrations (30-second timeout), including devices without an API account.
+  These aggregate counts are `null` if HBBS statistics are unavailable.
+- `total_peers` and `online_peers`: API inventory and API heartbeat within five
+  minutes, not all HBBS registrations.
+- `active_connections` in health: HBBR usage entries, not all remote sessions.
+  Direct P2P connections do not traverse HBBR.
+
+The shared server public key does not identify a user or organization.
+
 ## CLI
 
 ```bash

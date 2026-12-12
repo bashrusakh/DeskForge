@@ -1287,5 +1287,17 @@
   },
   "CopyThisUrlToProvider": {
     "One": "Copy this URL and paste it as the callback/redirect URL in your OAuth provider settings."
+  },
+  "HBBSRegisteredIDs": {
+    "One": "Registered IDs (HBBS)"
+  },
+  "HBBSOnlineIDs": {
+    "One": "Online IDs (HBBS)"
+  },
+  "APIDevices": {
+    "One": "API devices"
+  },
+  "APIOnlineDevices": {
+    "One": "Online via API heartbeat"
   }
 }
