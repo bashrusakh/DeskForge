@@ -1,0 +1,186 @@
+package service
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pquerna/otp/totp"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/lib/jwt"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
+)
+
+func mfaTestAccount(t *testing.T) (*UserService, *model.User) {
+	t.Helper()
+	t.Setenv("SECRET_ENCRYPTION_KEY", "mfa-test-only-encryption-key")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}); err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldConfig, oldJwt, oldServices := DB, Config, Jwt, AllService
+	t.Cleanup(func() { DB, Config, Jwt, AllService = oldDB, oldConfig, oldJwt, oldServices })
+	DB = db
+	Config = &config.Config{App: config.App{TokenExpire: time.Hour}}
+	Jwt = jwt.NewJwt("mfa-test-jwt", time.Hour)
+	us := &UserService{}
+	AllService = &Service{UserService: us}
+	isAdmin := true
+	u := &model.User{Username: "test", Password: "password-hash", IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(u).Error; err != nil {
+		t.Fatal(err)
+	}
+	return us, u
+}
+
+func TestAccountMFAEnrollmentLoginRecovery(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	login := func(client string) (*model.UserToken, string, error) {
+		return us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Client: client})
+	}
+	old, challenge, err := login(model.LoginLogClientWebAdmin)
+	if err != nil || old == nil || challenge != "" {
+		t.Fatalf("unenrolled login failed: %v", err)
+	}
+	other, _, err := login(model.LoginLogClientApp)
+	if err != nil || other == nil || old.Token == other.Token {
+		t.Fatalf("sessions must be distinct: %v", err)
+	}
+
+	setup, err := us.StartMFA(u.Id, old.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := us.EnableMFA(u.Id, other.Token, setup.Proof, code); err == nil {
+		t.Fatal("enrollment proof accepted from another session")
+	}
+	codes, err := us.EnableMFA(u.Id, old.Token, setup.Proof, code)
+	if err != nil || len(codes) != 10 {
+		t.Fatalf("enable failed: %v", err)
+	}
+	if got, _ := us.InfoByAccessToken(old.Token); got.Id != 0 {
+		t.Fatal("old admin session survived enrollment")
+	}
+	if got, _ := us.InfoByAccessToken(other.Token); got.Id != 0 {
+		t.Fatal("old client session survived enrollment")
+	}
+	stored := us.InfoById(u.Id)
+	if !utils.IsEncryptedSecret(stored.MFASecret) || strings.Contains(stored.MFARecovery, codes[0]) {
+		t.Fatal("factor secrets stored in plaintext")
+	}
+	data, _ := json.Marshal(stored)
+	if strings.Contains(string(data), stored.MFASecret) || strings.Contains(string(data), stored.MFARecovery) {
+		t.Fatal("factor secrets exposed in user JSON")
+	}
+
+	// All first-factor paths must challenge, never issue a full token.
+	for _, client := range []string{model.LoginLogClientWebAdmin, model.LoginLogClientApp, model.LoginLogClientWeb} {
+		token, challenge, err := login(client)
+		if err != nil || token != nil || challenge == "" {
+			t.Fatalf("%s bypassed MFA: %v", client, err)
+		}
+		if got, _ := us.InfoByAccessToken(challenge); got.Id != 0 {
+			t.Fatal("challenge authorized as a token")
+		}
+	}
+	_, challenge, err = login(model.LoginLogClientApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The confirmation code was already consumed by enrollment.
+	if _, _, err := us.FinishLogin(challenge, code); err == nil {
+		t.Fatal("replayed enrollment TOTP")
+	}
+	_, token, err := us.FinishLogin(challenge, codes[0])
+	if err != nil || token == nil {
+		t.Fatalf("recovery login failed: %v", err)
+	}
+	if _, _, err := us.FinishLogin(challenge, codes[1]); err == nil {
+		t.Fatal("replayed challenge")
+	}
+	_, challenge, _ = login(model.LoginLogClientWebAdmin)
+	if _, _, err := us.FinishLogin(challenge, codes[0]); err == nil {
+		t.Fatal("replayed recovery code")
+	}
+	// A recently completed recovery login can disable the lost factor.
+	if err := us.DisableMFA(u.Id, token.Token); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := us.InfoByAccessToken(token.Token); got.Id != 0 {
+		t.Fatal("session survived disabling MFA")
+	}
+	token, challenge, err = login(model.LoginLogClientApp)
+	if err != nil || token == nil || challenge != "" {
+		t.Fatalf("disabled MFA broke normal login: %v", err)
+	}
+}
+
+func TestMFAAccountRateLimitAndReset(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: u.Username})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := utils.EncryptSecret(key.Secret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Model(u).Update("mfa_secret", encrypted).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Client: model.LoginLogClientApp})
+		if err != nil || token != nil || challenge == "" {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+		if _, _, err := us.FinishLogin(challenge, "invalid"); err == nil {
+			t.Fatal("invalid code accepted")
+		}
+	}
+	if _, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err == nil {
+		t.Fatal("new challenge bypassed the account limit")
+	}
+	if err := us.ResetMFA(u.Username); err != nil {
+		t.Fatal(err)
+	}
+	if us.InfoById(u.Id).MFASecret != "" {
+		t.Fatal("local reset did not clear the factor")
+	}
+	token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || token == nil || challenge != "" {
+		t.Fatalf("local reset did not restore login: %v", err)
+	}
+}
+
+func TestTOTPStepReplay(t *testing.T) {
+	const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	now := time.Unix(1234567890, 0)
+	code, err := totp.GenerateCode(seed, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, ok := totpStep(seed, code, now, 0)
+	if !ok {
+		t.Fatal("valid TOTP rejected")
+	}
+	if _, ok := totpStep(seed, code, now, step); ok {
+		t.Fatal("replayed TOTP accepted")
+	}
+}

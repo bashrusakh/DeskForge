@@ -46,10 +46,24 @@ require server-administrator privileges.
 
 The shared server public key does not identify a user or organization.
 
+## Account 2FA
+
+The same account factor is checked before issuing sessions from password and OIDC
+login, regardless of UI/client. Admin login returns `mfa_required` and a short-lived
+`challenge` instead of a token; complete it with `POST /api/admin/login/2fa`.
+Native login uses the existing RustDesk `email_check` / `tfa_check` response and
+`email_code` request with `tfaCode` and opaque `secret`.
+
+Authenticated setup endpoints are under `/api/admin/user/2fa`.
+TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.
+Challenges expire after five minutes, and successful time steps/codes cannot be
+reused. Enabling or disabling the factor revokes all account sessions.
+
 ## CLI
 
 ```bash
 ./apimain reset-admin-pwd <password>   # reset the admin password
+./apimain reset-2fa <username>          # local operator recovery; revokes sessions
 ./apimain -h                            # help
 ```
 
@@ -144,7 +158,8 @@ The safe configuration view does not return secrets. See [Deployment](../docs/DE
 
 The current schema is **285** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
-preset provenance snapshots; 285 validates existing branding fields before migration.
+preset provenance snapshots; 285 validates existing branding fields before migration;
+286 adds account 2FA state and short-lived login challenges.
 SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
 coverage is not established by those tests.
 
