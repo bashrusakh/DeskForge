@@ -15,10 +15,14 @@ export function useGetDetail (id) {
   let item = ref({})  //保留原始值
   let form = ref(defaultForm())
   const groupsList = ref([])
+  const ready = ref(!(id > 0))
   const getDetail = async (id) => {
-    const res = await detail(id)
+    ready.value = false
+    const res = await detail(id).catch(() => false)
+    if (!res?.data?.id) return
     item.value = { ...res.data }
     form.value = { ...res.data, is_admin: !!res.data.is_admin, status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS }
+    ready.value = true
   }
   if (id > 0) {
     onMounted(_ => {getDetail(id)})
@@ -36,10 +40,11 @@ export function useGetDetail (id) {
     item,
     getDetail,
     groupsList,
+    ready,
   }
 }
 
-export function useSubmit (form, id) {
+export function useSubmit (form, id, ready) {
   const root = ref(null)
   const submitting = ref(false)
   const router = useRouter()
@@ -72,7 +77,7 @@ export function useSubmit (form, id) {
   const submitFunc = id > 0 ? submitUpdate : submitCreate
 
   const submit = async () => {
-    if (submitting.value) return
+    if (submitting.value || !ready.value) return
     submitting.value = true
     try {
       if (!await validate()) return

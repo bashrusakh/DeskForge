@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestStatusChange, isValidAccountPassword } from '../src/views/user/composables/accountActions.mjs'
+import { requestStatusChange, isValidAccountPassword, canManageAccount } from '../src/views/user/composables/accountActions.mjs'
 
 test('status changes are submitted without mutating the confirmed row; duplicate requests are rejected', async () => {
   const row = { id: 7, status: 1, username: 'operator' }
@@ -33,4 +33,13 @@ test('rejected and non-success responses keep the old status and release the loc
 test('password reset validates API length and bcrypt byte limit', () => {
   for (const value of ['abcd', 'a'.repeat(32), '😀'.repeat(18)]) assert.equal(isValidAccountPassword(value), true)
   for (const value of [undefined, '', 'abc', 'a'.repeat(33), '😀'.repeat(19)]) assert.equal(isValidAccountPassword(value), false)
+})
+
+test('account management rejects self, missing identity and invalid IDs', () => {
+  assert.equal(canManageAccount({ id: 7 }, 7), false)
+  assert.equal(canManageAccount({ id: 7 }, 8), true)
+  assert.equal(canManageAccount({ id: 7 }, 0), false)
+  assert.equal(canManageAccount({ id: 7 }, undefined), false)
+  assert.equal(canManageAccount({ id: 0 }, 7), false)
+  assert.equal(canManageAccount({ username: 'operator' }, 7), false)
 })

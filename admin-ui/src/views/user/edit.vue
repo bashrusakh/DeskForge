@@ -1,6 +1,6 @@
 <template>
   <div class="form-card">
-    <el-form ref="root" label-width="120px" :model="form" :rules="rules" :disabled="submitting">
+    <el-form ref="root" label-width="120px" :model="form" :rules="rules" :disabled="submitting || !ready">
       <el-form-item :label="T('Username')" prop="username">
         <el-input v-model="form.username"></el-input>
       </el-form-item>
@@ -21,16 +21,19 @@
         </el-select>
       </el-form-item>
       <el-form-item :label="T('IsAdmin')" prop="is_admin">
-        <el-switch v-model="form.is_admin"
+        <el-switch v-model="form.is_admin" :disabled="!canManageAccess"
                    :active-value="true"
                    :inactive-value="false"
         ></el-switch>
       </el-form-item>
       <el-form-item :label="T('Status')" prop="status">
-        <el-switch v-model="form.status"
+        <el-switch v-model="form.status" :disabled="!canManageAccess"
                    :active-value="ENABLE_STATUS"
                    :inactive-value="DISABLE_STATUS"
         ></el-switch>
+      </el-form-item>
+      <el-form-item v-if="!canManageAccess && isEditing">
+        <span>{{ T('AccountSelfProtection') }}</span>
       </el-form-item>
       <el-form-item :label="T('Remark')" prop="remark">
           <el-input v-model="form.remark"></el-input>
@@ -45,14 +48,20 @@
 
 <script setup>
   import { useRoute } from 'vue-router'
+  import { computed } from 'vue'
+  import { useUserStore } from '@/store/user'
+  import { canManageAccount } from './composables/accountActions.mjs'
   import { useGetDetail, useSubmit } from '@/views/user/composables/edit'
   import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
   import { T } from '@/utils/i18n'
 
   const route = useRoute()
-  const { form, item, getDetail, groupsList } = useGetDetail(route.params.id)
+  const { form, item, getDetail, groupsList, ready } = useGetDetail(route.params.id)
+  const userStore = useUserStore()
+  const isEditing = Number(route.params.id) > 0
+  const canManageAccess = computed(() => !isEditing || canManageAccount(item.value, userStore.id))
 
-  const { root, rules, validate, submit, submitting, cancel } = useSubmit(form, route.params.id)
+  const { root, rules, validate, submit, submitting, cancel } = useSubmit(form, route.params.id, ready)
 
 </script>
 

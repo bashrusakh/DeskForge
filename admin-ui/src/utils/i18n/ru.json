@@ -946,4 +946,14 @@
   "AccountPasswordLength": {
     "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
   }
+,
+  "AccountRole": {
+    "One": "Роль"
+  },
+  "AccountAdministrator": {
+    "One": "Администратор"
+  },
+  "AccountSelfProtection": {
+    "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
+  }
 }

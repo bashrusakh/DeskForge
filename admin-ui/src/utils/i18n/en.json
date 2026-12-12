@@ -1303,4 +1303,14 @@
   "AccountPasswordLength": {
     "One": "Use 4–32 characters, no more than 72 UTF-8 bytes."
   }
+,
+  "AccountRole": {
+    "One": "Role"
+  },
+  "AccountAdministrator": {
+    "One": "Administrator"
+  },
+  "AccountSelfProtection": {
+    "One": "You cannot disable, demote or delete your own account."
+  }
 }

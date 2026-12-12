@@ -959,4 +959,14 @@
   "AccountPasswordLength": {
     "One": "请输入 4–32 个字符，UTF-8 编码不超过 72 字节。"
   }
+,
+  "AccountRole": {
+    "One": "角色"
+  },
+  "AccountAdministrator": {
+    "One": "管理员"
+  },
+  "AccountSelfProtection": {
+    "One": "不能禁用、降级或删除自己的账户。"
+  }
 }
