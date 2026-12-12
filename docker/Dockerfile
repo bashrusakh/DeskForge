@@ -8,7 +8,7 @@ FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866
 
 # Map Docker TARGETARCH to the musl Rust target so arm64 builds produce aarch64 binaries
 # (s6-overlay stage already uses this mapping for its own arch selection).
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 # Optional trusted commit timestamp for deterministic Rust build metadata. When
 # omitted, hbb_common emits "unknown" rather than reading the wall clock.
 ARG SOURCE_DATE_EPOCH
@@ -92,7 +92,7 @@ FROM alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6ee
 ARG S6_OVERLAY_VERSION=3.2.3.0
 # s6-overlay arch differs from Docker TARGETARCH naming (x86_64 vs amd64)
 # Map TARGETARCH to s6-overlay arch: amd64->x86_64, arm64->aarch64
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 
 # SHA256 checksums for s6-overlay v3.2.3.0 (from just-containers/s6-overlay releases)
 # noarch is platform-independent
