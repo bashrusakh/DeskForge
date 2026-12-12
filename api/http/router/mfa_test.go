@@ -56,7 +56,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 10, BanThreshold: 20})
 	global.Validator.ValidStruct = func(*gin.Context, interface{}) []string { return nil }
 	bundle := i18n.NewBundle(language.English)
-	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}); err != nil {
+	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}, &i18n.Message{ID: "OauthExpired", Other: "OAuth expired"}); err != nil {
 		t.Fatal(err)
 	}
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
@@ -138,12 +138,15 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 				UserId: u.Id, Action: service.OauthActionTypeLogin,
 			}, 0)
 			first = request(http.MethodGet, entry.path+"?code="+state, "")
+			if replay := request(http.MethodGet, entry.path+"?code="+state, ""); replay["access_token"] != nil || replay["secret"] != nil || replay["data"] != nil {
+				t.Fatalf("OIDC state was reusable: %v", replay)
+			}
 		} else {
 			first = request(http.MethodPost, entry.path, `{"username":"test","password":"valid-password","type":"account"}`)
 		}
 		var challenge string
 		if entry.native {
-			if first["type"] != "email_check" || first["tfa_type"] != "tfa_check" || first["access_token"] != nil {
+			if first["type"] != "email_check" || first["tfa_type"] != "tfa_check" || first["access_token"] != "" {
 				t.Fatalf("native first factor returned wrong response: %v", first)
 			}
 			challenge, _ = first["secret"].(string)

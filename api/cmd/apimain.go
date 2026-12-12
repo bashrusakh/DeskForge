@@ -95,6 +95,12 @@ var rootCmd = &cobra.Command{
 		return InitGlobal()
 	},
 	Run: func(cmd *cobra.Command, args []string) {
+		// Возобновить поллинг in-flight GitHub-сборок после рестарта (PLAN §6, B-003).
+		// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
+		admin.ResumePendingPolls()
+		// AU-C-001: переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
+		// иначе они откатываются к env/файлам при рестарте.
+		admin.ReplayServerCmds()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 	},
@@ -278,12 +284,6 @@ func InitGlobal() error {
 		return err
 	}
 
-	// Возобновить поллинг in-flight GitHub-сборок после рестарта (PLAN §6, B-003).
-	// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
-	admin.ResumePendingPolls()
-	// AU-C-001: переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
-	// иначе они откатываются к env/файлам при рестарте.
-	admin.ReplayServerCmds()
 	return nil
 }
 

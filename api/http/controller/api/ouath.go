@@ -71,14 +71,14 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 	}
 
 	//  OAuth
-	v := service.AllService.OauthService.GetOauthCache(q.Code)
+	v, claimed := service.AllService.OauthService.ClaimOauthLogin(q.Code)
 	if v == nil || v.Action != service.OauthActionTypeLogin {
 		response.Error(c, response.TranslateMsg(c, "OauthExpired"))
 		return nil, nil, ""
 	}
 
 	//  UserId  0пјЊ
-	if v.UserId == 0 {
+	if !claimed {
 		//fix: 1.4.2 webclient oidc
 		c.JSON(http.StatusOK, gin.H{"message": "Authorization in progress, please login and bind", "error": "No authed oidc is found"})
 		return nil, nil, ""
@@ -89,9 +89,6 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 		response.Error(c, response.TranslateMsg(c, "UserNotFound"))
 		return nil, nil, ""
 	}
-
-	//  OAuth
-	service.AllService.OauthService.DeleteOauthCache(q.Code)
 
 	ut, challenge, err := service.AllService.UserService.BeginLogin(u, &model.LoginLog{
 		UserId:   u.Id,
@@ -229,6 +226,10 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 			if !*oauthConfig.AutoRegister {
 				//c.String(http.StatusInternalServerError, "пјЊ")
 				oauthCache.UpdateFromOauthUser(oauthUser)
+				if !oauthService.UpdatePendingOauthLogin(cacheKey, oauthCache) {
+					c.HTML(http.StatusOK, "oauth_fail.html", gin.H{"message": "OauthExpired"})
+					return
+				}
 				c.Redirect(http.StatusFound, "/admin/#/oauth/bind/"+cacheKey)
 				return
 			}
@@ -242,7 +243,10 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 			}
 		}
 		oauthCache.UserId = user.Id
-		oauthService.SetOauthCache(cacheKey, oauthCache, 0)
+		if !oauthService.UpdatePendingOauthLogin(cacheKey, oauthCache) {
+			c.HTML(http.StatusOK, "oauth_fail.html", gin.H{"message": "OauthExpired"})
+			return
+		}
 		// webadminпјЊwebadmin
 		if oauthCache.DeviceType == model.LoginLogClientWebAdmin {
 			/*service.AllService.UserService.Login(u, &model.LoginLog{

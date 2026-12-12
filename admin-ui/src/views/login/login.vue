@@ -44,8 +44,8 @@
           </el-input>
         </el-form-item>
         <el-form-item>
-          <el-button @click="login" type="primary" class="login-button">{{ T('Login') }}</el-button>
-          <el-button v-if="allowRegister" @click="register" class="login-button">{{ T('Register') }}</el-button>
+          <el-button :loading="loginBusy" @click="login" type="primary" class="login-button">{{ T('Login') }}</el-button>
+          <el-button v-if="allowRegister" :disabled="loginBusy" @click="register" class="login-button">{{ T('Register') }}</el-button>
         </el-form-item>
       </el-form>
 
@@ -55,7 +55,7 @@
 
       <div v-if="!mfaChallenge" class="oidc-options">
         <div v-for="(option, index) in options" :key="index" class="oidc-option">
-          <el-button @click="handleOIDCLogin(option.name)" class="oidc-btn">
+          <el-button :disabled="loginBusy" @click="handleOIDCLogin(option.name)" class="oidc-btn">
             <img :src="getProviderImage(option.name)" alt="provider" class="oidc-icon"/>
             <span>{{ T(option.name) }}</span>
           </el-button>
@@ -110,6 +110,7 @@
   const mfaChallenge = ref('')
   const mfaCode = ref('')
   const mfaBusy = ref(false)
+  const loginBusy = ref(false)
 
   const acceptLogin = (res) => {
     if (res?.mfa_required && res.challenge) {
@@ -139,14 +140,17 @@
     loadLoginOptions()
   }
   const login = async () => {
-    const res = await userStore.login(form).catch(e => e)
-    if (res?.token || res?.mfa_required) {
-      acceptLogin(res)
-      return
-    }
-    if (res.code === 110) {
-      // need captcha
-      loadCaptcha()
+    if (loginBusy.value || mfaChallenge.value) return
+    loginBusy.value = true
+    try {
+      const res = await userStore.login(form).catch(e => e)
+      if (res?.token || res?.mfa_required) {
+        acceptLogin(res)
+      } else if (res?.code === 110) {
+        await loadCaptcha()
+      }
+    } finally {
+      loginBusy.value = false
     }
   }
 
@@ -156,8 +160,14 @@
     form.captcha_id = captchaRes.data.captcha.id
   }
 
-  const handleOIDCLogin = (provider) => {
-    userStore.oidc(provider, platform, browser)
+  const handleOIDCLogin = async (provider) => {
+    if (loginBusy.value || mfaChallenge.value) return
+    loginBusy.value = true
+    try {
+      await userStore.oidc(provider, platform, browser)
+    } finally {
+      loginBusy.value = false
+    }
   }
 
   import googleImage from '@/assets/google.png'

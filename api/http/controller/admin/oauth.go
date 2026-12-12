@@ -114,7 +114,10 @@ func (o *Oauth) Confirm(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	v.UserId = u.Id
-	service.AllService.OauthService.SetOauthCache(j.Code, v, 0)
+	if !service.AllService.OauthService.UpdatePendingOauthLogin(j.Code, v) {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
 	response.Success(c, v)
 }
 
@@ -142,7 +145,7 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 	}
 	oauthService := service.AllService.OauthService
 	oauthCache := oauthService.GetOauthCache(j.Code)
-	if oauthCache == nil {
+	if oauthCache == nil || oauthCache.Action != service.OauthActionTypeLogin || oauthCache.UserId != 0 || oauthCache.OpenId == "" {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
@@ -155,7 +158,10 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 	}
 
 	oauthCache.UserId = user.Id
-	oauthService.SetOauthCache(j.Code, oauthCache, 0)
+	if !oauthService.UpdatePendingOauthLogin(j.Code, oauthCache) {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
 	response.Success(c, oauthCache)
 }
 
