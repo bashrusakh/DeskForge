@@ -15,9 +15,10 @@ This is maintainer guidance. To configure and use the client builder, see
 Keep the shared-library mirror free of behavioral patches on all branches.
 Its only extra library-repository changes are license metadata and the upstream sync
 workflow. Sync upstream history by merge, never by rewriting published history.
-The scheduled sync is operational ([example run](https://github.com/bashrusakh/hbb_common/actions/runs/48874125560)).
+Automatic upstream sync is required where technically possible. The scheduled sync is operational ([example run](https://github.com/bashrusakh/hbb_common/actions/runs/48874125560)).
 If automation fails, merge upstream `main` into mirror `main`, keeping the license
-metadata and sync workflow. Do not force-push.
+metadata and sync workflow. Preserve `LICENSE`, the Cargo manifest's license field,
+and `.github/workflows/sync-upstream.yml` when resolving conflicts. Do not force-push.
 
 ## Updating the client fork
 

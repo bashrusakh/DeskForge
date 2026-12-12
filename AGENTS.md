@@ -32,7 +32,9 @@ active build paths. `github-build/` contains documentation only.
   [the library patch record](libs/hbb_common/UPSTREAM.md) before changing fork or pin behavior.
 - Preserve the existing architecture and scope; do not modify upstream repositories.
 - Keep secrets out of logs, commits and API responses.
-- Keep Go controllers, services and models separate. Use typed validation and errors.
+- Keep Go controllers, services and models separate. Prefer typed values and errors; avoid `interface{}` and raw SQL bypasses (migration/repair SQL is an exception). Run `go vet` and `errcheck` when available.
+- Keep Rust clippy-clean; use `?` instead of production `unwrap()`.
+- Use Vue Composition API, Pinia and Element Plus.
 - Check native client and admin UI compatibility when changing API routes.
 - Check migrations on supported database engines when changing schema; report untested engines.
 - Check Go/Rust token compatibility when changing JWT; run the UI build for UI changes.

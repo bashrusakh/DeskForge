@@ -90,6 +90,7 @@ This section is for the person maintaining the client fork, not for each build.
   `# deskforge-workflow-identity-guard: v1` marker.
 - Publish a **signed annotated tag** (for example `workflow-v1.2.3`) pointing at that
   reviewed workflow commit. GitHub must report the tag signature as verified and valid.
+  If importing an existing trusted signed tag, preserve the original tag object rather than re-creating it.
   Do not reuse the same name for a branch. If using a configured Git signing key:
   `git tag -s workflow-v1.2.3 <reviewed-commit>`, then
   `git push origin refs/tags/workflow-v1.2.3`. Use a new tag for each workflow revision.
@@ -103,6 +104,7 @@ This section is for the person maintaining the client fork, not for each build.
   `rustdesk_printer_driver_v4-1.4.zip`, `printer_driver_adapter.zip`.
   [Existing asset releases](https://github.com/bashrusakh/rustdesk/releases) show the
   expected layout. Copy only trusted, version-matched assets into your own repository.
+  Releases are repository-specific: copying a Git tag alone does not copy its assets.
 - Validate a Windows and Linux build through DeskForge and test their outputs before
   distributing them.
 
@@ -111,6 +113,28 @@ validates it and publishes it locally. Build settings travel in an encrypted pay
 the exported configuration excludes private settings and secrets. Build executables
 can contain the configured access credentials: distribute them only to intended recipients.
 GitHub artifacts and local download archives are not signatures.
+
+### Example: import a working set of refs and assets
+
+From a local clone of your own client fork, with `origin` pointing at that fork and
+an authenticated `gh` CLI, the following example imports existing refs without changing
+the signed workflow tag. Replace `owner/rustdesk` with your fork. These are example
+versions, not a required or automatically selected pin.
+
+```bash
+src=https://github.com/bashrusakh/rustdesk.git
+for tag in workflow-v1.3.8 1.5.0 offline-assets-1.5.0; do
+  git fetch "$src" "refs/tags/$tag:refs/tags/$tag" || exit 1
+  git push origin "refs/tags/$tag" || exit 1
+done
+
+gh release download offline-assets-1.5.0 -R bashrusakh/rustdesk --pattern '*.zip' -D assets
+# Verify the downloaded files against the source release's digests before upload.
+gh release create offline-assets-1.5.0 -R owner/rustdesk --verify-tag assets/*.zip
+```
+
+Apply the tag protection described above, then approve the workflow in DeskForge.
+Do not overwrite existing tags/releases; use this example only for missing refs/assets.
 
 Technical API and approval contract: [API README](../api/README.md).
 Project fork and shared-library maintenance: [Maintaining the forks](../docs/FORKS-AND-PINS.md).

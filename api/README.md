@@ -117,14 +117,8 @@ the local `pending → building` write fails, because there is no outbox or dist
 
 ### GitHub fine-grained PAT permissions
 
-Repository permissions for the stored token:
-
-- **Metadata**: Read
-- **Contents**: Read
-- **Actions**: Read and write (write is needed to dispatch workflows)
-- **Administration**: Read and write (GitHub returns ruleset `bypass_actors` only to callers
-  with write access, so read alone cannot verify protection)
-- **Secrets**: Read and write (to sync repository secrets)
+See the [Client Builder setup](../github-build/README.md#1-prepare-github-once) for the
+required fine-grained PAT permissions.
 
 ## Secrets and schema
 
