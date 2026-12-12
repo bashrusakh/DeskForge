@@ -57,7 +57,8 @@ Native login uses the existing RustDesk `email_check` / `tfa_check` response and
 Authenticated setup endpoints are under `/api/admin/user/2fa`.
 TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.
 Challenges expire after five minutes, and successful time steps/codes cannot be
-reused. Enabling or disabling the factor revokes all account sessions.
+reused. Enabling or disabling the factor revokes all API session records; the
+stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication)).
 
 ## CLI
 

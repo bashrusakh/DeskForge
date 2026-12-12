@@ -107,7 +107,11 @@ It does not affect devices using only the server public key.
    with a standard authenticator app and confirm a six-digit code.
 3. Save the ten single-use recovery codes before signing in again.
 
-Enabling or disabling 2FA revokes existing sessions. Configuration changes require
+Enabling or disabling 2FA revokes existing web/API sessions. The existing HBBS
+`MUST_LOGIN` check validates JWT signatures and expiry without consulting the API
+session database, so previously issued JWTs may still satisfy that connection
+check until expiry. This does not terminate active remote-control sessions.
+Configuration changes require
 a login within the last five minutes. Use a recovery code in the web login if the
 authenticator is lost. After successful recovery login, disable and re-enroll 2FA.
 A trusted server operator can reset a lost factor from the local deployment:

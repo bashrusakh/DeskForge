@@ -184,3 +184,37 @@ func TestTOTPStepReplay(t *testing.T) {
 		t.Fatal("replayed TOTP accepted")
 	}
 }
+
+func TestMFAPasswordPolicyChangeInvalidatesChallenge(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: u.Username})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := utils.EncryptSecret(key.Secret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, hashes, err := newRecoveryCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Model(u).Updates(map[string]interface{}{"mfa_secret": seed, "mfa_recovery": hashes}).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Type: model.LoginLogTypeAccount})
+	if err != nil || challenge == "" {
+		t.Fatalf("missing challenge: %v", err)
+	}
+	Config.App.DisablePwdLogin = true
+	if _, _, err := us.FinishLogin(challenge, codes[0]); err == nil {
+		t.Fatal("password challenge bypassed updated login policy")
+	}
+	_, challenge, err = us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Type: model.LoginLogTypeOauth})
+	if err != nil || challenge == "" {
+		t.Fatalf("OIDC challenge failed: %v", err)
+	}
+	if _, token, err := us.FinishLogin(challenge, codes[0]); err != nil || token == nil {
+		t.Fatalf("OIDC MFA blocked by password policy: %v", err)
+	}
+}

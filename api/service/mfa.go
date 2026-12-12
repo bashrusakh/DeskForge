@@ -226,6 +226,9 @@ func (us *UserService) FinishLogin(challenge, code string) (*model.User, *model.
 		if pending.ExpiresAt <= now.Unix() || pending.Fingerprint != mfaFingerprint(user) {
 			return ErrMFA
 		}
+		if Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount {
+			return ErrMFA
+		}
 		valid, err := verifyFactor(tx, user, code, now)
 		if err != nil || !valid {
 			return err
