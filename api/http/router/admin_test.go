@@ -125,7 +125,9 @@ func TestDashboardRequiresServerAdmin(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	DashboardBind(r.Group("/api/admin").Use(middleware.BackendUserAuth()))
+	group := r.Group("/api/admin")
+	group.Use(middleware.BackendUserAuth())
+	DashboardBind(group)
 	for _, endpoint := range []string{"stats", "health"} {
 		for _, token := range []string{"", "ordinary", "admin"} {
 			w := httptest.NewRecorder()

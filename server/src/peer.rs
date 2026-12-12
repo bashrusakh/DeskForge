@@ -201,7 +201,45 @@ fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hbb_common::tokio;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn counts_include_registered_key_only_peers() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-counts-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let mut pm = PeerMap {
+            map: Default::default(),
+            db,
+        };
+        let peer = pm.get_or("123456789").await;
+        assert_eq!(pm.db.count_peers().await.unwrap(), 0);
+        assert_eq!(pm.online_count(30_000).await, 0);
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                peer.clone(),
+                "127.0.0.1:12345".parse().unwrap(),
+                Bytes::from_static(b"uuid"),
+                Bytes::from_static(b"pk"),
+                "127.0.0.1".to_owned(),
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert_eq!(pm.online_count(30_000).await, 1);
+        peer.write().await.last_reg_time = Instant::now() - Duration::from_secs(31);
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert_eq!(pm.online_count(30_000).await, 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn online_count_excludes_placeholders_and_expired_registrations() {
