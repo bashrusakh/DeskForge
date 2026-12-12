@@ -111,8 +111,10 @@ Enabling or disabling 2FA revokes existing web/API sessions. The existing HBBS
 `MUST_LOGIN` check validates JWT signatures and expiry without consulting the API
 session database, so previously issued JWTs may still satisfy that connection
 check until expiry. This does not terminate active remote-control sessions.
-Configuration changes require
-a login within the last five minutes. Use a recovery code in the web login if the
+Configuration changes require a login within the last five minutes. Sessions from
+before the update require a new login for these changes. To replace lost or used
+backup codes, sign in with the authenticator and select **Regenerate recovery codes**;
+this invalidates the old set and revokes existing API sessions. Use a recovery code in the web login if the
 authenticator is lost. After successful recovery login, disable and re-enroll 2FA.
 A trusted server operator can reset a lost factor from the local deployment:
 

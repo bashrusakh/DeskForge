@@ -3,7 +3,10 @@
     <div v-if="status" class="mfa-settings">
       <el-tag :type="status.enabled ? 'success' : 'info'">{{ T(status.enabled ? 'MFAEnabled' : 'MFADisabled') }}</el-tag>
       <el-button v-if="!status.enabled" :disabled="!status.configured" :loading="busy" @click="setup">{{ T('MFAEnable') }}</el-button>
-      <el-button v-else type="danger" :loading="busy" @click="disableDialog = true">{{ T('MFADisable') }}</el-button>
+      <template v-else>
+        <el-button :disabled="busy" @click="regenerateDialog = true">{{ T('MFARegenerate') }}</el-button>
+        <el-button type="danger" :disabled="busy" @click="disableDialog = true">{{ T('MFADisable') }}</el-button>
+      </template>
       <el-alert v-if="!status.configured" :title="T('MFAKeyRequired')" type="warning" :closable="false" />
     </div>
     <el-dialog v-model="enrollDialog" :title="T('MFAEnable')" width="min(480px, 95vw)" @closed="clearEnrollment">
@@ -19,6 +22,12 @@
       <p>{{ T('MFASessionNotice') }}</p>
       <template #footer>
         <el-button type="danger" :loading="busy" @click="disable">{{ T('Confirm') }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="regenerateDialog" :title="T('MFARegenerate')" width="min(480px, 95vw)">
+      <p>{{ T('MFARegenerateNotice') }}</p>
+      <template #footer>
+        <el-button type="primary" :loading="busy" @click="regenerate">{{ T('Confirm') }}</el-button>
       </template>
     </el-dialog>
     <el-dialog v-model="recoveryDialog" :title="T('MFARecovery')" width="min(540px, 95vw)"
@@ -47,6 +56,7 @@ const busy = ref(false)
 const enrollDialog = ref(false)
 const disableDialog = ref(false)
 const recoveryDialog = ref(false)
+const regenerateDialog = ref(false)
 
 const post = (path, data = {}) => request({ url: '/user/2fa/' + path, method: 'post', data })
 onMounted(async () => {
@@ -81,6 +91,19 @@ const enable = async () => {
     recoveryDialog.value = true
   } catch (_) {
     code.value = ''
+  } finally {
+    busy.value = false
+  }
+}
+const regenerate = async () => {
+  if (busy.value) return
+  busy.value = true
+  try {
+    recovery.value = (await post('recovery')).data.recovery_codes
+    regenerateDialog.value = false
+    recoveryDialog.value = true
+  } catch (_) {
+    // The request interceptor displays the server error.
   } finally {
     busy.value = false
   }

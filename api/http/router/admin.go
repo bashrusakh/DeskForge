@@ -113,6 +113,7 @@ func UserBind(rg *gin.RouterGroup) {
 		aR.POST("/2fa/setup", mfa.Setup)
 		aR.POST("/2fa/enable", mfa.Enable)
 		aR.POST("/2fa/disable", mfa.Disable)
+		aR.POST("/2fa/recovery", mfa.RegenerateRecovery)
 		aR.POST("/changeCurPwd", cont.ChangeCurPwd)
 		aR.POST("/updateCurrent", cont.UpdateCurrent) // AU-M-021
 		aR.POST("/myOauth", cont.MyOauth)

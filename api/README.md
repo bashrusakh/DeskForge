@@ -52,9 +52,11 @@ The same account factor is checked before issuing sessions from password and OID
 login, regardless of UI/client. Admin login returns `mfa_required` and a short-lived
 `challenge` instead of a token; complete it with `POST /api/admin/login/2fa`.
 Native login uses the existing RustDesk `email_check` / `tfa_check` response and
-`email_code` request with `tfaCode` and opaque `secret`.
+`email_code` request with `tfaCode` and opaque `secret`. The native challenge
+includes an empty `access_token` string for the Rust client decoder.
 
-Authenticated setup endpoints are under `/api/admin/user/2fa`.
+Authenticated setup endpoints are under `/api/admin/user/2fa`;
+`POST /api/admin/user/2fa/recovery` replaces backup codes after recent full login.
 TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.
 Challenges expire after five minutes, and successful time steps/codes cannot be
 reused. Enabling or disabling the factor revokes all API session records; the
@@ -157,10 +159,11 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **285** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **286** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
 preset provenance snapshots; 285 validates existing branding fields before migration;
-286 adds account 2FA state and short-lived login challenges.
+286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp.
+Sessions issued before migration require a new login to change 2FA settings.
 SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
 coverage is not established by those tests.
 

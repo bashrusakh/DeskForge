@@ -16,6 +16,7 @@ func (m *MFA) Status(c *gin.Context) {
 }
 
 func (m *MFA) Setup(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	u := service.AllService.UserService.CurUser(c)
 	token := c.GetString("token")
 	enrollment, err := service.AllService.UserService.StartMFA(u.Id, token)
@@ -27,6 +28,7 @@ func (m *MFA) Setup(c *gin.Context) {
 }
 
 func (m *MFA) Enable(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	var f struct {
 		Proof string `json:"proof"`
 		Code string `json:"code"`
@@ -53,4 +55,16 @@ func (m *MFA) Disable(c *gin.Context) {
 	}
 	global.Logger.WithField("user_id", u.Id).Info("Account 2FA disabled; sessions revoked")
 	response.Success(c, nil)
+}
+
+func (m *MFA) RegenerateRecovery(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	u := service.AllService.UserService.CurUser(c)
+	codes, err := service.AllService.UserService.RegenerateRecoveryCodes(u.Id, c.GetString("token"))
+	if err != nil {
+		response.Fail(c, 101, "Sign in again before changing two-factor authentication")
+		return
+	}
+	global.Logger.WithField("user_id", u.Id).Info("Account recovery codes replaced; sessions revoked")
+	response.Success(c, gin.H{"recovery_codes": codes})
 }
