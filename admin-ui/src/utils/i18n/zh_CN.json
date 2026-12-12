@@ -994,5 +994,11 @@
   },
   "MFASessionNotice": {
     "One": "更改 2FA 需要近期登录，并会撤销现有会话。"
+  },
+  "MFARegenerate": {
+    "One": "重新生成恢复代码"
+  },
+  "MFARegenerateNotice": {
+    "One": "替换所有现有恢复代码？所有 API 会话将被撤销。"
   }
 }

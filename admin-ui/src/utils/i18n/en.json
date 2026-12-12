@@ -1338,5 +1338,11 @@
   },
   "MFASessionNotice": {
     "One": "Changing 2FA requires a recent login and revokes existing sessions."
+  },
+  "MFARegenerate": {
+    "One": "Regenerate recovery codes"
+  },
+  "MFARegenerateNotice": {
+    "One": "Replace all existing recovery codes? This signs out all API sessions."
   }
 }
