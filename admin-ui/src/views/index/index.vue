@@ -3,8 +3,7 @@
     <section class="quick-connect-panel">
       <div class="quick-connect-copy">
         <div class="panel-kicker">
-          <connection-pulse status="online" />
-          Connection Pulse
+          {{ T('RemoteAccessConsole') }}
         </div>
         <h1>Connect to a device</h1>
         <p>Enter a DeskForge ID to open the native client, launch the web client, or jump to the device list.</p>
@@ -23,12 +22,16 @@
 
     <server-health />
 
+    <div v-if="statsLoading || statsError" role="status" class="dashboard-load-state">
+      {{ T(statsLoading ? 'DashboardLoading' : 'FailedToLoad') }}
+      <el-button v-if="statsError" text @click="loadStats">{{ T('Refresh') }}</el-button>
+    </div>
     <div class="stats-cards">
       <el-card shadow="hover" class="stat-card">
         <div class="stat-inner">
           <div class="stat-icon users"><el-icon><User /></el-icon></div>
           <div class="stat-body">
-            <div class="stat-num">{{ stats.total_users }}</div>
+            <div class="stat-num">{{ stats.total_users ?? '—' }}</div>
             <div class="stat-label">{{ T('TotalUsers') }}</div>
           </div>
         </div>
@@ -55,7 +58,7 @@
         <div class="stat-inner">
           <div class="stat-icon devices"><el-icon><Monitor /></el-icon></div>
           <div class="stat-body">
-            <div class="stat-num">{{ stats.total_peers }}</div>
+            <div class="stat-num">{{ stats.total_peers ?? '—' }}</div>
             <div class="stat-label">{{ T('APIDevices') }}</div>
           </div>
         </div>
@@ -64,8 +67,8 @@
         <div class="stat-inner">
           <div class="stat-icon online"><el-icon><Connection /></el-icon></div>
           <div class="stat-body">
-            <div class="stat-num">{{ stats.online_peers }}</div>
-            <div class="stat-label stat-label-pulse"><connection-pulse status="online" />{{ T('APIOnlineDevices') }}</div>
+            <div class="stat-num">{{ stats.online_peers ?? '—' }}</div>
+            <div class="stat-label">{{ T('APIOnlineDevices') }}</div>
           </div>
         </div>
       </el-card>
@@ -73,7 +76,7 @@
         <div class="stat-inner">
           <div class="stat-icon groups"><el-icon><ChatRound /></el-icon></div>
           <div class="stat-body">
-            <div class="stat-num">{{ stats.total_groups }}</div>
+            <div class="stat-num">{{ stats.total_groups ?? '—' }}</div>
             <div class="stat-label">{{ T('TotalGroups') }}</div>
           </div>
         </div>
@@ -82,7 +85,7 @@
         <div class="stat-inner">
           <div class="stat-icon logins"><el-icon><List /></el-icon></div>
           <div class="stat-body">
-            <div class="stat-num">{{ stats.total_logins }}</div>
+            <div class="stat-num">{{ stats.total_logins ?? '—' }}</div>
             <div class="stat-label">{{ T('TotalLogins') }}</div>
           </div>
         </div>
@@ -91,7 +94,7 @@
         <div class="stat-inner">
           <div class="stat-icon recent"><el-icon><Timer /></el-icon></div>
           <div class="stat-body">
-            <div class="stat-num">{{ stats.recent_logins }}</div>
+            <div class="stat-num">{{ stats.recent_logins ?? '—' }}</div>
             <div class="stat-label">{{ T('RecentLogins') }}</div>
           </div>
         </div>
@@ -117,7 +120,12 @@
           <template #header>
             <span class="card-title">{{ T('RecentActivity') }}</span>
           </template>
-          <div v-if="recentLogs.length" class="activity-list">
+          <div v-if="logsLoading" role="status">{{ T('DashboardLoading') }}</div>
+          <div v-else-if="logsError" role="status">
+            {{ T('FailedToLoad') }}
+            <el-button text @click="loadLogs">{{ T('Refresh') }}</el-button>
+          </div>
+          <div v-else-if="recentLogs.length" class="activity-list">
             <div v-for="log in recentLogs" :key="log.id" class="activity-item">
               <el-tag size="small" :type="log.type === 'account' ? '' : 'success'">{{ log.type }}</el-tag>
               <span class="activity-user">{{ log.client }}</span>
@@ -139,40 +147,49 @@ import { User, Monitor, Connection, ChatRound, List, Timer } from '@element-plus
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
-import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 
 export default defineComponent({
   name: 'Home',
-  components: { User, Monitor, Connection, ChatRound, List, Timer, ConnectionPulse, ServerHealth },
+  components: { User, Monitor, Connection, ChatRound, List, Timer, ServerHealth },
   setup () {
     const appStore = useAppStore()
-    const stats = ref({
-      registered_ids: null,
-      online_ids: null,
-      total_users: 0,
-      total_peers: 0,
-      online_peers: 0,
-      total_groups: 0,
-      total_logins: 0,
-      recent_logins: 0,
-    })
+    const stats = ref({})
     const recentLogs = ref([])
-    const loading = ref(true)
+    const statsLoading = ref(true)
+    const logsLoading = ref(true)
+    const statsError = ref(false)
+    const logsError = ref(false)
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
 
-    const loadData = async () => {
+    const loadStats = async () => {
+      statsLoading.value = true
+      statsError.value = false
+      stats.value = {}
       try {
-        const statRes = await fetchStats()
-        stats.value = statRes.data
-        const logRes = await fetchLoginLogs({ page: 1, page_size: 10 })
-        recentLogs.value = logRes.data.list || []
-      } catch (e) {
-        // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
-        console.error('Failed to load dashboard:', e?.message || String(e))
+        const res = await fetchStats()
+        if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid statistics response')
+        stats.value = res.data
+      } catch {
+        statsError.value = true
       } finally {
-        loading.value = false
+        statsLoading.value = false
+      }
+    }
+
+    const loadLogs = async () => {
+      logsLoading.value = true
+      logsError.value = false
+      recentLogs.value = []
+      try {
+        const res = await fetchLoginLogs({ page: 1, page_size: 10 })
+        if (!Array.isArray(res?.data?.list)) throw new Error('Invalid login history response')
+        recentLogs.value = res.data.list
+      } catch {
+        logsError.value = true
+      } finally {
+        logsLoading.value = false
       }
     }
 
@@ -192,12 +209,13 @@ export default defineComponent({
       }
     }
 
-    onMounted(loadData)
+    onMounted(() => { loadStats(); loadLogs() })
 
     return {
       stats,
       recentLogs,
-      loading,
+      statsLoading, statsError, loadStats,
+      logsLoading, logsError, loadLogs,
       quickId,
       webClientEnabled,
       connectNative,
@@ -292,6 +310,8 @@ export default defineComponent({
       }
     }
   }
+
+  .dashboard-load-state { margin: 0 0 12px; color: var(--color-muted); }
 
   .stats-cards {
     display: flex;
