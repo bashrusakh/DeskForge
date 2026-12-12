@@ -1,6 +1,10 @@
 <template>
   <div class="form-card">
-    <el-form ref="root" label-width="120px" :model="form" :rules="rules" :disabled="submitting || !ready">
+    <div v-if="isEditing && !ready">
+      <el-button @click="cancel">{{ T('Cancel') }}</el-button>
+      <el-button :loading="detailLoading" @click="getDetail(route.params.id)">{{ T('Refresh') }}</el-button>
+    </div>
+    <el-form v-else ref="root" label-width="120px" :model="form" :rules="rules" :disabled="submitting">
       <el-form-item :label="T('Username')" prop="username">
         <el-input v-model="form.username"></el-input>
       </el-form-item>
@@ -70,7 +74,7 @@
   import { T } from '@/utils/i18n'
 
   const route = useRoute()
-  const { form, item, getDetail, groupsList, ready } = useGetDetail(route.params.id)
+  const { form, item, getDetail, groupsList, ready, detailLoading } = useGetDetail(route.params.id)
   const userStore = useUserStore()
   const isEditing = Number(route.params.id) > 0
   const canManageAccess = computed(() => !isEditing || canManageAccount(item.value, userStore.id))

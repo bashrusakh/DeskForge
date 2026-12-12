@@ -30,6 +30,7 @@
           <el-button type="danger" :disabled="disabled || selected.some(row => !canManage(row))" @click="removeSelected">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
+          <span v-if="selected.some(row => userStore.id > 0 && row.id === userStore.id)" class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
         </template>
       </actions-toolbar>
       <data-table
@@ -148,6 +149,10 @@
 </script>
 
 <style scoped lang="scss">
+.account-action-hint {
+  color: var(--color-muted);
+  font-size: 12px;
+}
 .security-page {
   :deep(.list-page .el-card__body) {
     display: flex;

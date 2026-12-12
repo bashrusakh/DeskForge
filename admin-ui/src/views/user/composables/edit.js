@@ -18,13 +18,20 @@ export function useGetDetail (id) {
   let form = ref(defaultForm())
   const groupsList = ref([])
   const ready = ref(!(id > 0))
+  const detailLoading = ref(false)
   const getDetail = async (id) => {
+    if (detailLoading.value) return
     ready.value = false
-    const res = await detail(id).catch(() => false)
-    if (!res?.data?.id) return
-    item.value = { ...res.data }
-    form.value = { ...res.data, is_admin: !!res.data.is_admin, status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS }
-    ready.value = true
+    detailLoading.value = true
+    try {
+      const res = await detail(id).catch(() => false)
+      if (!res?.data?.id) return
+      item.value = { ...res.data }
+      form.value = { ...res.data, is_admin: !!res.data.is_admin, status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS }
+      ready.value = true
+    } finally {
+      detailLoading.value = false
+    }
   }
   if (id > 0) {
     onMounted(_ => {getDetail(id)})
@@ -43,6 +50,7 @@ export function useGetDetail (id) {
     getDetail,
     groupsList,
     ready,
+    detailLoading,
   }
 }
 
