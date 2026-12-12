@@ -4,7 +4,8 @@ Variable defaults are in [`.env.example`](../.env.example).
 
 ## Fresh install
 
-Install Docker Engine with Compose v2 and start the daemon. The installer needs:
+Install Docker Engine with Compose v2, start the daemon, and ensure `curl` and `jq`
+are installed. The installer needs:
 
 - **Docker access** - run as root (`sudo sh`) or as an account in the `docker` group.
   Docker access is root-equivalent; only trusted administrators should have it.
@@ -57,9 +58,11 @@ The installer checks Docker access, install-directory access, and that the paths
 are not symlinks; it never changes the ownership or mode of existing directories. Parent
 components of the install path follow normal Linux semantics and must be trusted. Shared
 administrators either share `data/` by setup or use `sudo` for data; existing data
-ownership is never changed. A rewritten `.env` is set to `600` (shared administrators can
-`chmod 640`); the in-place update keeps owner, group and ACLs but is not atomic, and the
-replace fallback used when it cannot be tightened changes owner and drops ACLs.
+ownership is never changed. When repairing a JWT, the installer stages a replacement with the existing group and
+permissions (including ACLs where supported), removes other access, and restores the
+original file if Compose validation fails. A non-root rewrite can change the owner.
+A forced termination or power loss during replacement may leave the original in the
+private `.install.*` directory; recover it before restarting the installer.
 
 ## Updates and backups
 
@@ -79,9 +82,9 @@ docker compose logs --tail=100
 ```
 
 Use sudo if required by your installation's file and Docker permissions. A failed
-`pull` leaves the running containers unchanged, but a partially failed `up` can leave
-some containers on the new JWT and others on the old one; fix the reported error and
-rerun until `up` succeeds (sessions may be invalidated meanwhile). Check that the
+`pull` leaves the running containers unchanged. A failed `up` after JWT repair can leave
+the running service using the previous key; fix the reported error and rerun until
+`up` succeeds (sessions may be invalidated meanwhile). Check that the
 container is healthy, open the admin panel, and verify client connectivity.
 The installer preserves an existing `compose.yaml`; review changes to the published
 Compose file separately rather than assuming a rerun updates it. For a fixed image

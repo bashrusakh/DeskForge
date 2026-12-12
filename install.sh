@@ -26,6 +26,7 @@ esac
 
 # Docker access: check the daemon itself, not the account or sudo state.
 command -v curl >/dev/null 2>&1 || fail "curl is required."
+command -v jq >/dev/null 2>&1 || fail "jq is required to validate the Compose service environment."
 command -v docker >/dev/null 2>&1 || fail "Docker Engine with the Compose v2 plugin is required."
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose v2 plugin is required."
 if ! docker info >/dev/null 2>&1; then
@@ -72,7 +73,20 @@ fi
 env_existed=0
 [ ! -e "$INSTALL_DIR/.env" ] || env_existed=1
 tmp=$(mktemp -d "$INSTALL_DIR/.install.XXXXXX") || fail "cannot create a temporary directory in $INSTALL_DIR"
-trap 'rm -rf "$tmp"' EXIT
+rollback=0
+cleanup() {
+    status=$?
+    trap - EXIT
+    if [ "$rollback" -eq 1 ] && [ -e "$tmp/.env.original" ]; then
+        if ! mv -fT "$tmp/.env.original" "$INSTALL_DIR/.env"; then
+            note "could not restore .env; original retained at $tmp/.env.original"
+            exit 1
+        fi
+    fi
+    rm -rf "$tmp"
+    exit "$status"
+}
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 # Initial configuration only; existing compose.yaml and .env are kept.
@@ -83,6 +97,7 @@ if [ ! -e "$INSTALL_DIR/compose.yaml" ]; then
 fi
 if [ "$env_existed" -eq 0 ]; then
     curl -fsSL "$BASE_URL/.env.example" -o "$tmp/.env" || fail "could not download .env.example"
+    chmod 600 "$tmp/.env" || fail "could not secure new .env"
     mv "$tmp/.env" "$INSTALL_DIR/.env" || fail "could not install .env"
 fi
 
@@ -91,26 +106,33 @@ cd "$INSTALL_DIR" || fail "cannot enter $INSTALL_DIR"
 compose() { env -u RUSTDESK_API_JWT_KEY docker compose --env-file .env -f compose.yaml "$@"; }
 compose config --quiet >/dev/null 2>&1 || fail "Compose configuration is invalid; inspect compose.yaml and .env."
 
-# Classify the JWT from the resolved service environment (what the container
-# actually receives), not from Compose's interpolation variables.
-jwt_state() {
+# Read the resolved rustdesk service, not another service or interpolation alone.
+service_jwt() {
     compose config --format json >"$tmp/config.json" 2>/dev/null || return 1
-    awk -v legacy="$LEGACY_JWT" '
-        /"RUSTDESK_API_JWT_KEY"/ {
-            v=$0
-            sub(/^.*"RUSTDESK_API_JWT_KEY"[[:space:]]*:[[:space:]]*"/, "", v)
-            sub(/".*$/, "", v)
-            value=v; found=1
-        }
-        END {
-            if (!found) print "missing"
-            else if (value == "") print "blank"
-            else if (value == legacy) print "legacy"
-            else print "valid"
-        }' "$tmp/config.json"
+    jq -er '
+        .services.rustdesk as $svc |
+        if ($svc | type) != "object" then error("missing rustdesk service")
+        else ($svc.environment.RUSTDESK_API_JWT_KEY // "") |
+            if type == "string" and (test("[\r\n]") | not) then .
+            else error("invalid JWT value") end
+        end' "$tmp/config.json" 2>/dev/null
 }
-
-state=$(jwt_state) || fail "could not read the container environment from Compose."
+source_jwt() {
+    compose config --environment >"$tmp/environment" 2>/dev/null || return 1
+    awk '/^RUSTDESK_API_JWT_KEY=/ { print substr($0, index($0, "=") + 1) }' "$tmp/environment"
+}
+usable_jwt() { [ -n "$1" ] && [ "$1" != "$LEGACY_JWT" ]; }
+source_key=$(source_jwt) || fail "could not read the Compose .env value."
+service_key=$(service_jwt) || fail "could not read the rustdesk service environment."
+state=repair
+if usable_jwt "$source_key"; then
+    [ "$service_key" = "$source_key" ] ||
+        fail "rustdesk does not receive the JWT from .env; check compose.yaml (existing .env unchanged)."
+    state=valid
+elif usable_jwt "$service_key"; then
+    fail "rustdesk receives a JWT that is not configured in .env; check compose.yaml."
+fi
+unset source_key service_key
 if [ -e .env ]; then
     mode=$(stat -c %a .env)
     [ $((0$mode & 066)) -eq 0 ] ||
@@ -118,7 +140,7 @@ if [ -e .env ]; then
 fi
 case "$state" in
     valid) ;;
-    missing|blank|legacy)
+    repair)
         # Existing .env: pull first, so a failed pull leaves .env untouched.
         # Fresh installs have no running container to desynchronize.
         pulled=0
@@ -133,7 +155,16 @@ case "$state" in
         fi
         [ "${#jwt}" -eq 64 ] || fail "JWT key generation returned an invalid value"
         printf 'RUSTDESK_API_JWT_KEY=%s\n' "$jwt" >"$tmp/.jwt"
-        unset jwt
+        # Prepare a separate replacement with the original metadata.
+        cp -p .env "$tmp/.env.new" || fail "could not stage .env with its permissions"
+        old_gid=$(stat -c %g .env)
+        if [ "$(stat -c %g "$tmp/.env.new")" != "$old_gid" ]; then
+            chgrp "$old_gid" "$tmp/.env.new" || fail "cannot preserve .env group; use an account with sufficient access"
+        fi
+        chmod u+rw,o-rwx "$tmp/.env.new" || fail "could not secure staged .env"
+        if [ "$(stat -c %u "$tmp/.env.new")" != "$(stat -c %u .env)" ]; then
+            note "warning: updated .env will be owned by $(id -un); group access is retained."
+        fi
         awk -v keyfile="$tmp/.jwt" '
             BEGIN { getline key < keyfile; close(keyfile); replaced=0 }
             /^[[:space:]]*(export[[:space:]]+)?RUSTDESK_API_JWT_KEY[[:space:]]*=/ {
@@ -142,17 +173,18 @@ case "$state" in
             }
             { print }
             END { if (!replaced) print key }' .env >"$tmp/.env.new" || fail "could not update the JWT key"
-        # In-place update keeps owner, group and ACLs; it is not atomic.
-        if [ -w .env ] && chmod 600 .env 2>/dev/null; then
-            cat "$tmp/.env.new" >.env || fail "could not update .env"
-        elif [ -w . ]; then
-            note "warning: cannot tighten .env in place; replacing it (ownership and ACLs are not preserved)."
-            mv -f "$tmp/.env.new" .env || fail "could not update .env"
-        else
-            fail "cannot update .env as $(id -un); use sudo or make it writable."
-        fi
+        # Validate in the real project directory. Keep the original inode and
+        # restore it on every handled failure until the replacement is verified.
+        rollback=1
+        mv -T .env "$tmp/.env.original" || fail "could not back up .env"
+        mv -T "$tmp/.env.new" .env || fail "could not install candidate .env"
         compose config --quiet >/dev/null 2>&1 || fail "Compose configuration is invalid after the JWT update."
-        [ "$(jwt_state)" = valid ] || fail "Compose does not resolve a nonempty non-placeholder JWT key; check that compose.yaml passes .env (env_file) and set RUSTDESK_API_JWT_KEY in .env."
+        service_key=$(service_jwt) || fail "could not verify the rustdesk service environment."
+        source_key=$(source_jwt) || fail "could not verify the generated .env value."
+        [ "$source_key" = "$jwt" ] && [ "$service_key" = "$jwt" ] ||
+            fail "rustdesk does not receive the generated JWT from .env; check compose.yaml (restoring original .env)."
+        unset jwt source_key service_key
+        rollback=0
         ;;
 esac
 [ "${pulled:-0}" -eq 1 ] || compose pull || fail "image pull failed; existing services were not restarted"

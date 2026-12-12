@@ -78,6 +78,9 @@ fi
 if [ -n "$REAL_DOCKER" ]; then exec "$REAL_DOCKER" "$@"; fi
 case "$*" in
     *" config --quiet") exit 0 ;;
+    *" config --environment")
+        awk '/^RUSTDESK_API_JWT_KEY=/ { v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print "RUSTDESK_API_JWT_KEY=" v }' .env
+        exit 0 ;;
     *" config --format json")
         printf '{"services":{"rustdesk":{"environment":{'
         awk -F= '/^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=/ {
@@ -152,7 +155,7 @@ jwt_case() { # jwt_case NAME JWT-LINE EXPECT (kept|repaired)
             ;;
         repaired)
             check_grep "jwt-$name-repaired" '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$dir/.env"
-            check_eq "jwt-$name-mode" 600 "$(stat -c %a "$dir/.env")"
+            check_eq "jwt-$name-mode" 640 "$(stat -c %a "$dir/.env")"
             ;;
     esac
 }
@@ -237,7 +240,7 @@ if run_installer "$D" >"$TMP/datawarn.out" 2>&1; then ok datawarn-run; else bad 
 check_grep datawarn-message 'using existing' "$TMP/datawarn.out"
 chmod 700 "$D/data"
 
-# --- atomic replace when .env cannot be tightened in place ----------------
+# --- replacement retains owner/group access; read-only input is supported ---
 D=$TMP/replace/deskforge
 seed_dir "$D" 'RUSTDESK_API_JWT_KEY='
 chmod 400 "$D/.env"
@@ -245,7 +248,6 @@ inode=$(stat -c %i "$D/.env")
 run_installer "$D" >"$TMP/replace.out" 2>&1 && ok replace-run || bad replace-run
 check_eq replace-mode 600 "$(stat -c %a "$D/.env")"
 if [ "$inode" != "$(stat -c %i "$D/.env")" ]; then ok replace-inode; else bad replace-inode; fi
-check_grep replace-note 'replacing it' "$TMP/replace.out"
 check_grep replace-jwt '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$D/.env"
 
 # --- existing install directory mode is untouched on rerun -----------------
@@ -274,19 +276,90 @@ D=$TMP/nossl-case/deskforge
 ( PATH=$NOSSL; run_installer "$D" ) >"$TMP/nossl.out" 2>&1 && ok nossl-run || bad nossl-run
 check_grep nossl-jwt '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$D/.env"
 
-# --- resolved container environment, not interpolation (real Compose only) --
+# --- group access survives a JWT repair -------------------------------------
+D=$TMP/group/deskforge
+seed_dir "$D" 'RUSTDESK_API_JWT_KEY='
+chmod 640 "$D/.env"
+group=$(stat -c %g "$D/.env")
+run_installer "$D" >"$TMP/group.out" 2>&1 && ok group-run || bad group-run
+check_eq group-mode 640 "$(stat -c %a "$D/.env")"
+check_eq group-gid "$group" "$(stat -c %g "$D/.env")"
+check_grep group-jwt '^RUSTDESK_API_JWT_KEY=[0-9a-f]\{64\}$' "$D/.env"
+
+# Preserve an effective named-user ACL, if the platform supports POSIX ACLs.
+if command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
+    D=$TMP/acl/deskforge
+    seed_dir "$D" 'RUSTDESK_API_JWT_KEY='
+    chmod 640 "$D/.env"
+    other_uid=65534
+    [ "$(id -u)" != "$other_uid" ] || other_uid=65533
+    if setfacl -m "u:$other_uid:r--" "$D/.env" 2>/dev/null; then
+        before_acl=$(getfacl -cp "$D/.env")
+        run_installer "$D" >"$TMP/acl.out" 2>&1 && ok acl-run || bad acl-run
+        check_eq acl-effective "$before_acl" "$(getfacl -cp "$D/.env")"
+    else
+        printf 'SKIP named ACL check (filesystem does not support ACLs)\n'
+    fi
+else
+    printf 'SKIP named ACL check (ACL tools unavailable)\n'
+fi
+
+# --- real Compose: verify the exact service and rollback on invalid candidates
 if [ -n "$REAL_DOCKER" ]; then
     D=$TMP/m2/deskforge
-    mkdir -p "$D"
-    printf 'services:\n  rustdesk:\n    image: ghcr.io/bashrusakh/deskforge:latest\n' >"$D/compose.yaml"
-    cp "$TMP/templates/.env.example" "$D/.env"
-    printf 'RUSTDESK_API_JWT_KEY=onlyininterpolation\n' >>"$D/.env"
-    if run_installer "$D" >"$TMP/m2.out" 2>&1; then
-        bad m2-rejects-unused-jwt
-    else
-        ok m2-rejects-unused-jwt
-        check_grep m2-message 'does not resolve a nonempty non-placeholder JWT key' "$TMP/m2.out"
-    fi
+    seed_dir "$D" 'RUSTDESK_API_JWT_KEY=keep-this-key'
+    cat >"$D/compose.yaml" <<'EOF'
+services:
+  rustdesk:
+    image: ghcr.io/bashrusakh/deskforge:latest
+    environment:
+      RUSTDESK_API_JWT_KEY: ""
+  z-other:
+    image: busybox
+    environment:
+      RUSTDESK_API_JWT_KEY: unrelated
+EOF
+    before=$(cksum "$D/.env")
+    inode=$(stat -c %i "$D/.env")
+    if run_installer "$D" >"$TMP/m2.out" 2>&1; then bad m2-exit; else ok m2-exit; fi
+    check_eq m2-env "$before" "$(cksum "$D/.env")"
+    check_eq m2-inode "$inode" "$(stat -c %i "$D/.env")"
+
+    # A blank JWT in an unrelated service must not cause rotation.
+    D=$TMP/other/deskforge
+    seed_dir "$D" 'RUSTDESK_API_JWT_KEY=keep-this-key'
+    cat >>"$D/compose.yaml" <<'EOF'
+  z-other:
+    image: busybox
+    environment:
+      RUSTDESK_API_JWT_KEY: ""
+EOF
+    before=$(cksum "$D/.env")
+    run_installer "$D" >"$TMP/other.out" 2>&1 && ok other-run || bad other-run
+    check_eq other-env "$before" "$(cksum "$D/.env")"
+
+    # A candidate cannot repair a hardcoded blank service key. Restore the
+    # original inode, content and access mode when final validation fails.
+    D=$TMP/rollback/deskforge
+    seed_dir "$D" 'RUSTDESK_API_JWT_KEY='
+    chmod 640 "$D/.env"
+    cat >"$D/compose.yaml" <<'EOF'
+services:
+  rustdesk:
+    image: ghcr.io/bashrusakh/deskforge:latest
+    env_file: .env
+    environment:
+      RUSTDESK_API_JWT_KEY: ""
+EOF
+    before=$(cksum "$D/.env")
+    inode=$(stat -c %i "$D/.env")
+    if run_installer "$D" >"$TMP/rollback.out" 2>&1; then bad rollback-exit; else ok rollback-exit; fi
+    check_eq rollback-env "$before" "$(cksum "$D/.env")"
+    check_eq rollback-inode "$inode" "$(stat -c %i "$D/.env")"
+    check_eq rollback-mode 640 "$(stat -c %a "$D/.env")"
+    check_grep rollback-message 'does not receive the generated JWT' "$TMP/rollback.out"
+else
+    printf 'SKIP real Compose environment checks (Docker CLI unavailable)\n'
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

@@ -30,7 +30,7 @@ remote scripts, HA, and backup/restore.
 
 ## Quick start
 
-Requires Docker Engine with Compose v2. Run it as root or as an account in the `docker`
+Requires Docker Engine with Compose v2, `curl` and `jq`. Run it as root or as an account in the `docker`
 group; without sudo that account also needs write access to the install directory. This
 installs the published image and Compose files into `/opt/stacks/deskforge` (override
 with `DESKFORGE_INSTALL_DIR=/absolute/path`); it does not install Docker.
