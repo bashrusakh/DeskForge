@@ -144,10 +144,57 @@ jobs:
           persist-credentials: false
       - run: docker build -f docker/Dockerfile -t deskforge:ci .
 
+  docker-arm64:
+    name: Docker ARM64 build and health
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build ARM64 image
+        run: |
+          test "$(uname -m)" = aarch64
+          source_date_epoch="$(git show -s --format=%ct "$GITHUB_SHA")"
+          docker build --platform linux/arm64 \
+            --build-arg "SOURCE_DATE_EPOCH=$source_date_epoch" \
+            -f docker/Dockerfile -t deskforge:arm64-ci .
+          test "$(docker image inspect --format '{{.Architecture}}' deskforge:arm64-ci)" = arm64
+      - name: Run and wait for container health
+        run: |
+          set -eu
+          container=deskforge-arm64-ci
+          cleanup() {
+            docker rm --force "$container" >/dev/null 2>&1 || true
+          }
+          report_failure() {
+            docker inspect --format \
+              'state={{.State.Status}} exit={{.State.ExitCode}} health={{.State.Health.Status}}{{range .State.Health.Log}} probe_exit={{.ExitCode}} probe_output={{.Output}}{{end}}' \
+              "$container"
+          }
+          trap cleanup EXIT
+
+          docker run --detach --network none --name "$container" deskforge:arm64-ci
+          for attempt in $(seq 1 36); do
+            health="$(docker inspect --format '{{.State.Health.Status}}' "$container")"
+            if [ "$health" = healthy ]; then
+              echo "ARM64 container is healthy"
+              exit 0
+            fi
+            if [ "$health" = unhealthy ]; then
+              report_failure
+              echo "ARM64 container became unhealthy"
+              exit 1
+            fi
+            sleep 5
+          done
+          report_failure
+          echo "ARM64 container did not become healthy in 180 seconds"
+          exit 1
+
   publish-image:
     name: Publish GHCR image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [go, admin-ui, rust, docker]
+    needs: [go, admin-ui, rust, docker, docker-arm64]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

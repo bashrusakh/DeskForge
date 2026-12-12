@@ -15,6 +15,10 @@ ARG SOURCE_DATE_EPOCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools sqlite3 perl && rm -rf /var/lib/apt/lists/*
 
+# cc-rs otherwise infers the target-prefixed archiver (aarch64-linux-musl-ar),
+# which is not provided by musl-tools. The host ar can archive ARM object files.
+ENV AR_aarch64_unknown_linux_musl=ar
+
 WORKDIR /build/server
 
 # Copy the manifest and committed lockfile for reproducible dependency resolution.
