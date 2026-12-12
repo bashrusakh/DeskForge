@@ -753,8 +753,10 @@ function getrUriFromRs(
   isRelay: Boolean = false,
   roffset: number = 0
 ): string {
-    //v2
-  //if (isHttps()) return "wss://" + domain(uri) + "/ws/" + (isRelay ? "relay" : "id");
+  // Opt-in single-node gateway: use the same origin as the web client.
+  if (window.deskforgeWsProxy) {
+    return SCHEMA + location.host + "/ws/" + (isRelay ? "relay" : "id");
+  }
   if (uri.indexOf(":") > 0) {
     const tmp = uri.split(":");
     const port = parseInt(tmp[1]);
