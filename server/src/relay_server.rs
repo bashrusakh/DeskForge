@@ -450,16 +450,18 @@ async fn make_pair(
                 .get("X-Real-IP")
                 .or_else(|| headers.get("X-Forwarded-For"))
                 .and_then(|header_value| header_value.to_str().ok());
-            if let Some(ip) = real_ip {
-                if ip.contains('.') {
-                    addr = format!("{ip}:0").parse().unwrap_or(addr);
-                } else {
-                    addr = format!("[{ip}]:0").parse().unwrap_or(addr);
-                }
+            if let Some(ip) = real_ip.and_then(|ip| ip.parse().ok()) {
+                addr.set_ip(ip);
             }
             Ok(response)
         };
         let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
+        // The proxy socket is local; apply the blocklist to the resolved client too.
+        let ip = hbb_common::try_into_v4(addr).ip().to_string();
+        if BLOCKLIST.read().await.contains(&ip) {
+            log::info!("{} blocked", ip);
+            return Ok(());
+        }
         make_pair_(ws_stream, addr, key, limiter).await;
     } else {
         make_pair_(FramedStream::from(stream, addr), addr, key, limiter).await;

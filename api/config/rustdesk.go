@@ -15,6 +15,11 @@ const (
 	rustDeskPublicKeyBytes = 32
 )
 
+// WebsocketProxyEnabled selects the same-origin gateway to local HBBS/HBBR.
+func WebsocketProxyEnabled() bool {
+	return os.Getenv("DESKFORGE_DOMAIN") != "" || os.Getenv("DESKFORGE_WS_PROXY") == "1"
+}
+
 type Rustdesk struct {
 	IdServer        string `mapstructure:"id-server"`
 	IdServerPort    int    `mapstructure:"-"`

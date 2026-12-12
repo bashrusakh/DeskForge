@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
@@ -53,6 +54,7 @@ func (co *Config) ServerConfig(c *gin.Context) {
 func (co *Config) AppConfig(c *gin.Context) {
 	response.Success(c, &gin.H{
 		"web_client": global.Config.App.WebClient,
+		"ws_proxy":   config.WebsocketProxyEnabled(),
 	})
 }
 
