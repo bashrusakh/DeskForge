@@ -40,15 +40,22 @@ Branch prefixes (loose convention, not enforced): `feature/` new functionality Â
 
 ## Getting Started
 
-Prerequisites: Docker (`docker/Dockerfile`, `docker/docker-compose.yml`), Rust (`server/Cargo.toml`),
-Go (`api/go.mod`), Node (`admin-ui/package.json`). Working directories: `docker/` for Compose, `server/`, `api/`, `admin-ui/`.
+Prerequisites: Docker (`docker/Dockerfile`, root `compose.yaml`), Rust (`server/Cargo.toml`),
+Go (`api/go.mod`), Node (`admin-ui/package.json`). Working directories: repository root for Compose,
+`server/`, `api/`, and `admin-ui/`.
 
 ## Dev Commands
 
+For the root Compose commands, first create `.env` from `.env.example` and set a
+unique nonempty `RUSTDESK_API_JWT_KEY`; see [deployment setup](docs/DEPLOYMENT.md).
+
 ```bash
-# Docker (full image + dev API stack)
-cd docker && docker compose build && docker compose up -d
-cd ../api && docker compose -f docker-compose-dev.yaml up -d
+# Docker (published image)
+docker compose pull && docker compose up -d
+# Docker (source build; details and pull/tag safety in docs/DEPLOYMENT.md)
+docker compose -f compose.yaml -f docker/compose.source.yaml build rustdesk
+docker compose -f compose.yaml -f docker/compose.source.yaml up --no-build --pull never -d
+(cd api && docker compose -f docker-compose-dev.yaml up -d)
 
 # Rust
 cd server && cargo build --release && cargo clippy && cargo test

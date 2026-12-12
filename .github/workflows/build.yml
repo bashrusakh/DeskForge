@@ -18,6 +18,8 @@ on:
       - "docker-compose.yaml"
       - "compose.yml"
       - "compose.yaml"
+      - ".env.example"
+      - "install.sh"
       - ".github/workflows/**"
   pull_request:
     paths:
@@ -35,6 +37,8 @@ on:
       - "docker-compose.yaml"
       - "compose.yml"
       - "compose.yaml"
+      - ".env.example"
+      - "install.sh"
       - ".github/workflows/**"
   workflow_dispatch:
 
@@ -139,3 +143,74 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -f docker/Dockerfile -t deskforge:ci .
+
+  publish-image:
+    name: Publish GHCR image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [go, admin-ui, rust, docker]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-ghcr-${{ github.ref }}
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm no newer image inputs are on main
+        run: |
+          git fetch --no-tags origin main
+          main_sha="$(git rev-parse FETCH_HEAD)"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$main_sha"; then
+            echo "Cannot establish that $GITHUB_SHA is an ancestor of main ($main_sha)"
+            exit 1
+          fi
+
+          if [ "$main_sha" != "$GITHUB_SHA" ]; then
+            changed_image_inputs=0
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                api/*|admin-ui/*|server/*|libs/*|docker/*|.github/workflows/*|\
+                go.mod|go.work|go.work.sum|.dockerignore|Dockerfile|\
+                docker-compose.yml|docker-compose.yaml|compose.yml|compose.yaml|\
+                .env.example|install.sh)
+                  changed_image_inputs=1
+                  break
+                  ;;
+              esac
+            done < <(git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha")
+
+            if [ "$changed_image_inputs" -eq 1 ]; then
+              echo "main advanced with image inputs to $main_sha; refusing stale $GITHUB_SHA"
+              exit 1
+            fi
+            echo "main advanced only outside image inputs; publishing $GITHUB_SHA remains valid"
+          fi
+      - name: Set SOURCE_DATE_EPOCH
+        id: source-date
+        run: echo "epoch=$(git show -s --format=%ct "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3.6.0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Log in to GHCR
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and publish
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/bashrusakh/deskforge:latest
+            ghcr.io/bashrusakh/deskforge:sha-${{ github.sha }}
+          build-args: |
+            SOURCE_DATE_EPOCH=${{ steps.source-date.outputs.epoch }}
