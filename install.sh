@@ -15,7 +15,20 @@ command -v docker >/dev/null 2>&1 || fail "Docker is required"
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required"
 docker info >/dev/null 2>&1 || fail "cannot access Docker; check the daemon and your permissions"
 
-mkdir -p "$INSTALL_DIR" || fail "cannot create $INSTALL_DIR"
+# Own only newly created objects; sudo must not turn a user's install into root's.
+owner=
+sudo_prefix=
+if [ "$(id -u)" -eq 0 ]; then
+    owner="${SUDO_UID:-0}:${SUDO_GID:-0}"
+    if [ "${SUDO_UID:-0}" != 0 ]; then sudo_prefix="sudo "; fi
+fi
+own_new() { if [ -n "$owner" ]; then chown "$owner" "$@"; fi; }
+
+if [ ! -e "$INSTALL_DIR" ]; then
+    mkdir -p "$(dirname "$INSTALL_DIR")"
+    mkdir -m 770 "$INSTALL_DIR"
+    own_new "$INSTALL_DIR"
+fi
 cd "$INSTALL_DIR" || fail "cannot enter $INSTALL_DIR"
 for file in compose.yaml .env; do
     if [ -e "$file" ] || [ -L "$file" ]; then
@@ -35,7 +48,8 @@ if [ ! -e compose.yaml ] || [ ! -e .env ]; then
         trap 'exit 1' HUP INT TERM
         if [ ! -e compose.yaml ]; then
             curl -fsSL "$BASE_URL/compose.yaml" -o "$tmp/compose.yaml"
-            chmod 644 "$tmp/compose.yaml"
+            chmod 640 "$tmp/compose.yaml"
+            own_new "$tmp/compose.yaml"
             ln -T "$tmp/compose.yaml" compose.yaml
         fi
         if [ ! -e .env ]; then
@@ -45,6 +59,7 @@ if [ ! -e compose.yaml ] || [ ! -e .env ]; then
             sed '/^RUSTDESK_API_JWT_KEY=/d' "$tmp/template" >"$tmp/.env"
             printf '\nRUSTDESK_API_JWT_KEY=%s\n' "$jwt" >>"$tmp/.env"
             chmod 600 "$tmp/.env"
+            own_new "$tmp/.env"
             ln -T "$tmp/.env" .env
         fi
     )
@@ -68,9 +83,7 @@ unset values
 # Never re-own or chmod existing data.
 if [ ! -e data ]; then
     (umask 007; mkdir -p data/server data/api data/uploads)
-    if [ "$(id -u)" -eq 0 ]; then
-        chown --reference=. data data/server data/api data/uploads
-    fi
+    own_new data data/server data/api data/uploads
 fi
 compose pull
 compose up --no-build -d
@@ -79,5 +92,6 @@ printf 'Admin panel (default): http://<server-ip>:21114/admin/\n'
 printf 'Login (default):       admin\n'
 printf 'Install directory:     %s\n' "$INSTALL_DIR"
 printf 'JWT secret:            %s in .env\n' "$jwt_status"
-printf '\nInitial admin password (from the install directory; use sudo if needed):\n'
-printf '  docker compose --env-file .env -f compose.yaml logs | grep "Admin Password"\n'
+printf '\nInitial admin password:\n'
+quoted_dir=$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")
+printf '  %sdocker compose --project-directory '\''%s'\'' logs | grep "Admin Password"\n' "$sudo_prefix" "$quoted_dir"
