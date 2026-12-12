@@ -144,7 +144,7 @@ func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.Login
 	}
 	ut := &model.UserToken{
 		UserId: u.Id, Token: token, DeviceUuid: log.Uuid, DeviceId: log.DeviceId,
-		ExpiredAt: us.UserTokenExpireTimestamp(),
+		ExpiredAt: us.UserTokenExpireTimestamp(), AuthenticatedAt: time.Now().Unix(),
 	}
 	if err := tx.Create(ut).Error; err != nil {
 		return nil, err
@@ -162,9 +162,24 @@ func bindLoginPeer(log *model.LoginLog) {
 	}
 }
 
+func loginDescription(value string) string {
+	n := 0
+	for i := range value {
+		if n == 256 {
+			return value[:i]
+		}
+		n++
+	}
+	return value
+}
+
 // BeginLogin is called only after password or OIDC authentication. It either
 // issues a normal session or returns a short-lived, non-authorizing challenge.
 func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog) (*model.UserToken, string, error) {
+	// Bound descriptive metadata to the MySQL string-column limit without
+	// truncating identity fields used for device binding.
+	log.Client = loginDescription(log.Client)
+	log.Platform = loginDescription(log.Platform)
 	var token *model.UserToken
 	var challenge string
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -274,8 +289,9 @@ func recentSession(tx *gorm.DB, userID uint, token string) error {
 	if err := tx.Where("user_id = ? AND token = ?", userID, token).First(&session).Error; err != nil {
 		return ErrMFASetup
 	}
-	now := time.Now()
-	if session.ExpiredAt <= now.Unix() || time.Time(session.CreatedAt).Before(now.Add(-mfaLifetime)) {
+	now := time.Now().Unix()
+	if session.ExpiredAt <= now || session.AuthenticatedAt <= 0 ||
+		session.AuthenticatedAt > now || session.AuthenticatedAt < now-int64(mfaLifetime/time.Second) {
 		return ErrMFASetup
 	}
 	return nil
@@ -401,6 +417,38 @@ func (us *UserService) DisableMFA(userID uint, token string) error {
 		}
 		return clearMFA(tx, u)
 	})
+}
+
+// RegenerateRecoveryCodes replaces (never retrieves) the backup codes after
+// a recent full login. Revocation matches enable/disable, so lost responses
+// can be recovered by signing in with the authenticator and trying again.
+func (us *UserService) RegenerateRecoveryCodes(userID uint, token string) ([]string, error) {
+	var codes []string
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		u, err := lockedAccount(tx, userID)
+		if err != nil {
+			return err
+		}
+		if u.MFASecret == "" {
+			return ErrMFASetup
+		}
+		if err := recentSession(tx, userID, token); err != nil {
+			return err
+		}
+		var hashes string
+		codes, hashes, err = newRecoveryCodes()
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(u).Update("mfa_recovery", hashes).Error; err != nil {
+			return err
+		}
+		return revokeMFASessions(tx, userID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
 }
 
 // ResetMFA is reserved for the local server operator's recovery command.

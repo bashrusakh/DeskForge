@@ -218,3 +218,75 @@ func TestMFAPasswordPolicyChangeInvalidatesChallenge(t *testing.T) {
 		t.Fatalf("OIDC MFA blocked by password policy: %v", err)
 	}
 }
+
+func TestMFASessionFreshnessAndRecoveryReplacement(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	token, _, err := us.BeginLogin(u, &model.LoginLog{
+		Platform: strings.Repeat("界", 257), Client: strings.Repeat("x", 300),
+	})
+	if err != nil || token == nil {
+		t.Fatalf("login: %v", err)
+	}
+	var log model.LoginLog
+	if err := DB.First(&log).Error; err != nil {
+		t.Fatal(err)
+	}
+	if log.Platform != strings.Repeat("界", 256) || len(log.Client) != 256 {
+		t.Fatal("descriptive metadata not normalized")
+	}
+	now := time.Now().Unix()
+	for _, stamp := range []int64{0, now - 301, now + 3600} {
+		if err := DB.Model(token).Update("authenticated_at", stamp).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := recentSession(DB, u.Id, token.Token); err == nil {
+			t.Fatalf("accepted stale, future or pre-migration login: %d", stamp)
+		}
+	}
+	if err := DB.Model(token).Updates(map[string]interface{}{
+		"authenticated_at": now, "created_at": time.Now().Add(-8*time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	setup, err := us.StartMFA(u.Id, token.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := us.EnableMFA(u.Id, token.Token, setup.Proof, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Platform: strings.Repeat("界", 257)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending model.MFAChallenge
+	if err := DB.First(&pending).Error; err != nil || pending.Platform != strings.Repeat("界", 256) {
+		t.Fatalf("challenge metadata: %v", err)
+	}
+	_, token, err = us.FinishLogin(challenge, codes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := us.RegenerateRecoveryCodes(u.Id, token.Token)
+	if err != nil || len(replacement) != 10 {
+		t.Fatalf("replace recovery: %v", err)
+	}
+	if got, _ := us.InfoByAccessToken(token.Token); got.Id != 0 {
+		t.Fatal("replacement did not revoke session")
+	}
+	_, challenge, err = us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := us.FinishLogin(challenge, codes[1]); err == nil {
+		t.Fatal("old recovery code still works")
+	}
+	if _, token, err := us.FinishLogin(challenge, replacement[0]); err != nil || token == nil {
+		t.Fatalf("new recovery code failed: %v", err)
+	}
+}

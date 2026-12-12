@@ -51,7 +51,7 @@ func (up *UserPayload) FromUser(user *model.User) *UserPayload {
 */
 type LoginRes struct {
 	Type        string      `json:"type"`
-	AccessToken string      `json:"access_token,omitempty"`
+	AccessToken string      `json:"access_token"`
 	User        UserPayload `json:"user"`
 	Secret      string      `json:"secret,omitempty"`
 	TfaType     string      `json:"tfa_type,omitempty"`
