@@ -4,7 +4,7 @@
       <el-table
           v-bind="tableProps"
           :class="['data-table__table', tableClass, density === 'compact' ? 'data-table__table--compact' : '']"
-          :data="data"
+          :data="error ? [] : data"
           v-loading="loading"
           :aria-busy="loading"
           :row-key="rowKey || undefined"
