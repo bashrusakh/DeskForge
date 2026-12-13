@@ -1,4 +1,5 @@
 import { reactive, ref } from 'vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { list as admin_fetchPeers } from '@/api/peer'
 import { list as my_fetchPeers } from '@/api/my/peer'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -16,39 +17,24 @@ const apis = {
 export function useRepositories (api_type = 'my') {
 
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: 'created_at', sort_order: 'desc',
     is_my: 0,
     user_id: null,
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await apis[api_type].list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      //通过uuid补全peer信息
-      const uuids = res.data.list.filter(item => item.uuid && item.client === 'client' && !item.device_id).map(item => item.uuid)
-      if (uuids.length > 0) {
-        //uuids去重
-        const uniqueUuids = [...new Set(uuids)]
-        const peers = await apis[api_type].fetchPeers({ uuids: uniqueUuids }).catch(_ => false)
-        if (peers?.data?.list) {
-          res.data.list.forEach(item => {
-            if (item.uuid) {
-              item.peer = peers.data.list.find(peer => peer.uuid === item.uuid)
-            }
-          })
-        }
-      }
-
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list, async rows => {
+    const uuids = [...new Set(rows.filter(item => item.uuid && item.client === 'client' && !item.device_id).map(item => item.uuid))]
+    if (!uuids.length) return rows
+    const peers = await apis[api_type].fetchPeers({ uuids }).catch(() => false)
+    const peerRows = peers?.data?.list
+    if (!Array.isArray(peerRows)) return rows
+    return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.uuid === item.uuid) }))
+  })
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()

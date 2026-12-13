@@ -15,7 +15,14 @@
       </el-form>
     </page-section>
     <page-section class="list-body" title="My Login History" :subtitle="`${listRes.total} records`">
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'created_at', order: 'descending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
@@ -29,10 +36,10 @@
             { prop: 'type', label: 'type', align: 'center', width: 100 },
             { prop: 'platform', label: 'Platform/UA', align: 'center', width: 120, showOverflowTooltip: true },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
-          ]"
+          ].map(column => sortableColumn(column, sortFields))"
       >
         <template #peer="{ row }">
-          {{ row.device_id ? row.device_id : peer?.id }}
+          {{ row.device_id ? row.device_id : row.peer?.id }}
         </template>
       </data-table>
     </page-section>
@@ -55,6 +62,7 @@
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
 
   const {
     listRes,
@@ -65,6 +73,8 @@
     batchdel,
   } = useRepositories('my')
 
+  const sortFields = ["created_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)
 

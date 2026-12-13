@@ -1,9 +1,9 @@
 // Element Plus uses custom sorting; the API orders the full filtered result.
-export function applyServerSort(query, event, allowed, reload, fallback = '') {
+export function applyServerSort(query, event, allowed, reload, fallback = '', fallbackOrder = 'asc') {
   const { prop, order } = event || {}
   if (order && (!allowed.includes(prop) || !['ascending', 'descending'].includes(order))) return false
   const field = order ? prop : fallback
-  const direction = order === 'descending' ? 'desc' : field ? 'asc' : ''
+  const direction = order ? (order === 'descending' ? 'desc' : 'asc') : field ? fallbackOrder : ''
   if (query.sort_by === field && query.sort_order === direction) return false
   query.sort_by = field
   query.sort_order = direction

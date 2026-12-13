@@ -81,3 +81,9 @@ test('late asynchronous row enrichment cannot replace newer sorted rows', async 
   assert.deepEqual(state.list, [{ name: 'desc' }])
   assert.equal(state.loading, false)
 })
+
+test('chronological reset restores descending order without clearing filters', () => {
+  const query = { page: 4, sort_by: 'expired_at', sort_order: 'asc', user_id: 17 }
+  applyServerSort(query, { order: null }, ['created_at', 'expired_at'], () => { query.page = 1 }, 'created_at', 'desc')
+  assert.deepEqual(query, { page: 1, sort_by: 'created_at', sort_order: 'desc', user_id: 17 })
+})
