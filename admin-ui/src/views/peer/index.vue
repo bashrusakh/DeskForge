@@ -129,11 +129,12 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.row_id ? T('Create') : T('Update')"
         width="800"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-width="120px">
         <el-form-item label="ID" prop="id" required>
           <el-input v-model="formData.id"></el-input>
         </el-form-item>
@@ -337,6 +338,8 @@
   watch(() => listQuery.page_size, handlerQuery)
 
   const formVisible = ref(false)
+  const form = ref(null)
+  const submitting = ref(false)
   const formData = reactive({
     row_id: 0,
     group_id: null,
@@ -361,6 +364,7 @@
     formVisible.value = true
     //重置formData
     formData.row_id = 0
+    formData.group_id = null
     formData.cpu = ''
     formData.hostname = ''
     formData.id = ''
@@ -371,12 +375,19 @@
     formData.version = ''
   }
   const submit = async () => {
-    const api = formData.row_id ? update : create
-    const res = await api(formData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    if (submitting.value) return
+    submitting.value = true
+    try {
+      if (!await form.value?.validate().catch(() => false)) return
+      const api = formData.row_id ? update : create
+      const res = await api({ ...formData }).catch(() => false)
+      if (res?.code === 0) {
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      submitting.value = false
     }
   }
 
@@ -598,7 +609,7 @@
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => columnProps[c.name] || { prop: c.name, label: c.label || c.name })
-    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }]
+    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }]
   })
   const showColumnSetting = () => {
     columnSettingVisible.value = true

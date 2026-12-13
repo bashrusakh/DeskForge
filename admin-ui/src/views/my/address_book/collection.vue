@@ -104,13 +104,18 @@
 
   const selectedRows = ref([])
 
-  const { bulkRemove: bulkDel } = useBulkRemove({
+  const { bulkRemove } = useBulkRemove({
     removeApi: apiRemove,
     getList,
     label: T('Collections'),
     selectionRef: selectedRows,
     warningMessage: T('DeletingCollectionsWarning') !== 'DeletingCollectionsWarning' ? T('DeletingCollectionsWarning') : 'Deleting this collection will also permanently remove ALL address book entries and sharing rules within it.',
   })
+
+  const bulkDel = () => {
+    if (selectedRows.value.some(row => row.id === 0)) return
+    return bulkRemove()
+  }
 
   onMounted(getList)
   onActivated(getList)

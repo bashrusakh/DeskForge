@@ -58,7 +58,7 @@
             { prop: 'alias', label: T('Alias'), align: 'left', width: 150 },
             { prop: 'peer.version', label: T('Version'), align: 'left', width: 100 },
             { prop: 'hash', label: T('Hash'), align: 'left', width: 150, showOverflowTooltip: true },
-            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
+            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
           ]"
       >
         <template #id="{ row }">
@@ -73,7 +73,7 @@
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
-            { id: 'connectByClient', label: T('Link'), run: () => connectByClient(row.id) },
+            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
             { id: 'toShowShare', label: T('ShareByWebClient'), run: () => toShowShare(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }

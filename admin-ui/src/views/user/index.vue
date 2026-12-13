@@ -46,7 +46,7 @@
             { prop: 'remark', label: T('Remark'), align: 'left' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
             { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
+            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
       >
@@ -105,9 +105,11 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
+  import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import { remove as apiRemove } from '@/api/user'
 
+  const appStore = useAppStore()
   const {
     listRes,
     listQuery,

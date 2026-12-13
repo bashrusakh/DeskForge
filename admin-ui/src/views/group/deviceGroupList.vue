@@ -51,12 +51,13 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.id ? T('Create') : T('Update')"
         width="480"
         :confirm-text="T(formData.id ? 'Save' : 'Create')"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-position="top">
+      <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-position="top">
         <el-form-item :label="T('Name')" prop="name" required>
           <el-input v-model="formData.name"></el-input>
         </el-form-item>
@@ -117,6 +118,8 @@
   watch(() => listQuery.page_size, handlerQuery)
 
   const formVisible = ref(false)
+  const form = ref(null)
+  const submitting = ref(false)
   const formData = reactive({
     id: 0,
     name: '',
@@ -136,12 +139,19 @@
     formData.type = 1
   }
   const submit = async () => {
-    const api = formData.id ? update : create
-    const res = await api(formData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    if (submitting.value) return
+    submitting.value = true
+    try {
+      if (!await form.value?.validate().catch(() => false)) return
+      const api = formData.id ? update : create
+      const res = await api({ ...formData }).catch(() => false)
+      if (res?.code === 0) {
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      submitting.value = false
     }
   }
 

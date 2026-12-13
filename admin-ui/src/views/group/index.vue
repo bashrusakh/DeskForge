@@ -56,20 +56,21 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.id ? T('Create') : T('Update')"
         width="480"
         :confirm-text="T(formData.id ? 'Save' : 'Create')"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-position="top">
+      <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-position="top">
         <el-form-item :label="T('Name')" prop="name" required>
           <el-input v-model="formData.name"></el-input>
         </el-form-item>
         <el-form-item :label="T('Type')" prop="type" required>
-          <el-radio-group v-model="formData.type">
+          <el-radio-group v-model="formData.type" class="group-type-options">
             <el-radio v-for="item in groupTypes" :key="item.value" :value="item.value" style="display: block">
               {{ item.label }}
-              <span style="font-size: 12px;color: #999">{{ item.note }}</span>
+              <span class="group-type-note">{{ item.note }}</span>
             </el-radio>
           </el-radio-group>
         </el-form-item>
@@ -166,6 +167,8 @@
     { label: T('SharedGroup'), value: 2, note: T('SharedGroupNote') },
   ]
   const formVisible = ref(false)
+  const form = ref(null)
+  const submitting = ref(false)
   const formData = reactive({
     id: 0,
     name: '',
@@ -185,18 +188,28 @@
     formData.type = 1
   }
   const submit = async () => {
-    const api = formData.id ? update : create
-    const res = await api(formData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    if (submitting.value) return
+    submitting.value = true
+    try {
+      if (!await form.value?.validate().catch(() => false)) return
+      const api = formData.id ? update : create
+      const res = await api({ ...formData }).catch(() => false)
+      if (res?.code === 0) {
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      submitting.value = false
     }
   }
 
 </script>
 
 <style scoped lang="scss">
+.group-type-options { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.group-type-options :deep(.el-radio) { height: auto; margin-right: 0; white-space: normal; }
+.group-type-note { display: block; color: var(--color-muted); font-size: 12px; }
 .security-page {
   :deep(.list-page .el-card__body) {
     display: flex;

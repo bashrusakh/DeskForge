@@ -66,7 +66,7 @@
             { prop: 'alias', label: T('Alias'), align: 'left', width: 80 },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 150 },
             { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 },
-            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
+            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
           ]"
       >
         <template #id="{ row }">
@@ -80,7 +80,7 @@
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
-            { id: 'connectByClient', label: T('Link'), run: () => connectByClient(row.id) },
+            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
             { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toAddressBook', label: T('AddToAddressBook'), run: () => toAddressBook(row) },
             { id: 'toView', label: T('View'), run: () => toView(row) },
