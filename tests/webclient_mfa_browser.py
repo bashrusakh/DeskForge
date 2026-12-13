@@ -113,17 +113,37 @@ def enter_credential(page, label, value):
     if not field.evaluate("(el) => el.matches(':focus')"):
         field.click()
     expect(field).to_be_focused()
-    page.keyboard.press("Control+a")
+    # Browser focus may precede Flutter's semantic text-input activation.
+    # Let the renderer process the focus change before sending keyboard input.
+    field.evaluate("""() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)))""")
+    expect(field).to_be_focused()
+    field.press("Control+a")
     page.keyboard.insert_text(value)
 
-    # Flutter's semantics tree can expose an obscured password rather than
-    # its real value. The exact credential is asserted on the real POST.
-    accepted = field.evaluate(
-        """(el, args) => el.value === args.value ||
-            (args.password && el.value === '\u2022'.repeat(args.value.length))""",
-        {"value": value, "password": label == "Password"},
-    )
-    require(accepted, f"{label}: labeled editor did not reflect the complete input")
+    # The legacy engine asynchronously reflects editing state in the semantic
+    # input. Wait for the exact value (or its password mask), not a one-shot
+    # snapshot. Do not retry typing or expose credentials in assertion logs.
+    expected = {"value": value, "password": label == "Password"}
+    deadline = time.monotonic() + 5
+    while True:
+        state = field.evaluate(
+            """(el, args) => ({
+                accepted: el.value === args.value ||
+                    (args.password && el.value === '\u2022'.repeat(args.value.length)),
+                focused: el.matches(':focus'),
+                empty: el.value === ''
+            })""",
+            expected,
+        )
+        if state["accepted"]:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"{label}: labeled editor did not reflect the complete input "
+                f"(focused={state['focused']}, empty={state['empty']})"
+            )
+        page.wait_for_timeout(50)
 
 
 def first_factor(page):
