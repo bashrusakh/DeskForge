@@ -1300,4 +1300,7 @@
   "APIOnlineDevices": {
     "One": "Online via API heartbeat"
   }
+,
+  "TableLoading": { "One": "Loading…" },
+  "TableNoRecords": { "One": "No records" }
 }

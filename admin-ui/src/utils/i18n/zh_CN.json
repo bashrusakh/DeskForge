@@ -956,4 +956,7 @@
   "APIOnlineDevices": {
     "One": "API 心跳在线设备"
   }
+,
+  "TableLoading": { "One": "加载中…" },
+  "TableNoRecords": { "One": "没有记录" }
 }

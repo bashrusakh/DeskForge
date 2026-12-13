@@ -943,4 +943,7 @@
   "APIOnlineDevices": {
     "One": "Онлайн по API heartbeat"
   }
+,
+  "TableLoading": { "One": "Загрузка…" },
+  "TableNoRecords": { "One": "Нет записей" }
 }
