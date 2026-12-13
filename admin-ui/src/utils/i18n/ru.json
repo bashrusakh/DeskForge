@@ -1650,5 +1650,14 @@
   },
   "ShareDuration": {
     "One": "Длительность"
+  },
+  "SessionExpired": {
+    "One": "Истёк"
+  },
+  "SessionNotExpired": {
+    "One": "Не истёк"
+  },
+  "SessionExpiryUnknown": {
+    "One": "Срок неизвестен"
   }
 }

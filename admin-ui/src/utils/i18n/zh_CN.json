@@ -1645,5 +1645,14 @@
   },
   "ShareDuration": {
     "One": "有效时长"
+  },
+  "SessionExpired": {
+    "One": "已过期"
+  },
+  "SessionNotExpired": {
+    "One": "未过期"
+  },
+  "SessionExpiryUnknown": {
+    "One": "过期时间未知"
   }
 }
