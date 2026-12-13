@@ -283,6 +283,7 @@ function customClientFixture (apis) {
     applyServerConfigDefaults: () => {},
     builds: ref([]),
     buildHistoryError: ref(false),
+    presetsError: ref(false),
     total: ref(0),
     loading: ref(false),
     presets: ref([]),

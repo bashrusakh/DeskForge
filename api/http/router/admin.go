@@ -126,6 +126,7 @@ func UserBind(rg *gin.RouterGroup) {
 		aRP.GET("/detail/:id", cont.Detail)
 		aRP.POST("/create", cont.Create)
 		aRP.POST("/update", cont.Update)
+		aRP.POST("/status", cont.UpdateStatus)
 		aRP.POST("/delete", cont.Delete)
 		aRP.POST("/changePwd", cont.UpdatePassword)
 		aRP.POST("/groupUsers", cont.GroupUsers)

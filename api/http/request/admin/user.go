@@ -66,6 +66,11 @@ type UserQuery struct {
 	SortQuery
 	Username string `form:"username"`
 }
+type UserStatusForm struct {
+	Id     uint             `json:"id"`
+	Status model.StatusCode `json:"status"`
+}
+
 type UserPasswordForm struct {
 	Id       uint   `json:"id" validate:"required"`
 	Password string `json:"password" validate:"required,gte=4,lte=32"`
