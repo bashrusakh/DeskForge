@@ -1,0 +1,49 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { applyServerSort, sortableColumn, createLatestListLoader } from '../src/utils/serverSort.mjs'
+
+test('sort changes preserve filters and delegate page reset to the existing query handler', () => {
+  const query = { page: 4, page_size: 20, username: 'test', sort_by: 'username', sort_order: 'asc' }
+  let reloads = 0
+  const reload = () => { reloads++; query.page = 1 }
+  const fields = ['username', 'nickname']
+  assert.equal(applyServerSort(query, { prop: 'nickname', order: 'descending' }, fields, reload, 'username'), true)
+  assert.deepEqual(query, { page: 1, page_size: 20, username: 'test', sort_by: 'nickname', sort_order: 'desc' })
+  assert.equal(applyServerSort(query, { prop: 'nickname', order: 'descending' }, fields, reload), false)
+  assert.equal(applyServerSort(query, { prop: 'password', order: 'ascending' }, fields, reload), false)
+  assert.equal(reloads, 1)
+  assert.equal(applyServerSort(query, { order: null }, fields, reload, 'username'), true)
+  assert.equal(query.sort_by, 'username')
+})
+
+test('only allowlisted columns request server sorting', () => {
+  assert.equal(sortableColumn({ prop: 'hostname' }, ['hostname']).sortable, 'custom')
+  assert.equal(sortableColumn({ prop: 'version' }, ['hostname']).sortable, undefined)
+})
+
+test('a late response cannot overwrite a more recent sort', async () => {
+  const query = { page: 1, sort_by: 'name', sort_order: 'asc' }
+  const state = { list: [], total: 0 }
+  const requests = []
+  const load = createLatestListLoader(query, state, params => new Promise(resolve => requests.push({ params, resolve })))
+  const first = load()
+  query.sort_order = 'desc'
+  const second = load()
+  assert.equal(requests[0].params.sort_order, 'asc')
+  requests[1].resolve({ code: 0, data: { total: 2, list: [{ name: 'Z' }] } })
+  await second
+  requests[0].resolve({ code: 0, data: { total: 2, list: [{ name: 'A' }] } })
+  await first
+  assert.deepEqual(state.list, [{ name: 'Z' }])
+  assert.equal(state.loading, false)
+})
+
+test('failed current requests do not display stale rows as newly sorted data', async () => {
+  const state = { list: [{ id: 1 }], total: 1 }
+  const load = createLatestListLoader({}, state, async () => { throw new Error('offline') })
+  await load()
+  assert.deepEqual(state.list, [])
+  assert.equal(state.total, 0)
+  assert.equal(state.error, true)
+  assert.equal(state.loading, false)
+})
