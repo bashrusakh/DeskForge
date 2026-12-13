@@ -71,7 +71,6 @@
             { prop: 'tags', label: T('Tags'), align: 'left' },
             { prop: 'alias', label: T('Alias'), align: 'left', width: 150 },
             { prop: 'peer.version', label: T('Version'), align: 'left', width: 100 },
-            { prop: 'hash', label: T('Hash'), align: 'left', width: 150, showOverflowTooltip: true },
             { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
@@ -139,9 +138,13 @@
         <el-form-item :label="T('Alias')" prop="alias">
           <el-input v-model="formData.alias"></el-input>
         </el-form-item>
-        <el-form-item :label="T('Hash')" prop="hash">
-          <el-input v-model="formData.hash"></el-input>
-        </el-form-item>
+        <details class="credential-options">
+          <summary>{{ T('AddressBookAdvancedCredentials') }}</summary>
+          <el-form-item :label="T('AddressBookPasswordHash')" prop="hash">
+            <el-input v-model="formData.hash" type="password" show-password autocomplete="new-password" />
+            <p class="field-help">{{ T('AddressBookHashHelp') }}</p>
+          </el-form-item>
+        </details>
         <el-form-item :label="T('Hostname')" prop="hostname">
           <el-input v-model="formData.hostname"></el-input>
         </el-form-item>
@@ -247,6 +250,9 @@
 </script>
 
 <style scoped lang="scss">
+.credential-options { margin-bottom: 16px; }
+.credential-options summary { cursor: pointer; margin-bottom: 12px; }
+.field-help { width: 100%; color: var(--color-muted); font-size: 13px; }
 .list-query .el-select {
   --el-select-width: 160px;
 }
