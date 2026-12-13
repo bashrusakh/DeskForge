@@ -31,7 +31,8 @@ export function createLatestListLoader(query, state, fetchList, normalize = rows
       if (current !== generation) return
       if (res?.code !== 0 || !res.data || typeof res.data.total !== 'number') throw new Error('Invalid list response')
       const rows = res.data.list ?? []
-      if (!Array.isArray(rows) || (res.data.total > 0 && !Object.hasOwn(res.data, 'list'))) throw new Error('Invalid list rows')
+      const offset = (Math.max(1, Number(params.page) || 1) - 1) * (Number(params.page_size) || 10)
+      if (!Array.isArray(rows) || (res.data.total > offset && res.data.list == null)) throw new Error('Invalid list rows')
       state.list = normalize(rows)
       state.total = res.data.total
     } catch {

@@ -2858,6 +2858,14 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: 'Sort field: name'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -3343,6 +3351,14 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: 'Sort field: name'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -4150,6 +4166,14 @@ paths:
         in: query
         name: uuids
         type: string
+      - description: 'Sort field: id, hostname, last_online_time, created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -4885,6 +4909,14 @@ paths:
         in: query
         name: uuids
         type: string
+      - description: 'Sort field: id, hostname, last_online_time, created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -5591,6 +5623,14 @@ paths:
         in: query
         name: username
         type: integer
+      - description: 'Sort field: username, nickname, created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:

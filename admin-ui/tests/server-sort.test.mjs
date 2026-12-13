@@ -47,3 +47,12 @@ test('failed current requests do not display stale rows as newly sorted data', a
   assert.equal(state.error, true)
   assert.equal(state.loading, false)
 })
+
+test('an omitted user list beyond the last page is a legitimate empty result', async () => {
+  const state = { list: [{ id: 1 }], total: 3 }
+  const load = createLatestListLoader({ page: 2, page_size: 10 }, state, async () => ({ code: 0, data: { total: 1 } }))
+  await load()
+  assert.equal(state.error, false)
+  assert.deepEqual(state.list, [])
+  assert.equal(state.total, 1)
+})
