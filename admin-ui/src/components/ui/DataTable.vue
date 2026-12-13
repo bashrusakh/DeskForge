@@ -8,6 +8,7 @@
           v-loading="loading"
           :aria-busy="loading"
           :row-key="rowKey || undefined"
+          :default-sort="defaultSort"
           :size="tableSize"
           @selection-change="$emit('selection-change', $event)"
           @sort-change="$emit('sort-change', $event)"
@@ -93,6 +94,7 @@ const props = defineProps({
     default: false,
   },
   error: { type: Boolean, default: false },
+  defaultSort: { type: Object, default: undefined },
   rowKey: {
     type: [String, Function],
     default: '',

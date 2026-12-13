@@ -80,7 +80,13 @@
         </template>
       </actions-toolbar>
 
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
           :data="listRes.list"
           :loading="listRes.loading"
           border
@@ -260,6 +266,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const appStore = useAppStore()
@@ -285,11 +292,12 @@
   //
 
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: "", sort_order: "",
     time_ago: null,
     id: '',
     hostname: '',
@@ -297,15 +305,9 @@
     ip: '',
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const sortFields = ["id","hostname","last_online_time","created_at"]
+  const getList = createLatestListLoader(listQuery, listRes, list)
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -593,7 +595,7 @@
     hostname: { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
     memory: { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
     os: { prop: 'os', label: T('Os'), align: 'left', width: 120, showOverflowTooltip: true },
-    last_online_time: { label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
+    last_online_time: { prop: 'last_online_time', label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
     last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'left', minWidth: 120 },
     username: { prop: 'username', label: T('Username'), align: 'left', width: 120 },
     group_id: { prop: 'group_id', label: T('Group'), align: 'center', width: 120, slot: 'group' },
@@ -608,8 +610,11 @@
     const statusCol = { label: T('Status'), align: 'left', width: 120, slot: 'status' }
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
-        .map(c => columnProps[c.name] || { prop: c.name, label: c.label || c.name })
+        .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
     return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }]
+  })
+  watch(() => visibleColumns.value.filter(c => c.visible).map(c => c.name).join('|'), () => {
+    if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })
   })
   const showColumnSetting = () => {
     columnSettingVisible.value = true

@@ -30,7 +30,14 @@
           <span v-if="selected.some(row => userStore.id > 0 && row.id === userStore.id)" class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'username', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
@@ -47,7 +54,7 @@
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
             { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
             { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
-          ]"
+          ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
         <template #group="{ row }">
@@ -105,6 +112,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import { remove as apiRemove } from '@/api/user'
@@ -118,6 +126,9 @@
     getGroups,
     toExport,
   } = useRepositories()
+
+  const sortFields = ["username","nickname","created_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'username')
 
   onMounted(getGroups)
 

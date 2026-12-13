@@ -2348,6 +2348,18 @@ const docTemplateadmin = `{
                         "description": "Number of device groups per page",
                         "name": "page_size",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3138,6 +3150,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of groups per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -4479,6 +4503,18 @@ const docTemplateadmin = `{
                         "description": "uuids ",
                         "name": "uuids",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: id, hostname, last_online_time, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -5713,6 +5749,18 @@ const docTemplateadmin = `{
                         "description": "uuids ",
                         "name": "uuids",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: id, hostname, last_online_time, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -6917,6 +6965,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Username filter",
                         "name": "username",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: username, nickname, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
