@@ -485,7 +485,7 @@ func (ct *User) Register(c *gin.Context) {
 		Type:   model.LoginLogTypeAccount,
 	})
 	if ut == nil {
-		response.Fail(c, 101, "Login failed")
+		response.Fail(c, 101, response.TranslateMsg(c, "RegisterSuccessSignIn"))
 		return
 	}
 	responseLoginSuccess(c, u, ut.Token)

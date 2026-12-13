@@ -161,3 +161,7 @@ other = "금지됨."
 description = "Register success wait admin confirm."
 one = "가입 성공, 관리자 확인 대기 중."
 other = "가입 성공, 관리자 확인 대기 중."
+
+[RegisterSuccessSignIn]
+one = "계정이 생성되었습니다. 다시 로그인하세요."
+other = "계정이 생성되었습니다. 다시 로그인하세요."

@@ -158,3 +158,7 @@ other = "Banned."
 description = "Register success, wait admin confirm."
 one = "Register success, wait admin confirm."
 other = "Register success, wait admin confirm."
+
+[RegisterSuccessSignIn]
+one = "Account created successfully. Please sign in again."
+other = "Account created successfully. Please sign in again."

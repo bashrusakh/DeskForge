@@ -335,3 +335,92 @@ func TestMFALegacySessionMigration(t *testing.T) {
 		t.Fatal("legacy session was accepted for changing MFA")
 	}
 }
+
+func TestTOTPStepAdjacentCollision(t *testing.T) {
+	const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	const step int64 = 910737
+	now := time.Unix(step*30, 0)
+	code, err := totp.GenerateCode(seed, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := totp.GenerateCode(seed, now.Add(30*time.Second))
+	if err != nil || code != next {
+		t.Fatal("invalid adjacent-collision fixture")
+	}
+	if _, ok := totpStep(seed, code, now, step); ok {
+		t.Fatal("used matching step accepted through adjacent collision")
+	}
+	got, ok := totpStep(seed, code, now, step-1)
+	if !ok || got != step+1 {
+		t.Fatalf("want highest matching step, got %d, %v", got, ok)
+	}
+	if _, ok := totpStep(seed, code, now, got); ok {
+		t.Fatal("replayed collision accepted")
+	}
+	distinct, err := totp.GenerateCode(seed, now.Add(60*time.Second))
+	if err != nil || distinct == code {
+		t.Fatal("invalid distinct-code fixture")
+	}
+	if _, ok := totpStep(seed, distinct, now.Add(30*time.Second), got); !ok {
+		t.Fatal("distinct later code rejected")
+	}
+}
+
+func TestMFAFinishLoginWithTOTP(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	token, _, err := us.BeginLogin(u, &model.LoginLog{})
+	if err != nil || token == nil {
+		t.Fatalf("login: %v", err)
+	}
+	setup, err := us.StartMFA(u.Id, token.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := us.EnableMFA(u.Id, token.Token, setup.Proof, code); err != nil {
+		t.Fatal(err)
+	}
+	stored := us.InfoById(u.Id)
+	_, challenge, err := us.BeginLogin(stored, &model.LoginLog{})
+	if err != nil || challenge == "" {
+		t.Fatalf("challenge: %v", err)
+	}
+	now := time.Unix((stored.MFALastStep+3)*30, 0)
+	code, err = totp.GenerateCode(setup.Secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err = us.finishLogin(challenge, code, func() time.Time { return now })
+	if err != nil || token == nil {
+		t.Fatalf("TOTP login: %v", err)
+	}
+	if got, _ := us.InfoByAccessToken(token.Token); got.Id != u.Id {
+		t.Fatal("TOTP login did not issue a valid session")
+	}
+}
+
+func TestMFAEnrollmentLongUsername(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	if err := DB.Model(u).Update("username", strings.Repeat("𠜎", 192)).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || token == nil {
+		t.Fatalf("login: %v", err)
+	}
+	setup, err := us.StartMFA(u.Id, token.Token)
+	if err != nil || setup.Secret == "" || setup.Proof == "" || !strings.HasPrefix(setup.QR, "data:image/png;base64,") {
+		t.Fatalf("long username enrollment failed: %v", err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := us.EnableMFA(u.Id, token.Token, setup.Proof, code); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"sync"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +31,7 @@ import (
 
 func TestAccountMFALoginRoutes(t *testing.T) {
 	t.Setenv("SECRET_ENCRYPTION_KEY", "mfa-route-test-key")
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "mfa.sqlite")+"?_journal_mode=WAL&_busy_timeout=5000"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +39,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxOpenConns(4)
 	defer sqlDB.Close()
 	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}); err != nil {
 		t.Fatal(err)
@@ -76,7 +78,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var codes, hashes []string
-	for _, ch := range []string{"a", "b", "c", "d"} {
+	for _, ch := range []string{"a", "b", "c", "d", "e"} {
 		code := strings.Repeat(ch, 32)
 		digest := sha256.Sum256([]byte(code))
 		codes = append(codes, code)
@@ -181,5 +183,63 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 			t.Fatalf("second factor did not issue token for %s", entry.path)
 		}
 		checkProtected(token, http.StatusNoContent)
+	}
+
+	// Race web and native completion on separate database connections.
+	first := request(http.MethodPost, "/api/admin/login", `{"username":"test","password":"valid-password","type":"account"}`)
+	data, _ := first["data"].(map[string]interface{})
+	challenge, _ := data["challenge"].(string)
+	if challenge == "" {
+		t.Fatal("missing concurrent challenge")
+	}
+	web, _ := json.Marshal(map[string]string{"challenge": challenge, "code": codes[4]})
+	native, _ := json.Marshal(map[string]string{"type": "email_code", "secret": challenge, "tfaCode": codes[4]})
+	start := make(chan struct{})
+	results := make(chan string, 2)
+	var wg sync.WaitGroup
+	for _, entry := range []struct {
+		path string
+		body []byte
+	}{
+		{"/api/admin/login/2fa", web},
+		{"/api/login", native},
+	} {
+		wg.Add(1)
+		go func(path string, body []byte) {
+			defer wg.Done()
+			<-start
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			r.ServeHTTP(w, req)
+			var result map[string]interface{}
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Errorf("completion response: %v", err)
+				results <- ""
+				return
+			}
+			token, _ := result["access_token"].(string)
+			if d, ok := result["data"].(map[string]interface{}); ok {
+				token, _ = d["token"].(string)
+			}
+			if token == "" && result["error"] == nil && result["code"] == nil {
+				t.Errorf("completion returned neither session nor error")
+			}
+			results <- token
+		}(entry.path, entry.body)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	successes := 0
+	for token := range results {
+		if token != "" {
+			successes++
+			checkProtected(token, http.StatusNoContent)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || successes != 1 || count != 5 {
+		t.Fatalf("concurrent completion: successes=%d sessions=%d err=%v", successes, count, err)
 	}
 }

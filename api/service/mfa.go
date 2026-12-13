@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"image/png"
 	"strings"
 	"time"
@@ -58,19 +60,24 @@ func lockedAccount(tx *gorm.DB, id uint) (*model.User, error) {
 // cannot be replayed, including across web/native login routes.
 func totpStep(secret, code string, now time.Time, last int64) (int64, bool) {
 	step := now.Unix() / 30
-	for _, offset := range []int64{0, -1, 1} {
+	var highest int64
+	matched := false
+	for _, offset := range []int64{-1, 0, 1} {
 		candidate := step + offset
-		if candidate <= last {
-			continue
-		}
 		ok, err := totp.ValidateCustom(code, secret, time.Unix(candidate*30, 0), totp.ValidateOpts{
 			Period: 30, Skew: 0, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
 		})
-		if err == nil && ok {
-			return candidate, true
+		if err != nil || !ok {
+			continue
 		}
+		// Adjacent time steps can have identical digits. Never skip a
+		// previously used matching step or accept the same digits twice.
+		if candidate <= last {
+			return 0, false
+		}
+		highest, matched = candidate, true
 	}
-	return 0, false
+	return highest, matched
 }
 
 func newRecoveryCodes() ([]string, string, error) {
@@ -218,6 +225,10 @@ func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog
 }
 
 func (us *UserService) FinishLogin(challenge, code string) (*model.User, *model.UserToken, error) {
+	return us.finishLogin(challenge, code, time.Now)
+}
+
+func (us *UserService) finishLogin(challenge, code string, clock func() time.Time) (*model.User, *model.UserToken, error) {
 	if len(challenge) != 64 || len(code) > 64 {
 		return nil, nil, ErrMFA
 	}
@@ -237,7 +248,7 @@ func (us *UserService) FinishLogin(challenge, code string) (*model.User, *model.
 		if err := tx.Where("user_id = ? AND digest = ?", user.Id, mfaDigest(challenge)).First(&pending).Error; err != nil {
 			return ErrMFA
 		}
-		now := time.Now()
+		now := clock()
 		if pending.ExpiresAt <= now.Unix() || pending.Fingerprint != mfaFingerprint(user) {
 			return ErrMFA
 		}
@@ -308,7 +319,13 @@ func (us *UserService) StartMFA(userID uint, token string) (*MFAEnrollment, erro
 	if err := recentSession(DB, userID, token); err != nil {
 		return nil, err
 	}
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: u.Username})
+	// Bound the escaped label, not the rune count: Unicode usernames can
+	// expand substantially in an otpauth URI. Preserve ordinary labels.
+	label := u.Username
+	if len(url.PathEscape(label)) > 256 {
+		label = fmt.Sprintf("account-%d", u.Id)
+	}
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: label})
 	if err != nil {
 		return nil, err
 	}
