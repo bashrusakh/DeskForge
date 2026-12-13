@@ -3,7 +3,7 @@ export async function requestStatusChange(row, next, pending, update) {
   if (pending.has(row.id) || next === row.status) return false
   pending.add(row.id)
   try {
-    const response = await update({ ...row, status: next })
+    const response = await update({ id: row.id, status: next })
     return response?.code === 0
   } catch {
     return false // The shared request interceptor reports the error.

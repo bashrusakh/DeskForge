@@ -299,6 +299,38 @@ func (us *UserService) Update(u *model.User) error {
 	return DB.Model(u).Updates(u).Error
 }
 
+// UpdateStatus writes only the requested availability field. An old UI row must
+// not overwrite a newer username, group, role, or authentication configuration.
+func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
+	if id == 0 || (status != model.COMMON_STATUS_ENABLE && status != model.COMMON_STATUS_DISABLED) {
+		return errors.New("invalid account status")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		// Lock all admin rows, including disabled ones, before changing status.
+		// A disabled administrator cannot substitute for the last active one.
+		var admins []model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("is_admin = ?", true).Order("id ASC").Find(&admins).Error; err != nil {
+			return err
+		}
+		activeAdmins := 0
+		for _, admin := range admins {
+			if admin.Status == model.COMMON_STATUS_ENABLE {
+				activeAdmins++
+			}
+		}
+		var user model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, id).Error; err != nil {
+			return err
+		}
+		if us.IsAdmin(&user) && user.Status == model.COMMON_STATUS_ENABLE &&
+			activeAdmins <= 1 && status == model.COMMON_STATUS_DISABLED {
+			return errors.New("The last active admin user cannot be disabled")
+		}
+		return tx.Model(&user).Update("status", status).Error
+	})
+}
+
 // FlushToken token
 func (us *UserService) FlushToken(u *model.User) error {
 	return DB.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
