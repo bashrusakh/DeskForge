@@ -1549,6 +1549,14 @@ paths:
         in: query
         name: is_my
         type: integer
+      - description: 'Sort field: alias, id, hostname'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -1721,6 +1729,14 @@ paths:
         in: query
         name: user_id
         type: integer
+      - description: 'Sort field: name, owner, created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -3696,6 +3712,14 @@ paths:
         in: query
         name: user_id
         type: integer
+      - description: 'Sort field: alias, id, hostname'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -3807,6 +3831,14 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: 'Sort field: name, created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -4357,6 +4389,14 @@ paths:
         in: query
         name: user_id
         type: integer
+      - description: 'Sort field: name'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -5373,6 +5413,14 @@ paths:
         in: query
         name: user_id
         type: integer
+      - description: 'Sort field: name'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc (default), desc'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
