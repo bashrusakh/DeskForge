@@ -27,9 +27,10 @@
             <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
             <el-button type="warning" @click="changePass(selected[0])">{{ T('ResetPassword') }}</el-button>
           </template>
-          <el-button type="danger" :disabled="disabled" @click="bulkRemove">
+          <el-button type="danger" :disabled="disabled || selected.some(row => !canManage(row))" @click="removeSelected">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
+          <span v-if="selected.some(row => userStore.id > 0 && row.id === userStore.id)" class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
         </template>
       </actions-toolbar>
       <data-table
@@ -43,6 +44,7 @@
             { prop: 'email', label: T('Email'), align: 'center' },
             { prop: 'nickname', label: T('Nickname'), align: 'center' },
             { label: T('Group'), align: 'center', slot: 'group' },
+            { label: T('AccountRole'), align: 'left', slot: 'role' },
             { label: T('Status'), align: 'center', slot: 'status' },
             { prop: 'remark', label: T('Remark'), align: 'center' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
@@ -54,12 +56,19 @@
           <span v-if="row.group_id"> <el-tag>{{ listRes.groups?.find(g => g.id === row.group_id)?.name }} </el-tag> </span>
           <span v-else> - </span>
         </template>
+        <template #role="{ row }">
+          <span>{{ row.is_admin ? T('AccountAdministrator') : T('User') }}</span>
+        </template>
         <template #status="{ row }">
           <el-switch v-if="row && (row.status === ENABLE_STATUS || row.status === DISABLE_STATUS)"
                      v-model="row.status"
                      :active-value="ENABLE_STATUS"
                      :inactive-value="DISABLE_STATUS"
-                     @change="changeStatus(row)"
+                     :disabled="!canManage(row)"
+                     :aria-label="canManage(row) ? T('Status') : T('AccountSelfProtection')"
+                     :loading="pendingStatus.has(row.id)"
+                     :before-change="() => changeStatus(row)"
+                     @change="getList"
           ></el-switch>
         </template>
       </data-table>
@@ -82,7 +91,9 @@
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
   import { update } from '@/api/user'
   import { ElMessage } from 'element-plus'
-  import { onMounted, ref, watch } from 'vue'
+  import { onMounted, reactive, watch } from 'vue'
+  import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
+  import { useUserStore } from '@/store/user'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
@@ -118,17 +129,30 @@
     label: T('User'),
   })
 
+  const userStore = useUserStore()
+  const canManage = row => canManageAccount(row, userStore.id)
+  const removeSelected = () => {
+    if (selectedRows.value.length && selectedRows.value.every(canManage)) return bulkRemove()
+  }
+  const pendingStatus = reactive(new Set())
   const changeStatus = async (row) => {
-    const res = await update(row).catch(_ => false)
-    if (res) {
+    if (!canManage(row)) return false
+    const next = row.status === ENABLE_STATUS ? DISABLE_STATUS : ENABLE_STATUS
+    const accepted = await requestStatusChange(row, next, pendingStatus, update)
+    if (accepted) {
       ElMessage.success(T('OperationSuccess'))
-      getList(listQuery)
     }
+    // Element Plus commits v-model only if before-change resolves to true.
+    return accepted
   }
 
 </script>
 
 <style scoped lang="scss">
+.account-action-hint {
+  color: var(--color-muted);
+  font-size: 12px;
+}
 .security-page {
   :deep(.list-page .el-card__body) {
     display: flex;

@@ -1299,5 +1299,29 @@
   },
   "APIOnlineDevices": {
     "One": "Online via API heartbeat"
+  },
+  "AccountPasswordLength": {
+    "One": "Use 4–32 characters, no more than 72 UTF-8 bytes."
+  }
+,
+  "AccountRole": {
+    "One": "Role"
+  },
+  "AccountAdministrator": {
+    "One": "Administrator"
+  },
+  "AccountSelfProtection": {
+    "One": "You cannot disable, demote or delete your own account."
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "Create without a local password (SSO)"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "Use only when the account will sign in through an external identity provider."
+  }
+,
+  "AccountSetPassword": {
+    "One": "Set password"
   }
 }

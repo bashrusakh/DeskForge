@@ -942,5 +942,29 @@
   },
   "APIOnlineDevices": {
     "One": "Онлайн по API heartbeat"
+  },
+  "AccountPasswordLength": {
+    "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
+  }
+,
+  "AccountRole": {
+    "One": "Роль"
+  },
+  "AccountAdministrator": {
+    "One": "Администратор"
+  },
+  "AccountSelfProtection": {
+    "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "Создать без локального пароля (SSO)"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "Используйте только для входа через внешний провайдер идентификации."
+  }
+,
+  "AccountSetPassword": {
+    "One": "Установить пароль"
   }
 }

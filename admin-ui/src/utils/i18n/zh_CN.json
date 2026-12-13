@@ -955,5 +955,29 @@
   },
   "APIOnlineDevices": {
     "One": "API 心跳在线设备"
+  },
+  "AccountPasswordLength": {
+    "One": "请输入 4–32 个字符，UTF-8 编码不超过 72 字节。"
+  }
+,
+  "AccountRole": {
+    "One": "角色"
+  },
+  "AccountAdministrator": {
+    "One": "管理员"
+  },
+  "AccountSelfProtection": {
+    "One": "不能禁用、降级或删除自己的账户。"
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "创建无本地密码的账户（SSO）"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "仅在账户通过外部身份提供商登录时使用。"
+  }
+,
+  "AccountSetPassword": {
+    "One": "设置密码"
   }
 }

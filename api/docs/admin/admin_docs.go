@@ -6676,12 +6676,12 @@ const docTemplateadmin = `{
                 ],
                 "parameters": [
                     {
-                        "description": "User form payload",
+                        "description": "New account with optional local password",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/admin.UserForm"
+                            "$ref": "#/definitions/admin.CreateUserForm"
                         }
                     }
                 ],
@@ -7437,8 +7437,7 @@ const docTemplateadmin = `{
         "admin.ChangeCurPasswordForm": {
             "type": "object",
             "required": [
-                "new_password",
-                "old_password"
+                "new_password"
             ],
             "properties": {
                 "new_password": {
@@ -7447,8 +7446,60 @@ const docTemplateadmin = `{
                     "minLength": 4
                 },
                 "old_password": {
+                    "description": "Required when the current account has a local password.",
                     "type": "string",
                     "minLength": 4
+                }
+            }
+        },
+        "admin.CreateUserForm": {
+            "type": "object",
+            "required": [
+                "group_id",
+                "status",
+                "username"
+            ],
+            "properties": {
+                "avatar": {
+                    "type": "string"
+                },
+                "email": {
+                    "description": "validate:\"required,email\" email",
+                    "type": "string"
+                },
+                "group_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "is_admin": {
+                    "type": "boolean"
+                },
+                "nickname": {
+                    "type": "string"
+                },
+                "password": {
+                    "description": "Local password; omit for SSO provisioning. Maximum 72 UTF-8 bytes.",
+                    "type": "string",
+                    "maxLength": 32,
+                    "minLength": 4
+                },
+                "remark": {
+                    "type": "string"
+                },
+                "status": {
+                    "minimum": 0,
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.StatusCode"
+                        }
+                    ]
+                },
+                "username": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "minLength": 2
                 }
             }
         },
@@ -7579,6 +7630,12 @@ const docTemplateadmin = `{
                 },
                 "email": {
                     "type": "string"
+                },
+                "has_local_password": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
                 },
                 "nickname": {
                     "type": "string"
@@ -7884,7 +7941,6 @@ const docTemplateadmin = `{
                     "type": "boolean"
                 },
                 "nickname": {
-                    "description": "Password string           ` + "`" + `json:\"password\" validate:\"required,gte=4,lte=20\"` + "`" + `",
                     "type": "string"
                 },
                 "remark": {
