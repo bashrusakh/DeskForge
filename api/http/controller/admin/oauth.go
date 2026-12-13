@@ -283,7 +283,11 @@ func (o *Oauth) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.OauthService.List(query.Page, query.PageSize, nil)
+	res, err := service.AllService.OauthService.ListChecked(query.Page, query.PageSize, nil)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load providers")
+		return
+	}
 	response.Success(c, res)
 }
 
@@ -358,7 +362,7 @@ func (o *Oauth) Delete(c *gin.Context) {
 	}
 	u := service.AllService.OauthService.InfoById(f.Id)
 	if u.Id > 0 {
-		// AU-L-007: не удаляем провайдер, если через него привязаны аккаунты —
+		// Не удаляем провайдер, если через него привязаны аккаунты —
 		// иначе у этих пользователей пропадёт способ входа. Сначала отвязать.
 		if bound := service.AllService.OauthService.CountBoundUsers(u.Op); bound > 0 {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+

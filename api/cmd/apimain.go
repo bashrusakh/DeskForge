@@ -64,9 +64,9 @@ import (
 // version/build-ref identity fields on `custom_builds` (PR5 / Phase 5). Earlier bump: 273 added
 // immutable GitHub build provenance fields (PR4 / Phase 4). Earlier bumps: 272
 // `server_cmd_states` for persisting admin server-command state across
-// restarts (PLAN §6, AU-C-001), 271 `server_cmd_audits`, 270
-// `download_key_expires_at` on `custom_builds` for capability-URL expiry
-// (B-006), 269 `github_run_id` for restart-safe GitHub Actions polling (B-003).
+// restarts, 271 `server_cmd_audits`, 270
+// `download_key_expires_at` on `custom_builds` for capability-URL expiry,
+// 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
 	DatabaseVersion                         = 286
@@ -96,10 +96,10 @@ var rootCmd = &cobra.Command{
 		return InitGlobal()
 	},
 	Run: func(cmd *cobra.Command, args []string) {
-		// Возобновить поллинг in-flight GitHub-сборок после рестарта (PLAN §6, B-003).
+		// Возобновить поллинг in-flight GitHub-сборок после рестарта.
 		// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
 		admin.ResumePendingPolls()
-		// AU-C-001: переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
+		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
 		admin.ReplayServerCmds()
 		global.Logger.Info("API SERVER START")

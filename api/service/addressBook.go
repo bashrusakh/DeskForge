@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -188,6 +189,9 @@ func (s *AddressBookService) UpdateAll(u *model.AddressBook) error {
 
 // ShareByWebClient
 func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
+	if m == nil || !model.ValidShareDuration(m.Expire) {
+		return errors.New("invalid share duration")
+	}
 	m.ShareToken = uuid.New().String()
 	return DB.Create(m).Error
 }
@@ -350,17 +354,25 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 }
 
 func (s *AddressBookService) ListRules(page uint, size uint, f func(tx *gorm.DB)) *model.AddressBookCollectionRuleList {
-	res := &model.AddressBookCollectionRuleList{}
+	res, _ := s.ListRulesChecked(page, size, f)
+	return res
+}
+
+func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {
+	res := &model.AddressBookCollectionRuleList{AddressBookCollectionRule: []*model.AddressBookCollectionRule{}}
 	res.Page = int64(page)
 	res.PageSize = int64(size)
 	tx := DB.Model(&model.AddressBookCollectionRule{})
 	if f != nil {
 		f(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, size))
-	tx.Find(&res.AddressBookCollectionRule)
-	return res
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, size)).Find(&res.AddressBookCollectionRule).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (s *AddressBookService) UpdateRule(t *model.AddressBookCollectionRule) error {

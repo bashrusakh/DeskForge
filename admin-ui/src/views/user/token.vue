@@ -21,20 +21,17 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" :title="T('ApiSessionsTitle')" :subtitle="String(listRes.total)">
+    <page-section class="list-body" :title="T('ApiSessionsTitle')" :subtitle="listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
+          <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
             {{ T('RevokeSession') }} ({{ selected.length }})
           </el-button>
         </template>
       </actions-toolbar>
-      <div v-if="listRes.error" role="alert">
-        {{ T('FailedToLoad') }}
-        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
-      </div>
       <data-table
-          v-show="!listRes.error"
+          :error="listRes.error"
+          @retry="getList"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
           :data="listRes.list"
@@ -52,13 +49,14 @@
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">
-          <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
+          <span v-if="row.user_id"><el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username || '#' + row.user_id }}</el-tag></span>
         </template>
         <template #token="{ row }">
           <span> {{ row.token || '—' }} </span>
         </template>
         <template #expire="{ row }">
-          <el-tag :type="expired(row)?'info':'success'">{{ row.expired_at ? new Date(row.expired_at * 1000).toLocaleString() : '-' }}</el-tag>
+          <div>{{ sessionExpiry(row.expired_at).date?.toLocaleString() || '—' }}</div>
+          <el-tag :type="expiryTagType(row)">{{ T(expiryLabelKey(row)) }}</el-tag>
         </template>
         <template #actions="{ row }">
           <el-button type="danger" link @click="del(row)">{{ T('RevokeSession') }}</el-button>
@@ -82,6 +80,7 @@
   import { loadAllUsers } from '@/global'
   import { useRepositories } from '@/views/user/token.js'
   import { T } from '@/utils/i18n'
+  import { sessionExpiry } from '@/utils/sessionExpiry.mjs'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
@@ -108,10 +107,12 @@
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
-  const expired = (row) => {
-    const now = new Date().getTime()
-    return row.expired_at * 1000 < now
-  }
+  const expiryLabelKey = row => ({
+    expired: 'SessionExpired',
+    current: 'SessionNotExpired',
+    unknown: 'SessionExpiryUnknown',
+  })[sessionExpiry(row.expired_at).kind]
+  const expiryTagType = row => sessionExpiry(row.expired_at).kind === 'current' ? 'success' : 'info'
 
   const multipleSelection = ref([])
   const handleSelectionChange = (val) => {

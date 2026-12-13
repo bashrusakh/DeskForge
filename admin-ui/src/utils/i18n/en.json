@@ -1930,6 +1930,84 @@
   "ShareDuration": {
     "One": "Duration"
   },
+  "SessionExpired": {
+    "One": "Expired"
+  },
+  "SessionNotExpired": {
+    "One": "Not expired"
+  },
+  "SessionExpiryUnknown": {
+    "One": "Expiry unknown"
+  },
+  "Other": {
+    "One": "Other"
+  },
+  "BuilderPageTitle": {
+    "One": "Custom Client Builder"
+  },
+  "BuilderPageHelp": {
+    "One": "Create branded, RustDesk-compatible client builds with pinned server, security, permissions, and branding settings."
+  },
+  "BuilderNewBuildHelp": {
+    "One": "Configure the build payload and optionally save or load reusable presets."
+  },
+  "BuilderSelectPreset": {
+    "One": "Select preset"
+  },
+  "BuilderDownloadUrlPlaceholder": {
+    "One": "Download URL"
+  },
+  "BuilderCycleMonitorHint": {
+    "One": "Press Tab to cycle through monitors during remote session"
+  },
+  "BuilderXOfflineHint": {
+    "One": "Enable X11 offline/headless mode for headless servers"
+  },
+  "BuilderUpdateNotificationHint": {
+    "One": "Suppress the new version available prompt in the client"
+  },
+  "BuilderAndroidAppIdHint": {
+    "One": "Custom package name for Android APK (default: com.carriez.flutter_hbb)"
+  },
+  "BuilderDownloadFailed": {
+    "One": "Download failed"
+  },
+  "GithubBuildPageTitle": {
+    "One": "GitHub Build Integration"
+  },
+  "GithubBuildPageHelp": {
+    "One": "Configure GitHub Actions client builds and receive the resulting artifacts on this server."
+  },
+  "GithubProviderTitle": {
+    "One": "GitHub provider settings"
+  },
+  "GithubProviderHelp": {
+    "One": "Configured repository, PAT, and encrypted payload key."
+  },
+  "GithubRepositoryLabel": {
+    "One": "Repository (owner/name)"
+  },
+  "GithubPatLabel": {
+    "One": "GitHub Token (PAT)"
+  },
+  "GithubSecretSavedPlaceholder": {
+    "One": "Already saved — leave empty to keep current"
+  },
+  "GithubPayloadKeyLabel": {
+    "One": "Encryption key (WORKFLOW_PAYLOAD_KEY)"
+  },
+  "GithubPayloadKeyPlaceholder": {
+    "One": "Paste or generate a key"
+  },
+  "GithubPayloadKeyHint": {
+    "One": "The key must match WORKFLOW_PAYLOAD_KEY in the fork's GitHub Secrets. To generate a fresh key, use the button below, then copy it to github.com/<repo>/settings/secrets/actions."
+  },
+  "GithubRunId": {
+    "One": "Run ID: {id}"
+  },
+  "GithubOpenRun": {
+    "One": "Open in GitHub"
+  },
   "MFATitle": {
     "One": "Two-factor authentication"
   },

@@ -1,12 +1,12 @@
 <template>
   <div class="custom-client">
     <page-header
-        title="Custom Client Builder"
-        subtitle="Create branded, RustDesk-compatible client builds with pinned server, security, permissions, and branding settings."
-        eyebrow="Client Builder"
+        :title="T('BuilderPageTitle')"
+        :subtitle="T('BuilderPageHelp')"
+        :eyebrow="T('ClientBuilder')"
         pulse="warning"
     />
-    <page-section class="mb-20" :title="T('NewBuild')" subtitle="Configure the build payload and optionally save or load reusable presets.">
+    <page-section class="mb-20" :title="T('NewBuild')" :subtitle="T('BuilderNewBuildHelp')">
       <el-form ref="formRef" :model="form" :rules="rules" :validate-on-rule-change="false" label-width="180px" v-loading="submitting">
         <el-row :gutter="20" class="mb-10">
           <el-col :xs="24" :lg="12">
@@ -14,7 +14,7 @@
               <el-alert v-if="presetsError" :title="T('BuilderPresetsLoadFailed')" type="warning" :closable="false" />
               <el-button v-if="presetsError" @click="loadPresets">{{ T('Retry') }}</el-button>
               <div class="preset-controls">
-                <el-select ref="presetSelectRef" v-model="selectedPresetId" class="preset-select" placeholder="Select preset" clearable @change="onPresetSelect">
+                <el-select ref="presetSelectRef" v-model="selectedPresetId" class="preset-select" :placeholder="T('BuilderSelectPreset')" clearable @change="onPresetSelect">
                 <el-option v-for="p in presets" :key="p.id" :label="p.name + ' (' + p.platform + ')'" :value="p.id">
                   <span style="float:left">{{ p.name }} <el-tag size="small" effect="plain" style="margin-left:6px">{{ p.platform }}</el-tag></span>
                 </el-option>
@@ -38,7 +38,7 @@
               <!--
                 Windows x64 and Linux x64 are validated end-to-end (GitHub Actions run
                 evidence). Android remains unavailable pending validation. 32-bit Windows
-                and macOS are not supported (PLAN.md §8.15).
+                and macOS are not supported.
               -->
               <el-tooltip :content="requiredMessage('platform')" :disabled="!isFieldInvalid('platform')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-select
@@ -153,7 +153,7 @@
               <el-tooltip :content="requiredMessage('key')" :disabled="!isFieldInvalid('key')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-input
                   v-model="form.key"
-                  placeholder="encryption key"
+                  :placeholder="T('ConfigPublicKey')"
                   :id="fieldInputId('key')"
                   :aria-required="isRequiredField('key')"
                   :aria-invalid="isFieldInvalid('key')"
@@ -271,7 +271,7 @@
             <el-form-item :label="T('CustomUrl')" prop="download_url" :error="serverFieldError('download_url') || undefined">
               <el-input
                 v-model="form.download_url"
-                placeholder="download URL"
+                :placeholder="T('BuilderDownloadUrlPlaceholder')"
                 :id="fieldInputId('download_url')"
                 :aria-invalid="isFieldInvalid('download_url')"
                 :aria-describedby="isFieldInvalid('download_url') ? fieldErrorId('download_url') : undefined"
@@ -582,7 +582,7 @@
           <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
-                <el-tooltip content="Press Tab to cycle through monitors during remote session" placement="top">
+                <el-tooltip :content="T('BuilderCycleMonitorHint')" placement="top">
                   <span>{{ T('CycleMonitor') }}</span>
                 </el-tooltip>
               </template>
@@ -592,7 +592,7 @@
           <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
-                <el-tooltip content="Enable X11 offline/headless mode for headless servers" placement="top">
+                <el-tooltip :content="T('BuilderXOfflineHint')" placement="top">
                   <span>{{ T('XOffline') }}</span>
                 </el-tooltip>
               </template>
@@ -602,7 +602,7 @@
           <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
-                <el-tooltip content="Suppress 'new version available' prompt in the client" placement="top">
+                <el-tooltip :content="T('BuilderUpdateNotificationHint')" placement="top">
                   <span>{{ T('RemoveNewVersionNotif') }}</span>
                 </el-tooltip>
               </template>
@@ -612,7 +612,7 @@
           <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
-                <el-tooltip content="Custom package name for Android APK (default: com.carriez.flutter_hbb)" placement="top">
+                <el-tooltip :content="T('BuilderAndroidAppIdHint')" placement="top">
                   <span>{{ T('AndroidAppId') }}</span>
                 </el-tooltip>
               </template>
@@ -1531,7 +1531,7 @@ export default defineComponent({
 
     // Single source of truth for the fields persisted inside custom_json.
     // Used by loadPresetIntoForm + saveCurrentAsPreset + submitBuild — extending one
-    // without the other reintroduces the "saved but not restored" bug (audit §8.9).
+    // without the other reintroduces the "saved but not restored" bug.
     // platform/version/app_name are stored on the preset record itself, not in custom_json.
     const PRESET_FIELDS = ['server_ip','key','api_server','relay_server','company_name','download_url','website_url','privacy_policy_url','direction','pass_approve_mode','permanent_password','deny_lan','enable_direct_ip','auto_close','hide_cm','theme','remove_wallpaper','remove_new_version_notif','permissions_type','enable_keyboard','enable_clipboard','enable_file_transfer','enable_audio','enable_tcp','enable_remote_restart','enable_recording','enable_blocking_input','enable_remote_modi','enable_printer','enable_camera','enable_terminal','cycle_monitor','x_offline','android_app_id','app_icon_url','app_logo_url','privacy_screen_url']
 
@@ -1766,7 +1766,7 @@ export default defineComponent({
           || Boolean(e?.interceptorHandled)
           || Boolean(e?.response || e?.request)
           || (Number.isInteger(e?.code) && e.code !== 0)
-        if (!isInterceptorHandledFailure) ElMessage.error('Download failed')
+        if (!isInterceptorHandledFailure) ElMessage.error(T('BuilderDownloadFailed'))
       } finally {
         downloadingBuildId.value = null
       }

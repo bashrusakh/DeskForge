@@ -9,31 +9,3 @@ services:
       dockerfile: docker/Dockerfile
       args:
         SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH:-}
-
-  # Manual/historical builders only. Not started by ordinary `up`.
-  build-linux:
-    profiles: ["fallback"]
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.build-linux
-    volumes:
-      - rdgen-data:/rdgen-data
-      - rustdesk-cache:/rustdesk-cache
-    networks:
-      - rustdesk-net
-    restart: unless-stopped
-
-  build-win:
-    profiles: ["fallback"]
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.build-win
-    volumes:
-      - rdgen-data:/rdgen-data
-      - rustdesk-cache:/rustdesk-cache
-    networks:
-      - rustdesk-net
-    restart: unless-stopped
-
-volumes:
-  rustdesk-cache:

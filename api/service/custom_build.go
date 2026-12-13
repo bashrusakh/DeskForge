@@ -50,11 +50,10 @@ func (e *CustomBuildCleanupPending) Error() string {
 
 func (e *CustomBuildCleanupPending) Unwrap() error { return e.Cause }
 
-// BuildOutputDir returns the on-disk path where the build agent writes
-// artifacts for a given build id. The convention `/rdgen-data/output/<id>`
-// is shared with docker/entrypoint-{linux,win}.sh and is referenced by the
-// download handler in api/http/controller/admin/custom_build.go — keep this
-// helper as the single source of truth so callers can't drift.
+// BuildOutputDir returns the on-disk directory for a build's published artifacts.
+// The API stores provider-backed artifacts under `/rdgen-data/output/<id>`.
+// Keep this helper as the single source of truth for publication, download
+// and cleanup paths.
 var BuildOutputDir = func(id uint) string {
 	return filepath.Join("/rdgen-data", "output", fmt.Sprintf("%d", id))
 }

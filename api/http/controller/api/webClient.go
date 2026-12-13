@@ -52,25 +52,22 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 // @Failure 500 {object} response.Response
 // @Router /shared-peer [post]
 func (i *WebClient) SharedPeer(c *gin.Context) {
-	j := &gin.H{}
-	c.ShouldBindJSON(j)
-	t := (*j)["share_token"].(string)
-	if t == "" {
+	var req struct {
+		ShareToken string `json:"share_token"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ShareToken == "" {
 		response.Fail(c, 101, "share_token is required")
 		return
 	}
-	sr := service.AllService.AddressBookService.SharedPeer(t)
+	sr := service.AllService.AddressBookService.SharedPeer(req.ShareToken)
 	if sr == nil || sr.Id == 0 {
 		response.Fail(c, 101, "share not found")
 		return
 	}
-	if sr.Expire != 0 {
-		//,created_at + expire > now
-		ca := time.Time(sr.CreatedAt)
-		if ca.Add(time.Second * time.Duration(sr.Expire)).Before(time.Now()) {
-			response.Fail(c, 101, "share expired")
-			return
-		}
+	expiry, valid := sr.Expiry()
+	if !valid || (expiry != nil && expiry.Before(time.Now())) {
+		response.Fail(c, 101, "share expired")
+		return
 	}
 
 	ab := service.AllService.AddressBookService.InfoByUserIdAndId(sr.UserId, sr.PeerId)

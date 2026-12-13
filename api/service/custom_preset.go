@@ -60,7 +60,7 @@ func (ps *CustomPresetService) InfoOwned(id, userId uint) (*model.CustomPreset, 
 }
 
 // Create — upsert по (user_id, name): если запись с таким именем у юзера уже есть,
-// перезаписывает её содержимое (§8.9 «Save as preset → перезаписывать при совпадении»).
+// перезаписывает её содержимое.
 // Иначе создаёт новую. Поле Id у входящего p при upsert будет установлено на найденный.
 func (ps *CustomPresetService) Create(p *model.CustomPreset) error {
 	if err := validateCustomPresetFields(p, false); err != nil {
