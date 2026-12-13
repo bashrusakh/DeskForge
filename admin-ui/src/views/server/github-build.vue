@@ -562,7 +562,7 @@ async function onTest () {
 
 async function onDispatchTest () {
   if (!canAct('dispatch')) return
-  // B-009: это реальная сборка на GitHub Actions (тратит минуты) — подтверждаем.
+  // это реальная сборка на GitHub Actions (тратит минуты) — подтверждаем.
   if (!window.confirm(T('GithubDispatchConfirm'))) return
   dispatching.value = true
   dispatchResult.value = null
