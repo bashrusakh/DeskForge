@@ -15,7 +15,7 @@ import (
 // Заполняется через админ-UI ("Build Settings"), не через .env — PAT хранится в БД
 // как admin-only настройка инсталляции (по требованию владельца).
 //
-// PayloadKey — симметричный AES-ключ для шифрования inputs (см. (5) в PLAN §8.8.3b).
+// PayloadKey — симметричный AES-ключ для шифрования inputs.
 // Должен совпадать с GitHub Secret `WORKFLOW_PAYLOAD_KEY` в форке. Автосинхронизация
 // доступна через PUT /repos/.../actions/secrets/WORKFLOW_PAYLOAD_KEY (требует scope
 // `Secrets: write` у fine-grained PAT).
@@ -151,7 +151,7 @@ func safeWorkflowTag(ref string) string {
 	return tag
 }
 
-// --- PLAN §6, B-008: прозрачное шифрование секретов at rest ---------------------
+// --- прозрачное шифрование секретов at rest ---------------------
 // Token (PAT) и PayloadKey шифруются перед записью и расшифровываются при чтении,
 // так что вызывающий код работает с открытыми значениями, а в БД лежит шифртекст.
 

@@ -38,7 +38,7 @@
               <!--
                 Windows x64 and Linux x64 are validated end-to-end (GitHub Actions run
                 evidence). Android remains unavailable pending validation. 32-bit Windows
-                and macOS are not supported (PLAN.md §8.15).
+                and macOS are not supported.
               -->
               <el-tooltip :content="requiredMessage('platform')" :disabled="!isFieldInvalid('platform')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-select
