@@ -61,11 +61,11 @@
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
-          row-key="id"
+          row-key="row_id"
           :columns="[
             { prop: 'id', label: 'ID', align: 'center', width: 200, slot: 'id' },
             { label: T('Owner'), align: 'center', width: 200, slot: 'owner' },
-            { label: T('Name'), align: 'center', width: 150, slot: 'collection' },
+            { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
             { prop: 'username', label: T('Username'), align: 'left', width: 150 },
             { prop: 'hostname', label: T('Hostname'), align: 'left', width: 150 },
             { prop: 'tags', label: T('Tags'), align: 'left' },

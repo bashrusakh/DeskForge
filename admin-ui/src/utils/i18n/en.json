@@ -1383,38 +1383,149 @@
     "One": "Block the account “{username}” and prevent it from signing in?"
   }
 ,
-  "RowConnect": { "One": "Connect" },
-  "RowWebClient": { "One": "Web client" }
+  "UsersAndGroups": {
+    "One": "Users and groups"
+  },
+  "AllCollections": {
+    "One": "All collections"
+  },
+  "AllContacts": {
+    "One": "All contacts"
+  },
+  "AllTags": {
+    "One": "All tags"
+  },
+  "AllSharedSessions": {
+    "One": "All shared sessions"
+  },
+  "PersonalResources": {
+    "One": "Personal resources"
+  }
 ,
-  "OAuthProvidersTitle": { "One": "Sign-in providers" },
-  "OAuthProvidersHelp": { "One": "Configure external identity providers for federated sign-in." },
-  "OAuthEditProvider": { "One": "Edit sign-in provider" },
-  "OAuthCreateProvider": { "One": "Add sign-in provider" },
-  "OAuthProviderType": { "One": "Provider type" },
-  "OAuthProviderName": { "One": "Provider name" },
-  "OAuthIssuer": { "One": "Issuer URL" },
-  "OAuthScopes": { "One": "Requested scopes" },
-  "OAuthClientId": { "One": "Client ID" },
-  "OAuthClientSecret": { "One": "Client secret" },
-  "OAuthSecretKeep": { "One": "Leave blank to keep the stored secret." },
-  "OAuthCallback": { "One": "Callback URL" },
-  "OAuthCopyCallback": { "One": "Copy callback URL" },
-  "OAuthPkce": { "One": "PKCE" },
-  "OAuthPkceMethod": { "One": "PKCE challenge method" },
-  "OAuthS256": { "One": "S256 (recommended)" },
-  "OAuthPlain": { "One": "Plain (legacy compatibility)" },
-  "OAuthPkceHelp": { "One": "Prefer S256. Use plain only when required by the identity provider." },
-  "AddressBookAdvancedCredentials": { "One": "Advanced credentials" },
-  "AddressBookPasswordHash": { "One": "Device password hash" },
-  "AddressBookHashHelp": { "One": "Optional precomputed device credential; not a plaintext password. Leave blank when editing to keep the stored value." },
-  "RevokeSession": { "One": "Revoke session" },
-  "ApiSessionsTitle": { "One": "API sessions" },
-  "ApiSessionsHelp": { "One": "Review and revoke issued API sessions. Revocation invalidates the selected token." }
-,
-  "RuleRecipient": { "One": "Recipient" },
-  "RuleRecipientType": { "One": "Recipient type" },
-  "RulePermission": { "One": "Permission" },
-  "RuleGrantAccess": { "One": "Grant access" },
-  "RuleEditAccess": { "One": "Edit access" },
-  "RuleSelectRecipient": { "One": "Select a valid recipient and permission." }
+  "DashboardLoading": {
+    "One": "Loading…"
+  },
+  "DashboardUnknown": {
+    "One": "Unknown"
+  },
+  "DashboardProbeReachable": {
+    "One": "Control port reachable"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Control port unreachable"
+  },
+  "LocalControlPort": {
+    "One": "Local control port"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Relay activity data unavailable"
+  },
+  "DashboardNoConnections": {
+    "One": "No active connections"
+  },
+  "DashboardNoActivity": {
+    "One": "No recent activity"
+  },
+  "TableLoading": {
+    "One": "Loading…"
+  },
+  "TableNoRecords": {
+    "One": "No records"
+  },
+  "RowConnect": {
+    "One": "Connect"
+  },
+  "RowWebClient": {
+    "One": "Web client"
+  },
+  "OAuthProvidersTitle": {
+    "One": "Sign-in providers"
+  },
+  "OAuthProvidersHelp": {
+    "One": "Configure external identity providers for federated sign-in."
+  },
+  "OAuthEditProvider": {
+    "One": "Edit sign-in provider"
+  },
+  "OAuthCreateProvider": {
+    "One": "Add sign-in provider"
+  },
+  "OAuthProviderType": {
+    "One": "Provider type"
+  },
+  "OAuthProviderName": {
+    "One": "Provider name"
+  },
+  "OAuthIssuer": {
+    "One": "Issuer URL"
+  },
+  "OAuthScopes": {
+    "One": "Requested scopes"
+  },
+  "OAuthClientId": {
+    "One": "Client ID"
+  },
+  "OAuthClientSecret": {
+    "One": "Client secret"
+  },
+  "OAuthSecretKeep": {
+    "One": "Leave blank to keep the stored secret."
+  },
+  "OAuthCallback": {
+    "One": "Callback URL"
+  },
+  "OAuthCopyCallback": {
+    "One": "Copy callback URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "PKCE challenge method"
+  },
+  "OAuthS256": {
+    "One": "S256 (recommended)"
+  },
+  "OAuthPlain": {
+    "One": "Plain (legacy compatibility)"
+  },
+  "OAuthPkceHelp": {
+    "One": "Prefer S256. Use plain only when required by the identity provider."
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "Advanced credentials"
+  },
+  "AddressBookPasswordHash": {
+    "One": "Device password hash"
+  },
+  "AddressBookHashHelp": {
+    "One": "Optional precomputed device credential; not a plaintext password. Leave blank when editing to keep the stored value."
+  },
+  "RevokeSession": {
+    "One": "Revoke session"
+  },
+  "ApiSessionsTitle": {
+    "One": "API sessions"
+  },
+  "ApiSessionsHelp": {
+    "One": "Review and revoke issued API sessions. Revocation invalidates the selected token."
+  },
+  "RuleRecipient": {
+    "One": "Recipient"
+  },
+  "RuleRecipientType": {
+    "One": "Recipient type"
+  },
+  "RulePermission": {
+    "One": "Permission"
+  },
+  "RuleGrantAccess": {
+    "One": "Grant access"
+  },
+  "RuleEditAccess": {
+    "One": "Edit access"
+  },
+  "RuleSelectRecipient": {
+    "One": "Select a valid recipient and permission."
+  }
 }

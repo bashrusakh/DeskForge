@@ -40,7 +40,7 @@ func (ct *Tag) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res := service.AllService.TagService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.TagService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
 		})
@@ -50,6 +50,10 @@ func (ct *Tag) List(c *gin.Context) {
 		}
 		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 	response.Success(c, res)
 }
 

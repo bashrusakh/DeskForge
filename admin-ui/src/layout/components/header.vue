@@ -12,7 +12,6 @@
   </div>
   <div class="header-right">
     <div class="header-status">
-      <connection-pulse status="online" />
       <span>{{ T('RemoteAccessConsole') }}</span>
     </div>
     <Setting></Setting>
@@ -25,7 +24,6 @@
   import Setting from '@/layout/components/setting/index.vue'
   import { useAppStore } from '@/store/app'
   import GTags from '@/layout/components/tags/index.vue'
-  import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import { useRoute } from 'vue-router'
   import { T } from '@/utils/i18n'
 
@@ -33,7 +31,7 @@
     name: 'LayerHeader',
     created () {
     },
-    components: { HeaderMenu, Setting, GTags, ConnectionPulse },
+    components: { HeaderMenu, Setting, GTags },
     watch: {},
     setup (props) {
       const appStore = useAppStore()

@@ -1039,38 +1039,188 @@
     "One": "禁用账户“{username}”并阻止其登录？"
   }
 ,
-  "RowConnect": { "One": "连接" },
-  "RowWebClient": { "One": "网页客户端" }
+  "UsersAndGroups": {
+    "One": "用户和组"
+  },
+  "AllCollections": {
+    "One": "所有集合"
+  },
+  "AllContacts": {
+    "One": "所有联系人"
+  },
+  "AllTags": {
+    "One": "所有标签"
+  },
+  "AllSharedSessions": {
+    "One": "所有共享会话"
+  },
+  "PersonalResources": {
+    "One": "个人资源"
+  },
+  "MyProfile": {
+    "One": "我的账户"
+  },
+  "MyLoginHistory": {
+    "One": "我的登录记录"
+  },
+  "Devices": {
+    "One": "设备"
+  },
+  "MyDevices": {
+    "One": "我的设备"
+  },
+  "AllDevices": {
+    "One": "所有设备"
+  },
+  "MyCollections": {
+    "One": "我的集合"
+  },
+  "MyContacts": {
+    "One": "我的联系人"
+  },
+  "MyTags": {
+    "One": "我的标签"
+  },
+  "MySharedSessions": {
+    "One": "我的共享会话"
+  },
+  "Monitoring": {
+    "One": "监控"
+  },
+  "Users": {
+    "One": "用户"
+  },
+  "Groups": {
+    "One": "组"
+  },
+  "AccountInfo": {
+    "One": "账户信息"
+  }
 ,
-  "OAuthProvidersTitle": { "One": "登录提供商" },
-  "OAuthProvidersHelp": { "One": "配置用于联合登录的外部身份提供商。" },
-  "OAuthEditProvider": { "One": "编辑登录提供商" },
-  "OAuthCreateProvider": { "One": "添加登录提供商" },
-  "OAuthProviderType": { "One": "提供商类型" },
-  "OAuthProviderName": { "One": "提供商名称" },
-  "OAuthIssuer": { "One": "颁发者 URL" },
-  "OAuthScopes": { "One": "请求的权限范围" },
-  "OAuthClientId": { "One": "客户端 ID" },
-  "OAuthClientSecret": { "One": "客户端密钥" },
-  "OAuthSecretKeep": { "One": "留空以保留已存储的密钥。" },
-  "OAuthCallback": { "One": "回调 URL" },
-  "OAuthCopyCallback": { "One": "复制回调 URL" },
-  "OAuthPkce": { "One": "PKCE" },
-  "OAuthPkceMethod": { "One": "PKCE 验证方式" },
-  "OAuthS256": { "One": "S256（推荐）" },
-  "OAuthPlain": { "One": "Plain（兼容旧版）" },
-  "OAuthPkceHelp": { "One": "优先使用 S256，仅在身份提供商要求时使用 plain。" },
-  "AddressBookAdvancedCredentials": { "One": "高级凭据" },
-  "AddressBookPasswordHash": { "One": "设备密码哈希" },
-  "AddressBookHashHelp": { "One": "可选的预计算哈希，不是明文密码。编辑时留空将保留已存储的值。" },
-  "RevokeSession": { "One": "撤销会话" },
-  "ApiSessionsTitle": { "One": "API 会话" },
-  "ApiSessionsHelp": { "One": "查看和撤销已签发的 API 会话。撤销后选定令牌将失效。" }
-,
-  "RuleRecipient": { "One": "接收者" },
-  "RuleRecipientType": { "One": "接收者类型" },
-  "RulePermission": { "One": "权限" },
-  "RuleGrantAccess": { "One": "授予访问权限" },
-  "RuleEditAccess": { "One": "编辑访问权限" },
-  "RuleSelectRecipient": { "One": "请选择有效的接收者和权限。" }
+  "DashboardLoading": {
+    "One": "加载中…"
+  },
+  "DashboardUnknown": {
+    "One": "未知"
+  },
+  "DashboardProbeReachable": {
+    "One": "控制端口可达"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "控制端口不可达"
+  },
+  "LocalControlPort": {
+    "One": "本地控制端口"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "中继活动数据不可用"
+  },
+  "DashboardNoConnections": {
+    "One": "没有活动连接"
+  },
+  "DashboardNoActivity": {
+    "One": "没有近期活动"
+  },
+  "TableLoading": {
+    "One": "加载中…"
+  },
+  "TableNoRecords": {
+    "One": "没有记录"
+  },
+  "RowConnect": {
+    "One": "连接"
+  },
+  "RowWebClient": {
+    "One": "网页客户端"
+  },
+  "OAuthProvidersTitle": {
+    "One": "登录提供商"
+  },
+  "OAuthProvidersHelp": {
+    "One": "配置用于联合登录的外部身份提供商。"
+  },
+  "OAuthEditProvider": {
+    "One": "编辑登录提供商"
+  },
+  "OAuthCreateProvider": {
+    "One": "添加登录提供商"
+  },
+  "OAuthProviderType": {
+    "One": "提供商类型"
+  },
+  "OAuthProviderName": {
+    "One": "提供商名称"
+  },
+  "OAuthIssuer": {
+    "One": "颁发者 URL"
+  },
+  "OAuthScopes": {
+    "One": "请求的权限范围"
+  },
+  "OAuthClientId": {
+    "One": "客户端 ID"
+  },
+  "OAuthClientSecret": {
+    "One": "客户端密钥"
+  },
+  "OAuthSecretKeep": {
+    "One": "留空以保留已存储的密钥。"
+  },
+  "OAuthCallback": {
+    "One": "回调 URL"
+  },
+  "OAuthCopyCallback": {
+    "One": "复制回调 URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "PKCE 验证方式"
+  },
+  "OAuthS256": {
+    "One": "S256（推荐）"
+  },
+  "OAuthPlain": {
+    "One": "Plain（兼容旧版）"
+  },
+  "OAuthPkceHelp": {
+    "One": "优先使用 S256，仅在身份提供商要求时使用 plain。"
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "高级凭据"
+  },
+  "AddressBookPasswordHash": {
+    "One": "设备密码哈希"
+  },
+  "AddressBookHashHelp": {
+    "One": "可选的预计算哈希，不是明文密码。编辑时留空将保留已存储的值。"
+  },
+  "RevokeSession": {
+    "One": "撤销会话"
+  },
+  "ApiSessionsTitle": {
+    "One": "API 会话"
+  },
+  "ApiSessionsHelp": {
+    "One": "查看和撤销已签发的 API 会话。撤销后选定令牌将失效。"
+  },
+  "RuleRecipient": {
+    "One": "接收者"
+  },
+  "RuleRecipientType": {
+    "One": "接收者类型"
+  },
+  "RulePermission": {
+    "One": "权限"
+  },
+  "RuleGrantAccess": {
+    "One": "授予访问权限"
+  },
+  "RuleEditAccess": {
+    "One": "编辑访问权限"
+  },
+  "RuleSelectRecipient": {
+    "One": "请选择有效的接收者和权限。"
+  }
 }
