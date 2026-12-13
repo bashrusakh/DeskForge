@@ -89,9 +89,11 @@ stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLO
 
 ```bash
 ./apimain reset-admin-pwd <password>   # reset the admin password
-./apimain reset-2fa <username>          # local operator recovery; revokes sessions
+./apimain reset-2fa <username>          # disable 2FA, clear lockout and revoke API sessions
 ./apimain -h                            # help
 ```
+
+`reset-2fa` is a local operator recovery command for any account, including the main administrator. It removes the TOTP secret and recovery codes, clears the replay state and failed-attempt lockout, and revokes existing API sessions. It does not change the password or account role. Re-enroll 2FA after recovery.
 
 ## Layout
 

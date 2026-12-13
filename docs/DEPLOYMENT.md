@@ -144,14 +144,18 @@ verification or local reset clears the escalation. To replace lost or used
 backup codes, sign in with the authenticator and select **Regenerate recovery codes**;
 this invalidates the old set and revokes existing API sessions. Use a recovery code in the web login if the
 authenticator is lost. After successful recovery login, disable and re-enroll 2FA.
-A trusted server operator can reset a lost factor from the local deployment:
+A trusted server operator can recover any account, including the main administrator, from a lost factor or lockout using the local deployment:
 
 ```bash
 docker compose exec -w /app rustdesk /app/apimain reset-2fa admin
 ```
 
 Use the selected Compose file (e.g. `-f compose.standalone.yaml`) and replace
-`admin` with the account username. Reset revokes sessions. Keep the existing
+`admin` with the account username. This is a full 2FA reset, not just an unlock:
+it disables the factor, removes the TOTP secret and recovery codes, clears the
+replay state and failed-attempt counter/lockout, and revokes existing API sessions.
+The password and account role remain unchanged. Sign in again and re-enroll 2FA.
+Keep the existing
 encryption key with database backups. Administrator-enforced enrollment is not
 part of this initial optional-account feature. Do not downgrade to a server
 version without 2FA enforcement while enrolled accounts exist; such a version
