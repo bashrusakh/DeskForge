@@ -199,6 +199,12 @@ def first_factor(page):
     enter_credential(page, "Password", PASSWORD)
     enter_credential(page, "Username", "admin")
 
+    return submit_first_factor(page)
+
+
+def submit_first_factor(page):
+    # The same submission path is used for a fresh login and a retry in the
+    # existing Flutter credentials dialog after cancellation.
     # Keep the exact same-origin POST/response assertion. On failure report
     # only booleans and status codes, never URLs, bodies or error messages.
     requests = []
@@ -362,10 +368,15 @@ def main():
             dialog.get_by_role("button", name="Cancel", exact=True).click()
             expect(dialog).to_have_count(0)
             assert_no_session(page)
-            # The Flutter credential dialog remains open after the adapter
-            # returns its cancellation error. Close it and retry via the UI.
-            flutter_button(page, "Cancel").click()
-            dialog = challenge_dialog(page, context, first_factor(page))
+            # The adapter returns a cancellation error to Flutter. Its
+            # credential dialog stays open; wait for its submit control to
+            # become enabled before retrying the existing credentials.
+            retry = flutter_button(page, "OK")
+            expect(retry).to_be_visible()
+            expect(retry).to_be_enabled()
+            assert_no_session(page)
+            print("PASS MFA cancellation returned to credential dialog", flush=True)
+            dialog = challenge_dialog(page, context, submit_first_factor(page))
             current = int(time.time() // 30)
             forbidden = {totp(secret, n) for n in range(current - 2, current + 3)}
             wrong = next(f"{i:06d}" for i in range(10) if f"{i:06d}" not in forbidden)
