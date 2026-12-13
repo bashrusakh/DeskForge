@@ -23,6 +23,8 @@ type Audit struct {
 // @Param page_size query int false "Number of audit connection records per page"
 // @Param peer_id query int false "Peer ID filter for audit connections"
 // @Param from_peer query int false "Source peer ID filter for audit connections"
+// @Param sort_by query string false "Sort field: created_at, close_time"
+// @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.AuditConnList}
 // @Failure 500 {object} response.Response
 // @Router /admin/audit_conn/list [get]
@@ -33,6 +35,11 @@ func (a *Audit) ConnList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	order, err := query.HistoryOrder(true, false)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	res := service.AllService.AuditService.AuditConnList(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
@@ -40,7 +47,7 @@ func (a *Audit) ConnList(c *gin.Context) {
 		if query.FromPeer != "" {
 			tx.Where("from_peer like ?", "%"+query.FromPeer+"%")
 		}
-		tx.Order("id desc")
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }
@@ -122,6 +129,8 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 // @Param page_size query int false "Number of audit file records per page"
 // @Param peer_id query int false "Peer ID filter for audit file records"
 // @Param from_peer query int false "Source peer ID filter for audit file records"
+// @Param sort_by query string false "Sort field: created_at"
+// @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.AuditFileList}
 // @Failure 500 {object} response.Response
 // @Router /admin/audit_file/list [get]
@@ -132,6 +141,11 @@ func (a *Audit) FileList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	order, err := query.HistoryOrder(false, false)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	res := service.AllService.AuditService.AuditFileList(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
@@ -139,7 +153,7 @@ func (a *Audit) FileList(c *gin.Context) {
 		if query.FromPeer != "" {
 			tx.Where("from_peer like ?", "%"+query.FromPeer+"%")
 		}
-		tx.Order("id desc")
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }

@@ -22,6 +22,8 @@ type LoginLog struct {
 // @Param page query int false "Page number for the personal login-log list"
 // @Param page_size query int false "Number of personal login-log records per page"
 // @Param user_id query int false "ID"
+// @Param sort_by query string false "Sort field: created_at"
+// @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.LoginLogList}
 // @Failure 500 {object} response.Response
 // @Router /admin/my/login_log/list [get]
@@ -33,9 +35,14 @@ func (ct *LoginLog) List(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	order, err := query.HistoryOrder(false, false)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	res := service.AllService.LoginLogService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and is_deleted = ?", u.Id, model.IsDeletedNo)
-		tx.Order("id desc")
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }

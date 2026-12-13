@@ -140,3 +140,19 @@ func TestAddressBookSortFields(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHistoryOrder(t *testing.T) {
+	order, err := (SortQuery{}).HistoryOrder(false, false)
+	if err != nil || len(order.Columns) != 2 || order.Columns[0].Column.Name != "created_at" || !order.Columns[0].Desc || order.Columns[1].Column.Name != "id" {
+		t.Fatalf("unexpected default history order: %+v, %v", order, err)
+	}
+	for _, field := range []string{"close_time", "expired_at", "token", "expire"} {
+		if _, err := (SortQuery{SortBy: field}).HistoryOrder(false, false); err == nil {
+			t.Fatalf("unexpected permitted sort field: %s", field)
+		}
+	}
+	order, err = (SortQuery{SortBy: "expired_at", SortOrder: "asc"}).HistoryOrder(false, true)
+	if err != nil || order.Columns[0].Column.Name != "expired_at" || order.Columns[0].Desc {
+		t.Fatalf("unexpected expiry order: %+v, %v", order, err)
+	}
+}
