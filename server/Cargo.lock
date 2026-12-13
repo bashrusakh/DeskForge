@@ -1199,7 +1199,7 @@ dependencies = [
  "flexi_logger 0.22.3",
  "hbb_common",
  "headers",
- "http 0.2.7",
+ "http 1.5.0",
  "ipnetwork",
  "jsonwebtoken",
  "lazy_static",
