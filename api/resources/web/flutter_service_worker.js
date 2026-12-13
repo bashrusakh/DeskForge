@@ -3,6 +3,7 @@ const MANIFEST = 'flutter-app-manifest';
 const TEMP = 'flutter-temp-cache';
 const CACHE_NAME = 'flutter-app-cache';
 const RESOURCES = {
+  "auth.js": "deskforge-mfa-1",
   "version.json": "370e398dd1c5880b6f548a978d403ab2",
 "yarn.lock": "dd07d22cbf9a738bdb68b591bc1bc742",
 "web_deps.tar.gz": "c951441c06a9a9b7b6136c6d459e3899",
@@ -947,9 +948,9 @@ const RESOURCES = {
 "js/src/vite-env.d.ts": "db266f67270495e5478804f291146e99",
 "js/src/main.ts": "8b48889fa8ee4e464a8e5580c386e494",
 "js/src/connection.ts": "41227113806d32ddc469005c0b4b9185",
-"js/src/globals.js": "d7844b1415c7996f3867c274974fff98",
+"js/src/globals.js": "deskforge-mfa-1",
 "js/src/message.ts": "6afb0acdea65ab6a3933e4fac741bc14",
-"js/dist/index.js": "51a3268eb73a32df752ac8b98eb7ed46",
+"js/dist/index.js": "deskforge-mfa-1",
 "js/dist/index.css": "325598511be4c5926c2e5bd308a3ea4c",
 "js/dist/index.html": "85716a9a0538b47b808045f6923bc8d8",
 "/": "5a5c2f358573f7ff8f9752170c71e03c",
@@ -965,9 +966,9 @@ const RESOURCES = {
 "libopus.wasm": "b8801d4a953d58e739fd9d25134467d3",
 "favicon.svg": "8452bf248b5b5519dea5f3c724bbac9d",
 "manifest.json": "18e53390c166023eb5b32e95b324ec2b",
-"index.html": "5a5c2f358573f7ff8f9752170c71e03c",
+"index.html": "deskforge-mfa-1",
 "libopus.js": "b58c2084b852e6df5ec89fd16adcf920",
-"main.dart.js": "cb251c69a54d60081a5e54365f49f654",
+"main.dart.js": "deskforge-mfa-1",
 "libs/firebase-app.js": "f61459b893c6422d6e8e96e8aa5fbdcd",
 "libs/firebase-analytics.js": "c6fcb4296681957bc1dd5fcd8e7eee50",
 "ogvjs-1.8.6/ogv-decoder-video-av1-simd-mt-wasm.js": "a903c97fe7e34cbc81afbcf3d1587a76",
@@ -1026,6 +1027,7 @@ const RESOURCES = {
 // The application shell files that are downloaded before a service worker can
 // start.
 const CORE = [
+  "auth.js",
   "main.dart.js",
 "index.html",
 "assets/AssetManifest.json",

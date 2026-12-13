@@ -106,6 +106,7 @@ jobs:
             api/go.sum
             go.work.sum
       - run: node --test tests/*.test.mjs
+      - run: node --test ../tests/webclient-mfa.test.mjs
 
   rust:
     name: Rust checks

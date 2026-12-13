@@ -25166,7 +25166,12 @@ s=7
 return A.L(A.aJf(j,B.o.ep(h),i),$async$aEj)
 case 7:n=d
 i=n
-i=A.aRo(A.aQM(A.aPD(i.e).c.a.h(0,"charset")).cB(0,i.w))
+if(typeof window.deskforgeCompleteLogin!=="function"){q="Login component unavailable; reload the page"
+s=1
+break}
+s=8
+return A.L(A.h8(window.deskforgeCompleteLogin(A.aQM(A.aPD(i.e).c.a.h(0,"charset")).cB(0,i.w),A.f(k)),t.N),$async$aEj)
+case 8:i=A.aRo(d)
 q=i
 s=1
 break
