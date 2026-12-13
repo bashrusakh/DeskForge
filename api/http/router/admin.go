@@ -69,7 +69,7 @@ func Init(g *gin.Engine) {
 func RustdeskCmdBind(adg *gin.RouterGroup) {
 	cont := &admin.Rustdesk{}
 	rg := adg.Group("/rustdesk").Use(middleware.AdminPrivilege())
-	// AU-S-001: журналируем мутирующие server-команды (кто/что/когда/результат).
+	// Журналируем мутирующие server-команды (кто/что/когда/результат).
 	audit := middleware.ServerCmdAudit()
 	rg.POST("/sendCmd", audit, cont.SendCmd)
 	rg.GET("/cmdList", cont.CmdList)
@@ -108,7 +108,7 @@ func UserBind(rg *gin.RouterGroup) {
 		cont := &admin.User{}
 		aR.GET("/current", cont.Current)
 		aR.POST("/changeCurPwd", cont.ChangeCurPwd)
-		aR.POST("/updateCurrent", cont.UpdateCurrent) // AU-M-021
+		aR.POST("/updateCurrent", cont.UpdateCurrent)
 		aR.POST("/myOauth", cont.MyOauth)
 		//aR.GET("/myPeer", cont.MyPeer)
 	}

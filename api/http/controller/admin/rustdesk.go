@@ -231,7 +231,7 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	// AU-C-001: запоминаем применённую set-команду, чтобы восстановить её после
+	// Запоминаем применённую set-команду, чтобы восстановить её после
 	// рестарта (PersistCmd сам игнорирует read-команды без option).
 	if perr := service.AllService.ServerCmdService.PersistCmd(rc.Target, rc.Cmd, rc.Option); perr != nil {
 		global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr)

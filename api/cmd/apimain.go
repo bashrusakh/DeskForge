@@ -268,7 +268,7 @@ func InitGlobal() error {
 	// Возобновить поллинг in-flight GitHub-сборок после рестарта.
 	// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
 	admin.ResumePendingPolls()
-	// AU-C-001: переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
+	// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 	// иначе они откатываются к env/файлам при рестарте.
 	admin.ReplayServerCmds()
 	return nil

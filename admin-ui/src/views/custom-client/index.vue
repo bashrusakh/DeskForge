@@ -1531,7 +1531,7 @@ export default defineComponent({
 
     // Single source of truth for the fields persisted inside custom_json.
     // Used by loadPresetIntoForm + saveCurrentAsPreset + submitBuild — extending one
-    // without the other reintroduces the "saved but not restored" bug (audit §8.9).
+    // without the other reintroduces the "saved but not restored" bug.
     // platform/version/app_name are stored on the preset record itself, not in custom_json.
     const PRESET_FIELDS = ['server_ip','key','api_server','relay_server','company_name','download_url','website_url','privacy_policy_url','direction','pass_approve_mode','permanent_password','deny_lan','enable_direct_ip','auto_close','hide_cm','theme','remove_wallpaper','remove_new_version_notif','permissions_type','enable_keyboard','enable_clipboard','enable_file_transfer','enable_audio','enable_tcp','enable_remote_restart','enable_recording','enable_blocking_input','enable_remote_modi','enable_printer','enable_camera','enable_terminal','cycle_monitor','x_offline','android_app_id','app_icon_url','app_logo_url','privacy_screen_url']
 

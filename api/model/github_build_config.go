@@ -8,9 +8,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// GithubBuildConfig — настройки GitHub-интеграции для сборки Windows-клиента (§8.8.5).
-// Singleton: всегда одна запись с id=1. Используется service/custom_build.go для
-// `platform=windows` — вместо локальной job-очереди дёргает workflow_dispatch в форке.
+// GithubBuildConfig — настройки GitHub-интеграции для сборки клиентов Windows и Linux.
+// Singleton: всегда одна запись с id=1. Сборщик запускает workflow_dispatch
+// в настроенном форке вместо локальной очереди заданий.
 //
 // Заполняется через админ-UI ("Build Settings"), не через .env — PAT хранится в БД
 // как admin-only настройка инсталляции (по требованию владельца).
@@ -24,8 +24,8 @@ type GithubBuildConfig struct {
 	Repo string `json:"repo" gorm:"size:128;default:'';not null;"` // configured owner/name
 	// WorkflowFilename is retained as an unread legacy column for migration
 	// safety. Branch is retained as a storage-compatibility slot; the service
-	// normalizes only known legacy owned values to rustqs/workflows. Workflow
-	// selectors are branch/tag names; resolved commit SHAs are stored on builds.
+	// normalizes only known legacy owned values to rustqs/workflows. Dispatch
+	// requires an approved workflow tag; resolved commit SHAs are stored on builds.
 	WorkflowFilename    string `json:"-" gorm:"size:128;default:'';not null;"`
 	Branch              string `json:"-" gorm:"size:128;default:'';not null;"`
 	WorkflowRefApproved bool   `json:"-" gorm:"default:false;not null;"`
