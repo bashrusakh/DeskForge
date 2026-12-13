@@ -2,8 +2,7 @@
   <div class="server-config">
     <page-header
         :title="T('ServerConfig')"
-        subtitle="Read-only server endpoints and feature flags used by the admin UI, API, and web client."
-        eyebrow="Server"
+        :subtitle="T('ConfigReadOnlyHelp')"
     >
       <template #actions>
         <el-button :loading="loading" @click="loadData">{{ T('Refresh') }}</el-button>
@@ -13,13 +12,17 @@
     <el-alert v-else-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
     <el-row v-else :gutter="20">
       <el-col :xs="24" :lg="12">
-        <page-section :title="T('ServerConfig')" subtitle="Connection endpoints and public key material.">
+        <page-section :title="T('ServerConfig')" :subtitle="T('ConfigEndpointsHelp')">
           <el-descriptions :column="1" border v-loading="loading">
             <el-descriptions-item :label="T('Host')">
               <code>{{ cfg.id_server || '-' }}</code>
             </el-descriptions-item>
-            <el-descriptions-item label="Key">
-              <code>{{ cfg.key ? cfg.key.substring(0, 20) + '...' : '-' }}</code>
+            <el-descriptions-item :label="T('ConfigPublicKey')">
+              <div v-if="cfg.key" class="public-key">
+                <code>{{ cfg.key }}</code>
+                <el-button size="small" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
+              </div>
+              <span v-else>—</span>
             </el-descriptions-item>
             <el-descriptions-item :label="T('RelayServer')">
               <code>{{ cfg.relay_server || '-' }}</code>
@@ -34,12 +37,12 @@
         </page-section>
       </el-col>
       <el-col :xs="24" :lg="12">
-        <page-section :title="T('System')" subtitle="Runtime features exposed by the server.">
+        <page-section :title="T('System')" :subtitle="T('ConfigFeaturesHelp')">
           <el-descriptions :column="1" border v-loading="loading">
-            <el-descriptions-item label="Title">
+            <el-descriptions-item :label="T('ConfigTitle')">
               <span>{{ cfg.title || '-' }}</span>
             </el-descriptions-item>
-            <el-descriptions-item label="Web Client">
+            <el-descriptions-item :label="T('ConfigWebClient')">
               <el-tag :type="featureState(cfg.web_client) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.web_client)) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item :label="T('Register')">
@@ -48,13 +51,13 @@
             <el-descriptions-item label="Swagger">
               <el-tag :type="featureState(cfg.show_swagger) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.show_swagger)) }}</el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="Personal API">
+            <el-descriptions-item :label="T('ConfigPersonalApi')">
               <el-tag :type="featureState(cfg.personal) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.personal)) }}</el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="Language">
+            <el-descriptions-item :label="T('ConfigLanguage')">
               <span>{{ cfg.lang || '—' }}</span>
             </el-descriptions-item>
-            <el-descriptions-item label="Token Expiry">
+            <el-descriptions-item :label="T('ConfigTokenExpiry')">
               <span>{{ cfg.token_expire ?? '—' }}</span>
             </el-descriptions-item>
           </el-descriptions>
@@ -68,6 +71,7 @@
 import { defineComponent, ref, onMounted } from 'vue'
 import { all as fetchAllConfig } from '@/api/config'
 import { T } from '@/utils/i18n'
+import { handleClipboard } from '@/utils/clipboard'
 import { featureState } from '@/utils/dashboardState'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
@@ -97,16 +101,21 @@ export default defineComponent({
       }
     }
 
+    const copyPublicKey = event => {
+      if (cfg.value.key) handleClipboard(cfg.value.key, event)
+    }
+
     onMounted(loadData)
 
-    return { cfg, loading, error, loadData, featureState, T }
+    return { cfg, loading, error, loadData, featureState, copyPublicKey, T }
   },
 })
 </script>
 
 <style scoped lang="scss">
 .server-config {
-  code {
+  .public-key { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+  code { overflow-wrap: anywhere; white-space: normal;
     padding: 3px 6px;
     border-radius: 8px;
     background: var(--color-code-bg);
