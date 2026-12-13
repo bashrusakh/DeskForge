@@ -5,7 +5,11 @@
         subtitle="Organize address book collections and review sharing rules from one place."
         eyebrow="Access"
         pulse="online"
-    />
+    >
+      <template #actions>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-query" title="Filters" subtitle="Filter collections by owner before opening share rules.">
       <el-form inline label-width="80px">
         <el-form-item :label="T('Owner')">
@@ -19,38 +23,47 @@
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
+          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
     <page-section class="list-body" :title="T('AddressBook')" :subtitle="`${listRes.total} collections`">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="primary" @click="showRules(selected[0])">{{ T('ShareRules') }}</el-button>
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'name', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { label: T('Owner'), align: 'center', slot: 'owner' },
-            { prop: 'name', label: T('Name'), align: 'center' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
-          ]"
+            { prop: 'id', label: 'ID', align: 'left', width: 100 },
+            { prop: 'owner', label: T('Owner'), align: 'center', slot: 'owner' },
+            { prop: 'name', label: T('Name'), align: 'left' },
+            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
+          ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
         <template #owner="{ row }">
           <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) },
+            { id: 'showRules', label: T('ShareRules'), run: () => showRules(row) }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -111,6 +124,8 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
@@ -146,6 +161,9 @@
     clickRow.value = row
     rulesVisible.value = true
   }
+
+  const sortFields = ["name","owner","created_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
 
   onMounted(getList)
   onActivated(getList)

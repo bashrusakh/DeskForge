@@ -82,6 +82,8 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 // @Param page_size query int false "Number of collections per page"
 // @Param is_my query int false "Filter for collections owned by the current user"
 // @Param user_id query int false "id"
+// @Param sort_by query string false "Sort field: name, owner, created_at"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.AddressBookCollectionList}
 // @Failure 500 {object} response.Response
 // @Router /admin/address_book_collection/list [get]
@@ -92,11 +94,24 @@ func (abc *AddressBookCollection) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.AddressBookService.ListCollection(query.Page, query.PageSize, func(tx *gorm.DB) {
+	order, err := query.CollectionOrder(true)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.AddressBookService.ListCollectionChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
+		if query.SortBy == "owner" {
+			service.JoinCollectionSortOwner(tx)
+		}
+		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 	response.Success(c, res)
 }
 

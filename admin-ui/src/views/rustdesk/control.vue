@@ -169,10 +169,7 @@
   const checkCanSendIdServerCmd = async () => {
     const res = await sendCmd({ cmd: 'h', target: ID_TARGET }).catch(_ => false)
     canSendIdServerCmd.value = typeof res?.data === 'string' && res.data.length > 0
-    if (canSendIdServerCmd.value) {
-      const commands = res.data.split('\n').filter(i => i)
-      canControlMustLogin.value = commands.some(i => i.includes('must-login'))
-    }
+    canControlMustLogin.value = canSendIdServerCmd.value && res.data.split('\n').some(i => i.includes('must-login'))
   }
 
   const canControlMustLogin = ref(false)
@@ -223,6 +220,7 @@
       if (!Array.isArray(res?.data?.list)) {
         listRes.error = true
         listRes.list = []
+        listRes.total = 0
         return
       }
       listRes.list = res.data.list.map(row => ({ ...row, commandKey: row.id ? 'saved-' + row.id : row.target + '-' + row.cmd }))

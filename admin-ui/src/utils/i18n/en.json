@@ -444,10 +444,10 @@
     "One": "Users"
   },
   "UserAdd": {
-    "One": "User Add"
+    "One": "Create user"
   },
   "UserEdit": {
-    "One": "User Edit"
+    "One": "Edit user"
   },
   "TagsManage": {
     "One": "Tags"
@@ -1300,6 +1300,108 @@
   "APIOnlineDevices": {
     "One": "Online via API heartbeat"
   },
+  "AccountPasswordLength": {
+    "One": "Use 4–32 characters, no more than 72 UTF-8 bytes."
+  }
+,
+  "AccountRole": {
+    "One": "Role"
+  },
+  "AccountAdministrator": {
+    "One": "Administrator"
+  },
+  "AccountSelfProtection": {
+    "One": "You cannot disable, demote or delete your own account."
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "Create without a local password (SSO)"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "Use only when the account will sign in through an external identity provider."
+  }
+,
+  "AccountSetPassword": {
+    "One": "Set password"
+  }
+,
+  "AccountIdentity": {
+    "One": "Account details"
+  },
+  "AccountDisplayName": {
+    "One": "Display name (optional)"
+  },
+  "AccountEmailOptional": {
+    "One": "Email (optional)"
+  },
+  "AccountCredentials": {
+    "One": "Sign-in credentials"
+  },
+  "AccountAccess": {
+    "One": "Access"
+  },
+  "AccountAdminRoleHelp": {
+    "One": "Can manage users, devices, security and server settings."
+  },
+  "AccountUserRoleHelp": {
+    "One": "Can work with their own devices and shared resources."
+  },
+  "AccountChooseGroup": {
+    "One": "Select a group"
+  },
+  "AccountGroupsLoadError": {
+    "One": "Could not load groups."
+  },
+  "AccountActive": {
+    "One": "Active"
+  },
+  "AccountBlocked": {
+    "One": "Blocked"
+  },
+  "AccountManageStatusInList": {
+    "One": "Block or unblock this account in the users list."
+  },
+  "AccountActiveOnCreate": {
+    "One": "New accounts are active by default."
+  },
+  "AccountAdditionalOptions": {
+    "One": "Additional options"
+  },
+  "AccountLoading": {
+    "One": "Loading account…"
+  },
+  "AccountLoadError": {
+    "One": "Could not load the account."
+  },
+  "AccountBlock": {
+    "One": "Block"
+  },
+  "AccountUnblock": {
+    "One": "Unblock"
+  },
+  "AccountBlockConfirm": {
+    "One": "Block the account “{username}” and prevent it from signing in?"
+  }
+,
+  "UsersAndGroups": {
+    "One": "Users and groups"
+  },
+  "AllCollections": {
+    "One": "All collections"
+  },
+  "AllContacts": {
+    "One": "All contacts"
+  },
+  "AllTags": {
+    "One": "All tags"
+  },
+  "AllSharedSessions": {
+    "One": "All shared sessions"
+  },
+  "PersonalResources": {
+    "One": "Personal resources"
+  }
+,
   "DashboardLoading": {
     "One": "Loading…"
   },
@@ -1323,73 +1425,305 @@
   },
   "DashboardNoActivity": {
     "One": "No recent activity"
+  },
+  "TableLoading": {
+    "One": "Loading…"
+  },
+  "TableNoRecords": {
+    "One": "No records"
+  },
+  "RowConnect": {
+    "One": "Connect"
+  },
+  "RowWebClient": {
+    "One": "Web client"
+  },
+  "OAuthProvidersTitle": {
+    "One": "Sign-in providers"
+  },
+  "OAuthProvidersHelp": {
+    "One": "Configure external identity providers for federated sign-in."
+  },
+  "OAuthEditProvider": {
+    "One": "Edit sign-in provider"
+  },
+  "OAuthCreateProvider": {
+    "One": "Add sign-in provider"
+  },
+  "OAuthProviderType": {
+    "One": "Provider type"
+  },
+  "OAuthProviderName": {
+    "One": "Provider name"
+  },
+  "OAuthIssuer": {
+    "One": "Issuer URL"
+  },
+  "OAuthScopes": {
+    "One": "Requested scopes"
+  },
+  "OAuthClientId": {
+    "One": "Client ID"
+  },
+  "OAuthClientSecret": {
+    "One": "Client secret"
+  },
+  "OAuthSecretKeep": {
+    "One": "Leave blank to keep the stored secret."
+  },
+  "OAuthCallback": {
+    "One": "Callback URL"
+  },
+  "OAuthCopyCallback": {
+    "One": "Copy callback URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "PKCE challenge method"
+  },
+  "OAuthS256": {
+    "One": "S256 (recommended)"
+  },
+  "OAuthPlain": {
+    "One": "Plain (legacy compatibility)"
+  },
+  "OAuthPkceHelp": {
+    "One": "Prefer S256. Use plain only when required by the identity provider."
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "Advanced credentials"
+  },
+  "AddressBookPasswordHash": {
+    "One": "Device password hash"
+  },
+  "AddressBookHashHelp": {
+    "One": "Optional precomputed device credential; not a plaintext password. Leave blank when editing to keep the stored value."
+  },
+  "RevokeSession": {
+    "One": "Revoke session"
+  },
+  "ApiSessionsTitle": {
+    "One": "API sessions"
+  },
+  "ApiSessionsHelp": {
+    "One": "Review and revoke issued API sessions. Revocation invalidates the selected token."
+  },
+  "RuleRecipient": {
+    "One": "Recipient"
+  },
+  "RuleRecipientType": {
+    "One": "Recipient type"
+  },
+  "RulePermission": {
+    "One": "Permission"
+  },
+  "RuleGrantAccess": {
+    "One": "Grant access"
+  },
+  "RuleEditAccess": {
+    "One": "Edit access"
+  },
+  "RuleSelectRecipient": {
+    "One": "Select a valid recipient and permission."
+  },
+  "ConfigReadOnlyHelp": {
+    "One": "Read-only server connection settings and feature flags."
+  },
+  "ConfigEndpointsHelp": {
+    "One": "Connection endpoints and public key."
+  },
+  "ConfigPublicKey": {
+    "One": "Public key"
+  },
+  "ConfigCopyKey": {
+    "One": "Copy full key"
+  },
+  "ConfigFeaturesHelp": {
+    "One": "Server features."
+  },
+  "ConfigTitle": {
+    "One": "Server title"
+  },
+  "ConfigWebClient": {
+    "One": "Web client"
+  },
+  "ConfigPersonalApi": {
+    "One": "Personal API"
+  },
+  "ConfigLanguage": {
+    "One": "Language"
+  },
+  "ConfigTokenExpiry": {
+    "One": "Token expiry"
+  },
+  "CommandPageHelp": {
+    "One": "Operate ID and relay server controls."
+  },
+  "CommandSimpleTitle": {
+    "One": "Common controls"
+  },
+  "CommandSimpleHelp": {
+    "One": "Available controls for runtime server settings."
+  },
+  "CommandAdvancedTitle": {
+    "One": "Advanced commands"
+  },
+  "CommandAdvancedHelp": {
+    "One": "Commands may affect connected clients. Confirm the target and arguments before sending."
+  },
+  "CommandCatalog": {
+    "One": "Command catalog"
+  },
+  "CommandSendId": {
+    "One": "Send to ID server"
+  },
+  "CommandSendRelay": {
+    "One": "Send to relay server"
+  },
+  "CommandCreate": {
+    "One": "Create command"
+  },
+  "CommandEdit": {
+    "One": "Edit command"
+  },
+  "CommandName": {
+    "One": "Command"
+  },
+  "CommandArguments": {
+    "One": "Arguments / example"
+  },
+  "CommandTarget": {
+    "One": "Target server"
+  },
+  "CommandDescription": {
+    "One": "Description"
+  },
+  "CommandIdServer": {
+    "One": "ID server"
+  },
+  "CommandExample": {
+    "One": "Example"
+  },
+  "CommandCompleted": {
+    "One": "Command sent"
+  },
+  "CommandWaiting": {
+    "One": "Waiting for output"
+  },
+  "CommandCopy": {
+    "One": "Copy"
+  },
+  "CommandClear": {
+    "One": "Clear"
+  },
+  "CommandRequired": {
+    "One": "Enter a command and select a server."
+  },
+  "CommandConfirmSend": {
+    "One": "Send command to {target}?"
+  },
+  "DashboardOverview": {
+    "One": "Overview"
+  },
+  "DashboardIdInventory": {
+    "One": "ID server inventory"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "IDs registered with hbbs, independent of API login."
+  },
+  "DashboardApiInventory": {
+    "One": "API device inventory"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "Devices reporting to the API; online within the last five minutes."
+  },
+  "DashboardAccountActivity": {
+    "One": "Accounts and login activity"
+  },
+  "DashboardConnectTitle": {
+    "One": "Connect to a device"
+  },
+  "DashboardConnectHelp": {
+    "One": "Enter a DeskForge ID to open the native or web client."
+  },
+  "DashboardDeviceId": {
+    "One": "DeskForge ID"
+  },
+  "DashboardConnect": {
+    "One": "Connect"
+  },
+  "DashboardAccountId": {
+    "One": "Account #{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "Password"
+  },
+  "DashboardLoginFederated": {
+    "One": "Federated sign-in"
+  },
+  "DashboardClientAdmin": {
+    "One": "Admin console"
+  },
+  "DashboardClientNative": {
+    "One": "Native client"
+  },
+  "DashboardViewHistory": {
+    "One": "View history"
+  },
+  "DashboardServerHealth": {
+    "One": "Server health"
+  },
+  "DashboardRelayActivity": {
+    "One": "Relay activity"
+  },
+  "DashboardRefreshCadence": {
+    "One": "Updated every {seconds} s"
+  },
+  "DashboardActiveSessions": {
+    "One": "Active sessions"
+  },
+  "DashboardBandwidth": {
+    "One": "Live bandwidth"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "Total"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "Peak per connection"
+  },
+  "DashboardDowngrade": {
+    "One": "Reduced speed limit"
+  },
+  "DashboardTopConnections": {
+    "One": "Top connections"
+  },
+  "DashboardByTraffic": {
+    "One": "By total traffic"
+  },
+  "DashboardDuration": {
+    "One": "Duration"
+  },
+  "DashboardTraffic": {
+    "One": "Traffic"
+  },
+  "DashboardSpeed": {
+    "One": "Speed"
+  },
+  "DashboardRelayControls": {
+    "One": "Relay controls"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ {count} more connections"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} s"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} h {minutes} min"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} min"
   }
-,
-  "ConfigReadOnlyHelp": { "One": "Read-only server connection settings and feature flags." },
-  "ConfigEndpointsHelp": { "One": "Connection endpoints and public key." },
-  "ConfigPublicKey": { "One": "Public key" },
-  "ConfigCopyKey": { "One": "Copy full key" },
-  "ConfigFeaturesHelp": { "One": "Server features." },
-  "ConfigTitle": { "One": "Server title" },
-  "ConfigWebClient": { "One": "Web client" },
-  "ConfigPersonalApi": { "One": "Personal API" },
-  "ConfigLanguage": { "One": "Language" },
-  "ConfigTokenExpiry": { "One": "Token expiry" },
-  "CommandPageHelp": { "One": "Operate ID and relay server controls." },
-  "CommandSimpleTitle": { "One": "Common controls" },
-  "CommandSimpleHelp": { "One": "Available controls for runtime server settings." },
-  "CommandAdvancedTitle": { "One": "Advanced commands" },
-  "CommandAdvancedHelp": { "One": "Commands may affect connected clients. Confirm the target and arguments before sending." },
-  "CommandCatalog": { "One": "Command catalog" },
-  "CommandSendId": { "One": "Send to ID server" },
-  "CommandSendRelay": { "One": "Send to relay server" },
-  "CommandCreate": { "One": "Create command" },
-  "CommandEdit": { "One": "Edit command" },
-  "CommandName": { "One": "Command" },
-  "CommandArguments": { "One": "Arguments / example" },
-  "CommandTarget": { "One": "Target server" },
-  "CommandDescription": { "One": "Description" },
-  "CommandIdServer": { "One": "ID server" },
-  "CommandExample": { "One": "Example" },
-  "CommandCompleted": { "One": "Command sent" },
-  "CommandWaiting": { "One": "Waiting for output" },
-  "CommandCopy": { "One": "Copy" },
-  "CommandClear": { "One": "Clear" },
-  "CommandRequired": { "One": "Enter a command and select a server." },
-  "CommandConfirmSend": { "One": "Send command to {target}?" }
-,
-  "DashboardOverview": { "One": "Overview" },
-  "DashboardIdInventory": { "One": "ID server inventory" },
-  "DashboardIdInventoryHelp": { "One": "IDs registered with hbbs, independent of API login." },
-  "DashboardApiInventory": { "One": "API device inventory" },
-  "DashboardApiInventoryHelp": { "One": "Devices reporting to the API; online within the last five minutes." },
-  "DashboardAccountActivity": { "One": "Accounts and login activity" },
-  "DashboardConnectTitle": { "One": "Connect to a device" },
-  "DashboardConnectHelp": { "One": "Enter a DeskForge ID to open the native or web client." },
-  "DashboardDeviceId": { "One": "DeskForge ID" },
-  "DashboardConnect": { "One": "Connect" },
-  "DashboardAccountId": { "One": "Account #{id}" },
-  "DashboardLoginPassword": { "One": "Password" },
-  "DashboardLoginFederated": { "One": "Federated sign-in" },
-  "DashboardClientAdmin": { "One": "Admin console" },
-  "DashboardClientNative": { "One": "Native client" },
-  "DashboardViewHistory": { "One": "View history" },
-  "DashboardServerHealth": { "One": "Server health" },
-  "DashboardRelayActivity": { "One": "Relay activity" },
-  "DashboardRefreshCadence": { "One": "Updated every {seconds} s" },
-  "DashboardActiveSessions": { "One": "Active sessions" },
-  "DashboardBandwidth": { "One": "Live bandwidth" },
-  "DashboardBandwidthTotal": { "One": "Total" },
-  "DashboardBandwidthPeak": { "One": "Peak per connection" },
-  "DashboardDowngrade": { "One": "Downgrade threshold" },
-  "DashboardTopConnections": { "One": "Top connections" },
-  "DashboardByTraffic": { "One": "By total traffic" },
-  "DashboardDuration": { "One": "Duration" },
-  "DashboardTraffic": { "One": "Traffic" },
-  "DashboardSpeed": { "One": "Speed" },
-  "DashboardRelayControls": { "One": "Relay controls" },
-  "DashboardMoreConnections": { "One": "+ {count} more connections" },
-  "DashboardSeconds": { "One": "{seconds} s" },
-  "DashboardHoursMinutes": { "One": "{hours} h {minutes} min" },
-  "DashboardMinutes": { "One": "{minutes} min" }
 }

@@ -21,7 +21,8 @@ type OauthForm struct {
 	Issuer       string `json:"issuer" validate:"omitempty,url"`
 	Scopes       string `json:"scopes" validate:"omitempty"`
 	ClientId     string `json:"client_id" validate:"required"`
-	ClientSecret string `json:"client_secret" validate:"required"`
+	// Required on create; optional on update (blank preserves the existing secret).
+	ClientSecret string `json:"client_secret"`
 	AutoRegister *bool  `json:"auto_register"`
 	PkceEnable   *bool  `json:"pkce_enable"`
 	// PkceMethod is constrained to S256/plain when set. When pkce_enable is

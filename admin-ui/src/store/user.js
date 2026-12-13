@@ -10,6 +10,8 @@ let pendingLogout = null
 export const useUserStore = defineStore({
   id: 'user',
   state: () => ({
+    id: 0,
+    has_local_password: null,
     nickname: '',
     username: '',
     email: '',

@@ -21,6 +21,8 @@ type AddressBook struct{}
 // @Param page query int false "Page number for the personal address book list"
 // @Param page_size query int false "Number of personal address book entries per page"
 // @Param user_id query int false "id"
+// @Param sort_by query string false "Sort field: alias, id, hostname"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.AddressBookSafeList} "Redacted personal address-book list envelope"
 // @Failure 500 {object} response.Response
 // @Router /admin/my/address_book/list [get]
@@ -33,7 +35,12 @@ func (ct *AddressBook) List(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	query.UserId = int(u.Id)
-	res := service.AllService.AddressBookService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	order, err := query.AddressBookOrder()
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.AddressBookService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
@@ -51,7 +58,12 @@ func (ct *AddressBook) List(c *gin.Context) {
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
 			tx.Where("collection_id = ?", query.CollectionId)
 		}
+		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 
 	abCIds := make([]uint, 0)
 	for _, ab := range res.AddressBooks {

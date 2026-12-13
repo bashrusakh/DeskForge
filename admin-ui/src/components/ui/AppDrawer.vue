@@ -5,9 +5,9 @@
       :title="title"
       :size="size"
       :direction="direction"
-      :close-on-click-modal="closeOnClickModal"
-      :close-on-press-escape="closeOnPressEscape"
-      :show-close="showClose"
+      :close-on-click-modal="!loading && closeOnClickModal"
+      :close-on-press-escape="!loading && closeOnPressEscape"
+      :show-close="!loading && showClose"
       class="app-drawer"
       :class="{ 'app-drawer--danger': danger }"
       @open="$emit('open')"
@@ -19,12 +19,12 @@
     <template v-if="!hideFooter" #footer>
       <div class="app-drawer__footer">
         <slot name="footer">
-          <el-button @click="$emit('update:modelValue', false)">{{ cancelText || T('Cancel') }}</el-button>
+          <el-button :disabled="loading" @click="$emit('update:modelValue', false)">{{ cancelText || T('Cancel') }}</el-button>
           <el-button
               v-if="showConfirm"
               :type="danger ? 'danger' : 'primary'"
               :loading="loading"
-              @click="$emit('confirm')"
+              @click="!loading && $emit('confirm')"
           >
             {{ confirmText || T('Confirm') }}
           </el-button>
@@ -102,6 +102,8 @@ defineEmits([
 </script>
 
 <style scoped lang="scss">
+.app-drawer { max-width: 100vw; }
+
 .app-drawer :deep(.el-drawer__header) {
   padding: 20px 24px 16px;
   margin-bottom: 0;

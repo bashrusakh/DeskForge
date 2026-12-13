@@ -1,10 +1,8 @@
 <template>
   <div class="security-page">
     <page-header
-        title="API Tokens"
-        subtitle="Review active user API sessions, expiry state, and revoke stale tokens."
-        eyebrow="Security"
-        pulse="warning"
+:title="T('ApiSessionsTitle')"
+        :subtitle="T('ApiSessionsHelp')"
     />
     <page-section class="list-query" title="Filters" subtitle="Filter token sessions by owner before revoking individual or selected tokens.">
       <el-form inline label-width="80px">
@@ -23,15 +21,22 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="API Tokens" :subtitle="`${listRes.total} tokens`">
+    <page-section class="list-body" :title="T('ApiSessionsTitle')" :subtitle="String(listRes.total)">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
-            {{ T('Logout') }} ({{ selected.length }})
+            {{ T('RevokeSession') }} ({{ selected.length }})
           </el-button>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'created_at', order: 'descending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
@@ -42,17 +47,21 @@
             { label: T('Owner'), align: 'center', slot: 'owner' },
             { label: T('Token'), align: 'center', slot: 'token' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('ExpireTime'), align: 'center', slot: 'expire' }
-          ]"
+            { prop: 'expired_at', label: T('ExpireTime'), align: 'center', slot: 'expire' },
+            { label: T('Actions'), width: 160, slot: 'actions' }
+          ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">
           <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
         </template>
         <template #token="{ row }">
-          <span> {{ maskToken(row.token) }} </span>
+          <span> {{ row.token || '—' }} </span>
         </template>
         <template #expire="{ row }">
           <el-tag :type="expired(row)?'info':'success'">{{ row.expired_at ? new Date(row.expired_at * 1000).toLocaleString() : '-' }}</el-tag>
+        </template>
+        <template #actions="{ row }">
+          <el-button type="danger" link @click="del(row)">{{ T('RevokeSession') }}</el-button>
         </template>
       </data-table>
     </page-section>
@@ -76,6 +85,7 @@
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
@@ -90,15 +100,14 @@
     batchDelete,
   } = useRepositories()
 
+  const sortFields = ["created_at","expired_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)
 
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
-  const maskToken = (token) => {
-    return token.slice(0, 4) + '****' + token.slice(-4)
-  }
   const expired = (row) => {
     const now = new Date().getTime()
     return row.expired_at * 1000 < now

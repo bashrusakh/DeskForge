@@ -88,6 +88,7 @@ type AddressBookQuery struct {
 	Hostname     string `form:"hostname"`
 	Id           string `form:"id"`
 	PageQuery
+	SortQuery
 }
 
 type ShareByWebClientForm struct {
@@ -111,6 +112,7 @@ type AddressBookCollectionQuery struct {
 	UserId int `form:"user_id"`
 	IsMy   int `form:"is_my"`
 	PageQuery
+	SortQuery
 }
 
 type AddressBookCollectionSimpleListQuery struct {

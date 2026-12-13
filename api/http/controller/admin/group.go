@@ -2,6 +2,7 @@
 
 import (
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
@@ -74,17 +75,30 @@ func (ct *Group) Create(c *gin.Context) {
 // @Produce  json
 // @Param page query int false "Page number for the group list"
 // @Param page_size query int false "Number of groups per page"
+// @Param sort_by query string false "Sort field: name"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.GroupList}
 // @Failure 500 {object} response.Response
 // @Router /admin/group/list [get]
 // @Security token
 func (ct *Group) List(c *gin.Context) {
-	query := &admin.PageQuery{}
+	query := &admin.SortedPageQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.GroupService.List(query.Page, query.PageSize, nil)
+	order, err := query.GroupOrder()
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.GroupService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+		tx.Clauses(order)
+	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 	response.Success(c, res)
 }
 

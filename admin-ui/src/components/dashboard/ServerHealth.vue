@@ -211,11 +211,12 @@ export default defineComponent({
     const fmtTotal = (mb) => {
       if (knownNumber(mb) === null) return '—'
       if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB'
-      return Math.round(mb) + ' MB'
+      return Number(mb.toFixed(2)) + ' MB'
     }
 
     const fmtSpeed = (kbps) => {
-      if (!kbps) return '0 kb/s'
+      if (knownNumber(kbps) === null) return '—'
+      if (kbps === 0) return '0 kb/s'
       if (kbps >= 1024) return (kbps / 1024).toFixed(1) + ' Mb/s'
       return kbps.toFixed(1) + ' kb/s'
     }

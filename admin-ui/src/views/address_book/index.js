@@ -1,4 +1,5 @@
 import { reactive, ref } from 'vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { create as admin_create, list as admin_list, remove as admin_remove, update as admin_update } from '@/api/address_book'
 import { batchUpdateTags, list as my_list, create as my_create, update as my_update, remove as my_remove } from '@/api/my/address_book'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -21,11 +22,12 @@ export function useRepositories (api_type = 'my') {
   collectionListQuery.page_size = 9999
 
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: 'alias', sort_order: 'asc',
     id: null,
     user_id: null,
     username: null,
@@ -33,28 +35,14 @@ export function useRepositories (api_type = 'my') {
     collection_id: null,
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await apis[api_type].list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      const ids = res.data.list.map(item => item.id)
-      if (ids.length) {
-        const peer_data = await simpleData({ ids }).catch(_ => false)
-        if (peer_data) {
-          res.data.list.forEach(item => {
-            const peer = peer_data.data.list.find(peer => peer.id === item.id)
-            if (peer) {
-              item.peer = peer
-            }
-          })
-        }
-      }
-
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list, async rows => {
+    const ids = rows.map(item => item.id)
+    if (!ids.length) return rows
+    const peers = await simpleData({ ids }).catch(() => false)
+    const peerRows = peers?.data?.list
+    if (!Array.isArray(peerRows)) return rows
+    return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.id === item.id) }))
+  })
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -125,7 +113,7 @@ export function useRepositories (api_type = 'my') {
     formVisible.value = true
     //将row中的数据赋值给formData
     Object.keys(formData).forEach(key => {
-      formData[key] = row[key]
+      formData[key] = key === 'hash' || key === 'password' ? '' : row[key]
     })
     collectionListQueryForUpdate.user_id = row.user_id
     tagListQuery.collection_id = row.collection_id
@@ -151,6 +139,8 @@ export function useRepositories (api_type = 'my') {
     formData.sameServer = false
     formData.tags = []
     formData.user_id = null
+    formData.user_ids = []
+    formData.collection_id = null
     formData.username = ''
 
   }

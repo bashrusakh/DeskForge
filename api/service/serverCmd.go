@@ -14,15 +14,23 @@ import (
 type ServerCmdService struct{}
 
 // List
-func (is *ServerCmdService) List(page, pageSize uint) (res *model.ServerCmdList) {
-	res = &model.ServerCmdList{}
+func (is *ServerCmdService) List(page, pageSize uint) *model.ServerCmdList {
+	res, _ := is.ListChecked(page, pageSize)
+	return res
+}
+
+func (is *ServerCmdService) ListChecked(page, pageSize uint) (*model.ServerCmdList, error) {
+	res := &model.ServerCmdList{ServerCmds: []*model.ServerCmd{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.ServerCmd{})
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.ServerCmds)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.ServerCmds).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // Info
@@ -147,5 +155,5 @@ func (is *ServerCmdService) SendSocketCmd(ty string, port int, cmd string) (stri
 }
 
 func (is *ServerCmdService) Update(f *model.ServerCmd) error {
-	return DB.Model(f).Updates(f).Error
+	return DB.Model(f).Select("cmd", "alias", "option", "explain", "target").Updates(f).Error
 }

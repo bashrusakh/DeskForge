@@ -22,6 +22,8 @@ type UserToken struct {
 // @Param page query int false "Page number for the user-token list"
 // @Param page_size query int false "Number of user tokens per page"
 // @Param user_id query int false "ID"
+// @Param sort_by query string false "Sort field: created_at, expired_at"
+// @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.UserTokenSafeList} "Redacted user-token list envelope"
 // @Failure 500 {object} response.Response
 // @Router /admin/user_token/list [get]
@@ -32,12 +34,21 @@ func (ct *UserToken) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.UserService.TokenList(query.Page, query.PageSize, func(tx *gorm.DB) {
+	order, err := query.HistoryOrder(false, true)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.UserService.TokenListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
-		tx.Order("id desc")
+		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load history")
+		return
+	}
 	response.Success(c, res.Safe())
 }
 
