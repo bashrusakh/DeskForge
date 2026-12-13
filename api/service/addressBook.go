@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
 	"strings"
 )
@@ -365,4 +366,15 @@ func (s *AddressBookService) BatchUpdateTags(abs []*model.AddressBook, tags []st
 	}
 	tagsv, _ := json.Marshal(tags)
 	return DB.Model(&model.AddressBook{}).Where("row_id in ?", ids).Update("tags", tagsv).Error
+}
+
+// JoinCollectionSortOwner is used only for the admin collection owner sort.
+// A left join keeps collections whose owner no longer exists in the result.
+func JoinCollectionSortOwner(tx *gorm.DB) {
+	tx.Joins("LEFT JOIN ? AS ? ON ? = ?",
+		clause.Table{Name: tx.NamingStrategy.TableName("User")},
+		clause.Table{Name: "sort_owner"},
+		clause.Column{Table: "sort_owner", Name: "id"},
+		clause.Column{Table: clause.CurrentTable, Name: "user_id"},
+	)
 }

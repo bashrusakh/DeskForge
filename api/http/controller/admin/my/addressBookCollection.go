@@ -53,6 +53,8 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 // @Produce  json
 // @Param page query int false "Page number for the personal address book collection list"
 // @Param page_size query int false "Number of personal address book collections per page"
+// @Param sort_by query string false "Sort field: name, created_at"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.AddressBookCollectionList}
 // @Failure 500 {object} response.Response
 // @Router /admin/my/address_book_collection/list [get]
@@ -65,8 +67,14 @@ func (abc *AddressBookCollection) List(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	query.UserId = int(u.Id)
+	order, err := query.CollectionOrder(false)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	res := service.AllService.AddressBookService.ListCollection(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", query.UserId)
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }

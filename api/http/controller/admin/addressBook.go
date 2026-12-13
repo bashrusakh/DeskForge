@@ -147,6 +147,8 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 // @Param page_size query int false "Number of entries per address book page"
 // @Param user_id query int false "id"
 // @Param is_my query int false "Filter for address books owned by the current user"
+// @Param sort_by query string false "Sort field: alias, id, hostname"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.AddressBookSafeList} "Redacted address-book list envelope"
 // @Failure 500 {object} response.Response
 // @Router /admin/address_book/list [get]
@@ -155,6 +157,11 @@ func (ct *AddressBook) List(c *gin.Context) {
 	query := &admin.AddressBookQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	order, err := query.AddressBookOrder()
+	if err != nil {
+		response.Fail(c, 101, err.Error())
 		return
 	}
 	res := service.AllService.AddressBookService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
@@ -176,6 +183,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
 			tx.Where("collection_id = ?", query.CollectionId)
 		}
+		tx.Clauses(order)
 	})
 
 	abCIds := make([]uint, 0)

@@ -86,6 +86,8 @@ func (ct *Tag) Create(c *gin.Context) {
 // @Param page_size query int false "Number of tags per page"
 // @Param is_my query int false "Filter for tags owned by the current user"
 // @Param user_id query int false "id"
+// @Param sort_by query string false "Sort field: name"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.TagList}
 // @Failure 500 {object} response.Response
 // @Router /admin/tag/list [get]
@@ -94,6 +96,11 @@ func (ct *Tag) List(c *gin.Context) {
 	query := &admin.TagQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	order, err := query.TagOrder()
+	if err != nil {
+		response.Fail(c, 101, err.Error())
 		return
 	}
 	res := service.AllService.TagService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
@@ -106,6 +113,7 @@ func (ct *Tag) List(c *gin.Context) {
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
 			tx.Where("collection_id = ?", query.CollectionId)
 		}
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }
