@@ -1,12 +1,10 @@
 <template>
   <div class="workspace-page">
     <page-header
-        title="My Shared Sessions"
-        subtitle="Review and revoke personal web-client sharing links."
-        eyebrow="Workspace"
-        pulse="warning"
+        :title="T('MySharedSessions')"
+        :subtitle="T('MySharedSessionsHelp')"
     />
-    <page-section class="list-query" title="Session controls" subtitle="Refresh or batch-delete selected personal share records.">
+    <page-section class="list-query" :title="T('SessionControls')">
       <el-form inline label-width="80px">
         <el-form-item>
           <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
@@ -14,7 +12,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="My Shared Sessions" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('MySharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
       <div v-if="listRes.error" role="alert">
         {{ T('FailedToLoad') }}
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>

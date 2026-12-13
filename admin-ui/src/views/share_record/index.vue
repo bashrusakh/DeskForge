@@ -2,13 +2,10 @@
   <div class="monitoring-page">
     <page-header
         :title="T('SharedSessions')"
-        subtitle="Review shared web-client sessions, owners, peer IDs, creation time, and expiration state."
-        eyebrow="Monitoring"
-        pulse="warning"
+        :subtitle="T('SharedSessionsHelp')"
     />
     <filter-bar
         :title="T('Filters')"
-        :subtitle="T('Filter shared sessions before cleanup.')"
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
@@ -17,7 +14,7 @@
         <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
       </template>
     </filter-bar>
-    <page-section class="list-body" :title="T('SharedSessions')" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('SharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
       <div v-if="listRes.error" role="alert">
         {{ T('FailedToLoad') }}
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
