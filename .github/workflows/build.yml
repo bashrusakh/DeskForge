@@ -25,29 +25,8 @@ on:
       - "install.sh"
       - "tests/**"
       - ".github/workflows/**"
+  # Required checks must run even for documentation-only pull requests.
   pull_request:
-    paths:
-      - "api/**"
-      - "admin-ui/**"
-      - "server/**"
-      - "libs/**"
-      - "go.mod"
-      - "go.work"
-      - "go.work.sum"
-      - "rust-toolchain.toml"
-      - "renovate.json"
-      - "docker/**"
-      - ".dockerignore"
-      - "Dockerfile"
-      - "docker-compose.yml"
-      - "docker-compose.yaml"
-      - "compose.yml"
-      - "compose.yaml"
-      - "compose.standalone.yaml"
-      - ".env.example"
-      - "install.sh"
-      - "tests/**"
-      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
