@@ -1654,5 +1654,236 @@
   },
   "SessionExpiryUnknown": {
     "One": "过期时间未知"
+  },
+  "NewBuild": {
+    "One": "新建构建"
+  },
+  "AppName": {
+    "One": "应用名称"
+  },
+  "CustomServer": {
+    "One": "自定义服务器"
+  },
+  "Host": {
+    "One": "主机"
+  },
+  "Key": {
+    "One": "密钥"
+  },
+  "ApiServer": {
+    "One": "API 服务器"
+  },
+  "RelayServer": {
+    "One": "中继服务器"
+  },
+  "CompanyName": {
+    "One": "公司名称"
+  },
+  "CustomUrl": {
+    "One": "自定义下载链接"
+  },
+  "Security": {
+    "One": "安全"
+  },
+  "PasswordApproveMode": {
+    "One": "会话确认方式"
+  },
+  "Click": {
+    "One": "手动确认"
+  },
+  "PasswordAndClick": {
+    "One": "密码和手动确认"
+  },
+  "PermanentPassword": {
+    "One": "固定密码"
+  },
+  "Direction": {
+    "One": "连接方向"
+  },
+  "OutgoingOnly": {
+    "One": "仅出站"
+  },
+  "Bidirectional": {
+    "One": "双向"
+  },
+  "DenyLan": {
+    "One": "禁止局域网连接"
+  },
+  "EnableDirectIP": {
+    "One": "允许 IP 直连"
+  },
+  "AutoClose": {
+    "One": "断开连接时自动关闭"
+  },
+  "HideConnectionManagement": {
+    "One": "隐藏连接管理"
+  },
+  "Theme": {
+    "One": "主题"
+  },
+  "Light": {
+    "One": "浅色"
+  },
+  "Dark": {
+    "One": "深色"
+  },
+  "FollowSystem": {
+    "One": "跟随系统"
+  },
+  "RemoveWallpaper": {
+    "One": "移除壁纸"
+  },
+  "Permissions": {
+    "One": "权限"
+  },
+  "PermissionType": {
+    "One": "权限类型"
+  },
+  "Custom": {
+    "One": "自定义"
+  },
+  "FullAccess": {
+    "One": "完全访问"
+  },
+  "ScreenShare": {
+    "One": "仅查看屏幕"
+  },
+  "Keyboard": {
+    "One": "键盘"
+  },
+  "Clipboard": {
+    "One": "剪贴板"
+  },
+  "FileTransfer": {
+    "One": "文件传输"
+  },
+  "Audio": {
+    "One": "音频"
+  },
+  "TCPTunneling": {
+    "One": "TCP 隧道"
+  },
+  "RemoteRestart": {
+    "One": "远程重启"
+  },
+  "Recording": {
+    "One": "会话录制"
+  },
+  "BlockingInput": {
+    "One": "阻止用户输入"
+  },
+  "RemoteModification": {
+    "One": "远程修改设置"
+  },
+  "Printer": {
+    "One": "打印机"
+  },
+  "Camera": {
+    "One": "摄像头"
+  },
+  "Terminal": {
+    "One": "终端"
+  },
+  "Other": {
+    "One": "其他"
+  },
+  "CycleMonitor": {
+    "One": "循环切换显示器"
+  },
+  "XOffline": {
+    "One": "无显示器模式（X11）"
+  },
+  "RemoveNewVersionNotif": {
+    "One": "禁用更新通知"
+  },
+  "AndroidAppId": {
+    "One": "Android 应用 ID"
+  },
+  "Reset": {
+    "One": "重置"
+  },
+  "BuildHistory": {
+    "One": "构建历史"
+  },
+  "BuildStatus": {
+    "One": "状态"
+  },
+  "Download": {
+    "One": "下载"
+  },
+  "ClientBuilder": {
+    "One": "客户端构建器"
+  },
+  "Server": {
+    "One": "服务器"
+  },
+  "GithubBuildSettings": {
+    "One": "GitHub 构建"
+  },
+  "BuilderPageTitle": {
+    "One": "自定义客户端构建器"
+  },
+  "BuilderPageHelp": {
+    "One": "创建兼容 RustDesk 的品牌客户端，预设服务器、安全、权限和品牌设置。"
+  },
+  "BuilderNewBuildHelp": {
+    "One": "配置构建参数，并可保存或加载预设。"
+  },
+  "BuilderSelectPreset": {
+    "One": "选择预设"
+  },
+  "BuilderDownloadUrlPlaceholder": {
+    "One": "下载链接"
+  },
+  "BuilderCycleMonitorHint": {
+    "One": "远程会话期间按 Tab 键切换显示器。"
+  },
+  "BuilderXOfflineHint": {
+    "One": "为无显示器服务器启用 X11 无头模式。"
+  },
+  "BuilderUpdateNotificationHint": {
+    "One": "隐藏客户端的新版本可用提示。"
+  },
+  "BuilderAndroidAppIdHint": {
+    "One": "自定义 Android APK 软件包名称（默认：com.carriez.flutter_hbb）。"
+  },
+  "BuilderDownloadFailed": {
+    "One": "下载失败"
+  },
+  "GithubBuildPageTitle": {
+    "One": "GitHub 构建集成"
+  },
+  "GithubBuildPageHelp": {
+    "One": "配置 GitHub Actions 客户端构建，并在此服务器上接收构建产物。"
+  },
+  "GithubProviderTitle": {
+    "One": "GitHub 提供方设置"
+  },
+  "GithubProviderHelp": {
+    "One": "配置的仓库、个人访问令牌和构建载荷加密密钥。"
+  },
+  "GithubRepositoryLabel": {
+    "One": "仓库（owner/name）"
+  },
+  "GithubPatLabel": {
+    "One": "GitHub 令牌（PAT）"
+  },
+  "GithubSecretSavedPlaceholder": {
+    "One": "已保存 — 留空以保留当前值"
+  },
+  "GithubPayloadKeyLabel": {
+    "One": "加密密钥（WORKFLOW_PAYLOAD_KEY）"
+  },
+  "GithubPayloadKeyPlaceholder": {
+    "One": "粘贴或生成密钥"
+  },
+  "GithubPayloadKeyHint": {
+    "One": "密钥必须与派生仓库 GitHub Secrets 中的 WORKFLOW_PAYLOAD_KEY 一致。使用下方按钮生成新密钥，然后复制到 github.com/<repo>/settings/secrets/actions。"
+  },
+  "GithubRunId": {
+    "One": "运行 ID：{id}"
+  },
+  "GithubOpenRun": {
+    "One": "在 GitHub 中打开"
   }
 }

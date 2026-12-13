@@ -1659,5 +1659,236 @@
   },
   "SessionExpiryUnknown": {
     "One": "Срок неизвестен"
+  },
+  "NewBuild": {
+    "One": "Новая сборка"
+  },
+  "AppName": {
+    "One": "Название приложения"
+  },
+  "CustomServer": {
+    "One": "Настройки сервера"
+  },
+  "Host": {
+    "One": "Хост"
+  },
+  "Key": {
+    "One": "Ключ"
+  },
+  "ApiServer": {
+    "One": "API-сервер"
+  },
+  "RelayServer": {
+    "One": "Сервер ретрансляции"
+  },
+  "CompanyName": {
+    "One": "Название компании"
+  },
+  "CustomUrl": {
+    "One": "Ссылка для скачивания"
+  },
+  "Security": {
+    "One": "Безопасность"
+  },
+  "PasswordApproveMode": {
+    "One": "Способ подтверждения сеанса"
+  },
+  "Click": {
+    "One": "Подтверждение вручную"
+  },
+  "PasswordAndClick": {
+    "One": "Пароль и подтверждение вручную"
+  },
+  "PermanentPassword": {
+    "One": "Постоянный пароль"
+  },
+  "Direction": {
+    "One": "Направление подключений"
+  },
+  "OutgoingOnly": {
+    "One": "Только исходящие"
+  },
+  "Bidirectional": {
+    "One": "Двунаправленные"
+  },
+  "DenyLan": {
+    "One": "Запретить подключения по локальной сети"
+  },
+  "EnableDirectIP": {
+    "One": "Разрешить прямое подключение по IP"
+  },
+  "AutoClose": {
+    "One": "Автозакрытие при отключении"
+  },
+  "HideConnectionManagement": {
+    "One": "Скрыть управление подключениями"
+  },
+  "Theme": {
+    "One": "Тема"
+  },
+  "Light": {
+    "One": "Светлая"
+  },
+  "Dark": {
+    "One": "Тёмная"
+  },
+  "FollowSystem": {
+    "One": "Как в системе"
+  },
+  "RemoveWallpaper": {
+    "One": "Убирать обои"
+  },
+  "Permissions": {
+    "One": "Разрешения"
+  },
+  "PermissionType": {
+    "One": "Тип разрешений"
+  },
+  "Custom": {
+    "One": "Выборочно"
+  },
+  "FullAccess": {
+    "One": "Полный доступ"
+  },
+  "ScreenShare": {
+    "One": "Только просмотр экрана"
+  },
+  "Keyboard": {
+    "One": "Клавиатура"
+  },
+  "Clipboard": {
+    "One": "Буфер обмена"
+  },
+  "FileTransfer": {
+    "One": "Передача файлов"
+  },
+  "Audio": {
+    "One": "Звук"
+  },
+  "TCPTunneling": {
+    "One": "TCP-туннелирование"
+  },
+  "RemoteRestart": {
+    "One": "Удалённая перезагрузка"
+  },
+  "Recording": {
+    "One": "Запись сеанса"
+  },
+  "BlockingInput": {
+    "One": "Блокировка ввода пользователя"
+  },
+  "RemoteModification": {
+    "One": "Удалённое изменение настроек"
+  },
+  "Printer": {
+    "One": "Принтер"
+  },
+  "Camera": {
+    "One": "Камера"
+  },
+  "Terminal": {
+    "One": "Терминал"
+  },
+  "Other": {
+    "One": "Прочее"
+  },
+  "CycleMonitor": {
+    "One": "Переключение мониторов"
+  },
+  "XOffline": {
+    "One": "Режим без монитора (X11)"
+  },
+  "RemoveNewVersionNotif": {
+    "One": "Отключить уведомления об обновлениях"
+  },
+  "AndroidAppId": {
+    "One": "Идентификатор приложения Android"
+  },
+  "Reset": {
+    "One": "Сбросить"
+  },
+  "BuildHistory": {
+    "One": "История сборок"
+  },
+  "BuildStatus": {
+    "One": "Статус"
+  },
+  "Download": {
+    "One": "Скачать"
+  },
+  "ClientBuilder": {
+    "One": "Конструктор клиента"
+  },
+  "Server": {
+    "One": "Сервер"
+  },
+  "GithubBuildSettings": {
+    "One": "Сборки GitHub"
+  },
+  "BuilderPageTitle": {
+    "One": "Конструктор клиента"
+  },
+  "BuilderPageHelp": {
+    "One": "Создавайте брендированные клиенты, совместимые с RustDesk, с заданными параметрами сервера, безопасности и разрешений."
+  },
+  "BuilderNewBuildHelp": {
+    "One": "Настройте параметры сборки и при необходимости сохраните или загрузите пресет."
+  },
+  "BuilderSelectPreset": {
+    "One": "Выберите пресет"
+  },
+  "BuilderDownloadUrlPlaceholder": {
+    "One": "Ссылка для скачивания"
+  },
+  "BuilderCycleMonitorHint": {
+    "One": "Нажмите Tab для переключения между мониторами во время удалённого сеанса."
+  },
+  "BuilderXOfflineHint": {
+    "One": "Включить режим X11 для серверов без монитора."
+  },
+  "BuilderUpdateNotificationHint": {
+    "One": "Скрывать уведомления о новой версии клиента."
+  },
+  "BuilderAndroidAppIdHint": {
+    "One": "Собственное имя пакета Android APK (по умолчанию: com.carriez.flutter_hbb)."
+  },
+  "BuilderDownloadFailed": {
+    "One": "Не удалось скачать файл"
+  },
+  "GithubBuildPageTitle": {
+    "One": "Интеграция сборок с GitHub"
+  },
+  "GithubBuildPageHelp": {
+    "One": "Настройте сборку клиентов через GitHub Actions и получение артефактов на этом сервере."
+  },
+  "GithubProviderTitle": {
+    "One": "Настройки GitHub"
+  },
+  "GithubProviderHelp": {
+    "One": "Репозиторий, персональный токен доступа и ключ шифрования параметров сборки."
+  },
+  "GithubRepositoryLabel": {
+    "One": "Репозиторий (owner/name)"
+  },
+  "GithubPatLabel": {
+    "One": "Токен GitHub (PAT)"
+  },
+  "GithubSecretSavedPlaceholder": {
+    "One": "Уже сохранено — оставьте поле пустым, чтобы не менять значение"
+  },
+  "GithubPayloadKeyLabel": {
+    "One": "Ключ шифрования (WORKFLOW_PAYLOAD_KEY)"
+  },
+  "GithubPayloadKeyPlaceholder": {
+    "One": "Вставьте или сгенерируйте ключ"
+  },
+  "GithubPayloadKeyHint": {
+    "One": "Ключ должен совпадать с секретом WORKFLOW_PAYLOAD_KEY в GitHub Secrets форка. Чтобы создать новый ключ, воспользуйтесь кнопкой ниже, затем скопируйте его в github.com/<repo>/settings/secrets/actions."
+  },
+  "GithubRunId": {
+    "One": "ID запуска: {id}"
+  },
+  "GithubOpenRun": {
+    "One": "Открыть в GitHub"
   }
 }

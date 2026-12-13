@@ -1,13 +1,13 @@
 <template>
   <div class="app-container">
     <page-header
-        title="GitHub Build Integration"
-        subtitle="Settings for building Windows clients via GitHub Actions and receiving rustqs artifacts back on this server."
-        eyebrow="Server"
+        :title="T('GithubBuildPageTitle')"
+        :subtitle="T('GithubBuildPageHelp')"
+        :eyebrow="T('Server')"
         pulse="warning"
     />
 
-    <page-section title="GitHub provider settings" subtitle="Configured repository, PAT, and encrypted payload key.">
+    <page-section :title="T('GithubProviderTitle')" :subtitle="T('GithubProviderHelp')">
 
       <section
         class="workflow-approval"
@@ -109,7 +109,7 @@
         <el-form-item
           ref="repoFormItemRef"
           prop="repo"
-          label="Repository (owner/name)"
+          :label="T('GithubRepositoryLabel')"
           :error="repoError || undefined"
         >
           <el-input
@@ -127,13 +127,13 @@
           </template>
         </el-form-item>
 
-        <el-form-item label="GitHub Token (PAT)">
+        <el-form-item :label="T('GithubPatLabel')">
           <el-input
             id="github-pat-input"
             v-model="form.token"
             :type="showToken ? 'text' : 'password'"
             aria-describedby="github-pat-permissions"
-            :placeholder="info.has_token ? '(already saved — empty = keep current)' : 'github_pat_...'"
+            :placeholder="info.has_token ? T('GithubSecretSavedPlaceholder') : 'github_pat_...'"
           >
             <template #append>
               <button
@@ -162,7 +162,7 @@
 
         <el-form-item>
           <template #label>
-            <span id="payload-key-label">Encryption key (WORKFLOW_PAYLOAD_KEY)</span>
+            <span id="payload-key-label">{{ T('GithubPayloadKeyLabel') }}</span>
           </template>
           <el-input
             id="payload-key-input"
@@ -170,7 +170,7 @@
             :type="showPayloadKey ? 'text' : 'password'"
             aria-labelledby="payload-key-label"
             aria-describedby="payload-key-hint"
-            :placeholder="info.has_payload_key ? '(already saved — empty = keep current)' : 'paste or click Generate'"
+            :placeholder="info.has_payload_key ? T('GithubSecretSavedPlaceholder') : T('GithubPayloadKeyPlaceholder')"
           >
             <template #append>
               <button
@@ -185,9 +185,7 @@
             </template>
           </el-input>
           <div id="payload-key-hint" class="hint-text">
-            Must match the GitHub Secret <code>WORKFLOW_PAYLOAD_KEY</code> in the fork.
-            Click Generate to create a fresh key — you'll need to copy it to
-            github.com/&lt;repo&gt;/settings/secrets/actions.
+            {{ T('GithubPayloadKeyHint') }}
           </div>
           <el-button size="small" @click="onGenerate" :loading="generating" :disabled="!canAct('generate')">{{ T('GithubGenerateKey') }}</el-button>
           <el-button size="small" @click="onSyncSecret" :loading="syncing" :disabled="!canAct('sync')">{{ T('GithubSyncKey') }}</el-button>
@@ -208,7 +206,7 @@
               aria-describedby="generated-key-warning"
             >
               <template #append>
-                <el-button @click="copyKey">Copy</el-button>
+                <el-button @click="copyKey">{{ T('CommandCopy') }}</el-button>
               </template>
             </el-input>
             <p id="generated-key-warning" class="warn">{{ T('GeneratedKeyWarning') }}</p>
@@ -241,9 +239,9 @@
           >
             <div v-if="dispatchResult.message">{{ dispatchResult.message }}</div>
             <div v-if="dispatchResult.run_id">
-              Run id={{ dispatchResult.run_id }}
+              {{ T('GithubRunId', { id: dispatchResult.run_id }) }}
               <template v-if="dispatchResult.html_url">
-                · <a :href="dispatchResult.html_url" target="_blank">Open in GitHub</a>
+                · <a :href="dispatchResult.html_url" target="_blank" rel="noopener noreferrer">{{ T('GithubOpenRun') }}</a>
               </template>
             </div>
           </el-alert>
