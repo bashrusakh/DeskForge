@@ -1,16 +1,14 @@
 <template>
   <div class="workspace-page">
     <page-header
-        title="My Address Book"
-        subtitle="Manage your personal saved devices, tags, and quick connection actions."
-        eyebrow="Workspace"
-        pulse="online"
+        :title="T('MyContacts')"
+        :subtitle="T('MyContactsHelp')"
     >
       <template #actions>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" title="Filters" subtitle="Filter personal address book entries by collection, device ID, username, or hostname.">
+    <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="120px">
         <el-form-item :label="T('Name')">
           <el-select v-model="listQuery.collection_id" clearable>
@@ -32,7 +30,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="My Address Book" :subtitle="`${listRes.total} entries`">
+    <page-section class="list-body" :title="T('MyContacts')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="showBatchEditTags">

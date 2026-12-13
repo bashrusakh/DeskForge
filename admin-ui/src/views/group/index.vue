@@ -2,16 +2,14 @@
   <div class="security-page">
     <page-header
         :title="T('Group')"
-        subtitle="Manage user groups used for ownership, access control, and shared address book rules."
-        eyebrow="Security"
-        pulse="online"
+        :subtitle="T('UserGroupsHelp')"
     >
       <template #actions>
         <el-button @click="getList">{{ T('Refresh') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-body" :title="T('Group')" :subtitle="`${listRes.total} groups`">
+    <page-section class="list-body" :title="T('Group')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">

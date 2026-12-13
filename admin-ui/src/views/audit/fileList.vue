@@ -2,13 +2,10 @@
   <div class="monitoring-page">
     <page-header
         :title="T('FileTransferHistory')"
-        subtitle="Inspect file movement direction, peer IDs, paths, counts, sizes, and transfer time."
-        eyebrow="Monitoring"
-        pulse="warning"
+        :subtitle="T('FileHistoryHelp')"
     />
     <filter-bar
         :title="T('Filters')"
-        :subtitle="T('Filter file transfer records before export or cleanup.')"
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
@@ -18,7 +15,7 @@
         <el-button type="success" @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </filter-bar>
-    <page-section class="list-body" :title="T('FileTransferHistory')" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('FileTransferHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
       <div v-if="listRes.error" role="alert">
         {{ T('FailedToLoad') }}
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>

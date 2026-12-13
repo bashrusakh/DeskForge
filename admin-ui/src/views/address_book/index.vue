@@ -2,15 +2,13 @@
   <div class="access-page">
     <page-header
         :title="T('AddressBook')"
-        subtitle="Manage saved devices, owners, aliases, tags, and quick connection actions."
-        eyebrow="Access"
-        pulse="online"
+        :subtitle="T('ContactsHelp')"
     >
       <template #actions>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" title="Filters" subtitle="Narrow entries by owner, address book, device ID, username, or hostname.">
+    <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="120px">
         <el-form-item :label="T('Owner')">
           <el-select v-model="listQuery.user_id" clearable @change="changeQueryUser">
@@ -42,7 +40,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" :title="T('AddressBook')" :subtitle="`${listRes.total} entries`">
+    <page-section class="list-body" :title="T('AddressBook')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
