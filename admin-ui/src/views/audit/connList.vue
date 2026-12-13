@@ -14,11 +14,17 @@
         @filter="handlerQuery"
     >
       <template #actions>
-        <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
-        <el-button type="success" @click="toExport">{{ T('Export') }}</el-button>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </filter-bar>
     <page-section class="list-body" :title="T('ConnectionHistory')" :subtitle="`${listRes.total} records`">
+      <actions-toolbar :selected="multipleSelection">
+        <template #default="{ disabled, selected }">
+          <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
+            {{ T('DeleteSelected') }} ({{ selected.length }})
+          </el-button>
+        </template>
+      </actions-toolbar>
       <data-table
           :data="listRes.list"
           :loading="listRes.loading"
@@ -63,6 +69,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import FilterBar from '@/components/ui/FilterBar.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
 const {
   listRes,

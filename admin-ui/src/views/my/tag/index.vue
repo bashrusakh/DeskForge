@@ -38,7 +38,7 @@
           row-key="id"
           :columns="[
             { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { label: T('Name'), align: 'center', width: 150, slot: 'collection' },
+            { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
             { prop: 'name', label: T('Name'), align: 'left' },
             { label: T('Color'), align: 'center', slot: 'color' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },

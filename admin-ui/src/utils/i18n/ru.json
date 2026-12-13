@@ -1026,6 +1026,98 @@
     "One": "Заблокировать учётную запись «{username}» и запретить вход?"
   }
 ,
-  "RowConnect": { "One": "Подключиться" },
-  "RowWebClient": { "One": "Веб-клиент" }
+  "UsersAndGroups": {
+    "One": "Пользователи и группы"
+  },
+  "AllCollections": {
+    "One": "Все коллекции"
+  },
+  "AllContacts": {
+    "One": "Все контакты"
+  },
+  "AllTags": {
+    "One": "Все теги"
+  },
+  "AllSharedSessions": {
+    "One": "Все общие сеансы"
+  },
+  "PersonalResources": {
+    "One": "Личные ресурсы"
+  },
+  "MyProfile": {
+    "One": "Мой профиль"
+  },
+  "MyLoginHistory": {
+    "One": "История моих входов"
+  },
+  "Devices": {
+    "One": "Устройства"
+  },
+  "MyDevices": {
+    "One": "Мои устройства"
+  },
+  "AllDevices": {
+    "One": "Все устройства"
+  },
+  "MyCollections": {
+    "One": "Мои коллекции"
+  },
+  "MyContacts": {
+    "One": "Мои контакты"
+  },
+  "MyTags": {
+    "One": "Мои теги"
+  },
+  "MySharedSessions": {
+    "One": "Мои общие сеансы"
+  },
+  "Monitoring": {
+    "One": "Мониторинг"
+  },
+  "Users": {
+    "One": "Пользователи"
+  },
+  "Groups": {
+    "One": "Группы"
+  },
+  "AccountInfo": {
+    "One": "Учётная запись"
+  }
+,
+  "DashboardLoading": {
+    "One": "Загрузка…"
+  },
+  "DashboardUnknown": {
+    "One": "Неизвестно"
+  },
+  "DashboardProbeReachable": {
+    "One": "Порт управления доступен"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Порт управления недоступен"
+  },
+  "LocalControlPort": {
+    "One": "Локальный порт управления"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Данные об активности Relay недоступны"
+  },
+  "DashboardNoConnections": {
+    "One": "Нет активных подключений"
+  },
+  "DashboardNoActivity": {
+    "One": "Нет недавних событий"
+  },
+  "TableLoading": {
+    "One": "Загрузка…"
+  },
+  "TableNoRecords": {
+    "One": "Нет записей"
+  },
+  "RowConnect": {
+    "One": "Подключиться"
+  },
+  "RowWebClient": {
+    "One": "Веб-клиент"
+  }
 }
