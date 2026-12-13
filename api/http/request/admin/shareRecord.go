@@ -3,6 +3,7 @@ package admin
 type ShareRecordQuery struct {
 	UserId uint `json:"user_id" form:"user_id"`
 	PageQuery
+	SortQuery
 }
 
 type ShareRecordForm struct {

@@ -514,17 +514,26 @@ func (us *UserService) Register(username string, email string, password string, 
 }
 
 func (us *UserService) TokenList(page uint, size uint, f func(tx *gorm.DB)) *model.UserTokenList {
-	res := &model.UserTokenList{}
+	res, _ := us.TokenListChecked(page, size, f)
+	return res
+}
+
+// TokenListChecked reports database failures without exposing token secrets.
+func (us *UserService) TokenListChecked(page uint, size uint, f func(tx *gorm.DB)) (*model.UserTokenList, error) {
+	res := &model.UserTokenList{UserTokens: []model.UserToken{}}
 	res.Page = int64(page)
 	res.PageSize = int64(size)
 	tx := DB.Model(&model.UserToken{})
 	if f != nil {
 		f(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, size))
-	tx.Find(&res.UserTokens)
-	return res
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, size)).Find(&res.UserTokens).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (us *UserService) TokenInfoById(id uint) *model.UserToken {

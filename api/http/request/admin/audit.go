@@ -4,6 +4,7 @@ type AuditQuery struct {
 	PeerId   string `form:"peer_id"`
 	FromPeer string `form:"from_peer"`
 	PageQuery
+	SortQuery
 }
 
 type AuditConnLogIds struct {

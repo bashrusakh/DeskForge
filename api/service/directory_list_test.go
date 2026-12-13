@@ -22,7 +22,7 @@ func TestDirectoryListCheckedReportsDatabaseFailure(t *testing.T) {
 	previousDB := DB
 	DB = db
 	t.Cleanup(func() { DB = previousDB })
-	if err := db.AutoMigrate(&model.User{}, &model.Group{}, &model.DeviceGroup{}, &model.Peer{}, &model.AddressBook{}, &model.AddressBookCollection{}, &model.Tag{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Group{}, &model.DeviceGroup{}, &model.Peer{}, &model.AddressBook{}, &model.AddressBookCollection{}, &model.Tag{}, &model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{}, &model.ShareRecord{}, &model.UserToken{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -34,6 +34,11 @@ func TestDirectoryListCheckedReportsDatabaseFailure(t *testing.T) {
 		"contacts": func() error { _, err := (&AddressBookService{}).ListChecked(1, 10, nil); return err },
 		"collections": func() error { _, err := (&AddressBookService{}).ListCollectionChecked(1, 10, nil); return err },
 		"tags": func() error { _, err := (&TagService{}).ListChecked(1, 10, nil); return err },
+		"connection history": func() error { _, err := (&AuditService{}).AuditConnListChecked(1, 10, nil); return err },
+		"file history": func() error { _, err := (&AuditService{}).AuditFileListChecked(1, 10, nil); return err },
+		"login history": func() error { _, err := (&LoginLogService{}).ListChecked(1, 10, nil); return err },
+		"shared sessions": func() error { _, err := (&ShareRecordService{}).ListChecked(1, 10, nil); return err },
+		"api sessions": func() error { _, err := (&UserService{}).TokenListChecked(1, 10, nil); return err },
 	}
 	for name, check := range checks {
 		if err := check(); err != nil {

@@ -8,18 +8,27 @@ import (
 type AuditService struct {
 }
 
-func (as *AuditService) AuditConnList(page, pageSize uint, where func(tx *gorm.DB)) (res *model.AuditConnList) {
-	res = &model.AuditConnList{}
+func (as *AuditService) AuditConnList(page, pageSize uint, where func(tx *gorm.DB)) *model.AuditConnList {
+	res, _ := as.AuditConnListChecked(page, pageSize, where)
+	return res
+}
+
+// AuditConnListChecked reports database failures to the history UI.
+func (as *AuditService) AuditConnListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditConnList, error) {
+	res := &model.AuditConnList{AuditConns: []*model.AuditConn{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.AuditConn{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.AuditConns)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AuditConns).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // Create 
@@ -57,18 +66,27 @@ func (as *AuditService) FileInfoById(id uint) (res *model.AuditFile) {
 	return
 }
 
-func (as *AuditService) AuditFileList(page, pageSize uint, where func(tx *gorm.DB)) (res *model.AuditFileList) {
-	res = &model.AuditFileList{}
+func (as *AuditService) AuditFileList(page, pageSize uint, where func(tx *gorm.DB)) *model.AuditFileList {
+	res, _ := as.AuditFileListChecked(page, pageSize, where)
+	return res
+}
+
+// AuditFileListChecked reports database failures to the history UI.
+func (as *AuditService) AuditFileListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditFileList, error) {
+	res := &model.AuditFileList{AuditFiles: []*model.AuditFile{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.AuditFile{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.AuditFiles)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AuditFiles).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // CreateAuditFile
