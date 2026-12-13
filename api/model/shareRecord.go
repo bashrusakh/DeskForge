@@ -16,6 +16,29 @@ type ShareRecord struct {
 	TimeModel
 }
 
+// ValidShareDuration accepts unlimited shares (0) and positive durations
+// representable without overflowing time.Duration.
+func ValidShareDuration(seconds int64) bool {
+	return seconds >= 0 && seconds <= MaxShareExpirySeconds
+}
+
+// Expiry returns the finite expiry and whether the record is valid.
+// A nil expiry with valid=true denotes an unlimited share.
+func (r *ShareRecord) Expiry() (expiry *time.Time, valid bool) {
+	if r == nil || !ValidShareDuration(r.Expire) {
+		return nil, false
+	}
+	if r.Expire == 0 {
+		return nil, true
+	}
+	created := time.Time(r.CreatedAt)
+	if created.IsZero() {
+		return nil, false
+	}
+	value := created.Add(time.Duration(r.Expire) * time.Second)
+	return &value, true
+}
+
 // ShareRecordList
 type ShareRecordList struct {
 	ShareRecords []*ShareRecord `json:"list,omitempty"`
@@ -47,9 +70,8 @@ func (r *ShareRecord) Safe() *ShareRecordSafe {
 		return nil
 	}
 	var expiresAt *int64
-	created := time.Time(r.CreatedAt)
-	if r.Expire != 0 && r.Expire >= -MaxShareExpirySeconds && r.Expire <= MaxShareExpirySeconds && !created.IsZero() {
-		value := created.Add(time.Duration(r.Expire) * time.Second).Unix()
+	if expiry, valid := r.Expiry(); valid && expiry != nil {
+		value := expiry.Unix()
 		expiresAt = &value
 	}
 	return &ShareRecordSafe{
