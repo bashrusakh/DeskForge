@@ -1,6 +1,6 @@
-import { ref, onMounted, reactive, watch } from 'vue'
-import { create, detail, update, remove } from '@/api/user'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ref, onMounted, reactive } from 'vue'
+import { create, detail, update } from '@/api/user'
+import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { list as groups } from '@/api/group'
 import { T } from '@/utils/i18n'
@@ -14,8 +14,8 @@ const defaultForm = () => ({
 })
 
 export function useGetDetail (id) {
-  let item = ref({})  //保留原始值
-  let form = ref(defaultForm())
+  const item = ref({})
+  const form = ref(defaultForm())
   const groupsList = ref([])
   const ready = ref(!(id > 0))
   const detailLoading = ref(false)
@@ -37,10 +37,20 @@ export function useGetDetail (id) {
     onMounted(_ => {getDetail(id)})
   }
 
+  const groupsLoading = ref(true)
+  const groupsFailed = ref(false)
   const getGroups = async () => {
-    const res = await groups({ page_size: 9999 }).catch(_ => false)
-    if (res) {
-      groupsList.value = res.data.list
+    groupsLoading.value = true
+    groupsFailed.value = false
+    try {
+      const res = await groups({ page_size: 9999 }).catch(() => false)
+      if (!res?.data) {
+        groupsFailed.value = true
+        return
+      }
+      groupsList.value = res.data.list || []
+    } finally {
+      groupsLoading.value = false
     }
   }
   onMounted(getGroups)
@@ -49,12 +59,15 @@ export function useGetDetail (id) {
     item,
     getDetail,
     groupsList,
+    getGroups,
+    groupsLoading,
+    groupsFailed,
     ready,
     detailLoading,
   }
 }
 
-export function useSubmit (form, id, ready) {
+export function useSubmit (form, id, ready, groupsLoading, groupsFailed) {
   const root = ref(null)
   const submitting = ref(false)
   const router = useRouter()
@@ -97,14 +110,14 @@ export function useSubmit (form, id, ready) {
   const submitFunc = id > 0 ? submitUpdate : submitCreate
 
   const submit = async () => {
-    if (submitting.value || !ready.value) return
+    if (submitting.value || !ready.value || groupsLoading.value || groupsFailed.value) return
     submitting.value = true
     try {
       if (!await validate()) return
       const res = await submitFunc()
       if (res) {
         ElMessage.success(T('OperationSuccess'))
-        router.back()
+        router.replace({ name: 'UserList' })
       }
     } finally {
       submitting.value = false
@@ -112,7 +125,7 @@ export function useSubmit (form, id, ready) {
   }
 
   const cancel = () => {
-    router.back()
+    router.replace({ name: 'UserList' })
   }
 
   return {

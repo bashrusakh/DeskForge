@@ -45,7 +45,7 @@
             { prop: 'nickname', label: T('Nickname'), align: 'center' },
             { label: T('Group'), align: 'center', slot: 'group' },
             { label: T('AccountRole'), align: 'left', slot: 'role' },
-            { label: T('Status'), align: 'center', slot: 'status' },
+            { label: T('Status'), align: 'left', minWidth: 180, slot: 'status' },
             { prop: 'remark', label: T('Remark'), align: 'center' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
             { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' }
@@ -60,16 +60,16 @@
           <span>{{ row.is_admin ? T('AccountAdministrator') : T('User') }}</span>
         </template>
         <template #status="{ row }">
-          <el-switch v-if="row && (row.status === ENABLE_STATUS || row.status === DISABLE_STATUS)"
-                     v-model="row.status"
-                     :active-value="ENABLE_STATUS"
-                     :inactive-value="DISABLE_STATUS"
-                     :disabled="!canManage(row)"
-                     :aria-label="canManage(row) ? T('Status') : T('AccountSelfProtection')"
-                     :loading="pendingStatus.has(row.id)"
-                     :before-change="() => changeStatus(row)"
-                     @change="getList"
-          ></el-switch>
+          <div class="account-status-cell">
+            <el-tag :type="row.status === ENABLE_STATUS ? 'success' : 'info'">
+              {{ T(row.status === ENABLE_STATUS ? 'AccountActive' : 'AccountBlocked') }}
+            </el-tag>
+            <el-button v-if="canManage(row)" link :type="row.status === ENABLE_STATUS ? 'danger' : 'primary'"
+                       :loading="pendingStatus.has(row.id)" :disabled="confirmingStatus.has(row.id)"
+                       @click="changeStatus(row)">
+              {{ T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock') }}
+            </el-button>
+          </div>
         </template>
       </data-table>
     </page-section>
@@ -90,7 +90,7 @@
   import { T } from '@/utils/i18n'
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
   import { update } from '@/api/user'
-  import { ElMessage } from 'element-plus'
+  import { ElMessage, ElMessageBox } from 'element-plus'
   import { onMounted, reactive, watch } from 'vue'
   import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
   import { useUserStore } from '@/store/user'
@@ -135,20 +135,40 @@
     if (selectedRows.value.length && selectedRows.value.every(canManage)) return bulkRemove()
   }
   const pendingStatus = reactive(new Set())
+  const confirmingStatus = reactive(new Set())
   const changeStatus = async (row) => {
-    if (!canManage(row)) return false
+    if (!canManage(row) || pendingStatus.has(row.id) || confirmingStatus.has(row.id)) return
     const next = row.status === ENABLE_STATUS ? DISABLE_STATUS : ENABLE_STATUS
-    const accepted = await requestStatusChange(row, next, pendingStatus, update)
-    if (accepted) {
-      ElMessage.success(T('OperationSuccess'))
+    confirmingStatus.add(row.id)
+    try {
+      if (next === DISABLE_STATUS) {
+        const confirmed = await ElMessageBox.confirm(T('AccountBlockConfirm', { username: row.username }), {
+          confirmButtonText: T('AccountBlock'),
+          cancelButtonText: T('Cancel'),
+          type: 'warning',
+        }).catch(() => false)
+        if (!confirmed) return
+      }
+      if (!canManage(row)) return
+      if (await requestStatusChange(row, next, pendingStatus, update)) {
+        row.status = next
+        ElMessage.success(T('OperationSuccess'))
+        await getList()
+      }
+    } finally {
+      confirmingStatus.delete(row.id)
     }
-    // Element Plus commits v-model only if before-change resolves to true.
-    return accepted
   }
 
 </script>
 
 <style scoped lang="scss">
+.account-status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .account-action-hint {
   color: var(--color-muted);
   font-size: 12px;
