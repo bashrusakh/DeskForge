@@ -141,6 +141,19 @@ var resetMFACmd = &cobra.Command{
 	},
 }
 
+var unlockMFACmd = &cobra.Command{
+	Use:   "unlock-2fa [username]",
+	Short: "Clear an account's 2FA lockout without disabling its factor (local recovery)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := service.AllService.UserService.UnlockMFA(args[0]); err != nil {
+			return fmt.Errorf("unlock 2FA failed: %w", err)
+		}
+		global.Logger.WithField("username", args[0]).Info("Account 2FA lockout cleared")
+		return nil
+	},
+}
+
 var resetUserPwdCmd = &cobra.Command{
 	Use:     "reset-pwd [userId] [pwd]",
 	Example: "reset-pwd 2 123456",
@@ -174,7 +187,7 @@ var resetUserPwdCmd = &cobra.Command{
 
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {

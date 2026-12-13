@@ -536,6 +536,20 @@ func (us *UserService) RegenerateRecoveryCodes(userID uint, token string) ([]str
 	return codes, nil
 }
 
+// UnlockMFA clears only the account's factor-attempt counter and lockout.
+// It is reserved for the local server operator, not exposed through the API.
+func (us *UserService) UnlockMFA(username string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var u model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("username = ?", username).First(&u).Error; err != nil {
+			return err
+		}
+		return tx.Model(&u).UpdateColumns(map[string]interface{}{
+			"mfa_failures": 0, "mfa_blocked_until": 0,
+		}).Error
+	})
+}
+
 // ResetMFA is reserved for the local server operator's recovery command.
 func (us *UserService) ResetMFA(username string) error {
 	return DB.Transaction(func(tx *gorm.DB) error {

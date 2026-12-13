@@ -554,3 +554,80 @@ func TestMFALockoutEscalatesAndResets(t *testing.T) {
 		t.Fatal("successful factor did not clear escalation")
 	}
 }
+
+func TestMFAOperatorUnlockPreservesFactorAndSessions(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: u.Username})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := utils.EncryptSecret(key.Secret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, hashes, err := newRecoveryCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	usedStep := now.Unix() / 30
+	if err := DB.Model(u).Updates(map[string]interface{}{
+		"mfa_secret": seed, "mfa_recovery": hashes, "mfa_last_step": usedStep,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Establish a genuine second-factor session before simulating lockout.
+	_, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || challenge == "" {
+		t.Fatalf("initial challenge: %v", err)
+	}
+	_, existing, err := us.FinishLogin(challenge, codes[0])
+	if err != nil || existing == nil {
+		t.Fatalf("initial factor login: %v", err)
+	}
+	_, challenge, err = us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || challenge == "" {
+		t.Fatalf("pending challenge: %v", err)
+	}
+	if err := DB.Model(u).Updates(map[string]interface{}{
+		"mfa_failures": 25, "mfa_blocked_until": now.Add(24 * time.Hour).Unix(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	before := us.InfoById(u.Id)
+	if _, _, err := us.BeginLogin(before, &model.LoginLog{}); !errors.Is(err, ErrMFABlocked) {
+		t.Fatal("account was not blocked")
+	}
+	if err := us.UnlockMFA("missing-user"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("unknown account: %v", err)
+	}
+	if err := us.UnlockMFA(u.Username); err != nil {
+		t.Fatal(err)
+	}
+	// Repeating an unlock is harmless.
+	if err := us.UnlockMFA(u.Username); err != nil {
+		t.Fatal(err)
+	}
+	after := us.InfoById(u.Id)
+	if after.MFAFailures != 0 || after.MFABlockedUntil != 0 {
+		t.Fatal("lockout was not cleared")
+	}
+	if after.MFASecret != before.MFASecret || after.MFARecovery != before.MFARecovery ||
+		after.MFALastStep != before.MFALastStep || after.Password != before.Password ||
+		after.Status != before.Status || after.IsAdmin == nil || !*after.IsAdmin {
+		t.Fatal("unlock modified account credentials, role or replay state")
+	}
+	if got, _ := us.InfoByAccessToken(existing.Token); got.Id != u.Id {
+		t.Fatal("unlock revoked an existing session")
+	}
+	// Preserve the pending challenge and reject the already consumed code.
+	if _, token, err := us.FinishLogin(challenge, codes[0]); err == nil || token != nil {
+		t.Fatal("unlock restored a consumed recovery code")
+	}
+	if _, token, err := us.FinishLogin(challenge, codes[1]); err != nil || token == nil {
+		t.Fatalf("remaining recovery code failed after unlock: %v", err)
+	}
+	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err != nil || token != nil || challenge == "" {
+		t.Fatal("unlock bypassed the required second factor")
+	}
+}
