@@ -6,10 +6,10 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-section>
-    <page-section class="list-body" :title="T('ShareRules')" :subtitle="String(listRes.total)">
+    <page-section class="list-body" :title="T('ShareRules')" :subtitle="listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled" @click="bulkDel">
+          <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
@@ -17,6 +17,8 @@
       <data-table
           :data="listRes.list"
           :loading="listRes.loading"
+          :error="listRes.error"
+          @retry="getList"
           selectable
           row-key="id"
           :columns="[
