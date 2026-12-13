@@ -1382,4 +1382,23 @@
   "AccountBlockConfirm": {
     "One": "Block the account “{username}” and prevent it from signing in?"
   }
+,
+  "UsersAndGroups": {
+    "One": "Users and groups"
+  },
+  "AllCollections": {
+    "One": "All collections"
+  },
+  "AllContacts": {
+    "One": "All contacts"
+  },
+  "AllTags": {
+    "One": "All tags"
+  },
+  "AllSharedSessions": {
+    "One": "All shared sessions"
+  },
+  "PersonalResources": {
+    "One": "Personal resources"
+  }
 }

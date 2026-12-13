@@ -1038,4 +1038,62 @@
   "AccountBlockConfirm": {
     "One": "禁用账户“{username}”并阻止其登录？"
   }
+,
+  "UsersAndGroups": {
+    "One": "用户和组"
+  },
+  "AllCollections": {
+    "One": "所有集合"
+  },
+  "AllContacts": {
+    "One": "所有联系人"
+  },
+  "AllTags": {
+    "One": "所有标签"
+  },
+  "AllSharedSessions": {
+    "One": "所有共享会话"
+  },
+  "PersonalResources": {
+    "One": "个人资源"
+  },
+  "MyProfile": {
+    "One": "我的账户"
+  },
+  "MyLoginHistory": {
+    "One": "我的登录记录"
+  },
+  "Devices": {
+    "One": "设备"
+  },
+  "MyDevices": {
+    "One": "我的设备"
+  },
+  "AllDevices": {
+    "One": "所有设备"
+  },
+  "MyCollections": {
+    "One": "我的集合"
+  },
+  "MyContacts": {
+    "One": "我的联系人"
+  },
+  "MyTags": {
+    "One": "我的标签"
+  },
+  "MySharedSessions": {
+    "One": "我的共享会话"
+  },
+  "Monitoring": {
+    "One": "监控"
+  },
+  "Users": {
+    "One": "用户"
+  },
+  "Groups": {
+    "One": "组"
+  },
+  "AccountInfo": {
+    "One": "账户信息"
+  }
 }
