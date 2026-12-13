@@ -32,9 +32,9 @@ test('grant waits for the current recipient list and rejects stale picker result
   const current = api.getGroupUsers()
   await api.submit()
   assert.equal(grants.length, 0)
-  requests[1]({ data: { groups: [], users: [{ id: 3 }] } })
+  requests[1]({ code: 0, data: { groups: [], users: [{ id: 3 }] } })
   await current
-  requests[0]({ data: { groups: [], users: [{ id: 2 }] } })
+  requests[0]({ code: 0, data: { groups: [], users: [{ id: 2 }] } })
   await older
   await api.submit()
   assert.equal(grants.length, 0, 'older response cannot authorize obsolete recipient')
@@ -42,13 +42,13 @@ test('grant waits for the current recipient list and rejects stale picker result
   const refresh = api.getGroupUsers()
   await api.submit()
   assert.equal(grants.length, 0, 'grant blocked while refreshing')
-  requests[2](false)
+  requests[2]({ code: 101, data: { groups: [], users: [{ id: 3 }] } })
   await refresh
   assert.equal(api.recipientsError.value, true)
   await api.submit()
   assert.equal(grants.length, 0)
   const retry = api.getGroupUsers()
-  requests[3]({ data: { groups: [], users: [{ id: 3 }] } })
+  requests[3]({ code: 0, data: { groups: [], users: [{ id: 3 }] } })
   await retry
   await api.submit()
   assert.equal(grants.length, 1)

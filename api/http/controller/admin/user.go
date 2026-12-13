@@ -415,11 +415,14 @@ func (ct *User) MyOauth(c *gin.Context) {
 // @Router /admin/user/groupUsers [post]
 // @Security token
 func (ct *User) GroupUsers(c *gin.Context) {
-	aG := service.AllService.GroupService.List(1, 999, nil)
-	aU := service.AllService.UserService.List(1, 9999, nil)
+	groups, users, err := service.AllService.UserService.GroupUsersChecked()
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load recipients")
+		return
+	}
 	response.Success(c, gin.H{
-		"groups": aG.Groups,
-		"users":  aU.Users,
+		"groups": groups,
+		"users":  users,
 	})
 }
 
@@ -439,7 +442,11 @@ func (ct *User) GroupUsersForShare(c *gin.Context) {
 		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
 		return
 	}
-	groups, users := service.AllService.UserService.GroupUsersForShare(cu)
+	groups, users, err := service.AllService.UserService.GroupUsersForShareChecked(cu)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load recipients")
+		return
+	}
 	groupItems := make([]*adResp.ShareGroupItem, 0, len(groups))
 	for _, group := range groups {
 		groupItems = append(groupItems, &adResp.ShareGroupItem{

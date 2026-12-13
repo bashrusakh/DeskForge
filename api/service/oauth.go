@@ -421,18 +421,26 @@ func (os *OauthService) constructScopes(scopes string) []string {
 	return strings.Split(scopes, ",")
 }
 
-func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.OauthList) {
-	res = &model.OauthList{}
+func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.OauthList {
+	res, _ := os.ListChecked(page, pageSize, where)
+	return res
+}
+
+func (os *OauthService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.OauthList, error) {
+	res := &model.OauthList{Oauths: []*model.Oauth{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.Oauth{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Oauths)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Oauths).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // GetTypeByOp opOauthType
