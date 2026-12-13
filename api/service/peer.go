@@ -79,18 +79,27 @@ func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *
 	return
 }
 
-func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.PeerList) {
-	res = &model.PeerList{}
+func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.PeerList {
+	res, _ := ps.ListChecked(page, pageSize, where)
+	return res
+}
+
+// ListChecked distinguishes database errors from an empty directory.
+func (ps *PeerService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.PeerList, error) {
+	res := &model.PeerList{Peers: []*model.Peer{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.Peer{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Peers)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Peers).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // ListFilterByUserId idPeer

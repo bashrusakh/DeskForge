@@ -4,9 +4,9 @@
       @update:model-value="$emit('update:modelValue', $event)"
       :title="title"
       :width="width"
-      :close-on-click-modal="closeOnClickModal"
-      :close-on-press-escape="closeOnPressEscape"
-      :show-close="showClose"
+      :close-on-click-modal="!loading && closeOnClickModal"
+      :close-on-press-escape="!loading && closeOnPressEscape"
+      :show-close="!loading && showClose"
       :destroy-on-close="destroyOnClose"
       class="app-dialog"
       :class="{ 'app-dialog--danger': danger }"
@@ -19,12 +19,12 @@
     <template v-if="!hideFooter" #footer>
       <div class="app-dialog__footer">
         <slot name="footer">
-          <el-button @click="$emit('update:modelValue', false)">{{ cancelText || T('Cancel') }}</el-button>
+          <el-button :disabled="loading" @click="$emit('update:modelValue', false)">{{ cancelText || T('Cancel') }}</el-button>
           <el-button
               v-if="showConfirm"
               :type="danger ? 'danger' : 'primary'"
               :loading="loading"
-              @click="$emit('confirm')"
+              @click="!loading && $emit('confirm')"
           >
             {{ confirmText || T('Confirm') }}
           </el-button>
@@ -102,6 +102,7 @@ defineEmits([
 
 <style scoped lang="scss">
 .app-dialog {
+  max-width: calc(100vw - 24px);
   border-radius: var(--radius-lg);
 }
 

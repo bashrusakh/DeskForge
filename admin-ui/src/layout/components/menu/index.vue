@@ -10,7 +10,8 @@
 </template>
 
 <script>
-  import { defineComponent, ref, onMounted, watch, computed } from 'vue'
+  import { defineComponent, computed } from 'vue'
+  import { buildSidebarRoutes } from './sidebarRoutes.mjs'
   import { useRouteStore } from '@/store/router'
   import MenuItem from '@/layout/components/menu/item.vue'
   import { useRoute } from 'vue-router'
@@ -22,13 +23,12 @@
     },
     components: { MenuItem },
     setup () {
-      const routes = ref([])
+      const routeStore = useRouteStore()
+      const routes = computed(() => buildSidebarRoutes(routeStore.routes))
       const route = useRoute()
       const app = useAppStore()
       const isCollapse = computed(() => app.setting.sideIsCollapse)
-      const activeIndex = computed(() => route.name)
-
-      routes.value = useRouteStore().routes
+      const activeIndex = computed(() => route.meta?.activeMenu || route.name)
       return {
         routes,
         activeIndex,
