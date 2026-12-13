@@ -77,11 +77,54 @@ func (os *OauthService) GetOauthCache(key string) *OauthCacheItem {
 	if !ok {
 		return nil
 	}
-	return v.(*OauthCacheItem)
+	snapshot := *v.(*OauthCacheItem)
+	return &snapshot
+}
+
+// ClaimOauthLogin consumes a completed login state exactly once. Pending
+// states remain available for polling; binding states never issue sessions.
+func (os *OauthService) ClaimOauthLogin(key string) (*OauthCacheItem, bool) {
+	for {
+		raw, ok := OauthCache.Load(key)
+		if !ok {
+			return nil, false
+		}
+		item := raw.(*OauthCacheItem)
+		if item.Action != OauthActionTypeLogin {
+			return nil, false
+		}
+		if item.UserId == 0 {
+			snapshot := *item
+			return &snapshot, false
+		}
+		if OauthCache.CompareAndDelete(key, raw) {
+			snapshot := *item
+			return &snapshot, true
+		}
+	}
+}
+
+// Late callbacks must not resurrect expired or consumed login states.
+func (os *OauthService) UpdatePendingOauthLogin(key string, item *OauthCacheItem) bool {
+	for {
+		raw, ok := OauthCache.Load(key)
+		if !ok {
+			return false
+		}
+		current := raw.(*OauthCacheItem)
+		if current.Action != OauthActionTypeLogin || current.UserId != 0 || item.Action != current.Action {
+			return false
+		}
+		snapshot := *item
+		if OauthCache.CompareAndSwap(key, raw, &snapshot) {
+			return true
+		}
+	}
 }
 
 func (os *OauthService) SetOauthCache(key string, item *OauthCacheItem, expire uint) {
-	OauthCache.Store(key, item)
+	snapshot := *item
+	OauthCache.Store(key, &snapshot)
 	if expire > 0 {
 		time.AfterFunc(time.Duration(expire)*time.Second, func() {
 			os.DeleteOauthCache(key)

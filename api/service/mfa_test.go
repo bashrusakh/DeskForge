@@ -1,0 +1,337 @@
+package service
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pquerna/otp/totp"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/lib/jwt"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
+)
+
+func mfaTestAccount(t *testing.T) (*UserService, *model.User) {
+	t.Helper()
+	t.Setenv("SECRET_ENCRYPTION_KEY", "mfa-test-only-encryption-key")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}); err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldConfig, oldJwt, oldServices := DB, Config, Jwt, AllService
+	t.Cleanup(func() { DB, Config, Jwt, AllService = oldDB, oldConfig, oldJwt, oldServices })
+	DB = db
+	Config = &config.Config{App: config.App{TokenExpire: time.Hour}}
+	Jwt = jwt.NewJwt("mfa-test-jwt", time.Hour)
+	us := &UserService{}
+	AllService = &Service{UserService: us}
+	isAdmin := true
+	u := &model.User{Username: "test", Password: "password-hash", IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(u).Error; err != nil {
+		t.Fatal(err)
+	}
+	return us, u
+}
+
+func TestAccountMFAEnrollmentLoginRecovery(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	login := func(client string) (*model.UserToken, string, error) {
+		return us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Client: client})
+	}
+	old, challenge, err := login(model.LoginLogClientWebAdmin)
+	if err != nil || old == nil || challenge != "" {
+		t.Fatalf("unenrolled login failed: %v", err)
+	}
+	other, _, err := login(model.LoginLogClientApp)
+	if err != nil || other == nil || old.Token == other.Token {
+		t.Fatalf("sessions must be distinct: %v", err)
+	}
+
+	setup, err := us.StartMFA(u.Id, old.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := us.EnableMFA(u.Id, other.Token, setup.Proof, code); err == nil {
+		t.Fatal("enrollment proof accepted from another session")
+	}
+	codes, err := us.EnableMFA(u.Id, old.Token, setup.Proof, code)
+	if err != nil || len(codes) != 10 {
+		t.Fatalf("enable failed: %v", err)
+	}
+	if got, _ := us.InfoByAccessToken(old.Token); got.Id != 0 {
+		t.Fatal("old admin session survived enrollment")
+	}
+	if got, _ := us.InfoByAccessToken(other.Token); got.Id != 0 {
+		t.Fatal("old client session survived enrollment")
+	}
+	stored := us.InfoById(u.Id)
+	if !utils.IsEncryptedSecret(stored.MFASecret) || strings.Contains(stored.MFARecovery, codes[0]) {
+		t.Fatal("factor secrets stored in plaintext")
+	}
+	data, _ := json.Marshal(stored)
+	if strings.Contains(string(data), stored.MFASecret) || strings.Contains(string(data), stored.MFARecovery) {
+		t.Fatal("factor secrets exposed in user JSON")
+	}
+
+	// All first-factor paths must challenge, never issue a full token.
+	for _, client := range []string{model.LoginLogClientWebAdmin, model.LoginLogClientApp, model.LoginLogClientWeb} {
+		token, challenge, err := login(client)
+		if err != nil || token != nil || challenge == "" {
+			t.Fatalf("%s bypassed MFA: %v", client, err)
+		}
+		if got, _ := us.InfoByAccessToken(challenge); got.Id != 0 {
+			t.Fatal("challenge authorized as a token")
+		}
+	}
+	_, challenge, err = login(model.LoginLogClientApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The confirmation code was already consumed by enrollment.
+	if _, _, err := us.FinishLogin(challenge, code); err == nil {
+		t.Fatal("replayed enrollment TOTP")
+	}
+	_, token, err := us.FinishLogin(challenge, codes[0])
+	if err != nil || token == nil {
+		t.Fatalf("recovery login failed: %v", err)
+	}
+	if _, _, err := us.FinishLogin(challenge, codes[1]); err == nil {
+		t.Fatal("replayed challenge")
+	}
+	_, challenge, _ = login(model.LoginLogClientWebAdmin)
+	if _, _, err := us.FinishLogin(challenge, codes[0]); err == nil {
+		t.Fatal("replayed recovery code")
+	}
+	// A recently completed recovery login can disable the lost factor.
+	if err := us.DisableMFA(u.Id, token.Token); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := us.InfoByAccessToken(token.Token); got.Id != 0 {
+		t.Fatal("session survived disabling MFA")
+	}
+	token, challenge, err = login(model.LoginLogClientApp)
+	if err != nil || token == nil || challenge != "" {
+		t.Fatalf("disabled MFA broke normal login: %v", err)
+	}
+}
+
+func TestMFAAccountRateLimitAndReset(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: u.Username})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := utils.EncryptSecret(key.Secret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Model(u).Update("mfa_secret", encrypted).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Client: model.LoginLogClientApp})
+		if err != nil || token != nil || challenge == "" {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+		if _, _, err := us.FinishLogin(challenge, "invalid"); err == nil {
+			t.Fatal("invalid code accepted")
+		}
+	}
+	if _, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err == nil {
+		t.Fatal("new challenge bypassed the account limit")
+	}
+	if err := us.ResetMFA(u.Username); err != nil {
+		t.Fatal(err)
+	}
+	if us.InfoById(u.Id).MFASecret != "" {
+		t.Fatal("local reset did not clear the factor")
+	}
+	token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || token == nil || challenge != "" {
+		t.Fatalf("local reset did not restore login: %v", err)
+	}
+}
+
+func TestTOTPStepReplay(t *testing.T) {
+	const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	now := time.Unix(1234567890, 0)
+	code, err := totp.GenerateCode(seed, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, ok := totpStep(seed, code, now, 0)
+	if !ok {
+		t.Fatal("valid TOTP rejected")
+	}
+	if _, ok := totpStep(seed, code, now, step); ok {
+		t.Fatal("replayed TOTP accepted")
+	}
+}
+
+func TestMFAPasswordPolicyChangeInvalidatesChallenge(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: u.Username})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := utils.EncryptSecret(key.Secret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, hashes, err := newRecoveryCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Model(u).Updates(map[string]interface{}{"mfa_secret": seed, "mfa_recovery": hashes}).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Type: model.LoginLogTypeAccount})
+	if err != nil || challenge == "" {
+		t.Fatalf("missing challenge: %v", err)
+	}
+	Config.App.DisablePwdLogin = true
+	if _, _, err := us.FinishLogin(challenge, codes[0]); err == nil {
+		t.Fatal("password challenge bypassed updated login policy")
+	}
+	_, challenge, err = us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Type: model.LoginLogTypeOauth})
+	if err != nil || challenge == "" {
+		t.Fatalf("OIDC challenge failed: %v", err)
+	}
+	if _, token, err := us.FinishLogin(challenge, codes[0]); err != nil || token == nil {
+		t.Fatalf("OIDC MFA blocked by password policy: %v", err)
+	}
+}
+
+func TestMFASessionFreshnessAndRecoveryReplacement(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	token, _, err := us.BeginLogin(u, &model.LoginLog{
+		Platform: strings.Repeat("界", 257), Client: strings.Repeat("x", 300),
+	})
+	if err != nil || token == nil {
+		t.Fatalf("login: %v", err)
+	}
+	var log model.LoginLog
+	if err := DB.First(&log).Error; err != nil {
+		t.Fatal(err)
+	}
+	if log.Platform != strings.Repeat("界", 256) || len(log.Client) != 256 {
+		t.Fatal("descriptive metadata not normalized")
+	}
+	now := time.Now().Unix()
+	for _, stamp := range []int64{0, now - 301, now + 3600} {
+		if err := DB.Model(token).Update("authenticated_at", stamp).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := recentSession(DB, u.Id, token.Token); err == nil {
+			t.Fatalf("accepted stale, future or pre-migration login: %d", stamp)
+		}
+	}
+	if err := DB.Model(token).Updates(map[string]interface{}{
+		"authenticated_at": now, "created_at": time.Now().Add(-8*time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	setup, err := us.StartMFA(u.Id, token.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := us.EnableMFA(u.Id, token.Token, setup.Proof, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Platform: strings.Repeat("界", 257)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending model.MFAChallenge
+	if err := DB.First(&pending).Error; err != nil || pending.Platform != strings.Repeat("界", 256) {
+		t.Fatalf("challenge metadata: %v", err)
+	}
+	_, token, err = us.FinishLogin(challenge, codes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := us.RegenerateRecoveryCodes(u.Id, token.Token)
+	if err != nil || len(replacement) != 10 {
+		t.Fatalf("replace recovery: %v", err)
+	}
+	if got, _ := us.InfoByAccessToken(token.Token); got.Id != 0 {
+		t.Fatal("replacement did not revoke session")
+	}
+	_, challenge, err = us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := us.FinishLogin(challenge, codes[1]); err == nil {
+		t.Fatal("old recovery code still works")
+	}
+	if _, token, err := us.FinishLogin(challenge, replacement[0]); err != nil || token == nil {
+		t.Fatalf("new recovery code failed: %v", err)
+	}
+}
+
+type legacyMFASession struct {
+	model.IdModel
+	UserId uint
+	DeviceUuid string
+	DeviceId string
+	Token string
+	ExpiredAt int64
+	model.TimeModel
+}
+
+func (legacyMFASession) TableName() string { return "user_tokens" }
+
+func TestMFALegacySessionMigration(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	if err := db.AutoMigrate(&legacyMFASession{}); err != nil {
+		t.Fatal(err)
+	}
+	old := &legacyMFASession{UserId: 7, Token: "legacy-session", ExpiredAt: time.Now().Add(time.Hour).Unix()}
+	if err := db.Create(old).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.UserToken{}); err != nil {
+		t.Fatal(err)
+	}
+	var migrated model.UserToken
+	if err := db.First(&migrated, old.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Token != old.Token || migrated.UserId != old.UserId || migrated.ExpiredAt != old.ExpiredAt || migrated.AuthenticatedAt != 0 {
+		t.Fatal("migration changed existing session or invented a login instant")
+	}
+	if err := recentSession(db, old.UserId, old.Token); err == nil {
+		t.Fatal("legacy session was accepted for changing MFA")
+	}
+}

@@ -105,21 +105,12 @@ func (us *UserService) GenerateToken(u *model.User) string {
 
 // Login 
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
-	token := us.GenerateToken(u)
-	ut := &model.UserToken{
-		UserId:     u.Id,
-		Token:      token,
-		DeviceUuid: llog.Uuid,
-		DeviceId:   llog.DeviceId,
-		ExpiredAt:  us.UserTokenExpireTimestamp(),
+	// Legacy callers (e.g. registration) must never bypass an enabled factor.
+	token, challenge, err := us.BeginLogin(u, llog)
+	if err != nil || challenge != "" {
+		return nil
 	}
-	DB.Create(ut)
-	llog.UserTokenId = ut.Id
-	DB.Create(llog)
-	if llog.Uuid != "" {
-		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)
-	}
-	return ut
+	return token
 }
 
 // CurUser 
@@ -238,6 +229,10 @@ func (us *UserService) Delete(u *model.User) error {
 		tx.Rollback()
 		return err
 	}
+	if err := tx.Where("user_id = ?", u.Id).Delete(&model.MFAChallenge{}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 	//  OAuth 
 	if err := tx.Where("user_id = ?", u.Id).Delete(&model.UserThird{}).Error; err != nil {
 		tx.Rollback()
@@ -287,7 +282,9 @@ func (us *UserService) Update(u *model.User) error {
 			return errors.New("The last admin user cannot be disabled or demoted")
 		}
 	}
-	return DB.Model(u).Updates(u).Error
+	// Generic account updates (including LDAP sync) must not overwrite
+	// concurrent authentication state loaded in an older user snapshot.
+	return DB.Model(u).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
 }
 
 // FlushToken token

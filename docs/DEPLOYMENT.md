@@ -95,6 +95,38 @@ The same-origin gateway targets the local HBBS/HBBR only. For distributed
 ID/relay servers or existing dedicated WSS endpoints, leave the gateway off in
 external-proxy mode and configure each WebSocket endpoint separately.
 
+## Two-factor authentication
+
+2FA is optional per account and applies to web, RustDesk account and OIDC login.
+It does not affect devices using only the server public key.
+
+1. Serve the web/API over HTTPS and configure `SECRET_ENCRYPTION_KEY` in `.env`
+   (if unset, generate a random value with `openssl rand -hex 32` and recreate
+   the container; never replace an existing key).
+2. Sign in, open **Profile → Two-factor authentication**, scan the QR code
+   with a standard authenticator app and confirm a six-digit code.
+3. Save the ten single-use recovery codes before signing in again.
+
+Enabling or disabling 2FA revokes existing web/API sessions. The existing HBBS
+`MUST_LOGIN` check validates JWT signatures and expiry without consulting the API
+session database, so previously issued JWTs may still satisfy that connection
+check until expiry. This does not terminate active remote-control sessions.
+Configuration changes require a login within the last five minutes. Sessions from
+before the update require a new login for these changes. To replace lost or used
+backup codes, sign in with the authenticator and select **Regenerate recovery codes**;
+this invalidates the old set and revokes existing API sessions. Use a recovery code in the web login if the
+authenticator is lost. After successful recovery login, disable and re-enroll 2FA.
+A trusted server operator can reset a lost factor from the local deployment:
+
+```bash
+docker compose exec -w /app rustdesk /app/apimain reset-2fa admin
+```
+
+Use the selected Compose file (e.g. `-f compose.standalone.yaml`) and replace
+`admin` with the account username. Reset revokes sessions. Keep the existing
+encryption key with database backups. Administrator-enforced enrollment is not
+part of this initial optional-account feature.
+
 ## Updates and backups
 
 The published image supports Linux amd64 and arm64 hosts. Before updating, back up
@@ -218,7 +250,7 @@ Wall-clock metadata is limited to local debug builds with
 ## Environment notes
 
 - `SECRET_ENCRYPTION_KEY`: required for new non-empty secret writes and secret-bearing
-  Custom Builder operations; without it those writes are rejected, not stored in
+  Custom Builder operations and TOTP enrollment; without it those writes are rejected, not stored in
   plaintext. Existing plaintext rows remain readable and are encrypted when saved again
   with the key configured.
 - `RUSTDESK_API_RUSTDESK_PUBLIC_*`: optional Custom Client Builder prefills, distinct from

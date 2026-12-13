@@ -480,5 +480,9 @@ func (ct *User) Register(c *gin.Context) {
 		Ip:     c.ClientIP(),
 		Type:   model.LoginLogTypeAccount,
 	})
+	if ut == nil {
+		response.Fail(c, 101, "Login failed")
+		return
+	}
 	responseLoginSuccess(c, u, ut.Token)
 }

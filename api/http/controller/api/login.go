@@ -27,11 +27,6 @@ type Login struct {
 // @Failure 500 {object} response.ErrorResponse
 // @Router /login [post]
 func (l *Login) Login(c *gin.Context) {
-	if global.Config.App.DisablePwdLogin {
-		response.Error(c, response.TranslateMsg(c, "PwdLoginDisabled"))
-		return
-	}
-
 	loginLimiter := global.LoginLimiter
 	clientIp := c.ClientIP()
 
@@ -45,6 +40,30 @@ func (l *Login) Login(c *gin.Context) {
 		return
 	}
 
+	// RustDesk's existing TOTP verification request uses email_code plus
+	// tfaCode and the opaque secret issued after first-factor authentication.
+	if f.Type == "email_code" || f.Type == "tfa_code" {
+		if f.TfaCode == "" {
+			response.Error(c, "Invalid verification")
+			return
+		}
+		u, ut, err := service.AllService.UserService.FinishLogin(f.Secret, f.TfaCode)
+		if err != nil {
+			response.Error(c, service.ErrMFA.Error())
+			return
+		}
+		loginLimiter.RemoveAttempts(clientIp)
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, apiResp.LoginRes{
+			AccessToken: ut.Token, Type: "access_token",
+			User: *(&apiResp.UserPayload{}).FromUser(u),
+		})
+		return
+	}
+	if global.Config.App.DisablePwdLogin {
+		response.Error(c, response.TranslateMsg(c, "PwdLoginDisabled"))
+		return
+	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		loginLimiter.RecordFailedAttempt(clientIp)
@@ -73,7 +92,7 @@ func (l *Login) Login(c *gin.Context) {
 		f.DeviceInfo.Type = model.LoginLogClientWeb
 	}
 
-	ut := service.AllService.UserService.Login(u, &model.LoginLog{
+	ut, challenge, err := service.AllService.UserService.BeginLogin(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   f.DeviceInfo.Type,
 		DeviceId: f.Id,
@@ -83,10 +102,19 @@ func (l *Login) Login(c *gin.Context) {
 		Platform: f.DeviceInfo.Os,
 	})
 
+	if err != nil {
+		response.Error(c, "Login failed")
+		return
+	}
+	if challenge != "" {
+		writeMFAChallenge(c, u, challenge)
+		return
+	}
+	loginLimiter.RemoveAttempts(clientIp)
 	c.JSON(http.StatusOK, apiResp.LoginRes{
 		AccessToken: ut.Token,
-		Type:        "access_token",
-		User:        *(&apiResp.UserPayload{}).FromUser(u),
+		Type: "access_token",
+		User: *(&apiResp.UserPayload{}).FromUser(u),
 	})
 }
 
@@ -142,4 +170,12 @@ func (l *Login) Logout(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, nil)
 
+}
+
+func writeMFAChallenge(c *gin.Context, u *model.User, challenge string) {
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, apiResp.LoginRes{
+		Type: "email_check", TfaType: "tfa_check", Secret: challenge,
+		User: *(&apiResp.UserPayload{}).FromUser(u),
+	})
 }
