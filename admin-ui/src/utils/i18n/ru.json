@@ -1083,4 +1083,29 @@
   "AccountInfo": {
     "One": "Учётная запись"
   }
+,
+  "DashboardLoading": {
+    "One": "Загрузка…"
+  },
+  "DashboardUnknown": {
+    "One": "Неизвестно"
+  },
+  "DashboardProbeReachable": {
+    "One": "Порт управления доступен"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Порт управления недоступен"
+  },
+  "LocalControlPort": {
+    "One": "Локальный порт управления"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Данные об активности Relay недоступны"
+  },
+  "DashboardNoConnections": {
+    "One": "Нет активных подключений"
+  },
+  "DashboardNoActivity": {
+    "One": "Нет недавних событий"
+  }
 }
