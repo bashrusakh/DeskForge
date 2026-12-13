@@ -2,54 +2,59 @@
   <div class="security-page">
     <page-header
         title="Users"
-        subtitle="Manage administrator accounts, group membership, status, and account recovery actions."
+        subtitle="Manage user accounts, group membership, access, and account recovery."
         eyebrow="Security"
         pulse="warning"
-    />
+    >
+      <template #actions>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('UserAdd') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-query" title="Filters" subtitle="Search users by username and export the current account inventory.">
       <el-form inline label-width="80px">
         <el-form-item :label="T('Username')">
           <el-input v-model="listQuery.username"></el-input>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-          <el-button type="success" @click="toExport">{{ T('Export') }}</el-button>
+          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
     <page-section class="list-body" title="Users" :subtitle="`${listRes.total} accounts`">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button @click="toTag(selected[0])">{{ T('UserTags') }}</el-button>
-            <el-button @click="toAddressBook(selected[0])">{{ T('UserAddressBook') }}</el-button>
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-            <el-button type="warning" @click="changePass(selected[0])">{{ T('ResetPassword') }}</el-button>
-          </template>
           <el-button type="danger" :disabled="disabled || selected.some(row => !canManage(row))" @click="removeSelected">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
           <span v-if="selected.some(row => userStore.id > 0 && row.id === userStore.id)" class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'username', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { prop: 'username', label: T('Username'), align: 'center' },
-            { prop: 'email', label: T('Email'), align: 'center' },
-            { prop: 'nickname', label: T('Nickname'), align: 'center' },
+            { prop: 'id', label: 'ID', align: 'left', width: 100 },
+            { prop: 'username', label: T('Username'), align: 'left' },
+            { prop: 'email', label: T('Email'), align: 'left' },
+            { prop: 'nickname', label: T('Nickname'), align: 'left' },
             { label: T('Group'), align: 'center', slot: 'group' },
             { label: T('AccountRole'), align: 'left', slot: 'role' },
             { label: T('Status'), align: 'left', minWidth: 180, slot: 'status' },
-            { prop: 'remark', label: T('Remark'), align: 'center' },
+            { prop: 'remark', label: T('Remark'), align: 'left' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' }
-          ]"
+            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
+          ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
         <template #group="{ row }">
@@ -70,6 +75,14 @@
               {{ T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock') }}
             </el-button>
           </div>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) },
+            { id: 'toTag', label: T('UserTags'), run: () => toTag(row) },
+            { id: 'toAddressBook', label: T('UserAddressBook'), run: () => toAddressBook(row) },
+            { id: 'changePass', label: T('ResetPassword'), run: () => changePass(row) }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -98,9 +111,13 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import { remove as apiRemove } from '@/api/user'
 
+  const appStore = useAppStore()
   const {
     listRes,
     listQuery,
@@ -109,6 +126,9 @@
     getGroups,
     toExport,
   } = useRepositories()
+
+  const sortFields = ["username","nickname","created_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'username')
 
   onMounted(getGroups)
 

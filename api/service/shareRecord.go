@@ -15,18 +15,27 @@ func (srs *ShareRecordService) InfoById(id uint) *model.ShareRecord {
 	return u
 }
 
-func (srs *ShareRecordService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.ShareRecordList) {
-	res = &model.ShareRecordList{}
+func (srs *ShareRecordService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.ShareRecordList {
+	res, _ := srs.ListChecked(page, pageSize, where)
+	return res
+}
+
+// ListChecked reports database failures to the history UI.
+func (srs *ShareRecordService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.ShareRecordList, error) {
+	res := &model.ShareRecordList{ShareRecords: []*model.ShareRecord{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.ShareRecord{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.ShareRecords)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.ShareRecords).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // Create 

@@ -1432,6 +1432,12 @@
   "TableNoRecords": {
     "One": "No records"
   },
+  "RowConnect": {
+    "One": "Connect"
+  },
+  "RowWebClient": {
+    "One": "Web client"
+  },
   "MFATitle": {
     "One": "Two-factor authentication"
   },

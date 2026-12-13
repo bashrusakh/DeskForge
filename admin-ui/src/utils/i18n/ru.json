@@ -1114,6 +1114,12 @@
   "TableNoRecords": {
     "One": "Нет записей"
   },
+  "RowConnect": {
+    "One": "Подключиться"
+  },
+  "RowWebClient": {
+    "One": "Веб-клиент"
+  },
   "MFATitle": {
     "One": "Двухфакторная аутентификация"
   },

@@ -80,6 +80,8 @@ func (ct *User) Create(c *gin.Context) {
 // @Param page query int false "Page number for the user list"
 // @Param page_size query int false "Number of users per page"
 // @Param username query int false "Username filter"
+// @Param sort_by query string false "Sort field: username, nickname, created_at"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.UserList}
 // @Failure 500 {object} response.Response
 // @Router /admin/user/list [get]
@@ -90,11 +92,21 @@ func (ct *User) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.UserService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	order, err := query.UserOrder()
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.UserService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+query.Username+"%")
 		}
+		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 	response.Success(c, res)
 }
 

@@ -69,18 +69,27 @@ func (s *TagService) InfoById(id uint) *model.Tag {
 	return u
 }
 
-func (s *TagService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.TagList) {
-	res = &model.TagList{}
+func (s *TagService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.TagList {
+	res, _ := s.ListChecked(page, pageSize, where)
+	return res
+}
+
+// ListChecked distinguishes database errors from an empty directory.
+func (s *TagService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.TagList, error) {
+	res := &model.TagList{Tags: []*model.Tag{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.Tag{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Tags)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Tags).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // Create 

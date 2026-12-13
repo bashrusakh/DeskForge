@@ -5,7 +5,11 @@
         subtitle="Manage your personal saved devices, tags, and quick connection actions."
         eyebrow="Workspace"
         pulse="online"
-    />
+    >
+      <template #actions>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-query" title="Filters" subtitle="Filter personal address book entries by collection, device ID, username, or hostname.">
       <el-form inline label-width="120px">
         <el-form-item :label="T('Name')">
@@ -24,21 +28,14 @@
           <el-input v-model="listQuery.hostname" clearable></el-input>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
+          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
     <page-section class="list-body" title="My Address Book" :subtitle="`${listRes.total} entries`">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="success" @click="connectByClient(selected[0].id)">{{ T('Link') }}</el-button>
-            <el-button v-if="appStore.setting.appConfig.web_client" @click="toShowShare(selected[0])">{{ T('ShareByWebClient') }}</el-button>
-            <el-button v-if="appStore.setting.appConfig.web_client" @click="toWebClientLink(selected[0])">Web Client</el-button>
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
-          <el-button type="primary" :disabled="disabled" @click="showBatchEditTags">
+          <el-button :disabled="disabled" @click="showBatchEditTags">
             {{ T('BatchEditTags') }} ({{ selected.length }})
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
@@ -46,22 +43,30 @@
           </el-button>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'alias', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
           @selection-change="handleSelectionChange"
           row-key="row_id"
           :columns="[
-            { label: 'ID', align: 'center', width: 200, slot: 'id' },
-            { label: T('Name'), align: 'center', width: 150, slot: 'collection' },
-            { prop: 'username', label: T('Username'), align: 'center', width: 150 },
-            { prop: 'hostname', label: T('Hostname'), align: 'center', width: 150 },
-            { prop: 'tags', label: T('Tags'), align: 'center' },
-            { prop: 'alias', label: T('Alias'), align: 'center', width: 150 },
-            { prop: 'peer.version', label: T('Version'), align: 'center', width: 100 },
-            { prop: 'hash', label: T('Hash'), align: 'center', width: 150, showOverflowTooltip: true }
-          ]"
+            { prop: 'id', label: 'ID', align: 'center', width: 200, slot: 'id' },
+            { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
+            { prop: 'username', label: T('Username'), align: 'left', width: 150 },
+            { prop: 'hostname', label: T('Hostname'), align: 'left', width: 150 },
+            { prop: 'tags', label: T('Tags'), align: 'left' },
+            { prop: 'alias', label: T('Alias'), align: 'left', width: 150 },
+            { prop: 'peer.version', label: T('Version'), align: 'left', width: 100 },
+            { prop: 'hash', label: T('Hash'), align: 'left', width: 150, showOverflowTooltip: true },
+            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
+          ].map(column => sortableColumn(column, sortFields))"
       >
         <template #id="{ row }">
           <div class="device-id-cell">
@@ -72,6 +77,14 @@
         <template #collection="{ row }">
           <span v-if="row.collection_id === 0">{{ T('MyAddressBook') }}</span>
           <span v-else>{{ collectionListRes.list.find(c => c.id === row.collection_id)?.name }}</span>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
+            { id: 'toShowShare', label: T('ShareByWebClient'), run: () => toShowShare(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+            { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -184,6 +197,8 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const appStore = useAppStore()
@@ -213,6 +228,9 @@
 
   onMounted(getCollectionList)
   onMounted(getCollectionListForUpdate)
+  const sortFields = ["alias","id","hostname"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
+
   onMounted(getList)
   onActivated(getList)
 
