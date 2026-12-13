@@ -105,7 +105,7 @@ export function useRepositories (api_type = 'my') {
   }
   const submitting = ref(false)
   const submit = async () => {
-    if (submitting.value) return
+    if (submitting.value || recipientsLoading.value || recipientsError.value) return
     const to_id = formData.type === TYPE_G ? formData.g_id : formData.u_id
     const recipients = formData.type === TYPE_G ? groups.value : users.value.filter(u => u.id !== formData.user_id)
     if (![TYPE_G, TYPE_U].includes(formData.type) || ![1, 2, 3].includes(formData.rule) ||
@@ -131,13 +131,16 @@ export function useRepositories (api_type = 'my') {
   const users = ref([])
   const recipientsLoading = ref(true)
   const recipientsError = ref(false)
+  let recipientGeneration = 0
   const getGroupUsers = async () => {
     // /user/groupUsers is admin-only; the personal address book uses
     // /my/groupUsers (BackendUserAuth) so non-admins can still pick
     // grantees for their own collection rules.
+    const generation = ++recipientGeneration
     recipientsLoading.value = true
     recipientsError.value = false
     const res = await apis[api_type].groupUsers().catch(() => false)
+    if (generation !== recipientGeneration) return
     recipientsLoading.value = false
     if (Array.isArray(res?.data?.groups) && Array.isArray(res?.data?.users)) {
       groups.value = res.data.groups.map(item => {

@@ -40,7 +40,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res := service.AllService.AddressBookService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AddressBookService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
@@ -60,6 +60,10 @@ func (ct *AddressBook) List(c *gin.Context) {
 		}
 		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 
 	abCIds := make([]uint, 0)
 	for _, ab := range res.AddressBooks {
