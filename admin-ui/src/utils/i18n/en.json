@@ -1643,5 +1643,8 @@
   "GithubGenerateKey": "Generate new key",
   "GithubSyncKey": "Push to GitHub Secrets",
   "GithubTestConnection": "Test connection",
-  "GithubDispatchTest": "Trigger test build"
+  "GithubDispatchTest": "Trigger test build",
+  "BuilderPresetsLoadFailed": "Could not refresh presets.",
+  "BuilderHistoryLoadFailed": "Could not refresh build history. Displayed records may be outdated.",
+  "Retry": "Retry"
 }

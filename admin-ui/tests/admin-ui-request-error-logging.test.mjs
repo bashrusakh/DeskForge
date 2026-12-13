@@ -282,6 +282,8 @@ function customClientFixture (apis) {
     fetchConfig: apis.fetchConfig,
     applyServerConfigDefaults: () => {},
     builds: ref([]),
+    buildsError: ref(false),
+    presetsError: ref(false),
     total: ref(0),
     loading: ref(false),
     presets: ref([]),

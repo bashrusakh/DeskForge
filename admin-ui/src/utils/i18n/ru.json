@@ -1331,5 +1331,8 @@
   "GithubGenerateKey": "Создать новый ключ",
   "GithubSyncKey": "Отправить в GitHub Secrets",
   "GithubTestConnection": "Проверить подключение",
-  "GithubDispatchTest": "Запустить тестовую сборку"
+  "GithubDispatchTest": "Запустить тестовую сборку",
+  "BuilderPresetsLoadFailed": "Не удалось обновить пресеты.",
+  "BuilderHistoryLoadFailed": "Не удалось обновить историю сборок. Отображаемые данные могут быть устаревшими.",
+  "Retry": "Повторить"
 }
