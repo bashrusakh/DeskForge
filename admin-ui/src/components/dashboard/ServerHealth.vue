@@ -32,20 +32,17 @@
     <div class="card">
       <div class="card-header">
         <span>{{ T('DashboardRelayActivity') }}</span>
-        <span class="pulse-label" v-if="loading">{{ T('DashboardLoading') }}</span>
-        <span class="pulse-label error" v-else-if="error">
+        <span class="pulse-label error" v-if="error">
           <span class="pulse-dot-sm error"></span>
           {{ T('FailedToLoad') }}
         </span>
+        <span class="pulse-label" v-else-if="!hasSettled">{{ T('DashboardLoading') }}</span>
         <span class="pulse-label" v-else>
           <span class="pulse-dot-sm"></span>
           {{ T('DashboardRefreshCadence', { seconds: 15 }) }}
         </span>
       </div>
-      <div class="card-body" v-loading="loading">
-        <div v-if="loading" role="status">{{ T('DashboardLoading') }}</div>
-        <div v-else-if="error" role="status">{{ T('FailedToLoad') }}</div>
-        <template v-else>
+      <div class="card-body">
         <div class="sessions-bw-row">
           <div>
             <div class="stat-label-sm">{{ T('DashboardActiveSessions') }}</div>
@@ -80,7 +77,7 @@
         </div>
 
         <div v-if="usage === null" class="top-connections-empty" role="status">
-          {{ T('DashboardTelemetryUnavailable') }}
+          {{ T(hasSettled ? 'DashboardTelemetryUnavailable' : 'DashboardLoading') }}
         </div>
         <div v-else-if="usage.length" class="top-connections">
           <div class="top-connections-header">
@@ -105,7 +102,6 @@
         <div v-else class="top-connections-empty">
           {{ T('DashboardNoConnections') }}
         </div>
-        </template>
       </div>
       <div class="card-footer">
         <div class="timer">
@@ -147,6 +143,7 @@ export default defineComponent({
     const usage = ref(null)
     const extraCount = ref(0)
     const loading = ref(false)
+    const hasSettled = ref(false)
     const error = ref(false)
     const idPort = ref(null)
     const relayPort = ref(null)
@@ -166,8 +163,6 @@ export default defineComponent({
     const load = async () => {
       if (loading.value) return
       loading.value = true
-      error.value = false
-      clearSnapshot()
       try {
         const res = await fetchHealth()
         const d = res?.data
@@ -184,11 +179,13 @@ export default defineComponent({
         currentPeakKbps.value = knownNumber(d.current_peak_kbps)
         usage.value = activeConnections.value !== null && Array.isArray(d.usage) ? d.usage : null
         extraCount.value = usage.value === null ? 0 : Math.max(0, activeConnections.value - usage.value.length)
+        error.value = false
       } catch (e) {
         console.error('Failed to load server health:', e?.message || String(e))
         clearSnapshot()
         error.value = true
       } finally {
+        hasSettled.value = true
         loading.value = false
         countdown.value = REFRESH_SECONDS
       }
@@ -258,7 +255,7 @@ export default defineComponent({
     return {
       idOnline, relayOnline, activeConnections,
       totalBW, singleBW, limitSpeed,
-      usage, extraCount, loading, error,
+      usage, extraCount, loading, hasSettled, error,
       currentTotalKbps, currentPeakKbps,
       idPort, relayPort,
       countdown, refreshNow,

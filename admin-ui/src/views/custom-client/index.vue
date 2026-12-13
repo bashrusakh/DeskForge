@@ -1424,9 +1424,12 @@ export default defineComponent({
       },
     }
 
+    let silentBuildsPending = false
+
     // B-017: при silent=true не дёргаем спиннер — для фонового поллинга.
     const loadBuilds = async (silent = false) => {
-      if (!lifecycleGuard.mounted || (silent && loading.value)) return null
+      if (!lifecycleGuard.mounted || (silent && (loading.value || silentBuildsPending))) return null
+      if (silent) silentBuildsPending = true
       const generation = lifecycleGuard.start('builds')
       if (!silent) {
         loading.value = true
@@ -1449,6 +1452,7 @@ export default defineComponent({
           console.error('Failed to load custom builds:', e?.message || String(e))
         }
       } finally {
+        if (silent) silentBuildsPending = false
         if (lifecycleGuard.isCurrent('builds', generation) && !silent) loading.value = false
       }
       if (lifecycleGuard.isCurrent('builds', generation)) ensurePolling()
