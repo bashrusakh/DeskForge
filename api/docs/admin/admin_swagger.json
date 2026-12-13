@@ -3302,7 +3302,7 @@
         },
         "/admin/login": {
             "post": {
-                "description": "Public pre-authentication route for administrator credentials; it returns the admin access-token payload on success.",
+                "description": "Returns a session for an unenrolled account, or mfa_required and an opaque challenge (no token) for an enrolled account. Complete the challenge at /admin/login/2fa.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3336,7 +3336,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/admin.LoginPayload"
+                                            "$ref": "#/definitions/admin.LoginResult"
                                         }
                                     }
                                 }
@@ -3373,6 +3373,52 @@
                         "description": "Login options could not be read",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/login/2fa": {
+            "post": {
+                "description": "Public pre-authentication route. Submit the short-lived challenge and an authenticator or recovery code. A session is issued only on success. Verification failures use a nonzero response envelope code.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Complete two-factor login",
+                "parameters": [
+                    {
+                        "description": "Two-factor login proof",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.MFAVerifyForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/admin.LoginPayload"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 }
@@ -5591,7 +5637,7 @@
         },
         "/admin/oidc/auth-query": {
             "get": {
-                "description": "Public pre-authentication route exchanging the OIDC state code and provider callback values for an admin login payload.",
+                "description": "Exchanges completed OIDC state for a session, or mfa_required and an opaque challenge (no token). Complete the challenge at /admin/login/2fa.",
                 "produces": [
                     "application/json"
                 ],
@@ -5611,7 +5657,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/admin.LoginPayload"
+                                            "$ref": "#/definitions/admin.LoginResult"
                                         }
                                     }
                                 }
@@ -6768,6 +6814,193 @@
                 }
             }
         },
+        "/admin/user/2fa": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Returns whether the current account has enrolled and whether the secret encryption key is configured.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Get account two-factor status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/admin.MFAStatusPayload"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/user/2fa/disable": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Requires a recent full login. Clears the factor and revokes API sessions.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Disable account two-factor authentication",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/user/2fa/enable": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Requires a recent full login and valid enrollment proof and TOTP. Returns ten one-time recovery codes and revokes API sessions.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Enable account two-factor authentication",
+                "parameters": [
+                    {
+                        "description": "Enrollment proof and authenticator code",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.MFAEnableForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/admin.MFARecoveryPayload"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/user/2fa/recovery": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Requires a recent full login. Returns ten new one-time recovery codes, invalidates the previous codes and revokes API sessions.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Replace account recovery codes",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/admin.MFARecoveryPayload"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/user/2fa/setup": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Requires a recent full login and encryption key. Returns a manual secret, QR image and session-bound enrollment proof.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Start two-factor enrollment",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.MFAEnrollment"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/admin/user/changeCurPwd": {
             "post": {
                 "security": [
@@ -7870,6 +8103,88 @@
                     "type": "string"
                 },
                 "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.LoginResult": {
+            "type": "object",
+            "properties": {
+                "avatar": {
+                    "type": "string"
+                },
+                "challenge": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "has_local_password": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "mfa_required": {
+                    "type": "boolean"
+                },
+                "nickname": {
+                    "type": "string"
+                },
+                "route_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "token": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.MFAEnableForm": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "proof": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.MFARecoveryPayload": {
+            "type": "object",
+            "properties": {
+                "recovery_codes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "admin.MFAStatusPayload": {
+            "type": "object",
+            "properties": {
+                "configured": {
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "admin.MFAVerifyForm": {
+            "type": "object",
+            "properties": {
+                "challenge": {
+                    "type": "string"
+                },
+                "code": {
                     "type": "string"
                 }
             }
@@ -9619,6 +9934,20 @@
                     "type": "string"
                 },
                 "path": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.MFAEnrollment": {
+            "type": "object",
+            "properties": {
+                "proof": {
+                    "type": "string"
+                },
+                "qr": {
+                    "type": "string"
+                },
+                "secret": {
                     "type": "string"
                 }
             }

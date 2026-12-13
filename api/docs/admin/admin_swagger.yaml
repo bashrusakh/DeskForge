@@ -248,6 +248,59 @@ definitions:
       username:
         type: string
     type: object
+  admin.LoginResult:
+    properties:
+      avatar:
+        type: string
+      challenge:
+        type: string
+      email:
+        type: string
+      has_local_password:
+        type: boolean
+      id:
+        type: integer
+      mfa_required:
+        type: boolean
+      nickname:
+        type: string
+      route_names:
+        items:
+          type: string
+        type: array
+      token:
+        type: string
+      username:
+        type: string
+    type: object
+  admin.MFAEnableForm:
+    properties:
+      code:
+        type: string
+      proof:
+        type: string
+    type: object
+  admin.MFARecoveryPayload:
+    properties:
+      recovery_codes:
+        items:
+          type: string
+        type: array
+    type: object
+  admin.MFAStatusPayload:
+    properties:
+      configured:
+        type: boolean
+      enabled:
+        type: boolean
+    type: object
+  admin.MFAVerifyForm:
+    properties:
+      challenge:
+        type: string
+      code:
+        type: string
+    type: object
   admin.OauthConfirmForm:
     properties:
       code:
@@ -1408,6 +1461,15 @@ definitions:
       commit_sha:
         type: string
       path:
+        type: string
+    type: object
+  service.MFAEnrollment:
+    properties:
+      proof:
+        type: string
+      qr:
+        type: string
+      secret:
         type: string
     type: object
   service.WorkflowTagOption:
@@ -3454,8 +3516,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: Public pre-authentication route for administrator credentials;
-        it returns the admin access-token payload on success.
+      description: Returns a session for an unenrolled account, or mfa_required and an opaque challenge (no token) for an enrolled account. Complete the challenge at /admin/login/2fa.
       parameters:
       - description: Admin login credentials payload
         in: body
@@ -3466,16 +3527,16 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
+        '200':
           description: OK
           schema:
             allOf:
             - $ref: '#/definitions/response.Response'
             - properties:
                 data:
-                  $ref: '#/definitions/admin.LoginPayload'
+                  $ref: '#/definitions/admin.LoginResult'
               type: object
-        "500":
+        '500':
           description: Internal Server Error
           schema:
             $ref: '#/definitions/response.Response'
@@ -3498,6 +3559,33 @@ paths:
           schema:
             $ref: '#/definitions/response.Response'
       summary: Get admin login options
+      tags:
+      - Auth
+  /admin/login/2fa:
+    post:
+      consumes:
+      - application/json
+      description: Public pre-authentication route. Submit the short-lived challenge and an authenticator or recovery code. A session is issued only on success. Verification failures use a nonzero response envelope code.
+      parameters:
+      - description: Two-factor login proof
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.MFAVerifyForm'
+      produces:
+      - application/json
+      responses:
+        '200':
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/admin.LoginPayload'
+              type: object
+      summary: Complete two-factor login
       tags:
       - Auth
   /admin/login_log/batchDelete:
@@ -4834,21 +4922,20 @@ paths:
       - Oauth
   /admin/oidc/auth-query:
     get:
-      description: Public pre-authentication route exchanging the OIDC state code
-        and provider callback values for an admin login payload.
+      description: Exchanges completed OIDC state for a session, or mfa_required and an opaque challenge (no token). Complete the challenge at /admin/login/2fa.
       produces:
       - application/json
       responses:
-        "200":
+        '200':
           description: OK
           schema:
             allOf:
             - $ref: '#/definitions/response.Response'
             - properties:
                 data:
-                  $ref: '#/definitions/admin.LoginPayload'
+                  $ref: '#/definitions/admin.LoginResult'
               type: object
-        "400":
+        '400':
           description: OIDC authorization query failed
           schema:
             $ref: '#/definitions/response.ErrorResponse'
@@ -5528,6 +5615,110 @@ paths:
       - token: []
       tags:
       - ""
+  /admin/user/2fa:
+    get:
+      description: Returns whether the current account has enrolled and whether the secret encryption key is configured.
+      produces:
+      - application/json
+      responses:
+        '200':
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/admin.MFAStatusPayload'
+              type: object
+      security:
+      - token: []
+      summary: Get account two-factor status
+      tags:
+      - Auth
+  /admin/user/2fa/disable:
+    post:
+      description: Requires a recent full login. Clears the factor and revokes API sessions.
+      produces:
+      - application/json
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Disable account two-factor authentication
+      tags:
+      - Auth
+  /admin/user/2fa/enable:
+    post:
+      consumes:
+      - application/json
+      description: Requires a recent full login and valid enrollment proof and TOTP. Returns ten one-time recovery codes and revokes API sessions.
+      parameters:
+      - description: Enrollment proof and authenticator code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.MFAEnableForm'
+      produces:
+      - application/json
+      responses:
+        '200':
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/admin.MFARecoveryPayload'
+              type: object
+      security:
+      - token: []
+      summary: Enable account two-factor authentication
+      tags:
+      - Auth
+  /admin/user/2fa/recovery:
+    post:
+      description: Requires a recent full login. Returns ten new one-time recovery codes, invalidates the previous codes and revokes API sessions.
+      produces:
+      - application/json
+      responses:
+        '200':
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/admin.MFARecoveryPayload'
+              type: object
+      security:
+      - token: []
+      summary: Replace account recovery codes
+      tags:
+      - Auth
+  /admin/user/2fa/setup:
+    post:
+      description: Requires a recent full login and encryption key. Returns a manual secret, QR image and session-bound enrollment proof.
+      produces:
+      - application/json
+      responses:
+        '200':
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.MFAEnrollment'
+              type: object
+      security:
+      - token: []
+      summary: Start two-factor enrollment
+      tags:
+      - Auth
   /admin/user/changeCurPwd:
     post:
       consumes:

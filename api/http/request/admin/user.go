@@ -96,3 +96,13 @@ type RegisterForm struct {
 type UserTokenBatchDeleteForm struct {
 	Ids []uint `json:"ids" validate:"required"`
 }
+
+type MFAVerifyForm struct {
+	Challenge string `json:"challenge"`
+	Code      string `json:"code"`
+}
+
+type MFAEnableForm struct {
+	Proof string `json:"proof"`
+	Code  string `json:"code"`
+}

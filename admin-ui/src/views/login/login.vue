@@ -129,10 +129,10 @@
     }
   }
   const cancelMFA = () => {
+    if (mfaBusy.value) return
     mfaChallenge.value = ''
     mfaCode.value = ''
-    options.splice(0)
-    loadLoginOptions()
+    return loadLoginOptions(false)
   }
   const login = async () => {
     if (loginBusy.value || mfaChallenge.value) return
@@ -186,17 +186,16 @@
 
   const allowRegister = ref(false)
   const disablePwd = ref(false)
-  const loadLoginOptions = async () => {
+  const loadLoginOptions = async (allowAutoOIDC = true) => {
     try {
       const res = await loginOptions().catch(_ => false)
       if (!res || !res.data) return console.error('No valid response received')
-      res.data.ops.map(option => (options.push({ name: option }))) // 创建新的对象数组
-      if (res.data.auto_oidc) {
-        // 如果有自动OIDC登录选项，直接调用第一个
-        handleOIDCLogin(res.data.ops[0])
-      }
+      options.splice(0, options.length, ...res.data.ops.map(name => ({ name })))
       disablePwd.value = res.data.disable_pwd
       allowRegister.value = res.data.register
+      if (allowAutoOIDC && res.data.auto_oidc && res.data.ops.length === 1) {
+        handleOIDCLogin(res.data.ops[0])
+      }
       if (res.data.need_captcha) {
         loadCaptcha()
       }
