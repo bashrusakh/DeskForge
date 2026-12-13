@@ -88,6 +88,14 @@ func (q SortQuery) CollectionOrder(allowOwner bool) (clause.OrderBy, error) {
 	return order, nil
 }
 
+// ShareRecordOrder allows the computed absolute expiry only on share lists.
+func (q SortQuery) ShareRecordOrder() (clause.OrderBy, error) {
+	if q.SortBy == "expires_at" {
+		return q.resolve(map[string]string{"expires_at": "expires_at"}, "created_at", "id")
+	}
+	return q.HistoryOrder(false, false)
+}
+
 func (q SortQuery) HistoryOrder(allowClose, allowExpiry bool) (clause.OrderBy, error) {
 	allowed := map[string]string{"created_at": "created_at"}
 	if allowClose {

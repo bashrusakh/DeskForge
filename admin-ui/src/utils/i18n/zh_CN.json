@@ -1642,5 +1642,8 @@
   },
   "Retry": {
     "One": "重试"
+  },
+  "ShareDuration": {
+    "One": "有效时长"
   }
 }

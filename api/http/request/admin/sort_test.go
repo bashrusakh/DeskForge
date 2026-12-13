@@ -156,3 +156,21 @@ func TestHistoryOrder(t *testing.T) {
 		t.Fatalf("unexpected expiry order: %+v, %v", order, err)
 	}
 }
+
+func TestShareRecordOrder(t *testing.T) {
+	for _, query := range []SortQuery{
+		{SortBy: "expire"}, {SortBy: "share_token"}, {SortBy: "expires_at", SortOrder: "desc; DROP TABLE users"},
+	} {
+		if _, err := query.ShareRecordOrder(); err == nil {
+			t.Fatalf("accepted invalid share sort: %+v", query)
+		}
+	}
+	order, err := (SortQuery{SortBy: "expires_at", SortOrder: "desc"}).ShareRecordOrder()
+	if err != nil || len(order.Columns) != 2 || order.Columns[0].Column.Name != "expires_at" || !order.Columns[0].Desc || order.Columns[1].Column.Name != "id" {
+		t.Fatalf("unexpected share expiry order: %+v, %v", order, err)
+	}
+	order, err = (SortQuery{}).ShareRecordOrder()
+	if err != nil || order.Columns[0].Column.Name != "created_at" || !order.Columns[0].Desc {
+		t.Fatalf("unexpected share default order: %+v, %v", order, err)
+	}
+}

@@ -31,6 +31,29 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default) |
 | `/ws/id`, `/ws/relay` | Same-origin WebSocket gateway to local HBBS/HBBR; enabled by standalone HTTPS or `DESKFORGE_WS_PROXY=1` |
 
+## Local server commands
+
+The API sends commands to the HBBS/HBBR loopback control ports. Responses are
+plain text terminated by connection closure. A successful empty response is
+valid; timeouts, read failures and responses larger than 1 MiB are errors and
+must not be treated as partial successes. IPv4 fallback is connection-only:
+once connected, the API does not replay a failed exchange because a mutation
+may already have been applied. Inspect the current server state before retrying
+an operation with an unknown outcome.
+
+## Shared-session lists
+
+The admin and personal share-record list endpoints accept `sort_by=expires_at`
+with `sort_order=asc` or `desc`. Expiry is the stored creation time plus the
+duration `expire` (seconds); it is returned as `expires_at` (Unix seconds).
+Unlimited links (`expire=0`) and unavailable expiry values have a null timestamp
+and sort last in either direction. New shares accept only nonnegative durations
+representable by Go's time.Duration (up to 9223372036 seconds). Existing finite
+shares with an invalid duration or missing creation time are rejected at access;
+unlimited shares retain their existing behavior. Equal expiry seconds are ordered by ID.
+The default remains newest creation first, and ownership filters apply before
+sorting and pagination. The response never includes share tokens or passwords.
+
 ## Dashboard statistics
 
 Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`
