@@ -2,6 +2,7 @@ package service
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -54,8 +55,8 @@ func TestAccountAdminInvariant(t *testing.T) {
 		"delete with stale role": func() error { return svc.Delete(&stale) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := mutate(); err == nil {
-				t.Fatal("removed the last active administrator")
+			if err := mutate(); err == nil || !strings.Contains(err.Error(), "last active admin") {
+				t.Fatalf("expected last-active-admin rejection, got %v", err)
 			}
 			var current model.User
 			if err := db.First(&current, active.Id).Error; err != nil || !svc.IsAdmin(&current) || current.Status != model.COMMON_STATUS_ENABLE {
@@ -66,6 +67,10 @@ func TestAccountAdminInvariant(t *testing.T) {
 	if err := svc.Update(&model.User{IdModel: active.IdModel, Nickname: "updated"}); err != nil {
 		t.Fatalf("metadata-only update rejected: %v", err)
 	}
+	var saved model.User
+	if err := db.First(&saved, active.Id).Error; err != nil || saved.Nickname != "updated" || !svc.IsAdmin(&saved) || saved.Status != model.COMMON_STATUS_ENABLE {
+		t.Fatalf("metadata-only update changed availability or failed to persist: %v", err)
+	}
 	if err := svc.Update(&model.User{IdModel: active.IdModel, Status: 99}); err == nil {
 		t.Fatal("unknown status accepted")
 	}
@@ -74,6 +79,17 @@ func TestAccountAdminInvariant(t *testing.T) {
 	}
 	if err := svc.UpdateStatus(disabled.Id, model.COMMON_STATUS_ENABLE); err != nil {
 		t.Fatal(err)
+	}
+	extra := &model.User{Username: "extra", IsAdmin: &admin, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(extra).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(extra); err != nil {
+		t.Fatalf("deleting an administrator when others are active failed: %v", err)
+	}
+	var deleted int64
+	if err := db.Model(&model.User{}).Where("id = ?", extra.Id).Count(&deleted).Error; err != nil || deleted != 0 {
+		t.Fatalf("permitted deletion did not remove account: %v", err)
 	}
 	// Both calls would be safe in isolation with two active admins. Only one
 	// may succeed when they race, even though they use different write paths.
