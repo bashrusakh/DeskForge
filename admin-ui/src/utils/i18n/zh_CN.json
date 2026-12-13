@@ -1675,5 +1675,53 @@
   },
   "MFARegenerateNotice": {
     "One": "替换所有现有恢复代码？所有 API 会话将被撤销。"
+  },
+  "ProfileSettings": {
+    "One": "我的账户"
+  },
+  "ProfileDetails": {
+    "One": "账户信息"
+  },
+  "ProfileDisplayName": {
+    "One": "显示名称"
+  },
+  "ProfileEmail": {
+    "One": "电子邮件"
+  },
+  "ProfilePasswordHelp": {
+    "One": "管理用于登录账户的本地密码。"
+  },
+  "ProfileSignInMethods": {
+    "One": "已连接的登录方式"
+  },
+  "ProfileSignInMethodsHelp": {
+    "One": "连接或断开外部身份提供商。在其他窗口完成登录后刷新列表。"
+  },
+  "ProfileProvidersLoading": {
+    "One": "正在加载登录方式…"
+  },
+  "ProfileProvidersError": {
+    "One": "无法加载登录方式，请刷新重试。"
+  },
+  "ProfileNoProviders": {
+    "One": "未配置提供商"
+  },
+  "ProfileNoProvidersHelp": {
+    "One": "外部身份提供商由管理员配置。"
+  },
+  "ProfileProviderConnected": {
+    "One": "已连接"
+  },
+  "ProfileProviderDisconnected": {
+    "One": "未连接"
+  },
+  "ProfileConnectProvider": {
+    "One": "连接"
+  },
+  "ProfileDisconnectProvider": {
+    "One": "断开"
+  },
+  "ProfileDisconnectConfirm": {
+    "One": "从你的账户断开 {provider}？"
   }
 }
