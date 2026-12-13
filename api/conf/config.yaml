@@ -48,8 +48,10 @@ rustdesk:
   id-server: "192.168.1.66:21116"
   relay-server: "192.168.1.66:21117"
   api-server: "http://127.0.0.1:21114"
-  # Optional external/public addresses used only to prefill the Custom Client
-  # Builder's server fields; distinct from the operational trio above.
+  # Optional public addresses for the Custom Client Builder's server-field prefills.
+  # Unset prefills fall back to their operational values.
+  # public-api-server also supplies the origin for runner-fetched branding assets;
+  # it must be publicly reachable for that purpose, with no operational fallback.
   public-id-server: ""
   public-relay-server: ""
   public-api-server: ""

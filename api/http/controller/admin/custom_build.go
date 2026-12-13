@@ -1464,7 +1464,7 @@ func validateDownloadArchive(ctx context.Context, archivePath string) error {
 }
 
 // submitBuild sends every production custom build to the configured GitHub
-// provider. Frozen manual builders are intentionally outside this API path.
+// provider.
 func (ct *CustomBuild) submitBuild(b *model.CustomBuild, config service.GithubBuildConfigSnapshot, dispatchParams map[string]any) error {
 	if err := service.RequireProductionBuildCapability(b.Platform); err != nil {
 		return err

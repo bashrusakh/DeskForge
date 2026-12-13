@@ -356,7 +356,7 @@ func (o *Oauth) Delete(c *gin.Context) {
 	}
 	u := service.AllService.OauthService.InfoById(f.Id)
 	if u.Id > 0 {
-		// AU-L-007: не удаляем провайдер, если через него привязаны аккаунты —
+		// Не удаляем провайдер, если через него привязаны аккаунты —
 		// иначе у этих пользователей пропадёт способ входа. Сначала отвязать.
 		if bound := service.AllService.OauthService.CountBoundUsers(u.Op); bound > 0 {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+
