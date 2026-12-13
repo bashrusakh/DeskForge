@@ -73,7 +73,7 @@
                 </div>
               </div>
               <div class="bw-footnote">
-                Downgrade threshold: {{ fmtMbps(limitSpeed) }}
+                Reduced speed limit: {{ fmtMbps(limitSpeed) }}
               </div>
             </div>
           </div>
@@ -200,7 +200,8 @@ export default defineComponent({
     }
 
     const fmtDuration = (seconds) => {
-      if (!seconds) return '-'
+      if (knownNumber(seconds) === null) return '—'
+      if (seconds < 60) return `${seconds}s`
       const h = Math.floor(seconds / 3600)
       const m = Math.floor((seconds % 3600) / 60)
       if (h > 0) return `${h}h ${m}m`
@@ -208,13 +209,14 @@ export default defineComponent({
     }
 
     const fmtTotal = (mb) => {
-      if (!mb) return '-'
+      if (knownNumber(mb) === null) return '—'
       if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB'
-      return Math.round(mb) + ' MB'
+      return Number(mb.toFixed(2)) + ' MB'
     }
 
     const fmtSpeed = (kbps) => {
-      if (!kbps) return '0 kb/s'
+      if (knownNumber(kbps) === null) return '—'
+      if (kbps === 0) return '0 kb/s'
       if (kbps >= 1024) return (kbps / 1024).toFixed(1) + ' Mb/s'
       return kbps.toFixed(1) + ' kb/s'
     }

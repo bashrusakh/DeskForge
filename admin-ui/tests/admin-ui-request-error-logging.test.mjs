@@ -322,13 +322,15 @@ function customClientFixture (apis) {
 // src/components/dashboard/ServerHealth.vue — the dashboard/health poll.
 const serverHealthSource = readSource('../src/components/dashboard/ServerHealth.vue')
 const serverHealthSlice = between(serverHealthSource,
-  '    const REFRESH_SECONDS = 15', '\n    const refreshNow = () => {')
+  '    const REFRESH_SECONDS = 15', '\n    onMounted(() => {')
+const dashboardStateSource = readSource('../src/utils/dashboardState.js')
+const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateSource).toString('base64'))
 
 function serverHealthFixture (fetchHealth) {
   const { calls, console } = makeConsole()
-  const context = { ref, console, calls, T: value => value, fetchHealth }
+  const context = { ref, console, calls, T: value => value, fetchHealth, knownNumber }
   vm.createContext(context)
-  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load };', context)
+  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load, idOnline, activeConnections, usage, loading, error, fmtDuration, fmtTotal, fmtSpeed };', context)
   return context
 }
 
@@ -540,6 +542,37 @@ test('the server-health poll failure does not log the raw axios error', async ()
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/health')
   assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/health')
   assertNoRawErrorArgument(serverHealthSlice, 'dashboard/health')
+})
+
+test('server health preserves measured zero, clears a failed snapshot, and prevents overlapping requests', async () => {
+  let calls = 0
+  let finish
+  const ctx = serverHealthFixture(() => {
+    calls++
+    if (calls > 1) return Promise.reject(axiosErrorWithSecrets())
+    return new Promise(resolve => { finish = resolve })
+  })
+  const pending = ctx.api.load()
+  await ctx.api.load()
+  assert.equal(calls, 1)
+  finish({ data: { id_server: { online: true }, active_connections: 0, usage: [] } })
+  await pending
+  assert.equal(ctx.api.idOnline.value, true)
+  assert.equal(ctx.api.activeConnections.value, 0)
+  assert.equal(ctx.api.usage.value.length, 0)
+  assert.equal(ctx.api.error.value, false)
+  assert.equal(ctx.api.fmtDuration(0), '0s')
+  assert.equal(ctx.api.fmtTotal(0), '0 MB')
+  assert.equal(ctx.api.fmtTotal(0.01), '0.01 MB')
+  assert.equal(ctx.api.fmtSpeed(0), '0 kb/s')
+  assert.equal(ctx.api.fmtTotal(null), '—')
+  assert.equal(ctx.api.fmtSpeed(null), '—')
+  await ctx.api.load()
+  assert.equal(ctx.api.error.value, true)
+  assert.equal(ctx.api.idOnline.value, null)
+  assert.equal(ctx.api.activeConnections.value, null)
+  assert.equal(ctx.api.usage.value, null)
+  assert.equal(ctx.api.loading.value, false)
 })
 
 test('the dashboard load failure does not log the raw axios error', async () => {
