@@ -1306,6 +1306,315 @@
   "CommandConfirmSend": {
     "One": "Отправить команду на {target}?"
   },
+  "DashboardOverview": {
+    "One": "Обзор"
+  },
+  "DashboardIdInventory": {
+    "One": "Устройства ID-сервера"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "ID, зарегистрированные в hbbs независимо от входа в API."
+  },
+  "DashboardApiInventory": {
+    "One": "Устройства API"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "Устройства, отправляющие данные в API; онлайн за последние 5 минут."
+  },
+  "DashboardAccountActivity": {
+    "One": "Учётные записи и активность входов"
+  },
+  "DashboardConnectTitle": {
+    "One": "Подключение к устройству"
+  },
+  "DashboardConnectHelp": {
+    "One": "Введите ID DeskForge для подключения через приложение или веб-клиент."
+  },
+  "DashboardDeviceId": {
+    "One": "ID DeskForge"
+  },
+  "DashboardConnect": {
+    "One": "Подключиться"
+  },
+  "DashboardAccountId": {
+    "One": "Учётная запись №{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "Пароль"
+  },
+  "DashboardLoginFederated": {
+    "One": "Вход через провайдера"
+  },
+  "DashboardClientAdmin": {
+    "One": "Админ-панель"
+  },
+  "DashboardClientNative": {
+    "One": "Приложение"
+  },
+  "DashboardViewHistory": {
+    "One": "Вся история"
+  },
+  "DashboardServerHealth": {
+    "One": "Состояние сервера"
+  },
+  "DashboardRelayActivity": {
+    "One": "Активность Relay"
+  },
+  "DashboardRefreshCadence": {
+    "One": "Обновление каждые {seconds} с"
+  },
+  "DashboardActiveSessions": {
+    "One": "Активные сеансы"
+  },
+  "DashboardBandwidth": {
+    "One": "Текущая пропускная способность"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "Всего"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "Пик на подключение"
+  },
+  "DashboardDowngrade": {
+    "One": "Ограничение сниженной скорости"
+  },
+  "DashboardTopConnections": {
+    "One": "Основные подключения"
+  },
+  "DashboardByTraffic": {
+    "One": "По объёму трафика"
+  },
+  "DashboardDuration": {
+    "One": "Длительность"
+  },
+  "DashboardTraffic": {
+    "One": "Трафик"
+  },
+  "DashboardSpeed": {
+    "One": "Скорость"
+  },
+  "DashboardRelayControls": {
+    "One": "Управление Relay"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ ещё {count} подключений"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} с"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} ч {minutes} мин"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} мин"
+  },
+  "TotalUsers": {
+    "One": "Всего пользователей"
+  },
+  "TotalGroups": {
+    "One": "Всего групп"
+  },
+  "TotalLogins": {
+    "One": "События входа"
+  },
+  "RecentLogins": {
+    "One": "Входы за 24 часа"
+  },
+  "RecentActivity": {
+    "One": "Последняя активность"
+  },
+  "QuickActions": {
+    "One": "Быстрые действия"
+  },
+  "DashboardEndpoint": {
+    "One": "Удалённый адрес"
+  },
+  "DeviceGroups": {
+    "One": "Группы устройств"
+  },
+  "Collections": {
+    "One": "Коллекции"
+  },
+  "HistoryControls": {
+    "One": "Управление историей"
+  },
+  "SessionControls": {
+    "One": "Управление сеансами"
+  },
+  "Filters": {
+    "One": "Фильтры"
+  },
+  "RecordCount": {
+    "One": "Записей: {count}"
+  },
+  "ConnectionHistory": {
+    "One": "История подключений"
+  },
+  "FileTransferHistory": {
+    "One": "История передачи файлов"
+  },
+  "LoginHistory": {
+    "One": "История входов"
+  },
+  "SharedSessions": {
+    "One": "Общие сеансы"
+  },
+  "LoginClient": {
+    "One": "Клиент"
+  },
+  "LoginMethod": {
+    "One": "Способ входа"
+  },
+  "LoginPlatform": {
+    "One": "Платформа / User-Agent"
+  },
+  "DeviceGroup": {
+    "One": "Группа устройств"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "При удалении коллекции также удаляются её устройства и правила доступа."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "Information": {
+    "One": "Информация"
+  },
+  "More": {
+    "One": "Ещё"
+  },
+  "Size": {
+    "One": "Размер"
+  },
+  "View": {
+    "One": "Просмотр"
+  },
+  "ColumnSetting": {
+    "One": "Настройки столбцов"
+  },
+  "Email": {
+    "One": "Email"
+  },
+  "Failed": {
+    "One": "Ошибка"
+  },
+  "IdP": {
+    "One": "Провайдер входа"
+  },
+  "Import": {
+    "One": "Импорт"
+  },
+  "InvalidParam": {
+    "One": "Недопустимое значение: {param}"
+  },
+  "Oauth": {
+    "One": "Провайдер OAuth"
+  },
+  "OperationFailed": {
+    "One": "Операция не выполнена"
+  },
+  "PkceMethod": {
+    "One": "Метод PKCE"
+  },
+  "Success": {
+    "One": "Успешно"
+  },
+  "Tag": {
+    "One": "Тег"
+  },
+  "Token": {
+    "One": "Токен"
+  },
+  "Check your IdP docs, without": {
+    "One": "Сверьтесь с документацией провайдера; без"
+  },
+  "Optional, default is": {
+    "One": "Необязательно, по умолчанию"
+  },
+  "Your IdP Name": {
+    "One": "Название провайдера входа"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "Отфильтруйте подключения перед экспортом или удалением."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "Отфильтруйте передачу файлов перед экспортом или удалением."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "Отфильтруйте входы перед экспортом или удалением."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "Отфильтруйте общие сеансы перед удалением."
+  },
+  "DeviceListHelp": {
+    "One": "Состояние устройств, владельцы и подключение."
+  },
+  "DeviceOnline": {
+    "One": "В сети"
+  },
+  "DeviceOffline": {
+    "One": "Не в сети"
+  },
+  "DeviceLastOnline": {
+    "One": "Последняя активность"
+  },
+  "PageNotFound": {
+    "One": "Страница не найдена"
+  },
+  "BackToDashboard": {
+    "One": "К обзору"
+  },
+  "CollectionsHelp": {
+    "One": "Управление коллекциями устройств и правилами доступа."
+  },
+  "ContactsHelp": {
+    "One": "Управление сохранёнными устройствами, псевдонимами, тегами и подключениями."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "История удалённых подключений, источники, получатели и время."
+  },
+  "FileHistoryHelp": {
+    "One": "История передачи файлов, направление, устройства и время."
+  },
+  "DeviceGroupsHelp": {
+    "One": "Объединение удалённых устройств в группы."
+  },
+  "UserGroupsHelp": {
+    "One": "Управление группами пользователей и доступом к общим ресурсам."
+  },
+  "LoginHistoryHelp": {
+    "One": "История входов по учётным записям, устройствам и времени."
+  },
+  "MyCollectionsHelp": {
+    "One": "Управление своими коллекциями и правилами доступа."
+  },
+  "MyContactsHelp": {
+    "One": "Управление своими сохранёнными устройствами и тегами."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "История входов в вашу учётную запись."
+  },
+  "MyDevicesHelp": {
+    "One": "Просмотр своих устройств и подключение к ним."
+  },
+  "MySharedSessionsHelp": {
+    "One": "Просмотр и отзыв своих ссылок общего доступа."
+  },
+  "MyTagsHelp": {
+    "One": "Управление тегами своих сохранённых устройств."
+  },
+  "SharedSessionsHelp": {
+    "One": "Просмотр и отзыв ссылок общего доступа."
+  },
+  "TagsHelp": {
+    "One": "Группировка сохранённых устройств с помощью цветных тегов."
+  },
+  "UsersHelp": {
+    "One": "Управление учётными записями, группами и доступом."
+  },
+  "PageNotFoundDescription": {
+    "One": "Запрошенная страница не существует или больше недоступна в этой панели управления."
+  },
   "MFATitle": {
     "One": "Двухфакторная аутентификация"
   },

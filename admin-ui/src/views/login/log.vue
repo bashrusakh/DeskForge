@@ -2,13 +2,10 @@
   <div class="monitoring-page">
     <page-header
         :title="T('LoginHistory')"
-        subtitle="Audit sign-ins by user, client, device, IP address, platform, and time."
-        eyebrow="Monitoring"
-        pulse="warning"
+        :subtitle="T('LoginHistoryHelp')"
     />
     <filter-bar
         :title="T('Filters')"
-        :subtitle="T('Narrow login events before exporting or deleting records.')"
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
@@ -17,7 +14,7 @@
         <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </filter-bar>
-    <page-section class="list-body" title="Login events" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('LoginHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
@@ -41,12 +38,12 @@
           :columns="[
             { prop: 'id', label: 'ID', align: 'center', width: 100 },
             { label: T('Owner'), align: 'center', width: 120, slot: 'owner' },
-            { prop: 'client', label: 'client', align: 'center', width: 120 },
+            { prop: 'client', label: T('LoginClient'), align: 'center', width: 120 },
             { label: T('Peer'), align: 'center', slot: 'peer' },
             { prop: 'uuid', label: 'uuid', align: 'center' },
-            { prop: 'ip', label: 'ip', align: 'center', width: 150 },
-            { prop: 'type', label: 'type', align: 'center', width: 100 },
-            { prop: 'platform', label: 'Platform/UA', align: 'center', width: 120, showOverflowTooltip: true },
+            { prop: 'ip', label: 'IP', align: 'center', width: 150 },
+            { prop: 'type', label: T('LoginMethod'), align: 'center', width: 100 },
+            { prop: 'platform', label: T('LoginPlatform'), align: 'center', width: 120, showOverflowTooltip: true },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
           ].map(column => sortableColumn(column, sortFields))"
       >

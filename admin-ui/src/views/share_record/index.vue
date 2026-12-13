@@ -2,19 +2,16 @@
   <div class="monitoring-page">
     <page-header
         :title="T('SharedSessions')"
-        subtitle="Review shared web-client sessions, owners, peer IDs, creation time, and expiration state."
-        eyebrow="Monitoring"
-        pulse="warning"
+        :subtitle="T('SharedSessionsHelp')"
     />
     <filter-bar
         :title="T('Filters')"
-        :subtitle="T('Filter shared sessions before cleanup.')"
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
     >
     </filter-bar>
-    <page-section class="list-body" :title="T('SharedSessions')" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('SharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">

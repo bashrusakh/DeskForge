@@ -1,19 +1,17 @@
 <template>
   <div class="workspace-page">
     <page-header
-        title="My Shared Sessions"
-        subtitle="Review and revoke personal web-client sharing links."
-        eyebrow="Workspace"
-        pulse="warning"
+        :title="T('MySharedSessions')"
+        :subtitle="T('MySharedSessionsHelp')"
     />
-    <page-section class="list-query" title="Session controls" subtitle="Refresh or batch-delete selected personal share records.">
+    <page-section class="list-query" :title="T('SessionControls')">
       <el-form inline label-width="80px">
         <el-form-item>
           <el-button @click="getList">{{ T('Refresh') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="My Shared Sessions" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('MySharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">

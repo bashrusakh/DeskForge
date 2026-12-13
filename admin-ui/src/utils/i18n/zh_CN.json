@@ -1319,6 +1319,297 @@
   "CommandConfirmSend": {
     "One": "向 {target} 发送命令？"
   },
+  "DashboardOverview": {
+    "One": "概览"
+  },
+  "DashboardIdInventory": {
+    "One": "ID 服务器设备"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "在 hbbs 注册的 ID，独立于 API 登录。"
+  },
+  "DashboardApiInventory": {
+    "One": "API 设备"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "向 API 报告的设备；最近五分钟内在线。"
+  },
+  "DashboardAccountActivity": {
+    "One": "账户与登录活动"
+  },
+  "DashboardConnectTitle": {
+    "One": "连接设备"
+  },
+  "DashboardConnectHelp": {
+    "One": "输入 DeskForge ID，通过客户端或网页客户端连接。"
+  },
+  "DashboardDeviceId": {
+    "One": "DeskForge ID"
+  },
+  "DashboardConnect": {
+    "One": "连接"
+  },
+  "DashboardAccountId": {
+    "One": "账户 #{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "密码"
+  },
+  "DashboardLoginFederated": {
+    "One": "联合登录"
+  },
+  "DashboardClientAdmin": {
+    "One": "管理控制台"
+  },
+  "DashboardClientNative": {
+    "One": "原生客户端"
+  },
+  "DashboardViewHistory": {
+    "One": "查看历史"
+  },
+  "DashboardServerHealth": {
+    "One": "服务器状态"
+  },
+  "DashboardRelayActivity": {
+    "One": "中继活动"
+  },
+  "DashboardRefreshCadence": {
+    "One": "每 {seconds} 秒更新"
+  },
+  "DashboardActiveSessions": {
+    "One": "活动会话"
+  },
+  "DashboardBandwidth": {
+    "One": "实时带宽"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "总计"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "单连接峰值"
+  },
+  "DashboardDowngrade": {
+    "One": "降速后的速率限制"
+  },
+  "DashboardTopConnections": {
+    "One": "主要连接"
+  },
+  "DashboardByTraffic": {
+    "One": "按总流量"
+  },
+  "DashboardDuration": {
+    "One": "时长"
+  },
+  "DashboardTraffic": {
+    "One": "流量"
+  },
+  "DashboardSpeed": {
+    "One": "速度"
+  },
+  "DashboardRelayControls": {
+    "One": "中继控制"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ 另有 {count} 个连接"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} 秒"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} 小时 {minutes} 分钟"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} 分钟"
+  },
+  "TotalUsers": {
+    "One": "用户总数"
+  },
+  "TotalGroups": {
+    "One": "组总数"
+  },
+  "TotalLogins": {
+    "One": "登录事件"
+  },
+  "RecentLogins": {
+    "One": "24 小时登录"
+  },
+  "RecentActivity": {
+    "One": "最近活动"
+  },
+  "QuickActions": {
+    "One": "快捷操作"
+  },
+  "DashboardEndpoint": {
+    "One": "远程端点"
+  },
+  "DeviceGroups": {
+    "One": "设备组"
+  },
+  "Collections": {
+    "One": "集合"
+  },
+  "HistoryControls": {
+    "One": "历史记录操作"
+  },
+  "SessionControls": {
+    "One": "会话操作"
+  },
+  "Filters": {
+    "One": "筛选条件"
+  },
+  "RecordCount": {
+    "One": "记录数：{count}"
+  },
+  "ConnectionHistory": {
+    "One": "连接历史"
+  },
+  "FileTransferHistory": {
+    "One": "文件传输历史"
+  },
+  "LoginHistory": {
+    "One": "登录历史"
+  },
+  "SharedSessions": {
+    "One": "共享会话"
+  },
+  "LoginClient": {
+    "One": "客户端"
+  },
+  "LoginMethod": {
+    "One": "登录方式"
+  },
+  "LoginPlatform": {
+    "One": "平台／用户代理"
+  },
+  "DeviceGroup": {
+    "One": "设备组"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "删除集合会永久删除其中保存的设备和共享规则."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "More": {
+    "One": "更多"
+  },
+  "Size": {
+    "One": "大小"
+  },
+  "ColumnSetting": {
+    "One": "列设置"
+  },
+  "Failed": {
+    "One": "失败"
+  },
+  "IdP": {
+    "One": "身份提供商"
+  },
+  "InvalidParam": {
+    "One": "无效值：{param}"
+  },
+  "Oauth": {
+    "One": "OAuth 提供商"
+  },
+  "OperationFailed": {
+    "One": "操作失败"
+  },
+  "PkceMethod": {
+    "One": "PKCE 方法"
+  },
+  "Success": {
+    "One": "成功"
+  },
+  "Tag": {
+    "One": "标签"
+  },
+  "Token": {
+    "One": "令牌"
+  },
+  "Your IdP Name": {
+    "One": "身份提供商名称"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "导出或清理前筛选连接事件."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "导出或清理前筛选文件传输记录."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "导出或删除前筛选登录事件."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "清理前筛选共享会话."
+  },
+  "DeviceListHelp": {
+    "One": "设备状态、所有者和连接操作."
+  },
+  "DeviceOnline": {
+    "One": "在线"
+  },
+  "DeviceOffline": {
+    "One": "离线"
+  },
+  "DeviceLastOnline": {
+    "One": "最近在线"
+  },
+  "PageNotFound": {
+    "One": "页面不存在"
+  },
+  "BackToDashboard": {
+    "One": "返回概览"
+  },
+  "CollectionsHelp": {
+    "One": "管理已保存的设备集合及其共享规则."
+  },
+  "ContactsHelp": {
+    "One": "管理已保存的设备、别名、标签和连接."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "查看远程连接的来源、目标和时间."
+  },
+  "FileHistoryHelp": {
+    "One": "查看文件传输方向、设备和时间."
+  },
+  "DeviceGroupsHelp": {
+    "One": "将远程设备组织成组."
+  },
+  "UserGroupsHelp": {
+    "One": "管理用户组及共享资源访问权限."
+  },
+  "LoginHistoryHelp": {
+    "One": "按账户、设备和时间查看登录事件."
+  },
+  "MyCollectionsHelp": {
+    "One": "管理自己的集合和共享规则."
+  },
+  "MyContactsHelp": {
+    "One": "管理自己保存的设备和标签."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "查看与自己账户关联的登录事件."
+  },
+  "MyDevicesHelp": {
+    "One": "查看并连接自己的设备."
+  },
+  "MySharedSessionsHelp": {
+    "One": "查看和撤销自己的网页客户端共享链接."
+  },
+  "MyTagsHelp": {
+    "One": "管理已保存设备的标签."
+  },
+  "SharedSessionsHelp": {
+    "One": "查看并撤销网页客户端共享链接."
+  },
+  "TagsHelp": {
+    "One": "使用颜色标签组织已保存的设备."
+  },
+  "UsersHelp": {
+    "One": "管理账户、组成员身份和访问权限."
+  },
+  "PageNotFoundDescription": {
+    "One": "请求的页面不存在或已无法在此管理控制台中访问。"
+  },
   "MFATitle": {
     "One": "双因素认证"
   },

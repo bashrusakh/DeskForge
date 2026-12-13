@@ -1624,6 +1624,276 @@
   "CommandConfirmSend": {
     "One": "Send command to {target}?"
   },
+  "DashboardOverview": {
+    "One": "Overview"
+  },
+  "DashboardIdInventory": {
+    "One": "ID server inventory"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "IDs registered with hbbs, independent of API login."
+  },
+  "DashboardApiInventory": {
+    "One": "API device inventory"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "Devices reporting to the API; online within the last five minutes."
+  },
+  "DashboardAccountActivity": {
+    "One": "Accounts and login activity"
+  },
+  "DashboardConnectTitle": {
+    "One": "Connect to a device"
+  },
+  "DashboardConnectHelp": {
+    "One": "Enter a DeskForge ID to open the native or web client."
+  },
+  "DashboardDeviceId": {
+    "One": "DeskForge ID"
+  },
+  "DashboardConnect": {
+    "One": "Connect"
+  },
+  "DashboardAccountId": {
+    "One": "Account #{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "Password"
+  },
+  "DashboardLoginFederated": {
+    "One": "Federated sign-in"
+  },
+  "DashboardClientAdmin": {
+    "One": "Admin console"
+  },
+  "DashboardClientNative": {
+    "One": "Native client"
+  },
+  "DashboardViewHistory": {
+    "One": "View history"
+  },
+  "DashboardServerHealth": {
+    "One": "Server health"
+  },
+  "DashboardRelayActivity": {
+    "One": "Relay activity"
+  },
+  "DashboardRefreshCadence": {
+    "One": "Updated every {seconds} s"
+  },
+  "DashboardActiveSessions": {
+    "One": "Active sessions"
+  },
+  "DashboardBandwidth": {
+    "One": "Live bandwidth"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "Total"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "Peak per connection"
+  },
+  "DashboardDowngrade": {
+    "One": "Reduced speed limit"
+  },
+  "DashboardTopConnections": {
+    "One": "Top connections"
+  },
+  "DashboardByTraffic": {
+    "One": "By total traffic"
+  },
+  "DashboardDuration": {
+    "One": "Duration"
+  },
+  "DashboardTraffic": {
+    "One": "Traffic"
+  },
+  "DashboardSpeed": {
+    "One": "Speed"
+  },
+  "DashboardRelayControls": {
+    "One": "Relay controls"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ {count} more connections"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} s"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} h {minutes} min"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} min"
+  },
+  "DashboardEndpoint": {
+    "One": "Remote endpoint"
+  },
+  "HistoryControls": {
+    "One": "History controls"
+  },
+  "SessionControls": {
+    "One": "Session controls"
+  },
+  "Filters": {
+    "One": "Filters"
+  },
+  "RecordCount": {
+    "One": "Records: {count}"
+  },
+  "LoginClient": {
+    "One": "Client"
+  },
+  "LoginMethod": {
+    "One": "Sign-in method"
+  },
+  "LoginPlatform": {
+    "One": "Platform / user agent"
+  },
+  "DeviceGroup": {
+    "One": "Device group"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "Deleting a collection permanently removes its saved devices and sharing rules."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "Information": {
+    "One": "Information"
+  },
+  "More": {
+    "One": "More"
+  },
+  "Size": {
+    "One": "Size"
+  },
+  "View": {
+    "One": "View"
+  },
+  "ColumnSetting": {
+    "One": "Column settings"
+  },
+  "Email": {
+    "One": "Email"
+  },
+  "IdP": {
+    "One": "Identity provider"
+  },
+  "Import": {
+    "One": "Import"
+  },
+  "InvalidParam": {
+    "One": "Invalid value: {param}"
+  },
+  "Oauth": {
+    "One": "OAuth provider"
+  },
+  "OperationFailed": {
+    "One": "Operation failed"
+  },
+  "PkceMethod": {
+    "One": "PKCE method"
+  },
+  "Success": {
+    "One": "Success"
+  },
+  "Tag": {
+    "One": "Tag"
+  },
+  "Token": {
+    "One": "Token"
+  },
+  "Check your IdP docs, without": {
+    "One": "Check your provider documentation; omit"
+  },
+  "Optional, default is": {
+    "One": "Optional, default is"
+  },
+  "Your IdP Name": {
+    "One": "Identity provider name"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "Filter connection events before export or cleanup."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "Filter file transfer records before export or cleanup."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "Filter login events before export or deletion."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "Filter shared sessions before cleanup."
+  },
+  "DeviceListHelp": {
+    "One": "Device status, ownership and connection actions."
+  },
+  "DeviceOnline": {
+    "One": "Online"
+  },
+  "DeviceOffline": {
+    "One": "Offline"
+  },
+  "DeviceLastOnline": {
+    "One": "Last seen"
+  },
+  "PageNotFound": {
+    "One": "Page not found"
+  },
+  "BackToDashboard": {
+    "One": "Back to dashboard"
+  },
+  "CollectionsHelp": {
+    "One": "Organize saved device collections and their sharing rules."
+  },
+  "ContactsHelp": {
+    "One": "Manage saved devices, aliases, tags and connections."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "Review remote connections and their source, destination and times."
+  },
+  "FileHistoryHelp": {
+    "One": "Review file transfer direction, devices and time."
+  },
+  "DeviceGroupsHelp": {
+    "One": "Organize remote devices into groups."
+  },
+  "UserGroupsHelp": {
+    "One": "Manage user groups for access and shared resources."
+  },
+  "LoginHistoryHelp": {
+    "One": "Review sign-in events by account, device and time."
+  },
+  "MyCollectionsHelp": {
+    "One": "Manage your collections and their sharing rules."
+  },
+  "MyContactsHelp": {
+    "One": "Manage your saved devices and tags."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "Review sign-ins associated with your account."
+  },
+  "MyDevicesHelp": {
+    "One": "Review and connect to your devices."
+  },
+  "MySharedSessionsHelp": {
+    "One": "Review and revoke your web-client sharing links."
+  },
+  "MyTagsHelp": {
+    "One": "Manage tags for your saved devices."
+  },
+  "SharedSessionsHelp": {
+    "One": "Review and revoke shared web-client links."
+  },
+  "TagsHelp": {
+    "One": "Organize saved devices using color-coded tags."
+  },
+  "UsersHelp": {
+    "One": "Manage accounts, group membership and access."
+  },
+  "PageNotFoundDescription": {
+    "One": "The requested page does not exist or is no longer available in this admin console."
+  },
   "MFATitle": {
     "One": "Two-factor authentication"
   },

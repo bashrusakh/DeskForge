@@ -1,17 +1,15 @@
 <template>
   <div class="workspace-page">
     <page-header
-        title="My Address Book Collections"
-        subtitle="Create personal collections and manage sharing rules for your saved devices."
-        eyebrow="Workspace"
-        pulse="online"
+        :title="T('MyCollections')"
+        :subtitle="T('MyCollectionsHelp')"
     >
       <template #actions>
         <el-button @click="getList">{{ T('Refresh') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-body" title="My Address Book Collections" :subtitle="`${listRes.total} collections`">
+    <page-section class="list-body" :title="T('MyCollections')" :subtitle="T('RecordCount', { count: listRes.total })">
       <el-tag type="danger" effect="light" style="margin-bottom: 10px">{{ T('MyAddressBookTips') }}</el-tag>
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">

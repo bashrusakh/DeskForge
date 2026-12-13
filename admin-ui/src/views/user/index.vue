@@ -1,17 +1,15 @@
 <template>
   <div class="security-page">
     <page-header
-        title="Users"
-        subtitle="Manage user accounts, group membership, access, and account recovery."
-        eyebrow="Security"
-        pulse="warning"
+        :title="T('Users')"
+        :subtitle="T('UsersHelp')"
     >
       <template #actions>
         <el-button @click="toExport">{{ T('Export') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('UserAdd') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" title="Filters" subtitle="Search users by username and export the current account inventory.">
+    <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="80px">
         <el-form-item :label="T('Username')">
           <el-input v-model="listQuery.username"></el-input>
@@ -21,7 +19,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="Users" :subtitle="`${listRes.total} accounts`">
+    <page-section class="list-body" :title="T('Users')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || selected.some(row => !canManage(row))" @click="removeSelected">
