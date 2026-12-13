@@ -103,11 +103,46 @@ definitions:
         minLength: 4
         type: string
       old_password:
+        description: Required when the current account has a local password.
         minLength: 4
         type: string
     required:
     - new_password
-    - old_password
+    type: object
+  admin.CreateUserForm:
+    properties:
+      avatar:
+        type: string
+      email:
+        description: validate:"required,email" email
+        type: string
+      group_id:
+        type: integer
+      id:
+        type: integer
+      is_admin:
+        type: boolean
+      nickname:
+        type: string
+      password:
+        description: Local password; omit for SSO provisioning. Maximum 72 UTF-8 bytes.
+        maxLength: 32
+        minLength: 4
+        type: string
+      remark:
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/model.StatusCode'
+        minimum: 0
+      username:
+        maxLength: 32
+        minLength: 2
+        type: string
+    required:
+    - group_id
+    - status
+    - username
     type: object
   admin.CustomBuildForm:
     properties:
@@ -198,6 +233,10 @@ definitions:
         type: string
       email:
         type: string
+      has_local_password:
+        type: boolean
+      id:
+        type: integer
       nickname:
         type: string
       route_names:
@@ -404,7 +443,6 @@ definitions:
       is_admin:
         type: boolean
       nickname:
-        description: Password string           `json:"password" validate:"required,gte=4,lte=20"`
         type: string
       remark:
         type: string
@@ -5411,12 +5449,12 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: User form payload
+      - description: New account with optional local password
         in: body
         name: body
         required: true
         schema:
-          $ref: '#/definitions/admin.UserForm'
+          $ref: '#/definitions/admin.CreateUserForm'
       produces:
       - application/json
       responses:
