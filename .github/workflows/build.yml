@@ -224,6 +224,13 @@ jobs:
           tags: deskforge:ci
           cache-from: type=gha,scope=deskforge-amd64
           cache-to: type=gha,scope=deskforge-amd64,mode=max,ignore-error=true
+      - name: Validate source Compose overlay
+        run: |
+          set -eu
+          cp .env.example .env
+          trap 'rm -f .env' EXIT
+          docker compose -f compose.yaml -f docker/compose.source.yaml config --quiet
+          test "$(docker compose -f compose.yaml -f docker/compose.source.yaml config --services)" = rustdesk
       - name: Standalone Compose and HTTPS listener smoke test
         run: bash docker/scripts/ci-smoke-test.sh amd64 deskforge:ci
 
