@@ -88231,7 +88231,7 @@ return A.R8(A.bd(B.d3,null,null),new A.aB8(s),new A.aB9(s,a),t.N)}}
 A.aB8.prototype={
 $1(a){var s,r=null,q=t.S5,p=A.a([],q),o=t.N
 p=B.c.O(p,A.a([A.eS(A.aq(A.ac("ID/Relay Server"),r,r,r,r,r,r,r),!0,"server",o)],q))
-if(B.d.v(A.aDY(),""))s=A.a([],q)
+if(A.aDY()==="")s=A.a([],q)
 else{s=this.a
 s=A.a([A.eS(A.aq(s==null?A.ac("Login"):A.ac("Logout")+(" ("+s+")"),r,r,r,r,r,r,r),!0,"login",o)],q)}return B.c.O(B.c.O(p,s),A.a([A.eS(A.aq(A.ac("About")+" RustDesk",r,r,r,r,r,r,r),!0,"about",o)],q))},
 $S:514}

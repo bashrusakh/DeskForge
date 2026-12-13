@@ -69,17 +69,15 @@ def new_context(browser):
     return context
 
 
-def named(page, text):
-    # Old Flutter exposes its controls through semantic labels; the HTML
-    # renderer can also expose visible text for the same control.
-    return page.get_by_label(text, exact=True).or_(
-        page.get_by_text(text, exact=True)
-    ).filter(visible=True).first
+def flutter_button(page, label):
+    # The Flutter engine exposes the actual button as a semantic node.
+    # Rendered flt-span text is not an actionable target.
+    return page.locator(f'flt-semantics[role="button"][aria-label="{label}"]')
 
 
 def enable_accessibility(page):
     placeholder = page.locator("flt-semantics-placeholder")
-    menu = named(page, "Show menu")
+    menu = flutter_button(page, "Show menu")
     placeholder.or_(menu).first.wait_for(state="attached", timeout=60000)
     if placeholder.count():
         # Flutter places this accessibility activation element outside the
@@ -100,18 +98,89 @@ def is_login(response):
     return response.url == BASE + "/api/login" and response.request.method == "POST"
 
 
+def credential_field(page, label):
+    # The shipped engine creates actual input/textarea elements with this
+    # marker and copies the semantic label to aria-label (A.aCy / A.xt).
+    return page.locator(
+        f'[data-semantics-role="text-field"][aria-label^="{label}"]'
+    )
+
+
+def enter_credential(page, label, value):
+    field = credential_field(page, label)
+    field.wait_for(state="visible")
+    # Use the actual labeled editor, not a union with rendered label text.
+    if not field.evaluate("(el) => el.matches(':focus')"):
+        field.click()
+    expect(field).to_be_focused()
+    page.keyboard.press("Control+a")
+    page.keyboard.insert_text(value)
+
+    # Flutter's semantics tree can expose an obscured password rather than
+    # its real value. The exact credential is asserted on the real POST.
+    accepted = field.evaluate(
+        """(el, args) => el.value === args.value ||
+            (args.password && el.value === '\u2022'.repeat(args.value.length))""",
+        {"value": value, "password": label == "Password"},
+    )
+    require(accepted, f"{label}: labeled editor did not reflect the complete input")
+
+
 def first_factor(page):
-    named(page, "Show menu").click(force=True)
-    named(page, "Login").click(force=True)
-    username = named(page, "Username")
-    password = named(page, "Password")
-    username.click(force=True)
-    page.keyboard.insert_text("admin")
-    password.click(force=True)
-    page.keyboard.insert_text(PASSWORD)
-    with page.expect_response(is_login) as pending:
-        named(page, "OK").click(force=True)
-    response = pending.value
+    flutter_button(page, "Show menu").click()
+    flutter_button(page, "Login").click()
+    # The password widget schedules its own focus on mount. Enter it first
+    # after that focus actually reaches its labeled editor, then Username.
+    expect(credential_field(page, "Password")).to_be_focused()
+    enter_credential(page, "Password", PASSWORD)
+    enter_credential(page, "Username", "admin")
+
+    return submit_first_factor(page)
+
+
+def submit_first_factor(page):
+    # The same submission path is used for a fresh login and a retry in the
+    # existing Flutter credentials dialog after cancellation.
+    # Keep the exact same-origin POST/response assertion. On failure report
+    # only booleans and status codes, never URLs, bodies or error messages.
+    requests = []
+    responses = []
+    failures = []
+    def is_login_path(request):
+        return request.url.split("?", 1)[0].rstrip("/").endswith("/api/login")
+
+    def record_request(request):
+        if is_login_path(request):
+            requests.append({"post": request.method == "POST",
+                             "expected_url": request.url == BASE + "/api/login"})
+
+    def record_response(response):
+        if is_login_path(response.request):
+            responses.append(response.status)
+
+    def record_failure(request):
+        if is_login_path(request):
+            failures.append(True)
+
+    page.on("request", record_request)
+    page.on("response", record_response)
+    page.on("requestfailed", record_failure)
+    try:
+        with page.expect_response(is_login) as pending:
+            flutter_button(page, "OK").click()
+        response = pending.value
+    except Exception:
+        print(f"LOGIN transport: requests={requests} responses={responses} "
+              f"failed={len(failures)}", flush=True)
+        raise
+    finally:
+        page.remove_listener("request", record_request)
+        page.remove_listener("response", record_response)
+        page.remove_listener("requestfailed", record_failure)
+    payload = response.request.post_data_json
+    require(isinstance(payload, dict) and payload.get("username") == "admin"
+            and payload.get("password") == PASSWORD,
+            "Flutter submitted incorrect credentials (values withheld)")
     require(response.ok, f"first factor HTTP {response.status}")
     return response.json()
 
@@ -233,10 +302,15 @@ def main():
             dialog.get_by_role("button", name="Cancel", exact=True).click()
             expect(dialog).to_have_count(0)
             assert_no_session(page)
-            # The Flutter credential dialog remains open after the adapter
-            # returns its cancellation error. Close it and retry via the UI.
-            named(page, "Cancel").click(force=True)
-            dialog = challenge_dialog(page, context, first_factor(page))
+            # The adapter returns a cancellation error to Flutter. Its
+            # credential dialog stays open; wait for its submit control to
+            # become enabled before retrying the existing credentials.
+            retry = flutter_button(page, "OK")
+            expect(retry).to_be_visible()
+            expect(retry).to_be_enabled()
+            assert_no_session(page)
+            print("PASS MFA cancellation returned to credential dialog", flush=True)
+            dialog = challenge_dialog(page, context, submit_first_factor(page))
             current = int(time.time() // 30)
             forbidden = {totp(secret, n) for n in range(current - 2, current + 3)}
             wrong = next(f"{i:06d}" for i in range(10) if f"{i:06d}" not in forbidden)

@@ -62,9 +62,30 @@ test('served bundle awaits adapter before legacy session parser, with versioned 
     assert.match(dart,/return A\.L\(A\.h8\(window\.deskforgeCompleteLogin\(/);
     assert.match(dart,/case 8:i=A\.aRo\(d\)/);
     const html=readFileSync(new URL('index.html',dir),'utf8');
-    assert.match(html,/auth\.js\?v=deskforge-mfa-1/);
-    assert.match(html,/main\.dart\.js\?v=deskforge-mfa-1/);
+    assert.match(html,/auth\.js\?v=deskforge-mfa-2/);
+    assert.match(html,/main\.dart\.js\?v=deskforge-mfa-2/);
     const dist=readFileSync(new URL('js/dist/index.js',dir),'utf8');
     assert.doesNotMatch(dist,/console\.log\("getServerConf",/);
     assert.doesNotMatch(dist,/myconsole\("(?:setByName|getByName)",/);
+});
+
+test('legacy menu exposes login when the API address is nonempty',()=>{
+    const dart=readFileSync(new URL('main.dart.js',dir),'utf8');
+    // Exercise the shipped menu builder, not a rewritten predicate.
+    const menu=dart.match(/A\.aB8\.prototype=\{[\s\S]*?\$S:514\}/);
+    assert.ok(menu, 'legacy menu builder missing');
+    let api=base;
+    const A={a:values=>values, ac:value=>value, aq:value=>value,
+        eS:(label,_enabled,key)=>({label,key}), aDY:()=>api, aB8:{}};
+    const B={c:{O:(left,right)=>left.concat(right)},
+        d:{v:(value,part)=>value.includes(part)}};
+    vm.runInNewContext(menu[0],{A,B,t:{S5:null,N:null}});
+    const items=user=>Array.from(A.aB8.prototype.$1.call({a:user},null),item=>item.label);
+    assert.ok(items(null).includes('Login'));
+    assert.ok(!items(null).includes('Logout (alice)'));
+    assert.ok(items('alice').includes('Logout (alice)'));
+    assert.ok(!items('alice').includes('Login'));
+    api='';
+    assert.ok(!items(null).includes('Login'));
+    assert.ok(!items('alice').includes('Logout (alice)'));
 });
