@@ -21,6 +21,8 @@ type Tag struct{}
 // @Param page_size query int false "Number of personal tags per page"
 // @Param is_my query int false "Filter for tags owned by the current user"
 // @Param user_id query int false "id"
+// @Param sort_by query string false "Sort field: name"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.TagList}
 // @Failure 500 {object} response.Response
 // @Router /admin/my/tag/list [get]
@@ -33,7 +35,12 @@ func (ct *Tag) List(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	query.UserId = int(u.Id)
-	res := service.AllService.TagService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	order, err := query.TagOrder()
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.TagService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
 		})
@@ -41,7 +48,12 @@ func (ct *Tag) List(c *gin.Context) {
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
 			tx.Where("collection_id = ?", query.CollectionId)
 		}
+		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 	response.Success(c, res)
 }
 

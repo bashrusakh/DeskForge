@@ -2,65 +2,87 @@
   <div class="security-page">
     <page-header
         title="Users"
-        subtitle="Manage administrator accounts, group membership, status, and account recovery actions."
+        subtitle="Manage user accounts, group membership, access, and account recovery."
         eyebrow="Security"
         pulse="warning"
-    />
+    >
+      <template #actions>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('UserAdd') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-query" title="Filters" subtitle="Search users by username and export the current account inventory.">
       <el-form inline label-width="80px">
         <el-form-item :label="T('Username')">
           <el-input v-model="listQuery.username"></el-input>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-          <el-button type="success" @click="toExport">{{ T('Export') }}</el-button>
+          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
     <page-section class="list-body" title="Users" :subtitle="`${listRes.total} accounts`">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button @click="toTag(selected[0])">{{ T('UserTags') }}</el-button>
-            <el-button @click="toAddressBook(selected[0])">{{ T('UserAddressBook') }}</el-button>
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-            <el-button type="warning" @click="changePass(selected[0])">{{ T('ResetPassword') }}</el-button>
-          </template>
-          <el-button type="danger" :disabled="disabled" @click="bulkRemove">
+          <el-button type="danger" :disabled="disabled || selected.some(row => !canManage(row))" @click="removeSelected">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
+          <span v-if="selected.some(row => userStore.id > 0 && row.id === userStore.id)" class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'username', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { prop: 'username', label: T('Username'), align: 'center' },
-            { prop: 'email', label: T('Email'), align: 'center' },
-            { prop: 'nickname', label: T('Nickname'), align: 'center' },
+            { prop: 'id', label: 'ID', align: 'left', width: 100 },
+            { prop: 'username', label: T('Username'), align: 'left' },
+            { prop: 'email', label: T('Email'), align: 'left' },
+            { prop: 'nickname', label: T('Nickname'), align: 'left' },
             { label: T('Group'), align: 'center', slot: 'group' },
-            { label: T('Status'), align: 'center', slot: 'status' },
-            { prop: 'remark', label: T('Remark'), align: 'center' },
+            { label: T('AccountRole'), align: 'left', slot: 'role' },
+            { label: T('Status'), align: 'left', minWidth: 180, slot: 'status' },
+            { prop: 'remark', label: T('Remark'), align: 'left' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' }
-          ]"
+            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
+          ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
         <template #group="{ row }">
           <span v-if="row.group_id"> <el-tag>{{ listRes.groups?.find(g => g.id === row.group_id)?.name }} </el-tag> </span>
           <span v-else> - </span>
         </template>
+        <template #role="{ row }">
+          <span>{{ row.is_admin ? T('AccountAdministrator') : T('User') }}</span>
+        </template>
         <template #status="{ row }">
-          <el-switch v-if="row && (row.status === ENABLE_STATUS || row.status === DISABLE_STATUS)"
-                     v-model="row.status"
-                     :active-value="ENABLE_STATUS"
-                     :inactive-value="DISABLE_STATUS"
-                     @change="changeStatus(row)"
-          ></el-switch>
+          <div class="account-status-cell">
+            <el-tag :type="row.status === ENABLE_STATUS ? 'success' : 'info'">
+              {{ T(row.status === ENABLE_STATUS ? 'AccountActive' : 'AccountBlocked') }}
+            </el-tag>
+            <el-button v-if="canManage(row)" link :type="row.status === ENABLE_STATUS ? 'danger' : 'primary'"
+                       :loading="pendingStatus.has(row.id)" :disabled="confirmingStatus.has(row.id)"
+                       @click="changeStatus(row)">
+              {{ T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock') }}
+            </el-button>
+          </div>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) },
+            { id: 'toTag', label: T('UserTags'), run: () => toTag(row) },
+            { id: 'toAddressBook', label: T('UserAddressBook'), run: () => toAddressBook(row) },
+            { id: 'changePass', label: T('ResetPassword'), run: () => changePass(row) }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -81,15 +103,21 @@
   import { T } from '@/utils/i18n'
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
   import { update } from '@/api/user'
-  import { ElMessage } from 'element-plus'
-  import { onMounted, ref, watch } from 'vue'
+  import { ElMessage, ElMessageBox } from 'element-plus'
+  import { onMounted, reactive, watch } from 'vue'
+  import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
+  import { useUserStore } from '@/store/user'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import { remove as apiRemove } from '@/api/user'
 
+  const appStore = useAppStore()
   const {
     listRes,
     listQuery,
@@ -98,6 +126,9 @@
     getGroups,
     toExport,
   } = useRepositories()
+
+  const sortFields = ["username","nickname","created_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'username')
 
   onMounted(getGroups)
 
@@ -118,17 +149,50 @@
     label: T('User'),
   })
 
+  const userStore = useUserStore()
+  const canManage = row => canManageAccount(row, userStore.id)
+  const removeSelected = () => {
+    if (selectedRows.value.length && selectedRows.value.every(canManage)) return bulkRemove()
+  }
+  const pendingStatus = reactive(new Set())
+  const confirmingStatus = reactive(new Set())
   const changeStatus = async (row) => {
-    const res = await update(row).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      getList(listQuery)
+    if (!canManage(row) || pendingStatus.has(row.id) || confirmingStatus.has(row.id)) return
+    const next = row.status === ENABLE_STATUS ? DISABLE_STATUS : ENABLE_STATUS
+    confirmingStatus.add(row.id)
+    try {
+      if (next === DISABLE_STATUS) {
+        const confirmed = await ElMessageBox.confirm(T('AccountBlockConfirm', { username: row.username }), {
+          confirmButtonText: T('AccountBlock'),
+          cancelButtonText: T('Cancel'),
+          type: 'warning',
+        }).catch(() => false)
+        if (!confirmed) return
+      }
+      if (!canManage(row)) return
+      if (await requestStatusChange(row, next, pendingStatus, update)) {
+        row.status = next
+        ElMessage.success(T('OperationSuccess'))
+        await getList()
+      }
+    } finally {
+      confirmingStatus.delete(row.id)
     }
   }
 
 </script>
 
 <style scoped lang="scss">
+.account-status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.account-action-hint {
+  color: var(--color-muted);
+  font-size: 12px;
+}
 .security-page {
   :deep(.list-page .el-card__body) {
     display: flex;

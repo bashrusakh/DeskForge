@@ -228,6 +228,18 @@ const docTemplateadmin = `{
                         "description": "Filter for address books owned by the current user",
                         "name": "is_my",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: alias, id, hostname",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -511,6 +523,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "id",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name, owner, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -969,6 +993,18 @@ const docTemplateadmin = `{
                         "description": "Source peer ID filter for audit connections",
                         "name": "from_peer",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at, close_time",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1124,6 +1160,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Source peer ID filter for audit file records",
                         "name": "from_peer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -1571,6 +1619,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of builds per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -2347,6 +2407,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of device groups per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -3139,6 +3211,18 @@ const docTemplateadmin = `{
                         "description": "Number of groups per page",
                         "name": "page_size",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3422,6 +3506,18 @@ const docTemplateadmin = `{
                         "description": "ID",
                         "name": "user_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3695,6 +3791,18 @@ const docTemplateadmin = `{
                         "description": "id",
                         "name": "user_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: alias, id, hostname",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3881,6 +3989,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of personal address book collections per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -4311,6 +4431,18 @@ const docTemplateadmin = `{
                         "description": "ID",
                         "name": "user_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -4479,6 +4611,18 @@ const docTemplateadmin = `{
                         "description": "uuids ",
                         "name": "uuids",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: id, hostname, last_online_time, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -4622,6 +4766,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of personal share records per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -4790,6 +4946,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "id",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -5713,6 +5881,18 @@ const docTemplateadmin = `{
                         "description": "uuids ",
                         "name": "uuids",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: id, hostname, last_online_time, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -6266,6 +6446,18 @@ const docTemplateadmin = `{
                         "description": "Number of share records per page",
                         "name": "page_size",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -6487,6 +6679,18 @@ const docTemplateadmin = `{
                         "description": "id",
                         "name": "user_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -6676,12 +6880,12 @@ const docTemplateadmin = `{
                 ],
                 "parameters": [
                     {
-                        "description": "User form payload",
+                        "description": "New account with optional local password",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/admin.UserForm"
+                            "$ref": "#/definitions/admin.CreateUserForm"
                         }
                     }
                 ],
@@ -6917,6 +7121,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Username filter",
                         "name": "username",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: username, nickname, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -7255,6 +7471,18 @@ const docTemplateadmin = `{
                         "description": "ID",
                         "name": "user_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at, expired_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -7437,8 +7665,7 @@ const docTemplateadmin = `{
         "admin.ChangeCurPasswordForm": {
             "type": "object",
             "required": [
-                "new_password",
-                "old_password"
+                "new_password"
             ],
             "properties": {
                 "new_password": {
@@ -7447,8 +7674,60 @@ const docTemplateadmin = `{
                     "minLength": 4
                 },
                 "old_password": {
+                    "description": "Required when the current account has a local password.",
                     "type": "string",
                     "minLength": 4
+                }
+            }
+        },
+        "admin.CreateUserForm": {
+            "type": "object",
+            "required": [
+                "group_id",
+                "status",
+                "username"
+            ],
+            "properties": {
+                "avatar": {
+                    "type": "string"
+                },
+                "email": {
+                    "description": "validate:\"required,email\" email",
+                    "type": "string"
+                },
+                "group_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "is_admin": {
+                    "type": "boolean"
+                },
+                "nickname": {
+                    "type": "string"
+                },
+                "password": {
+                    "description": "Local password; omit for SSO provisioning. Maximum 72 UTF-8 bytes.",
+                    "type": "string",
+                    "maxLength": 32,
+                    "minLength": 4
+                },
+                "remark": {
+                    "type": "string"
+                },
+                "status": {
+                    "minimum": 0,
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.StatusCode"
+                        }
+                    ]
+                },
+                "username": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "minLength": 2
                 }
             }
         },
@@ -7580,6 +7859,12 @@ const docTemplateadmin = `{
                 "email": {
                     "type": "string"
                 },
+                "has_local_password": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
                 "nickname": {
                     "type": "string"
                 },
@@ -7612,7 +7897,6 @@ const docTemplateadmin = `{
             "type": "object",
             "required": [
                 "client_id",
-                "client_secret",
                 "oauth_type"
             ],
             "properties": {
@@ -7623,6 +7907,7 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "client_secret": {
+                    "description": "Required on create; optional on update (blank preserves the existing secret).",
                     "type": "string"
                 },
                 "id": {
@@ -7884,7 +8169,6 @@ const docTemplateadmin = `{
                     "type": "boolean"
                 },
                 "nickname": {
-                    "description": "Password string           ` + "`" + `json:\"password\" validate:\"required,gte=4,lte=20\"` + "`" + `",
                     "type": "string"
                 },
                 "remark": {

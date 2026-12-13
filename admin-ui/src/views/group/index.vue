@@ -5,46 +5,50 @@
         subtitle="Manage user groups used for ownership, access control, and shared address book rules."
         eyebrow="Security"
         pulse="online"
-    />
-    <page-section class="list-query" title="Group controls" subtitle="Refresh the list or create a new user group.">
-      <el-form inline label-width="80px">
-        <!--        <el-form-item label="名称">
-                  <el-input v-model="listQuery.name"></el-input>
-                </el-form-item>-->
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
+    >
+      <template #actions>
+        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-body" :title="T('Group')" :subtitle="`${listRes.total} groups`">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'name', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { prop: 'name', label: T('Name'), align: 'center' },
+            { prop: 'id', label: 'ID', align: 'left', width: 100 },
+            { prop: 'name', label: T('Name'), align: 'left' },
             { label: T('Type'), align: 'center', slot: 'type' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' }
-          ]"
+            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
+          ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
         <template #type="{ row }">
           <span v-if="row.type === 1">{{ T('CommonGroup') }}</span>
           <span v-else>{{ T('SharedGroup') }}</span>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -59,19 +63,21 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.id ? T('Create') : T('Update')"
-        width="800"
+        width="480"
+        :confirm-text="T(formData.id ? 'Save' : 'Create')"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-position="top">
         <el-form-item :label="T('Name')" prop="name" required>
           <el-input v-model="formData.name"></el-input>
         </el-form-item>
         <el-form-item :label="T('Type')" prop="type" required>
-          <el-radio-group v-model="formData.type">
+          <el-radio-group v-model="formData.type" class="group-type-options">
             <el-radio v-for="item in groupTypes" :key="item.value" :value="item.value" style="display: block">
               {{ item.label }}
-              <span style="font-size: 12px;color: #999">{{ item.note }}</span>
+              <span class="group-type-note">{{ item.note }}</span>
             </el-radio>
           </el-radio-group>
         </el-form-item>
@@ -89,25 +95,22 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: "name", sort_order: "asc",
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const sortFields = ["name"]
+  const getList = createLatestListLoader(listQuery, listRes, list)
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "name")
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -167,6 +170,8 @@
     { label: T('SharedGroup'), value: 2, note: T('SharedGroupNote') },
   ]
   const formVisible = ref(false)
+  const form = ref(null)
+  const submitting = ref(false)
   const formData = reactive({
     id: 0,
     name: '',
@@ -186,18 +191,28 @@
     formData.type = 1
   }
   const submit = async () => {
-    const api = formData.id ? update : create
-    const res = await api(formData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    if (submitting.value) return
+    submitting.value = true
+    try {
+      if (!await form.value?.validate().catch(() => false)) return
+      const api = formData.id ? update : create
+      const res = await api({ ...formData }).catch(() => false)
+      if (res?.code === 0) {
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      submitting.value = false
     }
   }
 
 </script>
 
 <style scoped lang="scss">
+.group-type-options { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.group-type-options :deep(.el-radio) { height: auto; margin-right: 0; white-space: normal; }
+.group-type-note { display: block; color: var(--color-muted); font-size: 12px; }
 .security-page {
   :deep(.list-page .el-card__body) {
     display: flex;

@@ -1,18 +1,18 @@
 <template>
-  <el-dialog v-model="v" width="50%" :show-close="false">
-    <el-form ref="cpwd" :model="changePwdForm" :rules="chagePwdRules" label-width="150px" label-position="left" style="margin-top: 20px">
-      <el-form-item :label="T('OldPassword')" prop="old_password">
-        <el-input v-model="changePwdForm.old_password" :placeholder="T('For OIDC login without a password, enter any 4-20 letters')" show-password></el-input>
+  <el-dialog v-model="v" :title="T(needsOldPassword ? 'ChangePassword' : 'AccountSetPassword')" width="min(480px, 92vw)" :show-close="!submitting" :close-on-click-modal="false" :close-on-press-escape="!submitting">
+    <el-form ref="cpwd" :model="changePwdForm" :rules="chagePwdRules" label-position="top" :disabled="submitting">
+      <el-form-item v-if="needsOldPassword" :label="T('OldPassword')" prop="old_password">
+        <el-input v-model="changePwdForm.old_password" type="password" show-password autocomplete="current-password"></el-input>
       </el-form-item>
       <el-form-item :label="T('NewPassword')" prop="new_password">
-        <el-input v-model="changePwdForm.new_password" show-password></el-input>
+        <el-input v-model="changePwdForm.new_password" type="password" show-password autocomplete="new-password"></el-input>
       </el-form-item>
       <el-form-item :label="T('ConfirmPassword')" prop="confirmPwd">
-        <el-input v-model="changePwdForm.confirmPwd" show-password></el-input>
+        <el-input v-model="changePwdForm.confirmPwd" type="password" show-password autocomplete="new-password"></el-input>
       </el-form-item>
       <el-form-item>
         <el-button @click="cancelChangePwd">{{ T('Cancel') }}</el-button>
-        <el-button type="primary" @click="changePassword">{{ T('Confirm') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="changePassword">{{ T(needsOldPassword ? 'ChangePassword' : 'AccountSetPassword') }}</el-button>
       </el-form-item>
     </el-form>
   </el-dialog>
@@ -26,6 +26,7 @@
   import { useUserStore } from '@/store/user'
   import { useRouter } from 'vue-router'
   import { T } from '@/utils/i18n'
+  import { isValidAccountPassword } from '@/views/user/composables/accountActions.mjs'
 
   const props = defineProps({
     visible: Boolean,
@@ -53,13 +54,19 @@
     new_password: '',
     confirmPwd: '',
   })
+  const submitting = ref(false)
+  const userStore = useUserStore()
+  // Older servers or failed profile loads must not hide an existing credential field.
+  const needsOldPassword = computed(() => userStore.has_local_password !== false)
   const chagePwdRules = computed(_ => ({
-    old_password: [{ required: true, message: T('ParamRequired', { param: T('OldPassword') }), trigger: 'blur' }],
+    old_password: needsOldPassword.value ? [{ required: true, message: T('ParamRequired', { param: T('OldPassword') }), trigger: 'blur' }] : [],
     new_password: [
       { required: true, message: T('ParamRequired', { param: T('NewPassword') }), trigger: 'blur' },
       {
         validator: (rule, value, callback) => {
-          if (value === changePwdForm.old_password) {
+          if (!isValidAccountPassword(value)) {
+            callback(new Error(T('AccountPasswordLength')))
+          } else if (needsOldPassword.value && value === changePwdForm.old_password) {
             callback(new Error(T('NewPasswordEqualOldPassword'))) //'新密码不能与旧密码相同'
           } else {
             callback()
@@ -93,34 +100,36 @@
     emit('update:visible', false)
   }
 
-  const userStore = useUserStore()
   const router = useRouter()
 
   const changePassword = async () => {
-    //验证
-    const valid = await cpwd.value.validate().catch(_ => false)
-    if (!valid) {
-      return
+    if (submitting.value) return
+    submitting.value = true
+    try {
+      if (!await cpwd.value.validate().catch(() => false)) return
+      const action = T(needsOldPassword.value ? 'ChangePassword' : 'AccountSetPassword')
+      const confirm = await ElMessageBox.confirm(T('Confirm?', { param: action }), {
+        confirmButtonText: T('Confirm'),
+        cancelButtonText: T('Cancel'),
+      }).catch(() => false)
+      if (!confirm) return
+      const payload = { new_password: changePwdForm.new_password }
+      if (needsOldPassword.value) payload.old_password = changePwdForm.old_password
+      const res = await changeCurPwd(payload).catch(() => false)
+      if (!res) return
+      changePwdForm.old_password = ''
+      changePwdForm.new_password = ''
+      changePwdForm.confirmPwd = ''
+      emit('update:visible', false)
+      await ElMessageBox.alert(T('OperationSuccess'), action, {
+        autofocus: true,
+        confirmButtonText: 'OK',
+      }).catch(() => {})
+      await userStore.logout()
+      router.push('/login')
+    } finally {
+      submitting.value = false
     }
-    const confirm = await ElMessageBox.confirm(T('Confirm?', { param: T('ChangePassword') }), {
-      confirmButtonText: T('Confirm'),
-      cancelButtonText: T('Cancel'),
-    }).catch(_ => false)
-    if (!confirm) {
-      return
-    }
-    const res = await changeCurPwd(changePwdForm).catch(_ => false)
-    if (!res) {
-      return
-    }
-    ElMessageBox.alert(T('OperationSuccess'), T('ChangePassword'), {
-      autofocus: true,
-      confirmButtonText: 'OK',
-      callback: async (action) => {
-        await userStore.logout()
-        router.push('/login')
-      },
-    })
   }
 </script>
 

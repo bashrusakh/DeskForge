@@ -132,18 +132,27 @@ func (us *UserService) CurUser(c *gin.Context) *model.User {
 	return u
 }
 
-func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.UserList) {
-	res = &model.UserList{}
+func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.UserList {
+	res, _ := us.ListChecked(page, pageSize, where)
+	return res
+}
+
+// ListChecked distinguishes database errors from an empty directory.
+func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
+	res := &model.UserList{Users: []*model.User{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.User{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Users)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Users).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (us *UserService) ListByIds(ids []uint) (res []*model.User) {
@@ -184,10 +193,14 @@ func (us *UserService) Create(u *model.User) error {
 		return errors.New("UsernameExists")
 	}
 	u.Username = us.formatUsername(u.Username)
-	var err error
-	u.Password, err = utils.EncryptPassword(u.Password)
-	if err != nil {
-		return err
+	// An account without a local password (e.g. pre-provisioned for SSO)
+	// must not have a bcrypt hash of the empty string.
+	if u.Password != "" {
+		var err error
+		u.Password, err = utils.EncryptPassword(u.Password)
+		if err != nil {
+			return err
+		}
 	}
 	res := DB.Create(u).Error
 	return res
@@ -501,17 +514,26 @@ func (us *UserService) Register(username string, email string, password string, 
 }
 
 func (us *UserService) TokenList(page uint, size uint, f func(tx *gorm.DB)) *model.UserTokenList {
-	res := &model.UserTokenList{}
+	res, _ := us.TokenListChecked(page, size, f)
+	return res
+}
+
+// TokenListChecked reports database failures without exposing token secrets.
+func (us *UserService) TokenListChecked(page uint, size uint, f func(tx *gorm.DB)) (*model.UserTokenList, error) {
+	res := &model.UserTokenList{UserTokens: []model.UserToken{}}
 	res.Page = int64(page)
 	res.PageSize = int64(size)
 	tx := DB.Model(&model.UserToken{})
 	if f != nil {
 		f(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, size))
-	tx.Find(&res.UserTokens)
-	return res
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, size)).Find(&res.UserTokens).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (us *UserService) TokenInfoById(id uint) *model.UserToken {

@@ -13,6 +13,7 @@ import (
 	"rustdesk-server/api/utils"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type CustomBuildService struct{}
@@ -59,12 +60,19 @@ var BuildOutputDir = func(id uint) string {
 }
 
 func (is *CustomBuildService) List(page, pageSize uint) (*model.CustomBuildList, error) {
+	return is.ListOrdered(page, pageSize, clause.OrderBy{Columns: []clause.OrderByColumn{
+		{Column: clause.Column{Name: "created_at"}, Desc: true},
+		{Column: clause.Column{Name: "id"}},
+	}})
+}
+
+func (is *CustomBuildService) ListOrdered(page, pageSize uint, order clause.OrderBy) (*model.CustomBuildList, error) {
 	res := &model.CustomBuildList{}
 	tx := DB.Model(&model.CustomBuild{})
 	if err := tx.Count(&res.Total).Error; err != nil {
 		return nil, err
 	}
-	if err := tx.Scopes(Paginate(page, pageSize)).Order("id desc").Find(&res.CustomBuilds).Error; err != nil {
+	if err := tx.Clauses(order).Scopes(Paginate(page, pageSize)).Find(&res.CustomBuilds).Error; err != nil {
 		return nil, err
 	}
 	return res, nil

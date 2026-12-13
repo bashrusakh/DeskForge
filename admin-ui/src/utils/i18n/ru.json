@@ -447,7 +447,7 @@
     "One": "Пользователи"
   },
   "UserAdd": {
-    "One": "Добавить пользователя"
+    "One": "Создать пользователя"
   },
   "UserEdit": {
     "One": "Редактировать пользователя"
@@ -943,6 +943,147 @@
   "APIOnlineDevices": {
     "One": "Онлайн по API heartbeat"
   },
+  "AccountPasswordLength": {
+    "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
+  }
+,
+  "AccountRole": {
+    "One": "Роль"
+  },
+  "AccountAdministrator": {
+    "One": "Администратор"
+  },
+  "AccountSelfProtection": {
+    "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "Создать без локального пароля (SSO)"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "Используйте только для входа через внешний провайдер идентификации."
+  }
+,
+  "AccountSetPassword": {
+    "One": "Установить пароль"
+  }
+,
+  "AccountIdentity": {
+    "One": "Учётная запись"
+  },
+  "AccountDisplayName": {
+    "One": "Отображаемое имя (необязательно)"
+  },
+  "AccountEmailOptional": {
+    "One": "Email (необязательно)"
+  },
+  "AccountCredentials": {
+    "One": "Данные для входа"
+  },
+  "AccountAccess": {
+    "One": "Права доступа"
+  },
+  "AccountAdminRoleHelp": {
+    "One": "Может управлять пользователями, устройствами, безопасностью и настройками сервера."
+  },
+  "AccountUserRoleHelp": {
+    "One": "Может работать со своими устройствами и доступными общими ресурсами."
+  },
+  "AccountChooseGroup": {
+    "One": "Выберите группу"
+  },
+  "AccountGroupsLoadError": {
+    "One": "Не удалось загрузить группы."
+  },
+  "AccountActive": {
+    "One": "Активен"
+  },
+  "AccountBlocked": {
+    "One": "Заблокирован"
+  },
+  "AccountManageStatusInList": {
+    "One": "Заблокировать или разблокировать аккаунт можно в списке пользователей."
+  },
+  "AccountActiveOnCreate": {
+    "One": "Новые учётные записи активны по умолчанию."
+  },
+  "AccountAdditionalOptions": {
+    "One": "Дополнительные параметры"
+  },
+  "AccountLoading": {
+    "One": "Загрузка учётной записи…"
+  },
+  "AccountLoadError": {
+    "One": "Не удалось загрузить учётную запись."
+  },
+  "AccountBlock": {
+    "One": "Заблокировать"
+  },
+  "AccountUnblock": {
+    "One": "Разблокировать"
+  },
+  "AccountBlockConfirm": {
+    "One": "Заблокировать учётную запись «{username}» и запретить вход?"
+  }
+,
+  "UsersAndGroups": {
+    "One": "Пользователи и группы"
+  },
+  "AllCollections": {
+    "One": "Все коллекции"
+  },
+  "AllContacts": {
+    "One": "Все контакты"
+  },
+  "AllTags": {
+    "One": "Все теги"
+  },
+  "AllSharedSessions": {
+    "One": "Все общие сеансы"
+  },
+  "PersonalResources": {
+    "One": "Личные ресурсы"
+  },
+  "MyProfile": {
+    "One": "Мой профиль"
+  },
+  "MyLoginHistory": {
+    "One": "История моих входов"
+  },
+  "Devices": {
+    "One": "Устройства"
+  },
+  "MyDevices": {
+    "One": "Мои устройства"
+  },
+  "AllDevices": {
+    "One": "Все устройства"
+  },
+  "MyCollections": {
+    "One": "Мои коллекции"
+  },
+  "MyContacts": {
+    "One": "Мои контакты"
+  },
+  "MyTags": {
+    "One": "Мои теги"
+  },
+  "MySharedSessions": {
+    "One": "Мои общие сеансы"
+  },
+  "Monitoring": {
+    "One": "Мониторинг"
+  },
+  "Users": {
+    "One": "Пользователи"
+  },
+  "Groups": {
+    "One": "Группы"
+  },
+  "AccountInfo": {
+    "One": "Учётная запись"
+  }
+,
   "DashboardLoading": {
     "One": "Загрузка…"
   },
@@ -966,38 +1107,203 @@
   },
   "DashboardNoActivity": {
     "One": "Нет недавних событий"
+  },
+  "TableLoading": {
+    "One": "Загрузка…"
+  },
+  "TableNoRecords": {
+    "One": "Нет записей"
+  },
+  "RowConnect": {
+    "One": "Подключиться"
+  },
+  "RowWebClient": {
+    "One": "Веб-клиент"
+  },
+  "OAuthProvidersTitle": {
+    "One": "Провайдеры входа"
+  },
+  "OAuthProvidersHelp": {
+    "One": "Настройка внешних провайдеров для входа в систему."
+  },
+  "OAuthEditProvider": {
+    "One": "Редактировать провайдера"
+  },
+  "OAuthCreateProvider": {
+    "One": "Добавить провайдера"
+  },
+  "OAuthProviderType": {
+    "One": "Тип провайдера"
+  },
+  "OAuthProviderName": {
+    "One": "Название провайдера"
+  },
+  "OAuthIssuer": {
+    "One": "URL издателя"
+  },
+  "OAuthScopes": {
+    "One": "Запрашиваемые разрешения (scopes)"
+  },
+  "OAuthClientId": {
+    "One": "Идентификатор клиента"
+  },
+  "OAuthClientSecret": {
+    "One": "Секрет клиента"
+  },
+  "OAuthSecretKeep": {
+    "One": "Оставьте пустым, чтобы сохранить текущий секрет."
+  },
+  "OAuthCallback": {
+    "One": "URL обратного вызова"
+  },
+  "OAuthCopyCallback": {
+    "One": "Копировать URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "Метод проверки PKCE"
+  },
+  "OAuthS256": {
+    "One": "S256 (рекомендуется)"
+  },
+  "OAuthPlain": {
+    "One": "Plain (совместимость)"
+  },
+  "OAuthPkceHelp": {
+    "One": "Предпочтителен S256. Используйте plain только по требованию провайдера."
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "Дополнительные данные доступа"
+  },
+  "AddressBookPasswordHash": {
+    "One": "Хеш пароля устройства"
+  },
+  "AddressBookHashHelp": {
+    "One": "Необязательный готовый хеш, а не открытый пароль. При редактировании пустое поле сохраняет прежнее значение."
+  },
+  "RevokeSession": {
+    "One": "Отозвать сеанс"
+  },
+  "ApiSessionsTitle": {
+    "One": "API-сеансы"
+  },
+  "ApiSessionsHelp": {
+    "One": "Просмотр и отзыв выданных API-сеансов. Отзыв делает выбранный токен недействительным."
+  },
+  "RuleRecipient": {
+    "One": "Получатель"
+  },
+  "RuleRecipientType": {
+    "One": "Тип получателя"
+  },
+  "RulePermission": {
+    "One": "Разрешение"
+  },
+  "RuleGrantAccess": {
+    "One": "Предоставить доступ"
+  },
+  "RuleEditAccess": {
+    "One": "Изменить доступ"
+  },
+  "RuleSelectRecipient": {
+    "One": "Выберите получателя и разрешение."
+  },
+  "ConfigReadOnlyHelp": {
+    "One": "Параметры подключения и возможности сервера (только просмотр)."
+  },
+  "ConfigEndpointsHelp": {
+    "One": "Адреса подключения и публичный ключ."
+  },
+  "ConfigPublicKey": {
+    "One": "Публичный ключ"
+  },
+  "ConfigCopyKey": {
+    "One": "Копировать полный ключ"
+  },
+  "ConfigFeaturesHelp": {
+    "One": "Возможности сервера."
+  },
+  "ConfigTitle": {
+    "One": "Название сервера"
+  },
+  "ConfigWebClient": {
+    "One": "Веб-клиент"
+  },
+  "ConfigPersonalApi": {
+    "One": "Личный API"
+  },
+  "ConfigLanguage": {
+    "One": "Язык"
+  },
+  "ConfigTokenExpiry": {
+    "One": "Срок токена"
+  },
+  "CommandPageHelp": {
+    "One": "Управление ID- и Relay-серверами."
+  },
+  "CommandSimpleTitle": {
+    "One": "Основные операции"
+  },
+  "CommandSimpleHelp": {
+    "One": "Доступные настройки работающих серверов."
+  },
+  "CommandAdvancedTitle": {
+    "One": "Расширенные команды"
+  },
+  "CommandAdvancedHelp": {
+    "One": "Команды могут влиять на подключённых клиентов. Проверьте сервер и аргументы перед отправкой."
+  },
+  "CommandCatalog": {
+    "One": "Каталог команд"
+  },
+  "CommandSendId": {
+    "One": "Отправить в ID-сервер"
+  },
+  "CommandSendRelay": {
+    "One": "Отправить в Relay-сервер"
+  },
+  "CommandCreate": {
+    "One": "Создать команду"
+  },
+  "CommandEdit": {
+    "One": "Редактировать команду"
+  },
+  "CommandName": {
+    "One": "Команда"
+  },
+  "CommandArguments": {
+    "One": "Аргументы / пример"
+  },
+  "CommandTarget": {
+    "One": "Целевой сервер"
+  },
+  "CommandDescription": {
+    "One": "Описание"
+  },
+  "CommandIdServer": {
+    "One": "ID-сервер"
+  },
+  "CommandExample": {
+    "One": "Пример"
+  },
+  "CommandCompleted": {
+    "One": "Команда отправлена"
+  },
+  "CommandWaiting": {
+    "One": "Ожидание результата"
+  },
+  "CommandCopy": {
+    "One": "Копировать"
+  },
+  "CommandClear": {
+    "One": "Очистить"
+  },
+  "CommandRequired": {
+    "One": "Введите команду и выберите сервер."
+  },
+  "CommandConfirmSend": {
+    "One": "Отправить команду на {target}?"
   }
-,
-  "ConfigReadOnlyHelp": { "One": "Параметры подключения и возможности сервера (только просмотр)." },
-  "ConfigEndpointsHelp": { "One": "Адреса подключения и публичный ключ." },
-  "ConfigPublicKey": { "One": "Публичный ключ" },
-  "ConfigCopyKey": { "One": "Копировать полный ключ" },
-  "ConfigFeaturesHelp": { "One": "Возможности сервера." },
-  "ConfigTitle": { "One": "Название сервера" },
-  "ConfigWebClient": { "One": "Веб-клиент" },
-  "ConfigPersonalApi": { "One": "Личный API" },
-  "ConfigLanguage": { "One": "Язык" },
-  "ConfigTokenExpiry": { "One": "Срок токена" },
-  "CommandPageHelp": { "One": "Управление ID- и Relay-серверами." },
-  "CommandSimpleTitle": { "One": "Основные операции" },
-  "CommandSimpleHelp": { "One": "Доступные настройки работающих серверов." },
-  "CommandAdvancedTitle": { "One": "Расширенные команды" },
-  "CommandAdvancedHelp": { "One": "Команды могут влиять на подключённых клиентов. Проверьте сервер и аргументы перед отправкой." },
-  "CommandCatalog": { "One": "Каталог команд" },
-  "CommandSendId": { "One": "Отправить в ID-сервер" },
-  "CommandSendRelay": { "One": "Отправить в Relay-сервер" },
-  "CommandCreate": { "One": "Создать команду" },
-  "CommandEdit": { "One": "Редактировать команду" },
-  "CommandName": { "One": "Команда" },
-  "CommandArguments": { "One": "Аргументы / пример" },
-  "CommandTarget": { "One": "Целевой сервер" },
-  "CommandDescription": { "One": "Описание" },
-  "CommandIdServer": { "One": "ID-сервер" },
-  "CommandExample": { "One": "Пример" },
-  "CommandCompleted": { "One": "Команда отправлена" },
-  "CommandWaiting": { "One": "Ожидание результата" },
-  "CommandCopy": { "One": "Копировать" },
-  "CommandClear": { "One": "Очистить" },
-  "CommandRequired": { "One": "Введите команду и выберите сервер." },
-  "CommandConfirmSend": { "One": "Отправить команду на {target}?" }
 }

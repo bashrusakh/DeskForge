@@ -5,45 +5,53 @@
         subtitle="Manage personal address book tags for your remote devices."
         eyebrow="Workspace"
         pulse="online"
-    />
+    >
+      <template #actions>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-query" title="Filters" subtitle="Filter personal tags by address book.">
       <el-form inline label-width="120px">
-        <el-form-item :label="T('Name')">
+        <el-form-item :label="T('AddressBook')">
           <el-select v-model="listQuery.collection_id" clearable>
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListRes.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
+          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
     <page-section class="list-body" title="My Tags" :subtitle="`${listRes.total} tags`">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'name', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { label: T('Name'), align: 'center', width: 150, slot: 'collection' },
-            { prop: 'name', label: T('Name'), align: 'center' },
+            { prop: 'id', label: 'ID', align: 'left', width: 100 },
+            { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
+            { prop: 'name', label: T('Name'), align: 'left' },
             { label: T('Color'), align: 'center', slot: 'color' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' }
-          ]"
+            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
+          ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
         <template #collection="{ row }">
@@ -56,6 +64,11 @@
               <div :style="{backgroundColor: row.color}" class="dot"></div>
             </div>
           </div>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -75,7 +88,7 @@
         @confirm="submit"
     >
       <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
-        <el-form-item :label="T('Name')">
+        <el-form-item :label="T('AddressBook')">
           <el-select v-model="formData.collection_id" clearable>
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
@@ -107,6 +120,8 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const {
@@ -138,6 +153,9 @@
     label: T('Tag'),
     selectionRef: selectedRows,
   })
+
+  const sortFields = ["name"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
 
   onMounted(getList)
   onActivated(getList)
