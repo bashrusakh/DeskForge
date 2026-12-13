@@ -945,7 +945,8 @@
   },
   "AccountPasswordLength": {
     "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
-  },
+  }
+,
   "AccountRole": {
     "One": "Роль"
   },
@@ -954,16 +955,19 @@
   },
   "AccountSelfProtection": {
     "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
-  },
+  }
+,
   "AccountWithoutLocalPassword": {
     "One": "Создать без локального пароля (SSO)"
   },
   "AccountWithoutLocalPasswordHelp": {
     "One": "Используйте только для входа через внешний провайдер идентификации."
-  },
+  }
+,
   "AccountSetPassword": {
     "One": "Установить пароль"
-  },
+  }
+,
   "AccountIdentity": {
     "One": "Учётная запись"
   },
@@ -1020,6 +1024,95 @@
   },
   "AccountBlockConfirm": {
     "One": "Заблокировать учётную запись «{username}» и запретить вход?"
+  }
+,
+  "UsersAndGroups": {
+    "One": "Пользователи и группы"
+  },
+  "AllCollections": {
+    "One": "Все коллекции"
+  },
+  "AllContacts": {
+    "One": "Все контакты"
+  },
+  "AllTags": {
+    "One": "Все теги"
+  },
+  "AllSharedSessions": {
+    "One": "Все общие сеансы"
+  },
+  "PersonalResources": {
+    "One": "Личные ресурсы"
+  },
+  "MyProfile": {
+    "One": "Мой профиль"
+  },
+  "MyLoginHistory": {
+    "One": "История моих входов"
+  },
+  "Devices": {
+    "One": "Устройства"
+  },
+  "MyDevices": {
+    "One": "Мои устройства"
+  },
+  "AllDevices": {
+    "One": "Все устройства"
+  },
+  "MyCollections": {
+    "One": "Мои коллекции"
+  },
+  "MyContacts": {
+    "One": "Мои контакты"
+  },
+  "MyTags": {
+    "One": "Мои теги"
+  },
+  "MySharedSessions": {
+    "One": "Мои общие сеансы"
+  },
+  "Monitoring": {
+    "One": "Мониторинг"
+  },
+  "Users": {
+    "One": "Пользователи"
+  },
+  "Groups": {
+    "One": "Группы"
+  },
+  "AccountInfo": {
+    "One": "Учётная запись"
+  }
+,
+  "DashboardLoading": {
+    "One": "Загрузка…"
+  },
+  "DashboardUnknown": {
+    "One": "Неизвестно"
+  },
+  "DashboardProbeReachable": {
+    "One": "Порт управления доступен"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Порт управления недоступен"
+  },
+  "LocalControlPort": {
+    "One": "Локальный порт управления"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Данные об активности Relay недоступны"
+  },
+  "DashboardNoConnections": {
+    "One": "Нет активных подключений"
+  },
+  "DashboardNoActivity": {
+    "One": "Нет недавних событий"
+  },
+  "TableLoading": {
+    "One": "Загрузка…"
+  },
+  "TableNoRecords": {
+    "One": "Нет записей"
   },
   "RowConnect": {
     "One": "Подключиться"
@@ -1117,32 +1210,230 @@
   "RuleSelectRecipient": {
     "One": "Выберите получателя и разрешение."
   },
+  "ConfigReadOnlyHelp": {
+    "One": "Параметры подключения и возможности сервера (только просмотр)."
+  },
+  "ConfigEndpointsHelp": {
+    "One": "Адреса подключения и публичный ключ."
+  },
+  "ConfigPublicKey": {
+    "One": "Публичный ключ"
+  },
+  "ConfigCopyKey": {
+    "One": "Копировать полный ключ"
+  },
+  "ConfigFeaturesHelp": {
+    "One": "Возможности сервера."
+  },
+  "ConfigTitle": {
+    "One": "Название сервера"
+  },
+  "ConfigWebClient": {
+    "One": "Веб-клиент"
+  },
+  "ConfigPersonalApi": {
+    "One": "Личный API"
+  },
+  "ConfigLanguage": {
+    "One": "Язык"
+  },
+  "ConfigTokenExpiry": {
+    "One": "Срок токена"
+  },
+  "CommandPageHelp": {
+    "One": "Управление ID- и Relay-серверами."
+  },
+  "CommandSimpleTitle": {
+    "One": "Основные операции"
+  },
+  "CommandSimpleHelp": {
+    "One": "Доступные настройки работающих серверов."
+  },
+  "CommandAdvancedTitle": {
+    "One": "Расширенные команды"
+  },
+  "CommandAdvancedHelp": {
+    "One": "Команды могут влиять на подключённых клиентов. Проверьте сервер и аргументы перед отправкой."
+  },
+  "CommandCatalog": {
+    "One": "Каталог команд"
+  },
+  "CommandSendId": {
+    "One": "Отправить в ID-сервер"
+  },
+  "CommandSendRelay": {
+    "One": "Отправить в Relay-сервер"
+  },
+  "CommandCreate": {
+    "One": "Создать команду"
+  },
+  "CommandEdit": {
+    "One": "Редактировать команду"
+  },
+  "CommandName": {
+    "One": "Команда"
+  },
+  "CommandArguments": {
+    "One": "Аргументы / пример"
+  },
+  "CommandTarget": {
+    "One": "Целевой сервер"
+  },
+  "CommandDescription": {
+    "One": "Описание"
+  },
+  "CommandIdServer": {
+    "One": "ID-сервер"
+  },
+  "CommandExample": {
+    "One": "Пример"
+  },
+  "CommandCompleted": {
+    "One": "Команда отправлена"
+  },
+  "CommandWaiting": {
+    "One": "Ожидание результата"
+  },
+  "CommandCopy": {
+    "One": "Копировать"
+  },
+  "CommandClear": {
+    "One": "Очистить"
+  },
+  "CommandRequired": {
+    "One": "Введите команду и выберите сервер."
+  },
+  "CommandConfirmSend": {
+    "One": "Отправить команду на {target}?"
+  },
+  "DashboardOverview": {
+    "One": "Обзор"
+  },
+  "DashboardIdInventory": {
+    "One": "Устройства ID-сервера"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "ID, зарегистрированные в hbbs независимо от входа в API."
+  },
+  "DashboardApiInventory": {
+    "One": "Устройства API"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "Устройства, отправляющие данные в API; онлайн за последние 5 минут."
+  },
+  "DashboardAccountActivity": {
+    "One": "Учётные записи и активность входов"
+  },
+  "DashboardConnectTitle": {
+    "One": "Подключение к устройству"
+  },
+  "DashboardConnectHelp": {
+    "One": "Введите ID DeskForge для подключения через приложение или веб-клиент."
+  },
+  "DashboardDeviceId": {
+    "One": "ID DeskForge"
+  },
+  "DashboardConnect": {
+    "One": "Подключиться"
+  },
+  "DashboardAccountId": {
+    "One": "Учётная запись №{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "Пароль"
+  },
+  "DashboardLoginFederated": {
+    "One": "Вход через провайдера"
+  },
+  "DashboardClientAdmin": {
+    "One": "Админ-панель"
+  },
+  "DashboardClientNative": {
+    "One": "Приложение"
+  },
+  "DashboardViewHistory": {
+    "One": "Вся история"
+  },
+  "DashboardServerHealth": {
+    "One": "Состояние сервера"
+  },
+  "DashboardRelayActivity": {
+    "One": "Активность Relay"
+  },
+  "DashboardRefreshCadence": {
+    "One": "Обновление каждые {seconds} с"
+  },
+  "DashboardActiveSessions": {
+    "One": "Активные сеансы"
+  },
+  "DashboardBandwidth": {
+    "One": "Текущая пропускная способность"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "Всего"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "Пик на подключение"
+  },
+  "DashboardDowngrade": {
+    "One": "Ограничение сниженной скорости"
+  },
+  "DashboardTopConnections": {
+    "One": "Основные подключения"
+  },
+  "DashboardByTraffic": {
+    "One": "По объёму трафика"
+  },
+  "DashboardDuration": {
+    "One": "Длительность"
+  },
+  "DashboardTraffic": {
+    "One": "Трафик"
+  },
+  "DashboardSpeed": {
+    "One": "Скорость"
+  },
+  "DashboardRelayControls": {
+    "One": "Управление Relay"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ ещё {count} подключений"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} с"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} ч {minutes} мин"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} мин"
+  },
+  "TotalUsers": {
+    "One": "Всего пользователей"
+  },
+  "TotalGroups": {
+    "One": "Всего групп"
+  },
+  "TotalLogins": {
+    "One": "События входа"
+  },
+  "RecentLogins": {
+    "One": "Входы за 24 часа"
+  },
+  "RecentActivity": {
+    "One": "Последняя активность"
+  },
+  "QuickActions": {
+    "One": "Быстрые действия"
+  },
+  "DashboardEndpoint": {
+    "One": "Удалённый адрес"
+  },
   "DeviceGroups": {
     "One": "Группы устройств"
   },
   "Collections": {
     "One": "Коллекции"
-  },
-  "MyCollections": {
-    "One": "Мои коллекции"
-  },
-  "MyContacts": {
-    "One": "Мои контакты"
-  },
-  "MyLoginHistory": {
-    "One": "История моих входов"
-  },
-  "MyDevices": {
-    "One": "Мои устройства"
-  },
-  "MySharedSessions": {
-    "One": "Мои общие сеансы"
-  },
-  "MyTags": {
-    "One": "Мои теги"
-  },
-  "Users": {
-    "One": "Пользователи"
   },
   "HistoryControls": {
     "One": "Управление историей"
@@ -1167,9 +1458,6 @@
   },
   "SharedSessions": {
     "One": "Общие сеансы"
-  },
-  "AllDevices": {
-    "One": "Все устройства"
   },
   "LoginClient": {
     "One": "Клиент"
@@ -1323,6 +1611,9 @@
   },
   "UsersHelp": {
     "One": "Управление учётными записями, группами и доступом."
+  },
+  "PageNotFoundDescription": {
+    "One": "Запрошенная страница не существует или больше недоступна в этой панели управления."
   },
   "GithubRotateConfirm": {
     "One": "Заменить сохранённый ключ шифрования сервера? Перед сборкой синхронизируйте его с GitHub."

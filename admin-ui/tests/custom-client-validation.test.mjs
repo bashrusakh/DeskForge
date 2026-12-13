@@ -1525,3 +1525,46 @@ test('ImageAttachField preview label names the failed load via the local ref', (
   props.modelValue = ''
   assert.equal(api.previewAriaLabel.value, 'NoPreview')
 })
+
+
+test('build submission locks before asynchronous validation and unlocks after rejection', async () => {
+  const ctx = successFixture()
+  let resolveValidation
+  let validations = 0
+  let creates = 0
+  ctx.validateBuildForm = () => {
+    validations++
+    return new Promise(resolve => { resolveValidation = resolve })
+  }
+  ctx.create = async () => { creates++ }
+  const first = ctx.api.submitBuild()
+  await ctx.api.submitBuild()
+  assert.equal(validations, 1)
+  assert.equal(ctx.submitting.value, true)
+  resolveValidation(false)
+  await first
+  assert.equal(creates, 0)
+  assert.equal(ctx.submitting.value, false)
+  ctx.validateBuildForm = async () => true
+  await ctx.api.submitBuild()
+  assert.equal(creates, 1)
+  assert.equal(ctx.submitting.value, false)
+})
+
+test('preset save locks before opening the prompt and unlocks on cancellation', async () => {
+  const ctx = presetSaveFixture()
+  let rejectPrompt
+  let prompts = 0
+  ctx.ElMessageBox.prompt = () => {
+    prompts++
+    return new Promise((resolve, reject) => { rejectPrompt = reject })
+  }
+  const first = ctx.api.saveCurrentAsPreset()
+  await ctx.api.saveCurrentAsPreset()
+  assert.equal(prompts, 1)
+  rejectPrompt('cancel')
+  await first
+  ctx.ElMessageBox.prompt = async () => ({ value: 'New preset' })
+  await ctx.api.saveCurrentAsPreset()
+  assert.equal(ctx.calls.payloads.length, 1)
+})

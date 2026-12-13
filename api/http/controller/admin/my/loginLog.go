@@ -40,10 +40,14 @@ func (ct *LoginLog) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res := service.AllService.LoginLogService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.LoginLogService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and is_deleted = ?", u.Id, model.IsDeletedNo)
 		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load history")
+		return
+	}
 	response.Success(c, res)
 }
 

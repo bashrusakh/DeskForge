@@ -3,100 +3,64 @@
     <section class="quick-connect-panel">
       <div class="quick-connect-copy">
         <div class="panel-kicker">
-          <connection-pulse status="online" />
-          Connection Pulse
+          {{ T('RemoteAccessConsole') }}
         </div>
-        <h1>Connect to a device</h1>
-        <p>Enter a DeskForge ID to open the native client, launch the web client, or jump to the device list.</p>
+        <h1>{{ T('DashboardConnectTitle') }}</h1>
+        <p>{{ T('DashboardConnectHelp') }}</p>
       </div>
       <div class="quick-connect-form">
-        <el-input v-model="quickId" clearable placeholder="DeskForge ID" class="quick-id-input" @keyup.enter="connectNative">
+        <el-input v-model="quickId" clearable :placeholder="T('DashboardDeviceId')" class="quick-id-input" @keyup.enter="connectNative">
           <template #prefix>
             <el-icon><Connection /></el-icon>
           </template>
         </el-input>
-        <el-button type="primary" @click="connectNative" :disabled="!quickId">Connect</el-button>
-        <el-button @click="openWebClient" :disabled="!quickId || !webClientEnabled">Web client</el-button>
+        <el-button type="primary" @click="connectNative" :disabled="!quickId">{{ T('DashboardConnect') }}</el-button>
+        <el-button @click="openWebClient" :disabled="!quickId || !webClientEnabled">{{ T('ConfigWebClient') }}</el-button>
         <el-button text @click="$router.push('/admin/devices')">{{ T('AllDevices') }}</el-button>
       </div>
     </section>
 
     <server-health />
 
-    <div class="stats-cards">
-      <el-card shadow="hover" class="stat-card">
-        <div class="stat-inner">
-          <div class="stat-icon users"><el-icon><User /></el-icon></div>
-          <div class="stat-body">
-            <div class="stat-num">{{ stats.total_users }}</div>
-            <div class="stat-label">{{ T('TotalUsers') }}</div>
-          </div>
-        </div>
-      </el-card>
-      <el-card shadow="hover" class="stat-card">
-        <div class="stat-inner">
-          <div class="stat-icon devices"><el-icon><Monitor /></el-icon></div>
-          <div class="stat-body">
-            <div class="stat-num">{{ stats.registered_ids ?? '—' }}</div>
-            <div class="stat-label">{{ T('HBBSRegisteredIDs') }}</div>
-          </div>
-        </div>
-      </el-card>
-      <el-card shadow="hover" class="stat-card">
-        <div class="stat-inner">
-          <div class="stat-icon online"><el-icon><Connection /></el-icon></div>
-          <div class="stat-body">
-            <div class="stat-num">{{ stats.online_ids ?? '—' }}</div>
-            <div class="stat-label">{{ T('HBBSOnlineIDs') }}</div>
-          </div>
-        </div>
-      </el-card>
-      <el-card shadow="hover" class="stat-card">
-        <div class="stat-inner">
-          <div class="stat-icon devices"><el-icon><Monitor /></el-icon></div>
-          <div class="stat-body">
-            <div class="stat-num">{{ stats.total_peers }}</div>
-            <div class="stat-label">{{ T('APIDevices') }}</div>
-          </div>
-        </div>
-      </el-card>
-      <el-card shadow="hover" class="stat-card">
-        <div class="stat-inner">
-          <div class="stat-icon online"><el-icon><Connection /></el-icon></div>
-          <div class="stat-body">
-            <div class="stat-num">{{ stats.online_peers }}</div>
-            <div class="stat-label stat-label-pulse"><connection-pulse status="online" />{{ T('APIOnlineDevices') }}</div>
-          </div>
-        </div>
-      </el-card>
-      <el-card shadow="hover" class="stat-card">
-        <div class="stat-inner">
-          <div class="stat-icon groups"><el-icon><ChatRound /></el-icon></div>
-          <div class="stat-body">
-            <div class="stat-num">{{ stats.total_groups }}</div>
-            <div class="stat-label">{{ T('TotalGroups') }}</div>
-          </div>
-        </div>
-      </el-card>
-      <el-card shadow="hover" class="stat-card">
-        <div class="stat-inner">
-          <div class="stat-icon logins"><el-icon><List /></el-icon></div>
-          <div class="stat-body">
-            <div class="stat-num">{{ stats.total_logins }}</div>
-            <div class="stat-label">{{ T('TotalLogins') }}</div>
-          </div>
-        </div>
-      </el-card>
-      <el-card shadow="hover" class="stat-card">
-        <div class="stat-inner">
-          <div class="stat-icon recent"><el-icon><Timer /></el-icon></div>
-          <div class="stat-body">
-            <div class="stat-num">{{ stats.recent_logins }}</div>
-            <div class="stat-label">{{ T('RecentLogins') }}</div>
-          </div>
-        </div>
-      </el-card>
+    <div v-if="statsLoading || statsError" role="status" class="dashboard-load-state">
+      {{ T(statsLoading ? 'DashboardLoading' : 'FailedToLoad') }}
+      <el-button v-if="statsError" text @click="loadStats">{{ T('Refresh') }}</el-button>
     </div>
+    <section class="overview-grid" :aria-label="T('DashboardOverview')">
+      <el-card shadow="never" class="overview-card">
+        <h2>{{ T('DashboardIdInventory') }}</h2>
+        <p>{{ T('DashboardIdInventoryHelp') }}</p>
+        <div class="metric-grid">
+          <div class="metric metric-primary">
+            <strong>{{ stats.online_ids ?? '—' }}</strong><span>{{ T('HBBSOnlineIDs') }}</span>
+          </div>
+          <div class="metric">
+            <strong>{{ stats.registered_ids ?? '—' }}</strong><span>{{ T('HBBSRegisteredIDs') }}</span>
+          </div>
+        </div>
+      </el-card>
+      <el-card shadow="never" class="overview-card">
+        <h2>{{ T('DashboardApiInventory') }}</h2>
+        <p>{{ T('DashboardApiInventoryHelp') }}</p>
+        <div class="metric-grid">
+          <div class="metric metric-primary">
+            <strong>{{ stats.online_peers ?? '—' }}</strong><span>{{ T('APIOnlineDevices') }}</span>
+          </div>
+          <div class="metric">
+            <strong>{{ stats.total_peers ?? '—' }}</strong><span>{{ T('APIDevices') }}</span>
+          </div>
+        </div>
+      </el-card>
+      <el-card shadow="never" class="overview-card overview-secondary">
+        <h2>{{ T('DashboardAccountActivity') }}</h2>
+        <div class="metric-grid metric-grid-secondary">
+          <div class="metric"><strong>{{ stats.total_users ?? '—' }}</strong><span>{{ T('TotalUsers') }}</span></div>
+          <div class="metric"><strong>{{ stats.total_groups ?? '—' }}</strong><span>{{ T('TotalGroups') }}</span></div>
+          <div class="metric"><strong>{{ stats.recent_logins ?? '—' }}</strong><span>{{ T('RecentLogins') }}</span></div>
+          <div class="metric"><strong>{{ stats.total_logins ?? '—' }}</strong><span>{{ T('TotalLogins') }}</span></div>
+        </div>
+      </el-card>
+    </section>
 
     <el-row :gutter="20" class="dashboard-grid">
       <el-col :xs="24" :lg="12">
@@ -105,9 +69,9 @@
             <span class="card-title">{{ T('QuickActions') }}</span>
           </template>
           <div class="quick-actions">
-            <el-button type="primary" @click="$router.push('/admin/devices')">{{ T('AllDevices') }}</el-button>
-            <el-button type="success" @click="$router.push('/admin/users')">{{ T('Users') }}</el-button>
-            <el-button type="warning" @click="$router.push('/admin/monitoring/login-logs')">{{ T('LoginHistory') }}</el-button>
+            <el-button @click="$router.push('/admin/devices')">{{ T('AllDevices') }}</el-button>
+            <el-button @click="$router.push('/admin/users')">{{ T('Users') }}</el-button>
+            <el-button @click="$router.push('/admin/monitoring/login-logs')">{{ T('LoginHistory') }}</el-button>
             <el-button @click="$router.push('/admin/server/config')">{{ T('ServerConfig') }}</el-button>
           </div>
         </el-card>
@@ -115,16 +79,26 @@
       <el-col :xs="24" :lg="12">
         <el-card shadow="hover">
           <template #header>
-            <span class="card-title">{{ T('RecentActivity') }}</span>
+            <div class="activity-header">
+              <span class="card-title">{{ T('LoginHistory') }}</span>
+              <router-link :to="{ name: 'LoginLog' }">{{ T('DashboardViewHistory') }}</router-link>
+            </div>
           </template>
-          <div v-if="recentLogs.length" class="activity-list">
+          <div v-if="logsLoading" role="status">{{ T('DashboardLoading') }}</div>
+          <div v-else-if="logsError" role="status">
+            {{ T('FailedToLoad') }}
+            <el-button text @click="loadLogs">{{ T('Refresh') }}</el-button>
+          </div>
+          <div v-else-if="recentLogs.length" class="activity-list">
             <div v-for="log in recentLogs" :key="log.id" class="activity-item">
-              <el-tag size="small" :type="log.type === 'account' ? '' : 'success'">{{ log.type }}</el-tag>
-              <span class="activity-user">{{ log.client }}</span>
-              <span class="activity-time">{{ log.created_at }}</span>
+              <div class="activity-user">
+                <strong>{{ accountLabel(log) }}</strong>
+                <span>{{ loginMethod(log) }} · {{ loginClient(log) }}<template v-if="log.device_id"> · {{ log.device_id }}</template></span>
+              </div>
+              <span class="activity-time">{{ log.created_at || '—' }}</span>
             </div>
           </div>
-          <el-empty v-else :description="T('NoData')" />
+          <el-empty v-else :description="T('DashboardNoActivity')" />
         </el-card>
       </el-col>
     </el-row>
@@ -135,44 +109,60 @@
 import { computed, defineComponent, onMounted, ref } from 'vue'
 import { stats as fetchStats } from '@/api/dashboard'
 import { list as fetchLoginLogs } from '@/api/login_log'
-import { User, Monitor, Connection, ChatRound, List, Timer } from '@element-plus/icons-vue'
+import { Connection } from '@element-plus/icons-vue'
+import { loadAllUsers } from '@/global'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
-import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 
 export default defineComponent({
   name: 'Home',
-  components: { User, Monitor, Connection, ChatRound, List, Timer, ConnectionPulse, ServerHealth },
+  components: { Connection, ServerHealth },
   setup () {
     const appStore = useAppStore()
-    const stats = ref({
-      registered_ids: null,
-      online_ids: null,
-      total_users: 0,
-      total_peers: 0,
-      online_peers: 0,
-      total_groups: 0,
-      total_logins: 0,
-      recent_logins: 0,
-    })
+    const { allUsers, getAllUsers } = loadAllUsers()
+    const accountLabel = log => allUsers.value?.find(user => user.id === log.user_id)?.username || (log.user_id ? T('DashboardAccountId', { id: log.user_id }) : T('DashboardUnknown'))
+    const loginMethod = log => T(({ account: 'DashboardLoginPassword', oauth: 'DashboardLoginFederated' })[log.type] || 'DashboardUnknown')
+    const loginClient = log => T(({ webadmin: 'DashboardClientAdmin', webclient: 'ConfigWebClient', app: 'DashboardClientNative', client: 'DashboardClientNative' })[log.client] || 'DashboardUnknown')
+    const stats = ref({})
     const recentLogs = ref([])
-    const loading = ref(true)
+    const statsLoading = ref(true)
+    const logsLoading = ref(true)
+    const statsError = ref(false)
+    const logsError = ref(false)
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
 
-    const loadData = async () => {
+    const loadStats = async () => {
+      statsLoading.value = true
+      statsError.value = false
+      stats.value = {}
       try {
-        const statRes = await fetchStats()
-        stats.value = statRes.data
-        const logRes = await fetchLoginLogs({ page: 1, page_size: 10 })
-        recentLogs.value = logRes.data.list || []
+        const res = await fetchStats()
+        if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid statistics response')
+        stats.value = res.data
       } catch (e) {
-        // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
-        console.error('Failed to load dashboard:', e?.message || String(e))
+        console.error('Failed to load dashboard statistics:', e?.message || String(e))
+        statsError.value = true
       } finally {
-        loading.value = false
+        statsLoading.value = false
+      }
+    }
+
+    const loadLogs = async () => {
+      logsLoading.value = true
+      logsError.value = false
+      recentLogs.value = []
+      try {
+        const res = await fetchLoginLogs({ page: 1, page_size: 10 })
+        if (!Array.isArray(res?.data?.list)) throw new Error('Invalid login history response')
+        recentLogs.value = res.data.list
+      } catch (e) {
+        console.error('Failed to load dashboard login history:', e?.message || String(e))
+        logsError.value = true
+      } finally {
+        logsLoading.value = false
       }
     }
 
@@ -192,12 +182,14 @@ export default defineComponent({
       }
     }
 
-    onMounted(loadData)
+    onMounted(() => { loadStats(); loadLogs(); getAllUsers() })
 
     return {
       stats,
       recentLogs,
-      loading,
+      accountLabel, loginMethod, loginClient,
+      statsLoading, statsError, loadStats,
+      logsLoading, logsError, loadLogs,
       quickId,
       webClientEnabled,
       connectNative,
@@ -293,57 +285,27 @@ export default defineComponent({
     }
   }
 
-  .stats-cards {
-    display: flex;
-    flex-wrap: wrap;
+  .dashboard-load-state { margin: 0 0 12px; color: var(--color-muted); }
+
+  .overview-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
     margin-bottom: 20px;
-
-    .stat-card {
-      flex: 1;
-      min-width: 180px;
-      border-radius: var(--radius-lg);
-
-      .stat-inner {
-        display: flex;
-        align-items: center;
-        gap: 16px;
-
-        .stat-icon {
-          width: 48px;
-          height: 48px;
-          border-radius: 12px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 24px;
-
-          &.users { background: var(--color-primary-soft); color: var(--color-primary); }
-          &.devices { background: var(--color-success-soft); color: var(--color-success); }
-          &.online { background: var(--color-success-soft); color: var(--color-success); }
-          &.groups { background: var(--color-danger-soft); color: var(--color-danger); }
-          &.logins { background: var(--color-surface-2); color: var(--color-muted); }
-          &.recent { background: var(--color-primary-soft); color: var(--color-primary); }
-        }
-
-        .stat-body {
-          .stat-num {
-            color: var(--color-text);
-            font-size: 32px;
-            font-weight: 700;
-            line-height: 1.2;
-          }
-          .stat-label {
-            display: flex;
-            align-items: center;
-            gap: 7px;
-            font-size: 13px;
-            color: var(--color-muted);
-          }
-        }
-      }
-    }
   }
+  .overview-card h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--color-text); }
+  .overview-card p { margin: 4px 0 16px; font-size: 13px; }
+  .overview-secondary { grid-column: 1 / -1; }
+  .metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .metric-grid-secondary { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 16px; }
+  .metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .metric strong { font-size: 24px; color: var(--color-text); font-variant-numeric: tabular-nums; }
+  .metric-primary strong { font-size: 32px; }
+  .metric span { font-size: 13px; color: var(--color-muted); }
+  .activity-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .activity-header a { color: var(--color-primary); font-size: 13px; }
+  .activity-user { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+  .activity-user span { color: var(--color-muted); font-size: 12px; }
 
   .dashboard-grid {
     row-gap: 20px;
@@ -390,6 +352,9 @@ export default defineComponent({
 }
 
 @media (max-width: 640px) {
+  .dashboard .overview-grid { grid-template-columns: minmax(0, 1fr); }
+  .dashboard .metric-grid-secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard .activity-item { flex-wrap: wrap; }
   .dashboard .quick-connect-panel {
     padding: 20px;
   }

@@ -458,11 +458,11 @@ const workflowRefStatusType = computed(() => {
 async function onSave () {
   if (busy.value || !hasLoadedConfig.value) return
   saving.value = true
-  if (!await validateRepository()) { saving.value = false; return }
-  saveError.value = ''
-  saveStatus.value = T('GithubBuildSaveSaving')
   let saved = false
   try {
+    if (!await validateRepository()) return
+    saveError.value = ''
+    saveStatus.value = T('GithubBuildSaveSaving')
     await api.save({
       repo: form.repo.trim(),
       token: form.token,

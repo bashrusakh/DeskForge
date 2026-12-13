@@ -634,12 +634,12 @@
       </el-form>
     </page-section>
 
-    <page-section class="build-history" :title="T('BuildHistory')" :subtitle="T('RecordCount', { count: total })">
-      <el-alert v-if="buildsError" :title="T('BuilderHistoryLoadFailed')" type="warning" :closable="false" />
-      <el-button v-if="buildsError" @click="loadBuilds()">{{ T('Retry') }}</el-button>
+    <page-section class="build-history" :title="T('BuildHistory')" :subtitle="buildHistoryError || loading ? '—' : T('RecordCount', { count: total })">
       <data-table
-          :data="builds"
+          :data="loading ? [] : builds"
           :loading="loading"
+          :error="buildHistoryError"
+          @retry="loadBuilds()"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
           @sort-change="changeBuildSort"
           row-key="id"
@@ -1388,7 +1388,7 @@ export default defineComponent({
 
     const builds = ref([])
     const buildHistoryStatus = ref('')
-    const buildsError = ref(false)
+    const buildHistoryError = ref(false)
     const presetsError = ref(false)
     const loading = ref(false)
     const submitting = ref(false)
@@ -1428,13 +1428,16 @@ export default defineComponent({
     const loadBuilds = async (silent = false) => {
       if (!lifecycleGuard.mounted || (silent && loading.value)) return null
       const generation = lifecycleGuard.start('builds')
-      if (!silent) loading.value = true
+      if (!silent) {
+        loading.value = true
+        buildHistoryError.value = false
+      }
       try {
         const res = await list({ page: page.value, page_size: pageSize.value, sort_by: 'created_at', sort_order: buildSortOrder.value })
         if (!lifecycleGuard.isCurrent('builds', generation)) return generation
         const nextBuilds = res.data.list || []
         if (silent) announceBuildStatusChanges(builds.value, nextBuilds)
-        buildsError.value = false
+        buildHistoryError.value = false
         builds.value = nextBuilds
         total.value = res.data.total || 0
       } catch (e) {
@@ -1442,8 +1445,7 @@ export default defineComponent({
         // only a bounded diagnostic is logged here. Logging the raw AxiosError
         // would print config.headers['api-token'] and the request body.
         if (lifecycleGuard.isCurrent('builds', generation)) {
-          buildsError.value = true
-          if (!silent) { builds.value = []; total.value = 0 }
+          buildHistoryError.value = true
           console.error('Failed to load custom builds:', e?.message || String(e))
         }
       } finally {
@@ -1885,7 +1887,7 @@ export default defineComponent({
     return {
       form, formRef, rules, builds, buildHistoryStatus, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
       page, pageSize, total, versions, changeBuildSort,
-      versionsError, loadVersions, loadBuilds, loadPresets, buildsError, presetsError, savingPreset,
+      versionsError, loadVersions, loadBuilds, loadPresets, buildHistoryError, presetsError, savingPreset,
       publicApiServerMissing,
        submitBuild, deleteBuild, resetForm, downloadBuild,
        statusType, statusLabel, T,
