@@ -654,3 +654,31 @@ test('a non-axios failure still logs a bounded diagnostic with its message', asy
   assert.ok(rendered.includes('boom in list'),
     `the bounded diagnostic must carry the message, got: ${rendered}`)
 })
+
+test('build history loads and polls using the selected server sort and page', async () => {
+  const requests = []
+  const ctx = customClientFixture({
+    list: async params => {
+      requests.push(params)
+      return { data: { list: [{ id: 1 }], total: 25 } }
+    },
+    listPresets: async () => ({}),
+    removePreset: async () => ({}),
+    remove: async () => ({}),
+    fetchConfig: async () => ({}),
+  })
+  ctx.buildSortOrder.value = 'asc'
+  ctx.page.value = 2
+  await ctx.api.loadBuilds()
+  await ctx.api.loadBuilds(true)
+  assert.equal(requests.length, 2)
+  for (const params of requests) {
+    assert.equal(params.sort_by, 'created_at')
+    assert.equal(params.sort_order, 'asc')
+    assert.equal(params.page, 2)
+    assert.equal(params.page_size, 10)
+  }
+  ctx.loading.value = true
+  await ctx.api.loadBuilds(true)
+  assert.equal(requests.length, 2, 'poll must not supersede an explicit page/sort load')
+})

@@ -1831,6 +1831,20 @@ export default defineComponent({
       }
     }
 
+    onMounted(async () => {
+      lifecycleGuard.mounted = true
+      syncFieldAria()
+      loadBuilds()
+      loadPresets()
+      versionsState.value = 'loading'
+      // Run getVersions and fetchConfig in parallel — server defaults must apply
+      // immediately even if GitHub API is slow/unreachable.
+      const versionsPromise = loadVersions()
+      await loadConfig()
+      // Wait for version list to settle (may already be done).
+      await versionsPromise
+    })
+
     const changeBuildSort = ({ prop, order }) => {
       if (prop !== 'created_at' || !['ascending', 'descending'].includes(order)) return
       const next = order === 'ascending' ? 'asc' : 'desc'
@@ -1846,19 +1860,6 @@ export default defineComponent({
       loadBuilds()
     })
 
-    onMounted(async () => {
-      lifecycleGuard.mounted = true
-      syncFieldAria()
-      loadBuilds()
-      loadPresets()
-      versionsState.value = 'loading'
-      // Run getVersions and fetchConfig in parallel — server defaults must apply
-      // immediately even if GitHub API is slow/unreachable.
-      const versionsPromise = loadVersions()
-      await loadConfig()
-      // Wait for version list to settle (may already be done).
-      await versionsPromise
-    })
 
     return {
       form, formRef, rules, builds, buildHistoryStatus, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
