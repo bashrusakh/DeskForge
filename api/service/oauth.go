@@ -47,6 +47,9 @@ type OauthCacheItem struct {
 	Email      string `json:"email"`
 	Verifier   string `json:"verifier"` // used for oauth pkce
 	Nonce      string `json:"nonce"`
+	// Internal-only provenance of session-derived authorization. Nil means independent authentication.
+	InheritedAuthenticatedAt *int64 `json:"-"`
+	binding                  bool
 }
 
 func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
@@ -112,7 +115,7 @@ func (os *OauthService) UpdatePendingOauthLogin(key string, item *OauthCacheItem
 			return false
 		}
 		current := raw.(*OauthCacheItem)
-		if current.Action != OauthActionTypeLogin || current.UserId != 0 || item.Action != current.Action {
+		if current.Action != OauthActionTypeLogin || current.UserId != 0 || current.binding || item.Action != current.Action || item.Op != current.Op {
 			return false
 		}
 		snapshot := *item
@@ -120,6 +123,45 @@ func (os *OauthService) UpdatePendingOauthLogin(key string, item *OauthCacheItem
 			return true
 		}
 	}
+}
+
+var ErrOauthHandoffExpired = errors.New("OAuth handoff expired or already used")
+
+// BindPendingOauthLogin reserves a provider-verified, unbound login state
+// before inserting a binding. Only the reservation owner may publish it.
+func (os *OauthService) BindPendingOauthLogin(key string, userID uint, authenticatedAt int64) (*OauthCacheItem, error) {
+	return os.bindPendingOauthLogin(key, userID, authenticatedAt, func(item *OauthCacheItem) error {
+		return os.BindOauthUser(userID, item.ToOauthUser(), item.Op)
+	})
+}
+
+func (os *OauthService) bindPendingOauthLogin(key string, userID uint, authenticatedAt int64, bind func(*OauthCacheItem) error) (*OauthCacheItem, error) {
+	raw, ok := OauthCache.Load(key)
+	if !ok {
+		return nil, ErrOauthHandoffExpired
+	}
+	current := raw.(*OauthCacheItem)
+	if current.Action != OauthActionTypeLogin || current.UserId != 0 || current.binding || current.OpenId == "" || current.Op == model.OauthTypeWebauth {
+		return nil, ErrOauthHandoffExpired
+	}
+	reserved := *current
+	reserved.binding = true
+	if !OauthCache.CompareAndSwap(key, raw, &reserved) {
+		return nil, ErrOauthHandoffExpired
+	}
+	if err := bind(current); err != nil {
+		// Restore the pending state only if it still exists.
+		OauthCache.CompareAndSwap(key, &reserved, raw)
+		return nil, err
+	}
+	completed := *current
+	completed.UserId = userID
+	completed.InheritedAuthenticatedAt = &authenticatedAt
+	// A binding approved before expiry may finish after expiry. Its DB
+	// write succeeded, so report success, but never resurrect the state.
+	// The client must start a new login if the handoff has expired.
+	OauthCache.CompareAndSwap(key, &reserved, &completed)
+	return &completed, nil
 }
 
 func (os *OauthService) SetOauthCache(key string, item *OauthCacheItem, expire uint) {
@@ -141,6 +183,9 @@ func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonc
 	verifier = ""
 	nonce = ""
 	if op == model.OauthTypeWebauth {
+		if !Config.App.WebSso {
+			return errors.New("Web SSO is disabled"), "", "", "", ""
+		}
 		url = Config.Rustdesk.ApiServer + "/admin/#/oauth/" + state
 		//url = "http://localhost:8888/admin/#/oauth/" + code
 		return nil, state, verifier, nonce, url

@@ -91,7 +91,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.Use
 		return nil, nil, ""
 	}
 
-	ut, challenge, err := service.AllService.UserService.BeginLogin(u, &model.LoginLog{
+	ut, challenge, err := service.AllService.UserService.BeginLoginWithInheritedAuth(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   v.DeviceType,
 		DeviceId: v.Id,
@@ -99,7 +99,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.Use
 		Ip:       c.ClientIP(),
 		Type:     model.LoginLogTypeOauth,
 		Platform: v.DeviceOs,
-	})
+	}, v.InheritedAuthenticatedAt)
 
 	if err != nil {
 		if errors.Is(err, service.ErrMFABlocked) {

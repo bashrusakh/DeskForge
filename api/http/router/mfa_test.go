@@ -41,7 +41,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(4)
 	defer sqlDB.Close()
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}, &model.Oauth{}, &model.UserThird{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices, oldConfig, oldJWT := service.DB, service.AllService, service.Config, service.Jwt
@@ -96,6 +96,10 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	LoginBind(r.Group("/api/admin"))
 	r.POST("/api/login", (&api.Login{}).Login)
 	r.GET("/api/oidc/auth-query", (&api.Oauth{}).OidcAuthQuery)
+	r.POST("/api/oidc/auth", (&api.Oauth{}).OidcAuth)
+	authenticated := r.Group("/api/admin").Use(middleware.BackendUserAuth())
+	OauthBind(authenticated)
+	UserBind(authenticated)
 	r.GET("/protected", middleware.BackendUserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	request := func(method, path, body string) map[string]interface{} {
 		t.Helper()
@@ -303,6 +307,109 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	}
 	if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || count != 5 {
 		t.Fatalf("blocked login issued a session: %d, %v", count, err)
+	}
+
+	// Exercise actual authenticated Web SSO approval, not just seeded
+	// completed states. A stale/legacy session must not gain fresh MFA rights.
+	global.Config.App.WebSso = true
+	plain := &model.User{Username: "delegated", Password: password, IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(plain).Error; err != nil {
+		t.Fatal(err)
+	}
+	os := service.AllService.OauthService
+	for _, stamp := range []int64{0, time.Now().Add(-time.Hour).Unix(), time.Now().Unix()} {
+		sourceToken, _, err := service.AllService.UserService.BeginLogin(plain, &model.LoginLog{})
+		if err != nil || sourceToken == nil {
+			t.Fatalf("source login: %v", err)
+		}
+		if err := db.Model(sourceToken).Update("authenticated_at", stamp).Error; err != nil {
+			t.Fatal(err)
+		}
+		start := request(http.MethodPost, "/api/oidc/auth", `{"op":"webauth"}`)
+		state, _ := start["code"].(string)
+		if state == "" {
+			t.Fatal("missing Web SSO state")
+		}
+		defer os.DeleteOauthCache(state)
+		approve := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/oauth/confirm", strings.NewReader(`{"code":"`+state+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("api-token", sourceToken.Token)
+		r.ServeHTTP(approve, req)
+		var approved map[string]interface{}
+		if err := json.Unmarshal(approve.Body.Bytes(), &approved); err != nil || approved["code"] != float64(0) {
+			t.Fatal("Web SSO approval failed")
+		}
+		result := request(http.MethodGet, "/api/oidc/auth-query?code="+state, "")
+		token, _ := result["access_token"].(string)
+		var delegated model.UserToken
+		if token == "" || db.Where("token = ?", token).First(&delegated).Error != nil || delegated.AuthenticatedAt != stamp {
+			t.Fatal("Web SSO changed source authentication time")
+		}
+		setup := httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/admin/user/2fa/setup", nil)
+		req.Header.Set("api-token", token)
+		r.ServeHTTP(setup, req)
+		var denied map[string]interface{}
+		if err := json.Unmarshal(setup.Body.Bytes(), &denied); err != nil {
+			t.Fatal(err)
+		}
+		if (denied["code"] == float64(0)) != (stamp > time.Now().Add(-5*time.Minute).Unix()) {
+			t.Fatal("Web SSO changed MFA enrollment eligibility")
+		}
+	}
+	// A binding handoff also relies on the existing session. Exercise the
+	// real database insert and authenticated route, and reject a second bind.
+	if err := db.Create(&model.Oauth{Op: "test-provider", OauthType: model.OauthTypeOidc}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sourceToken, _, err := service.AllService.UserService.BeginLogin(plain, &model.LoginLog{})
+	if err != nil || sourceToken == nil {
+		t.Fatalf("source login: %v", err)
+	}
+	stamp := time.Now().Add(-time.Hour).Unix()
+	if err := db.Model(sourceToken).Update("authenticated_at", stamp).Error; err != nil {
+		t.Fatal(err)
+	}
+	const bindState = "test-provider-binding"
+	os.SetOauthCache(bindState, &service.OauthCacheItem{
+		Action: service.OauthActionTypeLogin, Op: "test-provider", OpenId: "verified-subject",
+	}, 0)
+	defer os.DeleteOauthCache(bindState)
+	approveBinding := func(path string) map[string]interface{} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"code":"`+bindState+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("api-token", sourceToken.Token)
+		r.ServeHTTP(w, req)
+		var result map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if result := approveBinding("/api/admin/oauth/confirm"); result["code"] == float64(0) {
+		t.Fatal("Web SSO approval accepted an independent provider state")
+	}
+	if result := approveBinding("/api/admin/oauth/bindConfirm"); result["code"] != float64(0) {
+		t.Fatal("provider binding failed")
+	}
+	if result := approveBinding("/api/admin/oauth/bindConfirm"); result["code"] == float64(0) {
+		t.Fatal("binding state was reusable")
+	}
+	var bindings int64
+	if err := db.Model(&model.UserThird{}).Where("op = ? AND open_id = ? AND user_id = ?", "test-provider", "verified-subject", plain.Id).Count(&bindings).Error; err != nil || bindings != 1 {
+		t.Fatal("expected exactly one persisted binding")
+	}
+	result := request(http.MethodGet, "/api/oidc/auth-query?code="+bindState, "")
+	token, _ := result["access_token"].(string)
+	var bound model.UserToken
+	if token == "" || db.Where("token = ?", token).First(&bound).Error != nil || bound.AuthenticatedAt != stamp {
+		t.Fatal("provider binding renewed stale authentication")
+	}
+	global.Config.App.WebSso = false
+	if err, _, _, _, _ := os.BeginAuth(model.OauthTypeWebauth); err == nil {
+		t.Fatal("disabled Web SSO remained available")
 	}
 
 	// Malformed requests to a disabled password route must not ban the IP.

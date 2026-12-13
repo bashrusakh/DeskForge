@@ -425,3 +425,59 @@ func TestMFAEnrollmentLongUsername(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMFASessionDerivedLoginPreservesAuthenticationTime(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	for _, stamp := range []int64{0, time.Now().Add(-time.Hour).Unix(), time.Now().Unix()} {
+		token, challenge, err := us.BeginLoginWithInheritedAuth(u, &model.LoginLog{}, &stamp)
+		if err != nil || token == nil || challenge != "" || token.AuthenticatedAt != stamp {
+			t.Fatalf("delegated login did not preserve original authentication time: %v", err)
+		}
+		_, err = us.StartMFA(u.Id, token.Token)
+		if (err == nil) != (stamp > time.Now().Add(-5*time.Minute).Unix()) {
+			t.Fatal("delegated session freshness changed")
+		}
+	}
+	fresh, _, err := us.BeginLogin(u, &model.LoginLog{})
+	if err != nil || fresh == nil {
+		t.Fatalf("fresh login: %v", err)
+	}
+	setup, err := us.StartMFA(u.Id, fresh.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := us.EnableMFA(u.Id, fresh.Token, setup.Proof, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().Add(-time.Hour).Unix()
+	_, challenge, err := us.BeginLoginWithInheritedAuth(us.InfoById(u.Id), &model.LoginLog{}, &stamp)
+	if err != nil || challenge == "" {
+		t.Fatalf("delegated login did not require MFA: %v", err)
+	}
+	_, token, err := us.FinishLogin(challenge, codes[0])
+	if err != nil || token == nil || token.AuthenticatedAt != stamp {
+		t.Fatalf("MFA completion renewed delegated authentication time: %v", err)
+	}
+	if err := us.DisableMFA(u.Id, token.Token); !errors.Is(err, ErrMFASetup) {
+		t.Fatal("stale delegated session could disable MFA")
+	}
+	if _, err := us.RegenerateRecoveryCodes(u.Id, token.Token); !errors.Is(err, ErrMFASetup) {
+		t.Fatal("stale delegated session could replace recovery codes")
+	}
+	_, challenge, err = us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || challenge == "" {
+		t.Fatalf("fresh login did not require MFA: %v", err)
+	}
+	_, token, err = us.FinishLogin(challenge, codes[1])
+	if err != nil || token == nil {
+		t.Fatalf("fresh MFA login failed: %v", err)
+	}
+	if err := us.DisableMFA(u.Id, token.Token); err != nil {
+		t.Fatalf("fresh MFA login could not disable factor: %v", err)
+	}
+}

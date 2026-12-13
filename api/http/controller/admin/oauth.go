@@ -1,14 +1,17 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	adminReq "rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
 
@@ -108,12 +111,19 @@ func (o *Oauth) Confirm(c *gin.Context) {
 		return
 	}
 	v := service.AllService.OauthService.GetOauthCache(j.Code)
-	if v == nil {
+	if !global.Config.App.WebSso || v == nil || v.Op != model.OauthTypeWebauth ||
+		v.Action != service.OauthActionTypeLogin || v.UserId != 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	source, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
+	if source.Id != u.Id || session.Id == 0 || session.ExpiredAt <= time.Now().Unix() {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
 	v.UserId = u.Id
+	v.InheritedAuthenticatedAt = &session.AuthenticatedAt
 	if !service.AllService.OauthService.UpdatePendingOauthLogin(j.Code, v) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
@@ -143,23 +153,19 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	oauthService := service.AllService.OauthService
-	oauthCache := oauthService.GetOauthCache(j.Code)
-	if oauthCache == nil || oauthCache.Action != service.OauthActionTypeLogin || oauthCache.UserId != 0 || oauthCache.OpenId == "" {
+	user := service.AllService.UserService.CurUser(c)
+	source, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
+	if source.Id != user.Id || session.Id == 0 || session.ExpiredAt <= time.Now().Unix() {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
+	oauthCache, err := service.AllService.OauthService.BindPendingOauthLogin(j.Code, user.Id, session.AuthenticatedAt)
+	if errors.Is(err, service.ErrOauthHandoffExpired) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
-	oauthUser := oauthCache.ToOauthUser()
-	user := service.AllService.UserService.CurUser(c)
-	err = oauthService.BindOauthUser(user.Id, oauthUser, oauthCache.Op)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
-		return
-	}
-
-	oauthCache.UserId = user.Id
-	if !oauthService.UpdatePendingOauthLogin(j.Code, oauthCache) {
-		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
 	response.Success(c, oauthCache)

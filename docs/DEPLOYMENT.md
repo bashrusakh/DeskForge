@@ -133,7 +133,10 @@ Enabling or disabling 2FA revokes existing web/API sessions. The existing HBBS
 session database, so previously issued JWTs may still satisfy that connection
 check until expiry. This does not terminate active remote-control sessions.
 Configuration changes require a login within the last five minutes. Sessions from
-before the update require a new login for these changes. To replace lost or used
+before the update require a new login for these changes. Web SSO and OAuth account
+binding confirmed through an existing session preserve that session's original
+full-login time; sign in with a password or independent OAuth provider login if
+it is too old. To replace lost or used
 backup codes, sign in with the authenticator and select **Regenerate recovery codes**;
 this invalidates the old set and revokes existing API sessions. Use a recovery code in the web login if the
 authenticator is lost. After successful recovery login, disable and re-enroll 2FA.
@@ -146,7 +149,9 @@ docker compose exec -w /app rustdesk /app/apimain reset-2fa admin
 Use the selected Compose file (e.g. `-f compose.standalone.yaml`) and replace
 `admin` with the account username. Reset revokes sessions. Keep the existing
 encryption key with database backups. Administrator-enforced enrollment is not
-part of this initial optional-account feature.
+part of this initial optional-account feature. Do not downgrade to a server
+version without 2FA enforcement while enrolled accounts exist; such a version
+will not enforce their factors. Follow the backup/restore procedure for rollback.
 
 ## Updates and backups
 

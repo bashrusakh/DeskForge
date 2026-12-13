@@ -148,14 +148,18 @@ func verifyFactor(tx *gorm.DB, u *model.User, code string, now time.Time) (bool,
 	return valid, tx.Model(u).Updates(changes).Error
 }
 
-func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.LoginLog) (*model.UserToken, error) {
+func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64) (*model.UserToken, error) {
 	token := us.GenerateToken(u)
 	if token == "" {
 		return nil, errors.New("cannot generate access token")
 	}
+	authenticatedAt := time.Now().Unix()
+	if inheritedAuthenticatedAt != nil {
+		authenticatedAt = *inheritedAuthenticatedAt
+	}
 	ut := &model.UserToken{
 		UserId: u.Id, Token: token, DeviceUuid: log.Uuid, DeviceId: log.DeviceId,
-		ExpiredAt: us.UserTokenExpireTimestamp(), AuthenticatedAt: time.Now().Unix(),
+		ExpiredAt: us.UserTokenExpireTimestamp(), AuthenticatedAt: authenticatedAt,
 	}
 	if err := tx.Create(ut).Error; err != nil {
 		return nil, err
@@ -189,6 +193,12 @@ func loginDescription(value string) string {
 // BeginLogin is called only after password or OIDC authentication. It either
 // issues a normal session or returns a short-lived, non-authorizing challenge.
 func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog) (*model.UserToken, string, error) {
+	return us.BeginLoginWithInheritedAuth(authenticated, log, nil)
+}
+
+// BeginLoginWithInheritedAuth preserves the full-login instant for session-derived
+// OAuth handoffs. Nil denotes independent first-factor authentication.
+func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64) (*model.UserToken, string, error) {
 	// Bound descriptive metadata to the MySQL string-column limit without
 	// truncating identity fields used for device binding.
 	log.Client = loginDescription(log.Client)
@@ -204,7 +214,7 @@ func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog
 			return ErrMFA
 		}
 		if u.MFASecret == "" {
-			token, err = us.issueSession(tx, u, log)
+			token, err = us.issueSession(tx, u, log, inheritedAuthenticatedAt)
 			return err
 		}
 		if u.MFABlockedUntil > time.Now().Unix() {
@@ -217,6 +227,7 @@ func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog
 		pending := &model.MFAChallenge{
 			UserId: u.Id, Digest: mfaDigest(challenge), Fingerprint: mfaFingerprint(u),
 			ExpiresAt: time.Now().Add(mfaLifetime).Unix(), Client: log.Client,
+			InheritedAuthenticatedAt: inheritedAuthenticatedAt,
 			DeviceId: log.DeviceId, Uuid: log.Uuid, Ip: log.Ip, Type: log.Type, Platform: log.Platform,
 		}
 		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(pending).Error
@@ -272,7 +283,7 @@ func (us *UserService) finishLogin(challenge, code string, clock func() time.Tim
 			UserId: user.Id, Client: pending.Client, DeviceId: pending.DeviceId,
 			Uuid: pending.Uuid, Ip: pending.Ip, Type: pending.Type, Platform: pending.Platform,
 		}
-		token, err = us.issueSession(tx, user, &log)
+		token, err = us.issueSession(tx, user, &log, pending.InheritedAuthenticatedAt)
 		return err
 	})
 	if err != nil {
