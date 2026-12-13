@@ -1,6 +1,6 @@
 <template>
   <div class="server-health">
-    <div class="section-label">Server Health</div>
+    <div class="section-label">{{ T('DashboardServerHealth') }}</div>
 
     <div class="health-grid">
       <div class="card status-card">
@@ -8,7 +8,7 @@
           <div class="status-left">
             <connection-pulse :status="probeStatus(idOnline)" />
             <div class="status-info">
-              <div class="status-title">ID Server</div>
+              <div class="status-title">{{ T('CommandIdServer') }}</div>
               <div class="status-addr">{{ T('LocalControlPort') }}: {{ idPort ?? '—' }}</div>
             </div>
           </div>
@@ -20,7 +20,7 @@
           <div class="status-left">
             <connection-pulse :status="probeStatus(relayOnline)" />
             <div class="status-info">
-              <div class="status-title">Relay Server</div>
+              <div class="status-title">{{ T('RelayServer') }}</div>
               <div class="status-addr">{{ T('LocalControlPort') }}: {{ relayPort ?? '—' }}</div>
             </div>
           </div>
@@ -31,7 +31,7 @@
 
     <div class="card">
       <div class="card-header">
-        <span>Relay Activity</span>
+        <span>{{ T('DashboardRelayActivity') }}</span>
         <span class="pulse-label" v-if="loading">{{ T('DashboardLoading') }}</span>
         <span class="pulse-label error" v-else-if="error">
           <span class="pulse-dot-sm error"></span>
@@ -39,7 +39,7 @@
         </span>
         <span class="pulse-label" v-else>
           <span class="pulse-dot-sm"></span>
-          updating every 15s
+          {{ T('DashboardRefreshCadence', { seconds: 15 }) }}
         </span>
       </div>
       <div class="card-body" v-loading="loading">
@@ -48,15 +48,15 @@
         <template v-else>
         <div class="sessions-bw-row">
           <div>
-            <div class="stat-label-sm">Active Sessions</div>
+            <div class="stat-label-sm">{{ T('DashboardActiveSessions') }}</div>
             <div class="big-number">{{ activeConnections ?? '—' }}</div>
           </div>
           <div>
-            <div class="stat-label-sm">Live Bandwidth</div>
+            <div class="stat-label-sm">{{ T('DashboardBandwidth') }}</div>
             <div class="bw-list">
               <div class="bw-row">
                 <div class="bw-label">
-                  <span>TOTAL</span>
+                  <span>{{ T('DashboardBandwidthTotal') }}</span>
                   <span>{{ fmtKbps(currentTotalKbps) }} / {{ fmtMbps(totalBW) }}</span>
                 </div>
                 <div v-if="totalBW > 0 && currentTotalKbps !== null" class="bw-track">
@@ -65,7 +65,7 @@
               </div>
               <div class="bw-row">
                 <div class="bw-label">
-                  <span>PEAK / CONN</span>
+                  <span>{{ T('DashboardBandwidthPeak') }}</span>
                   <span>{{ fmtKbps(currentPeakKbps) }} / {{ fmtMbps(singleBW) }}</span>
                 </div>
                 <div v-if="singleBW > 0 && currentPeakKbps !== null" class="bw-track">
@@ -73,7 +73,7 @@
                 </div>
               </div>
               <div class="bw-footnote">
-                Downgrade threshold: {{ fmtMbps(limitSpeed) }}
+                {{ T('DashboardDowngrade') }}: {{ fmtMbps(limitSpeed) }}
               </div>
             </div>
           </div>
@@ -84,12 +84,12 @@
         </div>
         <div v-else-if="usage.length" class="top-connections">
           <div class="top-connections-header">
-            <span class="stat-label-sm">Top Connections</span>
-            <span class="top-by-label">by total traffic</span>
+            <span class="stat-label-sm">{{ T('DashboardTopConnections') }}</span>
+            <span class="top-by-label">{{ T('DashboardByTraffic') }}</span>
           </div>
           <table class="top-table">
             <thead>
-              <tr><th>IP</th><th>Duration</th><th>Total</th><th>Speed</th></tr>
+              <tr><th>IP</th><th>{{ T('DashboardDuration') }}</th><th>{{ T('DashboardTraffic') }}</th><th>{{ T('DashboardSpeed') }}</th></tr>
             </thead>
             <tbody>
               <tr v-for="row in usage" :key="row.ip">
@@ -100,7 +100,7 @@
               </tr>
             </tbody>
           </table>
-          <span v-if="extraCount > 0" class="top-more">+ {{ extraCount }} more connections</span>
+          <span v-if="extraCount > 0" class="top-more">{{ T('DashboardMoreConnections', { count: extraCount }) }}</span>
         </div>
         <div v-else class="top-connections-empty">
           {{ T('DashboardNoConnections') }}
@@ -110,13 +110,13 @@
       <div class="card-footer">
         <div class="timer">
           <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 3"/></svg>
-          <span>{{ countdown }}s</span>
+          <span>{{ T('DashboardSeconds', { seconds: countdown }) }}</span>
         </div>
         <div class="footer-actions">
-          <router-link to="/admin/server/cmd" class="btn-link">All connections →</router-link>
+          <router-link to="/admin/server/cmd" class="btn-link">{{ T('DashboardRelayControls') }}</router-link>
           <button class="btn" :disabled="loading" @click="refreshNow">
             <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 4v6h6M19 16v-6h-6"/><path d="M17.2 6.8a8 8 0 00-14.4 0M2.8 13.2a8 8 0 0014.4 0"/></svg>
-            Refresh
+            {{ T('Refresh') }}
           </button>
         </div>
       </div>
@@ -200,15 +200,16 @@ export default defineComponent({
     }
 
     const fmtDuration = (seconds) => {
-      if (!seconds) return '-'
+      if (knownNumber(seconds) === null) return '—'
+      if (seconds < 60) return T('DashboardSeconds', { seconds })
       const h = Math.floor(seconds / 3600)
       const m = Math.floor((seconds % 3600) / 60)
-      if (h > 0) return `${h}h ${m}m`
-      return `${m}m`
+      if (h > 0) return T('DashboardHoursMinutes', { hours: h, minutes: m })
+      return T('DashboardMinutes', { minutes: m })
     }
 
     const fmtTotal = (mb) => {
-      if (!mb) return '-'
+      if (knownNumber(mb) === null) return '—'
       if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB'
       return Math.round(mb) + ' MB'
     }
