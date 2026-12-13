@@ -51,6 +51,27 @@ directories use mode `770`, Compose `640`, and `.env` `600`. With sudo, new file
 and directories belong to the invoking user and group. Existing permissions and ownership
 are unchanged.
 
+## Web client
+
+The built-in web client is enabled by default (`app.web-client: 1` in the
+bundled API configuration). Both standard and standalone Compose deployments
+inherit this default unless `.env` overrides it.
+
+Open `/webclient/` on the public API origin. To disable browser-based remote
+sessions, set `RUSTDESK_API_APP_WEB_CLIENT=0` in `.env`; set it to `1` to
+re-enable them. Apply the change from the deployment directory:
+
+```bash
+docker compose up -d
+```
+
+For standalone HTTPS, use `docker compose -f compose.standalone.yaml up -d`
+instead. Compose recreates the container when its environment changes; a simple
+container restart does not reload `.env`. The admin UI reports the server's
+current web client availability. Disabling the web client does not disable the
+native client API or the ID/relay services. Browser connectivity also requires
+reachable WebSocket endpoints; see [Standalone HTTPS](#standalone-https).
+
 ## Standalone HTTPS
 
 Use the default Compose deployment behind a reverse proxy (HTTP port `21114`), or
