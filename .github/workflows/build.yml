@@ -68,6 +68,7 @@ jobs:
             while IFS= read -r -d '' path; do
               case "$path" in
                 renovate.json) validate_config=true ;;
+                .github/workflows/build.yml) validate_config=true; skip_app=false ;;
                 README.md|CHANGELOG.md|CONTRIBUTING.md|AGENTS.md|docs/*.md) ;;
                 *) skip_app=false ;;
               esac
@@ -91,10 +92,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         if: ${{ needs.changes.outputs.validate_config == 'true' }}
         with:
-          node-version: '24'
+          node-version: '26'
+          check-latest: true
           package-manager-cache: false
       - name: Validate Renovate configuration
         if: ${{ needs.changes.outputs.validate_config == 'true' }}
