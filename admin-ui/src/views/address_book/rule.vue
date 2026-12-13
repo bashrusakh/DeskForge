@@ -80,12 +80,12 @@
           <el-button text @click="getGroupUsers">{{ T('Refresh') }}</el-button>
         </div>
         <el-form-item v-if="formData.type === TYPE_G" :label="T('Group')" required>
-          <el-select v-model="formData.g_id" filterable :loading="recipientsLoading" :disabled="recipientsError">
+          <el-select v-model="formData.g_id" filterable :loading="recipientsLoading" :disabled="recipientsLoading || recipientsError">
             <el-option v-for="item in groups" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-else :label="T('User')" required>
-          <el-select v-model="formData.u_id" filterable :loading="recipientsLoading" :disabled="recipientsError">
+          <el-select v-model="formData.u_id" filterable :loading="recipientsLoading" :disabled="recipientsLoading || recipientsError">
             <el-option v-for="item in users.filter(u => u.id !== formData.user_id)" :key="item.id"
                        :label="item.username" :value="item.id" />
           </el-select>
