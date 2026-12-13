@@ -55,6 +55,14 @@ removed. They remain available in Git history at
 including the historical source pins and asset SHA-256 values in
 `offline-kit/versions.env`.
 
+The retired local client builders and legacy API distribution packaging are
+also removed from the active tree. For historical reference, see the
+[pre-cleanup tree](https://github.com/bashrusakh/DeskForge/tree/81699f26184ac0bb67d0074373735ae7d9263c0a)
+for the old Docker builders and API Docker/Debian/systemd packaging. The active
+API is built directly for development or as part of the combined server image;
+client builds use the provider workflows. The API's MIT license remains in
+[`api/LICENSE`](../api/LICENSE).
+
 The upstream dependency
 inventory is incomplete; the mirror does not make the entire project independent
 of external build dependencies.

@@ -2,6 +2,11 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-14
+
+- Removed obsolete local client builders and legacy API Docker/Debian/systemd
+  packaging. Retained the active artifact volume and provider-backed build flow.
+
 ## 2026-12-13
 
 - Removed the frozen reference directories `rdgen/`, `win-builder/` and `offline-kit/`;
