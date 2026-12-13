@@ -4816,7 +4816,7 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
-                        "description": "Sort field: created_at",
+                        "description": "Sort field: created_at, expires_at",
                         "name": "sort_by",
                         "in": "query"
                     },
@@ -6495,7 +6495,7 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
-                        "description": "Sort field: created_at",
+                        "description": "Sort field: created_at, expires_at",
                         "name": "sort_by",
                         "in": "query"
                     },
@@ -9482,6 +9482,10 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "expire": {
+                    "type": "integer"
+                },
+                "expires_at": {
+                    "description": "Unix seconds; null for unlimited or unavailable expiry.",
                     "type": "integer"
                 },
                 "id": {

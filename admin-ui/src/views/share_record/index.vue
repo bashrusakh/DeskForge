@@ -37,14 +37,18 @@
             { label: T('User'), align: 'center', width: 120, slot: 'user' },
             { prop: 'peer_id', label: T('Peer'), align: 'center' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('ExpireTime') + ' (' + T('Second') + ')', align: 'center', slot: 'expire' }
+            { prop: 'expires_at', label: T('ExpireTime'), align: 'center', minWidth: 200, slot: 'expire' },
+            { label: T('ShareDuration') + ' (' + T('Second') + ')', align: 'center', slot: 'duration' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #user="{ row }">
           <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
         </template>
         <template #expire="{ row }">
-          <el-tag :type="expired(row)?'info':'success'">{{ row.expire ? row.expire : T('Forever') }}</el-tag>
+          <el-tag :type="expiryTagType(row)">{{ expiryLabel(row) }}</el-tag>
+        </template>
+        <template #duration="{ row }">
+          {{ row.expire === 0 ? T('Forever') : row.expire }}
         </template>
       </data-table>
     </page-section>
@@ -85,10 +89,11 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     del,
     multipleSelection,
     toBatchDelete,
-    expired,
+    expiryLabel,
+    expiryTagType,
   } = useRepositories('admin')
 
-  const sortFields = ["created_at"]
+  const sortFields = ["created_at", "expires_at"]
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)

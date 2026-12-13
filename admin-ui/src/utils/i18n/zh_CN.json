@@ -1643,6 +1643,9 @@
   "Retry": {
     "One": "重试"
   },
+  "ShareDuration": {
+    "One": "有效时长"
+  },
   "MFATitle": {
     "One": "双因素认证"
   },

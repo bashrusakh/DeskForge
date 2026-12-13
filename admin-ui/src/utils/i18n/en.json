@@ -1927,6 +1927,9 @@
   "Retry": {
     "One": "Retry"
   },
+  "ShareDuration": {
+    "One": "Duration"
+  },
   "MFATitle": {
     "One": "Two-factor authentication"
   },
