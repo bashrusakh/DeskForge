@@ -24,6 +24,8 @@ type Peer struct {
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
 // @Param uuids query string false "uuids "
+// @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.PeerList}
 // @Failure 500 {object} response.Response
 // @Router /admin/my/peer/list [get]
@@ -37,6 +39,11 @@ func (ct *Peer) List(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	if u == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
+		return
+	}
+	order, err := query.PeerOrder()
+	if err != nil {
+		response.Fail(c, 101, err.Error())
 		return
 	}
 	res := service.AllService.PeerService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
@@ -58,6 +65,7 @@ func (ct *Peer) List(c *gin.Context) {
 		if query.Uuids != "" {
 			tx.Where("uuid in (?)", query.Uuids)
 		}
+		tx.Order(order)
 	})
 	response.Success(c, res)
 }

@@ -63,6 +63,7 @@ type PageQuery struct {
 
 type UserQuery struct {
 	PageQuery
+	SortQuery
 	Username string `form:"username"`
 }
 type UserPasswordForm struct {
