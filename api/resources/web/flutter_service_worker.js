@@ -3,7 +3,7 @@ const MANIFEST = 'flutter-app-manifest';
 const TEMP = 'flutter-temp-cache';
 const CACHE_NAME = 'flutter-app-cache';
 const RESOURCES = {
-  "auth.js": "81d6779b7fc637c50e1347880e7ffd62",
+  "auth.js": "68795208ebd347d4ca695300c3e311cc",
   "version.json": "370e398dd1c5880b6f548a978d403ab2",
 "yarn.lock": "dd07d22cbf9a738bdb68b591bc1bc742",
 "web_deps.tar.gz": "c951441c06a9a9b7b6136c6d459e3899",
@@ -953,7 +953,7 @@ const RESOURCES = {
 "js/dist/index.js": "77bbb5c110b6e512a9e7fc8b0ffc5f20",
 "js/dist/index.css": "325598511be4c5926c2e5bd308a3ea4c",
 "js/dist/index.html": "85716a9a0538b47b808045f6923bc8d8",
-"/": "6792153602b17378614ffbdf5c89ca8d",
+"/": "34f08be0cc42ebd3ed656a09e3d28ded",
 "js/dist/vendor.js": "158a0d2d986f84d64c5e9a2171201bb6",
 "js/tsconfig.json": "f86d42481984659e240ce7b6c6648fcb",
 "js/vite.config.js": "42132f5fd99e75b4025408f9050436ec",
@@ -966,7 +966,7 @@ const RESOURCES = {
 "libopus.wasm": "b8801d4a953d58e739fd9d25134467d3",
 "favicon.svg": "8452bf248b5b5519dea5f3c724bbac9d",
 "manifest.json": "18e53390c166023eb5b32e95b324ec2b",
-"index.html": "6792153602b17378614ffbdf5c89ca8d",
+"index.html": "34f08be0cc42ebd3ed656a09e3d28ded",
 "libopus.js": "b58c2084b852e6df5ec89fd16adcf920",
 "main.dart.js": "85f62b2acc78801a71a3c4dce3c1eccd",
 "libs/firebase-app.js": "f61459b893c6422d6e8e96e8aa5fbdcd",

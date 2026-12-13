@@ -15,4 +15,5 @@ type MFAChallenge struct {
 	Platform    string
 	// Non-nil for a login delegated by an existing API session, including legacy zero timestamps.
 	InheritedAuthenticatedAt *int64
+	SourceSessionID          uint
 }

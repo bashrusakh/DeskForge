@@ -24,7 +24,10 @@ import (
 )
 
 var ErrMFA = errors.New("invalid or expired verification; sign in again if necessary")
-var ErrMFABlocked = errors.New("too many two-factor verification attempts; try again in five minutes")
+var ErrMFABlocked = errors.New("too many two-factor verification attempts; try again later")
+var ErrMFAExpired = fmt.Errorf("%w: challenge expired", ErrMFA)
+var ErrMFAInvalidCode = fmt.Errorf("%w: incorrect factor", ErrMFA)
+var ErrRecentLogin = errors.New("sign in again before changing account credentials")
 var ErrMFASetup = errors.New("sign in again before changing two-factor authentication")
 
 const mfaLifetime = 5 * time.Minute
@@ -138,10 +141,15 @@ func verifyFactor(tx *gorm.DB, u *model.User, code string, now time.Time) (bool,
 		changes["mfa_failures"] = 0
 		changes["mfa_blocked_until"] = 0
 	} else {
+		// Keep the escalation across challenges and expired lockouts; a
+		// successful factor or operator reset clears it. Cap at one day.
 		failures := u.MFAFailures + 1
-		if failures >= 5 {
-			failures = 0
-			changes["mfa_blocked_until"] = now.Add(mfaLifetime).Unix()
+		if failures > 25 {
+			failures = 21
+		}
+		if failures%5 == 0 {
+			delays := [...]time.Duration{5*time.Minute, 15*time.Minute, time.Hour, 6*time.Hour, 24*time.Hour}
+			changes["mfa_blocked_until"] = now.Add(delays[failures/5-1]).Unix()
 		}
 		changes["mfa_failures"] = failures
 	}
@@ -193,12 +201,12 @@ func loginDescription(value string) string {
 // BeginLogin is called only after password or OIDC authentication. It either
 // issues a normal session or returns a short-lived, non-authorizing challenge.
 func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog) (*model.UserToken, string, error) {
-	return us.BeginLoginWithInheritedAuth(authenticated, log, nil)
+	return us.BeginLoginWithInheritedAuth(authenticated, log, nil, 0)
 }
 
 // BeginLoginWithInheritedAuth preserves the full-login instant for session-derived
 // OAuth handoffs. Nil denotes independent first-factor authentication.
-func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64) (*model.UserToken, string, error) {
+func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64, sourceSessionID uint) (*model.UserToken, string, error) {
 	// Bound descriptive metadata to the MySQL string-column limit without
 	// truncating identity fields used for device binding.
 	log.Client = loginDescription(log.Client)
@@ -212,6 +220,11 @@ func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, lo
 		}
 		if u.Password != authenticated.Password {
 			return ErrMFA
+		}
+		if inheritedAuthenticatedAt != nil {
+			if _, err := validSourceSession(tx, u.Id, sourceSessionID, time.Now()); err != nil {
+				return err
+			}
 		}
 		if u.MFASecret == "" {
 			token, err = us.issueSession(tx, u, log, inheritedAuthenticatedAt)
@@ -227,7 +240,7 @@ func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, lo
 		pending := &model.MFAChallenge{
 			UserId: u.Id, Digest: mfaDigest(challenge), Fingerprint: mfaFingerprint(u),
 			ExpiresAt: time.Now().Add(mfaLifetime).Unix(), Client: log.Client,
-			InheritedAuthenticatedAt: inheritedAuthenticatedAt,
+			InheritedAuthenticatedAt: inheritedAuthenticatedAt, SourceSessionID: sourceSessionID,
 			DeviceId: log.DeviceId, Uuid: log.Uuid, Ip: log.Ip, Type: log.Type, Platform: log.Platform,
 		}
 		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(pending).Error
@@ -251,7 +264,7 @@ func (us *UserService) finishLogin(challenge, code string, clock func() time.Tim
 	}
 	var pending model.MFAChallenge
 	if err := DB.Where("digest = ?", mfaDigest(challenge)).First(&pending).Error; err != nil {
-		return nil, nil, ErrMFA
+		return nil, nil, ErrMFAExpired
 	}
 	var user *model.User
 	var token *model.UserToken
@@ -263,11 +276,16 @@ func (us *UserService) finishLogin(challenge, code string, clock func() time.Tim
 			return err
 		}
 		if err := tx.Where("user_id = ? AND digest = ?", user.Id, mfaDigest(challenge)).First(&pending).Error; err != nil {
-			return ErrMFA
+			return ErrMFAExpired
 		}
 		now := clock()
 		if pending.ExpiresAt <= now.Unix() || pending.Fingerprint != mfaFingerprint(user) {
-			return ErrMFA
+			return ErrMFAExpired
+		}
+		if pending.InheritedAuthenticatedAt != nil {
+			if _, err := validSourceSession(tx, user.Id, pending.SourceSessionID, now); err != nil {
+				return ErrMFAExpired
+			}
 		}
 		if Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount {
 			return ErrMFA
@@ -290,7 +308,7 @@ func (us *UserService) finishLogin(challenge, code string, clock func() time.Tim
 		return nil, nil, err
 	}
 	if token == nil {
-		return nil, nil, ErrMFA
+		return nil, nil, ErrMFAInvalidCode
 	}
 	bindLoginPeer(&log)
 	return user, token, nil
@@ -312,14 +330,37 @@ type enrollmentProof struct {
 
 // A recent full login is required for enrollment. The short-lived encrypted
 // proof binds the generated seed to that session, without a second cache/table.
+func validSourceSession(tx *gorm.DB, userID, sessionID uint, now time.Time) (*model.UserToken, error) {
+	var session model.UserToken
+	if sessionID == 0 || tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ? AND user_id = ?", sessionID, userID).First(&session).Error != nil ||
+		session.ExpiredAt <= now.Unix() {
+		return nil, ErrRecentLogin
+	}
+	return &session, nil
+}
+
+func isRecentSession(session *model.UserToken, now int64) bool {
+	return session.ExpiredAt > now && session.AuthenticatedAt > 0 &&
+		session.AuthenticatedAt <= now && session.AuthenticatedAt >= now-int64(mfaLifetime/time.Second)
+}
+
+// RequireRecentSession guards credential changes which could otherwise create
+// a new independent first factor from an old bearer session.
+func (us *UserService) RequireRecentSession(userID uint, token string) error {
+	if err := recentSession(DB, userID, token); err != nil {
+		return ErrRecentLogin
+	}
+	return nil
+}
+
 func recentSession(tx *gorm.DB, userID uint, token string) error {
 	var session model.UserToken
 	if err := tx.Where("user_id = ? AND token = ?", userID, token).First(&session).Error; err != nil {
 		return ErrMFASetup
 	}
 	now := time.Now().Unix()
-	if session.ExpiredAt <= now || session.AuthenticatedAt <= 0 ||
-		session.AuthenticatedAt > now || session.AuthenticatedAt < now-int64(mfaLifetime/time.Second) {
+	if !isRecentSession(&session, now) {
 		return ErrMFASetup
 	}
 	return nil

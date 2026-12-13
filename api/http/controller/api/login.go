@@ -56,11 +56,17 @@ func (l *Login) Login(c *gin.Context) {
 		}
 		u, ut, err := service.AllService.UserService.FinishLogin(f.Secret, f.TfaCode)
 		if err != nil {
-			if errors.Is(err, service.ErrMFABlocked) {
-				response.Error(c, response.TranslateMsg(c, "MFATemporarilyBlocked"))
-				return
+			switch {
+			case errors.Is(err, service.ErrMFABlocked):
+				c.JSON(http.StatusBadRequest, gin.H{"error": response.TranslateMsg(c, "MFATemporarilyBlocked"), "mfa_error": "blocked"})
+			case errors.Is(err, service.ErrMFAExpired):
+				c.JSON(http.StatusBadRequest, gin.H{"error": service.ErrMFA.Error(), "mfa_error": "expired"})
+			default:
+				if errors.Is(err, service.ErrMFAInvalidCode) {
+					global.Logger.WithField("ip", clientIp).Warn("Invalid second-factor code")
+				}
+				response.Error(c, service.ErrMFA.Error())
 			}
-			response.Error(c, service.ErrMFA.Error())
 			return
 		}
 		loginLimiter.RemoveAttempts(clientIp)

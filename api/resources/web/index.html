@@ -33,9 +33,9 @@
     <title>RustDesk</title>
     <link rel="manifest" href="manifest.json">
     <script src="/webclient-config/index.js"></script>
-    <script src="auth.js?v=deskforge-mfa-2"></script>
+    <script src="auth.js?v=deskforge-mfa-3"></script>
     <script src="ogvjs-1.8.6/ogv.js"></script>
-    <script type="module" crossorigin src="js/dist/index.js?v=deskforge-mfa-2"></script>
+    <script type="module" crossorigin src="js/dist/index.js?v=deskforge-mfa-3"></script>
     <script>
     </script>
     <link rel="modulepreload" href="js/dist/vendor.js">
@@ -107,7 +107,7 @@
      application. For more information, see:
      https://developers.google.com/web/fundamentals/primers/service-workers -->
 <script>
-    var serviceWorkerVersion = 'deskforge-mfa-2';
+    var serviceWorkerVersion = 'deskforge-mfa-3';
     var scriptLoaded = false;
 
     function loadMainDartJs() {
@@ -116,7 +116,7 @@
         }
         scriptLoaded = true;
         var scriptTag = document.createElement('script');
-        scriptTag.src = 'main.dart.js?v=deskforge-mfa-2';
+        scriptTag.src = 'main.dart.js?v=deskforge-mfa-3';
         scriptTag.type = 'application/javascript';
         document.body.append(scriptTag);
     }

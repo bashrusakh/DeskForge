@@ -350,12 +350,43 @@ func (us *UserService) UpdatePassword(u *model.User, password string) error {
 	if err != nil {
 		return err
 	}
-	err = DB.Model(u).Update("password", u.Password).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, u.Id).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&current).Update("password", u.Password).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+	})
+}
+
+// ChangeCurrentPassword rechecks the verified password snapshot under the
+// account lock. Creating a first password requires a recent full login.
+func (us *UserService) ChangeCurrentPassword(u *model.User, token, password string) error {
+	hash, err := utils.EncryptPassword(password)
 	if err != nil {
 		return err
 	}
-	err = us.FlushToken(u)
-	return err
+	return DB.Transaction(func(tx *gorm.DB) error {
+		current, err := lockedAccount(tx, u.Id)
+		if err != nil {
+			return err
+		}
+		if current.Password != u.Password {
+			return ErrRecentLogin
+		}
+		if current.Password == "" {
+			if err := recentSession(tx, u.Id, token); err != nil {
+				return ErrRecentLogin
+			}
+		}
+		if err := tx.Model(current).Update("password", hash).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+	})
 }
 
 // IsAdmin 
@@ -464,7 +495,9 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 		if user.Id != 0 {
 			ut.FromOauthUser(user.Id, oauthUser, oauthType, op)
-			DB.Create(ut)
+			if err := DB.Create(ut).Error; err != nil {
+				return err, nil
+			}
 			return nil, user
 		}
 	}
@@ -480,14 +513,21 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		GroupId:  AllService.GroupService.DefaultGroupId(),
 	}
 	oauthUser.ToUser(user, false)
-	tx.Create(user)
-	if user.Id == 0 {
+	if tx.Error != nil {
+		return tx.Error, nil
+	}
+	if err := tx.Create(user).Error; err != nil || user.Id == 0 {
 		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), user
+		return errors.New("OauthRegisterFailed"), nil
 	}
 	ut.UserId = user.Id
-	tx.Create(ut)
-	tx.Commit()
+	if err := tx.Create(ut).Error; err != nil {
+		tx.Rollback()
+		return err, nil
+	}
+	if err := tx.Commit().Error; err != nil {
+		return err, nil
+	}
 	return nil, user
 }
 

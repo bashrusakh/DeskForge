@@ -429,7 +429,14 @@ func TestMFAEnrollmentLongUsername(t *testing.T) {
 func TestMFASessionDerivedLoginPreservesAuthenticationTime(t *testing.T) {
 	us, u := mfaTestAccount(t)
 	for _, stamp := range []int64{0, time.Now().Add(-time.Hour).Unix(), time.Now().Unix()} {
-		token, challenge, err := us.BeginLoginWithInheritedAuth(u, &model.LoginLog{}, &stamp)
+		source, _, err := us.BeginLogin(u, &model.LoginLog{})
+		if err != nil || source == nil {
+			t.Fatal("source login failed")
+		}
+		if err := DB.Model(source).Update("authenticated_at", stamp).Error; err != nil {
+			t.Fatal(err)
+		}
+		token, challenge, err := us.BeginLoginWithInheritedAuth(u, &model.LoginLog{}, &stamp, source.Id)
 		if err != nil || token == nil || challenge != "" || token.AuthenticatedAt != stamp {
 			t.Fatalf("delegated login did not preserve original authentication time: %v", err)
 		}
@@ -455,9 +462,29 @@ func TestMFASessionDerivedLoginPreservesAuthenticationTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	stamp := time.Now().Add(-time.Hour).Unix()
-	_, challenge, err := us.BeginLoginWithInheritedAuth(us.InfoById(u.Id), &model.LoginLog{}, &stamp)
+	// Seed a previously authenticated source session for the enrolled account.
+	source := &model.UserToken{UserId: u.Id, Token: "source-session", AuthenticatedAt: stamp, ExpiredAt: time.Now().Add(time.Hour).Unix()}
+	if err := DB.Create(source).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, challenge, err := us.BeginLoginWithInheritedAuth(us.InfoById(u.Id), &model.LoginLog{}, &stamp, source.Id)
 	if err != nil || challenge == "" {
 		t.Fatalf("delegated login did not require MFA: %v", err)
+	}
+	// Revocation after issuing a delegated MFA challenge also invalidates it.
+	if err := DB.Delete(source).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, token, err := us.FinishLogin(challenge, codes[0]); err == nil || token != nil {
+		t.Fatal("revoked source completed MFA")
+	}
+	source.Id = 0
+	if err := DB.Create(source).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, challenge, err = us.BeginLoginWithInheritedAuth(us.InfoById(u.Id), &model.LoginLog{}, &stamp, source.Id)
+	if err != nil || challenge == "" {
+		t.Fatal("second delegated challenge failed")
 	}
 	_, token, err := us.FinishLogin(challenge, codes[0])
 	if err != nil || token == nil || token.AuthenticatedAt != stamp {
@@ -479,5 +506,51 @@ func TestMFASessionDerivedLoginPreservesAuthenticationTime(t *testing.T) {
 	}
 	if err := us.DisableMFA(u.Id, token.Token); err != nil {
 		t.Fatalf("fresh MFA login could not disable factor: %v", err)
+	}
+}
+
+func TestMFALockoutEscalatesAndResets(t *testing.T) {
+	_, u := mfaTestAccount(t)
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: u.Username})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := utils.EncryptSecret(key.Secret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, hashes, err := newRecoveryCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Model(u).Updates(map[string]interface{}{"mfa_secret": seed, "mfa_recovery": hashes}).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, delay := range []time.Duration{5*time.Minute, 15*time.Minute, time.Hour, 6*time.Hour, 24*time.Hour, 24*time.Hour} {
+		for i := 0; i < 5; i++ {
+			if err := DB.First(u, u.Id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if valid, err := verifyFactor(DB, u, "invalid", now); err != nil || valid {
+				t.Fatalf("invalid factor: %v", err)
+			}
+		}
+		if err := DB.First(u, u.Id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if u.MFABlockedUntil != now.Add(delay).Unix() {
+			t.Fatalf("incorrect lockout duration: want %v", delay)
+		}
+		if _, err := verifyFactor(DB, u, codes[0], now); !errors.Is(err, ErrMFABlocked) {
+			t.Fatal("verification allowed during lockout")
+		}
+		now = now.Add(delay + time.Second)
+	}
+	if valid, err := verifyFactor(DB, u, codes[0], now); err != nil || !valid {
+		t.Fatalf("valid recovery after lockout: %v", err)
+	}
+	if err := DB.First(u, u.Id).Error; err != nil || u.MFAFailures != 0 || u.MFABlockedUntil != 0 {
+		t.Fatal("successful factor did not clear escalation")
 	}
 }

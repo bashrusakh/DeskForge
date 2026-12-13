@@ -27,6 +27,7 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
 // 286 adds account MFA state, login challenges and an absolute login timestamp.
 // DatabaseVersion bumped to 285 so the branding preflight below actually runs
 // on an install that is already at 284 — the pre-PR tip of `main`. The 283->284
@@ -69,7 +70,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 286
+	DatabaseVersion                         = 287
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 )
@@ -371,6 +372,16 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	}
 	if err := preflightCustomBuildBrandingFields(db, version); err != nil {
 		return fmt.Errorf("custom branding fields preflight: %w", err)
+	}
+	if version >= 287 && db.Migrator().HasTable(&model.UserThird{}) && db.Migrator().HasColumn(&model.UserThird{}, "op") {
+		var duplicates []struct{ Count int64 }
+		if err := db.Model(&model.UserThird{}).Select("COUNT(*) AS count").
+			Group("op, open_id").Having("COUNT(*) > 1").Limit(1).Find(&duplicates).Error; err != nil {
+			return fmt.Errorf("OAuth identity uniqueness preflight: %w", err)
+		}
+		if len(duplicates) != 0 {
+			return errors.New("duplicate OAuth identities; resolve conflicting bindings before migration")
+		}
 	}
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)

@@ -309,7 +309,7 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 	}
 	// The server, not the UI's credential-state flag, determines whether
 	// an existing local password must be verified.
-	if !service.AllService.UserService.IsPasswordEmptyByUser(u) {
+	if u.Password != "" {
 		if len(global.Validator.ValidVar(c, f.OldPassword, "required,gte=4")) > 0 {
 			response.Fail(c, 101, response.TranslateMsg(c, "OldPasswordError"))
 			return
@@ -320,7 +320,7 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 			return
 		}
 	}
-	err := service.AllService.UserService.UpdatePassword(u, f.NewPassword)
+	err := service.AllService.UserService.ChangeCurrentPassword(u, c.GetString("token"), f.NewPassword)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

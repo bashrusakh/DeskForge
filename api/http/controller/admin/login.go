@@ -291,6 +291,9 @@ func (ct *Login) VerifyMFA(c *gin.Context) {
 	}
 	u, ut, err := service.AllService.UserService.FinishLogin(f.Challenge, f.Code)
 	if err != nil {
+		if errors.Is(err, service.ErrMFAInvalidCode) {
+			global.Logger.WithField("ip", c.ClientIP()).Warn("Invalid second-factor code")
+		}
 		if errors.Is(err, service.ErrMFABlocked) {
 			response.Fail(c, 101, response.TranslateMsg(c, "MFATemporarilyBlocked"))
 			return

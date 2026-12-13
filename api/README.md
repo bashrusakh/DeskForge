@@ -182,10 +182,10 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **286** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **287** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
 preset provenance snapshots; 285 validates existing branding fields before migration;
-286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp.
+286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration.
 Sessions issued before migration require a new login to change 2FA settings.
 SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
 coverage is not established by those tests.

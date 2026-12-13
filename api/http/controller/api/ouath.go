@@ -99,7 +99,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.Use
 		Ip:       c.ClientIP(),
 		Type:     model.LoginLogTypeOauth,
 		Platform: v.DeviceOs,
-	}, v.InheritedAuthenticatedAt)
+	}, v.InheritedAuthenticatedAt, v.SourceSessionID)
 
 	if err != nil {
 		if errors.Is(err, service.ErrMFABlocked) {
@@ -210,7 +210,7 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 			return
 		}
 
-		err := oauthService.BindOauthUser(userId, oauthUser, op)
+		err := oauthService.CompleteOauthBinding(cacheKey, oauthUser)
 		if err != nil {
 			c.HTML(http.StatusOK, "oauth_fail.html", gin.H{
 				"message": "BindFail",

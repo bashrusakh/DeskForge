@@ -173,5 +173,5 @@ one = "Compte créé avec succès. Veuillez vous reconnecter."
 other = "Compte créé avec succès. Veuillez vous reconnecter."
 
 [MFATemporarilyBlocked]
-one = "Trop de tentatives de vérification à deux facteurs. Réessayez dans cinq minutes."
-other = "Trop de tentatives de vérification à deux facteurs. Réessayez dans cinq minutes."
+one = "Trop de tentatives de vérification à deux facteurs. Réessayez plus tard."
+other = "Trop de tentatives de vérification à deux facteurs. Réessayez plus tard."

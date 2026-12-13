@@ -54,7 +54,7 @@ func TestPendingOauthBindingReservation(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := os.bindPendingOauthLogin(key, 42, 123, func(*OauthCacheItem) error {
+		_, err := os.bindPendingOauthLogin(key, 42, 123, 1, func(*OauthCacheItem) error {
 			close(entered)
 			<-release
 			return nil
@@ -62,7 +62,7 @@ func TestPendingOauthBindingReservation(t *testing.T) {
 		done <- err
 	}()
 	<-entered
-	if _, err := os.bindPendingOauthLogin(key, 43, 456, func(*OauthCacheItem) error {
+	if _, err := os.bindPendingOauthLogin(key, 43, 456, 1, func(*OauthCacheItem) error {
 		t.Error("second binding reached database write")
 		return nil
 	}); !errors.Is(err, ErrOauthHandoffExpired) {
@@ -93,7 +93,7 @@ func TestPendingOauthBindingFailureAndExpiry(t *testing.T) {
 	pending := &OauthCacheItem{Action: OauthActionTypeLogin, Op: "oidc", OpenId: "provider-verified"}
 	os.SetOauthCache(key, pending, 0)
 	failure := errors.New("database failure")
-	if _, err := os.bindPendingOauthLogin(key, 42, 0, func(*OauthCacheItem) error {
+	if _, err := os.bindPendingOauthLogin(key, 42, 0, 1, func(*OauthCacheItem) error {
 		return failure
 	}); !errors.Is(err, failure) {
 		t.Fatal("database error not returned")
@@ -101,7 +101,7 @@ func TestPendingOauthBindingFailureAndExpiry(t *testing.T) {
 	if item := os.GetOauthCache(key); item == nil || item.binding || item.UserId != 0 {
 		t.Fatal("failed write did not restore pending state")
 	}
-	if item, err := os.bindPendingOauthLogin(key, 42, 0, func(*OauthCacheItem) error {
+	if item, err := os.bindPendingOauthLogin(key, 42, 0, 1, func(*OauthCacheItem) error {
 		os.DeleteOauthCache(key)
 		return nil
 	}); err != nil || item == nil || item.UserId != 42 {
@@ -110,7 +110,7 @@ func TestPendingOauthBindingFailureAndExpiry(t *testing.T) {
 	if os.GetOauthCache(key) != nil {
 		t.Fatal("expired state was resurrected")
 	}
-	if _, err := os.bindPendingOauthLogin(key, 42, 0, func(*OauthCacheItem) error {
+	if _, err := os.bindPendingOauthLogin(key, 42, 0, 1, func(*OauthCacheItem) error {
 		t.Error("expired state reached database write")
 		return nil
 	}); !errors.Is(err, ErrOauthHandoffExpired) {

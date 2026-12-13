@@ -135,8 +135,12 @@ check until expiry. This does not terminate active remote-control sessions.
 Configuration changes require a login within the last five minutes. Sessions from
 before the update require a new login for these changes. Web SSO and OAuth account
 binding confirmed through an existing session preserve that session's original
-full-login time; sign in with a password or independent OAuth provider login if
-it is too old. To replace lost or used
+full-login time. Adding or removing a provider and setting a first local
+password also require a recent full login. Later independent provider logins
+are new authentications. Revoked source sessions cannot complete delegated
+logins. Five failed factor attempts trigger escalating account lockouts
+(5 minutes, 15 minutes, 1 hour, 6 hours, then 24 hours); successful factor
+verification or local reset clears the escalation. To replace lost or used
 backup codes, sign in with the authenticator and select **Regenerate recovery codes**;
 this invalidates the old set and revokes existing API sessions. Use a recovery code in the web login if the
 authenticator is lost. After successful recovery login, disable and re-enroll 2FA.

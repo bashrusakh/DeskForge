@@ -97,7 +97,8 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	r.POST("/api/login", (&api.Login{}).Login)
 	r.GET("/api/oidc/auth-query", (&api.Oauth{}).OidcAuthQuery)
 	r.POST("/api/oidc/auth", (&api.Oauth{}).OidcAuth)
-	authenticated := r.Group("/api/admin").Use(middleware.BackendUserAuth())
+	authenticated := r.Group("/api/admin")
+	authenticated.Use(middleware.BackendUserAuth())
 	OauthBind(authenticated)
 	UserBind(authenticated)
 	r.GET("/protected", middleware.BackendUserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
@@ -378,7 +379,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	defer os.DeleteOauthCache(bindState)
 	approveBinding := func(path string) map[string]interface{} {
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"code":"`+bindState+`"}`))
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"code":"`+bindState+`","op":"test-provider"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("api-token", sourceToken.Token)
 		r.ServeHTTP(w, req)
@@ -391,8 +392,18 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	if result := approveBinding("/api/admin/oauth/confirm"); result["code"] == float64(0) {
 		t.Fatal("Web SSO approval accepted an independent provider state")
 	}
+	if result := approveBinding("/api/admin/oauth/bindConfirm"); result["code"] == float64(0) {
+		t.Fatal("stale session bound a provider")
+	}
+	if result := approveBinding("/api/admin/oauth/bind"); result["message"] != service.ErrRecentLogin.Error() {
+		t.Fatal("stale session could start provider binding")
+	}
+	stamp = time.Now().Unix()
+	if err := db.Model(sourceToken).Update("authenticated_at", stamp).Error; err != nil {
+		t.Fatal(err)
+	}
 	if result := approveBinding("/api/admin/oauth/bindConfirm"); result["code"] != float64(0) {
-		t.Fatal("provider binding failed")
+		t.Fatal("fresh provider binding failed")
 	}
 	if result := approveBinding("/api/admin/oauth/bindConfirm"); result["code"] == float64(0) {
 		t.Fatal("binding state was reusable")
@@ -405,7 +416,74 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	token, _ := result["access_token"].(string)
 	var bound model.UserToken
 	if token == "" || db.Where("token = ?", token).First(&bound).Error != nil || bound.AuthenticatedAt != stamp {
-		t.Fatal("provider binding renewed stale authentication")
+		t.Fatal("provider binding changed original authentication time")
+	}
+	// A second independent handoff for the same provider identity cannot
+	// attach it to any other account, even with a fresh authorizing session.
+	if err := os.BindOauthUser(u.Id, &model.OauthUser{OpenId: "verified-subject"}, "test-provider"); err == nil {
+		t.Fatal("duplicate provider identity accepted")
+	}
+	if err := db.Create(&model.UserThird{UserId: u.Id, Op: "test-provider", OauthUser: model.OauthUser{OpenId: "verified-subject"}}).Error; err == nil {
+		t.Fatal("database uniqueness constraint missing")
+	}
+	// An approved SSO handoff must not survive revocation of its source.
+	start := request(http.MethodPost, "/api/oidc/auth", `{"op":"webauth"}`)
+	state, _ := start["code"].(string)
+	if state == "" {
+		t.Fatal("missing revocation test handoff")
+	}
+	defer os.DeleteOauthCache(state)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/oauth/confirm", strings.NewReader(`{"code":"`+state+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("api-token", sourceToken.Token)
+	r.ServeHTTP(w, req)
+	var approved map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &approved); err != nil || approved["code"] != float64(0) {
+		t.Fatal("approval failed")
+	}
+	if err := service.AllService.UserService.UpdatePassword(plain, "changed-password"); err != nil {
+		t.Fatal(err)
+	}
+	if result := request(http.MethodGet, "/api/oidc/auth-query?code="+state, ""); result["access_token"] != nil || result["secret"] != nil {
+		t.Fatal("revoked source session issued credentials")
+	}
+
+	// OIDC-only accounts must not create a first password using a stale token.
+	oidcOnly := &model.User{Username: "oidc-only", IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(oidcOnly).Error; err != nil {
+		t.Fatal(err)
+	}
+	oidcToken, _, err := service.AllService.UserService.BeginLogin(oidcOnly, &model.LoginLog{})
+	if err != nil || oidcToken == nil {
+		t.Fatalf("OIDC-only login: %v", err)
+	}
+	changePassword := func() map[string]interface{} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/user/changeCurPwd", strings.NewReader(`{"new_password":"new-local-password"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("api-token", oidcToken.Token)
+		r.ServeHTTP(w, req)
+		var result map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if err := db.Model(oidcToken).Update("authenticated_at", time.Now().Add(-time.Hour).Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := changePassword(); result["code"] == float64(0) || service.AllService.UserService.InfoById(oidcOnly.Id).Password != "" {
+		t.Fatal("stale session created a local password")
+	}
+	if err := db.Model(oidcToken).Update("authenticated_at", time.Now().Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := changePassword(); result["code"] != float64(0) {
+		t.Fatal("fresh session could not create first password")
+	}
+	if got, _ := service.AllService.UserService.InfoByAccessToken(oidcToken.Token); got.Id != 0 {
+		t.Fatal("first password change did not revoke the source session")
 	}
 	global.Config.App.WebSso = false
 	if err, _, _, _, _ := os.BeginAuth(model.OauthTypeWebauth); err == nil {

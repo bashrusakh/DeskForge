@@ -62,8 +62,8 @@ test('served bundle awaits adapter before legacy session parser, with versioned 
     assert.match(dart,/return A\.L\(A\.h8\(window\.deskforgeCompleteLogin\(/);
     assert.match(dart,/case 8:i=A\.aRo\(d\)/);
     const html=readFileSync(new URL('index.html',dir),'utf8');
-    assert.match(html,/auth\.js\?v=deskforge-mfa-2/);
-    assert.match(html,/main\.dart\.js\?v=deskforge-mfa-2/);
+    assert.match(html,/auth\.js\?v=deskforge-mfa-3/);
+    assert.match(html,/main\.dart\.js\?v=deskforge-mfa-3/);
     const dist=readFileSync(new URL('js/dist/index.js',dir),'utf8');
     assert.doesNotMatch(dist,/console\.log\("getServerConf",/);
     assert.doesNotMatch(dist,/myconsole\("(?:setByName|getByName)",/);
@@ -88,4 +88,12 @@ test('legacy menu exposes login when the API address is nonempty',()=>{
     api='';
     assert.ok(!items(null).includes('Login'));
     assert.ok(!items('alice').includes('Logout (alice)'));
+});
+
+test('terminal MFA failures are distinguished from wrong codes', async()=> {
+    for (const [kind, expected] of [['blocked', /lockout/], ['expired', /expired/]]) {
+        const result = await login(JSON.stringify(challenge), base, async verify=>verify('123456'),
+            async()=>({ok:false,json:async()=>({mfa_error:kind,error:'server detail'})}));
+        assert.match(JSON.parse(result).error, expected);
+    }
 });

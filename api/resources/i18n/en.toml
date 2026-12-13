@@ -164,5 +164,5 @@ one = "Account created successfully. Please sign in again."
 other = "Account created successfully. Please sign in again."
 
 [MFATemporarilyBlocked]
-one = "Too many two-factor verification attempts. Try again in five minutes."
-other = "Too many two-factor verification attempts. Try again in five minutes."
+one = "Too many two-factor verification attempts. Try again later."
+other = "Too many two-factor verification attempts. Try again later."
