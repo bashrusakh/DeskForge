@@ -1431,5 +1431,11 @@
   },
   "TableNoRecords": {
     "One": "No records"
+  },
+  "RowConnect": {
+    "One": "Connect"
+  },
+  "RowWebClient": {
+    "One": "Web client"
   }
 }

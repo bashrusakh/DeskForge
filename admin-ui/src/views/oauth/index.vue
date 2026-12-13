@@ -5,21 +5,15 @@
         subtitle="Configure GitHub, Google, LinuxDo, and OIDC providers for federated login."
         eyebrow="Security"
         pulse="warning"
-    />
-    <page-section class="list-query" title="Provider controls" subtitle="Refresh the provider list or add a new identity provider.">
-      <el-form inline label-width="80px">
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
+    >
+      <template #actions>
+        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-body" title="OAuth Providers" :subtitle="`${listRes.total} providers`">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
@@ -31,17 +25,23 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { prop: 'op', label: T('IdP'), align: 'center' },
-            { prop: 'oauth_type', label: T('Type'), align: 'center' },
+            { prop: 'id', label: 'ID', align: 'left', width: 100 },
+            { prop: 'op', label: T('IdP'), align: 'left' },
+            { prop: 'oauth_type', label: T('Type'), align: 'left' },
             { prop: 'auto_register', label: T('AutoRegister'), align: 'center' },
             { prop: 'pkce_enable', label: T('PkceEnable'), align: 'center' },
-            { prop: 'pkce_method', label: T('PkceMethod'), align: 'center' },
+            { prop: 'pkce_method', label: T('PkceMethod'), align: 'left' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' }
+            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
       >
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+          ]" />
+        </template>
       </data-table>
     </page-section>
     <page-section class="list-page">
@@ -133,6 +133,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const app = useAppStore()

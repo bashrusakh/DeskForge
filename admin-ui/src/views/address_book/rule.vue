@@ -1,19 +1,14 @@
 <template>
   <div class="share-rules-page">
     <page-section class="list-query" :title="T('ShareRules')" :subtitle="props.collection.name || T('Name')">
-      <el-form inline label-width="80px">
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-        </el-form-item>
-      </el-form>
+      <template #actions>
+        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
     </page-section>
     <page-section class="list-body" title="Rules" :subtitle="`${listRes.total} rules`">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
@@ -28,7 +23,8 @@
             { label: T('Rule'), align: 'center', slot: 'rule' },
             { label: T('Type'), align: 'center', slot: 'type' },
             { label: T('ShareTo'), align: 'center', slot: 'shareTo' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
+            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
       >
@@ -45,6 +41,11 @@
           <div v-else-if="row.type===TYPE_G">
             {{ groups.find(g => g.id === row.to_id)?.name }}
           </div>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -118,6 +119,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const props = defineProps({

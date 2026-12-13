@@ -5,24 +5,17 @@
         subtitle="Create personal collections and manage sharing rules for your saved devices."
         eyebrow="Workspace"
         pulse="online"
-    />
-    <page-section class="list-query" title="Collection controls" subtitle="Refresh the list or create a new personal collection.">
-      <el-form inline label-width="80px">
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
+    >
+      <template #actions>
+        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-body" title="My Address Book Collections" :subtitle="`${listRes.total} collections`">
       <el-tag type="danger" effect="light" style="margin-bottom: 10px">{{ T('MyAddressBookTips') }}</el-tag>
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button v-if="selected[0].id !== 0" type="primary" @click="showRules(selected[0])">{{ T('ShareRules') }}</el-button>
-            <el-button type="primary" @click="toEdit(selected[0])" :disabled="selected[0].id === 0">{{ T('Edit') }}</el-button>
-          </template>
-          <el-button type="danger" :disabled="disabled" @click="bulkDel">
+          <el-button type="danger" :disabled="disabled || selected.some(row => row.id === 0)" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
@@ -33,11 +26,18 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'name', label: T('Name'), align: 'center' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
+            { prop: 'name', label: T('Name'), align: 'left' },
+            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
       >
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row), disabled: row.id === 0 },
+            { id: 'showRules', label: T('ShareRules'), run: () => showRules(row), visible: row.id !== 0 }
+          ]" />
+        </template>
       </data-table>
     </page-section>
     <page-section class="list-page">
@@ -86,6 +86,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const {
@@ -103,13 +104,18 @@
 
   const selectedRows = ref([])
 
-  const { bulkRemove: bulkDel } = useBulkRemove({
+  const { bulkRemove } = useBulkRemove({
     removeApi: apiRemove,
     getList,
     label: T('Collections'),
     selectionRef: selectedRows,
     warningMessage: T('DeletingCollectionsWarning') !== 'DeletingCollectionsWarning' ? T('DeletingCollectionsWarning') : 'Deleting this collection will also permanently remove ALL address book entries and sharing rules within it.',
   })
+
+  const bulkDel = () => {
+    if (selectedRows.value.some(row => row.id === 0)) return
+    return bulkRemove()
+  }
 
   onMounted(getList)
   onActivated(getList)
