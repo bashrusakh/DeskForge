@@ -1,6 +1,6 @@
 <template>
   <div class="actions-toolbar" :class="{ 'actions-toolbar--active': selected.length }">
-    <span class="actions-toolbar__count">
+    <span class="actions-toolbar__count" aria-live="polite">
       <template v-if="selected.length">
         <el-icon><Check /></el-icon>
         <strong>{{ selected.length }}</strong>
@@ -33,7 +33,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 10px 14px;
   margin-bottom: 12px;
   border: 1px solid var(--color-border);
@@ -65,7 +66,7 @@
 }
 
 .actions-toolbar__hint {
-  font-style: italic;
+  font-style: normal;
 }
 
 .actions-toolbar__buttons {

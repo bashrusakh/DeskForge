@@ -1107,5 +1107,11 @@
   },
   "DashboardNoActivity": {
     "One": "Нет недавних событий"
+  },
+  "TableLoading": {
+    "One": "Загрузка…"
+  },
+  "TableNoRecords": {
+    "One": "Нет записей"
   }
 }

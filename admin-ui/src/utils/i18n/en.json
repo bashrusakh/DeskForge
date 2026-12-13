@@ -1425,5 +1425,11 @@
   },
   "DashboardNoActivity": {
     "One": "No recent activity"
+  },
+  "TableLoading": {
+    "One": "Loading…"
+  },
+  "TableNoRecords": {
+    "One": "No records"
   }
 }
