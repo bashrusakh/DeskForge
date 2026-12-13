@@ -993,6 +993,18 @@ const docTemplateadmin = `{
                         "description": "Source peer ID filter for audit connections",
                         "name": "from_peer",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at, close_time",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1148,6 +1160,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Source peer ID filter for audit file records",
                         "name": "from_peer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -3470,6 +3494,18 @@ const docTemplateadmin = `{
                         "description": "ID",
                         "name": "user_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -4383,6 +4419,18 @@ const docTemplateadmin = `{
                         "description": "ID",
                         "name": "user_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -4706,6 +4754,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of personal share records per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -6374,6 +6434,18 @@ const docTemplateadmin = `{
                         "description": "Number of share records per page",
                         "name": "page_size",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -7386,6 +7458,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "ID",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at, expired_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],

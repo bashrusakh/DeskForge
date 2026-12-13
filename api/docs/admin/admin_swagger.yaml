@@ -2009,6 +2009,14 @@ paths:
         in: query
         name: from_peer
         type: integer
+      - description: 'Sort field: created_at, close_time'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc, desc (default with no sort field)'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -2102,6 +2110,14 @@ paths:
         in: query
         name: from_peer
         type: integer
+      - description: 'Sort field: created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc, desc (default with no sort field)'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -3545,6 +3561,14 @@ paths:
         in: query
         name: user_id
         type: integer
+      - description: 'Sort field: created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc, desc (default with no sort field)'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -4097,6 +4121,14 @@ paths:
         in: query
         name: user_id
         type: integer
+      - description: 'Sort field: created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc, desc (default with no sort field)'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -4291,6 +4323,14 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: 'Sort field: created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc, desc (default with no sort field)'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -5285,6 +5325,14 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: 'Sort field: created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc, desc (default with no sort field)'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
@@ -5880,6 +5928,14 @@ paths:
         in: query
         name: user_id
         type: integer
+      - description: 'Sort field: created_at, expired_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc, desc (default with no sort field)'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:
