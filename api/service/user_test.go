@@ -7,7 +7,9 @@ import (
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"rustdesk-server/api/config"
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 func TestUserServiceLogout(t *testing.T) {
@@ -75,5 +77,57 @@ func TestUserServiceLogout(t *testing.T) {
 				t.Fatalf("Logout() left token stored: %d row(s)", remaining)
 			}
 		})
+	}
+}
+
+func TestUserServiceCreateInitialPassword(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	previousDB, previousServices, previousConfig := DB, AllService, Config
+	DB, Config = db, &config.Config{}
+	AllService = &Service{UserService: &UserService{}, LdapService: &LdapService{}}
+	t.Cleanup(func() { DB, AllService, Config = previousDB, previousServices, previousConfig })
+
+	user := &model.User{Username: "local-user", Password: "initial-secret", Status: model.COMMON_STATUS_ENABLE}
+	if err := AllService.UserService.Create(user); err != nil {
+		t.Fatal(err)
+	}
+	stored := AllService.UserService.InfoById(user.Id)
+	if stored.Id == 0 || stored.Password == "" || stored.Password == "initial-secret" {
+		t.Fatal("creation did not persist a hashed credential")
+	}
+	if ok, _, err := utils.VerifyPassword(stored.Password, "initial-secret"); err != nil || !ok {
+		t.Fatal("initial password does not match persisted hash")
+	}
+	if got := AllService.UserService.InfoByUsernamePassword(user.Username, "initial-secret"); got.Id != user.Id {
+		t.Fatal("initial password did not authenticate the account")
+	}
+	sso := &model.User{Username: "sso-user", Status: model.COMMON_STATUS_ENABLE}
+	if err := AllService.UserService.Create(sso); err != nil {
+		t.Fatal(err)
+	}
+	if got := AllService.UserService.InfoById(sso.Id); got.Id == 0 || got.Password != "" {
+		t.Fatal("SSO account must not have a local password hash")
+	}
+	if got := AllService.UserService.InfoByUsernamePassword(sso.Username, ""); got.Id != 0 {
+		t.Fatal("SSO account authenticated with an empty password")
+	}
+	invalid := &model.User{Username: "invalid-user", Password: string(make([]byte, 73))}
+	if err := AllService.UserService.Create(invalid); err == nil {
+		t.Fatal("oversized password unexpectedly accepted")
+	}
+	if got := AllService.UserService.InfoByUsername(invalid.Username); got.Id != 0 {
+		t.Fatal("failed credential creation left an account in the database")
 	}
 }

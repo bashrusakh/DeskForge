@@ -447,10 +447,10 @@
     "One": "用户管理"
   },
   "UserAdd": {
-    "One": "用户添加"
+    "One": "创建用户"
   },
   "UserEdit": {
-    "One": "用户编辑"
+    "One": "编辑用户"
   },
   "TagsManage": {
     "One": "标签管理"
@@ -955,8 +955,176 @@
   },
   "APIOnlineDevices": {
     "One": "API 心跳在线设备"
+  },
+  "AccountPasswordLength": {
+    "One": "请输入 4–32 个字符，UTF-8 编码不超过 72 字节。"
   }
 ,
-  "TableLoading": { "One": "加载中…" },
-  "TableNoRecords": { "One": "没有记录" }
+  "AccountRole": {
+    "One": "角色"
+  },
+  "AccountAdministrator": {
+    "One": "管理员"
+  },
+  "AccountSelfProtection": {
+    "One": "不能禁用、降级或删除自己的账户。"
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "创建无本地密码的账户（SSO）"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "仅在账户通过外部身份提供商登录时使用。"
+  }
+,
+  "AccountSetPassword": {
+    "One": "设置密码"
+  }
+,
+  "AccountIdentity": {
+    "One": "账户信息"
+  },
+  "AccountDisplayName": {
+    "One": "显示名称（可选）"
+  },
+  "AccountEmailOptional": {
+    "One": "电子邮件（可选）"
+  },
+  "AccountCredentials": {
+    "One": "登录凭据"
+  },
+  "AccountAccess": {
+    "One": "访问权限"
+  },
+  "AccountAdminRoleHelp": {
+    "One": "可以管理用户、设备、安全和服务器设置。"
+  },
+  "AccountUserRoleHelp": {
+    "One": "可以使用自己的设备和共享资源。"
+  },
+  "AccountChooseGroup": {
+    "One": "选择组"
+  },
+  "AccountGroupsLoadError": {
+    "One": "无法加载组。"
+  },
+  "AccountActive": {
+    "One": "已启用"
+  },
+  "AccountBlocked": {
+    "One": "已禁用"
+  },
+  "AccountManageStatusInList": {
+    "One": "在用户列表中禁用或启用此账户。"
+  },
+  "AccountActiveOnCreate": {
+    "One": "新账户默认启用。"
+  },
+  "AccountAdditionalOptions": {
+    "One": "其他选项"
+  },
+  "AccountLoading": {
+    "One": "正在加载账户…"
+  },
+  "AccountLoadError": {
+    "One": "无法加载账户。"
+  },
+  "AccountBlock": {
+    "One": "禁用"
+  },
+  "AccountUnblock": {
+    "One": "启用"
+  },
+  "AccountBlockConfirm": {
+    "One": "禁用账户“{username}”并阻止其登录？"
+  }
+,
+  "UsersAndGroups": {
+    "One": "用户和组"
+  },
+  "AllCollections": {
+    "One": "所有集合"
+  },
+  "AllContacts": {
+    "One": "所有联系人"
+  },
+  "AllTags": {
+    "One": "所有标签"
+  },
+  "AllSharedSessions": {
+    "One": "所有共享会话"
+  },
+  "PersonalResources": {
+    "One": "个人资源"
+  },
+  "MyProfile": {
+    "One": "我的账户"
+  },
+  "MyLoginHistory": {
+    "One": "我的登录记录"
+  },
+  "Devices": {
+    "One": "设备"
+  },
+  "MyDevices": {
+    "One": "我的设备"
+  },
+  "AllDevices": {
+    "One": "所有设备"
+  },
+  "MyCollections": {
+    "One": "我的集合"
+  },
+  "MyContacts": {
+    "One": "我的联系人"
+  },
+  "MyTags": {
+    "One": "我的标签"
+  },
+  "MySharedSessions": {
+    "One": "我的共享会话"
+  },
+  "Monitoring": {
+    "One": "监控"
+  },
+  "Users": {
+    "One": "用户"
+  },
+  "Groups": {
+    "One": "组"
+  },
+  "AccountInfo": {
+    "One": "账户信息"
+  }
+,
+  "DashboardLoading": {
+    "One": "加载中…"
+  },
+  "DashboardUnknown": {
+    "One": "未知"
+  },
+  "DashboardProbeReachable": {
+    "One": "控制端口可达"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "控制端口不可达"
+  },
+  "LocalControlPort": {
+    "One": "本地控制端口"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "中继活动数据不可用"
+  },
+  "DashboardNoConnections": {
+    "One": "没有活动连接"
+  },
+  "DashboardNoActivity": {
+    "One": "没有近期活动"
+  },
+  "TableLoading": {
+    "One": "加载中…"
+  },
+  "TableNoRecords": {
+    "One": "没有记录"
+  }
 }

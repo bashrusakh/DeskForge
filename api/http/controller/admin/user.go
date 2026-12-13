@@ -46,13 +46,13 @@ func (ct *User) Detail(c *gin.Context) {
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.UserForm true "User form payload"
+// @Param body body admin.CreateUserForm true "New account with optional local password"
 // @Success 200 {object} response.Response{data=model.User}
 // @Failure 500 {object} response.Response
 // @Router /admin/user/create [post]
 // @Security token
 func (ct *User) Create(c *gin.Context) {
-	f := &admin.UserForm{}
+	f := &admin.CreateUserForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -264,8 +264,17 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	// Verify the old password only when the account already has one set
+	if u == nil || u.Id == 0 {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
+	// The server, not the UI's credential-state flag, determines whether
+	// an existing local password must be verified.
 	if !service.AllService.UserService.IsPasswordEmptyByUser(u) {
+		if len(global.Validator.ValidVar(c, f.OldPassword, "required,gte=4")) > 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "OldPasswordError"))
+			return
+		}
 		ok, _, err := utils.VerifyPassword(u.Password, f.OldPassword)
 		if err != nil || !ok {
 			response.Fail(c, 101, response.TranslateMsg(c, "OldPasswordError"))
