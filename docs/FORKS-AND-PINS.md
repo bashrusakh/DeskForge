@@ -49,6 +49,20 @@ client version changes.
 5. Run the shared-library and server checks in [CONTRIBUTING.md](../CONTRIBUTING.md#dev-commands).
    The library's own tests are not run by the server's test suite.
 
-Frozen reference code is not part of this procedure. The upstream dependency
+The frozen reference directories `rdgen/`, `win-builder/` and `offline-kit/` were
+removed. They remain available in Git history at
+[`1bab2d3`](https://github.com/bashrusakh/DeskForge/tree/1bab2d30a65f98fd561397157d93b42cdb1a895f),
+including the historical source pins and asset SHA-256 values in
+`offline-kit/versions.env`.
+
+The retired local client builders and legacy API distribution packaging are
+also removed from the active tree. For historical reference, see the
+[pre-cleanup tree](https://github.com/bashrusakh/DeskForge/tree/81699f26184ac0bb67d0074373735ae7d9263c0a)
+for the old Docker builders and API Docker/Debian/systemd packaging. The active
+API is built directly for development or as part of the combined server image;
+client builds use the provider workflows. The API's MIT license remains in
+[`api/LICENSE`](../api/LICENSE).
+
+The upstream dependency
 inventory is incomplete; the mirror does not make the entire project independent
 of external build dependencies.

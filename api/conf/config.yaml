@@ -10,7 +10,7 @@ app:
   web-sso: true #web auth sso
   disable-pwd-login: false #
   api-base: "" # reserved public base URL; provider-backed builds do not use agent callbacks
-  download-key-ttl: 168h # custom-build download capability URL lifetime (PLAN §6, B-006); <=0 => 7d default
+  download-key-ttl: 168h # custom-build download capability URL lifetime; <=0 => 7d default
 
 admin:
   title: "DeskForge Admin"
@@ -48,8 +48,10 @@ rustdesk:
   id-server: "192.168.1.66:21116"
   relay-server: "192.168.1.66:21117"
   api-server: "http://127.0.0.1:21114"
-  # Optional external/public addresses used only to prefill the Custom Client
-  # Builder's server fields; distinct from the operational trio above.
+  # Optional public addresses for the Custom Client Builder's server-field prefills.
+  # Unset prefills fall back to their operational values.
+  # public-api-server also supplies the origin for runner-fetched branding assets;
+  # it must be publicly reachable for that purpose, with no operational fallback.
   public-id-server: ""
   public-relay-server: ""
   public-api-server: ""

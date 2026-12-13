@@ -91,7 +91,7 @@ COPY admin-ui/ ./
 RUN npm run build
 
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)
-FROM alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b AS s6-stage
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS s6-stage
 
 ARG S6_OVERLAY_VERSION=3.2.3.0
 # s6-overlay arch differs from Docker TARGETARCH naming (x86_64 vs amd64)
@@ -129,7 +129,7 @@ RUN case "${TARGETARCH}" in \
 SHELL ["/bin/sh", "-c"]
 
 # Stage 5: Final image
-FROM alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 ARG BUILDARCH
 ARG VERSION=dev

@@ -458,7 +458,7 @@ func scheduleArtifactCleanupRetryDefault(buildID uint, archivePath string) {
 }
 
 // defaultWindowsArtifactName — имя GitHub-артефакта, который продюсит
-// rustqs-windows workflow. Вынесено из inline-строки (PLAN §6, AU-L-011).
+// rustqs-windows workflow. Вынесено из inline-строки.
 const defaultWindowsArtifactName = "rustqs-windows"
 
 func artifactNameForPlatform(platform string) string {
@@ -506,7 +506,7 @@ func (ct *CustomBuild) List(c *gin.Context) {
 
 // Versions — список версий RustDesk, доступных для custom-сборки. На ошибке
 // GitHub API возвращает 200 + пустой массив, чтобы UI мог показать empty/error
-// state, а не 5xx (PLAN §6, AU-L-016).
+// state, а не 5xx.
 type versionsResponse struct {
 	Versions []versionOption `json:"versions"`
 	Error    bool            `json:"error"`
@@ -701,7 +701,7 @@ func (ct *CustomBuild) Create(c *gin.Context) {
 	}
 	b.Status = model.CustomBuildStatusPending
 	b.DownloadKey = utils.RandomString(32)
-	// PLAN §6, B-006: capability-ссылка должна протухать. TTL из конфига,
+	// capability-ссылка должна протухать. TTL из конфига,
 	// дефолт 7 дней если не задан/невалиден.
 	ttl := global.Config.App.DownloadKeyTTL
 	if ttl <= 0 {
@@ -828,7 +828,7 @@ func (ct *CustomBuild) Delete(c *gin.Context) {
 
 // findBuildByDownloadKey — единая точка валидации capability-ключа для всех
 // публичных эндпоинтов (DetailByKey/DownloadByKey). Проверяет и существование,
-// и срок жизни (PLAN §6, B-006), чтобы протухание нельзя было забыть проверить
+// и срок жизни, чтобы протухание нельзя было забыть проверить
 // в одном из обработчиков. Возвращает (build, httpStatus, ok), где httpStatus =
 // 404 для ненайденного ключа, 410 для протухшего, 200 для валидного.
 func findBuildByDownloadKey(key string) (*model.CustomBuild, int, bool) {
@@ -1464,7 +1464,7 @@ func validateDownloadArchive(ctx context.Context, archivePath string) error {
 }
 
 // submitBuild sends every production custom build to the configured GitHub
-// provider. Frozen manual builders are intentionally outside this API path.
+// provider.
 func (ct *CustomBuild) submitBuild(b *model.CustomBuild, config service.GithubBuildConfigSnapshot, dispatchParams map[string]any) error {
 	if err := service.RequireProductionBuildCapability(b.Platform); err != nil {
 		return err

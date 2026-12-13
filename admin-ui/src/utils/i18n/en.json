@@ -1930,6 +1930,15 @@
   "ShareDuration": {
     "One": "Duration"
   },
+  "SessionExpired": {
+    "One": "Expired"
+  },
+  "SessionNotExpired": {
+    "One": "Not expired"
+  },
+  "SessionExpiryUnknown": {
+    "One": "Expiry unknown"
+  },
   "Other": {
     "One": "Other"
   },

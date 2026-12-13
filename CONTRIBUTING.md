@@ -9,7 +9,7 @@ its tests; open work is tracked in [GitHub Issues](https://github.com/bashrusakh
 ## Where facts live (cross-link, do not copy)
 
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- monorepo layout and frozen-status labels → [AGENTS.md](AGENTS.md)
+- monorepo layout → [AGENTS.md](AGENTS.md)
 - schema/migration and dispatch contract → [API README](api/README.md); client builds → [Client Builder](github-build/README.md)
 - fork maintenance → [docs/FORKS-AND-PINS.md](docs/FORKS-AND-PINS.md); pin and patch record → [`libs/hbb_common/UPSTREAM.md`](libs/hbb_common/UPSTREAM.md)
 
@@ -61,12 +61,6 @@ Alternatively, build from source (from repository root; details and pull/tag saf
 ```bash
 docker compose -f compose.yaml -f docker/compose.source.yaml build rustdesk
 docker compose -f compose.yaml -f docker/compose.source.yaml up --no-build --pull never -d
-```
-
-API development services (from repository root):
-
-```bash
-(cd api && docker compose -f docker-compose-dev.yaml up -d)
 ```
 
 Rust (from repository root):
