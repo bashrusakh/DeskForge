@@ -1609,5 +1609,38 @@
   },
   "PageNotFoundDescription": {
     "One": "请求的页面不存在或已无法在此管理控制台中访问。"
+  },
+  "GithubRotateConfirm": {
+    "One": "立即替换服务器已保存的加密密钥？构建前请同步到 GitHub。"
+  },
+  "GithubSyncConfirm": {
+    "One": "替换已保存 GitHub 仓库中的 WORKFLOW_PAYLOAD_KEY？"
+  },
+  "GithubDispatchConfirm": {
+    "One": "使用已保存的设置启动实际 GitHub Actions 构建？这会消耗 Actions 分钟数。"
+  },
+  "GithubSaveBeforeActions": {
+    "One": "执行提供商操作前请保存更改。"
+  },
+  "GithubGenerateKey": {
+    "One": "生成新密钥"
+  },
+  "GithubSyncKey": {
+    "One": "推送到 GitHub Secrets"
+  },
+  "GithubTestConnection": {
+    "One": "测试连接"
+  },
+  "GithubDispatchTest": {
+    "One": "启动测试构建"
+  },
+  "BuilderPresetsLoadFailed": {
+    "One": "无法刷新预设。"
+  },
+  "BuilderHistoryLoadFailed": {
+    "One": "无法刷新构建历史记录。显示的数据可能已过时。"
+  },
+  "Retry": {
+    "One": "重试"
   }
 }

@@ -1614,5 +1614,38 @@
   },
   "PageNotFoundDescription": {
     "One": "Запрошенная страница не существует или больше недоступна в этой панели управления."
+  },
+  "GithubRotateConfirm": {
+    "One": "Заменить сохранённый ключ шифрования сервера? Перед сборкой синхронизируйте его с GitHub."
+  },
+  "GithubSyncConfirm": {
+    "One": "Заменить WORKFLOW_PAYLOAD_KEY в сохранённом репозитории GitHub?"
+  },
+  "GithubDispatchConfirm": {
+    "One": "Запустить реальную сборку GitHub Actions с сохранёнными настройками? Расходуются минуты Actions."
+  },
+  "GithubSaveBeforeActions": {
+    "One": "Сохраните изменения перед выполнением операций с провайдером."
+  },
+  "GithubGenerateKey": {
+    "One": "Создать новый ключ"
+  },
+  "GithubSyncKey": {
+    "One": "Отправить в GitHub Secrets"
+  },
+  "GithubTestConnection": {
+    "One": "Проверить подключение"
+  },
+  "GithubDispatchTest": {
+    "One": "Запустить тестовую сборку"
+  },
+  "BuilderPresetsLoadFailed": {
+    "One": "Не удалось обновить пресеты."
+  },
+  "BuilderHistoryLoadFailed": {
+    "One": "Не удалось обновить историю сборок. Отображаемые данные могут быть устаревшими."
+  },
+  "Retry": {
+    "One": "Повторить"
   }
 }

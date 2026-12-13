@@ -9,8 +9,10 @@
     <page-section class="mb-20" :title="T('NewBuild')" subtitle="Configure the build payload and optionally save or load reusable presets.">
       <el-form ref="formRef" :model="form" :rules="rules" :validate-on-rule-change="false" label-width="180px" v-loading="submitting">
         <el-row :gutter="20" class="mb-10">
-          <el-col :span="12">
+          <el-col :xs="24" :lg="12">
             <el-form-item :label="T('LoadPreset')" label-width="120px" class="preset-form-item">
+              <el-alert v-if="presetsError" :title="T('BuilderPresetsLoadFailed')" type="warning" :closable="false" />
+              <el-button v-if="presetsError" @click="loadPresets">{{ T('Retry') }}</el-button>
               <div class="preset-controls">
                 <el-select ref="presetSelectRef" v-model="selectedPresetId" class="preset-select" placeholder="Select preset" clearable @change="onPresetSelect">
                 <el-option v-for="p in presets" :key="p.id" :label="p.name + ' (' + p.platform + ')'" :value="p.id">
@@ -19,7 +21,7 @@
                 </el-select>
                 <div class="preset-actions">
                   <div class="preset-action-group preset-action-group--save">
-                    <el-button type="primary" plain size="small" @click="saveCurrentAsPreset">{{ T('SaveAsPreset') }}</el-button>
+                    <el-button type="primary" plain size="small" :loading="savingPreset" @click="saveCurrentAsPreset">{{ T('SaveAsPreset') }}</el-button>
                   </div>
                   <div v-if="selectedPreset" class="preset-action-group preset-action-group--danger">
                     <el-button type="danger" plain size="small" :aria-label="`${T('Delete')}: ${selectedPreset.name}`" @click="deletePreset(selectedPreset)">{{ T('Delete') }}</el-button>
@@ -31,7 +33,7 @@
         </el-row>
         <el-divider content-position="left">{{ T('Platform') }}</el-divider>
         <el-row :gutter="20">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('Platform')" prop="platform" :error="serverFieldError('platform') || undefined">
               <!--
                 Windows x64 and Linux x64 are validated end-to-end (GitHub Actions run
@@ -62,7 +64,7 @@
               </div>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('Version')" prop="version" :error="serverFieldError('version') || undefined">
               <el-tooltip :content="requiredMessage('version')" :disabled="!isFieldInvalid('version')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-select
@@ -87,7 +89,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('AppName')" prop="app_name" :error="serverFieldError('app_name') || undefined">
               <el-tooltip :content="requiredMessage('app_name')" :disabled="!isFieldInvalid('app_name')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-input
@@ -109,7 +111,7 @@
 
         <el-divider content-position="left">{{ T('CustomServer') }}</el-divider>
         <el-row :gutter="20">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('Host')" prop="server_ip" :error="serverFieldError('server_ip') || undefined">
               <el-tooltip :content="requiredMessage('server_ip')" :disabled="!isFieldInvalid('server_ip')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-input
@@ -146,7 +148,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('Key')" prop="key" :error="serverFieldError('key') || undefined">
               <el-tooltip :content="requiredMessage('key')" :disabled="!isFieldInvalid('key')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-input
@@ -179,7 +181,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('ApiServer')" prop="api_server" :error="serverFieldError('api_server') || undefined">
               <el-tooltip :content="requiredMessage('api_server')" :disabled="!isFieldInvalid('api_server')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-input
@@ -213,7 +215,7 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('RelayServer')" prop="relay_server" :error="serverFieldError('relay_server') || undefined">
               <el-tooltip :content="requiredMessage('relay_server')" :disabled="!isFieldInvalid('relay_server')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-input
@@ -250,7 +252,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('CompanyName')" prop="company_name" :error="serverFieldError('company_name') || undefined">
               <el-input
                 v-model="form.company_name"
@@ -265,7 +267,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('CustomUrl')" prop="download_url" :error="serverFieldError('download_url') || undefined">
               <el-input
                 v-model="form.download_url"
@@ -283,7 +285,7 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('WebsiteUrl')" prop="website_url" :error="serverFieldError('website_url') || undefined">
               <el-input
                 v-model="form.website_url"
@@ -309,7 +311,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('PrivacyPolicy')" prop="privacy_policy_url" :error="serverFieldError('privacy_policy_url') || undefined">
               <el-input
                 v-model="form.privacy_policy_url"
@@ -339,7 +341,7 @@
 
         <el-divider content-position="left">{{ T('Security') }}</el-divider>
         <el-row :gutter="20">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('PasswordApproveMode')" prop="pass_approve_mode" :error="serverFieldError('pass_approve_mode') || undefined">
               <el-select
                 v-model="form.pass_approve_mode"
@@ -360,7 +362,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('PermanentPassword')" prop="permanent_password" :error="serverFieldError('permanent_password') || undefined">
               <el-tooltip :content="requiredMessage('permanent_password')" :disabled="!isFieldInvalid('permanent_password')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                 <el-input
@@ -401,7 +403,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item>
               <template #label>
                 <el-tooltip :content="T('DirectionHint')" placement="top">
@@ -417,22 +419,22 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="6">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item :label="T('DenyLan')">
               <el-switch :active-value="true" :inactive-value="false" v-model="form.deny_lan" />
             </el-form-item>
           </el-col>
-          <el-col :span="6">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item :label="T('EnableDirectIP')">
               <el-switch :active-value="true" :inactive-value="false" v-model="form.enable_direct_ip" />
             </el-form-item>
           </el-col>
-          <el-col :span="6">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item :label="T('AutoClose')">
               <el-switch :active-value="true" :inactive-value="false" v-model="form.auto_close" />
             </el-form-item>
           </el-col>
-          <el-col :span="6">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
                 <el-tooltip :content="T('HideConnectionManagementHint')" placement="top">
@@ -446,7 +448,7 @@
 
         <el-divider content-position="left">{{ T('Theme') }}</el-divider>
         <el-row :gutter="20">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('Theme')">
               <el-select v-model="form.theme" style="width:100%">
                 <el-option :label="T('Light')" value="light" />
@@ -455,7 +457,7 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('RemoveWallpaper')">
               <el-switch :active-value="true" :inactive-value="false" v-model="form.remove_wallpaper" />
             </el-form-item>
@@ -464,7 +466,7 @@
 
         <el-divider content-position="left">{{ T('Permissions') }}</el-divider>
         <el-row :gutter="20">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('PermissionType')">
               <el-select v-model="form.permissions_type" style="width:100%">
                 <el-option :label="T('Custom')" value="custom" />
@@ -475,18 +477,18 @@
           </el-col>
         </el-row>
         <el-row :gutter="20" v-if="form.permissions_type === 'custom'">
-          <el-col :span="6"><el-form-item :label="T('Keyboard')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_keyboard" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('Clipboard')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_clipboard" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('FileTransfer')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_file_transfer" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('Audio')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_audio" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('TCPTunneling')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_tcp" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('RemoteRestart')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_remote_restart" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('Recording')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_recording" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('BlockingInput')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_blocking_input" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('RemoteModification')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_remote_modi" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('Printer')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_printer" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('Camera')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_camera" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item :label="T('Terminal')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_terminal" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Keyboard')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_keyboard" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Clipboard')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_clipboard" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('FileTransfer')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_file_transfer" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Audio')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_audio" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('TCPTunneling')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_tcp" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('RemoteRestart')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_remote_restart" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Recording')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_recording" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('BlockingInput')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_blocking_input" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('RemoteModification')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_remote_modi" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Printer')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_printer" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Camera')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_camera" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Terminal')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_terminal" /></el-form-item></el-col>
         </el-row>
 
         <el-divider content-position="left">{{ T('Branding') }}</el-divider>
@@ -501,7 +503,7 @@
           {{ T('BrandingPublicOriginMissing') }}
         </el-alert>
         <el-row :gutter="20">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('AppIcon')" prop="app_icon_url" :error="serverFieldError('app_icon_url') || undefined">
               <image-attach-field
                 v-model="form.app_icon_url"
@@ -525,7 +527,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('AppLogo')" prop="app_logo_url" :error="serverFieldError('app_logo_url') || undefined">
               <image-attach-field
                 v-model="form.app_logo_url"
@@ -549,7 +551,7 @@
               </template>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item :label="T('PrivacyScreen')" prop="privacy_screen_url" :error="serverFieldError('privacy_screen_url') || undefined">
               <image-attach-field
                 v-model="form.privacy_screen_url"
@@ -577,7 +579,7 @@
 
         <el-divider content-position="left">{{ T('Other') }}</el-divider>
         <el-row :gutter="20">
-          <el-col :span="6">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
                 <el-tooltip content="Press Tab to cycle through monitors during remote session" placement="top">
@@ -587,7 +589,7 @@
               <el-switch :active-value="true" :inactive-value="false" v-model="form.cycle_monitor" />
             </el-form-item>
           </el-col>
-          <el-col :span="6">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
                 <el-tooltip content="Enable X11 offline/headless mode for headless servers" placement="top">
@@ -597,7 +599,7 @@
               <el-switch :active-value="true" :inactive-value="false" v-model="form.x_offline" />
             </el-form-item>
           </el-col>
-          <el-col :span="6">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
                 <el-tooltip content="Suppress 'new version available' prompt in the client" placement="top">
@@ -607,7 +609,7 @@
               <el-switch :active-value="true" :inactive-value="false" v-model="form.remove_new_version_notif" />
             </el-form-item>
           </el-col>
-          <el-col :span="6">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-form-item>
               <template #label>
                 <el-tooltip content="Custom package name for Android APK (default: com.carriez.flutter_hbb)" placement="top">
@@ -627,11 +629,12 @@
             <span v-else-if="versionsState === 'empty'" class="version-hint version-hint--empty">{{ T('VersionListEmpty') }}</span>
             <span v-else-if="versionsState === 'error'" class="version-hint version-hint--error">{{ versionsError || T('VersionListError') }}</span>
           </span>
+          <el-button v-if="['error', 'empty'].includes(versionsState)" @click="loadVersions">{{ T('Retry') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
 
-    <page-section class="build-history" :title="T('BuildHistory')" :subtitle="buildHistoryError || loading ? '—' : `${total} builds`">
+    <page-section class="build-history" :title="T('BuildHistory')" :subtitle="buildHistoryError || loading ? '—' : T('RecordCount', { count: total })">
       <data-table
           :data="loading ? [] : builds"
           :loading="loading"
@@ -673,7 +676,7 @@
           <el-tag v-else :class="['build-status-tag', `build-status-tag--${statusType(row.status)}`]" :type="statusType(row.status)" size="small">{{ T(statusLabel(row.status)) }}</el-tag>
         </template>
         <template #actions="{ row }">
-          <el-button v-if="row.status === 'done'" type="success" size="small" :loading="downloadingBuildId === row.id" @click="downloadBuild(row)">{{ T('Download') }}</el-button>
+          <el-button v-if="row.status === 'done'" type="primary" plain size="small" :disabled="downloadingBuildId !== null && downloadingBuildId !== row.id" :loading="downloadingBuildId === row.id" @click="downloadBuild(row)">{{ T('Download') }}</el-button>
           <el-button type="danger" size="small" @click="deleteBuild(row)">{{ T('Delete') }}</el-button>
         </template>
       </data-table>
@@ -1386,6 +1389,7 @@ export default defineComponent({
     const builds = ref([])
     const buildHistoryStatus = ref('')
     const buildHistoryError = ref(false)
+    const presetsError = ref(false)
     const loading = ref(false)
     const submitting = ref(false)
     const downloadingBuildId = ref(null)
@@ -1433,9 +1437,9 @@ export default defineComponent({
         if (!lifecycleGuard.isCurrent('builds', generation)) return generation
         const nextBuilds = res.data.list || []
         if (silent) announceBuildStatusChanges(builds.value, nextBuilds)
+        buildHistoryError.value = false
         builds.value = nextBuilds
         total.value = res.data.total || 0
-        buildHistoryError.value = false
       } catch (e) {
         // The response interceptor already toasted the bounded server message, so
         // only a bounded diagnostic is logged here. Logging the raw AxiosError
@@ -1514,10 +1518,12 @@ export default defineComponent({
       try {
         const res = await listPresets({ page: 1, page_size: 100 })
         if (!lifecycleGuard.isCurrent('presets', generation)) return
+        presetsError.value = false
         presets.value = res.data.list || []
       } catch (e) {
         // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
         if (lifecycleGuard.isCurrent('presets', generation)) {
+          presetsError.value = true
           console.error('Failed to load custom presets:', e?.message || String(e))
         }
       }
@@ -1599,7 +1605,10 @@ export default defineComponent({
       if (preset) loadPresetIntoForm(preset)
     }
 
+    const savingPreset = ref(false)
     const saveCurrentAsPreset = async () => {
+      if (savingPreset.value) return
+      savingPreset.value = true
       // A preset payload is exactly PRESET_FIELDS + the record columns, so a
       // rejected save carries the same data.fields contract as a build create.
       // Snapshot the submitted values before the request so a late response is
@@ -1633,8 +1642,10 @@ export default defineComponent({
         // incompatibility) renders through the same inline/ARIA pipeline and
         // the raw AxiosError — which can carry custom_json/permanent_password
         // and the api-token header — is never logged.
-        if (e === 'cancel') return
+        if (e === 'cancel' || e === 'close') return
         await reportCreateBuildFailure(e, submittedSnapshot)
+      } finally {
+        savingPreset.value = false
       }
     }
 
@@ -1656,6 +1667,9 @@ export default defineComponent({
     }
 
     const submitBuild = async () => {
+      if (submitting.value) return
+      submitting.value = true
+      try {
       if (!await validateBuildForm()) return
       if (!productionPlatformReady.value) {
         ElMessage.warning(T('ProductionPlatformUnavailable'))
@@ -1671,7 +1685,6 @@ export default defineComponent({
         ElMessage.warning(T(key))
         return
       }
-      submitting.value = true
       // Snapshot the submitted displayable values so a response that arrives
       // after an intervening edit is not applied to the newer form state.
       const submittedSnapshot = snapshotSubmittedFields()
@@ -1710,6 +1723,7 @@ export default defineComponent({
         // drops a stale response (F-B) and never logs the raw request/response
         // object, which would leak custom_json/permanent_password and api-token.
         await reportCreateBuildFailure(e, submittedSnapshot)
+      }
       } finally {
         submitting.value = false
       }
@@ -1736,7 +1750,7 @@ export default defineComponent({
     }
 
     const downloadBuild = async (row) => {
-      if (downloadingBuildId.value === row.id) return
+      if (downloadingBuildId.value !== null) return
       downloadingBuildId.value = row.id
       try {
         const res = await download(row.id)
@@ -1785,6 +1799,7 @@ export default defineComponent({
     const loadVersions = async () => {
       if (!lifecycleGuard.mounted) return
       const generation = lifecycleGuard.start('versions')
+      versionsState.value = 'loading'
       versionsError.value = ''
       try {
         const res = await getVersions()
@@ -1870,9 +1885,9 @@ export default defineComponent({
 
 
     return {
-      form, formRef, rules, builds, buildHistoryStatus, buildHistoryError, loadBuilds, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
+      form, formRef, rules, builds, buildHistoryStatus, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
       page, pageSize, total, versions, changeBuildSort,
-      versionsError,
+      versionsError, loadVersions, loadBuilds, loadPresets, buildHistoryError, presetsError, savingPreset,
       publicApiServerMissing,
        submitBuild, deleteBuild, resetForm, downloadBuild,
        statusType, statusLabel, T,
