@@ -1623,5 +1623,110 @@
   },
   "CommandConfirmSend": {
     "One": "Send command to {target}?"
+  },
+  "DashboardOverview": {
+    "One": "Overview"
+  },
+  "DashboardIdInventory": {
+    "One": "ID server inventory"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "IDs registered with hbbs, independent of API login."
+  },
+  "DashboardApiInventory": {
+    "One": "API device inventory"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "Devices reporting to the API; online within the last five minutes."
+  },
+  "DashboardAccountActivity": {
+    "One": "Accounts and login activity"
+  },
+  "DashboardConnectTitle": {
+    "One": "Connect to a device"
+  },
+  "DashboardConnectHelp": {
+    "One": "Enter a DeskForge ID to open the native or web client."
+  },
+  "DashboardDeviceId": {
+    "One": "DeskForge ID"
+  },
+  "DashboardConnect": {
+    "One": "Connect"
+  },
+  "DashboardAccountId": {
+    "One": "Account #{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "Password"
+  },
+  "DashboardLoginFederated": {
+    "One": "Federated sign-in"
+  },
+  "DashboardClientAdmin": {
+    "One": "Admin console"
+  },
+  "DashboardClientNative": {
+    "One": "Native client"
+  },
+  "DashboardViewHistory": {
+    "One": "View history"
+  },
+  "DashboardServerHealth": {
+    "One": "Server health"
+  },
+  "DashboardRelayActivity": {
+    "One": "Relay activity"
+  },
+  "DashboardRefreshCadence": {
+    "One": "Updated every {seconds} s"
+  },
+  "DashboardActiveSessions": {
+    "One": "Active sessions"
+  },
+  "DashboardBandwidth": {
+    "One": "Live bandwidth"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "Total"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "Peak per connection"
+  },
+  "DashboardDowngrade": {
+    "One": "Reduced speed limit"
+  },
+  "DashboardTopConnections": {
+    "One": "Top connections"
+  },
+  "DashboardByTraffic": {
+    "One": "By total traffic"
+  },
+  "DashboardDuration": {
+    "One": "Duration"
+  },
+  "DashboardTraffic": {
+    "One": "Traffic"
+  },
+  "DashboardSpeed": {
+    "One": "Speed"
+  },
+  "DashboardRelayControls": {
+    "One": "Relay controls"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ {count} more connections"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} s"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} h {minutes} min"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} min"
+  },
+  "DashboardEndpoint": {
+    "One": "Remote endpoint"
   }
 }

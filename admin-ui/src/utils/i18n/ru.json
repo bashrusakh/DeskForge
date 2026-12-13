@@ -1305,5 +1305,128 @@
   },
   "CommandConfirmSend": {
     "One": "Отправить команду на {target}?"
+  },
+  "DashboardOverview": {
+    "One": "Обзор"
+  },
+  "DashboardIdInventory": {
+    "One": "Устройства ID-сервера"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "ID, зарегистрированные в hbbs независимо от входа в API."
+  },
+  "DashboardApiInventory": {
+    "One": "Устройства API"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "Устройства, отправляющие данные в API; онлайн за последние 5 минут."
+  },
+  "DashboardAccountActivity": {
+    "One": "Учётные записи и активность входов"
+  },
+  "DashboardConnectTitle": {
+    "One": "Подключение к устройству"
+  },
+  "DashboardConnectHelp": {
+    "One": "Введите ID DeskForge для подключения через приложение или веб-клиент."
+  },
+  "DashboardDeviceId": {
+    "One": "ID DeskForge"
+  },
+  "DashboardConnect": {
+    "One": "Подключиться"
+  },
+  "DashboardAccountId": {
+    "One": "Учётная запись №{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "Пароль"
+  },
+  "DashboardLoginFederated": {
+    "One": "Вход через провайдера"
+  },
+  "DashboardClientAdmin": {
+    "One": "Админ-панель"
+  },
+  "DashboardClientNative": {
+    "One": "Приложение"
+  },
+  "DashboardViewHistory": {
+    "One": "Вся история"
+  },
+  "DashboardServerHealth": {
+    "One": "Состояние сервера"
+  },
+  "DashboardRelayActivity": {
+    "One": "Активность Relay"
+  },
+  "DashboardRefreshCadence": {
+    "One": "Обновление каждые {seconds} с"
+  },
+  "DashboardActiveSessions": {
+    "One": "Активные сеансы"
+  },
+  "DashboardBandwidth": {
+    "One": "Текущая пропускная способность"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "Всего"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "Пик на подключение"
+  },
+  "DashboardDowngrade": {
+    "One": "Ограничение сниженной скорости"
+  },
+  "DashboardTopConnections": {
+    "One": "Основные подключения"
+  },
+  "DashboardByTraffic": {
+    "One": "По объёму трафика"
+  },
+  "DashboardDuration": {
+    "One": "Длительность"
+  },
+  "DashboardTraffic": {
+    "One": "Трафик"
+  },
+  "DashboardSpeed": {
+    "One": "Скорость"
+  },
+  "DashboardRelayControls": {
+    "One": "Управление Relay"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ ещё {count} подключений"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} с"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} ч {minutes} мин"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} мин"
+  },
+  "TotalUsers": {
+    "One": "Всего пользователей"
+  },
+  "TotalGroups": {
+    "One": "Всего групп"
+  },
+  "TotalLogins": {
+    "One": "События входа"
+  },
+  "RecentLogins": {
+    "One": "Входы за 24 часа"
+  },
+  "RecentActivity": {
+    "One": "Последняя активность"
+  },
+  "QuickActions": {
+    "One": "Быстрые действия"
+  },
+  "DashboardEndpoint": {
+    "One": "Удалённый адрес"
   }
 }
