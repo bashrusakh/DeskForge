@@ -87,8 +87,8 @@ func TestAdminShareRecordExpiryOrder(t *testing.T) {
 	}
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, row := range []struct {
-		name string
-		owner uint
+		name              string
+		owner             uint
 		created, duration int64
 	}{
 		{"late", 8, 100, 100},
@@ -103,6 +103,10 @@ func TestAdminShareRecordExpiryOrder(t *testing.T) {
 			ShareToken: "secret-" + row.name, Password: "password-" + row.name,
 			TimeModel: model.TimeModel{CreatedAt: custom_types.AutoTime(start.Add(time.Duration(row.created) * time.Second))},
 		}
+		if row.name == "tie" {
+			// A fractional timestamp near the next second must not round up.
+			record.CreatedAt = custom_types.AutoTime(start.Add(90*time.Second + 999999999*time.Nanosecond).In(time.FixedZone("test", 11*60*60)))
+		}
 		if err := db.Create(record).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +118,7 @@ func TestAdminShareRecordExpiryOrder(t *testing.T) {
 
 	for _, tc := range []struct {
 		direction string
-		want []string
+		want      []string
 	}{
 		{"asc", []string{"early", "tie", "late", "forever", "invalid"}},
 		{"desc", []string{"late", "early", "tie", "forever", "invalid"}},
@@ -130,7 +134,7 @@ func TestAdminShareRecordExpiryOrder(t *testing.T) {
 				Data struct {
 					Total int `json:"total"`
 					List []struct {
-						PeerId string `json:"peer_id"`
+						PeerId    string `json:"peer_id"`
 						ExpiresAt *int64 `json:"expires_at"`
 					} `json:"list"`
 				} `json:"data"`

@@ -48,7 +48,12 @@ func shareExpiryExpression(dialect string) (string, error) {
 	var epoch string
 	switch dialect {
 	case "sqlite":
-		epoch = "CAST(strftime('%s', created_at) AS INTEGER)"
+		// SQLite rounds sub-millisecond fractions near the next second.
+		// Strip the fractional part of the driver timestamp, preserving its
+		// UTC offset, to match time.Time.Unix() at whole-second precision.
+		epoch = "CAST(strftime('%s', CASE WHEN substr(created_at, 20, 1) = '.' THEN " +
+			"substr(created_at, 1, 19) || CASE WHEN substr(created_at, -6, 1) IN ('+', '-') THEN substr(created_at, -6) " +
+			"WHEN substr(created_at, -1) = 'Z' THEN 'Z' ELSE '' END ELSE created_at END) AS INTEGER)"
 	case "mysql":
 		epoch = "CAST(FLOOR(UNIX_TIMESTAMP(created_at)) AS SIGNED)"
 	case "postgres":

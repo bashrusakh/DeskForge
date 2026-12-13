@@ -27,9 +27,9 @@ type ShareRecordList struct {
 // ShareRecord for internal reads and write/input handling, but never cross
 // these response boundaries.
 type ShareRecordSafe struct {
-	Id     uint   `json:"id"`
-	UserId uint   `json:"user_id"`
-	PeerId string `json:"peer_id"`
+	Id        uint   `json:"id"`
+	UserId    uint   `json:"user_id"`
+	PeerId    string `json:"peer_id"`
 	Expire    int64  `json:"expire"`
 	ExpiresAt *int64 `json:"expires_at"` // Unix seconds; null for unlimited or unavailable expiry.
 	TimeModel
