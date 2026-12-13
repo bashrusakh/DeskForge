@@ -25270,7 +25270,7 @@ aDY(){var s,r="getByName",q=$.aC(),p=q.af(r,["option","api-server"])
 if(p===""){p=q.af(r,["option","custom-rendezvous-server"])
 if(p!=="")if(B.d.v(p,":")){s=p.split(":")
 if(s.length===2){q=A.dR(s[1],null)
-p="http://"+A.f(s[0])+":"+(q-2)}}else p="http://"+p+":21114"}return p===""/**/"?window.location.origin:p},
+p="http://"+A.f(s[0])+":"+(q-2)}}else p="http://"+p+":21114"}return p===""?window.location.origin:p},
 b7I(){var s={},r=A.oV(null),q=A.oV(null)
 s.a=!1
 s.b=""
