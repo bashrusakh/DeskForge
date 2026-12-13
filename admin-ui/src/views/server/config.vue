@@ -2,19 +2,27 @@
   <div class="server-config">
     <page-header
         :title="T('ServerConfig')"
-        subtitle="Read-only server endpoints and feature flags used by the admin UI, API, and web client."
-        eyebrow="Server"
-        pulse="online"
-    />
-    <el-row :gutter="20">
+        :subtitle="T('ConfigReadOnlyHelp')"
+    >
+      <template #actions>
+        <el-button :loading="loading" @click="loadData">{{ T('Refresh') }}</el-button>
+      </template>
+    </page-header>
+    <div v-if="loading" role="status">{{ T('DashboardLoading') }}</div>
+    <el-alert v-else-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
+    <el-row v-else :gutter="20">
       <el-col :xs="24" :lg="12">
-        <page-section :title="T('ServerConfig')" subtitle="Connection endpoints and public key material.">
+        <page-section :title="T('ServerConfig')" :subtitle="T('ConfigEndpointsHelp')">
           <el-descriptions :column="1" border v-loading="loading">
             <el-descriptions-item :label="T('Host')">
               <code>{{ cfg.id_server || '-' }}</code>
             </el-descriptions-item>
-            <el-descriptions-item label="Key">
-              <code>{{ cfg.key ? cfg.key.substring(0, 20) + '...' : '-' }}</code>
+            <el-descriptions-item :label="T('ConfigPublicKey')">
+              <div v-if="cfg.key" class="public-key">
+                <code>{{ cfg.key }}</code>
+                <el-button size="small" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
+              </div>
+              <span v-else>—</span>
             </el-descriptions-item>
             <el-descriptions-item :label="T('RelayServer')">
               <code>{{ cfg.relay_server || '-' }}</code>
@@ -29,28 +37,28 @@
         </page-section>
       </el-col>
       <el-col :xs="24" :lg="12">
-        <page-section :title="T('System')" subtitle="Runtime features exposed by the server.">
+        <page-section :title="T('System')" :subtitle="T('ConfigFeaturesHelp')">
           <el-descriptions :column="1" border v-loading="loading">
-            <el-descriptions-item label="Title">
+            <el-descriptions-item :label="T('ConfigTitle')">
               <span>{{ cfg.title || '-' }}</span>
             </el-descriptions-item>
-            <el-descriptions-item label="Web Client">
-              <el-tag :type="cfg.web_client === 1 ? 'success' : 'info'" size="small">{{ cfg.web_client === 1 ? T('Available') : T('NotAvailable') }}</el-tag>
+            <el-descriptions-item :label="T('ConfigWebClient')">
+              <el-tag :type="featureState(cfg.web_client) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.web_client)) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item :label="T('Register')">
-              <el-tag :type="cfg.register ? 'success' : 'info'" size="small">{{ cfg.register ? T('Available') : T('NotAvailable') }}</el-tag>
+              <el-tag :type="featureState(cfg.register) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.register)) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="Swagger">
-              <el-tag :type="cfg.show_swagger === 1 ? 'success' : 'info'" size="small">{{ cfg.show_swagger === 1 ? T('Available') : T('NotAvailable') }}</el-tag>
+              <el-tag :type="featureState(cfg.show_swagger) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.show_swagger)) }}</el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="Personal API">
-              <el-tag :type="cfg.personal === 1 ? 'success' : 'info'" size="small">{{ cfg.personal === 1 ? T('Available') : T('NotAvailable') }}</el-tag>
+            <el-descriptions-item :label="T('ConfigPersonalApi')">
+              <el-tag :type="featureState(cfg.personal) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.personal)) }}</el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="Language">
-              <span>{{ cfg.lang || 'en' }}</span>
+            <el-descriptions-item :label="T('ConfigLanguage')">
+              <span>{{ cfg.lang || '—' }}</span>
             </el-descriptions-item>
-            <el-descriptions-item label="Token Expiry">
-              <span>{{ cfg.token_expire || '-' }}</span>
+            <el-descriptions-item :label="T('ConfigTokenExpiry')">
+              <span>{{ cfg.token_expire ?? '—' }}</span>
             </el-descriptions-item>
           </el-descriptions>
         </page-section>
@@ -63,6 +71,8 @@
 import { defineComponent, ref, onMounted } from 'vue'
 import { all as fetchAllConfig } from '@/api/config'
 import { T } from '@/utils/i18n'
+import { handleClipboard } from '@/utils/clipboard'
+import { featureState } from '@/utils/dashboardState'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 
@@ -72,29 +82,40 @@ export default defineComponent({
   setup () {
     const cfg = ref({})
     const loading = ref(true)
+    const error = ref(false)
 
     const loadData = async () => {
+      loading.value = true
+      error.value = false
+      cfg.value = {}
       try {
         const res = await fetchAllConfig()
-        cfg.value = res.data || {}
+        if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid configuration response')
+        cfg.value = res.data
       } catch (e) {
         // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
         console.error('Failed to load server config:', e?.message || String(e))
+        error.value = true
       } finally {
         loading.value = false
       }
     }
 
+    const copyPublicKey = event => {
+      if (cfg.value.key) handleClipboard(cfg.value.key, event)
+    }
+
     onMounted(loadData)
 
-    return { cfg, loading, T }
+    return { cfg, loading, error, loadData, featureState, copyPublicKey, T }
   },
 })
 </script>
 
 <style scoped lang="scss">
 .server-config {
-  code {
+  .public-key { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+  code { overflow-wrap: anywhere; white-space: normal;
     padding: 3px 6px;
     border-radius: 8px;
     background: var(--color-code-bg);
