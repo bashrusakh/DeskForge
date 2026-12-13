@@ -1324,15 +1324,37 @@
   "UsersHelp": {
     "One": "Управление учётными записями, группами и доступом."
   },
-  "GithubRotateConfirm": "Заменить сохранённый ключ шифрования сервера? Перед сборкой синхронизируйте его с GitHub.",
-  "GithubSyncConfirm": "Заменить WORKFLOW_PAYLOAD_KEY в сохранённом репозитории GitHub?",
-  "GithubDispatchConfirm": "Запустить реальную сборку GitHub Actions с сохранёнными настройками? Расходуются минуты Actions.",
-  "GithubSaveBeforeActions": "Сохраните изменения перед выполнением операций с провайдером.",
-  "GithubGenerateKey": "Создать новый ключ",
-  "GithubSyncKey": "Отправить в GitHub Secrets",
-  "GithubTestConnection": "Проверить подключение",
-  "GithubDispatchTest": "Запустить тестовую сборку",
-  "BuilderPresetsLoadFailed": "Не удалось обновить пресеты.",
-  "BuilderHistoryLoadFailed": "Не удалось обновить историю сборок. Отображаемые данные могут быть устаревшими.",
-  "Retry": "Повторить"
+  "GithubRotateConfirm": {
+    "One": "Заменить сохранённый ключ шифрования сервера? Перед сборкой синхронизируйте его с GitHub."
+  },
+  "GithubSyncConfirm": {
+    "One": "Заменить WORKFLOW_PAYLOAD_KEY в сохранённом репозитории GitHub?"
+  },
+  "GithubDispatchConfirm": {
+    "One": "Запустить реальную сборку GitHub Actions с сохранёнными настройками? Расходуются минуты Actions."
+  },
+  "GithubSaveBeforeActions": {
+    "One": "Сохраните изменения перед выполнением операций с провайдером."
+  },
+  "GithubGenerateKey": {
+    "One": "Создать новый ключ"
+  },
+  "GithubSyncKey": {
+    "One": "Отправить в GitHub Secrets"
+  },
+  "GithubTestConnection": {
+    "One": "Проверить подключение"
+  },
+  "GithubDispatchTest": {
+    "One": "Запустить тестовую сборку"
+  },
+  "BuilderPresetsLoadFailed": {
+    "One": "Не удалось обновить пресеты."
+  },
+  "BuilderHistoryLoadFailed": {
+    "One": "Не удалось обновить историю сборок. Отображаемые данные могут быть устаревшими."
+  },
+  "Retry": {
+    "One": "Повторить"
+  }
 }

@@ -1636,15 +1636,37 @@
   "UsersHelp": {
     "One": "Manage accounts, group membership and access."
   },
-  "GithubRotateConfirm": "Replace the saved server encryption key now? Synchronize it to GitHub before building.",
-  "GithubSyncConfirm": "Replace WORKFLOW_PAYLOAD_KEY in the saved GitHub repository?",
-  "GithubDispatchConfirm": "Start a real GitHub Actions build using saved settings? This consumes Actions minutes.",
-  "GithubSaveBeforeActions": "Save changes before running provider actions.",
-  "GithubGenerateKey": "Generate new key",
-  "GithubSyncKey": "Push to GitHub Secrets",
-  "GithubTestConnection": "Test connection",
-  "GithubDispatchTest": "Trigger test build",
-  "BuilderPresetsLoadFailed": "Could not refresh presets.",
-  "BuilderHistoryLoadFailed": "Could not refresh build history. Displayed records may be outdated.",
-  "Retry": "Retry"
+  "GithubRotateConfirm": {
+    "One": "Replace the saved server encryption key now? Synchronize it to GitHub before building."
+  },
+  "GithubSyncConfirm": {
+    "One": "Replace WORKFLOW_PAYLOAD_KEY in the saved GitHub repository?"
+  },
+  "GithubDispatchConfirm": {
+    "One": "Start a real GitHub Actions build using saved settings? This consumes Actions minutes."
+  },
+  "GithubSaveBeforeActions": {
+    "One": "Save changes before running provider actions."
+  },
+  "GithubGenerateKey": {
+    "One": "Generate new key"
+  },
+  "GithubSyncKey": {
+    "One": "Push to GitHub Secrets"
+  },
+  "GithubTestConnection": {
+    "One": "Test connection"
+  },
+  "GithubDispatchTest": {
+    "One": "Trigger test build"
+  },
+  "BuilderPresetsLoadFailed": {
+    "One": "Could not refresh presets."
+  },
+  "BuilderHistoryLoadFailed": {
+    "One": "Could not refresh build history. Displayed records may be outdated."
+  },
+  "Retry": {
+    "One": "Retry"
+  }
 }

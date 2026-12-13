@@ -1319,15 +1319,37 @@
   "UsersHelp": {
     "One": "管理账户、组成员身份和访问权限."
   },
-  "GithubRotateConfirm": "立即替换服务器已保存的加密密钥？构建前请同步到 GitHub。",
-  "GithubSyncConfirm": "替换已保存 GitHub 仓库中的 WORKFLOW_PAYLOAD_KEY？",
-  "GithubDispatchConfirm": "使用已保存的设置启动实际 GitHub Actions 构建？这会消耗 Actions 分钟数。",
-  "GithubSaveBeforeActions": "执行提供商操作前请保存更改。",
-  "GithubGenerateKey": "生成新密钥",
-  "GithubSyncKey": "推送到 GitHub Secrets",
-  "GithubTestConnection": "测试连接",
-  "GithubDispatchTest": "启动测试构建",
-  "BuilderPresetsLoadFailed": "无法刷新预设。",
-  "BuilderHistoryLoadFailed": "无法刷新构建历史记录。显示的数据可能已过时。",
-  "Retry": "重试"
+  "GithubRotateConfirm": {
+    "One": "立即替换服务器已保存的加密密钥？构建前请同步到 GitHub。"
+  },
+  "GithubSyncConfirm": {
+    "One": "替换已保存 GitHub 仓库中的 WORKFLOW_PAYLOAD_KEY？"
+  },
+  "GithubDispatchConfirm": {
+    "One": "使用已保存的设置启动实际 GitHub Actions 构建？这会消耗 Actions 分钟数。"
+  },
+  "GithubSaveBeforeActions": {
+    "One": "执行提供商操作前请保存更改。"
+  },
+  "GithubGenerateKey": {
+    "One": "生成新密钥"
+  },
+  "GithubSyncKey": {
+    "One": "推送到 GitHub Secrets"
+  },
+  "GithubTestConnection": {
+    "One": "测试连接"
+  },
+  "GithubDispatchTest": {
+    "One": "启动测试构建"
+  },
+  "BuilderPresetsLoadFailed": {
+    "One": "无法刷新预设。"
+  },
+  "BuilderHistoryLoadFailed": {
+    "One": "无法刷新构建历史记录。显示的数据可能已过时。"
+  },
+  "Retry": {
+    "One": "重试"
+  }
 }
