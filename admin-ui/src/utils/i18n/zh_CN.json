@@ -1384,5 +1384,11 @@
   },
   "AccountInfo": {
     "One": "账户信息"
+  },
+  "TableLoading": {
+    "One": "加载中…"
+  },
+  "TableNoRecords": {
+    "One": "没有记录"
   }
 }

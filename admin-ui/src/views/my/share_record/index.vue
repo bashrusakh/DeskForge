@@ -7,8 +7,7 @@
     <page-section class="list-query" :title="T('SessionControls')">
       <el-form inline label-width="80px">
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
+          <el-button @click="getList">{{ T('Refresh') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
@@ -17,6 +16,13 @@
         {{ T('FailedToLoad') }}
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
+      <actions-toolbar :selected="multipleSelection">
+        <template #default="{ disabled, selected }">
+          <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
+            {{ T('DeleteSelected') }} ({{ selected.length }})
+          </el-button>
+        </template>
+      </actions-toolbar>
       <data-table
           v-show="!listRes.error"
           @sort-change="changeSort"
@@ -57,6 +63,7 @@
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
 
   const {

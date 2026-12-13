@@ -5,7 +5,8 @@
           v-bind="tableProps"
           :class="['data-table__table', tableClass, density === 'compact' ? 'data-table__table--compact' : '']"
           :data="data"
-          :loading="loading"
+          v-loading="loading"
+          :aria-busy="loading"
           :row-key="rowKey || undefined"
           :default-sort="defaultSort"
           :size="tableSize"
@@ -52,9 +53,14 @@
 
         <template #empty>
           <div class="data-table__empty">
-            <slot name="empty">
+            <div v-if="loading" role="status">{{ T('TableLoading') }}</div>
+            <div v-else-if="error" role="alert">
+              {{ T('FailedToLoad') }}
+              <el-button text @click="$emit('retry')">{{ T('Refresh') }}</el-button>
+            </div>
+            <slot v-else name="empty">
               <empty-state
-                  :title="emptyTitle"
+                  :title="emptyTitle || T('TableNoRecords')"
                   :description="emptyDescription"
               >
                 <template v-if="$slots['empty-actions']" #actions>
@@ -72,6 +78,7 @@
 <script setup>
 import { computed } from 'vue'
 import EmptyState from './EmptyState.vue'
+import { T } from '@/utils/i18n'
 
 const props = defineProps({
   data: {
@@ -87,6 +94,7 @@ const props = defineProps({
     default: false,
   },
   defaultSort: { type: Object, default: undefined },
+  error: { type: Boolean, default: false },
   rowKey: {
     type: [String, Function],
     default: '',
@@ -150,11 +158,11 @@ const props = defineProps({
   },
   emptyTitle: {
     type: String,
-    default: 'No records',
+    default: '',
   },
   emptyDescription: {
     type: String,
-    default: 'No rows match the current filters.',
+    default: '',
   },
   tableClass: {
     type: String,
@@ -167,6 +175,7 @@ const emit = defineEmits([
   'sort-change',
   'row-click',
   'row-dblclick',
+  'retry',
 ])
 
 const tableSize = computed(() => props.density === 'compact' ? 'small' : 'default')

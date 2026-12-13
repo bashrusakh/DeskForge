@@ -1686,5 +1686,11 @@
   },
   "PersonalResources": {
     "One": "Personal resources"
+  },
+  "TableLoading": {
+    "One": "Loading…"
+  },
+  "TableNoRecords": {
+    "One": "No records"
   }
 }

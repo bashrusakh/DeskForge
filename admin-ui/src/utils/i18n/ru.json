@@ -1389,5 +1389,11 @@
   },
   "AccountInfo": {
     "One": "Учётная запись"
+  },
+  "TableLoading": {
+    "One": "Загрузка…"
+  },
+  "TableNoRecords": {
+    "One": "Нет записей"
   }
 }

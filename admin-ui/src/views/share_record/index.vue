@@ -10,15 +10,19 @@
         :filters="listQuery"
         @filter="handlerQuery"
     >
-      <template #actions>
-        <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
-      </template>
     </filter-bar>
     <page-section class="list-body" :title="T('SharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
       <div v-if="listRes.error" role="alert">
         {{ T('FailedToLoad') }}
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
+      <actions-toolbar :selected="multipleSelection">
+        <template #default="{ disabled, selected }">
+          <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
+            {{ T('DeleteSelected') }} ({{ selected.length }})
+          </el-button>
+        </template>
+      </actions-toolbar>
       <data-table
           v-show="!listRes.error"
           @sort-change="changeSort"
@@ -67,6 +71,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
 
   const { allUsers, getAllUsers } = loadAllUsers()
