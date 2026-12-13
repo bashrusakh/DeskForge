@@ -31,6 +31,16 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default) |
 | `/ws/id`, `/ws/relay` | Same-origin WebSocket gateway to local HBBS/HBBR; enabled by standalone HTTPS or `DESKFORGE_WS_PROXY=1` |
 
+## Local server commands
+
+The API sends commands to the HBBS/HBBR loopback control ports. Responses are
+plain text terminated by connection closure. A successful empty response is
+valid; timeouts, read failures and responses larger than 1 MiB are errors and
+must not be treated as partial successes. IPv4 fallback is connection-only:
+once connected, the API does not replay a failed exchange because a mutation
+may already have been applied. Inspect the current server state before retrying
+an operation with an unknown outcome.
+
 ## Dashboard statistics
 
 Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`

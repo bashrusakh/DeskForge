@@ -1,8 +1,6 @@
 ﻿package service
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -90,68 +88,67 @@ func (is *ServerCmdService) AllCmdStates() []*model.ServerCmdState {
 	return states
 }
 
-// SendCmd 
-func (is *ServerCmdService) SendCmd(port int, cmd string, arg string) (string, error) {
+const (
+	serverCommandTimeout = 2 * time.Second
+	maxCommandResponseSize = 1 << 20 // 1 MiB
+)
 
-	cmd = cmd + " " + arg
-	res, err := is.SendSocketCmd("v6", port, cmd)
-	if err == nil {
-		return res, nil
-	}
-	//v6пјЊv4
-	res, err = is.SendSocketCmd("v4", port, cmd)
-	if err == nil {
-		return res, nil
-	}
-	return "", err
+type serverCommandDial func(network, address string, timeout time.Duration) (net.Conn, error)
+
+// SendCmd falls back to IPv4 only when the IPv6 connection cannot be opened.
+// Once a command has been sent, its outcome may be unknown; never replay it.
+func (is *ServerCmdService) SendCmd(port int, cmd string, arg string) (string, error) {
+	return sendServerCommand(port, cmd+" "+arg, net.DialTimeout)
 }
 
-// SendSocketCmd
-func (is *ServerCmdService) SendSocketCmd(ty string, port int, cmd string) (string, error) {
-	addr := "[::1]"
-	tcp := "tcp6"
-	if ty == "v4" {
-		tcp = "tcp"
-		addr = "127.0.0.1"
-	}
-	conn, err := net.Dial(tcp, fmt.Sprintf("%s:%v", addr, port))
+func sendServerCommand(port int, cmd string, dial serverCommandDial) (string, error) {
+	conn, err := dial("tcp6", fmt.Sprintf("[::1]:%d", port), serverCommandTimeout)
 	if err != nil {
-		Logger.Debugf("%s connect to id server failed: %v", ty, err)
-		return "", err
-	}
-	defer conn.Close()
-
-	_, err = conn.Write([]byte(cmd))
-	if err != nil {
-		Logger.Debugf("%s send cmd failed: %v", ty, err)
-		return "", err
-	}
-	// Read until the server closes the connection or our deadline fires. A single
-	// conn.Read() with a fixed-size buffer truncated long responses (the relay's
-	// blocklist / blocklist_add reply scales with the number of entries and
-	// trivially exceeds 4 KB on a populated server) and returned partial data when
-	// the kernel handed us only the first packet of a multi-packet response.
-	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
-		Logger.Debugf("%s set read deadline failed: %v", ty, err)
-		return "", err
-	}
-	var resp bytes.Buffer
-	// Cap the response so a misbehaving server cannot exhaust memory.
-	const maxResponseSize = 1 << 20 // 1 MiB
-	_, err = io.Copy(&resp, io.LimitReader(conn, maxResponseSize))
-	if err != nil && !errors.Is(err, io.EOF) {
-		var nerr net.Error
-		if errors.As(err, &nerr) && nerr.Timeout() {
-			if resp.Len() == 0 {
-				return "", fmt.Errorf("%s: server did not respond within deadline", ty)
-			}
-			// partial data arrived before deadline — return what we have
-		} else {
-			Logger.Debugf("%s read response failed: %v", ty, err)
-			return "", err
+		conn, err = dial("tcp4", fmt.Sprintf("127.0.0.1:%d", port), serverCommandTimeout)
+		if err != nil {
+			return "", fmt.Errorf("connect to server command port: %w", err)
 		}
 	}
-	return resp.String(), nil
+	defer conn.Close()
+	return exchangeServerCommand(conn, cmd, serverCommandTimeout)
+}
+
+// SendSocketCmd sends a command on the specified loopback address family.
+func (is *ServerCmdService) SendSocketCmd(ty string, port int, cmd string) (string, error) {
+	network, addr := "tcp6", "[::1]"
+	if ty == "v4" {
+		network, addr = "tcp4", "127.0.0.1"
+	}
+	conn, err := net.DialTimeout(network, fmt.Sprintf("%s:%d", addr, port), serverCommandTimeout)
+	if err != nil {
+		return "", fmt.Errorf("connect to server command port: %w", err)
+	}
+	defer conn.Close()
+	return exchangeServerCommand(conn, cmd, serverCommandTimeout)
+}
+
+// exchangeServerCommand accepts a complete EOF-terminated response, including
+// an empty response. Read one byte beyond the limit to distinguish exactly
+// 1 MiB from a truncated oversized response.
+func exchangeServerCommand(conn net.Conn, cmd string, timeout time.Duration) (string, error) {
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return "", fmt.Errorf("set server command deadline: %w", err)
+	}
+	n, err := io.WriteString(conn, cmd)
+	if err != nil {
+		return "", fmt.Errorf("send server command (outcome unknown): %w", err)
+	}
+	if n != len(cmd) {
+		return "", fmt.Errorf("send server command (outcome unknown): %w", io.ErrShortWrite)
+	}
+	resp, err := io.ReadAll(io.LimitReader(conn, maxCommandResponseSize+1))
+	if err != nil {
+		return "", fmt.Errorf("read incomplete server command response (outcome unknown): %w", err)
+	}
+	if len(resp) > maxCommandResponseSize {
+		return "", fmt.Errorf("server command response exceeds %d bytes (outcome unknown)", maxCommandResponseSize)
+	}
+	return string(resp), nil
 }
 
 func (is *ServerCmdService) Update(f *model.ServerCmd) error {
