@@ -77,6 +77,12 @@ def named(page, text):
     ).filter(visible=True).first
 
 
+def flutter_button(page, label):
+    # The Flutter engine exposes the actual button as a semantic node.
+    # Rendered flt-span text is not an actionable target.
+    return page.locator(f'flt-semantics[role="button"][aria-label="{label}"]')
+
+
 def enable_accessibility(page):
     placeholder = page.locator("flt-semantics-placeholder")
     menu = named(page, "Show menu")
@@ -185,8 +191,8 @@ def enter_credential(page, label, value):
 
 
 def first_factor(page):
-    named(page, "Show menu").click(force=True)
-    named(page, "Login").click(force=True)
+    flutter_button(page, "Show menu").click()
+    flutter_button(page, "Login").click()
     # The password widget schedules its own focus on mount. Enter it first
     # after that focus actually reaches its labeled editor, then Username.
     expect(credential_field(page, "Password")).to_be_focused()
@@ -219,7 +225,7 @@ def first_factor(page):
     page.on("requestfailed", record_failure)
     try:
         with page.expect_response(is_login) as pending:
-            named(page, "OK").click(force=True)
+            flutter_button(page, "OK").click()
         response = pending.value
     finally:
         print(f"LOGIN transport: requests={requests} responses={responses} "
@@ -358,7 +364,7 @@ def main():
             assert_no_session(page)
             # The Flutter credential dialog remains open after the adapter
             # returns its cancellation error. Close it and retry via the UI.
-            named(page, "Cancel").click(force=True)
+            flutter_button(page, "Cancel").click()
             dialog = challenge_dialog(page, context, first_factor(page))
             current = int(time.time() // 30)
             forbidden = {totp(secret, n) for n in range(current - 2, current + 3)}
