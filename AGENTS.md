@@ -19,8 +19,8 @@ The API serves the compiled admin UI at `/admin/` and the optional web client at
 authenticated-user and privileged admin routes. Check each route's actual middleware.
 Go and Rust share the JWT contract and server public key file.
 
-`rdgen/`, `win-builder/` and `offline-kit/` are frozen reference material, not
-active build paths. `github-build/` contains documentation only.
+`github-build/` contains documentation only. The `rdgen-data` volume name is
+historical; the volume holds active build output.
 
 ## Working rules
 
