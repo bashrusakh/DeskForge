@@ -1,0 +1,104 @@
+package service
+
+import (
+	"path/filepath"
+	"testing"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+
+	"rustdesk-server/api/model"
+)
+
+func TestAccountAdminInvariant(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "accounts.db")+"?_txlock=immediate&_busy_timeout=5000"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB.SetMaxOpenConns(4)
+	if err := db.AutoMigrate(&model.User{}, &model.UserThird{}, &model.AddressBook{},
+		&model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}); err != nil {
+		t.Fatal(err)
+	}
+	previousDB, previousServices := DB, AllService
+	DB = db
+	svc := &UserService{}
+	AllService = &Service{UserService: svc, PeerService: &PeerService{}}
+	t.Cleanup(func() { DB, AllService = previousDB, previousServices })
+
+	admin, ordinary := true, false
+	active := &model.User{Username: "active", IsAdmin: &admin, Status: model.COMMON_STATUS_ENABLE}
+	disabled := &model.User{Username: "disabled", IsAdmin: &admin, Status: model.COMMON_STATUS_DISABLED}
+	for _, user := range []*model.User{active, disabled} {
+		if err := db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := *active
+	stale.IsAdmin = &ordinary // The stored role, not the caller's stale role, controls deletion.
+	for name, mutate := range map[string]func() error{
+		"disable via full update": func() error {
+			return svc.Update(&model.User{IdModel: active.IdModel, Status: model.COMMON_STATUS_DISABLED})
+		},
+		"demote via full update": func() error {
+			return svc.Update(&model.User{IdModel: active.IdModel, IsAdmin: &ordinary})
+		},
+		"disable via status": func() error {
+			return svc.UpdateStatus(active.Id, model.COMMON_STATUS_DISABLED)
+		},
+		"delete with stale role": func() error { return svc.Delete(&stale) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := mutate(); err == nil {
+				t.Fatal("removed the last active administrator")
+			}
+			var current model.User
+			if err := db.First(&current, active.Id).Error; err != nil || !svc.IsAdmin(&current) || current.Status != model.COMMON_STATUS_ENABLE {
+				t.Fatalf("active admin changed after rejected mutation: %v", err)
+			}
+		})
+	}
+	if err := svc.Update(&model.User{IdModel: active.IdModel, Nickname: "updated"}); err != nil {
+		t.Fatalf("metadata-only update rejected: %v", err)
+	}
+	if err := svc.Update(&model.User{IdModel: active.IdModel, Status: 99}); err == nil {
+		t.Fatal("unknown status accepted")
+	}
+	if err := svc.Update(&model.User{IdModel: model.IdModel{Id: 999999}, Nickname: "missing"}); err == nil {
+		t.Fatal("missing account update reported success")
+	}
+	if err := svc.UpdateStatus(disabled.Id, model.COMMON_STATUS_ENABLE); err != nil {
+		t.Fatal(err)
+	}
+	// Both calls would be safe in isolation with two active admins. Only one
+	// may succeed when they race, even though they use different write paths.
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	go func() {
+		<-start
+		results <- svc.Update(&model.User{IdModel: active.IdModel, IsAdmin: &ordinary})
+	}()
+	go func() {
+		<-start
+		results <- svc.Delete(disabled)
+	}()
+	close(start)
+	succeeded := 0
+	for i := 0; i < 2; i++ {
+		if <-results == nil {
+			succeeded++
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("expected exactly one successful mutation, got %d", succeeded)
+	}
+	var count int64
+	if err := db.Model(&model.User{}).Where("is_admin = ? AND status = ?", true, model.COMMON_STATUS_ENABLE).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("expected one active administrator, got %d (%v)", count, err)
+	}
+}
