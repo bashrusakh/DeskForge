@@ -945,8 +945,7 @@
   },
   "AccountPasswordLength": {
     "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
-  }
-,
+  },
   "AccountRole": {
     "One": "Роль"
   },
@@ -955,19 +954,16 @@
   },
   "AccountSelfProtection": {
     "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
-  }
-,
+  },
   "AccountWithoutLocalPassword": {
     "One": "Создать без локального пароля (SSO)"
   },
   "AccountWithoutLocalPasswordHelp": {
     "One": "Используйте только для входа через внешний провайдер идентификации."
-  }
-,
+  },
   "AccountSetPassword": {
     "One": "Установить пароль"
-  }
-,
+  },
   "AccountIdentity": {
     "One": "Учётная запись"
   },
@@ -1024,110 +1020,316 @@
   },
   "AccountBlockConfirm": {
     "One": "Заблокировать учётную запись «{username}» и запретить вход?"
-  }
-,
-  "RowConnect": { "One": "Подключиться" },
-  "RowWebClient": { "One": "Веб-клиент" }
-,
-  "OAuthProvidersTitle": { "One": "Провайдеры входа" },
-  "OAuthProvidersHelp": { "One": "Настройка внешних провайдеров для входа в систему." },
-  "OAuthEditProvider": { "One": "Редактировать провайдера" },
-  "OAuthCreateProvider": { "One": "Добавить провайдера" },
-  "OAuthProviderType": { "One": "Тип провайдера" },
-  "OAuthProviderName": { "One": "Название провайдера" },
-  "OAuthIssuer": { "One": "URL издателя" },
-  "OAuthScopes": { "One": "Запрашиваемые разрешения (scopes)" },
-  "OAuthClientId": { "One": "Идентификатор клиента" },
-  "OAuthClientSecret": { "One": "Секрет клиента" },
-  "OAuthSecretKeep": { "One": "Оставьте пустым, чтобы сохранить текущий секрет." },
-  "OAuthCallback": { "One": "URL обратного вызова" },
-  "OAuthCopyCallback": { "One": "Копировать URL" },
-  "OAuthPkce": { "One": "PKCE" },
-  "OAuthPkceMethod": { "One": "Метод проверки PKCE" },
-  "OAuthS256": { "One": "S256 (рекомендуется)" },
-  "OAuthPlain": { "One": "Plain (совместимость)" },
-  "OAuthPkceHelp": { "One": "Предпочтителен S256. Используйте plain только по требованию провайдера." },
-  "AddressBookAdvancedCredentials": { "One": "Дополнительные данные доступа" },
-  "AddressBookPasswordHash": { "One": "Хеш пароля устройства" },
-  "AddressBookHashHelp": { "One": "Необязательный готовый хеш, а не открытый пароль. При редактировании пустое поле сохраняет прежнее значение." },
-  "RevokeSession": { "One": "Отозвать сеанс" },
-  "ApiSessionsTitle": { "One": "API-сеансы" },
-  "ApiSessionsHelp": { "One": "Просмотр и отзыв выданных API-сеансов. Отзыв делает выбранный токен недействительным." }
-,
-  "RuleRecipient": { "One": "Получатель" },
-  "RuleRecipientType": { "One": "Тип получателя" },
-  "RulePermission": { "One": "Разрешение" },
-  "RuleGrantAccess": { "One": "Предоставить доступ" },
-  "RuleEditAccess": { "One": "Изменить доступ" },
-  "RuleSelectRecipient": { "One": "Выберите получателя и разрешение." }
-,
-  "DeviceGroups": { "One": "Группы устройств" },
-  "Collections": { "One": "Коллекции" },
-  "MyCollections": { "One": "Мои коллекции" },
-  "MyContacts": { "One": "Мои контакты" },
-  "MyLoginHistory": { "One": "История моих входов" },
-  "MyDevices": { "One": "Мои устройства" },
-  "MySharedSessions": { "One": "Мои общие сеансы" },
-  "MyTags": { "One": "Мои теги" },
-  "Users": { "One": "Пользователи" },
-  "HistoryControls": { "One": "Управление историей" },
-  "SessionControls": { "One": "Управление сеансами" },
-  "Filters": { "One": "Фильтры" },
-  "RecordCount": { "One": "Записей: {count}" },
-  "ConnectionHistory": { "One": "История подключений" },
-  "FileTransferHistory": { "One": "История передачи файлов" },
-  "LoginHistory": { "One": "История входов" },
-  "SharedSessions": { "One": "Общие сеансы" },
-  "AllDevices": { "One": "Все устройства" },
-  "LoginClient": { "One": "Клиент" },
-  "LoginMethod": { "One": "Способ входа" },
-  "LoginPlatform": { "One": "Платформа / User-Agent" },
-  "DeviceGroup": { "One": "Группа устройств" },
-  "DeletingCollectionsWarning": { "One": "При удалении коллекции также удаляются её устройства и правила доступа." },
-  "Id": { "One": "ID" },
-  "Information": { "One": "Информация" },
-  "More": { "One": "Ещё" },
-  "Size": { "One": "Размер" },
-  "View": { "One": "Просмотр" },
-  "ColumnSetting": { "One": "Настройки столбцов" },
-  "Email": { "One": "Email" },
-  "Failed": { "One": "Ошибка" },
-  "IdP": { "One": "Провайдер входа" },
-  "Import": { "One": "Импорт" },
-  "InvalidParam": { "One": "Недопустимое значение: {param}" },
-  "Oauth": { "One": "Провайдер OAuth" },
-  "OperationFailed": { "One": "Операция не выполнена" },
-  "PkceMethod": { "One": "Метод PKCE" },
-  "Success": { "One": "Успешно" },
-  "Tag": { "One": "Тег" },
-  "Token": { "One": "Токен" },
-  "Check your IdP docs, without": { "One": "Сверьтесь с документацией провайдера; без" },
-  "Optional, default is": { "One": "Необязательно, по умолчанию" },
-  "Your IdP Name": { "One": "Название провайдера входа" },
-  "Filter connection events before export or cleanup.": { "One": "Отфильтруйте подключения перед экспортом или удалением." },
-  "Filter file transfer records before export or cleanup.": { "One": "Отфильтруйте передачу файлов перед экспортом или удалением." },
-  "Narrow login events before exporting or deleting records.": { "One": "Отфильтруйте входы перед экспортом или удалением." },
-  "Filter shared sessions before cleanup.": { "One": "Отфильтруйте общие сеансы перед удалением." },
-  "DeviceListHelp": { "One": "Состояние устройств, владельцы и подключение." },
-  "DeviceOnline": { "One": "В сети" },
-  "DeviceOffline": { "One": "Не в сети" },
-  "DeviceLastOnline": { "One": "Последняя активность" },
-  "PageNotFound": { "One": "Страница не найдена" },
-  "BackToDashboard": { "One": "К обзору" },
-  "CollectionsHelp": { "One": "Управление коллекциями устройств и правилами доступа." },
-  "ContactsHelp": { "One": "Управление сохранёнными устройствами, псевдонимами, тегами и подключениями." },
-  "ConnectionHistoryHelp": { "One": "История удалённых подключений, источники, получатели и время." },
-  "FileHistoryHelp": { "One": "История передачи файлов, направление, устройства и время." },
-  "DeviceGroupsHelp": { "One": "Объединение удалённых устройств в группы." },
-  "UserGroupsHelp": { "One": "Управление группами пользователей и доступом к общим ресурсам." },
-  "LoginHistoryHelp": { "One": "История входов по учётным записям, устройствам и времени." },
-  "MyCollectionsHelp": { "One": "Управление своими коллекциями и правилами доступа." },
-  "MyContactsHelp": { "One": "Управление своими сохранёнными устройствами и тегами." },
-  "MyLoginHistoryHelp": { "One": "История входов в вашу учётную запись." },
-  "MyDevicesHelp": { "One": "Просмотр своих устройств и подключение к ним." },
-  "MySharedSessionsHelp": { "One": "Просмотр и отзыв своих ссылок общего доступа." },
-  "MyTagsHelp": { "One": "Управление тегами своих сохранённых устройств." },
-  "SharedSessionsHelp": { "One": "Просмотр и отзыв ссылок общего доступа." },
-  "TagsHelp": { "One": "Группировка сохранённых устройств с помощью цветных тегов." },
-  "UsersHelp": { "One": "Управление учётными записями, группами и доступом." }
+  },
+  "RowConnect": {
+    "One": "Подключиться"
+  },
+  "RowWebClient": {
+    "One": "Веб-клиент"
+  },
+  "OAuthProvidersTitle": {
+    "One": "Провайдеры входа"
+  },
+  "OAuthProvidersHelp": {
+    "One": "Настройка внешних провайдеров для входа в систему."
+  },
+  "OAuthEditProvider": {
+    "One": "Редактировать провайдера"
+  },
+  "OAuthCreateProvider": {
+    "One": "Добавить провайдера"
+  },
+  "OAuthProviderType": {
+    "One": "Тип провайдера"
+  },
+  "OAuthProviderName": {
+    "One": "Название провайдера"
+  },
+  "OAuthIssuer": {
+    "One": "URL издателя"
+  },
+  "OAuthScopes": {
+    "One": "Запрашиваемые разрешения (scopes)"
+  },
+  "OAuthClientId": {
+    "One": "Идентификатор клиента"
+  },
+  "OAuthClientSecret": {
+    "One": "Секрет клиента"
+  },
+  "OAuthSecretKeep": {
+    "One": "Оставьте пустым, чтобы сохранить текущий секрет."
+  },
+  "OAuthCallback": {
+    "One": "URL обратного вызова"
+  },
+  "OAuthCopyCallback": {
+    "One": "Копировать URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "Метод проверки PKCE"
+  },
+  "OAuthS256": {
+    "One": "S256 (рекомендуется)"
+  },
+  "OAuthPlain": {
+    "One": "Plain (совместимость)"
+  },
+  "OAuthPkceHelp": {
+    "One": "Предпочтителен S256. Используйте plain только по требованию провайдера."
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "Дополнительные данные доступа"
+  },
+  "AddressBookPasswordHash": {
+    "One": "Хеш пароля устройства"
+  },
+  "AddressBookHashHelp": {
+    "One": "Необязательный готовый хеш, а не открытый пароль. При редактировании пустое поле сохраняет прежнее значение."
+  },
+  "RevokeSession": {
+    "One": "Отозвать сеанс"
+  },
+  "ApiSessionsTitle": {
+    "One": "API-сеансы"
+  },
+  "ApiSessionsHelp": {
+    "One": "Просмотр и отзыв выданных API-сеансов. Отзыв делает выбранный токен недействительным."
+  },
+  "RuleRecipient": {
+    "One": "Получатель"
+  },
+  "RuleRecipientType": {
+    "One": "Тип получателя"
+  },
+  "RulePermission": {
+    "One": "Разрешение"
+  },
+  "RuleGrantAccess": {
+    "One": "Предоставить доступ"
+  },
+  "RuleEditAccess": {
+    "One": "Изменить доступ"
+  },
+  "RuleSelectRecipient": {
+    "One": "Выберите получателя и разрешение."
+  },
+  "DeviceGroups": {
+    "One": "Группы устройств"
+  },
+  "Collections": {
+    "One": "Коллекции"
+  },
+  "MyCollections": {
+    "One": "Мои коллекции"
+  },
+  "MyContacts": {
+    "One": "Мои контакты"
+  },
+  "MyLoginHistory": {
+    "One": "История моих входов"
+  },
+  "MyDevices": {
+    "One": "Мои устройства"
+  },
+  "MySharedSessions": {
+    "One": "Мои общие сеансы"
+  },
+  "MyTags": {
+    "One": "Мои теги"
+  },
+  "Users": {
+    "One": "Пользователи"
+  },
+  "HistoryControls": {
+    "One": "Управление историей"
+  },
+  "SessionControls": {
+    "One": "Управление сеансами"
+  },
+  "Filters": {
+    "One": "Фильтры"
+  },
+  "RecordCount": {
+    "One": "Записей: {count}"
+  },
+  "ConnectionHistory": {
+    "One": "История подключений"
+  },
+  "FileTransferHistory": {
+    "One": "История передачи файлов"
+  },
+  "LoginHistory": {
+    "One": "История входов"
+  },
+  "SharedSessions": {
+    "One": "Общие сеансы"
+  },
+  "AllDevices": {
+    "One": "Все устройства"
+  },
+  "LoginClient": {
+    "One": "Клиент"
+  },
+  "LoginMethod": {
+    "One": "Способ входа"
+  },
+  "LoginPlatform": {
+    "One": "Платформа / User-Agent"
+  },
+  "DeviceGroup": {
+    "One": "Группа устройств"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "При удалении коллекции также удаляются её устройства и правила доступа."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "Information": {
+    "One": "Информация"
+  },
+  "More": {
+    "One": "Ещё"
+  },
+  "Size": {
+    "One": "Размер"
+  },
+  "View": {
+    "One": "Просмотр"
+  },
+  "ColumnSetting": {
+    "One": "Настройки столбцов"
+  },
+  "Email": {
+    "One": "Email"
+  },
+  "Failed": {
+    "One": "Ошибка"
+  },
+  "IdP": {
+    "One": "Провайдер входа"
+  },
+  "Import": {
+    "One": "Импорт"
+  },
+  "InvalidParam": {
+    "One": "Недопустимое значение: {param}"
+  },
+  "Oauth": {
+    "One": "Провайдер OAuth"
+  },
+  "OperationFailed": {
+    "One": "Операция не выполнена"
+  },
+  "PkceMethod": {
+    "One": "Метод PKCE"
+  },
+  "Success": {
+    "One": "Успешно"
+  },
+  "Tag": {
+    "One": "Тег"
+  },
+  "Token": {
+    "One": "Токен"
+  },
+  "Check your IdP docs, without": {
+    "One": "Сверьтесь с документацией провайдера; без"
+  },
+  "Optional, default is": {
+    "One": "Необязательно, по умолчанию"
+  },
+  "Your IdP Name": {
+    "One": "Название провайдера входа"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "Отфильтруйте подключения перед экспортом или удалением."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "Отфильтруйте передачу файлов перед экспортом или удалением."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "Отфильтруйте входы перед экспортом или удалением."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "Отфильтруйте общие сеансы перед удалением."
+  },
+  "DeviceListHelp": {
+    "One": "Состояние устройств, владельцы и подключение."
+  },
+  "DeviceOnline": {
+    "One": "В сети"
+  },
+  "DeviceOffline": {
+    "One": "Не в сети"
+  },
+  "DeviceLastOnline": {
+    "One": "Последняя активность"
+  },
+  "PageNotFound": {
+    "One": "Страница не найдена"
+  },
+  "BackToDashboard": {
+    "One": "К обзору"
+  },
+  "CollectionsHelp": {
+    "One": "Управление коллекциями устройств и правилами доступа."
+  },
+  "ContactsHelp": {
+    "One": "Управление сохранёнными устройствами, псевдонимами, тегами и подключениями."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "История удалённых подключений, источники, получатели и время."
+  },
+  "FileHistoryHelp": {
+    "One": "История передачи файлов, направление, устройства и время."
+  },
+  "DeviceGroupsHelp": {
+    "One": "Объединение удалённых устройств в группы."
+  },
+  "UserGroupsHelp": {
+    "One": "Управление группами пользователей и доступом к общим ресурсам."
+  },
+  "LoginHistoryHelp": {
+    "One": "История входов по учётным записям, устройствам и времени."
+  },
+  "MyCollectionsHelp": {
+    "One": "Управление своими коллекциями и правилами доступа."
+  },
+  "MyContactsHelp": {
+    "One": "Управление своими сохранёнными устройствами и тегами."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "История входов в вашу учётную запись."
+  },
+  "MyDevicesHelp": {
+    "One": "Просмотр своих устройств и подключение к ним."
+  },
+  "MySharedSessionsHelp": {
+    "One": "Просмотр и отзыв своих ссылок общего доступа."
+  },
+  "MyTagsHelp": {
+    "One": "Управление тегами своих сохранённых устройств."
+  },
+  "SharedSessionsHelp": {
+    "One": "Просмотр и отзыв ссылок общего доступа."
+  },
+  "TagsHelp": {
+    "One": "Группировка сохранённых устройств с помощью цветных тегов."
+  },
+  "UsersHelp": {
+    "One": "Управление учётными записями, группами и доступом."
+  },
+  "GithubRotateConfirm": "Заменить сохранённый ключ шифрования сервера? Перед сборкой синхронизируйте его с GitHub.",
+  "GithubSyncConfirm": "Заменить WORKFLOW_PAYLOAD_KEY в сохранённом репозитории GitHub?",
+  "GithubDispatchConfirm": "Запустить реальную сборку GitHub Actions с сохранёнными настройками? Расходуются минуты Actions.",
+  "GithubSaveBeforeActions": "Сохраните изменения перед выполнением операций с провайдером.",
+  "GithubGenerateKey": "Создать новый ключ",
+  "GithubSyncKey": "Отправить в GitHub Secrets",
+  "GithubTestConnection": "Проверить подключение",
+  "GithubDispatchTest": "Запустить тестовую сборку"
 }

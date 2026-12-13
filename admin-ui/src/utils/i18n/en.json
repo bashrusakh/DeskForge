@@ -1302,8 +1302,7 @@
   },
   "AccountPasswordLength": {
     "One": "Use 4–32 characters, no more than 72 UTF-8 bytes."
-  }
-,
+  },
   "AccountRole": {
     "One": "Role"
   },
@@ -1312,19 +1311,16 @@
   },
   "AccountSelfProtection": {
     "One": "You cannot disable, demote or delete your own account."
-  }
-,
+  },
   "AccountWithoutLocalPassword": {
     "One": "Create without a local password (SSO)"
   },
   "AccountWithoutLocalPasswordHelp": {
     "One": "Use only when the account will sign in through an external identity provider."
-  }
-,
+  },
   "AccountSetPassword": {
     "One": "Set password"
-  }
-,
+  },
   "AccountIdentity": {
     "One": "Account details"
   },
@@ -1381,95 +1377,271 @@
   },
   "AccountBlockConfirm": {
     "One": "Block the account “{username}” and prevent it from signing in?"
-  }
-,
-  "RowConnect": { "One": "Connect" },
-  "RowWebClient": { "One": "Web client" }
-,
-  "OAuthProvidersTitle": { "One": "Sign-in providers" },
-  "OAuthProvidersHelp": { "One": "Configure external identity providers for federated sign-in." },
-  "OAuthEditProvider": { "One": "Edit sign-in provider" },
-  "OAuthCreateProvider": { "One": "Add sign-in provider" },
-  "OAuthProviderType": { "One": "Provider type" },
-  "OAuthProviderName": { "One": "Provider name" },
-  "OAuthIssuer": { "One": "Issuer URL" },
-  "OAuthScopes": { "One": "Requested scopes" },
-  "OAuthClientId": { "One": "Client ID" },
-  "OAuthClientSecret": { "One": "Client secret" },
-  "OAuthSecretKeep": { "One": "Leave blank to keep the stored secret." },
-  "OAuthCallback": { "One": "Callback URL" },
-  "OAuthCopyCallback": { "One": "Copy callback URL" },
-  "OAuthPkce": { "One": "PKCE" },
-  "OAuthPkceMethod": { "One": "PKCE challenge method" },
-  "OAuthS256": { "One": "S256 (recommended)" },
-  "OAuthPlain": { "One": "Plain (legacy compatibility)" },
-  "OAuthPkceHelp": { "One": "Prefer S256. Use plain only when required by the identity provider." },
-  "AddressBookAdvancedCredentials": { "One": "Advanced credentials" },
-  "AddressBookPasswordHash": { "One": "Device password hash" },
-  "AddressBookHashHelp": { "One": "Optional precomputed device credential; not a plaintext password. Leave blank when editing to keep the stored value." },
-  "RevokeSession": { "One": "Revoke session" },
-  "ApiSessionsTitle": { "One": "API sessions" },
-  "ApiSessionsHelp": { "One": "Review and revoke issued API sessions. Revocation invalidates the selected token." }
-,
-  "RuleRecipient": { "One": "Recipient" },
-  "RuleRecipientType": { "One": "Recipient type" },
-  "RulePermission": { "One": "Permission" },
-  "RuleGrantAccess": { "One": "Grant access" },
-  "RuleEditAccess": { "One": "Edit access" },
-  "RuleSelectRecipient": { "One": "Select a valid recipient and permission." }
-,
-  "HistoryControls": { "One": "History controls" },
-  "SessionControls": { "One": "Session controls" },
-  "Filters": { "One": "Filters" },
-  "RecordCount": { "One": "Records: {count}" },
-  "LoginClient": { "One": "Client" },
-  "LoginMethod": { "One": "Sign-in method" },
-  "LoginPlatform": { "One": "Platform / user agent" },
-  "DeviceGroup": { "One": "Device group" },
-  "DeletingCollectionsWarning": { "One": "Deleting a collection permanently removes its saved devices and sharing rules." },
-  "Id": { "One": "ID" },
-  "Information": { "One": "Information" },
-  "More": { "One": "More" },
-  "Size": { "One": "Size" },
-  "View": { "One": "View" },
-  "ColumnSetting": { "One": "Column settings" },
-  "Email": { "One": "Email" },
-  "IdP": { "One": "Identity provider" },
-  "Import": { "One": "Import" },
-  "InvalidParam": { "One": "Invalid value: {param}" },
-  "Oauth": { "One": "OAuth provider" },
-  "OperationFailed": { "One": "Operation failed" },
-  "PkceMethod": { "One": "PKCE method" },
-  "Success": { "One": "Success" },
-  "Tag": { "One": "Tag" },
-  "Token": { "One": "Token" },
-  "Check your IdP docs, without": { "One": "Check your provider documentation; omit" },
-  "Optional, default is": { "One": "Optional, default is" },
-  "Your IdP Name": { "One": "Identity provider name" },
-  "Filter connection events before export or cleanup.": { "One": "Filter connection events before export or cleanup." },
-  "Filter file transfer records before export or cleanup.": { "One": "Filter file transfer records before export or cleanup." },
-  "Narrow login events before exporting or deleting records.": { "One": "Filter login events before export or deletion." },
-  "Filter shared sessions before cleanup.": { "One": "Filter shared sessions before cleanup." },
-  "DeviceListHelp": { "One": "Device status, ownership and connection actions." },
-  "DeviceOnline": { "One": "Online" },
-  "DeviceOffline": { "One": "Offline" },
-  "DeviceLastOnline": { "One": "Last seen" },
-  "PageNotFound": { "One": "Page not found" },
-  "BackToDashboard": { "One": "Back to dashboard" },
-  "CollectionsHelp": { "One": "Organize saved device collections and their sharing rules." },
-  "ContactsHelp": { "One": "Manage saved devices, aliases, tags and connections." },
-  "ConnectionHistoryHelp": { "One": "Review remote connections and their source, destination and times." },
-  "FileHistoryHelp": { "One": "Review file transfer direction, devices and time." },
-  "DeviceGroupsHelp": { "One": "Organize remote devices into groups." },
-  "UserGroupsHelp": { "One": "Manage user groups for access and shared resources." },
-  "LoginHistoryHelp": { "One": "Review sign-in events by account, device and time." },
-  "MyCollectionsHelp": { "One": "Manage your collections and their sharing rules." },
-  "MyContactsHelp": { "One": "Manage your saved devices and tags." },
-  "MyLoginHistoryHelp": { "One": "Review sign-ins associated with your account." },
-  "MyDevicesHelp": { "One": "Review and connect to your devices." },
-  "MySharedSessionsHelp": { "One": "Review and revoke your web-client sharing links." },
-  "MyTagsHelp": { "One": "Manage tags for your saved devices." },
-  "SharedSessionsHelp": { "One": "Review and revoke shared web-client links." },
-  "TagsHelp": { "One": "Organize saved devices using color-coded tags." },
-  "UsersHelp": { "One": "Manage accounts, group membership and access." }
+  },
+  "RowConnect": {
+    "One": "Connect"
+  },
+  "RowWebClient": {
+    "One": "Web client"
+  },
+  "OAuthProvidersTitle": {
+    "One": "Sign-in providers"
+  },
+  "OAuthProvidersHelp": {
+    "One": "Configure external identity providers for federated sign-in."
+  },
+  "OAuthEditProvider": {
+    "One": "Edit sign-in provider"
+  },
+  "OAuthCreateProvider": {
+    "One": "Add sign-in provider"
+  },
+  "OAuthProviderType": {
+    "One": "Provider type"
+  },
+  "OAuthProviderName": {
+    "One": "Provider name"
+  },
+  "OAuthIssuer": {
+    "One": "Issuer URL"
+  },
+  "OAuthScopes": {
+    "One": "Requested scopes"
+  },
+  "OAuthClientId": {
+    "One": "Client ID"
+  },
+  "OAuthClientSecret": {
+    "One": "Client secret"
+  },
+  "OAuthSecretKeep": {
+    "One": "Leave blank to keep the stored secret."
+  },
+  "OAuthCallback": {
+    "One": "Callback URL"
+  },
+  "OAuthCopyCallback": {
+    "One": "Copy callback URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "PKCE challenge method"
+  },
+  "OAuthS256": {
+    "One": "S256 (recommended)"
+  },
+  "OAuthPlain": {
+    "One": "Plain (legacy compatibility)"
+  },
+  "OAuthPkceHelp": {
+    "One": "Prefer S256. Use plain only when required by the identity provider."
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "Advanced credentials"
+  },
+  "AddressBookPasswordHash": {
+    "One": "Device password hash"
+  },
+  "AddressBookHashHelp": {
+    "One": "Optional precomputed device credential; not a plaintext password. Leave blank when editing to keep the stored value."
+  },
+  "RevokeSession": {
+    "One": "Revoke session"
+  },
+  "ApiSessionsTitle": {
+    "One": "API sessions"
+  },
+  "ApiSessionsHelp": {
+    "One": "Review and revoke issued API sessions. Revocation invalidates the selected token."
+  },
+  "RuleRecipient": {
+    "One": "Recipient"
+  },
+  "RuleRecipientType": {
+    "One": "Recipient type"
+  },
+  "RulePermission": {
+    "One": "Permission"
+  },
+  "RuleGrantAccess": {
+    "One": "Grant access"
+  },
+  "RuleEditAccess": {
+    "One": "Edit access"
+  },
+  "RuleSelectRecipient": {
+    "One": "Select a valid recipient and permission."
+  },
+  "HistoryControls": {
+    "One": "History controls"
+  },
+  "SessionControls": {
+    "One": "Session controls"
+  },
+  "Filters": {
+    "One": "Filters"
+  },
+  "RecordCount": {
+    "One": "Records: {count}"
+  },
+  "LoginClient": {
+    "One": "Client"
+  },
+  "LoginMethod": {
+    "One": "Sign-in method"
+  },
+  "LoginPlatform": {
+    "One": "Platform / user agent"
+  },
+  "DeviceGroup": {
+    "One": "Device group"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "Deleting a collection permanently removes its saved devices and sharing rules."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "Information": {
+    "One": "Information"
+  },
+  "More": {
+    "One": "More"
+  },
+  "Size": {
+    "One": "Size"
+  },
+  "View": {
+    "One": "View"
+  },
+  "ColumnSetting": {
+    "One": "Column settings"
+  },
+  "Email": {
+    "One": "Email"
+  },
+  "IdP": {
+    "One": "Identity provider"
+  },
+  "Import": {
+    "One": "Import"
+  },
+  "InvalidParam": {
+    "One": "Invalid value: {param}"
+  },
+  "Oauth": {
+    "One": "OAuth provider"
+  },
+  "OperationFailed": {
+    "One": "Operation failed"
+  },
+  "PkceMethod": {
+    "One": "PKCE method"
+  },
+  "Success": {
+    "One": "Success"
+  },
+  "Tag": {
+    "One": "Tag"
+  },
+  "Token": {
+    "One": "Token"
+  },
+  "Check your IdP docs, without": {
+    "One": "Check your provider documentation; omit"
+  },
+  "Optional, default is": {
+    "One": "Optional, default is"
+  },
+  "Your IdP Name": {
+    "One": "Identity provider name"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "Filter connection events before export or cleanup."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "Filter file transfer records before export or cleanup."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "Filter login events before export or deletion."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "Filter shared sessions before cleanup."
+  },
+  "DeviceListHelp": {
+    "One": "Device status, ownership and connection actions."
+  },
+  "DeviceOnline": {
+    "One": "Online"
+  },
+  "DeviceOffline": {
+    "One": "Offline"
+  },
+  "DeviceLastOnline": {
+    "One": "Last seen"
+  },
+  "PageNotFound": {
+    "One": "Page not found"
+  },
+  "BackToDashboard": {
+    "One": "Back to dashboard"
+  },
+  "CollectionsHelp": {
+    "One": "Organize saved device collections and their sharing rules."
+  },
+  "ContactsHelp": {
+    "One": "Manage saved devices, aliases, tags and connections."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "Review remote connections and their source, destination and times."
+  },
+  "FileHistoryHelp": {
+    "One": "Review file transfer direction, devices and time."
+  },
+  "DeviceGroupsHelp": {
+    "One": "Organize remote devices into groups."
+  },
+  "UserGroupsHelp": {
+    "One": "Manage user groups for access and shared resources."
+  },
+  "LoginHistoryHelp": {
+    "One": "Review sign-in events by account, device and time."
+  },
+  "MyCollectionsHelp": {
+    "One": "Manage your collections and their sharing rules."
+  },
+  "MyContactsHelp": {
+    "One": "Manage your saved devices and tags."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "Review sign-ins associated with your account."
+  },
+  "MyDevicesHelp": {
+    "One": "Review and connect to your devices."
+  },
+  "MySharedSessionsHelp": {
+    "One": "Review and revoke your web-client sharing links."
+  },
+  "MyTagsHelp": {
+    "One": "Manage tags for your saved devices."
+  },
+  "SharedSessionsHelp": {
+    "One": "Review and revoke shared web-client links."
+  },
+  "TagsHelp": {
+    "One": "Organize saved devices using color-coded tags."
+  },
+  "UsersHelp": {
+    "One": "Manage accounts, group membership and access."
+  },
+  "GithubRotateConfirm": "Replace the saved server encryption key now? Synchronize it to GitHub before building.",
+  "GithubSyncConfirm": "Replace WORKFLOW_PAYLOAD_KEY in the saved GitHub repository?",
+  "GithubDispatchConfirm": "Start a real GitHub Actions build using saved settings? This consumes Actions minutes.",
+  "GithubSaveBeforeActions": "Save changes before running provider actions.",
+  "GithubGenerateKey": "Generate new key",
+  "GithubSyncKey": "Push to GitHub Secrets",
+  "GithubTestConnection": "Test connection",
+  "GithubDispatchTest": "Trigger test build"
 }
