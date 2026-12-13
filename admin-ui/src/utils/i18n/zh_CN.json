@@ -1038,4 +1038,7 @@
   "AccountBlockConfirm": {
     "One": "禁用账户“{username}”并阻止其登录？"
   }
+,
+  "RowConnect": { "One": "连接" },
+  "RowWebClient": { "One": "网页客户端" }
 }

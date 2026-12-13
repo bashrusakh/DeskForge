@@ -1025,4 +1025,7 @@
   "AccountBlockConfirm": {
     "One": "Заблокировать учётную запись «{username}» и запретить вход?"
   }
+,
+  "RowConnect": { "One": "Подключиться" },
+  "RowWebClient": { "One": "Веб-клиент" }
 }

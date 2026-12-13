@@ -26,9 +26,7 @@
           <el-input v-model="listQuery.ip" clearable/>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-          <el-button type="success" @click="toExport">{{ T('Export') }}</el-button>
+          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
           <el-popover :visible="showImport" placement="bottom" :width="600">
             <el-upload
                 class="upload-demo"
@@ -53,7 +51,7 @@
             </el-upload>
             <el-button @click="showImport=false" type="primary">{{ T('Cancel') }}</el-button>
             <template #reference>
-              <el-button @click="showImport=true" type="danger" :icon="ArrowDown">{{ T('Import') }}</el-button>
+              <el-button @click="showImport=true">{{ T('Import') }}</el-button>
             </template>
           </el-popover>
         </el-form-item>
@@ -65,17 +63,15 @@
           <div class="device-table-title">{{ T('AllDevices') }}</div>
           <div class="device-table-subtitle">Device status, identity, ownership, and remote access actions.</div>
         </div>
-        <el-button :icon="Setting" @click="showColumnSetting">Columns</el-button>
+        <div class="device-table-actions">
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
+        </div>
       </div>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="success" @click="connectByClient(selected[0].id)">Connect</el-button>
-            <el-button v-if="appStore.setting.appConfig.web_client" @click="toWebClientLink(selected[0])">Web Client</el-button>
-            <el-button @click="toAddressBook(selected[0])">{{ T('AddToAddressBook') }}</el-button>
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
-          <el-button type="primary" :disabled="disabled" @click="toBatchAddToAB">
+          <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }} ({{ selected.length }})
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
@@ -111,6 +107,14 @@
         <template #group="{ row }">
           <span v-if="row.group_id"> <el-tag>{{ groupListRes.list?.find(g => g.id === row.group_id)?.name }} </el-tag> </span>
           <span v-else> - </span>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
+            { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+            { id: 'toAddressBook', label: T('AddToAddressBook'), run: () => toAddressBook(row) },
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+          ]" />
         </template>
       </data-table>
     </el-card>
@@ -254,6 +258,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const appStore = useAppStore()
@@ -573,17 +578,17 @@
 
   const columnProps = {
     id: { prop: 'id', label: 'ID', align: 'left', width: 160, slot: 'id' },
-    cpu: { prop: 'cpu', label: 'CPU', align: 'center', width: 100, showOverflowTooltip: true },
-    hostname: { prop: 'hostname', label: T('Hostname'), align: 'center', width: 120 },
+    cpu: { prop: 'cpu', label: 'CPU', align: 'left', width: 100, showOverflowTooltip: true },
+    hostname: { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
     memory: { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
-    os: { prop: 'os', label: T('Os'), align: 'center', width: 120, showOverflowTooltip: true },
+    os: { prop: 'os', label: T('Os'), align: 'left', width: 120, showOverflowTooltip: true },
     last_online_time: { label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
-    last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'center', minWidth: 120 },
-    username: { prop: 'username', label: T('Username'), align: 'center', width: 120 },
+    last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'left', minWidth: 120 },
+    username: { prop: 'username', label: T('Username'), align: 'left', width: 120 },
     group_id: { prop: 'group_id', label: T('Group'), align: 'center', width: 120, slot: 'group' },
-    uuid: { prop: 'uuid', label: T('Uuid'), align: 'center', width: 120, showOverflowTooltip: true },
-    version: { prop: 'version', label: T('Version'), align: 'center', width: 80 },
-    alias: { prop: 'alias', label: T('Alias'), align: 'center', width: 80 },
+    uuid: { prop: 'uuid', label: T('Uuid'), align: 'left', width: 120, showOverflowTooltip: true },
+    version: { prop: 'version', label: T('Version'), align: 'left', width: 80 },
+    alias: { prop: 'alias', label: T('Alias'), align: 'left', width: 80 },
     created_at: { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 150 },
     updated_at: { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 },
   }
@@ -593,7 +598,7 @@
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => columnProps[c.name] || { prop: c.name, label: c.label || c.name })
-    return [statusCol, ...dynamicCols]
+    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }]
   })
   const showColumnSetting = () => {
     columnSettingVisible.value = true
@@ -621,6 +626,8 @@
 </script>
 
 <style scoped lang="scss">
+.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .list-query .el-select {
   --el-select-width: 180px;
 }

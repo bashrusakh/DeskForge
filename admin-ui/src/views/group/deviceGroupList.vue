@@ -5,24 +5,15 @@
         subtitle="Maintain device group labels used to organize remote endpoints."
         eyebrow="Security"
         pulse="online"
-    />
-    <page-section class="list-query" title="Device group controls" subtitle="Refresh the list or create a new device group.">
-      <el-form inline label-width="80px">
-        <!--        <el-form-item label="名称">
-                  <el-input v-model="listQuery.name"></el-input>
-                </el-form-item>-->
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
+    >
+      <template #actions>
+        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
+    </page-header>
     <page-section class="list-body" title="Device Groups" :subtitle="`${listRes.total} groups`">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
@@ -34,13 +25,19 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { prop: 'name', label: T('Name'), align: 'center' },
+            { prop: 'id', label: 'ID', align: 'left', width: 100 },
+            { prop: 'name', label: T('Name'), align: 'left' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' }
+            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
       >
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+          ]" />
+        </template>
       </data-table>
     </page-section>
     <page-section class="list-page">
@@ -55,10 +52,11 @@
     <app-dialog
         v-model="formVisible"
         :title="!formData.id ? T('Create') : T('Update')"
-        width="800"
+        width="480"
+        :confirm-text="T(formData.id ? 'Save' : 'Create')"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="formData" label-position="top">
         <el-form-item :label="T('Name')" prop="name" required>
           <el-input v-model="formData.name"></el-input>
         </el-form-item>
@@ -77,6 +75,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const listRes = reactive({

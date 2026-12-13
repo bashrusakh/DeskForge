@@ -1382,4 +1382,7 @@
   "AccountBlockConfirm": {
     "One": "Block the account “{username}” and prevent it from signing in?"
   }
+,
+  "RowConnect": { "One": "Connect" },
+  "RowWebClient": { "One": "Web client" }
 }
