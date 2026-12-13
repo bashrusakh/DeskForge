@@ -3,17 +3,6 @@
     <el-form-item :label="T('ID')" prop="id" required>
       {{ formData.id }}
     </el-form-item>
-    <!--    <el-form-item :label="T('PasswordType')">
-          <div>
-            <el-radio-group v-model="formData.password_type" @change="changePwdType">
-              <el-radio value="once">{{ T('OncePassword') }}</el-radio>
-              <el-radio value="fixed">{{ T('FixedPassword') }}</el-radio>
-            </el-radio-group>
-            <div v-if="formData.password_type==='fixed'" style="color: red">
-              {{ T('FixedPasswordWarning') }}
-            </div>
-          </div>
-        </el-form-item>-->
     <el-form-item :label="T('Password')" prop="password" required>
       <el-input v-model="formData.password" type="password" show-password></el-input>
     </el-form-item>
@@ -35,7 +24,7 @@
       </el-input>
     </el-form-item>
     <el-form-item>
-      <el-button v-if="!link" @click="cancel">{{ T('Cancel') }}</el-button>
+      <el-button v-if="!link" :disabled="loading" @click="cancel">{{ T('Cancel') }}</el-button>
       <el-button v-if="!link" :loading="loading" @click="submitShare" type="primary">{{ T('Submit') }}</el-button>
       <el-button v-else @click="cancel" type="success">{{ T('Close') }}</el-button>
     </el-form-item>
@@ -46,15 +35,12 @@
   import { T } from '@/utils/i18n'
   import { computed, reactive, ref, watch } from 'vue'
   import { getV2ShareUrl } from '@/utils/webclient'
-  import * as sha256 from 'fast-sha256'
   import { shareByWebClient } from '@/api/address_book'
   import { CopyDocument } from '@element-plus/icons-vue'
   import { handleClipboard } from '@/utils/clipboard'
-  import { ElMessageBox } from 'element-plus'
 
   const props = defineProps({
     id: String,
-    hash: String,
   })
   const emits = defineEmits(['cancel', 'success'])
   const formData = reactive({
@@ -62,14 +48,12 @@
     password_type: 'once',
     password: '',
     expire: 1800,
-    hash: props.hash,
   })
   watch(() => props.id, () => {
     init()
   })
   const init = () => {
     formData.id = props.id
-    formData.hash = props.hash
     formData.password = ''
     formData.expire = 1800
     formData.password_type = 'once'
@@ -85,14 +69,6 @@
     { label: T('Months', { param: 1 }, 1), value: 2592000 },
     { label: T('Forever'), value: 0 },
   ])
-  const changePwdType = (val) => {
-    if (val === 'fixed' && !formData.password) {
-      formData.password = props.hash
-    }
-    if (val === 'once') {
-      formData.password = ''
-    }
-  }
   const cancel = () => {
     loading.value = false
     emits('cancel')
@@ -100,23 +76,11 @@
   }
   const loading = ref(false)
   const submitShare = async () => {
-    if (!formData.password) {
+    if (loading.value || !formData.password) {
       return
     }
     loading.value = true
     const _formData = { ...formData }
-    /*if (formData.password !== formData.hash) {
-      const res = await getPeerSlat(formData.id).catch(e => {
-        ElMessageBox.alert(T('Timeout'), T('Error'))
-        return false
-      })
-      if (!res) {
-        loading.value = false
-        return
-      }
-      const p = hash([formData.password, res.salt])
-      _formData.password = btoa(p.toString().split(',').map((v) => String.fromCharCode(v)).join(''))
-    }*/
     const res = await shareByWebClient(_formData).catch(_ => false)
     if (res) {
       link.value = getV2ShareUrl(res.data.share_token)
@@ -127,17 +91,6 @@
 
   const copyLink = (e) => {
     handleClipboard(link.value, e)
-  }
-
-  const hash = (datas) => {
-    const hasher = new sha256.Hash()
-    datas.forEach((data) => {
-      if (typeof data == 'string') {
-        data = new TextEncoder().encode(data)
-      }
-      hasher.update(data)
-    })
-    return hasher.digest()
   }
 
 </script>

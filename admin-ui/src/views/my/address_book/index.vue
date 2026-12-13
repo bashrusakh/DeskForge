@@ -158,7 +158,6 @@
         :hide-footer="true"
     >
       <shareByWebClient :id="shareToWebClientForm.id"
-                        :hash="shareToWebClientForm.hash"
                         @cancel="shareToWebClientVisible=false"
                         @success=""/>
     </app-dialog>
@@ -244,11 +243,9 @@
   const shareToWebClientVisible = ref(false)
   const shareToWebClientForm = reactive({
     id: '',
-    hash: '',
   })
   const toShowShare = (row) => {
     shareToWebClientForm.id = row.id
-    shareToWebClientForm.hash = row.hash
     shareToWebClientVisible.value = true
   }
   const {
