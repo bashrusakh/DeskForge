@@ -1,4 +1,5 @@
 import { computed, reactive, ref } from 'vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { list as admin_list, create as admin_create, update as admin_update, remove as admin_remove } from '@/api/address_book_collection_rule'
 import { list as my_list, create as my_create, update as my_update, remove as my_remove } from '@/api/my/address_book_collection_rule'
 import { groupUsers as admin_groupUsers } from '@/api/user'
@@ -13,7 +14,7 @@ const apis = {
 
 export function useRepositories (api_type = 'my') {
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
@@ -21,15 +22,7 @@ export function useRepositories (api_type = 'my') {
     collection_id: null,
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await apis[api_type].list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list)
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -142,18 +135,13 @@ export function useRepositories (api_type = 'my') {
     const res = await apis[api_type].groupUsers().catch(() => false)
     if (generation !== recipientGeneration) return
     recipientsLoading.value = false
-    if (Array.isArray(res?.data?.groups) && Array.isArray(res?.data?.users)) {
-      groups.value = res.data.groups.map(item => {
-        if (!item.children) {
-          item.children = []
-        }
-        res.data.users.map(u => {
-          if (item.id === u.group_id) {
-            item.children.push(u)
-          }
-        })
-        return item
-      })
+    if (res?.code === 0 && Array.isArray(res.data?.groups) && Array.isArray(res.data?.users) &&
+        res.data.groups.every(group => group && Number.isInteger(group.id)) &&
+        res.data.users.every(user => user && Number.isInteger(user.id))) {
+      groups.value = res.data.groups.map(item => ({
+        ...item,
+        children: res.data.users.filter(user => user.group_id === item.id),
+      }))
       users.value = res.data.users
     } else {
       recipientsError.value = true

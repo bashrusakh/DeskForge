@@ -47,7 +47,10 @@ The admin and personal share-record list endpoints accept `sort_by=expires_at`
 with `sort_order=asc` or `desc`. Expiry is the stored creation time plus the
 duration `expire` (seconds); it is returned as `expires_at` (Unix seconds).
 Unlimited links (`expire=0`) and unavailable expiry values have a null timestamp
-and sort last in either direction. Equal expiry seconds are ordered by ID.
+and sort last in either direction. New shares accept only nonnegative durations
+representable by Go's time.Duration (up to 9223372036 seconds). Existing finite
+shares with an invalid duration or missing creation time are rejected at access;
+unlimited shares retain their existing behavior. Equal expiry seconds are ordered by ID.
 The default remains newest creation first, and ownership filters apply before
 sorting and pagination. The response never includes share tokens or passwords.
 

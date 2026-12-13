@@ -277,7 +277,11 @@ func (o *Oauth) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.OauthService.List(query.Page, query.PageSize, nil)
+	res, err := service.AllService.OauthService.ListChecked(query.Page, query.PageSize, nil)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load providers")
+		return
+	}
 	response.Success(c, res)
 }
 

@@ -61,8 +61,8 @@ func shareExpiryExpression(dialect string) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported share expiry dialect: %s", dialect)
 	}
-	return fmt.Sprintf("CASE WHEN expire <> 0 AND expire BETWEEN %d AND %d THEN %s + expire END",
-		-model.MaxShareExpirySeconds, model.MaxShareExpirySeconds, epoch), nil
+	return fmt.Sprintf("CASE WHEN expire BETWEEN 1 AND %d THEN %s + expire END",
+		model.MaxShareExpirySeconds, epoch), nil
 }
 
 // ListSafeChecked projects only public columns and calculates the expiry used
