@@ -61,7 +61,7 @@
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
-          row-key="id"
+          row-key="row_id"
           :columns="[
             { prop: 'id', label: 'ID', align: 'center', width: 200, slot: 'id' },
             { label: T('Owner'), align: 'center', width: 200, slot: 'owner' },

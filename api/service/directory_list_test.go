@@ -22,7 +22,7 @@ func TestDirectoryListCheckedReportsDatabaseFailure(t *testing.T) {
 	previousDB := DB
 	DB = db
 	t.Cleanup(func() { DB = previousDB })
-	if err := db.AutoMigrate(&model.User{}, &model.Group{}, &model.DeviceGroup{}, &model.Peer{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Group{}, &model.DeviceGroup{}, &model.Peer{}, &model.AddressBook{}, &model.AddressBookCollection{}, &model.Tag{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -31,6 +31,9 @@ func TestDirectoryListCheckedReportsDatabaseFailure(t *testing.T) {
 		"groups": func() error { _, err := (&GroupService{}).ListChecked(1, 10, nil); return err },
 		"device groups": func() error { _, err := (&GroupService{}).DeviceGroupListChecked(1, 10, nil); return err },
 		"peers": func() error { _, err := (&PeerService{}).ListChecked(1, 10, nil); return err },
+		"contacts": func() error { _, err := (&AddressBookService{}).ListChecked(1, 10, nil); return err },
+		"collections": func() error { _, err := (&AddressBookService{}).ListCollectionChecked(1, 10, nil); return err },
+		"tags": func() error { _, err := (&TagService{}).ListChecked(1, 10, nil); return err },
 	}
 	for name, check := range checks {
 		if err := check(); err != nil {
