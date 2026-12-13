@@ -1119,5 +1119,95 @@
   },
   "RowWebClient": {
     "One": "Веб-клиент"
+  },
+  "OAuthProvidersTitle": {
+    "One": "Провайдеры входа"
+  },
+  "OAuthProvidersHelp": {
+    "One": "Настройка внешних провайдеров для входа в систему."
+  },
+  "OAuthEditProvider": {
+    "One": "Редактировать провайдера"
+  },
+  "OAuthCreateProvider": {
+    "One": "Добавить провайдера"
+  },
+  "OAuthProviderType": {
+    "One": "Тип провайдера"
+  },
+  "OAuthProviderName": {
+    "One": "Название провайдера"
+  },
+  "OAuthIssuer": {
+    "One": "URL издателя"
+  },
+  "OAuthScopes": {
+    "One": "Запрашиваемые разрешения (scopes)"
+  },
+  "OAuthClientId": {
+    "One": "Идентификатор клиента"
+  },
+  "OAuthClientSecret": {
+    "One": "Секрет клиента"
+  },
+  "OAuthSecretKeep": {
+    "One": "Оставьте пустым, чтобы сохранить текущий секрет."
+  },
+  "OAuthCallback": {
+    "One": "URL обратного вызова"
+  },
+  "OAuthCopyCallback": {
+    "One": "Копировать URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "Метод проверки PKCE"
+  },
+  "OAuthS256": {
+    "One": "S256 (рекомендуется)"
+  },
+  "OAuthPlain": {
+    "One": "Plain (совместимость)"
+  },
+  "OAuthPkceHelp": {
+    "One": "Предпочтителен S256. Используйте plain только по требованию провайдера."
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "Дополнительные данные доступа"
+  },
+  "AddressBookPasswordHash": {
+    "One": "Хеш пароля устройства"
+  },
+  "AddressBookHashHelp": {
+    "One": "Необязательный готовый хеш, а не открытый пароль. При редактировании пустое поле сохраняет прежнее значение."
+  },
+  "RevokeSession": {
+    "One": "Отозвать сеанс"
+  },
+  "ApiSessionsTitle": {
+    "One": "API-сеансы"
+  },
+  "ApiSessionsHelp": {
+    "One": "Просмотр и отзыв выданных API-сеансов. Отзыв делает выбранный токен недействительным."
+  },
+  "RuleRecipient": {
+    "One": "Получатель"
+  },
+  "RuleRecipientType": {
+    "One": "Тип получателя"
+  },
+  "RulePermission": {
+    "One": "Разрешение"
+  },
+  "RuleGrantAccess": {
+    "One": "Предоставить доступ"
+  },
+  "RuleEditAccess": {
+    "One": "Изменить доступ"
+  },
+  "RuleSelectRecipient": {
+    "One": "Выберите получателя и разрешение."
   }
 }

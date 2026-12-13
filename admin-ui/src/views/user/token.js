@@ -31,7 +31,7 @@ export function useRepositories () {
   }
 
   const del = async (row) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Logout') }), {
+    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('RevokeSession') }), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
       type: 'warning',
@@ -50,7 +50,7 @@ export function useRepositories () {
   const { confirmAndRemove: batchDelete } = useBatchRemove({
     batchApi: batchRemove,
     buildPayload: (ids) => ({ ids }),
-    label: (ids) => `${T('Logout')} (${ids.length})`,
+    label: (ids) => `${T('RevokeSession')} (${ids.length})`,
     getList,
   })
 

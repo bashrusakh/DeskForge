@@ -231,6 +231,10 @@ func (o *Oauth) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if f.ClientSecret == "" {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
@@ -301,6 +305,17 @@ func (o *Oauth) Update(c *gin.Context) {
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
+		return
+	}
+	existing := service.AllService.OauthService.InfoById(f.Id)
+	if existing.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	// The response intentionally never returns the secret. An empty update
+	// leaves the stored secret intact; GORM Updates skips zero-value strings.
+	if f.ClientSecret == "" && existing.ClientSecret == "" {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
 	u := f.ToOauth()

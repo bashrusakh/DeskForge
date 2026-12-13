@@ -7897,7 +7897,6 @@ const docTemplateadmin = `{
             "type": "object",
             "required": [
                 "client_id",
-                "client_secret",
                 "oauth_type"
             ],
             "properties": {
@@ -7908,6 +7907,7 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "client_secret": {
+                    "description": "Required on create; optional on update (blank preserves the existing secret).",
                     "type": "string"
                 },
                 "id": {
