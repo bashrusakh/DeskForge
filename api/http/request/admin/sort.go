@@ -59,3 +59,31 @@ func (q SortQuery) PeerOrder() (clause.OrderBy, error) {
 		"id": "id", "hostname": "hostname", "last_online_time": "last_online_time", "created_at": "created_at",
 	}, "row_id", "row_id")
 }
+
+func (q SortQuery) AddressBookOrder() (clause.OrderBy, error) {
+	return q.resolve(map[string]string{"alias": "alias", "id": "id", "hostname": "hostname"}, "alias", "row_id")
+}
+
+func (q SortQuery) TagOrder() (clause.OrderBy, error) {
+	return q.resolve(map[string]string{"name": "name"}, "name", "id")
+}
+
+// CollectionOrder qualifies columns because an owner-name sort joins the user table.
+// Personal collections have no owner column in the UI and reject that sort.
+func (q SortQuery) CollectionOrder(allowOwner bool) (clause.OrderBy, error) {
+	allowed := map[string]string{"name": "name", "created_at": "created_at"}
+	if allowOwner {
+		allowed["owner"] = "username"
+	}
+	order, err := q.resolve(allowed, "name", "id")
+	if err != nil {
+		return order, err
+	}
+	for i := range order.Columns {
+		order.Columns[i].Column.Table = clause.CurrentTable
+		if q.SortBy == "owner" && i == 0 {
+			order.Columns[i].Column.Table = "sort_owner"
+		}
+	}
+	return order, nil
+}

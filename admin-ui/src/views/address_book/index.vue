@@ -50,13 +50,20 @@
           </el-button>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'alias', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
-          row-key="id"
+          row-key="row_id"
           :columns="[
-            { label: 'ID', align: 'center', width: 200, slot: 'id' },
+            { prop: 'id', label: 'ID', align: 'center', width: 200, slot: 'id' },
             { label: T('Owner'), align: 'center', width: 200, slot: 'owner' },
             { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
             { prop: 'username', label: T('Username'), align: 'left', width: 150 },
@@ -66,7 +73,7 @@
             { prop: 'peer.version', label: T('Version'), align: 'left', width: 100 },
             { prop: 'hash', label: T('Hash'), align: 'left', width: 150, showOverflowTooltip: true },
             { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
-          ]"
+          ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
         <template #id="{ row }">
@@ -182,6 +189,7 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const appStore = useAppStore()
@@ -225,6 +233,9 @@
   })
 
   onMounted(getAllUsers)
+  const sortFields = ["alias","id","hostname"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
+
   onMounted(getList)
   onActivated(getList)
 

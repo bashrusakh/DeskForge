@@ -128,3 +128,15 @@ func TestPeerOrderUsesNumericTimestampAndStringID(t *testing.T) {
 		}
 	}
 }
+
+func TestAddressBookSortFields(t *testing.T) {
+	if _, err := (SortQuery{SortBy: "hash"}).AddressBookOrder(); err == nil {
+		t.Fatal("stored credentials must not be sortable")
+	}
+	if _, err := (SortQuery{SortBy: "owner"}).CollectionOrder(false); err == nil {
+		t.Fatal("personal collection owner sort must be rejected")
+	}
+	if _, err := (SortQuery{SortBy: "name"}).TagOrder(); err != nil {
+		t.Fatal(err)
+	}
+}

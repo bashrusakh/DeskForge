@@ -228,6 +228,18 @@ const docTemplateadmin = `{
                         "description": "Filter for address books owned by the current user",
                         "name": "is_my",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: alias, id, hostname",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -511,6 +523,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "id",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name, owner, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -3719,6 +3743,18 @@ const docTemplateadmin = `{
                         "description": "id",
                         "name": "user_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: alias, id, hostname",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3905,6 +3941,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of personal address book collections per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name, created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -4826,6 +4874,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "id",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],
@@ -6534,6 +6594,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "id",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: name",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc (default), desc",
+                        "name": "sort_order",
                         "in": "query"
                     }
                 ],

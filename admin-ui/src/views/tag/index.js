@@ -1,4 +1,5 @@
 import { reactive, ref } from 'vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { create as admin_create, list as admin_list, remove as admin_remove, update as admin_update } from '@/api/tag'
 import { create as my_create, list as my_list, remove as my_remove, update as my_update } from '@/api/my/tag'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -17,11 +18,12 @@ export function useRepositories (api_type = 'my') {
   const route = useRoute()
   const user_id = route.query?.user_id
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: 'name', sort_order: 'asc',
     user_id: user_id ? parseInt(user_id) : null,
     collection_id: null,
   })
@@ -63,18 +65,7 @@ export function useRepositories (api_type = 'my') {
     return parseInt(alpha + r + g + b, 16)
   }
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await apis[api_type].list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list.map(item => {
-        item.color = flutterColor2rgba(item.color)
-        return item
-      })
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list, rows => rows.map(item => ({ ...item, color: flutterColor2rgba(item.color) })))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()

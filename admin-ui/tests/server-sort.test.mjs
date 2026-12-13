@@ -56,3 +56,28 @@ test('an omitted user list beyond the last page is a legitimate empty result', a
   assert.deepEqual(state.list, [])
   assert.equal(state.total, 1)
 })
+
+test('late asynchronous row enrichment cannot replace newer sorted rows', async () => {
+  const state = { list: [], total: 0 }
+  const query = { sort_order: 'asc' }
+  let release
+  let started
+  const startedPromise = new Promise(resolve => { started = resolve })
+  const load = createLatestListLoader(query, state,
+    async params => ({ code: 0, data: { total: 1, list: [{ name: params.sort_order }] } }),
+    async rows => {
+      if (rows[0].name === 'asc') {
+        started()
+        await new Promise(resolve => { release = resolve })
+      }
+      return rows
+    })
+  const first = load()
+  await startedPromise
+  query.sort_order = 'desc'
+  await load()
+  release()
+  await first
+  assert.deepEqual(state.list, [{ name: 'desc' }])
+  assert.equal(state.loading, false)
+})
