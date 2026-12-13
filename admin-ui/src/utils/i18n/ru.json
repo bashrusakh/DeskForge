@@ -1356,5 +1356,38 @@
   },
   "Retry": {
     "One": "Повторить"
+  },
+  "UsersAndGroups": {
+    "One": "Пользователи и группы"
+  },
+  "AllCollections": {
+    "One": "Все коллекции"
+  },
+  "AllContacts": {
+    "One": "Все контакты"
+  },
+  "AllTags": {
+    "One": "Все теги"
+  },
+  "AllSharedSessions": {
+    "One": "Все общие сеансы"
+  },
+  "PersonalResources": {
+    "One": "Личные ресурсы"
+  },
+  "MyProfile": {
+    "One": "Мой профиль"
+  },
+  "Devices": {
+    "One": "Устройства"
+  },
+  "Monitoring": {
+    "One": "Мониторинг"
+  },
+  "Groups": {
+    "One": "Группы"
+  },
+  "AccountInfo": {
+    "One": "Учётная запись"
   }
 }

@@ -1351,5 +1351,38 @@
   },
   "Retry": {
     "One": "重试"
+  },
+  "UsersAndGroups": {
+    "One": "用户和组"
+  },
+  "AllCollections": {
+    "One": "所有集合"
+  },
+  "AllContacts": {
+    "One": "所有联系人"
+  },
+  "AllTags": {
+    "One": "所有标签"
+  },
+  "AllSharedSessions": {
+    "One": "所有共享会话"
+  },
+  "PersonalResources": {
+    "One": "个人资源"
+  },
+  "MyProfile": {
+    "One": "我的账户"
+  },
+  "Devices": {
+    "One": "设备"
+  },
+  "Monitoring": {
+    "One": "监控"
+  },
+  "Groups": {
+    "One": "组"
+  },
+  "AccountInfo": {
+    "One": "账户信息"
   }
 }
