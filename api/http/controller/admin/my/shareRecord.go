@@ -20,7 +20,7 @@ type ShareRecord struct {
 // @Produce  json
 // @Param page query int false "Page number for personal share records"
 // @Param page_size query int false "Number of personal share records per page"
-// @Param sort_by query string false "Sort field: created_at"
+// @Param sort_by query string false "Sort field: created_at, expires_at"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.ShareRecordSafeList} "Redacted personal share-record list envelope"
 // @Failure 500 {object} response.Response
@@ -33,20 +33,19 @@ func (sr *ShareRecord) List(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	order, err := query.HistoryOrder(false, false)
+	order, err := query.ShareRecordOrder()
 	if err != nil {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.ShareRecordService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.ShareRecordService.ListSafeChecked(query.Page, query.PageSize, order, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", u.Id)
-		tx.Clauses(order)
 	})
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load history")
 		return
 	}
-	response.Success(c, res.Safe())
+	response.Success(c, res)
 }
 
 // Delete

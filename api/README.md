@@ -41,6 +41,16 @@ once connected, the API does not replay a failed exchange because a mutation
 may already have been applied. Inspect the current server state before retrying
 an operation with an unknown outcome.
 
+## Shared-session lists
+
+The admin and personal share-record list endpoints accept `sort_by=expires_at`
+with `sort_order=asc` or `desc`. Expiry is the stored creation time plus the
+duration `expire` (seconds); it is returned as `expires_at` (Unix seconds).
+Unlimited links (`expire=0`) and unavailable expiry values have a null timestamp
+and sort last in either direction. Equal expiry seconds are ordered by ID.
+The default remains newest creation first, and ownership filters apply before
+sorting and pagination. The response never includes share tokens or passwords.
+
 ## Dashboard statistics
 
 Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`

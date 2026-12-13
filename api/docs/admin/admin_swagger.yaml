@@ -1106,6 +1106,9 @@ definitions:
         type: string
       expire:
         type: integer
+      expires_at:
+        description: Unix seconds; null for unlimited or unavailable expiry.
+        type: integer
       id:
         type: integer
       peer_id:
@@ -4331,7 +4334,7 @@ paths:
         in: query
         name: page_size
         type: integer
-      - description: 'Sort field: created_at'
+      - description: 'Sort field: created_at, expires_at'
         in: query
         name: sort_by
         type: string
@@ -5333,7 +5336,7 @@ paths:
         in: query
         name: page_size
         type: integer
-      - description: 'Sort field: created_at'
+      - description: 'Sort field: created_at, expires_at'
         in: query
         name: sort_by
         type: string
