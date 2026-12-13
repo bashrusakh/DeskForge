@@ -1039,102 +1039,572 @@
     "One": "禁用账户“{username}”并阻止其登录？"
   }
 ,
-  "RowConnect": { "One": "连接" },
-  "RowWebClient": { "One": "网页客户端" }
+  "UsersAndGroups": {
+    "One": "用户和组"
+  },
+  "AllCollections": {
+    "One": "所有集合"
+  },
+  "AllContacts": {
+    "One": "所有联系人"
+  },
+  "AllTags": {
+    "One": "所有标签"
+  },
+  "AllSharedSessions": {
+    "One": "所有共享会话"
+  },
+  "PersonalResources": {
+    "One": "个人资源"
+  },
+  "MyProfile": {
+    "One": "我的账户"
+  },
+  "MyLoginHistory": {
+    "One": "我的登录记录"
+  },
+  "Devices": {
+    "One": "设备"
+  },
+  "MyDevices": {
+    "One": "我的设备"
+  },
+  "AllDevices": {
+    "One": "所有设备"
+  },
+  "MyCollections": {
+    "One": "我的集合"
+  },
+  "MyContacts": {
+    "One": "我的联系人"
+  },
+  "MyTags": {
+    "One": "我的标签"
+  },
+  "MySharedSessions": {
+    "One": "我的共享会话"
+  },
+  "Monitoring": {
+    "One": "监控"
+  },
+  "Users": {
+    "One": "用户"
+  },
+  "Groups": {
+    "One": "组"
+  },
+  "AccountInfo": {
+    "One": "账户信息"
+  }
 ,
-  "OAuthProvidersTitle": { "One": "登录提供商" },
-  "OAuthProvidersHelp": { "One": "配置用于联合登录的外部身份提供商。" },
-  "OAuthEditProvider": { "One": "编辑登录提供商" },
-  "OAuthCreateProvider": { "One": "添加登录提供商" },
-  "OAuthProviderType": { "One": "提供商类型" },
-  "OAuthProviderName": { "One": "提供商名称" },
-  "OAuthIssuer": { "One": "颁发者 URL" },
-  "OAuthScopes": { "One": "请求的权限范围" },
-  "OAuthClientId": { "One": "客户端 ID" },
-  "OAuthClientSecret": { "One": "客户端密钥" },
-  "OAuthSecretKeep": { "One": "留空以保留已存储的密钥。" },
-  "OAuthCallback": { "One": "回调 URL" },
-  "OAuthCopyCallback": { "One": "复制回调 URL" },
-  "OAuthPkce": { "One": "PKCE" },
-  "OAuthPkceMethod": { "One": "PKCE 验证方式" },
-  "OAuthS256": { "One": "S256（推荐）" },
-  "OAuthPlain": { "One": "Plain（兼容旧版）" },
-  "OAuthPkceHelp": { "One": "优先使用 S256，仅在身份提供商要求时使用 plain。" },
-  "AddressBookAdvancedCredentials": { "One": "高级凭据" },
-  "AddressBookPasswordHash": { "One": "设备密码哈希" },
-  "AddressBookHashHelp": { "One": "可选的预计算哈希，不是明文密码。编辑时留空将保留已存储的值。" },
-  "RevokeSession": { "One": "撤销会话" },
-  "ApiSessionsTitle": { "One": "API 会话" },
-  "ApiSessionsHelp": { "One": "查看和撤销已签发的 API 会话。撤销后选定令牌将失效。" }
-,
-  "RuleRecipient": { "One": "接收者" },
-  "RuleRecipientType": { "One": "接收者类型" },
-  "RulePermission": { "One": "权限" },
-  "RuleGrantAccess": { "One": "授予访问权限" },
-  "RuleEditAccess": { "One": "编辑访问权限" },
-  "RuleSelectRecipient": { "One": "请选择有效的接收者和权限。" }
-,
-  "DeviceGroups": { "One": "设备组" },
-  "Collections": { "One": "集合" },
-  "MyCollections": { "One": "我的集合" },
-  "MyContacts": { "One": "我的联系人" },
-  "MyLoginHistory": { "One": "我的登录记录" },
-  "MyDevices": { "One": "我的设备" },
-  "MySharedSessions": { "One": "我的共享会话" },
-  "MyTags": { "One": "我的标签" },
-  "Users": { "One": "用户" },
-  "HistoryControls": { "One": "历史记录操作" },
-  "SessionControls": { "One": "会话操作" },
-  "Filters": { "One": "筛选条件" },
-  "RecordCount": { "One": "记录数：{count}" },
-  "ConnectionHistory": { "One": "连接历史" },
-  "FileTransferHistory": { "One": "文件传输历史" },
-  "LoginHistory": { "One": "登录历史" },
-  "SharedSessions": { "One": "共享会话" },
-  "AllDevices": { "One": "所有设备" },
-  "LoginClient": { "One": "客户端" },
-  "LoginMethod": { "One": "登录方式" },
-  "LoginPlatform": { "One": "平台／用户代理" },
-  "DeviceGroup": { "One": "设备组" },
-  "DeletingCollectionsWarning": { "One": "删除集合会永久删除其中保存的设备和共享规则." },
-  "Id": { "One": "ID" },
-  "More": { "One": "更多" },
-  "Size": { "One": "大小" },
-  "ColumnSetting": { "One": "列设置" },
-  "Failed": { "One": "失败" },
-  "IdP": { "One": "身份提供商" },
-  "InvalidParam": { "One": "无效值：{param}" },
-  "Oauth": { "One": "OAuth 提供商" },
-  "OperationFailed": { "One": "操作失败" },
-  "PkceMethod": { "One": "PKCE 方法" },
-  "Success": { "One": "成功" },
-  "Tag": { "One": "标签" },
-  "Token": { "One": "令牌" },
-  "Your IdP Name": { "One": "身份提供商名称" },
-  "Filter connection events before export or cleanup.": { "One": "导出或清理前筛选连接事件." },
-  "Filter file transfer records before export or cleanup.": { "One": "导出或清理前筛选文件传输记录." },
-  "Narrow login events before exporting or deleting records.": { "One": "导出或删除前筛选登录事件." },
-  "Filter shared sessions before cleanup.": { "One": "清理前筛选共享会话." },
-  "DeviceListHelp": { "One": "设备状态、所有者和连接操作." },
-  "DeviceOnline": { "One": "在线" },
-  "DeviceOffline": { "One": "离线" },
-  "DeviceLastOnline": { "One": "最近在线" },
-  "PageNotFound": { "One": "页面不存在" },
-  "BackToDashboard": { "One": "返回概览" },
-  "CollectionsHelp": { "One": "管理已保存的设备集合及其共享规则." },
-  "ContactsHelp": { "One": "管理已保存的设备、别名、标签和连接." },
-  "ConnectionHistoryHelp": { "One": "查看远程连接的来源、目标和时间." },
-  "FileHistoryHelp": { "One": "查看文件传输方向、设备和时间." },
-  "DeviceGroupsHelp": { "One": "将远程设备组织成组." },
-  "UserGroupsHelp": { "One": "管理用户组及共享资源访问权限." },
-  "LoginHistoryHelp": { "One": "按账户、设备和时间查看登录事件." },
-  "MyCollectionsHelp": { "One": "管理自己的集合和共享规则." },
-  "MyContactsHelp": { "One": "管理自己保存的设备和标签." },
-  "MyLoginHistoryHelp": { "One": "查看与自己账户关联的登录事件." },
-  "MyDevicesHelp": { "One": "查看并连接自己的设备." },
-  "MySharedSessionsHelp": { "One": "查看和撤销自己的网页客户端共享链接." },
-  "MyTagsHelp": { "One": "管理已保存设备的标签." },
-  "SharedSessionsHelp": { "One": "查看并撤销网页客户端共享链接." },
-  "TagsHelp": { "One": "使用颜色标签组织已保存的设备." },
-  "UsersHelp": { "One": "管理账户、组成员身份和访问权限." }
+  "DashboardLoading": {
+    "One": "加载中…"
+  },
+  "DashboardUnknown": {
+    "One": "未知"
+  },
+  "DashboardProbeReachable": {
+    "One": "控制端口可达"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "控制端口不可达"
+  },
+  "LocalControlPort": {
+    "One": "本地控制端口"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "中继活动数据不可用"
+  },
+  "DashboardNoConnections": {
+    "One": "没有活动连接"
+  },
+  "DashboardNoActivity": {
+    "One": "没有近期活动"
+  },
+  "TableLoading": {
+    "One": "加载中…"
+  },
+  "TableNoRecords": {
+    "One": "没有记录"
+  },
+  "RowConnect": {
+    "One": "连接"
+  },
+  "RowWebClient": {
+    "One": "网页客户端"
+  },
+  "OAuthProvidersTitle": {
+    "One": "登录提供商"
+  },
+  "OAuthProvidersHelp": {
+    "One": "配置用于联合登录的外部身份提供商。"
+  },
+  "OAuthEditProvider": {
+    "One": "编辑登录提供商"
+  },
+  "OAuthCreateProvider": {
+    "One": "添加登录提供商"
+  },
+  "OAuthProviderType": {
+    "One": "提供商类型"
+  },
+  "OAuthProviderName": {
+    "One": "提供商名称"
+  },
+  "OAuthIssuer": {
+    "One": "颁发者 URL"
+  },
+  "OAuthScopes": {
+    "One": "请求的权限范围"
+  },
+  "OAuthClientId": {
+    "One": "客户端 ID"
+  },
+  "OAuthClientSecret": {
+    "One": "客户端密钥"
+  },
+  "OAuthSecretKeep": {
+    "One": "留空以保留已存储的密钥。"
+  },
+  "OAuthCallback": {
+    "One": "回调 URL"
+  },
+  "OAuthCopyCallback": {
+    "One": "复制回调 URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "PKCE 验证方式"
+  },
+  "OAuthS256": {
+    "One": "S256（推荐）"
+  },
+  "OAuthPlain": {
+    "One": "Plain（兼容旧版）"
+  },
+  "OAuthPkceHelp": {
+    "One": "优先使用 S256，仅在身份提供商要求时使用 plain。"
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "高级凭据"
+  },
+  "AddressBookPasswordHash": {
+    "One": "设备密码哈希"
+  },
+  "AddressBookHashHelp": {
+    "One": "可选的预计算哈希，不是明文密码。编辑时留空将保留已存储的值。"
+  },
+  "RevokeSession": {
+    "One": "撤销会话"
+  },
+  "ApiSessionsTitle": {
+    "One": "API 会话"
+  },
+  "ApiSessionsHelp": {
+    "One": "查看和撤销已签发的 API 会话。撤销后选定令牌将失效。"
+  },
+  "RuleRecipient": {
+    "One": "接收者"
+  },
+  "RuleRecipientType": {
+    "One": "接收者类型"
+  },
+  "RulePermission": {
+    "One": "权限"
+  },
+  "RuleGrantAccess": {
+    "One": "授予访问权限"
+  },
+  "RuleEditAccess": {
+    "One": "编辑访问权限"
+  },
+  "RuleSelectRecipient": {
+    "One": "请选择有效的接收者和权限。"
+  },
+  "ConfigReadOnlyHelp": {
+    "One": "只读服务器连接设置和功能。"
+  },
+  "ConfigEndpointsHelp": {
+    "One": "连接地址和公钥。"
+  },
+  "ConfigPublicKey": {
+    "One": "公钥"
+  },
+  "ConfigCopyKey": {
+    "One": "复制完整公钥"
+  },
+  "ConfigFeaturesHelp": {
+    "One": "服务器功能。"
+  },
+  "ConfigTitle": {
+    "One": "服务器标题"
+  },
+  "ConfigWebClient": {
+    "One": "网页客户端"
+  },
+  "ConfigPersonalApi": {
+    "One": "个人 API"
+  },
+  "ConfigLanguage": {
+    "One": "语言"
+  },
+  "ConfigTokenExpiry": {
+    "One": "令牌有效期"
+  },
+  "CommandPageHelp": {
+    "One": "操作 ID 和中继服务器。"
+  },
+  "CommandSimpleTitle": {
+    "One": "常用操作"
+  },
+  "CommandSimpleHelp": {
+    "One": "运行时服务器设置。"
+  },
+  "CommandAdvancedTitle": {
+    "One": "高级命令"
+  },
+  "CommandAdvancedHelp": {
+    "One": "命令可能影响已连接的客户端，发送前请确认目标和参数。"
+  },
+  "CommandCatalog": {
+    "One": "命令目录"
+  },
+  "CommandSendId": {
+    "One": "发送到 ID 服务器"
+  },
+  "CommandSendRelay": {
+    "One": "发送到中继服务器"
+  },
+  "CommandCreate": {
+    "One": "创建命令"
+  },
+  "CommandEdit": {
+    "One": "编辑命令"
+  },
+  "CommandName": {
+    "One": "命令"
+  },
+  "CommandArguments": {
+    "One": "参数／示例"
+  },
+  "CommandTarget": {
+    "One": "目标服务器"
+  },
+  "CommandDescription": {
+    "One": "描述"
+  },
+  "CommandIdServer": {
+    "One": "ID 服务器"
+  },
+  "CommandExample": {
+    "One": "示例"
+  },
+  "CommandCompleted": {
+    "One": "命令已发送"
+  },
+  "CommandWaiting": {
+    "One": "等待输出"
+  },
+  "CommandCopy": {
+    "One": "复制"
+  },
+  "CommandClear": {
+    "One": "清空"
+  },
+  "CommandRequired": {
+    "One": "输入命令并选择服务器。"
+  },
+  "CommandConfirmSend": {
+    "One": "向 {target} 发送命令？"
+  },
+  "DashboardOverview": {
+    "One": "概览"
+  },
+  "DashboardIdInventory": {
+    "One": "ID 服务器设备"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "在 hbbs 注册的 ID，独立于 API 登录。"
+  },
+  "DashboardApiInventory": {
+    "One": "API 设备"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "向 API 报告的设备；最近五分钟内在线。"
+  },
+  "DashboardAccountActivity": {
+    "One": "账户与登录活动"
+  },
+  "DashboardConnectTitle": {
+    "One": "连接设备"
+  },
+  "DashboardConnectHelp": {
+    "One": "输入 DeskForge ID，通过客户端或网页客户端连接。"
+  },
+  "DashboardDeviceId": {
+    "One": "DeskForge ID"
+  },
+  "DashboardConnect": {
+    "One": "连接"
+  },
+  "DashboardAccountId": {
+    "One": "账户 #{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "密码"
+  },
+  "DashboardLoginFederated": {
+    "One": "联合登录"
+  },
+  "DashboardClientAdmin": {
+    "One": "管理控制台"
+  },
+  "DashboardClientNative": {
+    "One": "原生客户端"
+  },
+  "DashboardViewHistory": {
+    "One": "查看历史"
+  },
+  "DashboardServerHealth": {
+    "One": "服务器状态"
+  },
+  "DashboardRelayActivity": {
+    "One": "中继活动"
+  },
+  "DashboardRefreshCadence": {
+    "One": "每 {seconds} 秒更新"
+  },
+  "DashboardActiveSessions": {
+    "One": "活动会话"
+  },
+  "DashboardBandwidth": {
+    "One": "实时带宽"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "总计"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "单连接峰值"
+  },
+  "DashboardDowngrade": {
+    "One": "降速后的速率限制"
+  },
+  "DashboardTopConnections": {
+    "One": "主要连接"
+  },
+  "DashboardByTraffic": {
+    "One": "按总流量"
+  },
+  "DashboardDuration": {
+    "One": "时长"
+  },
+  "DashboardTraffic": {
+    "One": "流量"
+  },
+  "DashboardSpeed": {
+    "One": "速度"
+  },
+  "DashboardRelayControls": {
+    "One": "中继控制"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ 另有 {count} 个连接"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} 秒"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} 小时 {minutes} 分钟"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} 分钟"
+  },
+  "TotalUsers": {
+    "One": "用户总数"
+  },
+  "TotalGroups": {
+    "One": "组总数"
+  },
+  "TotalLogins": {
+    "One": "登录事件"
+  },
+  "RecentLogins": {
+    "One": "24 小时登录"
+  },
+  "RecentActivity": {
+    "One": "最近活动"
+  },
+  "QuickActions": {
+    "One": "快捷操作"
+  },
+  "DashboardEndpoint": {
+    "One": "远程端点"
+  },
+  "DeviceGroups": {
+    "One": "设备组"
+  },
+  "Collections": {
+    "One": "集合"
+  },
+  "HistoryControls": {
+    "One": "历史记录操作"
+  },
+  "SessionControls": {
+    "One": "会话操作"
+  },
+  "Filters": {
+    "One": "筛选条件"
+  },
+  "RecordCount": {
+    "One": "记录数：{count}"
+  },
+  "ConnectionHistory": {
+    "One": "连接历史"
+  },
+  "FileTransferHistory": {
+    "One": "文件传输历史"
+  },
+  "LoginHistory": {
+    "One": "登录历史"
+  },
+  "SharedSessions": {
+    "One": "共享会话"
+  },
+  "LoginClient": {
+    "One": "客户端"
+  },
+  "LoginMethod": {
+    "One": "登录方式"
+  },
+  "LoginPlatform": {
+    "One": "平台／用户代理"
+  },
+  "DeviceGroup": {
+    "One": "设备组"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "删除集合会永久删除其中保存的设备和共享规则."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "More": {
+    "One": "更多"
+  },
+  "Size": {
+    "One": "大小"
+  },
+  "ColumnSetting": {
+    "One": "列设置"
+  },
+  "Failed": {
+    "One": "失败"
+  },
+  "IdP": {
+    "One": "身份提供商"
+  },
+  "InvalidParam": {
+    "One": "无效值：{param}"
+  },
+  "Oauth": {
+    "One": "OAuth 提供商"
+  },
+  "OperationFailed": {
+    "One": "操作失败"
+  },
+  "PkceMethod": {
+    "One": "PKCE 方法"
+  },
+  "Success": {
+    "One": "成功"
+  },
+  "Tag": {
+    "One": "标签"
+  },
+  "Token": {
+    "One": "令牌"
+  },
+  "Your IdP Name": {
+    "One": "身份提供商名称"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "导出或清理前筛选连接事件."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "导出或清理前筛选文件传输记录."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "导出或删除前筛选登录事件."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "清理前筛选共享会话."
+  },
+  "DeviceListHelp": {
+    "One": "设备状态、所有者和连接操作."
+  },
+  "DeviceOnline": {
+    "One": "在线"
+  },
+  "DeviceOffline": {
+    "One": "离线"
+  },
+  "DeviceLastOnline": {
+    "One": "最近在线"
+  },
+  "PageNotFound": {
+    "One": "页面不存在"
+  },
+  "BackToDashboard": {
+    "One": "返回概览"
+  },
+  "CollectionsHelp": {
+    "One": "管理已保存的设备集合及其共享规则."
+  },
+  "ContactsHelp": {
+    "One": "管理已保存的设备、别名、标签和连接."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "查看远程连接的来源、目标和时间."
+  },
+  "FileHistoryHelp": {
+    "One": "查看文件传输方向、设备和时间."
+  },
+  "DeviceGroupsHelp": {
+    "One": "将远程设备组织成组."
+  },
+  "UserGroupsHelp": {
+    "One": "管理用户组及共享资源访问权限."
+  },
+  "LoginHistoryHelp": {
+    "One": "按账户、设备和时间查看登录事件."
+  },
+  "MyCollectionsHelp": {
+    "One": "管理自己的集合和共享规则."
+  },
+  "MyContactsHelp": {
+    "One": "管理自己保存的设备和标签."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "查看与自己账户关联的登录事件."
+  },
+  "MyDevicesHelp": {
+    "One": "查看并连接自己的设备."
+  },
+  "MySharedSessionsHelp": {
+    "One": "查看和撤销自己的网页客户端共享链接."
+  },
+  "MyTagsHelp": {
+    "One": "管理已保存设备的标签."
+  },
+  "SharedSessionsHelp": {
+    "One": "查看并撤销网页客户端共享链接."
+  },
+  "TagsHelp": {
+    "One": "使用颜色标签组织已保存的设备."
+  },
+  "UsersHelp": {
+    "One": "管理账户、组成员身份和访问权限."
+  }
 }

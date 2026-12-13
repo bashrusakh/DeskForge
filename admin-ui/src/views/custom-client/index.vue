@@ -631,10 +631,12 @@
       </el-form>
     </page-section>
 
-    <page-section class="build-history" :title="T('BuildHistory')" :subtitle="`${total} builds`">
+    <page-section class="build-history" :title="T('BuildHistory')" :subtitle="buildHistoryError || loading ? '—' : `${total} builds`">
       <data-table
-          :data="builds"
+          :data="loading ? [] : builds"
           :loading="loading"
+          :error="buildHistoryError"
+          @retry="loadBuilds()"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
           @sort-change="changeBuildSort"
           row-key="id"
@@ -1383,6 +1385,7 @@ export default defineComponent({
 
     const builds = ref([])
     const buildHistoryStatus = ref('')
+    const buildHistoryError = ref(false)
     const loading = ref(false)
     const submitting = ref(false)
     const downloadingBuildId = ref(null)
@@ -1421,7 +1424,10 @@ export default defineComponent({
     const loadBuilds = async (silent = false) => {
       if (!lifecycleGuard.mounted || (silent && loading.value)) return null
       const generation = lifecycleGuard.start('builds')
-      if (!silent) loading.value = true
+      if (!silent) {
+        loading.value = true
+        buildHistoryError.value = false
+      }
       try {
         const res = await list({ page: page.value, page_size: pageSize.value, sort_by: 'created_at', sort_order: buildSortOrder.value })
         if (!lifecycleGuard.isCurrent('builds', generation)) return generation
@@ -1429,11 +1435,13 @@ export default defineComponent({
         if (silent) announceBuildStatusChanges(builds.value, nextBuilds)
         builds.value = nextBuilds
         total.value = res.data.total || 0
+        buildHistoryError.value = false
       } catch (e) {
         // The response interceptor already toasted the bounded server message, so
         // only a bounded diagnostic is logged here. Logging the raw AxiosError
         // would print config.headers['api-token'] and the request body.
         if (lifecycleGuard.isCurrent('builds', generation)) {
+          buildHistoryError.value = true
           console.error('Failed to load custom builds:', e?.message || String(e))
         }
       } finally {
@@ -1862,7 +1870,7 @@ export default defineComponent({
 
 
     return {
-      form, formRef, rules, builds, buildHistoryStatus, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
+      form, formRef, rules, builds, buildHistoryStatus, buildHistoryError, loadBuilds, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
       page, pageSize, total, versions, changeBuildSort,
       versionsError,
       publicApiServerMissing,

@@ -7,12 +7,18 @@
     <page-section class="list-query" :title="T('SessionControls')">
       <el-form inline label-width="80px">
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
+          <el-button @click="getList">{{ T('Refresh') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
     <page-section class="list-body" :title="T('MySharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
+      <actions-toolbar :selected="multipleSelection">
+        <template #default="{ disabled, selected }">
+          <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
+            {{ T('DeleteSelected') }} ({{ selected.length }})
+          </el-button>
+        </template>
+      </actions-toolbar>
       <div v-if="listRes.error" role="alert">
         {{ T('FailedToLoad') }}
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
@@ -58,6 +64,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const {
     listRes,

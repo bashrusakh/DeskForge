@@ -282,6 +282,7 @@ function customClientFixture (apis) {
     fetchConfig: apis.fetchConfig,
     applyServerConfigDefaults: () => {},
     builds: ref([]),
+    buildHistoryError: ref(false),
     total: ref(0),
     loading: ref(false),
     presets: ref([]),
@@ -323,20 +324,26 @@ function customClientFixture (apis) {
 // src/components/dashboard/ServerHealth.vue — the dashboard/health poll.
 const serverHealthSource = readSource('../src/components/dashboard/ServerHealth.vue')
 const serverHealthSlice = between(serverHealthSource,
-  '    const REFRESH_SECONDS = 15', '\n    const refreshNow = () => {')
+  '    const REFRESH_SECONDS = 15', '\n    onMounted(() => {')
+const dashboardStateSource = readSource('../src/utils/dashboardState.js')
+const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateSource).toString('base64'))
+
+const dashboardEnglish = JSON.parse(readSource('../src/utils/i18n/en.json'))
+const dashboardTranslate = (key, params = {}) => (dashboardEnglish[key]?.One || key)
+  .replace(/{(\w+)}/g, (match, name) => name in params ? params[name] : match)
 
 function serverHealthFixture (fetchHealth) {
   const { calls, console } = makeConsole()
-  const context = { ref, console, calls, T: value => value, fetchHealth }
+  const context = { ref, console, calls, T: dashboardTranslate, fetchHealth, knownNumber }
   vm.createContext(context)
-  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load };', context)
+  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load, idOnline, activeConnections, usage, loading, error, fmtDuration, fmtTotal, fmtSpeed };', context)
   return context
 }
 
 // src/views/index/index.vue — the dashboard stats / login-log load.
 const dashboardSource = readSource('../src/views/index/index.vue')
 const dashboardSlice = between(dashboardSource,
-  '    const loadData = async () => {', '\n    const connectNative = () => {')
+  '    const loadStats = async () => {', '\n    const connectNative = () => {')
 
 function dashboardFixture (fetchStats, fetchLoginLogs) {
   const { calls, console } = makeConsole()
@@ -345,10 +352,11 @@ function dashboardFixture (fetchStats, fetchLoginLogs) {
     fetchStats, fetchLoginLogs,
     stats: ref({}),
     recentLogs: ref([]),
-    loading: ref(true),
+    statsLoading: ref(true), logsLoading: ref(true),
+    statsError: ref(false), logsError: ref(false),
   }
   vm.createContext(context)
-  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadData };', context)
+  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
   return context
 }
 
@@ -364,7 +372,7 @@ function serverConfigFixture (fetchAllConfig) {
     onMounted: () => {},
     fetchAllConfig,
     cfg: ref({}),
-    loading: ref(true),
+    loading: ref(true), error: ref(false),
   }
   vm.createContext(context)
   vm.runInContext(serverConfigSlice + '\n    globalThis.api = { loadData };', context)
@@ -542,15 +550,62 @@ test('the server-health poll failure does not log the raw axios error', async ()
   assertNoRawErrorArgument(serverHealthSlice, 'dashboard/health')
 })
 
+test('server health preserves measured zero, clears a failed snapshot, and prevents overlapping requests', async () => {
+  let calls = 0
+  let finish
+  const ctx = serverHealthFixture(() => {
+    calls++
+    if (calls > 1) return Promise.reject(axiosErrorWithSecrets())
+    return new Promise(resolve => { finish = resolve })
+  })
+  const pending = ctx.api.load()
+  await ctx.api.load()
+  assert.equal(calls, 1)
+  finish({ data: { id_server: { online: true }, active_connections: 0, usage: [] } })
+  await pending
+  assert.equal(ctx.api.idOnline.value, true)
+  assert.equal(ctx.api.activeConnections.value, 0)
+  assert.equal(ctx.api.usage.value.length, 0)
+  assert.equal(ctx.api.error.value, false)
+  assert.equal(ctx.api.fmtDuration(0), '0 s')
+  assert.equal(ctx.api.fmtDuration(59), '59 s')
+  assert.equal(ctx.api.fmtDuration(60), '1 min')
+  assert.equal(ctx.api.fmtTotal(0), '0 MB')
+  assert.equal(ctx.api.fmtTotal(0.01), '0.01 MB')
+  assert.equal(ctx.api.fmtSpeed(0), '0 kb/s')
+  assert.equal(ctx.api.fmtTotal(null), '—')
+  assert.equal(ctx.api.fmtSpeed(null), '—')
+  await ctx.api.load()
+  assert.equal(ctx.api.error.value, true)
+  assert.equal(ctx.api.idOnline.value, null)
+  assert.equal(ctx.api.activeConnections.value, null)
+  assert.equal(ctx.api.usage.value, null)
+  assert.equal(ctx.api.loading.value, false)
+})
+
 test('the dashboard load failure does not log the raw axios error', async () => {
   const ctx = dashboardFixture(
     async () => { throw axiosErrorWithSecrets() },
     async () => ({}),
   )
-  await ctx.api.loadData()
+  await ctx.api.loadStats()
+  assert.equal(ctx.statsError.value, true)
+  assert.equal(ctx.statsLoading.value, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/stats')
   assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/stats')
   assertNoRawErrorArgument(dashboardSlice, 'dashboard/stats')
+})
+
+test('dashboard history failure is independent and does not log secrets', async () => {
+  const ctx = dashboardFixture(async () => ({ data: { total_users: 0 } }), async () => { throw axiosErrorWithSecrets() })
+  await Promise.all([ctx.api.loadStats(), ctx.api.loadLogs()])
+  assert.equal(ctx.stats.value.total_users, 0)
+  assert.equal(ctx.statsError.value, false)
+  assert.equal(ctx.logsError.value, true)
+  assert.equal(ctx.logsLoading.value, false)
+  assertNoRequestSecretsLogged(ctx.calls, 'dashboard/login_log')
+  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/login_log')
+  assertNoRawErrorArgument(dashboardSlice, 'dashboard/login_log')
 })
 
 test('the server-config load failure does not log the raw axios error', async () => {
@@ -681,4 +736,27 @@ test('build history loads and polls using the selected server sort and page', as
   ctx.loading.value = true
   await ctx.api.loadBuilds(true)
   assert.equal(requests.length, 2, 'poll must not supersede an explicit page/sort load')
+})
+
+
+test('build history marks failed sorted loads and clears the error after retry', async () => {
+  let fail = false
+  const ctx = customClientFixture({
+    list: async () => {
+      if (fail) throw new Error('unavailable')
+      return { data: { list: [{ id: 1 }], total: 25 } }
+    },
+  })
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, false)
+  fail = true
+  ctx.page.value = 2
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, true)
+  assert.equal(ctx.loading.value, false)
+  assert.equal(ctx.page.value, 2)
+  fail = false
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, false)
+  assert.equal(ctx.page.value, 2)
 })
