@@ -22,11 +22,22 @@ func TestDirectoryListCheckedReportsDatabaseFailure(t *testing.T) {
 	previousDB := DB
 	DB = db
 	t.Cleanup(func() { DB = previousDB })
-	if err := db.AutoMigrate(&model.User{}, &model.Group{}, &model.DeviceGroup{}, &model.Peer{}, &model.AddressBook{}, &model.AddressBookCollection{}, &model.Tag{}, &model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{}, &model.ShareRecord{}, &model.UserToken{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Group{}, &model.DeviceGroup{}, &model.Peer{}, &model.AddressBook{}, &model.AddressBookCollection{}, &model.Tag{}, &model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{}, &model.ShareRecord{}, &model.UserToken{}, &model.Oauth{}, &model.AddressBookCollectionRule{}); err != nil {
 		t.Fatal(err)
 	}
 
+	previousServices := AllService
+	AllService = &Service{GroupService: &GroupService{}, UserService: &UserService{}}
+	t.Cleanup(func() { AllService = previousServices })
+
 	checks := map[string]func() error{
+		"oauth providers": func() error { _, err := (&OauthService{}).ListChecked(1, 10, nil); return err },
+		"access rules": func() error { _, err := (&AddressBookService{}).ListRulesChecked(1, 10, nil); return err },
+		"admin recipients": func() error { _, _, err := (&UserService{}).GroupUsersChecked(); return err },
+		"personal recipients": func() error {
+			_, _, err := (&UserService{}).GroupUsersForShareChecked(&model.User{IdModel: model.IdModel{Id: 1}})
+			return err
+		},
 		"users": func() error { _, err := (&UserService{}).ListChecked(1, 10, nil); return err },
 		"groups": func() error { _, err := (&GroupService{}).ListChecked(1, 10, nil); return err },
 		"device groups": func() error { _, err := (&GroupService{}).DeviceGroupListChecked(1, 10, nil); return err },

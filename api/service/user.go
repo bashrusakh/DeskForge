@@ -378,24 +378,50 @@ func (us *UserService) RouteNames(u *model.User) []string {
 // GroupUsersForShare returns the minimum directory data needed by the
 // address-book share-rule picker without exposing the full admin directory.
 func (us *UserService) GroupUsersForShare(currentUser *model.User) ([]*model.Group, []*model.User) {
+	groups, users, _ := us.GroupUsersForShareChecked(currentUser)
+	return groups, users
+}
+
+// GroupUsersChecked preserves the existing picker scope and reports database
+// failures rather than returning a partially loaded recipient directory.
+func (us *UserService) GroupUsersChecked() ([]*model.Group, []*model.User, error) {
+	groups, err := AllService.GroupService.ListChecked(1, 999, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	users, err := us.ListChecked(1, 9999, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return groups.Groups, users.Users, nil
+}
+
+func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*model.Group, []*model.User, error) {
 	if currentUser == nil || currentUser.Id == 0 {
-		return nil, nil
+		return nil, nil, errors.New("missing current user")
 	}
 	if us.IsAdmin(currentUser) {
-		allGroups := AllService.GroupService.List(1, 999, nil)
-		allUsers := us.List(1, 9999, nil)
-		return allGroups.Groups, allUsers.Users
+		return us.GroupUsersChecked()
 	}
-	group := AllService.GroupService.InfoById(currentUser.GroupId)
+	var group model.Group
+	err := DB.Where("id = ?", currentUser.GroupId).First(&group).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, err
+	}
 	groups := make([]*model.Group, 0, 1)
 	if group.Id > 0 {
-		groups = append(groups, group)
+		groups = append(groups, &group)
 	}
 	if group.Type == model.GroupTypeShare {
-		users := us.ListByGroupId(currentUser.GroupId, 1, 9999)
-		return groups, users.Users
+		users, err := us.ListChecked(1, 9999, func(tx *gorm.DB) {
+			tx.Where("group_id = ?", currentUser.GroupId)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return groups, users.Users, nil
 	}
-	return groups, []*model.User{currentUser}
+	return groups, []*model.User{currentUser}, nil
 }
 
 // InfoByOauthId oauthnameopenId

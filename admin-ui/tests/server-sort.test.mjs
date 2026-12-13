@@ -87,3 +87,24 @@ test('chronological reset restores descending order without clearing filters', (
   applyServerSort(query, { order: null }, ['created_at', 'expired_at'], () => { query.page = 1 }, 'created_at', 'desc')
   assert.deepEqual(query, { page: 1, sort_by: 'created_at', sort_order: 'desc', user_id: 17 })
 })
+
+test('failed list refresh is recoverable and late failure cannot clear successful retry', async () => {
+  const state = { list: [{ id: 1 }], total: 1 }
+  const requests = []
+  const load = createLatestListLoader({ page: 1, page_size: 10 }, state,
+    () => new Promise(resolve => requests.push(resolve)))
+  const failed = load()
+  requests[0]({ code: 500, data: null })
+  await failed
+  assert.equal(state.error, true)
+  assert.deepEqual(state.list, [])
+  const older = load()
+  const retry = load()
+  requests[2]({ code: 0, data: { total: 1, list: [{ id: 2 }] } })
+  await retry
+  requests[1]({ code: 500, data: null })
+  await older
+  assert.equal(state.error, false)
+  assert.equal(state.loading, false)
+  assert.deepEqual(state.list, [{ id: 2 }])
+})
