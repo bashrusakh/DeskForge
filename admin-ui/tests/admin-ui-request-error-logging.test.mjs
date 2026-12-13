@@ -328,9 +328,13 @@ const serverHealthSlice = between(serverHealthSource,
 const dashboardStateSource = readSource('../src/utils/dashboardState.js')
 const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateSource).toString('base64'))
 
+const dashboardEnglish = JSON.parse(readSource('../src/utils/i18n/en.json'))
+const dashboardTranslate = (key, params = {}) => (dashboardEnglish[key]?.One || key)
+  .replace(/{(\w+)}/g, (match, name) => name in params ? params[name] : match)
+
 function serverHealthFixture (fetchHealth) {
   const { calls, console } = makeConsole()
-  const context = { ref, console, calls, T: value => value, fetchHealth, knownNumber }
+  const context = { ref, console, calls, T: dashboardTranslate, fetchHealth, knownNumber }
   vm.createContext(context)
   vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load, idOnline, activeConnections, usage, loading, error, fmtDuration, fmtTotal, fmtSpeed };', context)
   return context
@@ -563,7 +567,9 @@ test('server health preserves measured zero, clears a failed snapshot, and preve
   assert.equal(ctx.api.activeConnections.value, 0)
   assert.equal(ctx.api.usage.value.length, 0)
   assert.equal(ctx.api.error.value, false)
-  assert.equal(ctx.api.fmtDuration(0), '0s')
+  assert.equal(ctx.api.fmtDuration(0), '0 s')
+  assert.equal(ctx.api.fmtDuration(59), '59 s')
+  assert.equal(ctx.api.fmtDuration(60), '1 min')
   assert.equal(ctx.api.fmtTotal(0), '0 MB')
   assert.equal(ctx.api.fmtTotal(0.01), '0.01 MB')
   assert.equal(ctx.api.fmtSpeed(0), '0 kb/s')

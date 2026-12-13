@@ -1725,5 +1725,8 @@
   },
   "DashboardMinutes": {
     "One": "{minutes} min"
+  },
+  "DashboardEndpoint": {
+    "One": "Remote endpoint"
   }
 }

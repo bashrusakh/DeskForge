@@ -1438,5 +1438,8 @@
   },
   "QuickActions": {
     "One": "快捷操作"
+  },
+  "DashboardEndpoint": {
+    "One": "远程端点"
   }
 }

@@ -1425,5 +1425,8 @@
   },
   "QuickActions": {
     "One": "Быстрые действия"
+  },
+  "DashboardEndpoint": {
+    "One": "Удалённый адрес"
   }
 }

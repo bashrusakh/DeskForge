@@ -89,7 +89,7 @@
           </div>
           <table class="top-table">
             <thead>
-              <tr><th>IP</th><th>{{ T('DashboardDuration') }}</th><th>{{ T('DashboardTraffic') }}</th><th>{{ T('DashboardSpeed') }}</th></tr>
+              <tr><th>{{ T('DashboardEndpoint') }}</th><th>{{ T('DashboardDuration') }}</th><th>{{ T('DashboardTraffic') }}</th><th>{{ T('DashboardSpeed') }}</th></tr>
             </thead>
             <tbody>
               <tr v-for="row in usage" :key="row.ip">
