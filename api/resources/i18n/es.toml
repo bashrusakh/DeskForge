@@ -171,3 +171,7 @@ other = "Registro exitoso, espere la confirmación del administrador."
 [RegisterSuccessSignIn]
 one = "Cuenta creada correctamente. Vuelve a iniciar sesión."
 other = "Cuenta creada correctamente. Vuelve a iniciar sesión."
+
+[MFATemporarilyBlocked]
+one = "Demasiados intentos de verificación en dos pasos. Inténtalo de nuevo en cinco minutos."
+other = "Demasiados intentos de verificación en dos pasos. Inténtalo de nuevo en cinco minutos."

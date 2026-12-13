@@ -164,3 +164,7 @@ other = "注册成功，请等待管理员审核。"
 [RegisterSuccessSignIn]
 one = "账户已成功创建，请重新登录。"
 other = "账户已成功创建，请重新登录。"
+
+[MFATemporarilyBlocked]
+one = "双因素验证尝试次数过多，请在五分钟后重试。"
+other = "双因素验证尝试次数过多，请在五分钟后重试。"

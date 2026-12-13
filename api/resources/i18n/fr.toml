@@ -171,3 +171,7 @@ other = "Inscription réussie, veuillez attendre la confirmation de l'administra
 [RegisterSuccessSignIn]
 one = "Compte créé avec succès. Veuillez vous reconnecter."
 other = "Compte créé avec succès. Veuillez vous reconnecter."
+
+[MFATemporarilyBlocked]
+one = "Trop de tentatives de vérification à deux facteurs. Réessayez dans cinq minutes."
+other = "Trop de tentatives de vérification à deux facteurs. Réessayez dans cinq minutes."

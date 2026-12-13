@@ -10,8 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"image/png"
+	"net/url"
 	"strings"
 	"time"
 
@@ -24,6 +24,7 @@ import (
 )
 
 var ErrMFA = errors.New("invalid or expired verification; sign in again if necessary")
+var ErrMFABlocked = errors.New("too many two-factor verification attempts; try again in five minutes")
 var ErrMFASetup = errors.New("sign in again before changing two-factor authentication")
 
 const mfaLifetime = 5 * time.Minute
@@ -112,8 +113,11 @@ func consumeRecovery(stored, code string) (string, bool) {
 // A bad attempt is committed (not rolled back) so requesting a new challenge
 // does not reset the per-account limit.
 func verifyFactor(tx *gorm.DB, u *model.User, code string, now time.Time) (bool, error) {
-	if u.MFASecret == "" || u.MFABlockedUntil > now.Unix() {
+	if u.MFASecret == "" {
 		return false, nil
+	}
+	if u.MFABlockedUntil > now.Unix() {
+		return false, ErrMFABlocked
 	}
 	if !utils.IsEncryptedSecret(u.MFASecret) {
 		return false, ErrMFA
@@ -202,7 +206,7 @@ func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog
 			return err
 		}
 		if u.MFABlockedUntil > time.Now().Unix() {
-			return ErrMFA
+			return ErrMFABlocked
 		}
 		challenge, err = mfaRandom(32)
 		if err != nil {
@@ -286,11 +290,11 @@ type MFAEnrollment struct {
 }
 
 type enrollmentProof struct {
-	UserId uint
-	Session string
-	Seed string
+	UserId      uint
+	Session     string
+	Seed        string
 	Fingerprint string
-	ExpiresAt int64
+	ExpiresAt   int64
 }
 
 // A recent full login is required for enrollment. The short-lived encrypted
@@ -337,7 +341,13 @@ func (us *UserService) StartMFA(userID uint, token string) (*MFAEnrollment, erro
 	if err := png.Encode(&image, qr); err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(enrollmentProof{userID, mfaDigest(token), key.Secret(), mfaFingerprint(u), time.Now().Add(mfaLifetime).Unix()})
+	data, err := json.Marshal(enrollmentProof{
+		UserId:      userID,
+		Session:     mfaDigest(token),
+		Seed:        key.Secret(),
+		Fingerprint: mfaFingerprint(u),
+		ExpiresAt:   time.Now().Add(mfaLifetime).Unix(),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +355,11 @@ func (us *UserService) StartMFA(userID uint, token string) (*MFAEnrollment, erro
 	if err != nil {
 		return nil, err
 	}
-	return &MFAEnrollment{key.Secret(), "data:image/png;base64," + base64.StdEncoding.EncodeToString(image.Bytes()), proof}, nil
+	return &MFAEnrollment{
+		Secret: key.Secret(),
+		QR:     "data:image/png;base64," + base64.StdEncoding.EncodeToString(image.Bytes()),
+		Proof:  proof,
+	}, nil
 }
 
 func revokeMFASessions(tx *gorm.DB, id uint) error {

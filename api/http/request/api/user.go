@@ -36,8 +36,8 @@ type LoginForm struct {
 	Uuid       string            `json:"uuid"  label:"uuid"`
 	Username   string            `json:"username" validate:"required,gte=2,lte=32" label:""`
 	Password   string            `json:"password,omitempty" validate:"gte=4,lte=32" label:""`
-	TfaCode string `json:"tfaCode,omitempty"`
-	Secret string `json:"secret,omitempty"`
+	TfaCode    string            `json:"tfaCode,omitempty"`
+	Secret     string            `json:"secret,omitempty"`
 }
 
 type UserListQuery struct {

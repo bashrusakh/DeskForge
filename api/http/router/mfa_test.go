@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"sync"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,7 +58,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 10, BanThreshold: 20})
 	global.Validator.ValidStruct = func(*gin.Context, interface{}) []string { return nil }
 	bundle := i18n.NewBundle(language.English)
-	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}, &i18n.Message{ID: "OauthExpired", Other: "OAuth expired"}); err != nil {
+	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}, &i18n.Message{ID: "OauthExpired", Other: "OAuth expired"}, &i18n.Message{ID: "MFATemporarilyBlocked", Other: "MFA temporarily blocked"}); err != nil {
 		t.Fatal(err)
 	}
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
@@ -124,9 +124,9 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	}
 
 	for i, entry := range []struct {
-		path string
+		path   string
 		native bool
-		oidc bool
+		oidc   bool
 	}{
 		{"/api/admin/login", false, false},
 		{"/api/login", true, false},
@@ -241,5 +241,45 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	var count int64
 	if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || successes != 1 || count != 5 {
 		t.Fatalf("concurrent completion: successes=%d sessions=%d err=%v", successes, count, err)
+	}
+
+	// A temporary account lock must be distinguishable after valid first
+	// factor authentication, without issuing a new challenge or token.
+	first = request(http.MethodPost, "/api/admin/login", `{"username":"test","password":"valid-password","type":"account"}`)
+	data, _ = first["data"].(map[string]interface{})
+	challenge, _ = data["challenge"].(string)
+	if challenge == "" {
+		t.Fatal("missing challenge for blocked completion")
+	}
+	if err := db.Model(u).Update("mfa_blocked_until", time.Now().Add(time.Minute).Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct {
+		path string
+		body string
+		key  string
+	}{
+		{"/api/admin/login", `{"username":"test","password":"valid-password","type":"account"}`, "message"},
+		{"/api/login", `{"username":"test","password":"valid-password","type":"account"}`, "error"},
+		{"/api/admin/login/2fa", `{"challenge":"` + challenge + `","code":"123456"}`, "message"},
+		{"/api/login", `{"type":"email_code","secret":"` + challenge + `","tfaCode":"123456"}`, "error"},
+	} {
+		result := request(http.MethodPost, entry.path, entry.body)
+		if result[entry.key] != "MFA temporarily blocked" || result["data"] != nil || result["secret"] != nil || result["access_token"] != nil {
+			t.Fatalf("blocked login response for %s: %v", entry.path, result)
+		}
+	}
+	for _, path := range []string{"/api/admin/oidc/auth-query", "/api/oidc/auth-query"} {
+		state := "blocked-" + path
+		service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
+			UserId: u.Id, Action: service.OauthActionTypeLogin,
+		}, 0)
+		result := request(http.MethodGet, path+"?code="+state, "")
+		if result["error"] != "MFA temporarily blocked" || result["access_token"] != nil || result["data"] != nil {
+			t.Fatalf("blocked OIDC response for %s: %v", path, result)
+		}
+	}
+	if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || count != 5 {
+		t.Fatalf("blocked login issued a session: %d, %v", count, err)
 	}
 }

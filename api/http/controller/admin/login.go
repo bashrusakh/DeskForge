@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -94,6 +95,10 @@ func (ct *Login) Login(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFABlocked) {
+			response.Fail(c, 101, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+			return
+		}
 		response.Fail(c, 101, "Login failed")
 		return
 	}
@@ -285,6 +290,10 @@ func (ct *Login) VerifyMFA(c *gin.Context) {
 	}
 	u, ut, err := service.AllService.UserService.FinishLogin(f.Challenge, f.Code)
 	if err != nil {
+		if errors.Is(err, service.ErrMFABlocked) {
+			response.Fail(c, 101, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+			return
+		}
 		response.Fail(c, 101, service.ErrMFA.Error())
 		return
 	}

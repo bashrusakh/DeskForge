@@ -128,9 +128,9 @@ var resetPwdCmd = &cobra.Command{
 	},
 }
 var resetMFACmd = &cobra.Command{
-	Use: "reset-2fa [username]",
+	Use:   "reset-2fa [username]",
 	Short: "Reset an account's 2FA and revoke its sessions (local recovery)",
-	Args: cobra.ExactArgs(1),
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := service.AllService.UserService.ResetMFA(args[0]); err != nil {
 			return fmt.Errorf("reset 2FA failed: %w", err)

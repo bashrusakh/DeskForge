@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -154,8 +155,8 @@ func TestMFAAccountRateLimitAndReset(t *testing.T) {
 			t.Fatal("invalid code accepted")
 		}
 	}
-	if _, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err == nil {
-		t.Fatal("new challenge bypassed the account limit")
+	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); !errors.Is(err, ErrMFABlocked) || token != nil || challenge != "" {
+		t.Fatalf("blocked account must return a distinct error without issuing credentials: %v", err)
 	}
 	if err := us.ResetMFA(u.Username); err != nil {
 		t.Fatal(err)

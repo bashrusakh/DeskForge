@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -101,6 +102,10 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 	})
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFABlocked) {
+			response.Error(c, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+			return nil, nil, ""
+		}
 		response.Error(c, response.TranslateMsg(c, "LoginFailed"))
 		return nil, nil, ""
 	}

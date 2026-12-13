@@ -2,9 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
@@ -49,6 +51,10 @@ func (l *Login) Login(c *gin.Context) {
 		}
 		u, ut, err := service.AllService.UserService.FinishLogin(f.Secret, f.TfaCode)
 		if err != nil {
+			if errors.Is(err, service.ErrMFABlocked) {
+				response.Error(c, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+				return
+			}
 			response.Error(c, service.ErrMFA.Error())
 			return
 		}
@@ -103,6 +109,10 @@ func (l *Login) Login(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFABlocked) {
+			response.Error(c, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+			return
+		}
 		response.Error(c, "Login failed")
 		return
 	}
