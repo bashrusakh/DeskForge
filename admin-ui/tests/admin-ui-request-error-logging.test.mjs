@@ -335,7 +335,7 @@ function serverHealthFixture (fetchHealth) {
 // src/views/index/index.vue — the dashboard stats / login-log load.
 const dashboardSource = readSource('../src/views/index/index.vue')
 const dashboardSlice = between(dashboardSource,
-  '    const loadData = async () => {', '\n    const connectNative = () => {')
+  '    const loadStats = async () => {', '\n    const connectNative = () => {')
 
 function dashboardFixture (fetchStats, fetchLoginLogs) {
   const { calls, console } = makeConsole()
@@ -344,10 +344,11 @@ function dashboardFixture (fetchStats, fetchLoginLogs) {
     fetchStats, fetchLoginLogs,
     stats: ref({}),
     recentLogs: ref([]),
-    loading: ref(true),
+    statsLoading: ref(true), logsLoading: ref(true),
+    statsError: ref(false), logsError: ref(false),
   }
   vm.createContext(context)
-  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadData };', context)
+  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
   return context
 }
 
@@ -363,7 +364,7 @@ function serverConfigFixture (fetchAllConfig) {
     onMounted: () => {},
     fetchAllConfig,
     cfg: ref({}),
-    loading: ref(true),
+    loading: ref(true), error: ref(false),
   }
   vm.createContext(context)
   vm.runInContext(serverConfigSlice + '\n    globalThis.api = { loadData };', context)
@@ -546,10 +547,24 @@ test('the dashboard load failure does not log the raw axios error', async () => 
     async () => { throw axiosErrorWithSecrets() },
     async () => ({}),
   )
-  await ctx.api.loadData()
+  await ctx.api.loadStats()
+  assert.equal(ctx.statsError.value, true)
+  assert.equal(ctx.statsLoading.value, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/stats')
   assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/stats')
   assertNoRawErrorArgument(dashboardSlice, 'dashboard/stats')
+})
+
+test('dashboard history failure is independent and does not log secrets', async () => {
+  const ctx = dashboardFixture(async () => ({ data: { total_users: 0 } }), async () => { throw axiosErrorWithSecrets() })
+  await Promise.all([ctx.api.loadStats(), ctx.api.loadLogs()])
+  assert.equal(ctx.stats.value.total_users, 0)
+  assert.equal(ctx.statsError.value, false)
+  assert.equal(ctx.logsError.value, true)
+  assert.equal(ctx.logsLoading.value, false)
+  assertNoRequestSecretsLogged(ctx.calls, 'dashboard/login_log')
+  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/login_log')
+  assertNoRawErrorArgument(dashboardSlice, 'dashboard/login_log')
 })
 
 test('the server-config load failure does not log the raw axios error', async () => {

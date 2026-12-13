@@ -171,7 +171,8 @@ export default defineComponent({
         const res = await fetchStats()
         if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid statistics response')
         stats.value = res.data
-      } catch {
+      } catch (e) {
+        console.error('Failed to load dashboard statistics:', e?.message || String(e))
         statsError.value = true
       } finally {
         statsLoading.value = false
@@ -186,7 +187,8 @@ export default defineComponent({
         const res = await fetchLoginLogs({ page: 1, page_size: 10 })
         if (!Array.isArray(res?.data?.list)) throw new Error('Invalid login history response')
         recentLogs.value = res.data.list
-      } catch {
+      } catch (e) {
+        console.error('Failed to load dashboard login history:', e?.message || String(e))
         logsError.value = true
       } finally {
         logsLoading.value = false

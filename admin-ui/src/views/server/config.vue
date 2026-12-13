@@ -90,6 +90,7 @@ export default defineComponent({
         cfg.value = res.data
       } catch (e) {
         // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
+        console.error('Failed to load server config:', e?.message || String(e))
         error.value = true
       } finally {
         loading.value = false

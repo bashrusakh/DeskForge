@@ -184,7 +184,8 @@ export default defineComponent({
         currentPeakKbps.value = knownNumber(d.current_peak_kbps)
         usage.value = activeConnections.value !== null && Array.isArray(d.usage) ? d.usage : null
         extraCount.value = usage.value === null ? 0 : Math.max(0, activeConnections.value - usage.value.length)
-      } catch {
+      } catch (e) {
+        console.error('Failed to load server health:', e?.message || String(e))
         clearSnapshot()
         error.value = true
       } finally {
