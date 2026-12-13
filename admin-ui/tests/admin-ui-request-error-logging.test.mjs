@@ -282,6 +282,7 @@ function customClientFixture (apis) {
     fetchConfig: apis.fetchConfig,
     applyServerConfigDefaults: () => {},
     builds: ref([]),
+    buildHistoryError: ref(false),
     total: ref(0),
     loading: ref(false),
     presets: ref([]),
@@ -729,4 +730,27 @@ test('build history loads and polls using the selected server sort and page', as
   ctx.loading.value = true
   await ctx.api.loadBuilds(true)
   assert.equal(requests.length, 2, 'poll must not supersede an explicit page/sort load')
+})
+
+
+test('build history marks failed sorted loads and clears the error after retry', async () => {
+  let fail = false
+  const ctx = customClientFixture({
+    list: async () => {
+      if (fail) throw new Error('unavailable')
+      return { data: { list: [{ id: 1 }], total: 25 } }
+    },
+  })
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, false)
+  fail = true
+  ctx.page.value = 2
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, true)
+  assert.equal(ctx.loading.value, false)
+  assert.equal(ctx.page.value, 2)
+  fail = false
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, false)
+  assert.equal(ctx.page.value, 2)
 })
