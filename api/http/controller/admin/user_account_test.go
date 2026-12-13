@@ -118,6 +118,21 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	if err := db.Create(actor).Error; err != nil {
 		t.Fatal(err)
 	}
+	disabledAdmin := &model.User{Username: "disabled-admin", IsAdmin: &adminFlag, Status: model.COMMON_STATUS_DISABLED, GroupId: 1}
+	if err := db.Create(disabledAdmin).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The service must reject disabling the only enabled admin even if a
+	// disabled admin account exists; the controller also rejects self-actions.
+	if err := service.AllService.UserService.UpdateStatus(actor.Id, model.COMMON_STATUS_DISABLED); err == nil {
+		t.Fatal("disabled administrator was counted as an available administrator")
+	}
+	if err := service.AllService.UserService.UpdateStatus(disabledAdmin.Id, model.COMMON_STATUS_ENABLE); err != nil {
+		t.Fatalf("re-enabling administrator failed: %v", err)
+	}
+	if err := service.AllService.UserService.UpdateStatus(disabledAdmin.Id, model.COMMON_STATUS_DISABLED); err != nil {
+		t.Fatalf("disabling a second administrator failed: %v", err)
+	}
 	if err := db.Model(sso).Updates(map[string]interface{}{"nickname": "updated elsewhere", "group_id": 9}).Error; err != nil {
 		t.Fatal(err)
 	}

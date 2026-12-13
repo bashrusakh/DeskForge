@@ -67,7 +67,7 @@ type UserQuery struct {
 	Username string `form:"username"`
 }
 type UserStatusForm struct {
-	Id uint `json:"id"`
+	Id     uint             `json:"id"`
 	Status model.StatusCode `json:"status"`
 }
 
