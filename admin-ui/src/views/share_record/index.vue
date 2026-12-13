@@ -13,11 +13,15 @@
         :filters="listQuery"
         @filter="handlerQuery"
     >
-      <template #actions>
-        <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
-      </template>
     </filter-bar>
     <page-section class="list-body" :title="T('SharedSessions')" :subtitle="`${listRes.total} records`">
+      <actions-toolbar :selected="multipleSelection">
+        <template #default="{ disabled, selected }">
+          <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
+            {{ T('DeleteSelected') }} ({{ selected.length }})
+          </el-button>
+        </template>
+      </actions-toolbar>
       <data-table
           :data="listRes.list"
           :loading="listRes.loading"
@@ -63,6 +67,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
   getAllUsers()
