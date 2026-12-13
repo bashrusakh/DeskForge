@@ -1890,5 +1890,8 @@
   },
   "UsersHelp": {
     "One": "Manage accounts, group membership and access."
+  },
+  "PageNotFoundDescription": {
+    "One": "The requested page does not exist or is no longer available in this admin console."
   }
 }

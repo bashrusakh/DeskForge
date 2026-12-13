@@ -2,7 +2,7 @@
   <main class="not-found-page">
     <empty-state
         :title="T('PageNotFound')"
-        description="The route you opened does not exist or is no longer available in this admin console."
+        :description="T('PageNotFoundDescription')"
     >
       <template #icon>
         <span class="not-found-page__code">404</span>

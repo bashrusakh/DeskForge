@@ -1606,5 +1606,8 @@
   },
   "UsersHelp": {
     "One": "管理账户、组成员身份和访问权限."
+  },
+  "PageNotFoundDescription": {
+    "One": "请求的页面不存在或已无法在此管理控制台中访问。"
   }
 }
