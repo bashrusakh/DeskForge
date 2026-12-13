@@ -35,18 +35,25 @@
           </el-button>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'name', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
           row-key="id"
           :columns="[
             { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { label: T('Owner'), align: 'center', slot: 'owner' },
+            { prop: 'owner', label: T('Owner'), align: 'center', slot: 'owner' },
             { prop: 'name', label: T('Name'), align: 'left' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
             { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
-          ]"
+          ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
         <template #owner="{ row }">
@@ -118,6 +125,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
@@ -153,6 +161,9 @@
     clickRow.value = row
     rulesVisible.value = true
   }
+
+  const sortFields = ["name","owner","created_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
 
   onMounted(getList)
   onActivated(getList)
