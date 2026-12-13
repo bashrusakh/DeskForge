@@ -1620,6 +1620,18 @@ const docTemplateadmin = `{
                         "description": "Number of builds per page",
                         "name": "page_size",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort field: created_at",
+                        "name": "sort_by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sort direction: asc, desc (default with no sort field)",
+                        "name": "sort_order",
+                        "in": "query"
                     }
                 ],
                 "responses": {

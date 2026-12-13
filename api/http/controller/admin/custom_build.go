@@ -479,6 +479,8 @@ func artifactNameForPlatform(platform string) string {
 // @Produce json
 // @Param page query int false "Page number"
 // @Param page_size query int false "Number of builds per page"
+// @Param sort_by query string false "Sort field: created_at"
+// @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.CustomBuildSafeList} "Redacted custom-build list envelope"
 // @Failure 500 {object} response.Response "Custom-build list is unavailable"
 // @Router /admin/custom_build/list [get]
@@ -489,7 +491,12 @@ func (ct *CustomBuild) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res, err := service.AllService.CustomBuildService.List(uint(q.Page), uint(q.PageSize))
+	order, err := q.HistoryOrder(false, false)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.CustomBuildService.ListOrdered(uint(q.Page), uint(q.PageSize), order)
 	if err != nil {
 		failCustomBuildRead(c, err)
 		return

@@ -2412,6 +2412,14 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: 'Sort field: created_at'
+        in: query
+        name: sort_by
+        type: string
+      - description: 'Sort direction: asc, desc (default with no sort field)'
+        in: query
+        name: sort_order
+        type: string
       produces:
       - application/json
       responses:

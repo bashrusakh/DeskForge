@@ -29,4 +29,5 @@ func (f *CustomBuildForm) ToCustomBuild() *model.CustomBuild {
 
 type CustomBuildQuery struct {
 	PageQuery
+	SortQuery
 }

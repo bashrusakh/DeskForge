@@ -291,6 +291,7 @@ function customClientFixture (apis) {
     publicApiServerMissing: ref(false),
     page: ref(1),
     pageSize: ref(10),
+    buildSortOrder: ref('desc'),
     // State the preset loader touches.
     form: reactive({}),
     formRef: ref(null),

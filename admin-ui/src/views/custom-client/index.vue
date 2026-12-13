@@ -635,6 +635,8 @@
       <data-table
           :data="builds"
           :loading="loading"
+          :default-sort="{ prop: 'created_at', order: 'descending' }"
+          @sort-change="changeBuildSort"
           row-key="id"
           :columns="[
             { prop: 'id', label: 'ID', width: 60, align: 'center' },
@@ -643,7 +645,7 @@
             { label: T('AppName'), prop: 'app_name', minWidth: 140 },
             { label: T('PresetTemplate'), minWidth: 140, slot: 'preset' },
             { label: T('BuildStatus'), width: 120, align: 'center', slot: 'status' },
-            { label: T('CreatedAt'), prop: 'created_at', width: 160, align: 'center' },
+            { label: T('CreatedAt'), prop: 'created_at', width: 160, align: 'center', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
             { label: T('Actions'), width: 200, align: 'center', slot: 'actions' }
           ]"
       >
@@ -1397,6 +1399,7 @@ export default defineComponent({
     const productionPlatformReady = computed(() => form.platform === 'windows' || form.platform === 'linux')
     const page = ref(1)
     const pageSize = ref(10)
+    const buildSortOrder = ref('desc')
     const total = ref(0)
     const versions = ref([])
     const versionsError = ref('')
@@ -1416,11 +1419,11 @@ export default defineComponent({
 
     // B-017: при silent=true не дёргаем спиннер — для фонового поллинга.
     const loadBuilds = async (silent = false) => {
-      if (!lifecycleGuard.mounted) return null
+      if (!lifecycleGuard.mounted || (silent && loading.value)) return null
       const generation = lifecycleGuard.start('builds')
       if (!silent) loading.value = true
       try {
-        const res = await list({ page: page.value, page_size: pageSize.value })
+        const res = await list({ page: page.value, page_size: pageSize.value, sort_by: 'created_at', sort_order: buildSortOrder.value })
         if (!lifecycleGuard.isCurrent('builds', generation)) return generation
         const nextBuilds = res.data.list || []
         if (silent) announceBuildStatusChanges(builds.value, nextBuilds)
@@ -1828,6 +1831,21 @@ export default defineComponent({
       }
     }
 
+    const changeBuildSort = ({ prop, order }) => {
+      if (prop !== 'created_at' || !['ascending', 'descending'].includes(order)) return
+      const next = order === 'ascending' ? 'asc' : 'desc'
+      if (buildSortOrder.value === next) return
+      buildSortOrder.value = next
+      page.value = 1
+    }
+    watch([page, pageSize, buildSortOrder], ([nextPage, nextSize], [, previousSize]) => {
+      if (nextSize !== previousSize && nextPage !== 1) {
+        page.value = 1
+        return
+      }
+      loadBuilds()
+    })
+
     onMounted(async () => {
       lifecycleGuard.mounted = true
       syncFieldAria()
@@ -1844,7 +1862,7 @@ export default defineComponent({
 
     return {
       form, formRef, rules, builds, buildHistoryStatus, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
-      page, pageSize, total, versions,
+      page, pageSize, total, versions, changeBuildSort,
       versionsError,
       publicApiServerMissing,
        submitBuild, deleteBuild, resetForm, downloadBuild,
