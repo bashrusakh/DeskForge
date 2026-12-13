@@ -1728,5 +1728,170 @@
   },
   "DashboardEndpoint": {
     "One": "Remote endpoint"
+  },
+  "HistoryControls": {
+    "One": "History controls"
+  },
+  "SessionControls": {
+    "One": "Session controls"
+  },
+  "Filters": {
+    "One": "Filters"
+  },
+  "RecordCount": {
+    "One": "Records: {count}"
+  },
+  "LoginClient": {
+    "One": "Client"
+  },
+  "LoginMethod": {
+    "One": "Sign-in method"
+  },
+  "LoginPlatform": {
+    "One": "Platform / user agent"
+  },
+  "DeviceGroup": {
+    "One": "Device group"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "Deleting a collection permanently removes its saved devices and sharing rules."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "Information": {
+    "One": "Information"
+  },
+  "More": {
+    "One": "More"
+  },
+  "Size": {
+    "One": "Size"
+  },
+  "View": {
+    "One": "View"
+  },
+  "ColumnSetting": {
+    "One": "Column settings"
+  },
+  "Email": {
+    "One": "Email"
+  },
+  "IdP": {
+    "One": "Identity provider"
+  },
+  "Import": {
+    "One": "Import"
+  },
+  "InvalidParam": {
+    "One": "Invalid value: {param}"
+  },
+  "Oauth": {
+    "One": "OAuth provider"
+  },
+  "OperationFailed": {
+    "One": "Operation failed"
+  },
+  "PkceMethod": {
+    "One": "PKCE method"
+  },
+  "Success": {
+    "One": "Success"
+  },
+  "Tag": {
+    "One": "Tag"
+  },
+  "Token": {
+    "One": "Token"
+  },
+  "Check your IdP docs, without": {
+    "One": "Check your provider documentation; omit"
+  },
+  "Optional, default is": {
+    "One": "Optional, default is"
+  },
+  "Your IdP Name": {
+    "One": "Identity provider name"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "Filter connection events before export or cleanup."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "Filter file transfer records before export or cleanup."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "Filter login events before export or deletion."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "Filter shared sessions before cleanup."
+  },
+  "DeviceListHelp": {
+    "One": "Device status, ownership and connection actions."
+  },
+  "DeviceOnline": {
+    "One": "Online"
+  },
+  "DeviceOffline": {
+    "One": "Offline"
+  },
+  "DeviceLastOnline": {
+    "One": "Last seen"
+  },
+  "PageNotFound": {
+    "One": "Page not found"
+  },
+  "BackToDashboard": {
+    "One": "Back to dashboard"
+  },
+  "CollectionsHelp": {
+    "One": "Organize saved device collections and their sharing rules."
+  },
+  "ContactsHelp": {
+    "One": "Manage saved devices, aliases, tags and connections."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "Review remote connections and their source, destination and times."
+  },
+  "FileHistoryHelp": {
+    "One": "Review file transfer direction, devices and time."
+  },
+  "DeviceGroupsHelp": {
+    "One": "Organize remote devices into groups."
+  },
+  "UserGroupsHelp": {
+    "One": "Manage user groups for access and shared resources."
+  },
+  "LoginHistoryHelp": {
+    "One": "Review sign-in events by account, device and time."
+  },
+  "MyCollectionsHelp": {
+    "One": "Manage your collections and their sharing rules."
+  },
+  "MyContactsHelp": {
+    "One": "Manage your saved devices and tags."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "Review sign-ins associated with your account."
+  },
+  "MyDevicesHelp": {
+    "One": "Review and connect to your devices."
+  },
+  "MySharedSessionsHelp": {
+    "One": "Review and revoke your web-client sharing links."
+  },
+  "MyTagsHelp": {
+    "One": "Manage tags for your saved devices."
+  },
+  "SharedSessionsHelp": {
+    "One": "Review and revoke shared web-client links."
+  },
+  "TagsHelp": {
+    "One": "Organize saved devices using color-coded tags."
+  },
+  "UsersHelp": {
+    "One": "Manage accounts, group membership and access."
+  },
+  "PageNotFoundDescription": {
+    "One": "The requested page does not exist or is no longer available in this admin console."
   }
 }

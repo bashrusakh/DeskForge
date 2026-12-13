@@ -1,17 +1,15 @@
 <template>
   <div class="security-page">
     <page-header
-        title="Device Groups"
-        subtitle="Maintain device group labels used to organize remote endpoints."
-        eyebrow="Security"
-        pulse="online"
+        :title="T('DeviceGroups')"
+        :subtitle="T('DeviceGroupsHelp')"
     >
       <template #actions>
         <el-button @click="getList">{{ T('Refresh') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-body" title="Device Groups" :subtitle="`${listRes.total} groups`">
+    <page-section class="list-body" :title="T('DeviceGroups')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">

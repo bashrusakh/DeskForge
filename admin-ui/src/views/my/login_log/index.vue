@@ -1,19 +1,17 @@
 <template>
   <div class="workspace-page">
     <page-header
-        title="My Login History"
-        subtitle="Review login events linked to your account and clean up old records."
-        eyebrow="Workspace"
-        pulse="warning"
+        :title="T('MyLoginHistory')"
+        :subtitle="T('MyLoginHistoryHelp')"
     />
-    <page-section class="list-query" title="History controls" subtitle="Refresh or batch-delete selected personal login records.">
+    <page-section class="list-query" :title="T('HistoryControls')">
       <el-form inline label-width="80px">
         <el-form-item>
           <el-button @click="getList">{{ T('Refresh') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="My Login History" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('MyLoginHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
@@ -35,12 +33,12 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'client', label: 'client', align: 'center', width: 120 },
+            { prop: 'client', label: T('LoginClient'), align: 'center', width: 120 },
             { label: T('Peer'), align: 'center', slot: 'peer' },
             { prop: 'uuid', label: 'uuid', align: 'center' },
-            { prop: 'ip', label: 'ip', align: 'center', width: 150 },
-            { prop: 'type', label: 'type', align: 'center', width: 100 },
-            { prop: 'platform', label: 'Platform/UA', align: 'center', width: 120, showOverflowTooltip: true },
+            { prop: 'ip', label: 'IP', align: 'center', width: 150 },
+            { prop: 'type', label: T('LoginMethod'), align: 'center', width: 100 },
+            { prop: 'platform', label: T('LoginPlatform'), align: 'center', width: 120, showOverflowTooltip: true },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
           ].map(column => sortableColumn(column, sortFields))"
       >

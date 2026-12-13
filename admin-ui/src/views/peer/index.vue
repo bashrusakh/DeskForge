@@ -8,7 +8,7 @@
         <el-form-item :label="T('Hostname')">
           <el-input v-model="listQuery.hostname" clearable/>
         </el-form-item>
-        <el-form-item label="Online" label-width="70px">
+        <el-form-item :label="T('DeviceLastOnline')" label-width="auto">
           <el-select v-model="listQuery.time_ago" clearable>
             <el-option
                 v-for="item in timeFilters"
@@ -61,7 +61,7 @@
       <div class="device-table-toolbar">
         <div>
           <div class="device-table-title">{{ T('AllDevices') }}</div>
-          <div class="device-table-subtitle">Device status, identity, ownership, and remote access actions.</div>
+          <div class="device-table-subtitle">{{ T('DeviceListHelp') }}</div>
         </div>
         <div class="device-table-actions">
         <el-button @click="toExport">{{ T('Export') }}</el-button>
@@ -99,7 +99,7 @@
         <template #status="{ row }">
           <div class="device-status" :class="{ 'is-online': isOnline(row), 'is-offline': !isOnline(row) }">
             <connection-pulse :status="isOnline(row) ? 'online' : 'offline'" :animated="isOnline(row)" />
-            <span>{{ isOnline(row) ? 'Online' : 'Offline' }}</span>
+            <span>{{ T(isOnline(row) ? 'DeviceOnline' : 'DeviceOffline') }}</span>
           </div>
         </template>
         <template #id="{ row }">

@@ -1,16 +1,14 @@
 <template>
   <div class="workspace-page">
     <page-header
-        title="My Tags"
-        subtitle="Manage personal address book tags for your remote devices."
-        eyebrow="Workspace"
-        pulse="online"
+        :title="T('MyTags')"
+        :subtitle="T('MyTagsHelp')"
     >
       <template #actions>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" title="Filters" subtitle="Filter personal tags by address book.">
+    <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="120px">
         <el-form-item :label="T('AddressBook')">
           <el-select v-model="listQuery.collection_id" clearable>
@@ -23,7 +21,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="My Tags" :subtitle="`${listRes.total} tags`">
+    <page-section class="list-body" :title="T('MyTags')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">

@@ -1,16 +1,14 @@
 <template>
   <div class="workspace-page">
     <page-header
-        title="My Devices"
-        subtitle="Review your own devices, connection status, and address book actions."
-        eyebrow="Workspace"
-        pulse="online"
+        :title="T('MyDevices')"
+        :subtitle="T('MyDevicesHelp')"
     >
       <template #actions>
         <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" title="Filters" subtitle="Filter devices by ID, hostname, or last online time.">
+    <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="150px">
         <el-form-item label="ID">
           <el-input v-model="listQuery.id" clearable/>
@@ -34,7 +32,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="My Devices" :subtitle="`${listRes.total} devices`">
+    <page-section class="list-body" :title="T('MyDevices')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">

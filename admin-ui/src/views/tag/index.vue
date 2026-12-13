@@ -2,15 +2,13 @@
   <div class="access-page">
     <page-header
         :title="T('Tags')"
-        subtitle="Maintain color-coded address book tags used to group and find remote devices faster."
-        eyebrow="Access"
-        pulse="online"
+        :subtitle="T('TagsHelp')"
     >
       <template #actions>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" title="Filters" subtitle="Filter tags by owner and address book.">
+    <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="120px">
         <el-form-item :label="T('Owner')">
           <el-select v-model="listQuery.user_id" clearable @change="changeUser">
@@ -33,7 +31,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" :title="T('Tags')" :subtitle="`${listRes.total} tags`">
+    <page-section class="list-body" :title="T('Tags')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">

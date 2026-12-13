@@ -2,13 +2,10 @@
   <div class="monitoring-page">
     <page-header
         :title="T('ConnectionHistory')"
-        subtitle="Trace remote sessions by device, source peer, IP, connection type, and close time."
-        eyebrow="Monitoring"
-        pulse="warning"
+        :subtitle="T('ConnectionHistoryHelp')"
     />
     <filter-bar
         :title="T('Filters')"
-        :subtitle="T('Filter connection events before export or cleanup.')"
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
@@ -17,7 +14,7 @@
         <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </filter-bar>
-    <page-section class="list-body" :title="T('ConnectionHistory')" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('ConnectionHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
