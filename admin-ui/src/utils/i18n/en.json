@@ -1926,5 +1926,8 @@
   },
   "Retry": {
     "One": "Retry"
+  },
+  "ShareDuration": {
+    "One": "Duration"
   }
 }

@@ -1,5 +1,10 @@
 package model
 
+import "time"
+
+// MaxShareExpirySeconds is the largest whole-second duration representable by time.Duration.
+const MaxShareExpirySeconds int64 = (1<<63 - 1) / int64(time.Second)
+
 type ShareRecord struct {
 	IdModel
 	UserId       uint   `json:"user_id" gorm:"default:0;not null;index"`
@@ -25,7 +30,8 @@ type ShareRecordSafe struct {
 	Id     uint   `json:"id"`
 	UserId uint   `json:"user_id"`
 	PeerId string `json:"peer_id"`
-	Expire int64  `json:"expire"`
+	Expire    int64  `json:"expire"`
+	ExpiresAt *int64 `json:"expires_at"` // Unix seconds; null for unlimited or unavailable expiry.
 	TimeModel
 }
 
@@ -40,11 +46,18 @@ func (r *ShareRecord) Safe() *ShareRecordSafe {
 	if r == nil {
 		return nil
 	}
+	var expiresAt *int64
+	created := time.Time(r.CreatedAt)
+	if r.Expire != 0 && r.Expire >= -MaxShareExpirySeconds && r.Expire <= MaxShareExpirySeconds && !created.IsZero() {
+		value := created.Add(time.Duration(r.Expire) * time.Second).Unix()
+		expiresAt = &value
+	}
 	return &ShareRecordSafe{
 		Id:        r.Id,
 		UserId:    r.UserId,
 		PeerId:    r.PeerId,
 		Expire:    r.Expire,
+		ExpiresAt: expiresAt,
 		TimeModel: r.TimeModel,
 	}
 }
