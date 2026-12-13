@@ -337,7 +337,7 @@ function serverHealthFixture (fetchHealth) {
   const { calls, console } = makeConsole()
   const context = { ref, console, calls, T: dashboardTranslate, fetchHealth, knownNumber }
   vm.createContext(context)
-  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load, idOnline, activeConnections, usage, loading, error, fmtDuration, fmtTotal, fmtSpeed };', context)
+  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load, idOnline, relayOnline, idPort, relayPort, activeConnections, totalBW, singleBW, limitSpeed, currentTotalKbps, currentPeakKbps, usage, extraCount, loading, hasSettled, error, fmtDuration, fmtTotal, fmtSpeed };', context)
   return context
 }
 
@@ -584,6 +584,61 @@ test('server health preserves measured zero, clears a failed snapshot, and preve
   assert.equal(ctx.api.loading.value, false)
 })
 
+test('server health keeps the visible snapshot during refresh and the failure state during retry', async () => {
+  let finish, fail
+  let requests = 0
+  const ctx = serverHealthFixture(() => {
+    requests++
+    return new Promise((resolve, reject) => { finish = resolve; fail = reject })
+  })
+  const api = ctx.api
+  const first = api.load()
+  assert.equal(api.hasSettled.value, false)
+  assert.equal(api.loading.value, true)
+  const data = {
+    id_server: { online: true, port: 21115 }, relay_server: { online: false, port: 21117 },
+    active_connections: 2, total_bandwidth: 100, single_bandwidth: 10, limit_speed: 4,
+    current_total_kbps: 5, current_peak_kbps: 3, usage: [{ ip: 'example' }],
+  }
+  finish({ data })
+  await first
+  assert.equal(api.hasSettled.value, true)
+  const keys = ['idOnline', 'relayOnline', 'idPort', 'relayPort', 'activeConnections', 'totalBW',
+    'singleBW', 'limitSpeed', 'currentTotalKbps', 'currentPeakKbps', 'usage', 'extraCount']
+  const snapshot = keys.map(key => api[key].value)
+  const refresh = api.load()
+  assert.equal(api.loading.value, true)
+  assert.equal(api.hasSettled.value, true)
+  assert.equal(api.error.value, false)
+  keys.forEach((key, i) => assert.equal(api[key].value, snapshot[i], key))
+  await api.load()
+  assert.equal(requests, 2)
+  fail(new Error('unavailable'))
+  await refresh
+  assert.equal(api.error.value, true)
+  keys.filter(key => key !== 'extraCount').forEach(key => assert.equal(api[key].value, null, key))
+  assert.equal(api.extraCount.value, 0)
+  const retry = api.load()
+  assert.equal(api.error.value, true)
+  assert.equal(api.hasSettled.value, true)
+  finish({ data: { id_server: { online: false }, active_connections: 0, usage: [] } })
+  await retry
+  assert.equal(api.error.value, false)
+  assert.equal(api.idOnline.value, false)
+  assert.equal(api.relayOnline.value, null)
+  assert.equal(api.activeConnections.value, 0)
+  assert.equal(api.loading.value, false)
+})
+
+test('server health does not mask or unmount the relay metrics during polling', () => {
+  const template = serverHealthSource.split('<script>')[0]
+  assert.doesNotMatch(template, /v-loading/)
+  assert.doesNotMatch(template, /v-if="loading"|v-else-if="loading"/)
+  assert.match(template, /v-else-if="!hasSettled"/)
+  assert.match(template, /v-if="error"/)
+  assert.match(template, /class="sessions-bw-row"/)
+})
+
 test('the dashboard load failure does not log the raw axios error', async () => {
   const ctx = dashboardFixture(
     async () => { throw axiosErrorWithSecrets() },
@@ -739,6 +794,30 @@ test('build history loads and polls using the selected server sort and page', as
   assert.equal(requests.length, 2, 'poll must not supersede an explicit page/sort load')
 })
 
+
+test('build history skips overlapping silent polls without blocking explicit loads', async () => {
+  const pending = []
+  const ctx = customClientFixture({
+    list: () => new Promise(resolve => pending.push(resolve)),
+  })
+  const poll = ctx.api.loadBuilds(true)
+  assert.equal(ctx.loading.value, false)
+  assert.equal(await ctx.api.loadBuilds(true), null)
+  assert.equal(pending.length, 1)
+  const manual = ctx.api.loadBuilds()
+  assert.equal(pending.length, 2)
+  assert.equal(await ctx.api.loadBuilds(true), null)
+  pending[1]({ data: { list: [{ id: 2 }], total: 1 } })
+  await manual
+  pending[0]({ data: { list: [{ id: 1 }], total: 1 } })
+  await poll
+  assert.equal(ctx.builds.value[0].id, 2)
+  const next = ctx.api.loadBuilds(true)
+  assert.equal(pending.length, 3)
+  pending[2]({ data: { list: [{ id: 3 }], total: 1 } })
+  await next
+  assert.equal(ctx.builds.value[0].id, 3)
+})
 
 test('build history marks failed sorted loads and clears the error after retry', async () => {
   let fail = false
