@@ -7,7 +7,7 @@ test('status changes are submitted without mutating the confirmed row; duplicate
   const pending = new Set()
   let resolve
   const first = requestStatusChange(row, 2, pending, payload => {
-    assert.deepEqual(payload, { ...row, status: 2 })
+    assert.deepEqual(payload, { id: row.id, status: 2 })
     return new Promise(r => { resolve = r })
   })
   assert.equal(row.status, 1)

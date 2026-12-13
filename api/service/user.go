@@ -290,6 +290,28 @@ func (us *UserService) Update(u *model.User) error {
 	return DB.Model(u).Updates(u).Error
 }
 
+// UpdateStatus writes only the requested availability field. An old UI row must
+// not overwrite a newer username, group, role, or authentication configuration.
+func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
+	if id == 0 || (status != model.COMMON_STATUS_ENABLE && status != model.COMMON_STATUS_DISABLED) {
+		return errors.New("invalid account status")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		adminCount, err := us.getAdminUserCountTx(tx)
+		if err != nil {
+			return err
+		}
+		var user model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, id).Error; err != nil {
+			return err
+		}
+		if us.IsAdmin(&user) && adminCount <= 1 && status == model.COMMON_STATUS_DISABLED {
+			return errors.New("The last admin user cannot be disabled or demoted")
+		}
+		return tx.Model(&user).Update("status", status).Error
+	})
+}
+
 // FlushToken token
 func (us *UserService) FlushToken(u *model.User) error {
 	return DB.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error

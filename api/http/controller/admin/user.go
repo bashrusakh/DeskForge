@@ -155,6 +155,33 @@ func (ct *User) Update(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+// UpdateStatus changes account availability without rewriting profile or role fields.
+// @Tags
+// @Accept json
+// @Produce json
+// @Param body body admin.UserStatusForm true "Account status update"
+// @Success 200 {object} response.Response
+// @Router /admin/user/status [post]
+// @Security token
+func (ct *User) UpdateStatus(c *gin.Context) {
+	f := &admin.UserStatusForm{}
+	if err := c.ShouldBindJSON(f); err != nil || f.Id == 0 ||
+		(f.Status != model.COMMON_STATUS_ENABLE && f.Status != model.COMMON_STATUS_DISABLED) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	current := service.AllService.UserService.CurUser(c)
+	if current == nil || current.Id == 0 || !service.AllService.UserService.IsAdmin(current) || current.Id == f.Id {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+		return
+	}
+	if err := service.AllService.UserService.UpdateStatus(f.Id, f.Status); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+": "+err.Error())
+		return
+	}
+	response.Success(c, nil)
+}
+
 // Delete
 // @Tags
 // @Summary

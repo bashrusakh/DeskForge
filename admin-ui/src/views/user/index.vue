@@ -100,7 +100,7 @@
   import { useRepositories, useDel, useToEditOrAdd, useChangePwd } from '@/views/user/composables'
   import { T } from '@/utils/i18n'
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
-  import { update } from '@/api/user'
+  import { updateStatus } from '@/api/user'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { onMounted, reactive, watch } from 'vue'
   import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
@@ -168,7 +168,7 @@
         if (!confirmed) return
       }
       if (!canManage(row)) return
-      if (await requestStatusChange(row, next, pendingStatus, update)) {
+      if (await requestStatusChange(row, next, pendingStatus, updateStatus)) {
         row.status = next
         ElMessage.success(T('OperationSuccess'))
         await getList()
