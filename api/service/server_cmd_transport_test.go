@@ -93,6 +93,35 @@ func TestServerCommandFallbackDoesNotReplay(t *testing.T) {
 			t.Fatalf("fallback: got=%q err=%v networks=%v", got, err, networks)
 		}
 	})
+	t.Run("no fallback after sending command", func(t *testing.T) {
+		client, server := net.Pipe()
+		defer server.Close()
+		sent := make(chan string, 1)
+		go func() {
+			defer server.Close()
+			buf := make([]byte, len("ml Y"))
+			if _, err := io.ReadFull(server, buf); err == nil {
+				sent <- string(buf)
+			}
+		}()
+		calls := 0
+		dial := func(network, address string, timeout time.Duration) (net.Conn, error) {
+			calls++
+			return &commandReadFailure{Conn: client}, nil
+		}
+		got, err := sendServerCommand(21117, "ml Y", dial)
+		if err == nil || got != "" || calls != 1 {
+			t.Fatalf("read failure replayed or returned partial response: calls=%d err=%v", calls, err)
+		}
+		select {
+		case cmd := <-sent:
+			if cmd != "ml Y" {
+				t.Fatalf("unexpected command: %q", cmd)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("command was not sent")
+		}
+	})
 	t.Run("no fallback after connection", func(t *testing.T) {
 		client, server := net.Pipe()
 		_ = server.Close()
@@ -106,4 +135,12 @@ func TestServerCommandFallbackDoesNotReplay(t *testing.T) {
 			t.Fatalf("failed exchange replayed: calls=%d err=%v", calls, err)
 		}
 	})
+}
+
+type commandReadFailure struct {
+	net.Conn
+}
+
+func (c *commandReadFailure) Read(p []byte) (int, error) {
+	return copy(p, "partial"), io.ErrUnexpectedEOF
 }
