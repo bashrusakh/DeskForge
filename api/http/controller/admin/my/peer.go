@@ -65,7 +65,7 @@ func (ct *Peer) List(c *gin.Context) {
 		if query.Uuids != "" {
 			tx.Where("uuid in (?)", query.Uuids)
 		}
-		tx.Order(order)
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }

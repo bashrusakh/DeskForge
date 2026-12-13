@@ -93,7 +93,7 @@ func (ct *Group) List(c *gin.Context) {
 		return
 	}
 	res := service.AllService.GroupService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
-		tx.Order(order)
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }

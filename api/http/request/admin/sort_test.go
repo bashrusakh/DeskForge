@@ -59,7 +59,7 @@ func TestUserOrderBeforePagination(t *testing.T) {
 	}
 	for page, want := range [][]string{{"test-c", "test-b"}, {"test-d", "test-a"}} {
 		tx := db.Model(&model.User{}).Where("username LIKE ?", "test-%")
-		tx.Order(order)
+		tx.Clauses(order)
 		var total int64
 		if err := tx.Count(&total).Error; err != nil || total != 4 {
 			t.Fatalf("count = %d, err = %v", total, err)
@@ -115,7 +115,7 @@ func TestPeerOrderUsesNumericTimestampAndStringID(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rows []model.Peer
-		if err := db.Where("user_id = ?", 1).Order(order).Find(&rows).Error; err != nil {
+		if err := db.Where("user_id = ?", 1).Clauses(order).Find(&rows).Error; err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != len(tc.want) {

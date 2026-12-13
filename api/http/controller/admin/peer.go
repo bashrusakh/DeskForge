@@ -124,7 +124,7 @@ func (ct *Peer) List(c *gin.Context) {
 		if query.Alias != "" {
 			tx.Where("alias like ?", "%"+query.Alias+"%")
 		}
-		tx.Order(order)
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }

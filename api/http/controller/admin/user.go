@@ -101,7 +101,7 @@ func (ct *User) List(c *gin.Context) {
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+query.Username+"%")
 		}
-		tx.Order(order)
+		tx.Clauses(order)
 	})
 	response.Success(c, res)
 }
