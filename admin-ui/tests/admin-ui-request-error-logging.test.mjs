@@ -282,6 +282,7 @@ function customClientFixture (apis) {
     fetchConfig: apis.fetchConfig,
     applyServerConfigDefaults: () => {},
     builds: ref([]),
+    buildHistoryError: ref(false),
     total: ref(0),
     loading: ref(false),
     presets: ref([]),
@@ -291,6 +292,7 @@ function customClientFixture (apis) {
     publicApiServerMissing: ref(false),
     page: ref(1),
     pageSize: ref(10),
+    buildSortOrder: ref('desc'),
     // State the preset loader touches.
     form: reactive({}),
     formRef: ref(null),
@@ -700,4 +702,55 @@ test('a non-axios failure still logs a bounded diagnostic with its message', asy
   const rendered = serializedLogs(ctx.calls)
   assert.ok(rendered.includes('boom in list'),
     `the bounded diagnostic must carry the message, got: ${rendered}`)
+})
+
+test('build history loads and polls using the selected server sort and page', async () => {
+  const requests = []
+  const ctx = customClientFixture({
+    list: async params => {
+      requests.push(params)
+      return { data: { list: [{ id: 1 }], total: 25 } }
+    },
+    listPresets: async () => ({}),
+    removePreset: async () => ({}),
+    remove: async () => ({}),
+    fetchConfig: async () => ({}),
+  })
+  ctx.buildSortOrder.value = 'asc'
+  ctx.page.value = 2
+  await ctx.api.loadBuilds()
+  await ctx.api.loadBuilds(true)
+  assert.equal(requests.length, 2)
+  for (const params of requests) {
+    assert.equal(params.sort_by, 'created_at')
+    assert.equal(params.sort_order, 'asc')
+    assert.equal(params.page, 2)
+    assert.equal(params.page_size, 10)
+  }
+  ctx.loading.value = true
+  await ctx.api.loadBuilds(true)
+  assert.equal(requests.length, 2, 'poll must not supersede an explicit page/sort load')
+})
+
+
+test('build history marks failed sorted loads and clears the error after retry', async () => {
+  let fail = false
+  const ctx = customClientFixture({
+    list: async () => {
+      if (fail) throw new Error('unavailable')
+      return { data: { list: [{ id: 1 }], total: 25 } }
+    },
+  })
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, false)
+  fail = true
+  ctx.page.value = 2
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, true)
+  assert.equal(ctx.loading.value, false)
+  assert.equal(ctx.page.value, 2)
+  fail = false
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, false)
+  assert.equal(ctx.page.value, 2)
 })
