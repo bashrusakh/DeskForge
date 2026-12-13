@@ -395,7 +395,7 @@ func (os *OauthService) InfoByOp(op string) *model.Oauth {
 }
 
 // CountBoundUsers — сколько аккаунтов привязано к OAuth-провайдеру (по op).
-// Используется перед удалением провайдера (PLAN §6, AU-L-007): нельзя сносить
+// Используется перед удалением провайдера: нельзя сносить
 // провайдер, через который пользователи входят, не осиротив их способ логина.
 func (os *OauthService) CountBoundUsers(op string) int64 {
 	var n int64
@@ -421,18 +421,26 @@ func (os *OauthService) constructScopes(scopes string) []string {
 	return strings.Split(scopes, ",")
 }
 
-func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.OauthList) {
-	res = &model.OauthList{}
+func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.OauthList {
+	res, _ := os.ListChecked(page, pageSize, where)
+	return res
+}
+
+func (os *OauthService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.OauthList, error) {
+	res := &model.OauthList{Oauths: []*model.Oauth{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.Oauth{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Oauths)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Oauths).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // GetTypeByOp opOauthType

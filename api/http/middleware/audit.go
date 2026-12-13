@@ -13,8 +13,8 @@ import (
 
 const auditParamsMaxLen = 2000
 
-// ServerCmdAudit — middleware журналирования админских server-команд
-// (PLAN §6, AU-S-001). Ставится ПОСЛЕ авторизации (curUser уже в контексте) на
+// ServerCmdAudit — middleware журналирования админских server-команд.
+// Ставится ПОСЛЕ авторизации (curUser уже в контексте) на
 // мутирующие маршруты /rustdesk/*. Пишет запись после обработки: кто, метод,
 // путь, тело запроса (усечённое), IP и итоговый HTTP-статус.
 func ServerCmdAudit() gin.HandlerFunc {

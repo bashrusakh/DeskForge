@@ -9,10 +9,10 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-body" :title="T('OAuthProvidersTitle')" :subtitle="String(listRes.total)">
+    <page-section class="list-body" :title="T('OAuthProvidersTitle')" :subtitle="listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled" @click="bulkDel">
+          <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
@@ -20,6 +20,8 @@
       <data-table
           :data="listRes.list"
           :loading="listRes.loading"
+          :error="listRes.error"
+          @retry="getList"
           selectable
           row-key="id"
           :columns="[
@@ -135,6 +137,7 @@
   import { handleClipboard } from '@/utils/clipboard'
   import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
+  import { createLatestListLoader } from '@/utils/serverSort.mjs'
   import { CopyDocument } from '@element-plus/icons-vue'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
@@ -150,7 +153,7 @@
   }
 
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
@@ -162,15 +165,7 @@
     { value: 'linuxdo', label: 'LinuxDo' },
     { value: 'oidc', label: 'OIDC' },
   ]
-  const getList = async () => {
-    listRes.loading = true
-    const res = await list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, list)
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()

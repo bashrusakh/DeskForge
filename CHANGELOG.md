@@ -2,6 +2,11 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-13
+
+- Removed the frozen reference directories `rdgen/`, `win-builder/` and `offline-kit/`;
+  see [the fork guide](docs/FORKS-AND-PINS.md) for where to find them in history.
+
 ## 2026-12-12
 
 - Added the published-image installer and root Compose deployment. GHCR publishes native
