@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -188,6 +189,9 @@ func (s *AddressBookService) UpdateAll(u *model.AddressBook) error {
 
 // ShareByWebClient
 func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
+	if m == nil || !model.ValidShareDuration(m.Expire) {
+		return errors.New("invalid share duration")
+	}
 	m.ShareToken = uuid.New().String()
 	return DB.Create(m).Error
 }
