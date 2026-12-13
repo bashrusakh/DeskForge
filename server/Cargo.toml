@@ -27,7 +27,7 @@ rust-ini = "0.18"
 minreq = { version = "2.4", features = ["punycode"] }
 machine-uid = "0.2"
 mac_address = "1.1.5"
-whoami = "1.2"
+whoami = "2.0"
 base64 = "0.13"
 axum = { version = "0.5", features = ["headers"] }
 sqlx = { version = "0.6", features = [ "runtime-tokio-rustls", "sqlite", "macros", "chrono", "json" ] }
