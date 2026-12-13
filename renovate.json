@@ -124,6 +124,46 @@
       ],
       "versioning": "node",
       "groupName": "Node.js toolchain"
+    },
+    {
+      "description": "Automerge stable library patch releases after CI and a three-day release age",
+      "matchDatasources": [
+        "go",
+        "crate",
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "matchCurrentVersion": "/^v?[1-9]\\d*\\./",
+      "minimumReleaseAge": "3 days",
+      "internalChecksFilter": "strict",
+      "automerge": true
+    },
+    {
+      "description": "Keep optional legacy web client updates and shared-library pins manual",
+      "matchFileNames": [
+        "api/resources/web/js/**",
+        "libs/hbb_common/**"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Automerge lockfile maintenance only for the tested admin UI and server",
+      "matchManagers": [
+        "npm",
+        "cargo"
+      ],
+      "matchFileNames": [
+        "admin-ui/package.json",
+        "admin-ui/package-lock.json",
+        "server/Cargo.toml",
+        "server/Cargo.lock"
+      ],
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "automerge": true
     }
   ],
   "customManagers": [
@@ -142,5 +182,15 @@
   ],
   "postUpdateOptions": [
     "gomodTidy"
-  ]
+  ],
+  "automergeType": "pr",
+  "platformAutomerge": false,
+  "automergeStrategy": "squash",
+  "ignoreTests": false,
+  "internalChecksAsSuccess": false,
+  "separateMinorPatch": true,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false
+  }
 }
