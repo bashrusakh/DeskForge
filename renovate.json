@@ -87,7 +87,9 @@
       "matchPackageNames": [
         "node"
       ],
-      "groupName": "Node.js toolchain"
+      "groupName": "Node.js toolchain",
+      "versioning": "node",
+      "versionCompatibility": "^(?<version>[^-]+)(?<compatibility>-.*)?$"
     },
     {
       "matchManagers": [
@@ -112,6 +114,16 @@
         "ghcr.io/bashrusakh/deskforge"
       ],
       "enabled": false
+    },
+    {
+      "matchDatasources": [
+        "node-version"
+      ],
+      "matchPackageNames": [
+        "node"
+      ],
+      "versioning": "node",
+      "groupName": "Node.js toolchain"
     }
   ],
   "customManagers": [

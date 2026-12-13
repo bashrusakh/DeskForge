@@ -113,4 +113,46 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	if got := service.AllService.UserService.InfoByUsername("bad-account"); got.Id != 0 {
 		t.Fatal("invalid password left a user record behind")
 	}
+	adminFlag := true
+	actor := &model.User{Username: "actor", IsAdmin: &adminFlag, Status: model.COMMON_STATUS_ENABLE, GroupId: 1}
+	if err := db.Create(actor).Error; err != nil {
+		t.Fatal(err)
+	}
+	disabledAdmin := &model.User{Username: "disabled-admin", IsAdmin: &adminFlag, Status: model.COMMON_STATUS_DISABLED, GroupId: 1}
+	if err := db.Create(disabledAdmin).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The service must reject disabling the only enabled admin even if a
+	// disabled admin account exists; the controller also rejects self-actions.
+	if err := service.AllService.UserService.UpdateStatus(actor.Id, model.COMMON_STATUS_DISABLED); err == nil {
+		t.Fatal("disabled administrator was counted as an available administrator")
+	}
+	if err := service.AllService.UserService.UpdateStatus(disabledAdmin.Id, model.COMMON_STATUS_ENABLE); err != nil {
+		t.Fatalf("re-enabling administrator failed: %v", err)
+	}
+	if err := service.AllService.UserService.UpdateStatus(disabledAdmin.Id, model.COMMON_STATUS_DISABLED); err != nil {
+		t.Fatalf("disabling a second administrator failed: %v", err)
+	}
+	if err := db.Model(sso).Updates(map[string]interface{}{"nickname": "updated elsewhere", "group_id": 9}).Error; err != nil {
+		t.Fatal(err)
+	}
+	body := func(id uint, status int) string {
+		b, _ := json.Marshal(map[string]interface{}{"id": id, "status": status, "nickname": "stale", "group_id": 1})
+		return string(b)
+	}
+	if code := call(ct.UpdateStatus, body(sso.Id, 2), actor); code != 0 {
+		t.Fatalf("status-only update returned code %d", code)
+	}
+	got := service.AllService.UserService.InfoById(sso.Id)
+	if got.Status != model.COMMON_STATUS_DISABLED || got.Nickname != "updated elsewhere" || got.GroupId != 9 {
+		t.Fatalf("status update changed unrelated fields: %+v", got)
+	}
+	for _, req := range []struct{ id uint; status int; current *model.User }{
+		{actor.Id, 2, actor}, {sso.Id, 99, actor}, {sso.Id, 1, local}, {999999, 2, actor},
+	} {
+		if code := call(ct.UpdateStatus, body(req.id, req.status), req.current); code == 0 {
+			t.Fatal("invalid or unauthorized status update succeeded")
+		}
+	}
+
 }
