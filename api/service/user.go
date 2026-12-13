@@ -231,47 +231,36 @@ func (us *UserService) Logout(u *model.User, token string) error {
 
 // Delete oauth
 func (us *UserService) Delete(u *model.User) error {
-	tx := DB.Begin()
-
-	userCount, err := us.getAdminUserCountTx(tx)
-	if err != nil {
-		tx.Rollback()
+	if u == nil || u.Id == 0 {
+		return errors.New("invalid account")
+	}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		current, counts, err := us.lockAccountMutation(tx, u.Id)
+		if err != nil {
+			return err
+		}
+		if err := us.checkAdminTransition(current, counts, false, current.Status); err != nil {
+			return err
+		}
+		if err := tx.Delete(current).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.UserThird{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBook{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error
+	}); err != nil {
 		return err
 	}
-	if userCount <= 1 && us.IsAdmin(u) {
-		tx.Rollback()
-		return errors.New("The last admin user cannot be deleted")
-	}
-
-	if err := tx.Delete(u).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	//  OAuth 
-	if err := tx.Where("user_id = ?", u.Id).Delete(&model.UserThird{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	//  ab
-	if err := tx.Where("user_id = ?", u.Id).Delete(&model.AddressBook{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	//  abc
-	if err := tx.Where("user_id = ?", u.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	//  abcr
-	if err := tx.Where("user_id = ?", u.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	tx.Commit()
-	// peer
+	// Preserve existing best-effort peer unlink after a successful commit.
 	if err := AllService.PeerService.EraseUserId(u.Id); err != nil {
 		Logger.Warn("User deleted successfully, but failed to unlink peer.")
-		return nil
 	}
 	return nil
 }
@@ -287,16 +276,31 @@ func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
 }
 
 func (us *UserService) Update(u *model.User) error {
-	currentUser := us.InfoById(u.Id)
-	//  IsAdmin пјЊ
-	if us.IsAdmin(currentUser) {
-		adminCount := us.getAdminUserCount()
-		// пјЊ
-		if adminCount <= 1 && (!us.IsAdmin(u) || u.Status == model.COMMON_STATUS_DISABLED) {
-			return errors.New("The last admin user cannot be disabled or demoted")
-		}
+	if u == nil || u.Id == 0 {
+		return errors.New("invalid account")
 	}
-	return DB.Model(u).Updates(u).Error
+	// A zero status or nil role is omitted by the existing struct-update
+	// contract. Validate explicit status values without changing that contract.
+	if u.Status != 0 && u.Status != model.COMMON_STATUS_ENABLE && u.Status != model.COMMON_STATUS_DISABLED {
+		return errors.New("invalid account status")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		current, counts, err := us.lockAccountMutation(tx, u.Id)
+		if err != nil {
+			return err
+		}
+		nextAdmin, nextStatus := us.IsAdmin(current), current.Status
+		if u.IsAdmin != nil {
+			nextAdmin = *u.IsAdmin
+		}
+		if u.Status != 0 {
+			nextStatus = u.Status
+		}
+		if err := us.checkAdminTransition(current, counts, nextAdmin, nextStatus); err != nil {
+			return err
+		}
+		return tx.Model(current).Updates(u).Error
+	})
 }
 
 // UpdateStatus writes only the requested availability field. An old UI row must
@@ -306,28 +310,14 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 		return errors.New("invalid account status")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		// Lock all admin rows, including disabled ones, before changing status.
-		// A disabled administrator cannot substitute for the last active one.
-		var admins []model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("is_admin = ?", true).Order("id ASC").Find(&admins).Error; err != nil {
+		current, counts, err := us.lockAccountMutation(tx, id)
+		if err != nil {
 			return err
 		}
-		activeAdmins := 0
-		for _, admin := range admins {
-			if admin.Status == model.COMMON_STATUS_ENABLE {
-				activeAdmins++
-			}
-		}
-		var user model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, id).Error; err != nil {
+		if err := us.checkAdminTransition(current, counts, us.IsAdmin(current), status); err != nil {
 			return err
 		}
-		if us.IsAdmin(&user) && user.Status == model.COMMON_STATUS_ENABLE &&
-			activeAdmins <= 1 && status == model.COMMON_STATUS_DISABLED {
-			return errors.New("The last active admin user cannot be disabled")
-		}
-		return tx.Model(&user).Update("status", status).Error
+		return tx.Model(current).Update("status", status).Error
 	})
 }
 
@@ -374,7 +364,7 @@ func (us *UserService) UpdatePassword(u *model.User, password string) error {
 
 // IsAdmin 
 func (us *UserService) IsAdmin(u *model.User) bool {
-	return u != nil && *u.IsAdmin
+	return u != nil && u.IsAdmin != nil && *u.IsAdmin
 }
 
 // RouteNames
@@ -592,29 +582,49 @@ func (us *UserService) getUserCount() int64 {
 	return count
 }
 
-// helper functions, getAdminUserCount
-func (us *UserService) getAdminUserCount() int64 {
-	var count int64
-	DB.Model(&model.User{}).Where("is_admin = ?", true).Count(&count)
-	return count
+type adminCounts struct {
+	total  int
+	active int
 }
 
-// helper functions, getAdminUserCountTx — counted inside a transaction for atomicity
-func (us *UserService) getAdminUserCountTx(tx *gorm.DB) (int64, error) {
-	// Lock the admin rows FOR UPDATE so a concurrent delete cannot read the same
-	// count and also proceed. We Find() rows and count in Go instead of COUNT(*):
-	// clause.Locking on an aggregate breaks Postgres
-	// (ERROR: FOR UPDATE is not allowed with aggregate functions).
-	// On SQLite the row-lock hint is a no-op, but the DB is opened with
-	// _txlock=immediate (see api/lib/orm/sqlite.go) so every transaction takes the
-	// write lock at BEGIN, serializing writers and closing the same race.
+// lockAccountMutation is shared by deletion, full updates and status changes.
+// Lock all administrator rows in the same order before reading the target.
+// Count rows in Go rather than applying FOR UPDATE to an aggregate (Postgres).
+// SQLite serializes writers using BEGIN IMMEDIATE in the production ORM.
+func (us *UserService) lockAccountMutation(tx *gorm.DB, id uint) (*model.User, adminCounts, error) {
 	var admins []model.User
+	var counts adminCounts
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("is_admin = ?", true).
-		Find(&admins).Error; err != nil {
-		return 0, err
+		Where("is_admin = ?", true).Order("id ASC").Find(&admins).Error; err != nil {
+		return nil, counts, err
 	}
-	return int64(len(admins)), nil
+	counts.total = len(admins)
+	for _, admin := range admins {
+		if admin.Status == model.COMMON_STATUS_ENABLE {
+			counts.active++
+		}
+	}
+	var current model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
+		return nil, counts, err
+	}
+	return &current, counts, nil
+}
+
+func (us *UserService) checkAdminTransition(current *model.User, counts adminCounts, nextAdmin bool, nextStatus model.StatusCode) error {
+	if !us.IsAdmin(current) {
+		return nil
+	}
+	if current.Status == model.COMMON_STATUS_ENABLE &&
+		(!nextAdmin || nextStatus != model.COMMON_STATUS_ENABLE) && counts.active <= 1 {
+		return errors.New("The last active admin user cannot be disabled, demoted or deleted")
+	}
+	// Also preserve the existing protection for the last administrator role
+	// in a legacy database that already has no enabled administrator.
+	if !nextAdmin && counts.total <= 1 {
+		return errors.New("The last admin user cannot be demoted or deleted")
+	}
+	return nil
 }
 
 // UserTokenExpireTimestamp token
