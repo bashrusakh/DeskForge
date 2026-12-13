@@ -92,9 +92,13 @@ func (ct *Group) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res := service.AllService.GroupService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.GroupService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 	response.Success(c, res)
 }
 

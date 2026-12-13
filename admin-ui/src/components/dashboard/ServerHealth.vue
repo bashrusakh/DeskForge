@@ -6,25 +6,25 @@
       <div class="card status-card">
         <div class="card-body">
           <div class="status-left">
-            <connection-pulse :status="idOnline ? 'online' : 'offline'" />
+            <connection-pulse :status="probeStatus(idOnline)" />
             <div class="status-info">
               <div class="status-title">ID Server</div>
-              <div class="status-addr">127.0.0.1:{{ idPort }}</div>
+              <div class="status-addr">{{ T('LocalControlPort') }}: {{ idPort ?? '—' }}</div>
             </div>
           </div>
-          <span class="status-badge" :class="idOnline ? 'online' : 'offline'">{{ idOnline ? 'Online' : 'Offline' }}</span>
+          <span class="status-badge" :class="probeStatus(idOnline)">{{ T(probeLabel(idOnline)) }}</span>
         </div>
       </div>
       <div class="card status-card">
         <div class="card-body">
           <div class="status-left">
-            <connection-pulse :status="relayOnline ? 'online' : 'offline'" />
+            <connection-pulse :status="probeStatus(relayOnline)" />
             <div class="status-info">
               <div class="status-title">Relay Server</div>
-              <div class="status-addr">127.0.0.1:{{ relayPort }}</div>
+              <div class="status-addr">{{ T('LocalControlPort') }}: {{ relayPort ?? '—' }}</div>
             </div>
           </div>
-          <span class="status-badge" :class="relayOnline ? 'online' : 'offline'">{{ relayOnline ? 'Online' : 'Offline' }}</span>
+          <span class="status-badge" :class="probeStatus(relayOnline)">{{ T(probeLabel(relayOnline)) }}</span>
         </div>
       </div>
     </div>
@@ -32,7 +32,7 @@
     <div class="card">
       <div class="card-header">
         <span>Relay Activity</span>
-        <span class="pulse-label" v-if="loading">Loading...</span>
+        <span class="pulse-label" v-if="loading">{{ T('DashboardLoading') }}</span>
         <span class="pulse-label error" v-else-if="error">
           <span class="pulse-dot-sm error"></span>
           {{ T('FailedToLoad') }}
@@ -43,10 +43,13 @@
         </span>
       </div>
       <div class="card-body" v-loading="loading">
+        <div v-if="loading" role="status">{{ T('DashboardLoading') }}</div>
+        <div v-else-if="error" role="status">{{ T('FailedToLoad') }}</div>
+        <template v-else>
         <div class="sessions-bw-row">
           <div>
             <div class="stat-label-sm">Active Sessions</div>
-            <div class="big-number">{{ activeConnections }}</div>
+            <div class="big-number">{{ activeConnections ?? '—' }}</div>
           </div>
           <div>
             <div class="stat-label-sm">Live Bandwidth</div>
@@ -54,30 +57,30 @@
               <div class="bw-row">
                 <div class="bw-label">
                   <span>TOTAL</span>
-                  <span>{{ totalBW > 0 ? `${fmtKbps(currentTotalKbps)} / ${fmtMbps(totalBW)}` : fmtKbps(currentTotalKbps) }}</span>
+                  <span>{{ fmtKbps(currentTotalKbps) }} / {{ fmtMbps(totalBW) }}</span>
                 </div>
-                <div v-if="totalBW > 0" class="bw-track">
+                <div v-if="totalBW > 0 && currentTotalKbps !== null" class="bw-track">
                   <div class="bw-fill bw-total" :style="{ width: bwPct(currentTotalKbps, totalBW) + '%' }"></div>
                 </div>
               </div>
               <div class="bw-row">
                 <div class="bw-label">
                   <span>PEAK / CONN</span>
-                  <span>{{ singleBW > 0 ? `${fmtKbps(currentPeakKbps)} / ${fmtMbps(singleBW)}` : fmtKbps(currentPeakKbps) }}</span>
+                  <span>{{ fmtKbps(currentPeakKbps) }} / {{ fmtMbps(singleBW) }}</span>
                 </div>
-                <div v-if="singleBW > 0" class="bw-track">
+                <div v-if="singleBW > 0 && currentPeakKbps !== null" class="bw-track">
                   <div class="bw-fill bw-single" :style="{ width: bwPct(currentPeakKbps, singleBW) + '%' }"></div>
                 </div>
               </div>
-              <div v-if="limitSpeed > 0" class="bw-footnote">
-                Downgrade threshold: {{ fmtMbps(limitSpeed) }}
+              <div class="bw-footnote">
+                Reduced speed limit: {{ fmtMbps(limitSpeed) }}
               </div>
             </div>
           </div>
         </div>
 
-        <div v-if="!relayOnline && !loading" class="top-connections-empty">
-          {{ T('RelayOffline') }}
+        <div v-if="usage === null" class="top-connections-empty" role="status">
+          {{ T('DashboardTelemetryUnavailable') }}
         </div>
         <div v-else-if="usage.length" class="top-connections">
           <div class="top-connections-header">
@@ -100,8 +103,9 @@
           <span v-if="extraCount > 0" class="top-more">+ {{ extraCount }} more connections</span>
         </div>
         <div v-else class="top-connections-empty">
-          {{ T('NoData') }}
+          {{ T('DashboardNoConnections') }}
         </div>
+        </template>
       </div>
       <div class="card-footer">
         <div class="timer">
@@ -110,7 +114,7 @@
         </div>
         <div class="footer-actions">
           <router-link to="/admin/server/cmd" class="btn-link">All connections →</router-link>
-          <button class="btn" @click="refreshNow">
+          <button class="btn" :disabled="loading" @click="refreshNow">
             <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 4v6h6M19 16v-6h-6"/><path d="M17.2 6.8a8 8 0 00-14.4 0M2.8 13.2a8 8 0 0014.4 0"/></svg>
             Refresh
           </button>
@@ -125,50 +129,64 @@ import { defineComponent, ref, onMounted, onUnmounted } from 'vue'
 import { health as fetchHealth } from '@/api/dashboard'
 import { T } from '@/utils/i18n'
 import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
+import { probeStatus, probeLabel, knownNumber } from '@/utils/dashboardState'
 
 export default defineComponent({
   name: 'ServerHealth',
   components: { ConnectionPulse },
   setup () {
     const REFRESH_SECONDS = 15
-    const idOnline = ref(false)
-    const relayOnline = ref(false)
-    const activeConnections = ref(0)
-    const totalBW = ref(0)
-    const singleBW = ref(0)
-    const limitSpeed = ref(0)
-    const currentTotalKbps = ref(0)
-    const currentPeakKbps = ref(0)
-    const usage = ref([])
+    const idOnline = ref(null)
+    const relayOnline = ref(null)
+    const activeConnections = ref(null)
+    const totalBW = ref(null)
+    const singleBW = ref(null)
+    const limitSpeed = ref(null)
+    const currentTotalKbps = ref(null)
+    const currentPeakKbps = ref(null)
+    const usage = ref(null)
     const extraCount = ref(0)
-    const loading = ref(true)
+    const loading = ref(false)
     const error = ref(false)
-    const idPort = ref(21115)
-    const relayPort = ref(21117)
+    const idPort = ref(null)
+    const relayPort = ref(null)
     const countdown = ref(REFRESH_SECONDS)
 
     let tickInterval = null
 
+    const clearSnapshot = () => {
+      idOnline.value = relayOnline.value = null
+      idPort.value = relayPort.value = null
+      activeConnections.value = totalBW.value = singleBW.value = limitSpeed.value = null
+      currentTotalKbps.value = currentPeakKbps.value = null
+      usage.value = null
+      extraCount.value = 0
+    }
+
     const load = async () => {
+      if (loading.value) return
+      loading.value = true
+      error.value = false
+      clearSnapshot()
       try {
         const res = await fetchHealth()
-        const d = res.data || {}
-        idOnline.value = !!d.id_server?.online
-        relayOnline.value = !!d.relay_server?.online
-        if (d.id_server?.port) idPort.value = d.id_server.port
-        if (d.relay_server?.port) relayPort.value = d.relay_server.port
-        activeConnections.value = d.active_connections || 0
-        totalBW.value = d.total_bandwidth || 0
-        singleBW.value = d.single_bandwidth || 0
-        limitSpeed.value = d.limit_speed || 0
-        currentTotalKbps.value = d.current_total_kbps || 0
-        currentPeakKbps.value = d.current_peak_kbps || 0
-        usage.value = d.usage || []
-        extraCount.value = Math.max(0, activeConnections.value - usage.value.length)
-        error.value = false
+        const d = res?.data
+        if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('Invalid health response')
+        idOnline.value = typeof d.id_server?.online === 'boolean' ? d.id_server.online : null
+        relayOnline.value = typeof d.relay_server?.online === 'boolean' ? d.relay_server.online : null
+        idPort.value = knownNumber(d.id_server?.port)
+        relayPort.value = knownNumber(d.relay_server?.port)
+        activeConnections.value = knownNumber(d.active_connections)
+        totalBW.value = knownNumber(d.total_bandwidth)
+        singleBW.value = knownNumber(d.single_bandwidth)
+        limitSpeed.value = knownNumber(d.limit_speed)
+        currentTotalKbps.value = knownNumber(d.current_total_kbps)
+        currentPeakKbps.value = knownNumber(d.current_peak_kbps)
+        usage.value = activeConnections.value !== null && Array.isArray(d.usage) ? d.usage : null
+        extraCount.value = usage.value === null ? 0 : Math.max(0, activeConnections.value - usage.value.length)
       } catch (e) {
-        // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
         console.error('Failed to load server health:', e?.message || String(e))
+        clearSnapshot()
         error.value = true
       } finally {
         loading.value = false
@@ -182,7 +200,8 @@ export default defineComponent({
     }
 
     const fmtDuration = (seconds) => {
-      if (!seconds) return '-'
+      if (knownNumber(seconds) === null) return '—'
+      if (seconds < 60) return `${seconds}s`
       const h = Math.floor(seconds / 3600)
       const m = Math.floor((seconds % 3600) / 60)
       if (h > 0) return `${h}h ${m}m`
@@ -190,23 +209,26 @@ export default defineComponent({
     }
 
     const fmtTotal = (mb) => {
-      if (!mb) return '-'
+      if (knownNumber(mb) === null) return '—'
       if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB'
-      return Math.round(mb) + ' MB'
+      return Number(mb.toFixed(2)) + ' MB'
     }
 
     const fmtSpeed = (kbps) => {
-      if (!kbps) return '0 kb/s'
+      if (knownNumber(kbps) === null) return '—'
+      if (kbps === 0) return '0 kb/s'
       if (kbps >= 1024) return (kbps / 1024).toFixed(1) + ' Mb/s'
       return kbps.toFixed(1) + ' kb/s'
     }
 
     const fmtMbps = (v) => {
-      if (!v) return 'unlimited'
+      if (v === null) return '—'
+      if (v === 0) return '0 Mb/s'
       return v.toFixed(v < 10 ? 1 : 0) + ' Mb/s'
     }
 
     const fmtKbps = (kbps) => {
+      if (kbps === null) return '—'
       if (!kbps) return '0 kb/s'
       if (kbps >= 1024) return (kbps / 1024).toFixed(1) + ' Mb/s'
       return Math.round(kbps) + ' kb/s'
@@ -220,6 +242,7 @@ export default defineComponent({
     onMounted(() => {
       load()
       tickInterval = setInterval(() => {
+        if (loading.value) return
         if (countdown.value > 1) {
           countdown.value--
         } else {
@@ -239,7 +262,7 @@ export default defineComponent({
       currentTotalKbps, currentPeakKbps,
       idPort, relayPort,
       countdown, refreshNow,
-      fmtDuration, fmtTotal, fmtSpeed, fmtMbps, fmtKbps, bwPct, T,
+      fmtDuration, fmtTotal, fmtSpeed, fmtMbps, fmtKbps, bwPct, probeStatus, probeLabel, T,
     }
   },
 })
@@ -350,6 +373,11 @@ export default defineComponent({
   padding: 4px 10px;
   border-radius: 999px;
   flex-shrink: 0;
+}
+
+.status-badge.unknown {
+  background: var(--color-surface-2);
+  color: var(--color-muted);
 }
 
 .status-badge.online {

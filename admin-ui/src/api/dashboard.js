@@ -11,5 +11,6 @@ export function health () {
   return request({
     url: '/dashboard/health',
     method: 'get',
+    skipErrorMessage: true,
   })
 }

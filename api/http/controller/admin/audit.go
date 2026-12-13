@@ -40,7 +40,7 @@ func (a *Audit) ConnList(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res := service.AllService.AuditService.AuditConnList(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AuditService.AuditConnListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
 		}
@@ -49,6 +49,10 @@ func (a *Audit) ConnList(c *gin.Context) {
 		}
 		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load history")
+		return
+	}
 	response.Success(c, res)
 }
 
@@ -146,7 +150,7 @@ func (a *Audit) FileList(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res := service.AllService.AuditService.AuditFileList(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AuditService.AuditFileListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
 		}
@@ -155,6 +159,10 @@ func (a *Audit) FileList(c *gin.Context) {
 		}
 		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load history")
+		return
+	}
 	response.Success(c, res)
 }
 

@@ -1,5 +1,5 @@
 <template>
-  <span class="connection-pulse" :class="[`is-${status}`, { 'is-animated': animated }]" aria-hidden="true">
+  <span class="connection-pulse" :class="[`is-${status}`, { 'is-animated': animated && status === 'online' }]" aria-hidden="true">
     <span class="connection-pulse__core"></span>
   </span>
 </template>
@@ -8,7 +8,7 @@
   defineProps({
     status: {
       type: String,
-      default: 'online',
+      default: 'unknown',
     },
     animated: {
       type: Boolean,
@@ -19,7 +19,9 @@
 
 <style scoped lang="scss">
 .connection-pulse {
-  --pulse-color: var(--color-success);
+  --pulse-color: var(--color-muted);
+
+  &.is-online { --pulse-color: var(--color-success); }
   position: relative;
   display: inline-flex;
   width: 12px;
