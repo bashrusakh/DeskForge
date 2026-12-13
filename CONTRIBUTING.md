@@ -9,7 +9,7 @@ its tests; open work is tracked in [GitHub Issues](https://github.com/bashrusakh
 ## Where facts live (cross-link, do not copy)
 
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- monorepo layout and frozen-status labels → [AGENTS.md](AGENTS.md)
+- monorepo layout → [AGENTS.md](AGENTS.md)
 - schema/migration and dispatch contract → [API README](api/README.md); client builds → [Client Builder](github-build/README.md)
 - fork maintenance → [docs/FORKS-AND-PINS.md](docs/FORKS-AND-PINS.md); pin and patch record → [`libs/hbb_common/UPSTREAM.md`](libs/hbb_common/UPSTREAM.md)
 

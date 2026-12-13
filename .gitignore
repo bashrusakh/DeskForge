@@ -53,4 +53,4 @@ Thumbs.db
 
 # --- ЗАМЕТКИ ---
 # vendor/ (cargo) НЕ игнорируется здесь — он живёт в форке rustdesk, не в этом репо.
-# offline-kit/versions.env, freeze.sh, README.md — КОММИТЯТСЯ (не секреты).
+# offline-kit/ удалён; игнор offline-kit/artifacts/ оставлен для локальных копий.
