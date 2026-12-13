@@ -142,6 +142,13 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -f docker/Dockerfile -t deskforge:ci .
+      - name: Validate source Compose overlay
+        run: |
+          set -eu
+          cp .env.example .env
+          trap 'rm -f .env' EXIT
+          docker compose -f compose.yaml -f docker/compose.source.yaml config --quiet
+          test "$(docker compose -f compose.yaml -f docker/compose.source.yaml config --services)" = rustdesk
       - name: Standalone Compose and HTTPS listener smoke test
         run: |
           set -eu

@@ -232,6 +232,13 @@ From the repository root, set a unique nonempty `RUSTDESK_API_JWT_KEY` in `.env`
 source overlay uses `deskforge:source`, separate from the published image. Build and
 start commands are in [CONTRIBUTING.md, Dev Commands](../CONTRIBUTING.md#dev-commands).
 
+The source overlay builds the combined server/API/admin UI image only. Client
+builds use the GitHub provider described in [Client Builder](../github-build/README.md).
+If you previously started the retired local client builders manually, stop and
+remove those containers before upgrading. Keep the existing `rdgen-data` volume:
+it contains client build artifacts. Do not remove deployment volumes as part of
+this cleanup.
+
 `SOURCE_DATE_EPOCH` sets Rust build metadata; otherwise active builds use `unknown`.
 Wall-clock metadata is limited to local debug builds with
 `RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
