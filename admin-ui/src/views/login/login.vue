@@ -206,6 +206,7 @@
 
   onMounted(async () => {
     const code = getCode()
+    let allowAutoOIDC = true
     if (code) {
       // Do not race an OIDC callback exchange against a manual login.
       loginBusy.value = true
@@ -216,14 +217,15 @@
           acceptLogin(res)
           return
         }
-      } catch (_) {
-        // The request interceptor reports the error.
+      } catch (error) {
+        // The interceptor already displays the translated lockout message.
+        if (error?.code === 423) allowAutoOIDC = false
       } finally {
         loginBusy.value = false
       }
       removeCode()
     }
-    loadLoginOptions()
+    return loadLoginOptions(allowAutoOIDC)
   })
 
   const register = () => {

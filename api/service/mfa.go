@@ -174,6 +174,8 @@ func bindLoginPeer(log *model.LoginLog) {
 }
 
 func loginDescription(value string) string {
+	// PostgreSQL text columns reject embedded NUL even in short strings.
+	value = strings.ReplaceAll(value, "\x00", "")
 	n := 0
 	for i := range value {
 		if n == 256 {
@@ -233,7 +235,7 @@ func (us *UserService) FinishLogin(challenge, code string) (*model.User, *model.
 }
 
 func (us *UserService) finishLogin(challenge, code string, clock func() time.Time) (*model.User, *model.UserToken, error) {
-	if len(challenge) != 64 || len(code) > 64 {
+	if len(challenge) != 64 || len(code) > 64 || strings.TrimSpace(code) == "" {
 		return nil, nil, ErrMFA
 	}
 	var pending model.MFAChallenge

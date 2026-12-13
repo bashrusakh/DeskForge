@@ -62,7 +62,7 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 	})
 }
 
-func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken, string) {
+func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.User, *model.UserToken, string) {
 	var u *model.User
 	q := &api.OidcAuthQuery{}
 
@@ -103,7 +103,12 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 
 	if err != nil {
 		if errors.Is(err, service.ErrMFABlocked) {
-			response.Error(c, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+			message := response.TranslateMsg(c, "MFATemporarilyBlocked")
+			if adminResponse {
+				response.Fail(c, http.StatusLocked, message)
+			} else {
+				response.Error(c, message)
+			}
 			return nil, nil, ""
 		}
 		response.Error(c, response.TranslateMsg(c, "LoginFailed"))
@@ -122,7 +127,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 // @Failure 400 {object} response.ErrorResponse "OIDC authorization query failed"
 // @Router /oidc/auth-query [get]
 func (o *Oauth) OidcAuthQuery(c *gin.Context) {
-	u, ut, challenge := o.OidcAuthQueryPre(c)
+	u, ut, challenge := o.OidcAuthQueryPre(c, false)
 	if challenge != "" {
 		writeMFAChallenge(c, u, challenge)
 		return

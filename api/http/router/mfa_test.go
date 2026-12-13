@@ -58,7 +58,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 10, BanThreshold: 20})
 	global.Validator.ValidStruct = func(*gin.Context, interface{}) []string { return nil }
 	bundle := i18n.NewBundle(language.English)
-	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}, &i18n.Message{ID: "OauthExpired", Other: "OAuth expired"}, &i18n.Message{ID: "MFATemporarilyBlocked", Other: "MFA temporarily blocked"}); err != nil {
+	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}, &i18n.Message{ID: "OauthExpired", Other: "OAuth expired"}, &i18n.Message{ID: "MFATemporarilyBlocked", Other: "MFA temporarily blocked"}, &i18n.Message{ID: "PwdLoginDisabled", Other: "Password login disabled"}); err != nil {
 		t.Fatal(err)
 	}
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
@@ -251,6 +251,21 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	if challenge == "" {
 		t.Fatal("missing challenge for blocked completion")
 	}
+	// Missing or whitespace-only codes must not consume account attempts.
+	for _, body := range []string{
+		`{"challenge":"` + challenge + `"}`,
+		`{"challenge":"` + challenge + `","code":"   "}`,
+		`{"code":"123456"}`,
+	} {
+		result := request(http.MethodPost, "/api/admin/login/2fa", body)
+		if result["message"] != "Invalid verification" {
+			t.Fatalf("malformed MFA response: %v", result)
+		}
+	}
+	var current model.User
+	if err := db.First(&current, u.Id).Error; err != nil || current.MFAFailures != 0 {
+		t.Fatalf("malformed MFA consumed an attempt: %v, %d", err, current.MFAFailures)
+	}
 	if err := db.Model(u).Update("mfa_blocked_until", time.Now().Add(time.Minute).Unix()).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -275,11 +290,31 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 			UserId: u.Id, Action: service.OauthActionTypeLogin,
 		}, 0)
 		result := request(http.MethodGet, path+"?code="+state, "")
-		if result["error"] != "MFA temporarily blocked" || result["access_token"] != nil || result["data"] != nil {
-			t.Fatalf("blocked OIDC response for %s: %v", path, result)
+		if strings.HasPrefix(path, "/api/admin/") {
+			if result["code"] != float64(http.StatusLocked) || result["message"] != "MFA temporarily blocked" {
+				t.Fatalf("blocked admin OIDC response: %v", result)
+			}
+		} else if result["error"] != "MFA temporarily blocked" {
+			t.Fatalf("blocked native OIDC response: %v", result)
+		}
+		if result["access_token"] != nil || result["data"] != nil {
+			t.Fatalf("blocked OIDC issued credentials: %v", result)
 		}
 	}
 	if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || count != 5 {
 		t.Fatalf("blocked login issued a session: %d, %v", count, err)
+	}
+
+	// Malformed requests to a disabled password route must not ban the IP.
+	global.Config.App.DisablePwdLogin = true
+	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 1, BanThreshold: 1})
+	for i := 0; i < 2; i++ {
+		result := request(http.MethodPost, "/api/login", "{")
+		if result["error"] != "Password login disabled" {
+			t.Fatalf("malformed disabled login: %v", result)
+		}
+	}
+	if banned, captcha := global.LoginLimiter.CheckSecurityStatus("192.0.2.1"); banned || captcha {
+		t.Fatal("disabled password route counted a failed attempt")
 	}
 }

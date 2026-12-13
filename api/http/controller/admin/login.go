@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
@@ -249,7 +250,7 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 // @Router /admin/oidc/auth-query [get]
 func (ct *Login) OidcAuthQuery(c *gin.Context) {
 	o := &api.Oauth{}
-	u, ut, challenge := o.OidcAuthQueryPre(c)
+	u, ut, challenge := o.OidcAuthQueryPre(c, true)
 	if challenge != "" {
 		responseMFARequired(c, challenge)
 		return
@@ -284,7 +285,7 @@ func responseMFARequired(c *gin.Context, challenge string) {
 // @Router /admin/login/2fa [post]
 func (ct *Login) VerifyMFA(c *gin.Context) {
 	var f admin.MFAVerifyForm
-	if err := c.ShouldBindJSON(&f); err != nil {
+	if err := c.ShouldBindJSON(&f); err != nil || strings.TrimSpace(f.Challenge) == "" || strings.TrimSpace(f.Code) == "" {
 		response.Fail(c, 101, "Invalid verification")
 		return
 	}

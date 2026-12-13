@@ -39,3 +39,34 @@ test('cancelling MFA leaves single-provider OIDC login available without restart
   context.handleOIDCLogin(context.options[0].name)
   assert.deepEqual(calls, ['oidc', 'oidc'], 'manual retry remains available')
 })
+
+test('blocked OIDC exchange preserves the error and disables only automatic retry', async () => {
+  const storeSource = readFileSync(new URL('../src/store/user.js', import.meta.url), 'utf8')
+  const query = storeSource.slice(storeSource.indexOf('    async query (code)'), storeSource.indexOf('\n  },\n})'))
+  const blocked = { code: 423, message: 'MFA temporarily blocked' }
+  const storeContext = { oidcQuery: async () => { throw blocked } }
+  vm.createContext(storeContext)
+  vm.runInContext('globalThis.store = {' + query + '}', storeContext)
+  await assert.rejects(storeContext.store.query('state'), error => error === blocked)
+
+  const calls = []
+  const context = {
+    getCode: () => 'state',
+    removeCode: () => calls.push('remove'),
+    userStore: storeContext.store,
+    loginBusy: { value: false },
+    acceptLogin: () => assert.fail('blocked login cannot issue credentials'),
+    loadLoginOptions: async value => calls.push(value),
+    onMounted: callback => { context.mount = callback },
+  }
+  vm.createContext(context)
+  const mount = source.slice(source.indexOf('  onMounted(async '), source.indexOf('  const register = '))
+  vm.runInContext(mount, context)
+  await context.mount()
+  assert.deepEqual(calls, ['remove', false])
+  assert.equal(context.loginBusy.value, false)
+  calls.length = 0
+  context.getCode = () => ''
+  await context.mount()
+  assert.deepEqual(calls, [true], 'fresh visit retains auto-OIDC')
+})

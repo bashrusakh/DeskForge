@@ -122,7 +122,10 @@ export const useUserStore = defineStore({
     },
     async query (code) {
       const params = { 'code': code, uuid: '' }
-      const res = await oidcQuery(params).catch(_ => false)
+      const res = await oidcQuery(params).catch(error => {
+        if (error?.code === 423) throw error
+        return false
+      })
       if (res) {
         removeCode()
         const userData = res.data

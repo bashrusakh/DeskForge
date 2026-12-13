@@ -223,7 +223,7 @@ func TestMFAPasswordPolicyChangeInvalidatesChallenge(t *testing.T) {
 func TestMFASessionFreshnessAndRecoveryReplacement(t *testing.T) {
 	us, u := mfaTestAccount(t)
 	token, _, err := us.BeginLogin(u, &model.LoginLog{
-		Platform: strings.Repeat("界", 257), Client: strings.Repeat("x", 300),
+		Platform: "\x00" + strings.Repeat("界", 257), Client: "x\x00" + strings.Repeat("x", 299),
 	})
 	if err != nil || token == nil {
 		t.Fatalf("login: %v", err)
@@ -232,7 +232,7 @@ func TestMFASessionFreshnessAndRecoveryReplacement(t *testing.T) {
 	if err := DB.First(&log).Error; err != nil {
 		t.Fatal(err)
 	}
-	if log.Platform != strings.Repeat("界", 256) || len(log.Client) != 256 {
+	if log.Platform != strings.Repeat("界", 256) || log.Client != strings.Repeat("x", 256) {
 		t.Fatal("descriptive metadata not normalized")
 	}
 	now := time.Now().Unix()
@@ -261,12 +261,12 @@ func TestMFASessionFreshnessAndRecoveryReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Platform: strings.Repeat("界", 257)})
+	_, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{Platform: "os\x00name", Client: "app\x00name"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var pending model.MFAChallenge
-	if err := DB.First(&pending).Error; err != nil || pending.Platform != strings.Repeat("界", 256) {
+	if err := DB.First(&pending).Error; err != nil || pending.Platform != "osname" || pending.Client != "appname" {
 		t.Fatalf("challenge metadata: %v", err)
 	}
 	_, token, err = us.FinishLogin(challenge, codes[0])
