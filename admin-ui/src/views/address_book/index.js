@@ -113,7 +113,7 @@ export function useRepositories (api_type = 'my') {
     formVisible.value = true
     //将row中的数据赋值给formData
     Object.keys(formData).forEach(key => {
-      formData[key] = row[key]
+      formData[key] = key === 'hash' || key === 'password' ? '' : row[key]
     })
     collectionListQueryForUpdate.user_id = row.user_id
     tagListQuery.collection_id = row.collection_id
@@ -139,6 +139,8 @@ export function useRepositories (api_type = 'my') {
     formData.sameServer = false
     formData.tags = []
     formData.user_id = null
+    formData.user_ids = []
+    formData.collection_id = null
     formData.username = ''
 
   }

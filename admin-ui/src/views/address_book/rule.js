@@ -103,27 +103,46 @@ export function useRepositories (api_type = 'my') {
     formVisible.value = true
 
   }
+  const submitting = ref(false)
   const submit = async () => {
-    const api = formData.id ? apis[api_type].update : apis[api_type].create
-    const form = {
-      ...formData,
+    if (submitting.value || recipientsLoading.value || recipientsError.value) return
+    const to_id = formData.type === TYPE_G ? formData.g_id : formData.u_id
+    const recipients = formData.type === TYPE_G ? groups.value : users.value.filter(u => u.id !== formData.user_id)
+    if (![TYPE_G, TYPE_U].includes(formData.type) || ![1, 2, 3].includes(formData.rule) ||
+        !recipients.some(recipient => recipient.id === to_id)) {
+      ElMessage.warning(T('RuleSelectRecipient'))
+      return
     }
-    form.to_id = form.type === TYPE_G ? form.g_id : form.u_id
-    const res = await api(form).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    submitting.value = true
+    try {
+      const api = formData.id ? apis[api_type].update : apis[api_type].create
+      const { id, collection_id, user_id, type, rule } = formData
+      const res = await api({ id, collection_id, user_id, type, rule, to_id }).catch(() => false)
+      if (res?.code === 0) {
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      submitting.value = false
     }
   }
   const groups = ref([])
   const users = ref([])
+  const recipientsLoading = ref(true)
+  const recipientsError = ref(false)
+  let recipientGeneration = 0
   const getGroupUsers = async () => {
     // /user/groupUsers is admin-only; the personal address book uses
     // /my/groupUsers (BackendUserAuth) so non-admins can still pick
     // grantees for their own collection rules.
-    const res = await apis[api_type].groupUsers().catch(_ => false)
-    if (res) {
+    const generation = ++recipientGeneration
+    recipientsLoading.value = true
+    recipientsError.value = false
+    const res = await apis[api_type].groupUsers().catch(() => false)
+    if (generation !== recipientGeneration) return
+    recipientsLoading.value = false
+    if (Array.isArray(res?.data?.groups) && Array.isArray(res?.data?.users)) {
       groups.value = res.data.groups.map(item => {
         if (!item.children) {
           item.children = []
@@ -136,6 +155,10 @@ export function useRepositories (api_type = 'my') {
         return item
       })
       users.value = res.data.users
+    } else {
+      recipientsError.value = true
+      groups.value = []
+      users.value = []
     }
   }
   const changeGId = () => {
@@ -152,6 +175,10 @@ export function useRepositories (api_type = 'my') {
     toEdit,
     toAdd,
     submit,
+    submitting,
+    recipientsLoading,
+    recipientsError,
+    removeApi: apis[api_type].remove,
     rules,
     types,
     groups,

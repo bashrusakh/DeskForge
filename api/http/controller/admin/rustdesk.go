@@ -37,7 +37,11 @@ func (r *Rustdesk) CmdList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.ServerCmdService.List(q.Page, 9999)
+	res, err := service.AllService.ServerCmdService.ListChecked(q.Page, 9999)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load command catalog")
+		return
+	}
 
 	list := make([]*model.ServerCmd, 0)
 	list = append(list, model.SysIdServerCmds...)

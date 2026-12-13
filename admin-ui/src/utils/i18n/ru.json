@@ -1120,6 +1120,192 @@
   "RowWebClient": {
     "One": "Веб-клиент"
   },
+  "OAuthProvidersTitle": {
+    "One": "Провайдеры входа"
+  },
+  "OAuthProvidersHelp": {
+    "One": "Настройка внешних провайдеров для входа в систему."
+  },
+  "OAuthEditProvider": {
+    "One": "Редактировать провайдера"
+  },
+  "OAuthCreateProvider": {
+    "One": "Добавить провайдера"
+  },
+  "OAuthProviderType": {
+    "One": "Тип провайдера"
+  },
+  "OAuthProviderName": {
+    "One": "Название провайдера"
+  },
+  "OAuthIssuer": {
+    "One": "URL издателя"
+  },
+  "OAuthScopes": {
+    "One": "Запрашиваемые разрешения (scopes)"
+  },
+  "OAuthClientId": {
+    "One": "Идентификатор клиента"
+  },
+  "OAuthClientSecret": {
+    "One": "Секрет клиента"
+  },
+  "OAuthSecretKeep": {
+    "One": "Оставьте пустым, чтобы сохранить текущий секрет."
+  },
+  "OAuthCallback": {
+    "One": "URL обратного вызова"
+  },
+  "OAuthCopyCallback": {
+    "One": "Копировать URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "Метод проверки PKCE"
+  },
+  "OAuthS256": {
+    "One": "S256 (рекомендуется)"
+  },
+  "OAuthPlain": {
+    "One": "Plain (совместимость)"
+  },
+  "OAuthPkceHelp": {
+    "One": "Предпочтителен S256. Используйте plain только по требованию провайдера."
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "Дополнительные данные доступа"
+  },
+  "AddressBookPasswordHash": {
+    "One": "Хеш пароля устройства"
+  },
+  "AddressBookHashHelp": {
+    "One": "Необязательный готовый хеш, а не открытый пароль. При редактировании пустое поле сохраняет прежнее значение."
+  },
+  "RevokeSession": {
+    "One": "Отозвать сеанс"
+  },
+  "ApiSessionsTitle": {
+    "One": "API-сеансы"
+  },
+  "ApiSessionsHelp": {
+    "One": "Просмотр и отзыв выданных API-сеансов. Отзыв делает выбранный токен недействительным."
+  },
+  "RuleRecipient": {
+    "One": "Получатель"
+  },
+  "RuleRecipientType": {
+    "One": "Тип получателя"
+  },
+  "RulePermission": {
+    "One": "Разрешение"
+  },
+  "RuleGrantAccess": {
+    "One": "Предоставить доступ"
+  },
+  "RuleEditAccess": {
+    "One": "Изменить доступ"
+  },
+  "RuleSelectRecipient": {
+    "One": "Выберите получателя и разрешение."
+  },
+  "ConfigReadOnlyHelp": {
+    "One": "Параметры подключения и возможности сервера (только просмотр)."
+  },
+  "ConfigEndpointsHelp": {
+    "One": "Адреса подключения и публичный ключ."
+  },
+  "ConfigPublicKey": {
+    "One": "Публичный ключ"
+  },
+  "ConfigCopyKey": {
+    "One": "Копировать полный ключ"
+  },
+  "ConfigFeaturesHelp": {
+    "One": "Возможности сервера."
+  },
+  "ConfigTitle": {
+    "One": "Название сервера"
+  },
+  "ConfigWebClient": {
+    "One": "Веб-клиент"
+  },
+  "ConfigPersonalApi": {
+    "One": "Личный API"
+  },
+  "ConfigLanguage": {
+    "One": "Язык"
+  },
+  "ConfigTokenExpiry": {
+    "One": "Срок токена"
+  },
+  "CommandPageHelp": {
+    "One": "Управление ID- и Relay-серверами."
+  },
+  "CommandSimpleTitle": {
+    "One": "Основные операции"
+  },
+  "CommandSimpleHelp": {
+    "One": "Доступные настройки работающих серверов."
+  },
+  "CommandAdvancedTitle": {
+    "One": "Расширенные команды"
+  },
+  "CommandAdvancedHelp": {
+    "One": "Команды могут влиять на подключённых клиентов. Проверьте сервер и аргументы перед отправкой."
+  },
+  "CommandCatalog": {
+    "One": "Каталог команд"
+  },
+  "CommandSendId": {
+    "One": "Отправить в ID-сервер"
+  },
+  "CommandSendRelay": {
+    "One": "Отправить в Relay-сервер"
+  },
+  "CommandCreate": {
+    "One": "Создать команду"
+  },
+  "CommandEdit": {
+    "One": "Редактировать команду"
+  },
+  "CommandName": {
+    "One": "Команда"
+  },
+  "CommandArguments": {
+    "One": "Аргументы / пример"
+  },
+  "CommandTarget": {
+    "One": "Целевой сервер"
+  },
+  "CommandDescription": {
+    "One": "Описание"
+  },
+  "CommandIdServer": {
+    "One": "ID-сервер"
+  },
+  "CommandExample": {
+    "One": "Пример"
+  },
+  "CommandCompleted": {
+    "One": "Команда отправлена"
+  },
+  "CommandWaiting": {
+    "One": "Ожидание результата"
+  },
+  "CommandCopy": {
+    "One": "Копировать"
+  },
+  "CommandClear": {
+    "One": "Очистить"
+  },
+  "CommandRequired": {
+    "One": "Введите команду и выберите сервер."
+  },
+  "CommandConfirmSend": {
+    "One": "Отправить команду на {target}?"
+  },
   "MFATitle": {
     "One": "Двухфакторная аутентификация"
   },

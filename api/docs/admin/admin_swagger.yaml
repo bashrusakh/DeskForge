@@ -262,6 +262,7 @@ definitions:
       client_id:
         type: string
       client_secret:
+        description: Required on create; optional on update (blank preserves the existing secret).
         type: string
       id:
         type: integer
@@ -287,7 +288,6 @@ definitions:
         type: string
     required:
     - client_id
-    - client_secret
     - oauth_type
     type: object
   admin.PeerBatchDeleteForm:

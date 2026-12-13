@@ -2,9 +2,7 @@
   <div class="server-control-page">
     <page-header
         :title="T('ServerCommands')"
-        subtitle="Operate ID and relay server controls. Advanced commands can affect connected clients and should be used deliberately."
-        eyebrow="Server"
-        pulse="warning"
+        :subtitle="T('CommandPageHelp')"
     />
     <el-tabs
         v-model="activeName"
@@ -12,7 +10,7 @@
         class="server-command-tabs"
     >
       <el-tab-pane :label="T('Simple')" name="Simple">
-        <page-section title="Simple controls" subtitle="Common server controls are grouped here and remain guarded by per-card availability states.">
+        <page-section :title="T('CommandSimpleTitle')" :subtitle="T('CommandSimpleHelp')">
           <el-alert type="warning" :closable="false" show-icon class="mb-15">
             <template #title>
               {{ T('RuntimeSettingsWarning') }}
@@ -31,58 +29,62 @@
 
       </el-tab-pane>
       <el-tab-pane :label="T('Advanced')" name="Advanced">
-        <danger-zone title="Advanced server commands" subtitle="Custom commands are sent directly to hbbs/hbbr. Confirm each send and keep destructive operations separate from normal controls.">
-        <page-section class="list-query" title="Command toolbar">
-          <el-form inline label-width="80px">
-            <el-form-item>
-              <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-              <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-              <el-button type="success" :disabled="!canSendIdServerCmd" @click="showCmd({cmd:'',option:'',target:ID_TARGET})">{{ T('Send') }} To Id</el-button>
-              <el-button type="success" :disabled="!canSendRelayServerCmd" @click="showCmd({cmd:'',option:'',target:RELAY_TARGET})">{{ T('Send') }} To Relay</el-button>
-            </el-form-item>
-          </el-form>
-        </page-section>
-        <page-section class="list-body" title="Custom command list" :subtitle="`${listRes.total} commands`">
+        <danger-zone :title="T('CommandAdvancedTitle')" :subtitle="T('CommandAdvancedHelp')">
+        <page-section class="list-body" :title="T('CommandCatalog')" :subtitle="String(listRes.list.length)">
+          <template #actions>
+            <el-button :loading="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+            <el-button :disabled="!canSendIdServerCmd" @click="showCmd({cmd:'',option:'',target:ID_TARGET})">{{ T('CommandSendId') }}</el-button>
+            <el-button :disabled="!canSendRelayServerCmd" @click="showCmd({cmd:'',option:'',target:RELAY_TARGET})">{{ T('CommandSendRelay') }}</el-button>
+            <el-button type="primary" @click="toAdd">{{ T('CommandCreate') }}</el-button>
+          </template>
+          <div v-if="listRes.error" role="alert">{{ T('FailedToLoad') }}</div>
           <data-table
               :data="listRes.list"
               :loading="listRes.loading"
-              row-key="id"
+              row-key="commandKey"
               :columns="[
-                { prop: 'cmd', label: 'cmd', align: 'center' },
-                { prop: 'alias', label: 'alias', align: 'center' },
-                { prop: 'option', label: 'option', align: 'center' },
-                { prop: 'explain', label: 'explain', align: 'center' },
-                { label: 'actions', align: 'center', slot: 'actions' }
+                { prop: 'cmd', label: T('CommandName'), align: 'left' },
+                { prop: 'alias', label: T('Alias'), align: 'left' },
+                { prop: 'option', label: T('CommandArguments'), align: 'left' },
+                { label: T('CommandTarget'), align: 'left', slot: 'target' },
+                { prop: 'explain', label: T('CommandDescription'), align: 'left' },
+                { label: T('Actions'), align: 'left', slot: 'actions' }
               ]"
           >
+            <template #target="{ row }">
+              {{ targetLabel(row.target) }}
+            </template>
             <template #actions="{ row }">
-              <el-button type="success" :disabled="!canSendCmd(row.target)" @click="showCmd(row)">{{ T('Send') }}</el-button>
-              <el-button v-if="row.id" type="primary" @click="toUpdate(row)">{{ T('Edit') }}</el-button>
-              <el-button v-if="row.id" type="danger" @click="del(row)">{{ T('Delete') }}</el-button>
+              <el-button link type="primary" :disabled="!canSendCmd(row.target)" @click="showCmd(row)">{{ T('Send') }}</el-button>
+              <el-button v-if="row.id" link type="primary" @click="toUpdate(row)">{{ T('Edit') }}</el-button>
+              <el-button v-if="row.id" link type="danger" @click="del(row)">{{ T('Delete') }}</el-button>
             </template>
           </data-table>
 
           <app-dialog
               v-model="formVisible"
+              :title="T(formData.id ? 'CommandEdit' : 'CommandCreate')"
+              :confirm-text="T(formData.id ? 'Save' : 'Create')"
+              :loading="saving"
               @confirm="submit"
           >
-            <el-form label-width="150">
-              <el-form-item label="cmd">
+            <el-form label-position="top" :disabled="saving">
+              <el-form-item :label="T('CommandName')">
                 <el-input v-model="formData.cmd"></el-input>
               </el-form-item>
-              <el-form-item label="alias">
+              <el-form-item :label="T('Alias')">
                 <el-input v-model="formData.alias"></el-input>
               </el-form-item>
-              <el-form-item label="option">
+              <el-form-item :label="T('CommandArguments')">
                 <el-input v-model="formData.option"></el-input>
               </el-form-item>
-              <el-form-item label="target">
+              <el-form-item :label="T('CommandTarget')">
                 <el-radio-group v-model="formData.target">
-                  <el-radio label="id_server" :value="ID_TARGET"></el-radio>
-                  <el-radio label="relay_server" :value="RELAY_TARGET"></el-radio>
+                  <el-radio :value="ID_TARGET">{{ targetLabel(ID_TARGET) }}</el-radio>
+                  <el-radio :value="RELAY_TARGET">{{ targetLabel(RELAY_TARGET) }}</el-radio>
                 </el-radio-group>
               </el-form-item>
-              <el-form-item label="explain">
+              <el-form-item :label="T('CommandDescription')">
                 <el-input v-model="formData.explain"></el-input>
               </el-form-item>
             </el-form>
@@ -93,8 +95,11 @@
               :title="T('SendCmd')"
               :show-confirm="false"
               :hide-footer="true"
+              :loading="sending"
+              :close-on-press-escape="!sending"
+              :show-close="!sending"
           >
-            <el-form label-width="150" :disabled="!canSendCmd(customCmd.target)">
+            <el-form label-position="top" :disabled="sending || !canSendCmd(customCmd.target)">
               <el-alert
                   class="command-target-alert"
                   :closable="false"
@@ -102,31 +107,31 @@
                   show-icon
               >
                 <template #title>
-                  {{ customCmd.target === ID_TARGET ? 'ID server' : 'Relay server' }} command target
+                  {{ T('CommandTarget') }}: {{ targetLabel(customCmd.target) }}
                 </template>
               </el-alert>
-              <el-form-item label="cmd">
+              <el-form-item :label="T('CommandName')">
                 <el-input v-model="customCmd.cmd"></el-input>
               </el-form-item>
-              <el-form-item label="option">
+              <el-form-item :label="T('CommandArguments')">
                 <el-input v-model="customCmd.option"></el-input>
-                <el-text v-if="customCmd.example.trim()" style="margin-top: 5px">Example:
+                <el-text v-if="customCmd.example.trim()" style="margin-top: 5px">{{ T('CommandExample') }}:
                   <el-text type="primary">{{ customCmd.example }}</el-text>
                 </el-text>
               </el-form-item>
               <el-form-item>
-                <el-button type="primary" @click="submitCmd">{{ T('Send') }}</el-button>
+                <el-button type="primary" :loading="sending" @click="submitCmd">{{ T('Send') }}</el-button>
               </el-form-item>
               <el-form-item :label="T('Result')">
                 <div class="command-result-wrap">
                   <div class="command-result-toolbar">
-                    <span>{{ customCmd.res ? `${customCmd.res.length} chars` : 'Waiting for output' }}</span>
+                    <span>{{ sending ? T('DashboardLoading') : commandError ? T('FailedToLoad') : commandCompleted ? T('CommandCompleted') : T('CommandWaiting') }}</span>
                     <div>
-                      <el-button size="small" :disabled="!customCmd.res" @click="copyCmdResult">Copy</el-button>
-                      <el-button size="small" :disabled="!customCmd.res" @click="clearCmdResult">Clear</el-button>
+                      <el-button size="small" :disabled="!customCmd.res" @click="copyCmdResult">{{ T('CommandCopy') }}</el-button>
+                      <el-button size="small" :disabled="!customCmd.res" @click="clearCmdResult">{{ T('CommandClear') }}</el-button>
                     </div>
                   </div>
-                  <el-input class="command-result" type="textarea" readonly v-model="customCmd.res" rows="15" placeholder="Command output will appear here."></el-input>
+                  <el-input class="command-result" type="textarea" readonly v-model="customCmd.res" rows="15" :placeholder="T('CommandWaiting')"></el-input>
                 </div>
               </el-form-item>
             </el-form>
@@ -163,11 +168,8 @@
   const canSendIdServerCmd = ref(false)
   const checkCanSendIdServerCmd = async () => {
     const res = await sendCmd({ cmd: 'h', target: ID_TARGET }).catch(_ => false)
-    canSendIdServerCmd.value = !!res.data
-    if (canSendIdServerCmd.value) {
-      const commands = res.data.split('\n').filter(i => i)
-      canControlMustLogin.value = commands.some(i => i.includes('must-login'))
-    }
+    canSendIdServerCmd.value = typeof res?.data === 'string' && res.data.length > 0
+    canControlMustLogin.value = canSendIdServerCmd.value && res.data.split('\n').some(i => i.includes('must-login'))
   }
 
   const canControlMustLogin = ref(false)
@@ -180,7 +182,7 @@
 
   const checkCanSendRelayServerCmd = async () => {
     const res = await sendCmd({ cmd: 'h', target: RELAY_TARGET }).catch(_ => false)
-    canSendRelayServerCmd.value = !!res.data
+    canSendRelayServerCmd.value = typeof res?.data === 'string' && res.data.length > 0
   }
   const refreshCanSendRelayServerCmd = () => {
     checkCanSendRelayServerCmd()
@@ -203,19 +205,28 @@
   }
 
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
   })
   const getList = async () => {
+    if (listRes.loading) return
     listRes.loading = true
-    const res = await list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
+    listRes.error = false
+    try {
+      const res = await list(listQuery).catch(() => false)
+      if (!Array.isArray(res?.data?.list)) {
+        listRes.error = true
+        listRes.list = []
+        listRes.total = 0
+        return
+      }
+      listRes.list = res.data.list.map(row => ({ ...row, commandKey: row.id ? 'saved-' + row.id : row.target + '-' + row.cmd }))
       listRes.total = res.data.total
+    } finally {
+      listRes.loading = false
     }
   }
   const handlerQuery = () => {
@@ -242,7 +253,10 @@
       getList()
     }
   }
+  const targetLabel = target => T(target === ID_TARGET ? 'CommandIdServer' : target === RELAY_TARGET ? 'RelayServer' : 'DashboardUnknown')
+  const saving = ref(false)
   const formData = reactive({
+    id: 0,
     cmd: '',
     alias: '',
     option: '',
@@ -252,10 +266,7 @@
   const formVisible = ref(false)
   const toAdd = () => {
     formVisible.value = true
-    formData.cmd = ''
-    formData.alias = ''
-    formData.option = ''
-    formData.explain = ''
+    Object.assign(formData, { id: 0, cmd: '', alias: '', option: '', target: '', explain: '' })
   }
   const toUpdate = (row) => {
     formVisible.value = true
@@ -267,16 +278,22 @@
     formData.explain = row.explain
   }
   const submit = async () => {
-    if (!formData.cmd) {
-      ElMessage.error(T('ParamRequired', { param: 'cmd' }))
+    if (saving.value) return
+    if (!formData.cmd.trim() || ![ID_TARGET, RELAY_TARGET].includes(formData.target)) {
+      ElMessage.warning(T('CommandRequired'))
       return
     }
-    const api = formData.id ? update : create
-    const res = await api(formData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    saving.value = true
+    try {
+      const api = formData.id ? update : create
+      const res = await api({ ...formData }).catch(() => false)
+      if (res?.code === 0) {
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      saving.value = false
     }
   }
   const cancel = () => {
@@ -284,6 +301,9 @@
   }
 
   const showCmdForm = ref(false)
+  const sending = ref(false)
+  const commandError = ref(false)
+  const commandCompleted = ref(false)
   const customCmd = reactive({
     cmd: '',
     option: '',
@@ -292,6 +312,9 @@
     example: '',
   })
   const showCmd = (row) => {
+    if (sending.value) return
+    commandError.value = false
+    commandCompleted.value = false
     showCmdForm.value = true
     customCmd.cmd = row.cmd
     customCmd.option = ''
@@ -300,18 +323,29 @@
     customCmd.example = `${row.cmd} ${row.option}`
   }
   const submitCmd = async () => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('SendCmd') }), {
-      confirmButtonText: T('Confirm'),
-      cancelButtonText: T('Cancel'),
-      type: 'warning',
-    }).catch(_ => false)
-    if (!cf) {
-      return false
+    if (sending.value || !canSendCmd(customCmd.target) || !customCmd.cmd.trim()) return
+    sending.value = true
+    const payload = { cmd: customCmd.cmd, option: customCmd.option, target: customCmd.target }
+    try {
+      const cf = await ElMessageBox.confirm(T('CommandConfirmSend', { target: targetLabel(payload.target) }) + '\n' +
+        payload.cmd + (payload.option ? ' ' + payload.option : ''), {
+        confirmButtonText: T('Send'), cancelButtonText: T('Cancel'), type: 'warning',
+      }).catch(() => false)
+      if (!cf || !canSendCmd(payload.target)) return
+      customCmd.res = ''
+      commandError.value = false
+      commandCompleted.value = false
+      const res = await sendCmd(payload).catch(() => false)
+      if (res?.code === 0) {
+        customCmd.res = typeof res.data === 'string' ? res.data : ''
+        commandCompleted.value = true
+        ElMessage.success(T('OperationSuccess'))
+      } else {
+        commandError.value = true
+      }
+    } finally {
+      sending.value = false
     }
-    sendCmd(customCmd).then(res => {
-      customCmd.res = res.data
-      ElMessage.success(T('OperationSuccess'))
-    })
   }
   const clearCmdResult = () => {
     customCmd.res = ''
