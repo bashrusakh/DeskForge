@@ -10,7 +10,7 @@ import os
 import struct
 import time
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 
 BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
@@ -94,6 +94,61 @@ def open_client(context):
     require(response is not None and response.ok, "WebClient page unavailable")
     enable_accessibility(page)
     return page
+
+
+def menu_state(page, stage):
+    # This probe only runs in fresh contexts before credentials are entered.
+    # Do not log request/response bodies, storage values, or input values.
+    controls = page.locator("flt-semantics[aria-label]").evaluate_all("""nodes =>
+        nodes.slice(0, 60).map(el => ({
+            label: el.getAttribute('aria-label'),
+            role: el.getAttribute('role'),
+            width: Math.round(el.getBoundingClientRect().width),
+            height: Math.round(el.getBoundingClientRect().height),
+            pointerEvents: getComputedStyle(el).pointerEvents
+        }))""")
+    print(f"MENU {stage}: {controls}", flush=True)
+    for label in ("Show menu", "Login", "ID/Relay Server", "About RustDesk"):
+        print(f"MENU {stage}: {label}: "
+              f"labels={page.get_by_label(label, exact=True).count()} "
+              f"text={page.get_by_text(label, exact=True).count()} "
+              f"visible={named(page, label).count()}", flush=True)
+
+
+def probe_menu(browser, semantic=False):
+    with new_context(browser) as context:
+        page = open_client(context)
+        menu = named(page, "Show menu")
+        mode = "semantic" if semantic else "forced"
+        print(f"MENU {mode} target: " + str(menu.evaluate("""el => {
+            const rect = el.getBoundingClientRect();
+            const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+            let hit = document.elementFromPoint(x, y);
+            while (hit && hit.shadowRoot) {
+                const child = hit.shadowRoot.elementFromPoint(x, y);
+                if (!child || child === hit) break;
+                hit = child;
+            }
+            return {tag: el.tagName, role: el.getAttribute('role'),
+                label: el.getAttribute('aria-label'),
+                pointerEvents: getComputedStyle(el).pointerEvents,
+                hitTag: hit && hit.tagName,
+                hitLabel: hit && hit.getAttribute('aria-label'),
+                hitIsTarget: hit === el, hitWithinTarget: !!hit && el.contains(hit)};
+        }""")), flush=True)
+        menu_state(page, mode + " before")
+        if semantic:
+            menu.dispatch_event("click")
+        else:
+            menu.click(force=True)
+        try:
+            named(page, "Login").wait_for(state="visible", timeout=20000)
+            result = True
+        except PlaywrightTimeoutError:
+            result = False
+        menu_state(page, mode + " after")
+        print(f"MENU RESULT {mode}: Login visible={result}", flush=True)
+        return result
 
 
 def is_login(response):
@@ -215,6 +270,10 @@ def main():
     with sync_playwright() as playwright, playwright.chromium.launch(
         args=["--ignore-certificate-errors-spki-list=" + CERT_SPKI]
     ) as browser:
+        original = probe_menu(browser)
+        alternate = probe_menu(browser, semantic=True)
+        print(f"MENU COMPARISON forced={original} semantic={alternate}", flush=True)
+        require(original, "original menu click failed; see MENU COMPARISON above")
         with new_context(browser) as context:
             page = open_client(context)
             first = first_factor(page)
