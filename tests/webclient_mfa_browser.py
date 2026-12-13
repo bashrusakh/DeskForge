@@ -155,29 +155,43 @@ def is_login(response):
     return response.url == BASE + "/api/login" and response.request.method == "POST"
 
 
+def credential_field(page, label):
+    # The shipped engine creates actual input/textarea elements with this
+    # marker and copies the semantic label to aria-label (A.aCy / A.xt).
+    return page.locator(
+        f'[data-semantics-role="text-field"][aria-label^="{label}"]'
+    )
+
+
 def enter_credential(page, label, value):
-    # The Flutter semantics node is not necessarily the actual DOM editor.
-    # Check the focused editor and its value without logging credentials.
-    field = named(page, label)
-    field.click(force=True)
-    editor = page.locator("input:focus, textarea:focus")
-    editor.wait_for(state="attached")
+    field = credential_field(page, label)
+    field.wait_for(state="visible")
+    # Use the actual labeled editor, not a union with rendered label text.
+    if not field.evaluate("(el) => el.matches(':focus')"):
+        field.click()
+    expect(field).to_be_focused()
     page.keyboard.press("Control+a")
     page.keyboard.insert_text(value)
-    require(editor.evaluate("(el, expected) => el.value === expected", value),
-            f"{label}: focused editor did not accept the complete input")
-    print(f"LOGIN {label}: focused editor accepted input", flush=True)
+
+    # Flutter's semantics tree can expose an obscured password rather than
+    # its real value. The exact credential is asserted on the real POST.
+    accepted = field.evaluate(
+        """(el, args) => el.value === args.value ||
+            (args.password && el.value === '\u2022'.repeat(args.value.length))""",
+        {"value": value, "password": label == "Password"},
+    )
+    print(f"LOGIN {label}: focused labeled editor; value accepted={accepted}", flush=True)
+    require(accepted, f"{label}: labeled editor did not reflect the complete input")
 
 
 def first_factor(page):
     named(page, "Show menu").click(force=True)
     named(page, "Login").click(force=True)
-    # The bundled password widget requests focus asynchronously on mount.
-    # Wait for the editable field before moving focus to Username.
-    named(page, "Password").wait_for(state="visible")
-    page.locator("input:focus, textarea:focus").wait_for(state="attached")
-    enter_credential(page, "Username", "admin")
+    # The password widget schedules its own focus on mount. Enter it first
+    # after that focus actually reaches its labeled editor, then Username.
+    expect(credential_field(page, "Password")).to_be_focused()
     enter_credential(page, "Password", PASSWORD)
+    enter_credential(page, "Username", "admin")
 
     # Keep the exact same-origin POST/response assertion. On failure report
     # only booleans and status codes, never URLs, bodies or error messages.
@@ -213,6 +227,10 @@ def first_factor(page):
         page.remove_listener("request", record_request)
         page.remove_listener("response", record_response)
         page.remove_listener("requestfailed", record_failure)
+    payload = response.request.post_data_json
+    require(isinstance(payload, dict) and payload.get("username") == "admin"
+            and payload.get("password") == PASSWORD,
+            "Flutter submitted incorrect credentials (values withheld)")
     require(response.ok, f"first factor HTTP {response.status}")
     return response.json()
 
