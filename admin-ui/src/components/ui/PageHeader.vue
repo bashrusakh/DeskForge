@@ -2,7 +2,6 @@
   <section class="page-header">
     <div class="page-header__copy">
       <div v-if="eyebrow" class="page-header__eyebrow">
-        <connection-pulse v-if="pulse" :status="pulse" :animated="pulse === 'online'" />
         {{ eyebrow }}
       </div>
       <h1>{{ title }}</h1>
@@ -15,8 +14,6 @@
 </template>
 
 <script setup>
-  import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
-
   defineProps({
     title: {
       type: String,
@@ -30,6 +27,7 @@
       type: String,
       default: '',
     },
+    // Legacy callers used this as decoration, not a measured status.
     pulse: {
       type: String,
       default: '',

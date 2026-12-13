@@ -1,33 +1,56 @@
-import { ref, onMounted, reactive, watch } from 'vue'
-import { create, detail, update, remove } from '@/api/user'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ref, onMounted, reactive } from 'vue'
+import { create, detail, update } from '@/api/user'
+import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { list as groups } from '@/api/group'
 import { T } from '@/utils/i18n'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
+import { isValidAccountPassword, buildCreateAccountPayload } from './accountActions.mjs'
 
 const defaultForm = () => ({
   username: '', email: '', nickname: '', remark: '',
-  group_id: 0, is_admin: false, status: 1,
+  group_id: null, is_admin: false, status: ENABLE_STATUS,
+  password: '', confirmPassword: '', withoutLocalPassword: false,
 })
 
 export function useGetDetail (id) {
-  let item = ref({})  //保留原始值
-  let form = ref(defaultForm())
+  const item = ref({})
+  const form = ref(defaultForm())
   const groupsList = ref([])
+  const ready = ref(!(id > 0))
+  const detailLoading = ref(false)
   const getDetail = async (id) => {
-    const res = await detail(id)
-    item.value = { ...res.data }
-    form.value = { ...res.data, is_admin: !!res.data.is_admin, status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS }
+    if (detailLoading.value) return
+    ready.value = false
+    detailLoading.value = true
+    try {
+      const res = await detail(id).catch(() => false)
+      if (!res?.data?.id) return
+      item.value = { ...res.data }
+      form.value = { ...res.data, is_admin: !!res.data.is_admin, status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS }
+      ready.value = true
+    } finally {
+      detailLoading.value = false
+    }
   }
   if (id > 0) {
     onMounted(_ => {getDetail(id)})
   }
 
+  const groupsLoading = ref(true)
+  const groupsFailed = ref(false)
   const getGroups = async () => {
-    const res = await groups({ page_size: 9999 }).catch(_ => false)
-    if (res) {
-      groupsList.value = res.data.list
+    groupsLoading.value = true
+    groupsFailed.value = false
+    try {
+      const res = await groups({ page_size: 9999 }).catch(() => false)
+      if (!res?.data) {
+        groupsFailed.value = true
+        return
+      }
+      groupsList.value = res.data.list || []
+    } finally {
+      groupsLoading.value = false
     }
   }
   onMounted(getGroups)
@@ -36,16 +59,30 @@ export function useGetDetail (id) {
     item,
     getDetail,
     groupsList,
+    getGroups,
+    groupsLoading,
+    groupsFailed,
+    ready,
+    detailLoading,
   }
 }
 
-export function useSubmit (form, id) {
+export function useSubmit (form, id, ready, groupsLoading, groupsFailed) {
   const root = ref(null)
+  const submitting = ref(false)
   const router = useRouter()
   const rules = reactive({
     username: [{ required: true, message: T('ParamRequired', { param: T('Username') }) }],
     // email: [{ required: true, message: T('ParamRequired', { param: T('Email') }) }],
-    group_id: [{ required: true, message: T('ParamRequired', { param: T('Group') }) }],
+    group_id: [{ required: true, type: 'number', min: 1, message: T('ParamRequired', { param: T('Group') }) }],
+    password: [{ required: true, validator: (_rule, value, callback) => {
+      if (form.value.withoutLocalPassword || isValidAccountPassword(value)) callback()
+      else callback(new Error(T('AccountPasswordLength')))
+    }, trigger: 'blur' }],
+    confirmPassword: [{ required: true, validator: (_rule, value, callback) => {
+      if (form.value.withoutLocalPassword || (value && value === form.value.password)) callback()
+      else callback(new Error(T('PasswordNotMatchConfirmPassword')))
+    }, trigger: 'blur' }],
     // nickname: [{ required: true, message: '昵称是必须的' }],
     status: [{ required: true, message: T('ParamRequired', { param: T('Status') }) }],
   })
@@ -60,7 +97,9 @@ export function useSubmit (form, id) {
   // turning `res` into `false` here. Returning false is enough — adding
   // another `OperationFailed` toast would duplicate the real error.
   const submitCreate = async () => {
-    const res = await create(form.value).catch(_ => false)
+    const payload = buildCreateAccountPayload(form.value)
+    if (!payload) return false
+    const res = await create(payload).catch(_ => false)
     return !!res && res.code === 0
   }
 
@@ -71,20 +110,22 @@ export function useSubmit (form, id) {
   const submitFunc = id > 0 ? submitUpdate : submitCreate
 
   const submit = async () => {
-    const v = await validate()
-    if (!v) {
-      return
-    }
-
-    const res = await submitFunc()
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      router.back()
+    if (submitting.value || !ready.value || groupsLoading.value || groupsFailed.value) return
+    submitting.value = true
+    try {
+      if (!await validate()) return
+      const res = await submitFunc()
+      if (res) {
+        ElMessage.success(T('OperationSuccess'))
+        router.replace({ name: 'UserList' })
+      }
+    } finally {
+      submitting.value = false
     }
   }
 
   const cancel = () => {
-    router.back()
+    router.replace({ name: 'UserList' })
   }
 
   return {
@@ -92,6 +133,7 @@ export function useSubmit (form, id) {
     rules,
     validate,
     submit,
+    submitting,
     cancel,
   }
 }

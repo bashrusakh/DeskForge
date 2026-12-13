@@ -2,14 +2,9 @@
   <div class="login-container">
     <theme-switch class="auth-theme" />
     <section class="auth-visual">
-      <div class="visual-kicker"><connection-pulse status="online" /> Remote access server</div>
+      <div class="visual-kicker">Remote access server</div>
       <h1>Operate your DeskForge network from one console.</h1>
       <p>Sign in to manage devices, users, security events, server controls, and custom client builds.</p>
-      <div class="signal-card">
-        <div><span>ID</span><strong>ready</strong></div>
-        <div><span>Relay</span><strong>available</strong></div>
-        <div><span>API</span><strong>protected</strong></div>
-      </div>
     </section>
 
     <div class="login-card">
@@ -175,7 +170,6 @@
   import oidcImage from '@/assets/oidc.png'
   import webauthImage from '@/assets/webauth.png'
   import defaultImage from '@/assets/oidc.png'
-  import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
 
   const providerImageMap = {

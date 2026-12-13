@@ -175,10 +175,14 @@ func (us *UserService) Create(u *model.User) error {
 		return errors.New("UsernameExists")
 	}
 	u.Username = us.formatUsername(u.Username)
-	var err error
-	u.Password, err = utils.EncryptPassword(u.Password)
-	if err != nil {
-		return err
+	// An account without a local password (e.g. pre-provisioned for SSO)
+	// must not have a bcrypt hash of the empty string.
+	if u.Password != "" {
+		var err error
+		u.Password, err = utils.EncryptPassword(u.Password)
+		if err != nil {
+			return err
+		}
 	}
 	res := DB.Create(u).Error
 	return res

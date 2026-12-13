@@ -447,7 +447,7 @@
     "One": "Пользователи"
   },
   "UserAdd": {
-    "One": "Добавить пользователя"
+    "One": "Создать пользователя"
   },
   "UserEdit": {
     "One": "Редактировать пользователя"
@@ -942,6 +942,177 @@
   },
   "APIOnlineDevices": {
     "One": "Онлайн по API heartbeat"
+  },
+  "AccountPasswordLength": {
+    "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
+  }
+,
+  "AccountRole": {
+    "One": "Роль"
+  },
+  "AccountAdministrator": {
+    "One": "Администратор"
+  },
+  "AccountSelfProtection": {
+    "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "Создать без локального пароля (SSO)"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "Используйте только для входа через внешний провайдер идентификации."
+  }
+,
+  "AccountSetPassword": {
+    "One": "Установить пароль"
+  }
+,
+  "AccountIdentity": {
+    "One": "Учётная запись"
+  },
+  "AccountDisplayName": {
+    "One": "Отображаемое имя (необязательно)"
+  },
+  "AccountEmailOptional": {
+    "One": "Email (необязательно)"
+  },
+  "AccountCredentials": {
+    "One": "Данные для входа"
+  },
+  "AccountAccess": {
+    "One": "Права доступа"
+  },
+  "AccountAdminRoleHelp": {
+    "One": "Может управлять пользователями, устройствами, безопасностью и настройками сервера."
+  },
+  "AccountUserRoleHelp": {
+    "One": "Может работать со своими устройствами и доступными общими ресурсами."
+  },
+  "AccountChooseGroup": {
+    "One": "Выберите группу"
+  },
+  "AccountGroupsLoadError": {
+    "One": "Не удалось загрузить группы."
+  },
+  "AccountActive": {
+    "One": "Активен"
+  },
+  "AccountBlocked": {
+    "One": "Заблокирован"
+  },
+  "AccountManageStatusInList": {
+    "One": "Заблокировать или разблокировать аккаунт можно в списке пользователей."
+  },
+  "AccountActiveOnCreate": {
+    "One": "Новые учётные записи активны по умолчанию."
+  },
+  "AccountAdditionalOptions": {
+    "One": "Дополнительные параметры"
+  },
+  "AccountLoading": {
+    "One": "Загрузка учётной записи…"
+  },
+  "AccountLoadError": {
+    "One": "Не удалось загрузить учётную запись."
+  },
+  "AccountBlock": {
+    "One": "Заблокировать"
+  },
+  "AccountUnblock": {
+    "One": "Разблокировать"
+  },
+  "AccountBlockConfirm": {
+    "One": "Заблокировать учётную запись «{username}» и запретить вход?"
+  }
+,
+  "UsersAndGroups": {
+    "One": "Пользователи и группы"
+  },
+  "AllCollections": {
+    "One": "Все коллекции"
+  },
+  "AllContacts": {
+    "One": "Все контакты"
+  },
+  "AllTags": {
+    "One": "Все теги"
+  },
+  "AllSharedSessions": {
+    "One": "Все общие сеансы"
+  },
+  "PersonalResources": {
+    "One": "Личные ресурсы"
+  },
+  "MyProfile": {
+    "One": "Мой профиль"
+  },
+  "MyLoginHistory": {
+    "One": "История моих входов"
+  },
+  "Devices": {
+    "One": "Устройства"
+  },
+  "MyDevices": {
+    "One": "Мои устройства"
+  },
+  "AllDevices": {
+    "One": "Все устройства"
+  },
+  "MyCollections": {
+    "One": "Мои коллекции"
+  },
+  "MyContacts": {
+    "One": "Мои контакты"
+  },
+  "MyTags": {
+    "One": "Мои теги"
+  },
+  "MySharedSessions": {
+    "One": "Мои общие сеансы"
+  },
+  "Monitoring": {
+    "One": "Мониторинг"
+  },
+  "Users": {
+    "One": "Пользователи"
+  },
+  "Groups": {
+    "One": "Группы"
+  },
+  "AccountInfo": {
+    "One": "Учётная запись"
+  }
+,
+  "DashboardLoading": {
+    "One": "Загрузка…"
+  },
+  "DashboardUnknown": {
+    "One": "Неизвестно"
+  },
+  "DashboardProbeReachable": {
+    "One": "Порт управления доступен"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Порт управления недоступен"
+  },
+  "LocalControlPort": {
+    "One": "Локальный порт управления"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Данные об активности Relay недоступны"
+  },
+  "DashboardNoConnections": {
+    "One": "Нет активных подключений"
+  },
+  "DashboardNoActivity": {
+    "One": "Нет недавних событий"
+  },
+  "TableLoading": {
+    "One": "Загрузка…"
+  },
+  "TableNoRecords": {
+    "One": "Нет записей"
   },
   "MFATitle": {
     "One": "Двухфакторная аутентификация"

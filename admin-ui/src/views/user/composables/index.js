@@ -6,6 +6,7 @@ import { ElMessageBox, ElMessage } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { downBlob, jsonToCsv } from '@/utils/file'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
+import { isValidAccountPassword } from './accountActions.mjs'
 
 export function useRepositories () {
 
@@ -117,6 +118,8 @@ export function useDel () {
 export function useChangePwd () {
   const changePass = async (admin) => {
     const input = await ElMessageBox.prompt(T('PleaseInputNewPassword'), T('ResetPassword'), {
+      inputType: 'password',
+      inputValidator: value => isValidAccountPassword(value) || T('AccountPasswordLength'),
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
     }).catch(_ => false)

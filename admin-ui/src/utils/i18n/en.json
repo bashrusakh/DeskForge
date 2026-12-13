@@ -444,10 +444,10 @@
     "One": "Users"
   },
   "UserAdd": {
-    "One": "User Add"
+    "One": "Create user"
   },
   "UserEdit": {
-    "One": "User Edit"
+    "One": "Edit user"
   },
   "TagsManage": {
     "One": "Tags"
@@ -1299,6 +1299,138 @@
   },
   "APIOnlineDevices": {
     "One": "Online via API heartbeat"
+  },
+  "AccountPasswordLength": {
+    "One": "Use 4–32 characters, no more than 72 UTF-8 bytes."
+  }
+,
+  "AccountRole": {
+    "One": "Role"
+  },
+  "AccountAdministrator": {
+    "One": "Administrator"
+  },
+  "AccountSelfProtection": {
+    "One": "You cannot disable, demote or delete your own account."
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "Create without a local password (SSO)"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "Use only when the account will sign in through an external identity provider."
+  }
+,
+  "AccountSetPassword": {
+    "One": "Set password"
+  }
+,
+  "AccountIdentity": {
+    "One": "Account details"
+  },
+  "AccountDisplayName": {
+    "One": "Display name (optional)"
+  },
+  "AccountEmailOptional": {
+    "One": "Email (optional)"
+  },
+  "AccountCredentials": {
+    "One": "Sign-in credentials"
+  },
+  "AccountAccess": {
+    "One": "Access"
+  },
+  "AccountAdminRoleHelp": {
+    "One": "Can manage users, devices, security and server settings."
+  },
+  "AccountUserRoleHelp": {
+    "One": "Can work with their own devices and shared resources."
+  },
+  "AccountChooseGroup": {
+    "One": "Select a group"
+  },
+  "AccountGroupsLoadError": {
+    "One": "Could not load groups."
+  },
+  "AccountActive": {
+    "One": "Active"
+  },
+  "AccountBlocked": {
+    "One": "Blocked"
+  },
+  "AccountManageStatusInList": {
+    "One": "Block or unblock this account in the users list."
+  },
+  "AccountActiveOnCreate": {
+    "One": "New accounts are active by default."
+  },
+  "AccountAdditionalOptions": {
+    "One": "Additional options"
+  },
+  "AccountLoading": {
+    "One": "Loading account…"
+  },
+  "AccountLoadError": {
+    "One": "Could not load the account."
+  },
+  "AccountBlock": {
+    "One": "Block"
+  },
+  "AccountUnblock": {
+    "One": "Unblock"
+  },
+  "AccountBlockConfirm": {
+    "One": "Block the account “{username}” and prevent it from signing in?"
+  }
+,
+  "UsersAndGroups": {
+    "One": "Users and groups"
+  },
+  "AllCollections": {
+    "One": "All collections"
+  },
+  "AllContacts": {
+    "One": "All contacts"
+  },
+  "AllTags": {
+    "One": "All tags"
+  },
+  "AllSharedSessions": {
+    "One": "All shared sessions"
+  },
+  "PersonalResources": {
+    "One": "Personal resources"
+  }
+,
+  "DashboardLoading": {
+    "One": "Loading…"
+  },
+  "DashboardUnknown": {
+    "One": "Unknown"
+  },
+  "DashboardProbeReachable": {
+    "One": "Control port reachable"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Control port unreachable"
+  },
+  "LocalControlPort": {
+    "One": "Local control port"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Relay activity data unavailable"
+  },
+  "DashboardNoConnections": {
+    "One": "No active connections"
+  },
+  "DashboardNoActivity": {
+    "One": "No recent activity"
+  },
+  "TableLoading": {
+    "One": "Loading…"
+  },
+  "TableNoRecords": {
+    "One": "No records"
   },
   "MFATitle": {
     "One": "Two-factor authentication"
