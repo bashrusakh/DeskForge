@@ -1410,4 +1410,11 @@
   "RevokeSession": { "One": "Revoke session" },
   "ApiSessionsTitle": { "One": "API sessions" },
   "ApiSessionsHelp": { "One": "Review and revoke issued API sessions. Revocation invalidates the selected token." }
+,
+  "RuleRecipient": { "One": "Recipient" },
+  "RuleRecipientType": { "One": "Recipient type" },
+  "RulePermission": { "One": "Permission" },
+  "RuleGrantAccess": { "One": "Grant access" },
+  "RuleEditAccess": { "One": "Edit access" },
+  "RuleSelectRecipient": { "One": "Select a valid recipient and permission." }
 }

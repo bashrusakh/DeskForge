@@ -1066,4 +1066,11 @@
   "RevokeSession": { "One": "撤销会话" },
   "ApiSessionsTitle": { "One": "API 会话" },
   "ApiSessionsHelp": { "One": "查看和撤销已签发的 API 会话。撤销后选定令牌将失效。" }
+,
+  "RuleRecipient": { "One": "接收者" },
+  "RuleRecipientType": { "One": "接收者类型" },
+  "RulePermission": { "One": "权限" },
+  "RuleGrantAccess": { "One": "授予访问权限" },
+  "RuleEditAccess": { "One": "编辑访问权限" },
+  "RuleSelectRecipient": { "One": "请选择有效的接收者和权限。" }
 }

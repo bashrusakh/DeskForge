@@ -1053,4 +1053,11 @@
   "RevokeSession": { "One": "Отозвать сеанс" },
   "ApiSessionsTitle": { "One": "API-сеансы" },
   "ApiSessionsHelp": { "One": "Просмотр и отзыв выданных API-сеансов. Отзыв делает выбранный токен недействительным." }
+,
+  "RuleRecipient": { "One": "Получатель" },
+  "RuleRecipientType": { "One": "Тип получателя" },
+  "RulePermission": { "One": "Разрешение" },
+  "RuleGrantAccess": { "One": "Предоставить доступ" },
+  "RuleEditAccess": { "One": "Изменить доступ" },
+  "RuleSelectRecipient": { "One": "Выберите получателя и разрешение." }
 }
