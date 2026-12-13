@@ -45,13 +45,17 @@ func (ct *LoginLog) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.LoginLogService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.LoginLogService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
 		tx.Where("is_deleted = ?", model.IsDeletedNo)
 		tx.Order("id desc")
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load login history")
+		return
+	}
 	response.Success(c, res)
 }
 

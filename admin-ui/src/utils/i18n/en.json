@@ -1383,6 +1383,59 @@
     "One": "Block the account “{username}” and prevent it from signing in?"
   }
 ,
-  "RowConnect": { "One": "Connect" },
-  "RowWebClient": { "One": "Web client" }
+  "UsersAndGroups": {
+    "One": "Users and groups"
+  },
+  "AllCollections": {
+    "One": "All collections"
+  },
+  "AllContacts": {
+    "One": "All contacts"
+  },
+  "AllTags": {
+    "One": "All tags"
+  },
+  "AllSharedSessions": {
+    "One": "All shared sessions"
+  },
+  "PersonalResources": {
+    "One": "Personal resources"
+  }
+,
+  "DashboardLoading": {
+    "One": "Loading…"
+  },
+  "DashboardUnknown": {
+    "One": "Unknown"
+  },
+  "DashboardProbeReachable": {
+    "One": "Control port reachable"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Control port unreachable"
+  },
+  "LocalControlPort": {
+    "One": "Local control port"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Relay activity data unavailable"
+  },
+  "DashboardNoConnections": {
+    "One": "No active connections"
+  },
+  "DashboardNoActivity": {
+    "One": "No recent activity"
+  },
+  "TableLoading": {
+    "One": "Loading…"
+  },
+  "TableNoRecords": {
+    "One": "No records"
+  },
+  "RowConnect": {
+    "One": "Connect"
+  },
+  "RowWebClient": {
+    "One": "Web client"
+  }
 }

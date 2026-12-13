@@ -18,20 +18,18 @@
         </el-dropdown-menu>
       </template>
     </el-dropdown>
-    <el-dropdown class="menu-item">
-      <div class="title">
-        <!--        <el-image class="avatar" :src="user.avatar"></el-image>-->
+    <el-dropdown class="menu-item" trigger="click">
+      <button type="button" class="title account-trigger" :aria-label="T('MyProfile')">
+        <el-icon><el-icon-user-filled /></el-icon>
         <span class="nickname">{{ user.username }}</span>
-        <el-icon>
-          <el-icon-arrow-down/>
-        </el-icon>
-
-      </div>
+        <el-icon><el-icon-arrow-down /></el-icon>
+      </button>
 
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown-item @click="$router.push('/my/info')">{{ T('MyProfile') }}</el-dropdown-item>
+          <el-dropdown-item v-if="canAccess('MyInfo')" @click="router.push({ name: 'MyInfo' })">{{ T('MyProfile') }}</el-dropdown-item>
           <el-dropdown-item @click="showChangePwd">{{ T('ChangePassword') }}</el-dropdown-item>
+          <el-dropdown-item v-if="canAccess('MyLoginLog')" @click="router.push({ name: 'MyLoginLog' })">{{ T('MyLoginHistory') }}</el-dropdown-item>
           <el-dropdown-item divided @click="logout">{{ T('Logout') }}</el-dropdown-item>
         </el-dropdown-menu>
       </template>
@@ -46,12 +44,14 @@
   import changePwdDialog from '@/components/changePwdDialog.vue'
   import { ref } from 'vue'
   import { T } from '@/utils/i18n'
+  import { canAccessRoute } from '../menu/sidebarRoutes.mjs'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
   import { useRouter } from 'vue-router'
   import { ElMessage } from 'element-plus'
 
   const userStore = useUserStore()
   const user = userStore
+  const canAccess = name => canAccessRoute(userStore.route_names, name)
   const appStore = useAppStore()
   const router = useRouter()
   let logoutPromise = null
@@ -91,10 +91,14 @@
 
   .menu-item {
     margin-left: 0;
-
-    * {
-      outline: none;
-    }
+  }
+  .account-trigger {
+    font: inherit;
+    gap: 6px;
+  }
+  .account-trigger:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
 
   .title {
