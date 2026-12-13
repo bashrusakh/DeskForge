@@ -155,18 +155,64 @@ def is_login(response):
     return response.url == BASE + "/api/login" and response.request.method == "POST"
 
 
+def enter_credential(page, label, value):
+    # The Flutter semantics node is not necessarily the actual DOM editor.
+    # Check the focused editor and its value without logging credentials.
+    field = named(page, label)
+    field.click(force=True)
+    editor = page.locator("input:focus, textarea:focus")
+    editor.wait_for(state="attached")
+    page.keyboard.press("Control+a")
+    page.keyboard.insert_text(value)
+    require(editor.evaluate("(el, expected) => el.value === expected", value),
+            f"{label}: focused editor did not accept the complete input")
+    print(f"LOGIN {label}: focused editor accepted input", flush=True)
+
+
 def first_factor(page):
     named(page, "Show menu").click(force=True)
     named(page, "Login").click(force=True)
-    username = named(page, "Username")
-    password = named(page, "Password")
-    username.click(force=True)
-    page.keyboard.insert_text("admin")
-    password.click(force=True)
-    page.keyboard.insert_text(PASSWORD)
-    with page.expect_response(is_login) as pending:
-        named(page, "OK").click(force=True)
-    response = pending.value
+    # The bundled password widget requests focus asynchronously on mount.
+    # Wait for the editable field before moving focus to Username.
+    named(page, "Password").wait_for(state="visible")
+    page.locator("input:focus, textarea:focus").wait_for(state="attached")
+    enter_credential(page, "Username", "admin")
+    enter_credential(page, "Password", PASSWORD)
+
+    # Keep the exact same-origin POST/response assertion. On failure report
+    # only booleans and status codes, never URLs, bodies or error messages.
+    requests = []
+    responses = []
+    failures = []
+    def is_login_path(request):
+        return request.url.split("?", 1)[0].rstrip("/").endswith("/api/login")
+
+    def record_request(request):
+        if is_login_path(request):
+            requests.append({"post": request.method == "POST",
+                             "expected_url": request.url == BASE + "/api/login"})
+
+    def record_response(response):
+        if is_login_path(response.request):
+            responses.append(response.status)
+
+    def record_failure(request):
+        if is_login_path(request):
+            failures.append(True)
+
+    page.on("request", record_request)
+    page.on("response", record_response)
+    page.on("requestfailed", record_failure)
+    try:
+        with page.expect_response(is_login) as pending:
+            named(page, "OK").click(force=True)
+        response = pending.value
+    finally:
+        print(f"LOGIN transport: requests={requests} responses={responses} "
+              f"failed={len(failures)}", flush=True)
+        page.remove_listener("request", record_request)
+        page.remove_listener("response", record_response)
+        page.remove_listener("requestfailed", record_failure)
     require(response.ok, f"first factor HTTP {response.status}")
     return response.json()
 
