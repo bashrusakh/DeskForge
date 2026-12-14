@@ -2148,5 +2148,14 @@
   },
   "ProfilePopupBlocked": {
     "One": "Allow pop-ups for this site and try connecting again."
+  },
+  "HistoryCreatedRange": {
+    "One": "Created (local time)"
+  },
+  "HistoryRangeFrom": {
+    "One": "From (inclusive)"
+  },
+  "HistoryRangeTo": {
+    "One": "To (exclusive)"
   }
 }

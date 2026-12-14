@@ -21,6 +21,8 @@ type ShareRecord struct {
 // @Param user_id query int false "ID"
 // @Param page query int false "Page number for share records"
 // @Param page_size query int false "Number of share records per page"
+// @Param created_from query string false "Inclusive creation time (RFC3339)"
+// @Param created_to query string false "Exclusive creation time (RFC3339)"
 // @Param sort_by query string false "Sort field: created_at, expires_at"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.ShareRecordSafeList} "Redacted share-record list envelope"
@@ -33,12 +35,18 @@ func (sr *ShareRecord) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	from, to, err := query.Bounds()
+	if err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	order, err := query.ShareRecordOrder()
 	if err != nil {
 		response.Fail(c, 101, err.Error())
 		return
 	}
 	res, err := service.AllService.ShareRecordService.ListSafeChecked(query.Page, query.PageSize, order, func(tx *gorm.DB) {
+		admin.ApplyHistoryRange(tx, from, to)
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}

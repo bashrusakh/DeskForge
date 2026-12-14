@@ -23,6 +23,8 @@ type Audit struct {
 // @Param page_size query int false "Number of audit connection records per page"
 // @Param peer_id query int false "Peer ID filter for audit connections"
 // @Param from_peer query int false "Source peer ID filter for audit connections"
+// @Param created_from query string false "Inclusive creation time (RFC3339)"
+// @Param created_to query string false "Exclusive creation time (RFC3339)"
 // @Param sort_by query string false "Sort field: created_at, close_time"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.AuditConnHistoryList}
@@ -35,12 +37,18 @@ func (a *Audit) ConnList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	from, to, err := query.Bounds()
+	if err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	order, err := query.HistoryOrder(true, false)
 	if err != nil {
 		response.Fail(c, 101, err.Error())
 		return
 	}
 	res, err := service.AllService.AuditService.AuditConnListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+		admin.ApplyHistoryRange(tx, from, to)
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
 		}
@@ -133,6 +141,8 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 // @Param page_size query int false "Number of audit file records per page"
 // @Param peer_id query int false "Peer ID filter for audit file records"
 // @Param from_peer query int false "Source peer ID filter for audit file records"
+// @Param created_from query string false "Inclusive creation time (RFC3339)"
+// @Param created_to query string false "Exclusive creation time (RFC3339)"
 // @Param sort_by query string false "Sort field: created_at"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.AuditFileList}
@@ -145,12 +155,18 @@ func (a *Audit) FileList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	from, to, err := query.Bounds()
+	if err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	order, err := query.HistoryOrder(false, false)
 	if err != nil {
 		response.Fail(c, 101, err.Error())
 		return
 	}
 	res, err := service.AllService.AuditService.AuditFileListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+		admin.ApplyHistoryRange(tx, from, to)
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
 		}

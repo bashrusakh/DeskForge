@@ -2034,5 +2034,14 @@
   },
   "ProfilePopupBlocked": {
     "One": "Разрешите всплывающие окна для этого сайта и повторите подключение."
+  },
+  "HistoryCreatedRange": {
+    "One": "Создано (местное время)"
+  },
+  "HistoryRangeFrom": {
+    "One": "С (включительно)"
+  },
+  "HistoryRangeTo": {
+    "One": "До (не включая)"
   }
 }
