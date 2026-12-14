@@ -88,6 +88,11 @@ export function classify(paths, forceFull = false) {
         path === "tests/install_test.sh") {
       enable("installer", "amd64", "arm64"); continue;
     }
+    // The static admin smoke test runs in the stage-build admin-ui job;
+    // it needs neither the Go API nor a Docker image.
+    if (path.startsWith("tests/admin_ui") && !path.endsWith("_test.go")) {
+      enable("ui"); continue;
+    }
     if (path.startsWith("tests/webclient") && !path.endsWith("_test.go")) {
       enable("ui", "amd64"); continue;
     }

@@ -147,7 +147,9 @@ image was built. Rust Docker dependencies use a cargo-chef recipe plus the exter
 manifest; real local crates and generated protobuf/version sources are rebuilt.
 Go Docker caches are keyed by architecture, Go build instructions, module
 manifests, Go version and the complete installed apk package inventory. They
-are restored into BuildKit mounts by buildkit-cache-dance. Cold or incomplete
+are restored into BuildKit mounts by buildkit-cache-dance. Cold exports use the
+BuildKit tar exporter, unpack with runner ownership and writable directories,
+and validate both mounts before saving. A partial or failed export is not saved. Cold or incomplete
 caches receive a fresh build seed, and only populated mounts are exported and
 saved after the image tests. Warm hits reuse the seed and skip cache upload.
 PR caches are scoped to the PR merge ref; the first main run seeds main caches.

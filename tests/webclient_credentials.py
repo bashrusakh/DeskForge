@@ -36,33 +36,40 @@ def enter_credential(page, label, value):
     try:
         field.wait_for(state="visible")
         deadline = time.monotonic() + 5
-        # Retry only editor interaction, never the authentication request.
-        # fill replaces the value, so a partially entered credential cannot
-        # be appended to. The original five-second input budget is retained.
-        for attempts in range(1, 4):
-            if time.monotonic() >= deadline:
-                break
+        # The Flutter engine handles DOM focus as a semantic focus action
+        # (A.xt.PF / A.apw). A pointer click can also move Flutter's focus
+        # during the next frame. Try semantic focus, then pointer activation
+        # if the engine does not keep it. Use only the original time budget.
+        while time.monotonic() < deadline:
+            attempts += 1
             try:
                 state = settled_state()
                 if state["accepted"]:
                     return
                 if not state["focused"]:
-                    field.click(timeout=remaining())
+                    if attempts % 2:
+                        field.focus(timeout=min(remaining(), 500))
+                    else:
+                        field.click(timeout=min(remaining(), 500))
                     state = settled_state()
                 if not state["focused"]:
                     continue
-                field.fill(value, timeout=remaining())
-                # Wait for the editing state to survive Flutter's next frames.
-                while time.monotonic() < deadline:
+                # fill replaces partial input, and is restricted to this
+                # editor. The actual login POST still checks the exact value.
+                field.fill(value, timeout=min(remaining(), 500))
+                settle_deadline = min(deadline, time.monotonic() + 0.4)
+                while time.monotonic() < settle_deadline:
                     state = settled_state()
                     if state["accepted"]:
-                        return
+                        # Require the value to survive another frame pair.
+                        state = settled_state()
+                        if state["accepted"]:
+                            return
                     if not state["focused"]:
                         break
                     page.wait_for_timeout(50)
             except PlaywrightTimeout:
-                # A detached/replaced editor can consume the action budget.
-                # Never repeat a login or extend the deadline.
+                # Resolve a detached/replaced editor on the next attempt.
                 continue
     except PlaywrightError:
         # Playwright action diagnostics can contain the supplied value.
