@@ -5,7 +5,7 @@ use hbb_common::{
     get_version_number, log, tokio, ResultType,
 };
 use ini::Ini;
-use sodiumoxide::crypto::sign;
+use libsodium_rs::crypto_sign as sign;
 use std::{
     io::prelude::*,
     io::Read,
@@ -109,22 +109,29 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
-pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
+fn read_signing_key(mut reader: impl Read) -> std::io::Result<Option<(String, sign::SecretKey)>> {
+    let mut contents = String::new();
+    reader.read_to_string(&mut contents)?;
+    let Ok(bytes) = base64::decode(contents.trim()) else {
+        return Ok(None);
+    };
+    let Ok(sk) = sign::SecretKey::from_bytes(&bytes) else {
+        return Ok(None);
+    };
+    let pk = base64::encode(&sk.as_bytes()[sign::SECRETKEYBYTES / 2..]);
+    Ok(Some((pk, sk)))
+}
+
+pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
     let sk_file = "id_ed25519";
     if wait > 0 && !std::path::Path::new(sk_file).exists() {
         std::thread::sleep(std::time::Duration::from_millis(wait));
     }
-    if let Ok(mut file) = std::fs::File::open(sk_file) {
-        let mut contents = String::new();
-        if file.read_to_string(&mut contents).is_ok() {
-            let contents = contents.trim();
-            let sk = base64::decode(contents).unwrap_or_default();
-            if sk.len() == sign::SECRETKEYBYTES {
-                let mut tmp = [0u8; sign::SECRETKEYBYTES];
-                tmp[..].copy_from_slice(&sk);
-                let pk = base64::encode(&tmp[sign::SECRETKEYBYTES / 2..]);
+    if let Ok(file) = std::fs::File::open(sk_file) {
+        if let Ok(key) = read_signing_key(file) {
+            if let Some((pk, sk)) = key {
                 log::info!("Private key comes from {}", sk_file);
-                return (pk, Some(sign::SecretKey(tmp)));
+                return Ok((pk, Some(sk)));
             } else {
                 // don't use log here, since it is async
                 println!("Fatal error: malformed private key in {sk_file}.");
@@ -132,31 +139,31 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
             }
         }
     } else {
-        let gen_func = || {
-            let (tmp, sk) = sign::gen_keypair();
-            (base64::encode(tmp), sk)
+        let gen_func = || -> ResultType<(String, sign::SecretKey)> {
+            let (tmp, sk) = sign::KeyPair::generate()?.into_tuple();
+            Ok((base64::encode(tmp.as_bytes()), sk))
         };
-        let (mut pk, mut sk) = gen_func();
+        let (mut pk, mut sk) = gen_func()?;
         for _ in 0..300 {
             if !pk.contains('/') && !pk.contains(':') {
                 break;
             }
-            (pk, sk) = gen_func();
+            (pk, sk) = gen_func()?;
         }
         let pub_file = format!("{sk_file}.pub");
         if let Ok(mut f) = std::fs::File::create(&pub_file) {
             f.write_all(pk.as_bytes()).ok();
             if let Ok(mut f) = std::fs::File::create(sk_file) {
-                let s = base64::encode(&sk);
+                let s = base64::encode(sk.as_bytes());
                 if f.write_all(s.as_bytes()).is_ok() {
                     log::info!("Private/public key written to {}/{}", sk_file, pub_file);
                     log::debug!("Public key: {}", pk);
-                    return (pk, Some(sk));
+                    return Ok((pk, Some(sk)));
                 }
             }
         }
     }
-    ("".to_owned(), None)
+    Ok(("".to_owned(), None))
 }
 
 #[cfg(unix)]
@@ -196,4 +203,27 @@ pub async fn listen_signal() -> Result<()> {
 
 pub fn check_software_update() {
     // Disabled - no external update checks
+}
+
+#[cfg(test)]
+mod signing_key_tests {
+    use super::*;
+
+    #[test]
+    fn reads_legacy_key_file() {
+        let file = std::fs::File::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/legacy-id-ed25519.txt"
+        ))
+        .unwrap();
+        let (pk, sk) = read_signing_key(file).unwrap().unwrap();
+        assert_eq!(pk, "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=");
+        let signed = sign::sign(b"DeskForge compatibility", &sk).unwrap();
+        let public_key = sign::PublicKey::from_bytes(&base64::decode(pk).unwrap()).unwrap();
+        assert_eq!(
+            sign::verify(&signed, &public_key).as_deref(),
+            Some(b"DeskForge compatibility".as_slice())
+        );
+        assert!(read_signing_key(b"not a key".as_slice()).unwrap().is_none());
+    }
 }
