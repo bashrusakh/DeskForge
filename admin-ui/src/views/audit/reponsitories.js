@@ -4,7 +4,7 @@ import { list, remove, fileList, fileRemove, batchDelete, fileBatchDelete } from
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatAuditConnRow } from './auditTime.mjs'
 import { T } from '@/utils/i18n'
-import { downBlob, jsonToCsv } from '@/utils/file'
+import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
 import { normalizeFileAuditRow } from './fileAuditInfo.mjs'
 
@@ -57,9 +57,9 @@ export function useRepositories () {
     q.page_size = 1000000
     q.page = 1
     const res = await list(q).catch(_ => false)
-    if (res) {
-      const csv = jsonToCsv(res.data.list.map(displayRow))
-      downBlob(csv, 'connectLog.csv')
+    const rows = csvResponseRows(res)
+    if (rows !== null) {
+      downloadCsvRows(rows.map(displayRow), 'connectLog.csv', res.data.total)
     }
   }
   return {
@@ -121,10 +121,8 @@ export function useFileRepositories () {
     q.page_size = 1000000
     q.page = 1
     const res = await fileList(q).catch(_ => false)
-    if (res) {
-      const csv = jsonToCsv(res.data.list)
-      downBlob(csv, 'fileTransformLog.csv')
-    }
+    const rows = csvResponseRows(res)
+    if (rows !== null) downloadCsvRows(rows, 'fileTransformLog.csv', res.data.total)
   }
 
   return {

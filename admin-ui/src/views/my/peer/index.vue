@@ -221,7 +221,7 @@
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
   import { timeAgo } from '@/utils/time'
-  import { jsonToCsv, downBlob } from '@/utils/file'
+  import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
   import { useAppStore } from '@/store/app'
@@ -343,15 +343,15 @@
     q.page_size = 10000
     q.page = 1
     const res = await list(q).catch(_ => false)
-    if (res) {
-      const data = res.data.list.map(item => {
+    const rows = csvResponseRows(res)
+    if (rows !== null) {
+      const data = rows.map(item => {
         item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
         delete item.user_id
         delete item.user
         return item
       })
-      const csv = jsonToCsv(data)
-      downBlob(csv, 'peers.csv')
+      downloadCsvRows(data, 'peers.csv', res.data.total)
     }
   }
 
