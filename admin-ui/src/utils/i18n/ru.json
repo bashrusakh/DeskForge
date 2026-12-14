@@ -1489,6 +1489,12 @@
   "View": {
     "One": "Просмотр"
   },
+  "MoveColumnUp": {
+    "One": "Переместить «{param}» вверх"
+  },
+  "MoveColumnDown": {
+    "One": "Переместить «{param}» вниз"
+  },
   "ColumnSetting": {
     "One": "Настройки столбцов"
   },

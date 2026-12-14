@@ -1,0 +1,50 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings } from '../src/views/peer/columnSettings.mjs'
+
+const defaults = [{ name: 'id', visible: true, label: 'Id' }, { name: 'alias', visible: true, label: 'Alias' }]
+
+test('cancel discards independent visibility and ordering changes; save commits a copy', () => {
+  const committed = cloneColumnSettings(defaults)
+  const draft = cloneColumnSettings(committed)
+  draft[0].visible = false
+  assert.equal(moveColumn(draft, 0, 1), true)
+  assert.deepEqual(committed, defaults)
+  assert.equal(moveColumn(draft, 0, -1), false)
+  assert.equal(moveColumn(draft, 1, 1), false)
+  let stored
+  const next = persistColumnSettings(draft, value => { stored = value })
+  assert.deepEqual(JSON.parse(stored), next)
+  assert.deepEqual(next.map(c => c.name), ['alias', 'id'])
+  assert.equal(next[1].visible, false)
+  draft[1].visible = true
+  assert.equal(next[1].visible, false)
+})
+
+test('corrupted preferences and invalid or obsolete columns are recovered', () => {
+  assert.deepEqual(readColumnSettings(() => '{', defaults), defaults)
+  assert.deepEqual(readColumnSettings(() => { throw Error('storage') }, defaults), defaults)
+  const stored = JSON.stringify([{ name: 'alias', visible: false, label: 'untrusted' }, { name: 'alias', visible: true }, { name: 'unknown', visible: true }, { name: 'id', visible: 'false' }])
+  assert.deepEqual(readColumnSettings(() => stored, defaults), [{ ...defaults[1], visible: false }, defaults[0]])
+})
+
+test('storage failure does not mutate live settings', () => {
+  const committed = cloneColumnSettings(defaults)
+  const draft = cloneColumnSettings(committed)
+  draft[0].visible = false
+  assert.throws(() => persistColumnSettings(draft, () => { throw Error('storage full') }))
+  assert.deepEqual(committed, defaults)
+})
+
+test('dialog edits a draft, table and sort watcher use committed settings; reorder controls are named buttons', () => {
+  const text = readFileSync(new URL('../src/views/peer/index.vue', import.meta.url), 'utf8')
+  assert.match(text, /v-for="\(row, index\) in columnDraft" :key="row.name"/)
+  assert.match(text, /columnDraft.value = cloneColumnSettings\(visibleColumns.value\)/)
+  assert.match(text, /visibleColumns.value = persistColumnSettings\(columnDraft.value,/)
+  assert.match(text, /watch\(\(\) => visibleColumns.value.filter/)
+  assert.match(text, /<el-button :icon="ArrowUp" :disabled="index === 0"/)
+  assert.match(text, /:aria-label="T\('MoveColumnUp'/)
+  assert.match(text, /<el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"/)
+  assert.match(text, /:aria-label="T\('MoveColumnDown'/)
+})

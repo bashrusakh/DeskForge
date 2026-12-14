@@ -1771,6 +1771,12 @@
   "View": {
     "One": "View"
   },
+  "MoveColumnUp": {
+    "One": "Move {param} up"
+  },
+  "MoveColumnDown": {
+    "One": "Move {param} down"
+  },
   "ColumnSetting": {
     "One": "Column settings"
   },

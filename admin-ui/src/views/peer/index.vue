@@ -221,21 +221,20 @@
     <app-dialog
         v-model="columnSettingVisible"
         :title="T('ColumnSetting')"
+        :confirm-text="T('Save')"
         @confirm="saveColumnSetting"
     >
-      <div v-for="(row, key) in visibleColumns" :key="key" style="margin-bottom: 10px;display: flex;align-items: center">
-        <div style="width: 200px">
-          <el-checkbox v-model="row.visible" :label="true">{{ T(row.label) }}</el-checkbox>
-        </div>
-        <div @click="upColumn(key)" style="width: 100px;cursor: pointer">
-          <el-icon :size="20">
-            <ArrowUp/>
-          </el-icon>
-        </div>
-        <div @click="downColumn(key)" style="width: 100px;cursor: pointer">
-          <el-icon :size="20">
-            <ArrowDown/>
-          </el-icon>
+      <div v-for="(row, index) in columnDraft" :key="row.name" class="column-setting-row">
+        <el-checkbox v-model="row.visible">{{ T(row.label) }}</el-checkbox>
+        <div class="column-setting-actions">
+          <el-button :icon="ArrowUp" :disabled="index === 0"
+                     :aria-label="T('MoveColumnUp', { param: T(row.label) })"
+                     :title="T('MoveColumnUp', { param: T(row.label) })"
+                     @click="moveColumn(columnDraft, index, -1)"/>
+          <el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"
+                     :aria-label="T('MoveColumnDown', { param: T(row.label) })"
+                     :title="T('MoveColumnDown', { param: T(row.label) })"
+                     @click="moveColumn(columnDraft, index, 1)"/>
         </div>
       </div>
     </app-dialog>
@@ -255,7 +254,7 @@
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
-  import { ArrowUp, Setting } from '@element-plus/icons-vue'
+  import { ArrowUp, ArrowDown, Setting } from '@element-plus/icons-vue'
   import { batchCreateFromPeers } from '@/api/address_book'
   import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
   import createABForm from '@/views/peer/createABForm.vue'
@@ -268,6 +267,7 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings } from './columnSettings.mjs'
 
   const appStore = useAppStore()
 
@@ -587,7 +587,8 @@
     { name: 'created_at', visible: true, label: 'CreatedAt' },
     { name: 'updated_at', visible: true, label: 'UpdatedAt' },
   ])
-  const visibleColumns = ref(JSON.parse(localStorage.getItem('peer_visible_columns')) || allColumns.value)
+  const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
+  const columnDraft = ref([])
 
   const columnProps = {
     id: { prop: 'id', label: 'ID', align: 'left', width: 160, slot: 'id' },
@@ -617,31 +618,25 @@
     if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })
   })
   const showColumnSetting = () => {
+    columnDraft.value = cloneColumnSettings(visibleColumns.value)
     columnSettingVisible.value = true
   }
   const saveColumnSetting = () => {
-    localStorage.setItem('peer_visible_columns', JSON.stringify(visibleColumns.value))
+    try {
+      visibleColumns.value = persistColumnSettings(columnDraft.value, value => localStorage.setItem('peer_visible_columns', value))
+    } catch {
+      ElMessage.error(T('OperationFailed'))
+      return
+    }
     ElMessage.success(T('OperationSuccess'))
     columnSettingVisible.value = false
-  }
-
-  const upColumn = (index) => {
-    if (index === 0) return
-    const col = visibleColumns.value[index]
-    visibleColumns.value.splice(index, 1)
-    visibleColumns.value.splice(index - 1, 0, col)
-
-  }
-  const downColumn = (index) => {
-    if (index === visibleColumns.value.length - 1) return
-    const col = visibleColumns.value[index]
-    visibleColumns.value.splice(index, 1)
-    visibleColumns.value.splice(index + 1, 0, col)
-
   }
 </script>
 
 <style scoped lang="scss">
+.column-setting-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 10px; }
+.column-setting-actions { display: flex; gap: 8px; }
+.column-setting-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .device-table-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .list-query .el-select {
