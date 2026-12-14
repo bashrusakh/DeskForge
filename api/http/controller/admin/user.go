@@ -309,7 +309,7 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 	}
 	// The server, not the UI's credential-state flag, determines whether
 	// an existing local password must be verified.
-	if !service.AllService.UserService.IsPasswordEmptyByUser(u) {
+	if u.Password != "" {
 		if len(global.Validator.ValidVar(c, f.OldPassword, "required,gte=4")) > 0 {
 			response.Fail(c, 101, response.TranslateMsg(c, "OldPasswordError"))
 			return
@@ -320,7 +320,7 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 			return
 		}
 	}
-	err := service.AllService.UserService.UpdatePassword(u, f.NewPassword)
+	err := service.AllService.UserService.ChangeCurrentPassword(u, c.GetString("token"), f.NewPassword)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -383,13 +383,21 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 // @Security token
 func (ct *User) MyOauth(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
-	oal := service.AllService.OauthService.List(1, 100, nil)
-	ops := make([]string, 0)
-	for _, oa := range oal.Oauths {
-		ops = append(ops, oa.Op)
+	if u == nil || u.Id == 0 {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
 	}
-	uts := service.AllService.UserService.UserThirdsByUserId(u.Id)
-	var res []*adResp.UserOauthItem
+	oal, err := service.AllService.OauthService.ListChecked(1, 100, nil)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load sign-in methods")
+		return
+	}
+	uts, err := service.AllService.UserService.UserThirdsByUserIdChecked(u.Id)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load sign-in methods")
+		return
+	}
+	res := make([]*adResp.UserOauthItem, 0, len(oal.Oauths))
 	for _, oa := range oal.Oauths {
 		item := &adResp.UserOauthItem{
 			Op: oa.Op,
@@ -518,5 +526,9 @@ func (ct *User) Register(c *gin.Context) {
 		Ip:     c.ClientIP(),
 		Type:   model.LoginLogTypeAccount,
 	})
+	if ut == nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "RegisterSuccessSignIn"))
+		return
+	}
 	responseLoginSuccess(c, u, ut.Token)
 }

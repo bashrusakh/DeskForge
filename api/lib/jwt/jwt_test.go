@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	jwtlib "github.com/golang-jwt/jwt/v5"
 )
 
 var pk = `-----BEGIN RSA PRIVATE KEY-----
@@ -77,4 +79,24 @@ func BenchmarkJwtService_ParseToken(b *testing.B) {
 		_, _ = jwtService.ParseToken(token)
 	}
 
+}
+
+func TestRustHS256CompatibilityFixture(t *testing.T) {
+	const key = "deskforge-test-only-hs256-key-0123456789"
+	const fixture = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjQxMDI0NDQ4MDAsImp0aSI6ImRlc2tmb3JnZS1pbnRlcm9wIiwidXNlcl9pZCI6NDJ9.AViSGlECZEjRk4PRjxtAyjD4u28uSB7wSQ_nJXKTGDs"
+	token, err := jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, jwtlib.MapClaims{
+		"exp":     int64(4102444800),
+		"jti":     "deskforge-interop",
+		"user_id": 42,
+	}).SignedString([]byte(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != fixture {
+		t.Fatal("HS256 fixture differs from Go signing output")
+	}
+	uid, err := NewJwt(key, time.Hour).ParseToken(fixture)
+	if err != nil || uid != 42 {
+		t.Fatalf("shared HS256 fixture: uid=%d err=%v", uid, err)
+	}
 }

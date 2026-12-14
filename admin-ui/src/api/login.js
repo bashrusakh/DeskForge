@@ -29,3 +29,7 @@ export function captcha () {
     method: 'get',
   })
 }
+
+export function verifyMFA (data) {
+  return request({ url: '/login/2fa', method: 'post', data })
+}

@@ -1,0 +1,505 @@
+package router
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/nicksnyder/go-i18n/v2/i18n"
+	"github.com/pquerna/otp/totp"
+	"github.com/sirupsen/logrus"
+	"golang.org/x/text/language"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/controller/api"
+	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/lib/jwt"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/service"
+	"rustdesk-server/api/utils"
+)
+
+func TestAccountMFALoginRoutes(t *testing.T) {
+	t.Setenv("SECRET_ENCRYPTION_KEY", "mfa-route-test-key")
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "mfa.sqlite")+"?_journal_mode=WAL&_busy_timeout=5000"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(4)
+	defer sqlDB.Close()
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}, &model.Oauth{}, &model.UserThird{}); err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldServices, oldConfig, oldJWT := service.DB, service.AllService, service.Config, service.Jwt
+	oldGlobalConfig, oldGlobalJWT := global.Config, global.Jwt
+	oldLimiter, oldLogger, oldLocalizer, oldValidator := global.LoginLimiter, global.Logger, global.Localizer, global.Validator.ValidStruct
+	t.Cleanup(func() {
+		service.DB, service.AllService, service.Config, service.Jwt = oldDB, oldServices, oldConfig, oldJWT
+		global.Config, global.Jwt = oldGlobalConfig, oldGlobalJWT
+		global.LoginLimiter, global.Logger, global.Localizer, global.Validator.ValidStruct = oldLimiter, oldLogger, oldLocalizer, oldValidator
+	})
+	global.Config = config.Config{App: config.App{TokenExpire: time.Hour}}
+	global.Jwt = jwt.NewJwt("route-test-jwt", time.Hour)
+	global.Logger = logrus.New()
+	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 10, BanThreshold: 20})
+	global.Validator.ValidStruct = func(*gin.Context, interface{}) []string { return nil }
+	bundle := i18n.NewBundle(language.English)
+	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}, &i18n.Message{ID: "OauthExpired", Other: "OAuth expired"}, &i18n.Message{ID: "MFATemporarilyBlocked", Other: "MFA temporarily blocked"}, &i18n.Message{ID: "PwdLoginDisabled", Other: "Password login disabled"}); err != nil {
+		t.Fatal(err)
+	}
+	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
+	service.DB, service.Config, service.Jwt = db, &global.Config, global.Jwt
+	service.AllService = &service.Service{UserService: &service.UserService{}, OauthService: &service.OauthService{}}
+
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := utils.EncryptSecret(key.Secret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, err := utils.EncryptPassword("valid-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes, hashes []string
+	for _, ch := range []string{"a", "b", "c", "d", "e"} {
+		code := strings.Repeat(ch, 32)
+		digest := sha256.Sum256([]byte(code))
+		codes = append(codes, code)
+		hashes = append(hashes, hex.EncodeToString(digest[:]))
+	}
+	isAdmin := true
+	u := &model.User{Username: "test", Password: password, IsAdmin: &isAdmin,
+		Status: model.COMMON_STATUS_ENABLE, MFASecret: seed, MFARecovery: strings.Join(hashes, ",")}
+	if err := db.Create(u).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	LoginBind(r.Group("/api/admin"))
+	r.POST("/api/login", (&api.Login{}).Login)
+	r.GET("/api/oidc/auth-query", (&api.Oauth{}).OidcAuthQuery)
+	r.POST("/api/oidc/auth", (&api.Oauth{}).OidcAuth)
+	authenticated := r.Group("/api/admin")
+	authenticated.Use(middleware.BackendUserAuth())
+	OauthBind(authenticated)
+	UserBind(authenticated)
+	r.GET("/protected", middleware.BackendUserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := func(method, path, body string) map[string]interface{} {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		var result map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatalf("%s %s: %v: %s", method, path, err, w.Body.String())
+		}
+		return result
+	}
+	checkProtected := func(token string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		req.Header.Set("api-token", token)
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("protected status %d, want %d", w.Code, want)
+		}
+		if want == http.StatusOK && !strings.Contains(w.Body.String(), "\"code\":403") {
+			t.Fatal("challenge authorized")
+		}
+	}
+
+	for i, entry := range []struct {
+		path   string
+		native bool
+		oidc   bool
+	}{
+		{"/api/admin/login", false, false},
+		{"/api/login", true, false},
+		{"/api/admin/oidc/auth-query", false, true},
+		{"/api/oidc/auth-query", true, true},
+	} {
+		var first map[string]interface{}
+		if entry.oidc {
+			state := "mfa-test-" + codes[i]
+			service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
+				UserId: u.Id, Action: service.OauthActionTypeLogin,
+			}, 0)
+			first = request(http.MethodGet, entry.path+"?code="+state, "")
+			if replay := request(http.MethodGet, entry.path+"?code="+state, ""); replay["access_token"] != nil || replay["secret"] != nil || replay["data"] != nil {
+				t.Fatalf("OIDC state was reusable: %v", replay)
+			}
+		} else {
+			first = request(http.MethodPost, entry.path, `{"username":"test","password":"valid-password","type":"account"}`)
+		}
+		var challenge string
+		if entry.native {
+			if first["type"] != "email_check" || first["tfa_type"] != "tfa_check" || first["access_token"] != "" {
+				t.Fatalf("native first factor returned wrong response: %v", first)
+			}
+			challenge, _ = first["secret"].(string)
+		} else {
+			data, _ := first["data"].(map[string]interface{})
+			if data["mfa_required"] != true || data["token"] != nil {
+				t.Fatalf("web first factor returned wrong response: %v", first)
+			}
+			challenge, _ = data["challenge"].(string)
+		}
+		if challenge == "" {
+			t.Fatal("missing challenge")
+		}
+		var count int64
+		if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || count != int64(i) {
+			t.Fatalf("token issued before second factor: count=%d, err=%v", count, err)
+		}
+		checkProtected(challenge, http.StatusOK)
+
+		var token string
+		if entry.native {
+			payload, _ := json.Marshal(map[string]string{"type": "email_code", "secret": challenge, "tfaCode": codes[i]})
+			result := request(http.MethodPost, "/api/login", string(payload))
+			token, _ = result["access_token"].(string)
+		} else {
+			payload, _ := json.Marshal(map[string]string{"challenge": challenge, "code": codes[i]})
+			result := request(http.MethodPost, "/api/admin/login/2fa", string(payload))
+			data, _ := result["data"].(map[string]interface{})
+			token, _ = data["token"].(string)
+		}
+		if token == "" {
+			t.Fatalf("second factor did not issue token for %s", entry.path)
+		}
+		checkProtected(token, http.StatusNoContent)
+	}
+
+	// Race web and native completion on separate database connections.
+	first := request(http.MethodPost, "/api/admin/login", `{"username":"test","password":"valid-password","type":"account"}`)
+	data, _ := first["data"].(map[string]interface{})
+	challenge, _ := data["challenge"].(string)
+	if challenge == "" {
+		t.Fatal("missing concurrent challenge")
+	}
+	web, _ := json.Marshal(map[string]string{"challenge": challenge, "code": codes[4]})
+	native, _ := json.Marshal(map[string]string{"type": "email_code", "secret": challenge, "tfaCode": codes[4]})
+	start := make(chan struct{})
+	results := make(chan string, 2)
+	var wg sync.WaitGroup
+	for _, entry := range []struct {
+		path string
+		body []byte
+	}{
+		{"/api/admin/login/2fa", web},
+		{"/api/login", native},
+	} {
+		wg.Add(1)
+		go func(path string, body []byte) {
+			defer wg.Done()
+			<-start
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			r.ServeHTTP(w, req)
+			var result map[string]interface{}
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Errorf("completion response: %v", err)
+				results <- ""
+				return
+			}
+			token, _ := result["access_token"].(string)
+			if d, ok := result["data"].(map[string]interface{}); ok {
+				token, _ = d["token"].(string)
+			}
+			if token == "" && result["error"] == nil && result["code"] == nil {
+				t.Errorf("completion returned neither session nor error")
+			}
+			results <- token
+		}(entry.path, entry.body)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	successes := 0
+	for token := range results {
+		if token != "" {
+			successes++
+			checkProtected(token, http.StatusNoContent)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || successes != 1 || count != 5 {
+		t.Fatalf("concurrent completion: successes=%d sessions=%d err=%v", successes, count, err)
+	}
+
+	// A temporary account lock must be distinguishable after valid first
+	// factor authentication, without issuing a new challenge or token.
+	first = request(http.MethodPost, "/api/admin/login", `{"username":"test","password":"valid-password","type":"account"}`)
+	data, _ = first["data"].(map[string]interface{})
+	challenge, _ = data["challenge"].(string)
+	if challenge == "" {
+		t.Fatal("missing challenge for blocked completion")
+	}
+	// Missing or whitespace-only codes must not consume account attempts.
+	for _, body := range []string{
+		`{"challenge":"` + challenge + `"}`,
+		`{"challenge":"` + challenge + `","code":"   "}`,
+		`{"code":"123456"}`,
+	} {
+		result := request(http.MethodPost, "/api/admin/login/2fa", body)
+		if result["message"] != "Invalid verification" {
+			t.Fatalf("malformed MFA response: %v", result)
+		}
+	}
+	var current model.User
+	if err := db.First(&current, u.Id).Error; err != nil || current.MFAFailures != 0 {
+		t.Fatalf("malformed MFA consumed an attempt: %v, %d", err, current.MFAFailures)
+	}
+	if err := db.Model(u).Update("mfa_blocked_until", time.Now().Add(time.Minute).Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct {
+		path string
+		body string
+		key  string
+	}{
+		{"/api/admin/login", `{"username":"test","password":"valid-password","type":"account"}`, "message"},
+		{"/api/login", `{"username":"test","password":"valid-password","type":"account"}`, "error"},
+		{"/api/admin/login/2fa", `{"challenge":"` + challenge + `","code":"123456"}`, "message"},
+		{"/api/login", `{"type":"email_code","secret":"` + challenge + `","tfaCode":"123456"}`, "error"},
+	} {
+		result := request(http.MethodPost, entry.path, entry.body)
+		if result[entry.key] != "MFA temporarily blocked" || result["data"] != nil || result["secret"] != nil || result["access_token"] != nil {
+			t.Fatalf("blocked login response for %s: %v", entry.path, result)
+		}
+	}
+	for _, path := range []string{"/api/admin/oidc/auth-query", "/api/oidc/auth-query"} {
+		state := "blocked-" + path
+		service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
+			UserId: u.Id, Action: service.OauthActionTypeLogin,
+		}, 0)
+		result := request(http.MethodGet, path+"?code="+state, "")
+		if strings.HasPrefix(path, "/api/admin/") {
+			if result["code"] != float64(http.StatusLocked) || result["message"] != "MFA temporarily blocked" {
+				t.Fatalf("blocked admin OIDC response: %v", result)
+			}
+		} else if result["error"] != "MFA temporarily blocked" {
+			t.Fatalf("blocked native OIDC response: %v", result)
+		}
+		if result["access_token"] != nil || result["data"] != nil {
+			t.Fatalf("blocked OIDC issued credentials: %v", result)
+		}
+	}
+	if err := db.Model(&model.UserToken{}).Count(&count).Error; err != nil || count != 5 {
+		t.Fatalf("blocked login issued a session: %d, %v", count, err)
+	}
+
+	// Exercise actual authenticated Web SSO approval, not just seeded
+	// completed states. A stale/legacy session must not gain fresh MFA rights.
+	global.Config.App.WebSso = true
+	plain := &model.User{Username: "delegated", Password: password, IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(plain).Error; err != nil {
+		t.Fatal(err)
+	}
+	os := service.AllService.OauthService
+	for _, stamp := range []int64{0, time.Now().Add(-time.Hour).Unix(), time.Now().Unix()} {
+		sourceToken, _, err := service.AllService.UserService.BeginLogin(plain, &model.LoginLog{})
+		if err != nil || sourceToken == nil {
+			t.Fatalf("source login: %v", err)
+		}
+		if err := db.Model(sourceToken).Update("authenticated_at", stamp).Error; err != nil {
+			t.Fatal(err)
+		}
+		start := request(http.MethodPost, "/api/oidc/auth", `{"op":"webauth"}`)
+		state, _ := start["code"].(string)
+		if state == "" {
+			t.Fatal("missing Web SSO state")
+		}
+		defer os.DeleteOauthCache(state)
+		approve := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/oauth/confirm", strings.NewReader(`{"code":"`+state+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("api-token", sourceToken.Token)
+		r.ServeHTTP(approve, req)
+		var approved map[string]interface{}
+		if err := json.Unmarshal(approve.Body.Bytes(), &approved); err != nil || approved["code"] != float64(0) {
+			t.Fatal("Web SSO approval failed")
+		}
+		result := request(http.MethodGet, "/api/oidc/auth-query?code="+state, "")
+		token, _ := result["access_token"].(string)
+		var delegated model.UserToken
+		if token == "" || db.Where("token = ?", token).First(&delegated).Error != nil || delegated.AuthenticatedAt != stamp {
+			t.Fatal("Web SSO changed source authentication time")
+		}
+		setup := httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/admin/user/2fa/setup", nil)
+		req.Header.Set("api-token", token)
+		r.ServeHTTP(setup, req)
+		var denied map[string]interface{}
+		if err := json.Unmarshal(setup.Body.Bytes(), &denied); err != nil {
+			t.Fatal(err)
+		}
+		if (denied["code"] == float64(0)) != (stamp > time.Now().Add(-5*time.Minute).Unix()) {
+			t.Fatal("Web SSO changed MFA enrollment eligibility")
+		}
+	}
+	// A binding handoff also relies on the existing session. Exercise the
+	// real database insert and authenticated route, and reject a second bind.
+	if err := db.Create(&model.Oauth{Op: "test-provider", OauthType: model.OauthTypeOidc}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sourceToken, _, err := service.AllService.UserService.BeginLogin(plain, &model.LoginLog{})
+	if err != nil || sourceToken == nil {
+		t.Fatalf("source login: %v", err)
+	}
+	stamp := time.Now().Add(-time.Hour).Unix()
+	if err := db.Model(sourceToken).Update("authenticated_at", stamp).Error; err != nil {
+		t.Fatal(err)
+	}
+	const bindState = "test-provider-binding"
+	os.SetOauthCache(bindState, &service.OauthCacheItem{
+		Action: service.OauthActionTypeLogin, Op: "test-provider", OpenId: "verified-subject",
+	}, 0)
+	defer os.DeleteOauthCache(bindState)
+	approveBinding := func(path string) map[string]interface{} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"code":"`+bindState+`","op":"test-provider"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("api-token", sourceToken.Token)
+		r.ServeHTTP(w, req)
+		var result map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if result := approveBinding("/api/admin/oauth/confirm"); result["code"] == float64(0) {
+		t.Fatal("Web SSO approval accepted an independent provider state")
+	}
+	if result := approveBinding("/api/admin/oauth/bindConfirm"); result["code"] == float64(0) {
+		t.Fatal("stale session bound a provider")
+	}
+	if result := approveBinding("/api/admin/oauth/bind"); result["message"] != service.ErrRecentLogin.Error() {
+		t.Fatal("stale session could start provider binding")
+	}
+	stamp = time.Now().Unix()
+	if err := db.Model(sourceToken).Update("authenticated_at", stamp).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := approveBinding("/api/admin/oauth/bindConfirm"); result["code"] != float64(0) {
+		t.Fatal("fresh provider binding failed")
+	}
+	if result := approveBinding("/api/admin/oauth/bindConfirm"); result["code"] == float64(0) {
+		t.Fatal("binding state was reusable")
+	}
+	var bindings int64
+	if err := db.Model(&model.UserThird{}).Where("op = ? AND open_id = ? AND user_id = ?", "test-provider", "verified-subject", plain.Id).Count(&bindings).Error; err != nil || bindings != 1 {
+		t.Fatal("expected exactly one persisted binding")
+	}
+	result := request(http.MethodGet, "/api/oidc/auth-query?code="+bindState, "")
+	token, _ := result["access_token"].(string)
+	var bound model.UserToken
+	if token == "" || db.Where("token = ?", token).First(&bound).Error != nil || bound.AuthenticatedAt != stamp {
+		t.Fatal("provider binding changed original authentication time")
+	}
+	// A second independent handoff for the same provider identity cannot
+	// attach it to any other account, even with a fresh authorizing session.
+	if err := os.BindOauthUser(u.Id, &model.OauthUser{OpenId: "verified-subject"}, "test-provider"); err == nil {
+		t.Fatal("duplicate provider identity accepted")
+	}
+	if err := db.Create(&model.UserThird{UserId: u.Id, Op: "test-provider", OauthUser: model.OauthUser{OpenId: "verified-subject"}}).Error; err == nil {
+		t.Fatal("database uniqueness constraint missing")
+	}
+	// An approved SSO handoff must not survive revocation of its source.
+	revocationStart := request(http.MethodPost, "/api/oidc/auth", `{"op":"webauth"}`)
+	state, _ := revocationStart["code"].(string)
+	if state == "" {
+		t.Fatal("missing revocation test handoff")
+	}
+	defer os.DeleteOauthCache(state)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/oauth/confirm", strings.NewReader(`{"code":"`+state+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("api-token", sourceToken.Token)
+	r.ServeHTTP(w, req)
+	var approved map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &approved); err != nil || approved["code"] != float64(0) {
+		t.Fatal("approval failed")
+	}
+	if err := service.AllService.UserService.UpdatePassword(plain, "changed-password"); err != nil {
+		t.Fatal(err)
+	}
+	if result := request(http.MethodGet, "/api/oidc/auth-query?code="+state, ""); result["access_token"] != nil || result["secret"] != nil {
+		t.Fatal("revoked source session issued credentials")
+	}
+
+	// OIDC-only accounts must not create a first password using a stale token.
+	oidcOnly := &model.User{Username: "oidc-only", IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(oidcOnly).Error; err != nil {
+		t.Fatal(err)
+	}
+	oidcToken, _, err := service.AllService.UserService.BeginLogin(oidcOnly, &model.LoginLog{})
+	if err != nil || oidcToken == nil {
+		t.Fatalf("OIDC-only login: %v", err)
+	}
+	changePassword := func() map[string]interface{} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/user/changeCurPwd", strings.NewReader(`{"new_password":"new-local-password"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("api-token", oidcToken.Token)
+		r.ServeHTTP(w, req)
+		var result map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if err := db.Model(oidcToken).Update("authenticated_at", time.Now().Add(-time.Hour).Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := changePassword(); result["code"] == float64(0) || service.AllService.UserService.InfoById(oidcOnly.Id).Password != "" {
+		t.Fatal("stale session created a local password")
+	}
+	if err := db.Model(oidcToken).Update("authenticated_at", time.Now().Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := changePassword(); result["code"] != float64(0) {
+		t.Fatal("fresh session could not create first password")
+	}
+	if got, _ := service.AllService.UserService.InfoByAccessToken(oidcToken.Token); got.Id != 0 {
+		t.Fatal("first password change did not revoke the source session")
+	}
+	global.Config.App.WebSso = false
+	if err, _, _, _, _ := os.BeginAuth(model.OauthTypeWebauth); err == nil {
+		t.Fatal("disabled Web SSO remained available")
+	}
+
+	// Malformed requests to a disabled password route must not ban the IP.
+	global.Config.App.DisablePwdLogin = true
+	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 1, BanThreshold: 1})
+	for i := 0; i < 2; i++ {
+		result := request(http.MethodPost, "/api/login", "{")
+		if result["error"] != "Password login disabled" {
+			t.Fatalf("malformed disabled login: %v", result)
+		}
+	}
+	if banned, captcha := global.LoginLimiter.CheckSecurityStatus("192.0.2.1"); banned || captcha {
+		t.Fatal("disabled password route counted a failed attempt")
+	}
+}

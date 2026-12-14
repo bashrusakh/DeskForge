@@ -38,3 +38,25 @@ type ShareGroupItem struct {
 	Name string `json:"name"`
 	Type int    `json:"type"`
 }
+
+type MFAChallengePayload struct {
+	MFARequired bool   `json:"mfa_required"`
+	Challenge   string `json:"challenge"`
+}
+
+// LoginResult documents the two alternative first-factor response payloads.
+// When mfa_required is true, only that flag and challenge are returned.
+// Otherwise the response is a LoginPayload with an access token.
+type LoginResult struct {
+	LoginPayload
+	MFAChallengePayload
+}
+
+type MFAStatusPayload struct {
+	Enabled    bool `json:"enabled"`
+	Configured bool `json:"configured"`
+}
+
+type MFARecoveryPayload struct {
+	RecoveryCodes []string `json:"recovery_codes"`
+}
