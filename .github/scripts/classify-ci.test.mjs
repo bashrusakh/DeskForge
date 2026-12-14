@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classify, changedPaths, prChangedPaths, hasImageInputs, NON_IMAGE_PATHS } from './classify-ci.mjs';
+import { classify, changedPaths, prChangedPaths, hasImageInputs, releaseCurrent, NON_IMAGE_PATHS } from './classify-ci.mjs';
 
 const cases = [
   {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
@@ -94,4 +94,86 @@ test('publication jobs explicitly handle skipped ancestors and verdict checks bo
   }
   assert.ok(workflow.includes('needs: [ci-gate, publish-image-platform, publish-image]'));
   assert.ok(workflow.includes('test "$PUBLISH" = success'));
+});
+
+
+test('PR Docker waits for all applicable source checks and rejects failed or unexpected skips', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker);
+  assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, rust]'));
+  assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main')"));
+  for (const job of ['changes', 'go']) {
+    assert.ok(docker.includes("needs." + job + ".result == 'success'"));
+  }
+  for (const [flag, job] of [['installer', 'installer'], ['ui', 'admin-ui'], ['rust', 'rust']]) {
+    assert.ok(docker.includes("needs.changes.outputs." + flag + " == 'true' && needs." + job + ".result == 'success'"));
+    assert.ok(docker.includes("needs.changes.outputs." + flag + " == 'false' && needs." + job + ".result == 'skipped'"));
+  }
+  assert.ok(docker.includes('fail-fast: false'));
+  assert.ok(docker.includes('platform: amd64') && docker.includes('platform: arm64'));
+});
+
+
+test('release freshness rejects newer image inputs, permits metadata and fails closed', () => {
+  const sha = 'a'.repeat(40), main = 'b'.repeat(40);
+  function git(paths, fail) {
+    return (command, args) => {
+      assert.equal(command, 'git');
+      if (args[0] === fail) throw new Error('git failed');
+      switch (args[0]) {
+        case 'fetch': assert.deepEqual(args, ['fetch', '--no-tags', 'origin', 'main']); break;
+        case 'rev-parse': return Buffer.from(main + '\n');
+        case 'merge-base': assert.deepEqual(args, ['merge-base', '--is-ancestor', sha, main]); break;
+        case 'diff':
+          assert.deepEqual(args, ['diff', '--no-renames', '--name-only', '-z', sha, main]);
+          return Buffer.from(paths.join('\0'));
+        default: throw new Error('unexpected command');
+      }
+      return Buffer.alloc(0);
+    };
+  }
+  assert.equal(releaseCurrent(sha, git([])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md'])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'server/src/main.rs'])), false);
+  assert.equal(releaseCurrent(sha, git(['unknown/new-file'])), false);
+  for (const fail of ['fetch', 'rev-parse', 'merge-base', 'diff']) {
+    assert.throws(() => releaseCurrent(sha, git([], fail)), /git failed/);
+  }
+  assert.throws(() => releaseCurrent('invalid', git([])), /Invalid release SHA/);
+});
+
+test('superseded release skips both native builds and publish, never accepts failed checks', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes("needs.ci-gate.outputs.release-current == 'true'"));
+  assert.equal((workflow.match(/--release-current "\$GITHUB_SHA"/g) || []).length, 2);
+  assert.ok(workflow.includes('test "$CI" = success'));
+  assert.ok(workflow.includes('test "$BUILD" = skipped'));
+  assert.ok(workflow.includes('test "$PUBLISH" = skipped'));
+  assert.ok(workflow.includes('server -> target\n            libs/hbb_common -> target'));
+  assert.ok(!workflow.includes('run: cargo check --locked'));
+});
+
+
+test('latest-wins release concurrency includes explicit main-only manual publish', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const release = "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main'";
+  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + release + ") }}"));
+  assert.ok(workflow.includes("(" + release + ") && 'publish-main' || github.run_id"));
+  assert.ok(workflow.includes('type: boolean\n        default: false'));
+  assert.ok(workflow.includes("inputs.publish && github.ref != 'refs/heads/main'"));
+  for (const job of ['publish-image-platform', 'publish-image', 'publish-verdict']) {
+    const block = workflow.split('\n  ' + job + ':\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+    assert.ok(block?.includes(release));
+  }
+  assert.ok(workflow.includes('RELEASE: ${{ ' + release + ' }}'));
+});
+
+
+test('PR Docker queues heavy builds per architecture without dropping distinct PRs', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker?.includes("group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && 'build' || github.run_id }}"));
+  assert.ok(docker.includes('cancel-in-progress: false\n      queue: max'));
+  assert.ok(docker.includes('platform: amd64') && docker.includes('platform: arm64'));
 });

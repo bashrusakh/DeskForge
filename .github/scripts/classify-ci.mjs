@@ -38,6 +38,19 @@ export function hasImageInputs(paths) {
   return paths === null || paths.some(path => !ignoredPaths.some(regex => regex.test(path)));
 }
 
+// Fetch the current base and reject unknown history. Metadata-only commits
+// do not trigger a replacement release, so they must not suppress this one.
+export function releaseCurrent(sha, run = execFileSync) {
+  if (!/^[0-9a-f]{40}$/.test(sha || '')) throw new Error('Invalid release SHA');
+  run('git', ['fetch', '--no-tags', 'origin', 'main'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  const main = run('git', ['rev-parse', 'FETCH_HEAD']).toString().trim();
+  if (!/^[0-9a-f]{40}$/.test(main)) throw new Error('Invalid main SHA');
+  run('git', ['merge-base', '--is-ancestor', sha, main], { stdio: 'ignore' });
+  const paths = run('git', ['diff', '--no-renames', '--name-only', '-z', sha, main],
+    { maxBuffer: 16 * 1024 * 1024 }).toString('utf8').split('\0').filter(Boolean);
+  return !hasImageInputs(paths);
+}
+
 export function classify(paths, forceFull = false) {
   const keys = ["go", "rust", "ui", "installer", "amd64", "arm64", "validate_config"];
   const flags = Object.fromEntries(keys.map(key => [key, false]));
@@ -113,7 +126,9 @@ export function prChangedPaths(head, run = execFileSync) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv[2] === '--image-inputs') {
+  if (process.argv[2] === '--release-current') {
+    console.log(releaseCurrent(process.argv[3]));
+  } else if (process.argv[2] === '--image-inputs') {
     const paths = readFileSync(process.argv[3], 'utf8').split('\0').filter(Boolean);
     console.log(hasImageInputs(paths));
   } else {
