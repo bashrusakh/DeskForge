@@ -171,6 +171,53 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	if got.Status != model.COMMON_STATUS_DISABLED || got.Nickname != "updated elsewhere" || got.GroupId != 9 {
 		t.Fatalf("status update changed unrelated fields: %+v", got)
 	}
+	// Admin edits can explicitly clear metadata without changing omitted values
+	// or overwriting authentication state from a stale UI payload.
+	ordinary := false
+	metadataUser := &model.User{
+		Username: "metadata-account", IsAdmin: &ordinary, Status: model.COMMON_STATUS_ENABLE,
+		GroupId: 1, Email: "before@example.com", Nickname: "before", Remark: "notes",
+		Avatar: "avatar", Password: "stored-hash", MFASecret: "stored-secret",
+		MFARecovery: "stored-recovery", MFALastStep: 42, MFAFailures: 2, MFABlockedUntil: 12345,
+	}
+	if err := db.Create(metadataUser).Error; err != nil {
+		t.Fatal(err)
+	}
+	editMetadata := func(fields map[string]interface{}) *model.User {
+		t.Helper()
+		fields["id"], fields["username"], fields["group_id"], fields["status"] = metadataUser.Id, metadataUser.Username, 1, model.COMMON_STATUS_ENABLE
+		b, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code := call(ct.Update, string(b), actor); code != 0 {
+			t.Fatalf("admin metadata update returned code %d", code)
+		}
+		var saved model.User
+		if err := db.First(&saved, metadataUser.Id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if saved.Password != metadataUser.Password || saved.MFASecret != metadataUser.MFASecret ||
+			saved.MFARecovery != metadataUser.MFARecovery || saved.MFALastStep != metadataUser.MFALastStep ||
+			saved.MFAFailures != metadataUser.MFAFailures || saved.MFABlockedUntil != metadataUser.MFABlockedUntil ||
+			saved.Avatar != metadataUser.Avatar || saved.IsAdmin == nil || *saved.IsAdmin {
+			t.Fatal("admin metadata edit changed unrelated or authentication fields")
+		}
+		return &saved
+	}
+	saved := editMetadata(map[string]interface{}{"email": "new@example.com", "nickname": "new", "remark": "new notes"})
+	if saved.Email != "new@example.com" || saved.Nickname != "new" || saved.Remark != "new notes" {
+		t.Fatal("non-empty metadata not saved")
+	}
+	saved = editMetadata(map[string]interface{}{"email": nil})
+	if saved.Email != "new@example.com" || saved.Nickname != "new" || saved.Remark != "new notes" {
+		t.Fatal("omitted or null metadata was overwritten")
+	}
+	saved = editMetadata(map[string]interface{}{"email": "", "nickname": "", "remark": "", "password": "injected", "mfa_secret": "injected"})
+	if saved.Email != "" || saved.Nickname != "" || saved.Remark != "" {
+		t.Fatal("explicitly cleared metadata was not saved")
+	}
+
 	for _, req := range []struct{ id uint; status int; current *model.User }{
 		{actor.Id, 2, actor}, {sso.Id, 99, actor}, {sso.Id, 1, local}, {999999, 2, actor},
 	} {

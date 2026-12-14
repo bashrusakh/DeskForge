@@ -31,7 +31,7 @@ export function useRepositories () {
   }
 
   const del = async (row) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('RevokeSession') }), {
+    const cf = await ElMessageBox.confirm(T('Confirm?', { param: `${T('RevokeSession')} #${row.id} (${T('Owner')}: #${row.user_id})` }), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
       type: 'warning',

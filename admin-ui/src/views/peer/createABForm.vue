@@ -2,7 +2,7 @@
 
   <el-form class="dialog-form" ref="form" :model="ABFormData" label-width="120px">
     <el-form-item :label="T('Owner')" prop="user_ids" required>
-      <el-select v-model="ABFormData.user_ids" multiple @change="changeUser">
+      <el-select v-model="ABFormData.user_ids" filterable multiple @change="changeUser">
         <el-option
             v-for="item in allUsers"
             :key="item.id"
@@ -12,10 +12,14 @@
       </el-select>
     </el-form-item>
     <el-form-item :label="T('Name')" v-if="ABFormData.user_ids.length<=1" required prop="collection_id">
-      <el-select v-model="ABFormData.collection_id" clearable @change="changeCollectionForUpdate">
+      <el-select v-model="ABFormData.collection_id" filterable clearable :value-on-clear="null"
+                 :loading="collectionListResForUpdate.loading"
+                 :disabled="ABFormData.user_ids.length !== 1 || collectionListResForUpdate.loading || collectionListResForUpdate.error"
+                 @change="changeCollectionForUpdate">
         <el-option :value="0" :label="T('MyAddressBook')"></el-option>
         <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
       </el-select>
+      <directory-feedback :state="collectionListResForUpdate" @retry="getCollectionListForUpdate"/>
     </el-form-item>
     <el-form-item label="ID" prop="id" required>
       <el-input v-model="ABFormData.id"></el-input>
@@ -41,7 +45,8 @@
     </el-form-item>
 
     <el-form-item :label="T('Tags')" prop="tags" v-if="ABFormData.user_ids.length<=1">
-      <el-select v-model="ABFormData.tags" multiple>
+      <el-select v-model="ABFormData.tags" filterable multiple :loading="tagListRes.loading"
+                 :disabled="ABFormData.user_ids.length !== 1 || ABFormData.collection_id == null || tagListRes.loading || tagListRes.error">
         <el-option
             v-for="item in tagListRes.list"
             :key="item.name"
@@ -49,6 +54,7 @@
             :value="item.name"
         ></el-option>
       </el-select>
+      <directory-feedback :state="tagListRes" @retry="getTagList"/>
     </el-form-item>
     <el-form-item>
       <el-button @click="cancel">{{ T('Cancel') }}</el-button>
@@ -64,6 +70,8 @@
   import { useRepositories as useABRepositories } from '@/views/address_book'
   import { batchCreate } from '@/api/address_book'
   import { ElMessage } from 'element-plus'
+  import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
 
   const emits = defineEmits(['cancel', 'success'])
   const props = defineProps({
@@ -80,22 +88,18 @@
     changeUserForUpdate,
     changeCollectionForUpdate,
     collectionListResForUpdate,
+    getCollectionListForUpdate,
     tagListRes,
+    getTagList,
     fromPeer,
   } = useABRepositories('admin')
   onMounted(() => {
     fromPeer(props.peer)
   })
 
-  const changeUser = async (val) => {
-    ABFormData.collection_id = 0
-    ABFormData.tags = []
-    if (val.length === 1) {
-      changeUserForUpdate(val[0])
-    }
-    if (val.length === 0) {
-      collectionListResForUpdate.list = []
-    }
+  const changeUser = (val) => {
+    changeUserForUpdate(val.length === 1 ? val[0] : null)
+    if (val.length > 1) ABFormData.collection_id = 0
   }
 
   const ABSubmit = async () => {
@@ -106,6 +110,17 @@
     if (!ABFormData.id) {
       ElMessage.error(T('ParamRequired', { param: 'ID' }))
       return
+    }
+    if (ABFormData.user_ids.length === 1) {
+      const issue = directoryIssue(collectionListResForUpdate, tagListRes)
+      if (issue) {
+        ElMessage.warning(T(issue))
+        return
+      }
+      if (collectionId(ABFormData.collection_id) === null) {
+        ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
+        return
+      }
     }
     if (ABFormData.user_ids.length > 1) {
       ABFormData.collection_id = 0

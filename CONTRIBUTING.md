@@ -94,19 +94,90 @@ Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 
 ## CI build order and cache
 
-The Build workflow runs Go, Rust, Admin UI and installer checks in parallel.
-The two native Docker platform jobs start only after all applicable checks pass;
-the matrix cancels unfinished peers on failure. CI gate requires successful checks
-or the explicitly classified documentation/config-only skip. The existing required
-Docker check names remain unchanged: failed prerequisites or intentional skips
-only run a lightweight status check, not a Docker build or an ARM64 runner.
+Pull requests classify changed paths and run the applicable Go, Rust, Admin UI,
+installer and native Docker checks in parallel. Unknown paths or unavailable
+history select full CI. Documentation-only changes do not build application
+images. Known repository metadata is excluded by the same tested policy as
+the push trigger and latest freshness check. Browser assets use AMD64 integration
+checks; Go/Rust native changes,
+npm build-tool changes and Docker/Compose changes retain both architectures.
+Test-only Go changes run Go checks. Go and Rust source suites do not trigger
+one another; native image checks retain runtime integration coverage. The
+classifier uses the actual PR merge commit's first parent and has regression tests.
 
-Docker builds read the platform-specific registry cache maintained by main and
-the GitHub Actions cache. Pull requests write only their own Actions cache.
-Main tests staged platform digests before promoting the multi-platform image;
-cache export is best effort, not a substitute for tests. The first run before
-the registry cache exists may be cold. Compare BuildKit cached operations and
-build/cache export durations on successive runs before assessing speedup.
+PR source checks run in parallel. Native Docker AMD64 and ARM64 jobs start
+only after all applicable source checks succeed; failed source checks skip
+both image builds. Native architectures still run in parallel with each other.
+Across PRs, heavy Docker builds use two stable PR-number lanes per architecture,
+each with one active job and a queue of up to 100 pending jobs. Even PR numbers
+use the original build group and odd numbers use a second group. Lanes are
+independent, not a work-stealing pool, so an idle lane does not drain another
+lane's queue. This preserves slots for short checks; different PRs do not
+supersede one another while queue capacity remains. Workflow-level cancellation still removes obsolete runs of the same
+PR. No-op checks and manual validation bypass the PR Docker queues. Release
+builds use their own latest-wins workflow group. This trades individual PR
+Docker latency for shared CI responsiveness; if a queue fills, GitHub cancels
+additional arrivals and those PR checks need a fresh run.
+
+The existing required check names are preserved during rollout. CI gate verifies
+the classification and each applicable job, including explicit platform no-ops.
+After this workflow is merged and validated, use CI gate as the required status
+check. Do not remove the existing requirements before the new gate is available.
+
+Automatic main pushes (except known metadata/Renovate-only changes) first
+pass the release-debounce environment. Configure its **Wait timer to 3 minutes**
+in repository Settings > Environments; the timer is repository configuration,
+not YAML. No secrets, reviewers or custom protection rules are needed.
+The wait does not allocate a runner; `deployment: false` avoids deployment
+records. If the environment has not been configured, there is no actual delay.
+PR checks and manual dispatch bypass this gate. A newer release cancels the
+previous waiting/running release through the existing concurrency group.
+Main releases retain full source checks on the merged commit, then build and test
+each native image by digest, including AMD64 browser tests, before promoting
+the multi-platform manifest. Latest wins: a newer release run cancels the
+previous running/pending release, including compilation and publication steps.
+The previous tested latest remains available until a verified multi-platform
+manifest replaces it. Intermediate commits need not receive SHA tags. After
+source checks, a freshness guard skips superseded native builds; metadata-only
+commits do not trigger a replacement release. Freshness is checked again before
+latest promotion. Cancellation can leave staged digests or a verified SHA tag
+without latest promotion; continuous merges can delay releases and interrupt
+cache exports. To retry, dispatch Build on main with publish=true, not an old
+run's re-run button. Manual dispatch defaults to validation without publication;
+publication is rejected outside main. Scheduled CI is disabled.
+
+Host Go checks use an independent `go-ci-v1` cache for module downloads and
+compiler artifacts, with actual toolchain/runner image identity, workspace
+dependency hashes and fallback restore keys. Only successful Go checks write
+this cache; Admin UI uses setup-go without its built-in cache. The manifest
+validates both restored trees, and a new generation repairs partial caches or
+adds newly downloaded modules. Exact valid hits with no new modules avoid
+re-uploading. This cache is separate from the Alpine Docker caches.
+Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
+suite). Both server/target and libs/hbb_common/target are cached by rust-cache;
+workspace crates are not intentionally reused. Admin UI uses the npm download
+cache. Docker reads the existing per-platform registry and Actions layer caches;
+PRs read caches but do not export full intermediate layers; main alone updates
+the registry cache. In #273 the ARM64 cache upload took 253 seconds after the
+image was built. Rust Docker dependencies use a cargo-chef recipe plus the external hbb_common
+manifest; real local crates and generated protobuf/version sources are rebuilt.
+Go Docker caches are keyed by architecture, Go build instructions, module
+manifests, Go version and the complete installed apk package inventory. They
+are restored into BuildKit mounts by buildkit-cache-dance. Cold exports use the
+BuildKit tar exporter, unpack with runner ownership and writable directories,
+and validate both mounts before saving. A partial or failed export is not saved. Cold or incomplete
+caches receive a fresh build seed, and only populated mounts are exported and
+saved after the image tests. Warm hits reuse the seed and skip cache upload.
+PR caches are scoped to the PR merge ref; the first main run seeds main caches.
+The AMD64 browser test uses Chrome and nginx already installed on the hosted
+runner, logs the browser version, and caches Python package downloads. Local
+browser tests still default to Playwright's bundled Chromium; CI pins Playwright
+but follows the hosted runner's Chrome version. No browser/CDN or apt download
+is needed in CI.
+Docker excludes Go unit tests, Admin UI tests and known non-build files from
+its context. Vite copies its explicit config, public assets and source.
+Cache hits are not a substitute for tests. Compare cold and warm
+runs before estimating performance gains.
 
 ## Before Submitting
 
