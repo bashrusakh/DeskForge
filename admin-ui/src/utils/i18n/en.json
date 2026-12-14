@@ -323,6 +323,18 @@
   "RuntimeSettingsWarning": {
     "One": "These settings are applied at runtime only and reset to defaults on server restart — they are not persisted to disk."
   },
+  "PeerImportSummary": {
+    "One": "CSV records: {total}; imported: {ok}; skipped: {skipped}; not confirmed: {failed}."
+  },
+  "PeerImportSkipped": {
+    "One": "Missing device ID in CSV records: {rows}."
+  },
+  "PeerImportUnconfirmed": {
+    "One": "Import not confirmed for records: {rows}. Check the device list before retrying."
+  },
+  "PeerImportReadFailed": {
+    "One": "Could not read or process the CSV file."
+  },
   "CsvNoData": {
     "One": "No data rows found in the CSV file."
   },
