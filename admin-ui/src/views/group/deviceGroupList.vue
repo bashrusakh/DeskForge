@@ -72,7 +72,7 @@
         :confirm-text="T(formData.id ? 'Save' : 'Create')"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-position="top">
+      <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-position="top" @submit.prevent="submit">
         <el-form-item :label="T('Name')" prop="name" required>
           <el-input v-model="formData.name"></el-input>
         </el-form-item>
@@ -120,6 +120,7 @@
     removeApi: remove,
     getList,
     label: T('DeviceGroup'),
+    warningMessage: T('DeletingDeviceGroupsWarning'),
   })
 
   onMounted(getList)

@@ -6,7 +6,7 @@ import { list as groups } from '@/api/group'
 import { useRouter } from 'vue-router'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import { T } from '@/utils/i18n'
-import { downBlob, jsonToCsv } from '@/utils/file'
+import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
 import { isValidAccountPassword } from './accountActions.mjs'
 
@@ -56,10 +56,8 @@ export function useRepositories () {
     q.page_size = 1000000
     q.page = 1
     const res = await list(q).catch(_ => false)
-    if (res) {
-      const csv = jsonToCsv(res.data.list)
-      downBlob(csv, 'users.csv')
-    }
+    const rows = csvResponseRows(res)
+    if (rows !== null) downloadCsvRows(rows, 'users.csv', res.data.total)
   }
   return {
     listRes,
@@ -117,7 +115,8 @@ export function useDel () {
 
 export function useChangePwd () {
   const changePass = async (admin) => {
-    const input = await ElMessageBox.prompt(T('PleaseInputNewPassword'), T('ResetPassword'), {
+    const identity = `${admin.username} (#${admin.id})`
+    const input = await ElMessageBox.prompt(T('PleaseInputNewPassword') + '\n' + identity, T('ResetPassword'), {
       inputType: 'password',
       inputValidator: value => isValidAccountPassword(value) || T('AccountPasswordLength'),
       confirmButtonText: T('Confirm'),
@@ -126,7 +125,7 @@ export function useChangePwd () {
     if (!input) {
       return
     }
-    const confirm = await ElMessageBox.confirm(T('Confirm?', { param: T('ResetPassword') }), {
+    const confirm = await ElMessageBox.confirm(T('Confirm?', { param: T('ResetPassword') + ' — ' + identity }), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
     }).catch(_ => false)

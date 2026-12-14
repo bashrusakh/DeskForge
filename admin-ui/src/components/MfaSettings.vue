@@ -5,8 +5,9 @@
       <el-button v-if="!status.enabled" :disabled="!status.configured" :loading="busy" @click="setup">{{ T('MFAEnable') }}</el-button>
       <template v-else>
         <el-button :disabled="busy" @click="regenerateDialog = true">{{ T('MFARegenerate') }}</el-button>
-        <el-button type="danger" :disabled="busy" @click="disableDialog = true">{{ T('MFADisable') }}</el-button>
+        <el-button v-if="!status.required" type="danger" :disabled="busy" @click="disableDialog = true">{{ T('MFADisable') }}</el-button>
       </template>
+      <el-alert v-if="status.required" :title="T('MFAAdminRequired')" type="info" :closable="false" />
       <el-alert v-if="!status.configured" :title="T('MFAKeyRequired')" type="warning" :closable="false" />
     </div>
     <el-dialog v-model="enrollDialog" :title="T('MFAEnable')" width="min(480px, 95vw)" @closed="clearEnrollment">

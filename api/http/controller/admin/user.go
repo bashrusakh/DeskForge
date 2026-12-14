@@ -126,7 +126,7 @@ func (ct *User) List(c *gin.Context) {
 // @Router /admin/user/update [post]
 // @Security token
 func (ct *User) Update(c *gin.Context) {
-	f := &admin.UserForm{}
+	f := &admin.UserUpdateForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -140,7 +140,7 @@ func (ct *User) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := f.ToUser()
+	u := f.UserForm.ToUser()
 	curUser := service.AllService.UserService.CurUser(c)
 	if curUser != nil && curUser.Id == u.Id {
 		// Self-lockout guards: an admin must not be able to lock
@@ -155,7 +155,7 @@ func (ct *User) Update(c *gin.Context) {
 			return
 		}
 	}
-	err := service.AllService.UserService.Update(u)
+	err := service.AllService.UserService.UpdateAdmin(u, f.Email, f.Nickname, f.Remark)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -387,13 +387,21 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 // @Security token
 func (ct *User) MyOauth(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
-	oal := service.AllService.OauthService.List(1, 100, nil)
-	ops := make([]string, 0)
-	for _, oa := range oal.Oauths {
-		ops = append(ops, oa.Op)
+	if u == nil || u.Id == 0 {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
 	}
-	uts := service.AllService.UserService.UserThirdsByUserId(u.Id)
-	var res []*adResp.UserOauthItem
+	oal, err := service.AllService.OauthService.ListChecked(1, 100, nil)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load sign-in methods")
+		return
+	}
+	uts, err := service.AllService.UserService.UserThirdsByUserIdChecked(u.Id)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load sign-in methods")
+		return
+	}
+	res := make([]*adResp.UserOauthItem, 0, len(oal.Oauths))
 	for _, oa := range oal.Oauths {
 		item := &adResp.UserOauthItem{
 			Op: oa.Op,

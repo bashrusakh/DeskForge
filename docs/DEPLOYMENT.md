@@ -10,11 +10,16 @@ missing files in the chosen directory. Use sudo if needed. The default is
 `/opt/stacks/deskforge/`; override with an absolute `DESKFORGE_INSTALL_DIR`,
 for example `... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
 
-The installer creates missing configuration files, generates a unique JWT for a
-new `.env` (mode `600`), validates Compose, pulls the image and starts the service.
+The installer creates missing configuration files, generates independent unique
+JWT and secret-encryption keys for a fresh `.env` (mode `600`), enables mandatory
+administrator 2FA by default, validates Compose, pulls the image and starts the service.
+To opt out on a fresh install, pass `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false`
+to the installer, or set it to false in `.env` and recreate the container.
 It never rewrites existing Compose or `.env` files or changes their permissions.
 If an existing `.env` has no usable JWT, set `RUSTDESK_API_JWT_KEY` manually
 (for example, generate a key with `openssl rand -hex 32`) before retrying.
+If persistent data exists but `.env` is missing, restore the original configuration
+and keys; the installer refuses to invent replacement keys. Back up both keys.
 Custom Compose environment overrides are managed by the administrator.
 
 Edit configuration and restart with (prefix with `sudo` when the files are root-owned):
@@ -118,8 +123,56 @@ external-proxy mode and configure each WebSocket endpoint separately.
 
 ## Two-factor authentication
 
-2FA is optional per account and applies to web, RustDesk account and OIDC login.
-It does not affect devices using only the server public key.
+2FA applies to web, RustDesk account and OIDC login. It does not affect devices
+using only the server public key. Ordinary users can enroll voluntarily.
+
+### Mandatory administrator policy
+
+Fresh installations use `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true` by default
+(opt-out). The installer generates an independent stable `SECRET_ENCRYPTION_KEY`.
+For manual fresh deployment from `.env.example`, generate both blank keys before
+starting. Configure HTTPS before entering credentials or enrolling over a network.
+Existing deployments keep their original `.env`; if the policy is absent, the
+API fallback remains false. Do not copy a fresh template over an existing
+deployment. To enable the policy on an existing deployment, preserve the current
+encryption key (or configure a new one only if no encrypted data depends on one):
+
+```dotenv
+RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true
+```
+
+To opt out, set the value to false. Recreate the API container after either
+change. When enabled, it is enforced for every administrator, including
+existing accounts and newly promoted users.
+
+When enforcement is disabled, the API logs a prominent SECURITY WARNING banner on each server startup
+(visible in `docker compose logs rustdesk`). The admin panel displays an
+administrator-only warning while enforcement is off, and separately reports
+whether the signed-in administrator has enabled their own 2FA. A missing
+encryption key is reported independently. These warnings do not enable policy
+or block ordinary optional-MFA sign-in.
+
+With enforcement enabled:
+
+- A password or independent OIDC first factor produces a five-minute, enrollment-only
+  challenge in the web admin panel. No API access token or JWT is issued before
+  enrollment. Scan the QR code, confirm the authenticator code, save the recovery
+  codes, and sign in again using 2FA.
+- Stock/native RustDesk and bundled WebClient sign-in reject unenrolled administrators
+  with instructions to enroll through the admin panel first.
+- Password-only API sessions of unenrolled administrators cannot access resources
+  or authorize session-derived SSO while policy is active. Successful enrollment
+  revokes all old API sessions and pending challenges. Existing enrolled sessions
+  are unchanged. This does not revoke already issued stateless HBBS JWTs or close
+  active remote-control sessions.
+- Administrators cannot disable 2FA via API or UI. Local `reset-2fa` remains
+  an operator recovery tool: the next login requires fresh enrollment. Never
+  discard or rotate an existing encryption key; missing keys fail closed.
+- The operator can explicitly revert the policy in server configuration if necessary;
+  this does not remove existing factors. Password-only sessions blocked solely by
+  policy may become usable until their expiry if policy is deliberately disabled.
+
+### Voluntary enrollment
 
 1. Serve the web/API over HTTPS and configure `SECRET_ENCRYPTION_KEY` in `.env`
    (if unset, generate a random value with `openssl rand -hex 32` and recreate
@@ -284,7 +337,9 @@ Compose file, and pre-upgrade data backup if the new deployment migrated the dat
 
 ## Source build
 
-From the repository root, set a unique nonempty `RUSTDESK_API_JWT_KEY` in `.env`. The
+From the repository root, set independent unique nonempty `RUSTDESK_API_JWT_KEY`
+and `SECRET_ENCRYPTION_KEY` in `.env` for fresh deployments (preserve existing
+keys). The
 source overlay uses `deskforge:source`, separate from the published image. Build and
 start commands are in [CONTRIBUTING.md, Dev Commands](../CONTRIBUTING.md#dev-commands).
 

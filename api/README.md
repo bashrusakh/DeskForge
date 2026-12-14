@@ -78,6 +78,17 @@ Native login uses the existing RustDesk `email_check` / `tfa_check` response and
 `email_code` request with `tfaCode` and opaque `secret`. The native challenge
 includes an empty `access_token` string for the Rust client decoder.
 
+When `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`, an administrator without an
+enrolled factor receives `mfa_required`, an enrollment-only `challenge`, and
+`enrollment` (QR, manual secret, encrypted proof) after password or independent
+OIDC authentication in the admin panel. Submit `challenge`, `proof` and the
+six-digit authenticator `code` to `POST /api/admin/login/2fa`; success returns
+only recovery codes, not a session. Sign in again to obtain an API token.
+Existing password-only API sessions of unenrolled administrators and delegated
+SSO are blocked; native login instructs enrollment through the admin panel.
+The status endpoint returns `required`; disabling required MFA is rejected.
+Local operator reset requires fresh enrollment, not a password-only bypass.
+
 Authenticated setup endpoints are under `/api/admin/user/2fa`;
 `POST /api/admin/user/2fa/recovery` replaces backup codes after recent full login.
 TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.

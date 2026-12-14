@@ -323,6 +323,18 @@
   "RuntimeSettingsWarning": {
     "One": "These settings are applied at runtime only and reset to defaults on server restart — they are not persisted to disk."
   },
+  "PeerImportSummary": {
+    "One": "CSV records: {total}; imported: {ok}; skipped: {skipped}; not confirmed: {failed}."
+  },
+  "PeerImportSkipped": {
+    "One": "Missing device ID in CSV records: {rows}."
+  },
+  "PeerImportUnconfirmed": {
+    "One": "Import not confirmed for records: {rows}. Check the device list before retrying."
+  },
+  "PeerImportReadFailed": {
+    "One": "Could not read or process the CSV file."
+  },
   "CsvNoData": {
     "One": "No data rows found in the CSV file."
   },
@@ -523,6 +535,9 @@
   "ExpireTime": {
     "One": "Expires"
   },
+  "ShareCreationUnconfirmed": {
+    "One": "Sharing could not be confirmed. Check your shared sessions before trying again."
+  },
   "ShareByWebClient": {
     "One": "Share By Web Client"
   },
@@ -588,6 +603,9 @@
   },
   "FromName": {
     "One": "From Name"
+  },
+  "AuditUnknownTimezone": {
+    "One": "timezone unknown"
   },
   "CloseTime": {
     "One": "Closed"
@@ -1402,6 +1420,12 @@
     "One": "Personal resources"
   }
 ,
+  "DashboardReceivedAt": {
+    "One": "Last received (browser clock, UTC): {time}"
+  },
+  "DashboardRefreshFailedPrevious": {
+    "One": "Refresh failed. Showing the previous snapshot, not current data."
+  },
   "DashboardLoading": {
     "One": "Loading…"
   },
@@ -1756,6 +1780,21 @@
   "DeviceGroup": {
     "One": "Device group"
   },
+  "BulkDeleteResult": {
+    "One": "Deletion confirmed for {done} of {total} selected records."
+  },
+  "BulkDeleteUnconfirmed": {
+    "One": "Deletion not confirmed for: {items}. Check the refreshed list and select only remaining records before retrying."
+  },
+  "DeletingUsersWarning": {
+    "One": "Deleting users also removes their saved contacts, address book collections, owned sharing rules, and connected identities. Devices are unlinked; the devices themselves are not deleted."
+  },
+  "DeletingUserGroupsWarning": {
+    "One": "Deleting user groups removes their members' group assignments. User accounts are not deleted."
+  },
+  "DeletingDeviceGroupsWarning": {
+    "One": "Deleting device groups removes their devices' group assignments. Devices are not deleted."
+  },
   "DeletingCollectionsWarning": {
     "One": "Deleting a collection permanently removes its saved devices and sharing rules."
   },
@@ -1773,6 +1812,12 @@
   },
   "View": {
     "One": "View"
+  },
+  "MoveColumnUp": {
+    "One": "Move {param} up"
+  },
+  "MoveColumnDown": {
+    "One": "Move {param} down"
   },
   "ColumnSetting": {
     "One": "Column settings"
@@ -1830,6 +1875,12 @@
   },
   "DeviceListHelp": {
     "One": "Device status, ownership and connection actions."
+  },
+  "DeviceSnapshotAt": {
+    "One": "Heartbeat snapshot (UTC): {time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "Out of date or unavailable; refresh for current status."
   },
   "DeviceOnline": {
     "One": "Online"
@@ -2055,5 +2106,104 @@
   },
   "MFARegenerateNotice": {
     "One": "Replace all existing recovery codes? This signs out all API sessions."
+  },
+  "ProfileSettings": {
+    "One": "My profile"
+  },
+  "ProfileDetails": {
+    "One": "Account details"
+  },
+  "ProfileDisplayName": {
+    "One": "Display name"
+  },
+  "ProfileEmail": {
+    "One": "Email"
+  },
+  "ProfilePasswordHelp": {
+    "One": "Manage the local password used to sign in to your account."
+  },
+  "ProfileSignInMethods": {
+    "One": "Connected sign-in methods"
+  },
+  "ProfileSignInMethodsHelp": {
+    "One": "Connect or disconnect an external identity provider. Refresh after completing sign-in in another window."
+  },
+  "ProfileProvidersLoading": {
+    "One": "Loading sign-in methods…"
+  },
+  "ProfileProvidersError": {
+    "One": "Could not load sign-in methods. Refresh to try again."
+  },
+  "ProfileNoProviders": {
+    "One": "No providers configured"
+  },
+  "ProfileNoProvidersHelp": {
+    "One": "External identity providers are configured by your administrator."
+  },
+  "ProfileProviderConnected": {
+    "One": "Connected"
+  },
+  "ProfileProviderDisconnected": {
+    "One": "Not connected"
+  },
+  "ProfileConnectProvider": {
+    "One": "Connect"
+  },
+  "ProfileDisconnectProvider": {
+    "One": "Disconnect"
+  },
+  "ProfileDisconnectConfirm": {
+    "One": "Disconnect {provider} from your account?"
+  },
+  "ProfileFirstPasswordHelp": {
+    "One": "Setting your first local password requires a recent sign-in and signs you out."
+  },
+  "ProfileProviderRecentLogin": {
+    "One": "Connecting or disconnecting a provider requires a recent sign-in. If the server asks you to sign in again, sign out and sign in before retrying."
+  },
+  "ProfilePopupBlocked": {
+    "One": "Allow pop-ups for this site and try connecting again."
+  },
+  "HistoryCreatedRange": {
+    "One": "Created (local time)"
+  },
+  "HistoryRangeFrom": {
+    "One": "From (inclusive)"
+  },
+  "HistoryRangeTo": {
+    "One": "To (exclusive)"
+  },
+  "MFAAdminRequired": {
+    "One": "Two-factor authentication is required for administrators."
+  },
+  "MFAManualSecret": {
+    "One": "Manual authenticator secret"
+  },
+  "MFASecurityWarning": {
+    "One": "Two-factor authentication security"
+  },
+  "MFAAdminPolicyOff": {
+    "One": "Administrator 2FA enforcement is disabled. To require it for every administrator, configure HTTPS and the encryption key, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true on the server."
+  },
+  "MFAAccountNotEnabled": {
+    "One": "Your administrator account does not have 2FA enabled. Set it up in your profile."
+  },
+  "MFAStatusUnavailable": {
+    "One": "Could not check two-factor authentication status."
+  },
+  "LoginOptionsFailed": {
+    "One": "Could not load sign-in methods. Try again."
+  },
+  "LoginOptionsLoading": {
+    "One": "Loading sign-in methods…"
+  },
+  "LoginCaptchaFailed": {
+    "One": "Could not load CAPTCHA. Try again."
+  },
+  "LoginCaptchaRefresh": {
+    "One": "Refresh CAPTCHA"
+  },
+  "LoginNoMethods": {
+    "One": "No sign-in methods are available."
   }
 }

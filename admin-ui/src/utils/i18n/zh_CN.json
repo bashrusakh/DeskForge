@@ -326,6 +326,18 @@
   "RuntimeSettingsWarning": {
     "One": "这些设置仅在运行时生效，服务器重启后将重置为默认值，不会持久化到磁盘。"
   },
+  "PeerImportSummary": {
+    "One": "CSV 记录：{total}；已导入：{ok}；已跳过：{skipped}；未确认：{failed}。"
+  },
+  "PeerImportSkipped": {
+    "One": "以下 CSV 记录缺少设备 ID：{rows}。"
+  },
+  "PeerImportUnconfirmed": {
+    "One": "以下记录未确认导入：{rows}。重试前请检查设备列表。"
+  },
+  "PeerImportReadFailed": {
+    "One": "无法读取或处理 CSV 文件。"
+  },
   "CsvNoData": {
     "One": "CSV 文件中未找到数据行。"
   },
@@ -518,6 +530,12 @@
   "ExpireTime": {
     "One": "过期时间"
   },
+  "Contacts": {
+    "One": "联系人"
+  },
+  "ShareCreationUnconfirmed": {
+    "One": "无法确认共享链接是否已创建。重试前请检查您的共享会话。"
+  },
   "ShareByWebClient": {
     "One": "通过 Web Client 分享"
   },
@@ -577,6 +595,9 @@
   },
   "FromName": {
     "One": "来源名称"
+  },
+  "AuditUnknownTimezone": {
+    "One": "时区未知"
   },
   "CloseTime": {
     "One": "关闭时间"
@@ -1097,6 +1118,12 @@
     "One": "账户信息"
   }
 ,
+  "DashboardReceivedAt": {
+    "One": "上次接收（浏览器时间，UTC）：{time}"
+  },
+  "DashboardRefreshFailedPrevious": {
+    "One": "刷新失败。显示的是上次快照，而非当前数据。"
+  },
   "DashboardLoading": {
     "One": "加载中…"
   },
@@ -1487,6 +1514,21 @@
   "DeviceGroup": {
     "One": "设备组"
   },
+  "BulkDeleteResult": {
+    "One": "已确认删除 {total} 条选中记录中的 {done} 条。"
+  },
+  "BulkDeleteUnconfirmed": {
+    "One": "未确认删除：{items}。请检查刷新后的列表，仅选择仍然存在的记录后重试。"
+  },
+  "DeletingUsersWarning": {
+    "One": "删除用户也会删除其联系人、地址簿集合、所属共享规则和关联身份。设备会解除关联，但设备本身不会被删除。"
+  },
+  "DeletingUserGroupsWarning": {
+    "One": "删除用户组会清除其成员的组归属，但不会删除用户账户。"
+  },
+  "DeletingDeviceGroupsWarning": {
+    "One": "删除设备组会清除设备的组归属，但不会删除设备。"
+  },
   "DeletingCollectionsWarning": {
     "One": "删除集合会永久删除其中保存的设备和共享规则."
   },
@@ -1498,6 +1540,12 @@
   },
   "Size": {
     "One": "大小"
+  },
+  "MoveColumnUp": {
+    "One": "上移{param}"
+  },
+  "MoveColumnDown": {
+    "One": "下移{param}"
   },
   "ColumnSetting": {
     "One": "列设置"
@@ -1546,6 +1594,12 @@
   },
   "DeviceListHelp": {
     "One": "设备状态、所有者和连接操作."
+  },
+  "DeviceSnapshotAt": {
+    "One": "心跳快照（UTC）：{time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "数据已过时或不可用；请刷新以查看当前状态。"
   },
   "DeviceOnline": {
     "One": "在线"
@@ -1933,5 +1987,104 @@
   },
   "MFARegenerateNotice": {
     "One": "替换所有现有恢复代码？所有 API 会话将被撤销。"
+  },
+  "ProfileSettings": {
+    "One": "我的账户"
+  },
+  "ProfileDetails": {
+    "One": "账户信息"
+  },
+  "ProfileDisplayName": {
+    "One": "显示名称"
+  },
+  "ProfileEmail": {
+    "One": "电子邮件"
+  },
+  "ProfilePasswordHelp": {
+    "One": "管理用于登录账户的本地密码。"
+  },
+  "ProfileSignInMethods": {
+    "One": "已连接的登录方式"
+  },
+  "ProfileSignInMethodsHelp": {
+    "One": "连接或断开外部身份提供商。在其他窗口完成登录后刷新列表。"
+  },
+  "ProfileProvidersLoading": {
+    "One": "正在加载登录方式…"
+  },
+  "ProfileProvidersError": {
+    "One": "无法加载登录方式，请刷新重试。"
+  },
+  "ProfileNoProviders": {
+    "One": "未配置提供商"
+  },
+  "ProfileNoProvidersHelp": {
+    "One": "外部身份提供商由管理员配置。"
+  },
+  "ProfileProviderConnected": {
+    "One": "已连接"
+  },
+  "ProfileProviderDisconnected": {
+    "One": "未连接"
+  },
+  "ProfileConnectProvider": {
+    "One": "连接"
+  },
+  "ProfileDisconnectProvider": {
+    "One": "断开"
+  },
+  "ProfileDisconnectConfirm": {
+    "One": "从你的账户断开 {provider}？"
+  },
+  "ProfileFirstPasswordHelp": {
+    "One": "设置首个本地密码需要近期登录，设置后需重新登录。"
+  },
+  "ProfileProviderRecentLogin": {
+    "One": "连接或断开身份提供商需要近期登录。如果服务器要求重新登录，请退出并重新登录后再试。"
+  },
+  "ProfilePopupBlocked": {
+    "One": "请允许此站点打开弹出窗口，然后重试连接。"
+  },
+  "HistoryCreatedRange": {
+    "One": "创建时间（本地时间）"
+  },
+  "HistoryRangeFrom": {
+    "One": "开始（含）"
+  },
+  "HistoryRangeTo": {
+    "One": "结束（不含）"
+  },
+  "MFAAdminRequired": {
+    "One": "管理员必须启用双重身份验证。"
+  },
+  "MFAManualSecret": {
+    "One": "手动输入验证器密钥"
+  },
+  "MFASecurityWarning": {
+    "One": "双重身份验证安全"
+  },
+  "MFAAdminPolicyOff": {
+    "One": "管理员强制双重身份验证已关闭。若要对所有管理员强制启用，请配置 HTTPS 和加密密钥，然后在服务器上设置 RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true。"
+  },
+  "MFAAccountNotEnabled": {
+    "One": "您的管理员账户尚未启用双重身份验证。请在个人资料中设置。"
+  },
+  "MFAStatusUnavailable": {
+    "One": "无法检查双重身份验证状态。"
+  },
+  "LoginOptionsFailed": {
+    "One": "无法加载登录方式，请重试。"
+  },
+  "LoginOptionsLoading": {
+    "One": "正在加载登录方式…"
+  },
+  "LoginCaptchaFailed": {
+    "One": "无法加载验证码，请重试。"
+  },
+  "LoginCaptchaRefresh": {
+    "One": "刷新验证码"
+  },
+  "LoginNoMethods": {
+    "One": "没有可用的登录方式。"
   }
 }

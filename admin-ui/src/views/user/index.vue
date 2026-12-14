@@ -5,8 +5,8 @@
         :subtitle="T('UsersHelp')"
     >
       <template #actions>
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('UserAdd') }}</el-button>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </page-header>
     <page-section class="list-query" :title="T('Filters')">
@@ -153,6 +153,7 @@
     removeApi: apiRemove,
     getList: () => getList(listQuery),
     label: T('User'),
+    warningMessage: T('DeletingUsersWarning'),
   })
 
   const userStore = useUserStore()
