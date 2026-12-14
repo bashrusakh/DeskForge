@@ -1984,6 +1984,9 @@
   "GithubDispatchTest": {
     "One": "Trigger test build"
   },
+  "BuilderPresetInvalid": {
+    "One": "Preset could not be loaded. The current draft and selection have not changed."
+  },
   "BuilderPresetsLoadFailed": {
     "One": "Could not refresh presets."
   },
