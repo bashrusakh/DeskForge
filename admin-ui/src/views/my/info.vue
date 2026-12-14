@@ -113,8 +113,14 @@ const oidcInitialized = ref(false)
 const oidcLoading = ref(false)
 const oidcError = ref(false)
 const busyProvider = ref(null)
+let refreshQueued = false
+let disposed = false
 const getMyOauth = async () => {
-  if (oidcLoading.value) return
+  if (disposed) return
+  if (oidcLoading.value) {
+    refreshQueued = true
+    return
+  }
   oidcLoading.value = true
   oidcError.value = false
   try {
@@ -131,6 +137,10 @@ const getMyOauth = async () => {
   } finally {
     oidcInitialized.value = true
     oidcLoading.value = false
+    if (refreshQueued && !disposed) {
+      refreshQueued = false
+      await getMyOauth()
+    }
   }
 }
 const refreshProviders = () => {
@@ -142,7 +152,11 @@ onMounted(() => {
   window.addEventListener('focus', refreshProviders)
   return getMyOauth()
 })
-onBeforeUnmount(() => window.removeEventListener('focus', refreshProviders))
+onBeforeUnmount(() => {
+  disposed = true
+  refreshQueued = false
+  window.removeEventListener('focus', refreshProviders)
+})
 
 const providerActionsBlocked = () => oidcLoading.value || oidcError.value || busyProvider.value !== null
 const toBind = async (row) => {

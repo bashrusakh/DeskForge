@@ -152,6 +152,36 @@ test('initial provider state is loading and returning to the window reloads actu
   assert.equal(s.listeners.has('focus'), false)
 })
 
+test('focus during a pending read queues exactly one trailing refresh', async () => {
+  const reads = []
+  const s = setup({ myOauth: () => new Promise(resolve => reads.push(resolve)) })
+  const pending = s.mount()
+  assert.equal(reads.length, 1)
+  await s.listeners.get('focus')()
+  await s.listeners.get('focus')()
+  assert.equal(reads.length, 1)
+  reads[0]({ code: 0, data: [{ op: 'github', status: 0 }] })
+  for (let i = 0; i < 10 && reads.length === 1; i++) await Promise.resolve()
+  assert.equal(reads.length, 2)
+  assert.equal(s.oidcLoading.value, true)
+  reads[1]({ code: 0, data: [{ op: 'github', status: 1 }] })
+  await pending
+  assert.equal(s.oidcData.value[0].status, 1)
+  assert.equal(s.oidcLoading.value, false)
+  assert.equal(reads.length, 2)
+})
+
+test('unmount discards a queued provider refresh', async () => {
+  const reads = []
+  const s = setup({ myOauth: () => new Promise(resolve => reads.push(resolve)) })
+  const pending = s.mount()
+  await s.listeners.get('focus')()
+  s.unmount()
+  reads[0]({ code: 0, data: [] })
+  await pending
+  assert.equal(reads.length, 1)
+})
+
 test('profile keeps the existing MFA component and distinguishes first password', () => {
   assert.match(source, /<mfa-settings\s*\/>/)
   assert.match(source, /userStore\.has_local_password === false \? 'AccountSetPassword' : 'ChangePassword'/)
