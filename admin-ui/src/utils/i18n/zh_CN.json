@@ -2056,5 +2056,20 @@
   },
   "MFAStatusUnavailable": {
     "One": "无法检查双重身份验证状态。"
+  },
+  "LoginOptionsFailed": {
+    "One": "无法加载登录方式，请重试。"
+  },
+  "LoginOptionsLoading": {
+    "One": "正在加载登录方式…"
+  },
+  "LoginCaptchaFailed": {
+    "One": "无法加载验证码，请重试。"
+  },
+  "LoginCaptchaRefresh": {
+    "One": "刷新验证码"
+  },
+  "LoginNoMethods": {
+    "One": "没有可用的登录方式。"
   }
 }
