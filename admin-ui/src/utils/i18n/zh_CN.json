@@ -1930,5 +1930,62 @@
   },
   "MFARegenerateNotice": {
     "One": "替换所有现有恢复代码？所有 API 会话将被撤销。"
+  },
+  "CommandAvailable": {
+    "One": "可用"
+  },
+  "CommandHelpMissing": {
+    "One": "未返回命令帮助"
+  },
+  "CommandProbeFailed": {
+    "One": "可用性检查失败"
+  },
+  "CommandCheckAvailability": {
+    "One": "检查可用性"
+  },
+  "CommandMustLoginUnsupported": {
+    "One": "此 ID 服务器未声明支持 must-login。"
+  },
+  "CommandBlocklist": {
+    "One": "阻止 IP (BLOCK_LIST)"
+  },
+  "CommandBlacklist": {
+    "One": "限速 IP (BLACK_LIST)"
+  },
+  "CommandBlocklistHelp": {
+    "One": "拒绝这些 IP 的中继连接。"
+  },
+  "CommandBlacklistHelp": {
+    "One": "限制这些 IP 的中继速度。"
+  },
+  "CommandClearList": {
+    "One": "清空列表"
+  },
+  "CommandIpSeparator": {
+    "One": "多个 IP 请用 | 分隔。"
+  },
+  "CommandIpRequired": {
+    "One": "请输入 IP；删除全部条目请使用清空列表。"
+  },
+  "CommandClearListConfirm": {
+    "One": "删除 {list} 中的所有条目？"
+  },
+  "CommandRelayServers": {
+    "One": "中继服务器 (RELAY_SERVERS)"
+  },
+  "CommandRelayServersHelp": {
+    "One": "ID 服务器公布的中继服务器地址。"
+  },
+  "CommandMustLogin": {
+    "One": "必须登录 (MUST_LOGIN)"
+  },
+  "CommandMustLoginHelp": {
+    "One": "连接前要求客户端登录。"
+  },
+  "CommandAlwaysRelay": {
+    "One": "始终使用中继 (ALWAYS_USE_RELAY)"
+  },
+  "CommandAlwaysRelayHelp": {
+    "One": "使用中继连接而非直连。"
   }
 }
