@@ -95,3 +95,21 @@ test('publication jobs explicitly handle skipped ancestors and verdict checks bo
   assert.ok(workflow.includes('needs: [ci-gate, publish-image-platform, publish-image]'));
   assert.ok(workflow.includes('test "$PUBLISH" = success'));
 });
+
+
+test('PR Docker waits for all applicable source checks and rejects failed or unexpected skips', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker);
+  assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, rust]'));
+  assert.ok(docker.includes("!cancelled() && github.event_name != 'push'"));
+  for (const job of ['changes', 'go']) {
+    assert.ok(docker.includes("needs." + job + ".result == 'success'"));
+  }
+  for (const [flag, job] of [['installer', 'installer'], ['ui', 'admin-ui'], ['rust', 'rust']]) {
+    assert.ok(docker.includes("needs.changes.outputs." + flag + " == 'true' && needs." + job + ".result == 'success'"));
+    assert.ok(docker.includes("needs.changes.outputs." + flag + " == 'false' && needs." + job + ".result == 'skipped'"));
+  }
+  assert.ok(docker.includes('fail-fast: false'));
+  assert.ok(docker.includes('platform: amd64') && docker.includes('platform: arm64'));
+});

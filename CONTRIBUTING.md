@@ -105,6 +105,10 @@ Test-only Go changes run Go checks. Go and Rust source suites do not trigger
 one another; native image checks retain runtime integration coverage. The
 classifier uses the actual PR merge commit's first parent and has regression tests.
 
+PR source checks run in parallel. Native Docker AMD64 and ARM64 jobs start
+only after all applicable source checks succeed; failed source checks skip
+both image builds. Native architectures still run in parallel with each other.
+
 The existing required check names are preserved during rollout. CI gate verifies
 the classification and each applicable job, including explicit platform no-ops.
 After this workflow is merged and validated, use CI gate as the required status
