@@ -1,4 +1,4 @@
-use clap::App;
+use clap::{parser::ValueSource, Arg, Command};
 use hbb_common::{
     allow_err,
     anyhow::{Context, Result},
@@ -55,12 +55,12 @@ fn arg_name(name: &str) -> String {
 }
 
 #[allow(dead_code)]
-pub fn init_args(args: &str, name: &str, about: &str) {
-    let matches = App::new(name)
+pub fn init_args(args: impl IntoIterator<Item = Arg>, name: &'static str, about: &'static str) {
+    let matches = Command::new(name)
         .version(crate::version::VERSION)
         .author("Purslane Ltd. <info@rustdesk.com>")
         .about(about)
-        .args_from_usage(args)
+        .args(args)
         .get_matches();
     if let Ok(v) = Ini::load_from_file(".env") {
         if let Some(section) = v.section(None::<String>) {
@@ -69,7 +69,7 @@ pub fn init_args(args: &str, name: &str, about: &str) {
                 .for_each(|(k, v)| std::env::set_var(arg_name(k), v));
         }
     }
-    if let Some(config) = matches.value_of("config") {
+    if let Some(config) = matches.get_one::<String>("config") {
         if let Ok(v) = Ini::load_from_file(config) {
             if let Some(section) = v.section(None::<String>) {
                 section
@@ -78,9 +78,12 @@ pub fn init_args(args: &str, name: &str, about: &str) {
             }
         }
     }
-    for (k, v) in matches.args {
-        if let Some(v) = v.vals.first() {
-            std::env::set_var(arg_name(k), v.to_string_lossy().to_string());
+    for id in matches.ids() {
+        let name = id.as_str();
+        if matches.value_source(name) == Some(ValueSource::CommandLine) {
+            if let Some(value) = matches.get_one::<String>(name) {
+                std::env::set_var(arg_name(name), value);
+            }
         }
     }
 }
