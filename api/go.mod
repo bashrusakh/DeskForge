@@ -1,6 +1,6 @@
 module rustdesk-server/api
 
-go 1.25.14
+go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.3.2
