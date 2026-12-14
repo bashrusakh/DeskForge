@@ -4,7 +4,7 @@
 # Stage 1: Cache Rust dependencies separately from both local crates.
 FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2 AS rust-chef
 ARG TARGETARCH
-RUN apt-get update && apt-get install -y --no-install-recommends musl-tools sqlite3 perl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar
 # Keep the existing pinned Rust toolchain; cargo-chef is a build-only tool.
 RUN cargo install cargo-chef --version 0.1.73 --locked
@@ -39,14 +39,12 @@ RUN case "${TARGETARCH}" in \
     cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
 
 # Remove skeleton sources, then restore the actual manifests and source.
-# The real build uses the committed lockfile, protobuf and SQLx schema.
+# The real build uses the committed lockfile and protobuf.
 RUN rm -rf src tests /build/libs/hbb_common
 COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
 COPY libs/hbb_common /build/libs/hbb_common
-RUN sqlite3 /tmp/dummy.db "CREATE TABLE IF NOT EXISTS peer (guid blob primary key not null, id varchar(100) not null, uuid blob not null, pk blob not null, created_at datetime not null default(current_timestamp), user blob, status tinyint, note varchar(300), info text not null);"
 ARG RUST_BUILD_EPOCH
-ENV DATABASE_URL=sqlite:///tmp/dummy.db
 RUN case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
