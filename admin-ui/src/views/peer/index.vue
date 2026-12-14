@@ -258,6 +258,7 @@
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
+  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { jsonToCsv, downBlob, parseCsvRows } from '@/utils/file'
@@ -613,7 +614,7 @@
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
-    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }]
+    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }].map(deviceColumnWidth)
   })
   watch(() => visibleColumns.value.filter(c => c.visible).map(c => c.name).join('|'), () => {
     if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })
