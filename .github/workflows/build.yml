@@ -37,8 +37,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
 
 jobs:
+  release-wait:
+    name: Automatic release debounce
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    # Configure the 3-minute wait timer in repository Settings > Environments.
+    # GitHub waits before allocating a runner; do not create deployment records.
+    environment:
+      name: release-debounce
+      deployment: false
+    steps:
+      - run: echo "Automatic release debounce completed"
+
   changes:
     name: Classify CI changes
+    needs: release-wait
+    if: >-
+      ${{ !cancelled() &&
+          ((github.event_name == 'push' && needs.release-wait.result == 'success') ||
+           (github.event_name != 'push' && needs.release-wait.result == 'skipped')) }}
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.diff.outputs.go }}
@@ -61,6 +78,7 @@ jobs:
         run: |
           node --test .github/scripts/classify-ci.test.mjs
           bash .github/scripts/go-docker-cache.test.sh
+          bash .github/scripts/go-ci-cache.test.sh
       - name: Classify changes
         id: diff
         env:
@@ -112,16 +130,66 @@ jobs:
         if: ${{ needs.changes.outputs.go == 'true' }}
         with:
           go-version-file: api/go.mod
-          cache: true
-          cache-dependency-path: |
-            api/go.sum
-            go.work.sum
+          cache: false
+      - name: Identify Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        id: go-ci-cache
+        env:
+          DEPS: ${{ hashFiles('go.mod', 'go.sum', 'go.work', 'go.work.sum', 'api/go.mod', 'api/go.sum') }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/go-ci-cache.sh key "$DEPS" >> "$GITHUB_OUTPUT"
+      - name: Restore Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        id: go-ci-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-ci-cache.outputs.mod }}
+            ${{ steps.go-ci-cache.outputs.build }}
+            .ci-go-cache/manifest
+          key: ${{ steps.go-ci-cache.outputs.key }}
+          restore-keys: |
+            ${{ steps.go-ci-cache.outputs.prefix }}-
+            ${{ steps.go-ci-cache.outputs.toolchain-prefix }}-
+      - name: Inspect restored Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        id: go-ci-plan
+        env:
+          MOD: ${{ steps.go-ci-cache.outputs.mod }}
+          BUILD: ${{ steps.go-ci-cache.outputs.build }}
+          PREFIX: ${{ steps.go-ci-cache.outputs.prefix }}
+          MATCHED: ${{ steps.go-ci-restore.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/go-ci-cache.sh plan "$MOD" "$BUILD" ../.ci-go-cache/manifest "$PREFIX" "$MATCHED" >> "$GITHUB_OUTPUT"
       - run: go test ./...
         if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go vet ./...
         if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go build -o /tmp/deskforge-apimain ./cmd/apimain.go
         if: ${{ needs.changes.outputs.go == 'true' }}
+      - name: Validate populated Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        id: go-ci-final
+        env:
+          MOD: ${{ steps.go-ci-cache.outputs.mod }}
+          BUILD: ${{ steps.go-ci-cache.outputs.build }}
+          NEEDS_SAVE: ${{ steps.go-ci-plan.outputs.needs-save }}
+          OLD_MODULES: ${{ steps.go-ci-plan.outputs.modules }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/go-ci-cache.sh finalize "$MOD" "$BUILD" ../.ci-go-cache/manifest "$NEEDS_SAVE" "$OLD_MODULES" >> "$GITHUB_OUTPUT"
+      - name: Save populated Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' && steps.go-ci-final.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ${{ steps.go-ci-cache.outputs.mod }}
+            ${{ steps.go-ci-cache.outputs.build }}
+            .ci-go-cache/manifest
+          key: ${{ steps.go-ci-cache.outputs.key }}
 
   installer:
     needs: changes
@@ -163,10 +231,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: api/go.mod
-          cache: true
-          cache-dependency-path: |
-            api/go.sum
-            go.work.sum
+          # UI helpers must not publish incomplete Go checks caches.
+          cache: false
       - run: node --test tests/*.test.mjs
       - run: node --test ../tests/webclient-mfa.test.mjs
 
