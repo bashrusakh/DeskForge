@@ -655,10 +655,7 @@ impl Config2 {
     }
 }
 
-fn keep_encrypted_storage_if_plaintext_unchanged(
-    plain: &str,
-    stored: &str,
-) -> Result<String, ()> {
+fn keep_encrypted_storage_if_plaintext_unchanged(plain: &str, stored: &str) -> Result<String, ()> {
     let (stored_plain, encrypted, _) = decrypt_str_or_original(stored, PASSWORD_ENC_VERSION);
     if encrypted && stored_plain == plain {
         return Ok(stored.to_owned());
@@ -747,11 +744,7 @@ impl Config {
         suffix: &str,
     ) -> T {
         let file = Self::file_(suffix);
-        let cfg = load_path(file);
-        if suffix.is_empty() {
-            log::trace!("{:?}", cfg);
-        }
-        cfg
+        load_path(file)
     }
 
     fn store_<T: serde::Serialize>(config: &T, suffix: &str) {
@@ -763,6 +756,12 @@ impl Config {
 
     fn load() -> Config {
         let mut config = Config::load_::<Config>("");
+        if (!config.password.is_empty() || !config.enc_id.is_empty())
+            && crate::get_uuid().is_err()
+        {
+            log::error!("Password encryption key unavailable; skipping config migration");
+            return config;
+        }
         let mut store = false;
         if let Err(err) = Self::validate_or_decrypt_permanent_password_storage(&mut config) {
             log::error!("Failed to validate or decrypt permanent password storage: {err}");
@@ -869,6 +868,12 @@ impl Config {
 
     fn store(&self) {
         let mut config = self.clone();
+        // An unavailable encryption key is not corrupted password storage.
+        // Leave the stored configuration intact rather than clearing credentials.
+        if !config.password.is_empty() && crate::get_uuid().is_err() {
+            log::error!("Password encryption key unavailable; skipping config save");
+            return;
+        }
         Self::prepare_config_for_store(&mut config);
         if !config.password.is_empty()
             && decode_permanent_password_h1_from_storage(&config.password).is_none()
@@ -3260,7 +3265,8 @@ mod tests {
     fn test_validate_or_decrypt_decrypts_00_permanent_password_without_forcing_store() {
         let mut cfg = Config::default();
         let legacy_storage =
-            encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
+            encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN)
+                .unwrap();
         cfg.password = legacy_storage;
         cfg.salt = "".to_owned();
         Config::validate_or_decrypt_permanent_password_storage(&mut cfg).unwrap();
@@ -3271,7 +3277,8 @@ mod tests {
     #[test]
     fn test_validate_or_decrypt_rejects_corrupted_00_permanent_password_storage() {
         let legacy_storage =
-            encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
+            encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN)
+                .unwrap();
         let mut invalid_payload = BASE64
             .decode(&legacy_storage.as_bytes()[PASSWORD_ENC_VERSION.len()..])
             .unwrap();
@@ -3320,7 +3327,8 @@ mod tests {
     fn test_store_keeps_existing_enc_id_when_id_is_unchanged() {
         let mut cfg = Config::default();
         cfg.id = "123456789".to_owned();
-        cfg.enc_id = encrypt_str_or_original(&cfg.id, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
+        cfg.enc_id =
+            encrypt_str_or_original(&cfg.id, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
         let original_enc_id = cfg.enc_id.clone();
 
         with_config_and_hard_settings(Config::default(), HashMap::new(), || {
@@ -3459,7 +3467,8 @@ mod tests {
         let invalid_storage =
             PERMANENT_PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(invalid_payload);
         let encrypted_legacy_plaintext =
-            encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
+            encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN)
+                .unwrap();
 
         let encrypted = crate::password_security::symmetric_crypt(b"not-a-hash", true).unwrap();
         let encrypted_non_hash =

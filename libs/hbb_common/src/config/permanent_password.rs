@@ -384,7 +384,8 @@ mod tests {
     #[test]
     fn test_password_is_empty_or_not_hashed_accepts_plaintext_and_decryptable_legacy_plaintext() {
         let storage =
-            encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
+            encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN)
+                .unwrap();
 
         assert!(password_is_empty_or_not_hashed("00secret"));
         assert!(password_is_empty_or_not_hashed(&storage));
