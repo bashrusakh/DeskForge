@@ -79,6 +79,7 @@ jobs:
           node --test .github/scripts/classify-ci.test.mjs
           bash .github/scripts/go-docker-cache.test.sh
           bash .github/scripts/go-ci-cache.test.sh
+          sh .github/scripts/rust-sccache.test.sh
       - name: Classify changes
         id: diff
         env:
@@ -361,6 +362,7 @@ jobs:
         with:
           builder: ${{ steps.buildx.outputs.name }}
           platform: ${{ matrix.platform }}
+      # Set repository Actions variable DESKFORGE_SCCACHE=0 to bypass this cache.
       - name: Configure optional Rust compiler cache
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' && vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
@@ -527,6 +529,7 @@ jobs:
         with:
           builder: ${{ steps.buildx.outputs.name }}
           platform: ${{ matrix.platform }}
+      # Set repository Actions variable DESKFORGE_SCCACHE=0 to bypass this cache.
       - name: Configure optional Rust compiler cache
         if: ${{ vars.DESKFORGE_SCCACHE != '0' }}
         continue-on-error: true
