@@ -145,6 +145,7 @@
     removeApi: apiRemove,
     getList: () => getList(listQuery),
     label: T('User'),
+    warningMessage: T('DeletingUsersWarning'),
   })
 
   const userStore = useUserStore()
