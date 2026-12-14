@@ -12,7 +12,7 @@
     <page-section class="list-body" :title="T('Group')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled" @click="bulkDel">
+          <el-button type="danger" :disabled="disabled || removing" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
@@ -87,7 +87,7 @@
 <script setup>
   import { onMounted, reactive, watch, ref, onActivated } from 'vue'
   import { list, create, update, detail, remove } from '@/api/group'
-  import { ElMessage, ElMessageBox } from 'element-plus'
+  import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
@@ -96,6 +96,7 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { useBulkRemove } from '@/composables/useBulkRemove'
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
@@ -117,44 +118,12 @@
     }
   }
 
-  const del = async (row) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
-      confirmButtonText: T('Confirm'),
-      cancelButtonText: T('Cancel'),
-      type: 'warning',
-    }).catch(_ => false)
-    if (!cf) {
-      return false
-    }
-
-    const res = await remove({ id: row.id }).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      selectedRows.value = selectedRows.value.filter(r => r.id !== row.id)
-      getList()
-    }
-  }
-
-  const selectedRows = ref([])
-
-  const bulkDel = async () => {
-    if (!selectedRows.value.length) return
-    const count = selectedRows.value.length
-    const cf = await ElMessageBox.confirm(
-      T('Confirm?', { param: `${T('Delete')} (${count})` }),
-      { confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning' }
-    ).catch(_ => false)
-    if (!cf) return
-    const results = await Promise.all(
-      selectedRows.value.map(r => remove({ id: r.id }).catch(() => false))
-    )
-    const ok = results.filter(Boolean).length
-    selectedRows.value = []
-    if (ok) {
-      ElMessage.success(T('OperationSuccess'))
-      getList()
-    }
-  }
+  const { selectedRows, bulkRemove: bulkDel, removing } = useBulkRemove({
+    removeApi: remove,
+    getList,
+    label: T('Group'),
+    warningMessage: T('DeletingUserGroupsWarning'),
+  })
 
   onMounted(getList)
   onActivated(getList)

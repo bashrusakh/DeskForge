@@ -165,7 +165,7 @@
 
     collectionListRes,
     changeUser,
-    // getCollectionList,
+    initFilterCollections,
 
     collectionListResForUpdate,
     changeUserForUpdate,
@@ -185,6 +185,7 @@
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
 
   onMounted(getList)
+  onMounted(initFilterCollections)
   onActivated(getList)
 
   watch(() => listQuery.page, getList)

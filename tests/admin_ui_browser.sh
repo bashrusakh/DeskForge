@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Serve the freshly built admin-ui/dist under /admin/ on loopback and run the
+# headless Chromium smoke test against it. No Docker image or live Go API.
+# Run `npm run build` in admin-ui/ first (CI does).
+set -euo pipefail
+
+test -f admin-ui/dist/index.html || {
+  echo "admin-ui/dist/index.html missing; run npm run build first" >&2
+  exit 1
+}
+
+tmp=$(mktemp -d)
+www="$tmp/www"
+mkdir -p "$www"
+ln -s "$PWD/admin-ui/dist" "$www/admin"
+server_pid=""
+cleanup() {
+  if [[ -n "$server_pid" ]]; then
+    kill "$server_pid" 2>/dev/null || true
+  fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$www" >/dev/null 2>&1 &
+server_pid=$!
+
+ready=0
+for _ in $(seq 1 60); do
+  if curl -fsS "http://127.0.0.1:$port/admin/" >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+test "$ready" = 1
+
+# Reuse an already-importable Playwright (local dev); otherwise provision the
+# same pinned package the WebClient browser action installs on the runner.
+if python3 -c 'import playwright' >/dev/null 2>&1; then
+  python=python3
+else
+  python3 -m venv "$tmp/venv"
+  python="$tmp/venv/bin/python"
+  timeout 120s "$python" -m pip install playwright==1.66.0
+fi
+
+# The ubuntu CI runner ships Google Chrome; prefer it when present and fall
+# back to Playwright's bundled Chromium locally.
+if command -v google-chrome >/dev/null 2>&1; then
+  export DESKFORGE_TEST_BROWSER_CHANNEL="${DESKFORGE_TEST_BROWSER_CHANNEL:-chrome}"
+fi
+
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_browser.py

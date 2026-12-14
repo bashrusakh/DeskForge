@@ -71,10 +71,6 @@
       ready.value = false
     }
   }, { immediate: true })
-  //为了在设置always_use_relay之后自动重新保存，防止被重置
-  defineExpose({
-    save,
-  });
 </script>
 <style scoped lang="scss">
 
