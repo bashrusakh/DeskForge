@@ -110,8 +110,16 @@ ts-proto v2 generates code against `@bufbuild/protobuf` (`BinaryReader`/
 `BinaryWriter` from `@bufbuild/protobuf/wire`) instead of
 `protobufjs`/`long`. Both packages declare `@bufbuild/protobuf` as a
 direct runtime dependency. `encode(...).finish()`, `decode(Uint8Array)`,
-`create`/`fromPartial`/`fromJSON`/`toJSON`, `DeepPartial`, and enum
+`create`/`fromPartial`/`fromJSON`, `DeepPartial`, and enum
 `*FromJSON`/`*ToJSON` helpers (including `UNRECOGNIZED = -1`) are
 preserved. Decoding an unknown enum wire value still yields the raw
 number (e.g. `99`); only the JSON helpers map unknown names to
 `UNRECOGNIZED`.
+
+JSON-helper delta: `toJSON` is not behavior-identical. ts-proto v2
+omits proto3 default-valued fields (empty string/bytes, `0`, `false`,
+empty repeated/map fields) from its object output, while v1 emitted
+every field. Binary `encode`/`decode` are unaffected, and no in-repo
+caller uses `toJSON` (the generated code only calls its own
+per-message helpers), so this changes the shape of JSON produced for
+external consumers, not the wire format.
