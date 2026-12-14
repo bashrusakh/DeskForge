@@ -7,6 +7,8 @@ import (
 	"strings"
 	"rustdesk-server/api/model"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type ServerCmdService struct{}
@@ -59,6 +61,11 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 	if cmd == "" || option == "" {
 		return nil
 	}
+	if target == model.ServerCmdTargetRelayServer {
+		if list, add, ok := relayListCommand(cmd); ok {
+			return persistRelayList(target, list, add, option)
+		}
+	}
 	switch {
 	case strings.HasSuffix(cmd, "-remove"):
 		base := strings.TrimSuffix(cmd, "-remove")
@@ -79,6 +86,74 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 		}
 		return DB.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
 	}
+}
+
+// relayListCommand matches the case-sensitive commands accepted by hbbr.
+func relayListCommand(cmd string) (list string, add bool, ok bool) {
+	switch cmd {
+	case "blocklist-add", "Ba":
+		return "blocklist", true, true
+	case "blocklist-remove", "Br":
+		return "blocklist", false, true
+	case "blacklist-add", "ba":
+		return "blacklist", true, true
+	case "blacklist-remove", "br":
+		return "blacklist", false, true
+	default:
+		return "", false, false
+	}
+}
+
+// hbbr uses cmd.trim().split(' ') and reads only the first argument.
+func relayListArgument(option string) string {
+	return strings.SplitN(strings.TrimSpace(option), " ", 2)[0]
+}
+
+func persistRelayList(target, list string, add bool, option string) error {
+	option = relayListArgument(option)
+	if option == "" {
+		return nil
+	}
+	commands := []string{list + "-add", list + "-remove", "Ba", "Br"}
+	if list == "blacklist" {
+		commands = []string{list + "-add", list + "-remove", "ba", "br"}
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var rows []model.ServerCmdState
+		if err := tx.Where("target = ? AND cmd IN ?", target, commands).Order("id asc").Find(&rows).Error; err != nil {
+			return err
+		}
+		// Reconstruct legacy packed/aliased rows in replay order, then apply
+		// the successful mutation and write a canonical set of add commands.
+		active := make(map[string]bool)
+		apply := func(insert bool, arg string) {
+			if !insert && arg == "all" {
+				clear(active)
+				return
+			}
+			for _, ip := range strings.Split(arg, "|") {
+				if insert {
+					active[ip] = true
+				} else {
+					delete(active, ip)
+				}
+			}
+		}
+		for _, row := range rows {
+			_, insert, _ := relayListCommand(row.Cmd)
+			apply(insert, relayListArgument(row.Option))
+		}
+		apply(add, option)
+		if err := tx.Where("target = ? AND cmd IN ?", target, commands).Delete(&model.ServerCmdState{}).Error; err != nil {
+			return err
+		}
+		for ip := range active {
+			if err := tx.Create(&model.ServerCmdState{Target: target, Cmd: list + "-add", Option: ip}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // AllCmdStates — все сохранённые состояния в порядке применения (для реаплея).
