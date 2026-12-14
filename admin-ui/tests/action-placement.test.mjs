@@ -21,7 +21,9 @@ test('page and device header actions stay at the start without constraining tabl
   }
   for (const path of ['views/user/index.vue', 'views/peer/index.vue']) {
     const text = src(path)
-    assert.ok(text.indexOf('@click="toAdd"') < text.indexOf('@click="toExport"'), path)
+    const create = text.indexOf('@click="toAdd"')
+    const exportAction = text.indexOf('@click="toExport"')
+    assert.ok(create >= 0 && exportAction > create, path)
   }
 })
 
@@ -31,4 +33,17 @@ test('bulk actions precede the variable-width count in DOM and layout', () => {
   assert.match(style(text, '.actions-toolbar'), /justify-content:\s*flex-start/)
   assert.match(style(text, '.actions-toolbar__buttons'), /flex-wrap:\s*wrap/)
   assert.match(text, /aria-live="polite"/)
+})
+
+test('action groups can shrink and wrap in a narrow workspace', () => {
+  for (const [path, selector] of [
+    ['components/ui/PageHeader.vue', '.page-header__actions'],
+    ['components/ui/ActionsToolbar.vue', '.actions-toolbar__buttons'],
+    ['views/peer/index.vue', '.device-table-actions'],
+  ]) {
+    const css = style(src(path), selector)
+    assert.match(css, /min-width:\s*0/)
+    assert.match(css, /max-width:\s*100%/)
+    assert.match(css, /flex-wrap:\s*wrap/)
+  }
 })

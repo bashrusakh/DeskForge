@@ -642,7 +642,7 @@
 </script>
 
 <style scoped lang="scss">
-.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .list-query .el-select {
   --el-select-width: 180px;

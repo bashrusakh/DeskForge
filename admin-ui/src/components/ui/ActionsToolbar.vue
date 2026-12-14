@@ -73,6 +73,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
 }
 
