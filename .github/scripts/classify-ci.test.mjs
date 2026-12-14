@@ -14,6 +14,8 @@ const cases = [
   {"paths":["server/Cargo.lock","libs/hbb_common/src/tcp.rs"],"want":["rust","amd64","arm64"]},
   {"paths":["tests/install_test.sh","compose.standalone.yaml"],"want":["installer","amd64","arm64"]},
   {"paths":["tests/webclient_mfa_browser.sh"],"want":["ui","amd64"]},
+  {"paths":["tests/admin_ui_browser.py"],"want":["ui"]},
+  {"paths":["tests/admin_ui_browser.sh"],"want":["ui"]},
   {"paths":["docker/Dockerfile"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["new-component/file"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":[".github/workflows/build.yml"],"want":["go","rust","ui","installer","amd64","arm64","validate_config"]},
