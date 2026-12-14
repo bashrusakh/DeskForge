@@ -154,6 +154,10 @@ jobs:
           cache-dependency-path: admin-ui/package-lock.json
       - run: npm ci
       - run: npm run build
+      - name: Admin UI browser smoke test
+        working-directory: .
+        timeout-minutes: 10
+        run: bash tests/admin_ui_browser.sh
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: api/go.mod

@@ -26,8 +26,7 @@ function applyTheme (mode) {
   document.documentElement.classList.toggle('dark', theme === 'dark')
 }
 
-export const useAppStore = defineStore({
-  id: 'App',
+export const useAppStore = defineStore('App', {
   state: () => ({
     setting: {
       title: 'DeskForge Admin',
