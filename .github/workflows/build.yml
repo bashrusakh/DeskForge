@@ -207,25 +207,85 @@ jobs:
         working-directory: server
 
   docker:
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'push' && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
-    name: Docker build
-    runs-on: ubuntu-24.04
+    needs: [changes, go, installer, admin-ui, rust]
+    # Expand the matrix even on a failed prerequisite or doc-only PR so the
+    # existing required check names are always reported. Only actual builds
+    # need the native platform runner.
+    if: ${{ !cancelled() && github.event_name != 'push' }}
+    name: ${{ matrix.check_name }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+            check_name: Docker build
+            image: deskforge:ci
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+            check_name: Docker ARM64 build and health
+            image: deskforge:arm64-ci
+    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.skip_app == 'false' && needs.go.result == 'success' && needs.installer.result == 'success' && needs.admin-ui.result == 'success' && needs.rust.result == 'success' && matrix.runner || 'ubuntu-24.04' }}
     steps:
+      - name: Require successful prerequisites
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SKIP_APP: ${{ needs.changes.outputs.skip_app }}
+          GO: ${{ needs.go.result }}
+          INSTALLER: ${{ needs.installer.result }}
+          ADMIN_UI: ${{ needs.admin-ui.result }}
+          RUST: ${{ needs.rust.result }}
+        run: |
+          set -eu
+          test "$CHANGES" = success
+          test "$GO" = success
+          case "$SKIP_APP" in
+            true) expected=skipped ;;
+            false) expected=success ;;
+            *) exit 1 ;;
+          esac
+          for result in "$INSTALLER" "$ADMIN_UI" "$RUST"; do
+            test "$result" = "$expected"
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify native runner architecture
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
+      - name: Set Rust build date
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        id: source-date
+        run: |
+          set -eu
+          epoch="$(git log -1 --format=%ct -- server libs/hbb_common docker/Dockerfile)"
+          test -n "$epoch"
+          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
       - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.platform }}
           load: true
-          tags: deskforge:ci
-          cache-from: type=gha,scope=deskforge-amd64
-          cache-to: type=gha,scope=deskforge-amd64,mode=max,ignore-error=true
+          tags: ${{ matrix.image }}
+          build-args: |
+            SOURCE_DATE_EPOCH=0
+            RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
+          # Read the shared cache maintained by main; never publish PR cache to GHCR.
+          cache-from: |
+            type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
+            type=gha,scope=deskforge-${{ matrix.platform }}
+          cache-to: type=gha,scope=deskforge-${{ matrix.platform }},mode=max,ignore-error=true
+      - name: Verify image architecture
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        run: test "$(docker image inspect --format '{{.Architecture}}' '${{ matrix.image }}')" = '${{ matrix.platform }}'
       - name: Validate source Compose overlay
+        if: ${{ needs.changes.outputs.skip_app == 'false' && matrix.platform == 'amd64' }}
         run: |
           set -eu
           cp .env.example .env
@@ -233,9 +293,17 @@ jobs:
           docker compose -f compose.yaml -f docker/compose.source.yaml config --quiet
           test "$(docker compose -f compose.yaml -f docker/compose.source.yaml config --services)" = rustdesk
       - name: Standalone Compose and HTTPS listener smoke test
-        run: bash docker/scripts/ci-smoke-test.sh amd64 deskforge:ci
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          IMAGE: ${{ matrix.image }}
+        run: bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE"
 
+      # Carried over from #129. The WebClient MFA browser test drives
+      # Chromium against the AMD64 image (deskforge:ci), so it stays on the
+      # AMD64 matrix entry only.
       - name: Install Chromium browser test dependencies
+        if: ${{ needs.changes.outputs.skip_app == 'false' && matrix.platform == 'amd64' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/webclient-venv"
           "$RUNNER_TEMP/webclient-venv/bin/python" -m pip install playwright==1.66.0
@@ -244,48 +312,50 @@ jobs:
             sudo apt-get install -y --no-install-recommends nginx
           fi
       - name: WebClient MFA browser integration
+        if: ${{ needs.changes.outputs.skip_app == 'false' && matrix.platform == 'amd64' }}
         timeout-minutes: 8
         run: |
           source "$RUNNER_TEMP/webclient-venv/bin/activate"
           bash tests/webclient_mfa_browser.sh
 
-  docker-arm64:
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'push' && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
-    name: Docker ARM64 build and health
-    runs-on: ubuntu-24.04-arm
+  ci-gate:
+    name: CI gate
+    needs: [changes, go, installer, admin-ui, rust, docker]
+    if: ${{ always() && github.event_name != 'push' }}
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Verify native runner and set SOURCE_DATE_EPOCH
-        id: source-date
+      - name: Require all applicable checks
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SKIP_APP: ${{ needs.changes.outputs.skip_app }}
+          GO: ${{ needs.go.result }}
+          INSTALLER: ${{ needs.installer.result }}
+          ADMIN_UI: ${{ needs.admin-ui.result }}
+          RUST: ${{ needs.rust.result }}
+          DOCKER: ${{ needs.docker.result }}
         run: |
-          test "$(uname -m)" = aarch64
-          echo "epoch=$(git show -s --format=%ct "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/arm64
-          load: true
-          tags: deskforge:arm64-ci
-          build-args: |
-            SOURCE_DATE_EPOCH=${{ steps.source-date.outputs.epoch }}
-          cache-from: type=gha,scope=deskforge-arm64
-          cache-to: type=gha,scope=deskforge-arm64,mode=max,ignore-error=true
-      - name: Verify image architecture
-        run: test "$(docker image inspect --format '{{.Architecture}}' deskforge:arm64-ci)" = arm64
-      - name: Run and wait for container health
-        run: bash docker/scripts/ci-smoke-test.sh arm64 deskforge:arm64-ci
+          set -eu
+          printf 'changes=%s skip_app=%s go=%s installer=%s admin_ui=%s rust=%s docker=%s\n' \
+            "$CHANGES" "$SKIP_APP" "$GO" "$INSTALLER" "$ADMIN_UI" "$RUST" "$DOCKER"
+          test "$CHANGES" = success
+          test "$GO" = success
+          case "$SKIP_APP" in
+            true) expected=skipped ;;
+            false) expected=success ;;
+            *) exit 1 ;;
+          esac
+          for result in "$INSTALLER" "$ADMIN_UI" "$RUST"; do
+            test "$result" = "$expected"
+          done
+          # The Docker matrix reports success for an intentional doc/config skip.
+          test "$DOCKER" = success
 
   publish-image-platform:
     name: Build and stage GHCR platform image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [go, installer, admin-ui, rust]
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - platform: amd64
@@ -301,11 +371,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Set SOURCE_DATE_EPOCH
-        id: source-date
-        run: echo "epoch=$(git show -s --format=%ct "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
       - name: Verify native runner architecture
         run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
+      - name: Set Rust build date
+        id: source-date
+        run: |
+          set -eu
+          epoch="$(git log -1 --format=%ct -- server libs/hbb_common docker/Dockerfile)"
+          test -n "$epoch"
+          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       - name: Log in to GHCR
@@ -323,9 +397,12 @@ jobs:
           platforms: linux/${{ matrix.platform }}
           outputs: type=image,name=ghcr.io/bashrusakh/deskforge,push-by-digest=true,name-canonical=true,push=true
           build-args: |
-            SOURCE_DATE_EPOCH=${{ steps.source-date.outputs.epoch }}
-          cache-from: type=gha,scope=deskforge-${{ matrix.platform }}
-          cache-to: type=gha,scope=deskforge-${{ matrix.platform }},mode=max,ignore-error=true
+            SOURCE_DATE_EPOCH=0
+            RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
+          cache-from: |
+            type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
+            type=gha,scope=deskforge-${{ matrix.platform }}
+          cache-to: type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }},mode=max,ignore-error=true
       - name: Test staged image by digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
