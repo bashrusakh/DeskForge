@@ -1,0 +1,60 @@
+import { computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref } from 'vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { peerInstant, peerPresence, peerSnapshotStale } from '@/utils/peerPresence.mjs'
+
+export function usePeerSnapshot(query, state, fetchList) {
+  const snapshot = ref(null)
+  const windowSeconds = ref(null)
+  const requestedAt = ref(null)
+  const monotonicNow = ref(performance.now())
+  const elapsed = computed(() => requestedAt.value == null ? Infinity : monotonicNow.value - requestedAt.value)
+  const snapshotStale = computed(() => peerSnapshotStale(snapshot.value, windowSeconds.value, elapsed.value))
+  const snapshotLabel = computed(() => peerInstant(snapshot.value))
+
+  const tick = () => { monotonicNow.value = performance.now() }
+  let timer = null
+  let active = false
+  const stop = () => {
+    if (timer !== null) clearInterval(timer)
+    timer = null
+  }
+  const visibility = () => {
+    stop()
+    if (active && !document.hidden) {
+      tick()
+      timer = setInterval(tick, 1000)
+    }
+  }
+  const activate = () => {
+    if (!active) {
+      active = true
+      document.addEventListener('visibilitychange', visibility)
+    }
+    visibility()
+  }
+  const deactivate = () => {
+    active = false
+    document.removeEventListener('visibilitychange', visibility)
+    stop()
+  }
+  onMounted(activate)
+  onActivated(activate)
+  onDeactivated(deactivate)
+  onBeforeUnmount(deactivate)
+
+  const getList = createLatestListLoader(query, state, async params => {
+    // Conservatively include the entire request duration in snapshot age.
+    const start = performance.now()
+    const res = await fetchList(params)
+    return { ...res, data: res?.data && { ...res.data, localRequestStartedAt: start } }
+  }, rows => rows, data => {
+    snapshot.value = data.snapshot_at
+    windowSeconds.value = data.presence_window_seconds
+    requestedAt.value = data.localRequestStartedAt
+    tick()
+  })
+  const presence = row => state.error || state.loading ? 'unknown' :
+    peerPresence(row.last_online_time, snapshot.value, windowSeconds.value, elapsed.value)
+  const lastSeenLabel = row => peerInstant(row.last_online_time)
+  return { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel }
+}

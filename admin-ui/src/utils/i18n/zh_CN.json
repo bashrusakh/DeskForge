@@ -1544,6 +1544,12 @@
   "DeviceListHelp": {
     "One": "设备状态、所有者和连接操作."
   },
+  "DeviceSnapshotAt": {
+    "One": "心跳快照（UTC）：{time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "数据已过时或不可用；请刷新以查看当前状态。"
+  },
   "DeviceOnline": {
     "One": "在线"
   },

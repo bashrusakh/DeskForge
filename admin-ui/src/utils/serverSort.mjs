@@ -18,7 +18,7 @@ export function sortableColumn(column, allowed) {
 }
 
 // A late response may neither overwrite newer rows nor change loading state.
-export function createLatestListLoader(query, state, fetchList, normalize = rows => rows) {
+export function createLatestListLoader(query, state, fetchList, normalize = rows => rows, onLoaded = () => {}) {
   let generation = 0
   return async () => {
     const current = ++generation
@@ -35,6 +35,7 @@ export function createLatestListLoader(query, state, fetchList, normalize = rows
       if (!Array.isArray(rows) || (res.data.total > offset && res.data.list == null)) throw new Error('Invalid list rows')
       const normalized = await normalize(rows)
       if (current !== generation) return
+      onLoaded(res.data)
       state.list = normalized
       state.total = res.data.total
     } catch {
