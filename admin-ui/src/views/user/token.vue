@@ -22,6 +22,9 @@
       </el-form>
     </page-section>
     <page-section class="list-body" :title="T('ApiSessionsTitle')" :subtitle="listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total })">
+      <template #actions>
+        <el-button :loading="listRes.loading" :disabled="listRes.loading || multipleSelection.length > 0" @click="getList">{{ T('Refresh') }}</el-button>
+      </template>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
@@ -55,7 +58,7 @@
           <span> {{ row.token || '—' }} </span>
         </template>
         <template #expire="{ row }">
-          <div>{{ sessionExpiry(row.expired_at).date?.toLocaleString() || '—' }}</div>
+          <div>{{ sessionExpiry(row.expired_at, now).date?.toLocaleString() || '—' }}</div>
           <el-tag :type="expiryTagType(row)">{{ T(expiryLabelKey(row)) }}</el-tag>
         </template>
         <template #actions="{ row }">
@@ -81,6 +84,7 @@
   import { useRepositories } from '@/views/user/token.js'
   import { T } from '@/utils/i18n'
   import { sessionExpiry } from '@/utils/sessionExpiry.mjs'
+  import { useReactiveNow } from '@/composables/useReactiveNow'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
@@ -107,12 +111,13 @@
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
+  const now = useReactiveNow()
   const expiryLabelKey = row => ({
     expired: 'SessionExpired',
     current: 'SessionNotExpired',
     unknown: 'SessionExpiryUnknown',
-  })[sessionExpiry(row.expired_at).kind]
-  const expiryTagType = row => sessionExpiry(row.expired_at).kind === 'current' ? 'success' : 'info'
+  })[sessionExpiry(row.expired_at, now.value).kind]
+  const expiryTagType = row => sessionExpiry(row.expired_at, now.value).kind === 'current' ? 'success' : 'info'
 
   const multipleSelection = ref([])
   const handleSelectionChange = (val) => {

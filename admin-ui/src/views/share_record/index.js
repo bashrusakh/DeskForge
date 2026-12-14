@@ -1,6 +1,9 @@
 import { reactive, ref } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { shareExpiry } from '@/utils/shareExpiry.mjs'
+import { useReactiveNow } from '@/composables/useReactiveNow'
+import { formatShareDuration } from '@/utils/shareDuration.mjs'
+import { useAppStore } from '@/store/app'
 import { batchDelete as admin_batchDelete, list as admin_list, remove as admin_remove } from '@/api/share_record'
 import { batchDelete as my_batchDelete, list as my_list, remove as my_remove } from '@/api/my/share_record'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -74,14 +77,22 @@ export function useRepositories (api_type = 'my') {
     }
   }
 
-  const expiryLabel = row => {
-    const expiry = shareExpiry(row)
-    return expiry.kind === 'forever' ? T('Forever') : expiry.label
-  }
+  const now = useReactiveNow()
+  const appStore = useAppStore()
+  const expiry = row => shareExpiry(row, now.value)
+  const expiryLabel = row => expiry(row).kind === 'forever' ? '—' : expiry(row).label
   const expiryTagType = row => {
-    const { kind } = shareExpiry(row)
+    const { kind } = expiry(row)
     return kind === 'forever' || kind === 'active' ? 'success' : 'info'
   }
+  const expiryStatusKey = row => ({
+    forever: 'Forever', active: 'SessionNotExpired',
+    expired: 'SessionExpired', unknown: 'SessionExpiryUnknown',
+  })[expiry(row).kind]
+  const durationLabel = row => row.expire === 0 ? T('Forever') :
+    formatShareDuration(row.expire, appStore.setting.lang) ?? '—'
+  const durationDetail = row => Number.isSafeInteger(row.expire) && row.expire > 0
+    ? new Intl.NumberFormat(appStore.setting.lang, { style: 'unit', unit: 'second', unitDisplay: 'long' }).format(row.expire) : undefined
 
   return {
     listRes,
@@ -93,5 +104,8 @@ export function useRepositories (api_type = 'my') {
     toBatchDelete,
     expiryLabel,
     expiryTagType,
+    expiryStatusKey,
+    durationLabel,
+    durationDetail,
   }
 }
