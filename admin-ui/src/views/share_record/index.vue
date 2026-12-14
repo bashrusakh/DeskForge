@@ -68,6 +68,7 @@
   import { onActivated, onMounted, ref, watch, reactive } from 'vue'
   import { loadAllUsers } from '@/global'
   import { T } from '@/utils/i18n'
+import { historyRangeField } from '@/utils/historyRange.mjs'
   import { remove, list, batchDelete } from '@/api/share_record'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { useRepositories } from '@/views/share_record/index'
@@ -106,6 +107,7 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   }
 
   const filterFields = [
+    historyRangeField(T),
     {
       key: 'user_id',
       label: 'User',
