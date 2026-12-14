@@ -315,7 +315,8 @@ mod tests {
             advertised: 1,
             picked,
         };
-        let mut set = |picked| stream.set_negotiated_key(Key([0u8; 32]), true, &t(picked));
+        let key = Key::from_bytes(&[0u8; 32]).unwrap();
+        let mut set = |picked| stream.set_negotiated_key(key.clone(), true, &t(picked));
         assert!(set(2).is_err());
         assert!(set(1).is_ok());
     }
