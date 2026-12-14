@@ -268,6 +268,7 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { createPeerForm } from './peerForm.mjs'
 
   const appStore = useAppStore()
 
@@ -342,39 +343,15 @@
   const formVisible = ref(false)
   const form = ref(null)
   const submitting = ref(false)
-  const formData = reactive({
-    row_id: 0,
-    group_id: null,
-    cpu: '',
-    hostname: '',
-    id: '',
-    memory: '',
-    os: '',
-    username: '',
-    uuid: '',
-    version: '',
-  })
+  const formData = reactive(createPeerForm())
 
   const toEdit = (row) => {
+    Object.assign(formData, createPeerForm(row))
     formVisible.value = true
-    //将row中的数据赋值给formData
-    Object.keys(formData).forEach(key => {
-      formData[key] = row[key]
-    })
   }
   const toAdd = () => {
+    Object.assign(formData, createPeerForm())
     formVisible.value = true
-    //重置formData
-    formData.row_id = 0
-    formData.group_id = null
-    formData.cpu = ''
-    formData.hostname = ''
-    formData.id = ''
-    formData.memory = ''
-    formData.os = ''
-    formData.username = ''
-    formData.uuid = ''
-    formData.version = ''
   }
   const submit = async () => {
     if (submitting.value) return

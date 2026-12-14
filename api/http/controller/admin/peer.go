@@ -145,7 +145,7 @@ func (ct *Peer) List(c *gin.Context) {
 // @Router /admin/peer/update [post]
 // @Security token
 func (ct *Peer) Update(c *gin.Context) {
-	f := &admin.PeerForm{}
+	f := &admin.PeerUpdateForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -159,8 +159,8 @@ func (ct *Peer) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := f.ToPeer()
-	err := service.AllService.PeerService.Update(u)
+	u := f.PeerForm.ToPeer()
+	err := service.AllService.PeerService.UpdateAdmin(u, f.Hostname, f.Username, f.Alias)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

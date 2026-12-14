@@ -16,6 +16,15 @@ type PeerForm struct {
 	Alias    string `json:"alias"`
 }
 
+// PeerUpdateForm distinguishes omitted optional metadata from an explicit
+// empty string. Other fields retain the existing non-zero update semantics.
+type PeerUpdateForm struct {
+	PeerForm
+	Hostname *string `json:"hostname"`
+	Username *string `json:"username"`
+	Alias    *string `json:"alias"`
+}
+
 type PeerBatchDeleteForm struct {
 	RowIds []uint `json:"row_ids" validate:"required"`
 }
