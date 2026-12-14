@@ -50,7 +50,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - name: Test change classification
-        run: node --test .github/scripts/classify-ci.test.mjs
+        run: |
+          node --test .github/scripts/classify-ci.test.mjs
+          bash .github/scripts/go-docker-cache.test.sh
       - name: Classify changes
         id: diff
         env:
@@ -86,7 +88,7 @@ jobs:
           expected=$(awk '$1 == "go" {print $2}' api/go.mod)
           root=$(awk '$1 == "go" {print $2}' go.mod)
           workspace=$(awk '$1 == "go" {print $2}' go.work)
-          image=$(sed -n 's/^FROM golang:\([0-9][0-9.]*\)-alpine.* AS go-builder$/\1/p' docker/Dockerfile)
+          image=$(sed -n 's/^FROM golang:\([0-9][0-9.]*\)-alpine.* AS go-toolchain$/\1/p' docker/Dockerfile)
           if [ -z "$expected" ] || [ "$root" != "$expected" ] || [ "$workspace" != "$expected" ] || [ "$image" != "$expected" ]; then
             printf 'Go versions differ: api/go.mod=%s go.mod=%s go.work=%s Dockerfile=%s\n' "$expected" "$root" "$workspace" "$image"
             exit 1
@@ -255,7 +257,8 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
         id: buildx
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
-      - name: Restore Go Docker caches
+      - name: Prepare Go Docker caches
+        id: go-cache
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         uses: ./.github/actions/go-docker-cache
         with:
@@ -272,6 +275,8 @@ jobs:
           build-args: |
             SOURCE_DATE_EPOCH=0
             RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
+            GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
+            GO_CACHE_SEED=${{ steps.go-cache.outputs.seed }}
           # Read shared cache layers; do not make PR checks wait for the full
           # intermediate-layer upload. Only main exports the registry cache.
           cache-from: |
@@ -299,6 +304,16 @@ jobs:
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
         uses: ./.github/actions/webclient-browser
         timeout-minutes: 15
+      - name: Save populated Go Docker caches
+        if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/go-docker-cache-save
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
+          toolchain: ${{ steps.go-cache.outputs.toolchain }}
+          key: ${{ steps.go-cache.outputs.key }}
+          prefix: ${{ steps.go-cache.outputs.prefix }}
 
   ci-gate:
     name: CI gate
@@ -380,17 +395,18 @@ jobs:
       - name: Set up Docker Buildx
         id: buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      - name: Restore Go Docker caches
-        uses: ./.github/actions/go-docker-cache
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          platform: ${{ matrix.platform }}
       - name: Log in to GHCR
         uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Prepare Go Docker caches
+        id: go-cache
+        uses: ./.github/actions/go-docker-cache
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
       - name: Build and stage by digest
         id: build
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
@@ -402,6 +418,8 @@ jobs:
           build-args: |
             SOURCE_DATE_EPOCH=0
             RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
+            GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
+            GO_CACHE_SEED=${{ steps.go-cache.outputs.seed }}
           cache-from: |
             type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
             type=gha,scope=deskforge-${{ matrix.platform }}
@@ -425,6 +443,16 @@ jobs:
         if: ${{ matrix.platform == 'amd64' }}
         uses: ./.github/actions/webclient-browser
         timeout-minutes: 15
+      - name: Save populated Go Docker caches
+        if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/go-docker-cache-save
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
+          toolchain: ${{ steps.go-cache.outputs.toolchain }}
+          key: ${{ steps.go-cache.outputs.key }}
+          prefix: ${{ steps.go-cache.outputs.prefix }}
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}

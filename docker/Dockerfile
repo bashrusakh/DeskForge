@@ -70,26 +70,56 @@ RUN case "${TARGETARCH}" in \
     cp "/build/server/target/$RUST_TARGET/release/rustdesk-utils" /build/server/release/rustdesk-utils
 
 # Stage 2: Build Go API
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-builder
+FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
 
 ENV GOTOOLCHAIN=local
-
 RUN apk add --no-cache gcc musl-dev
+# Hash the actual toolchain, including the complete installed apk inventory.
+RUN set -eu; \
+    go version > /tmp/go-toolchain; \
+    apk info -v >> /tmp/go-toolchain; \
+    sort /tmp/go-toolchain | sha256sum | cut -d ' ' -f 1 > /go-cache-toolchain; \
+    rm /tmp/go-toolchain
 
+FROM scratch AS go-cache-identity
+COPY --from=go-toolchain /go-cache-toolchain /toolchain
+
+FROM go-toolchain AS go-builder
 WORKDIR /build/api
-
-# Cache dependency downloads independently of API source changes.
 COPY api/go.mod api/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY api ./
 
-# Cache compiled Go packages across source changes. CGO depends on the system
-# compiler and libc; namespace GOCACHE by their installed package versions.
+# A fresh seed forces this RUN on an empty/invalid mount cache, even if a
+# registry layer is available. Warm runs reuse the seed that populated the cache.
+ARG GO_CACHE_SEED
+ARG GO_CACHE_TOOLCHAIN
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    cgo_key="$(apk info -v | sort | sha256sum | cut -d ' ' -f 1)" && \
+    set -eu; \
+    cgo_key="$(cat /go-cache-toolchain)"; \
+    if [ -n "${GO_CACHE_TOOLCHAIN:-}" ]; then test "$GO_CACHE_TOOLCHAIN" = "$cgo_key"; fi; \
+    : "${GO_CACHE_SEED:-}"; \
     CGO_ENABLED=1 GOOS=linux GOCACHE="/root/.cache/go-build/$cgo_key" \
       go build -mod=readonly -ldflags "-s -w" -o apimain ./cmd/apimain.go
+
+# Export the populated mounts only when CI needs a new archive. This target is
+# not part of the production image; no compiler cache is shipped to users.
+FROM go-toolchain AS go-cache-collect
+ARG GO_CACHE_SEED
+ARG GO_CACHE_TOOLCHAIN
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
+    cgo_key="$(cat /go-cache-toolchain)"; \
+    test "$GO_CACHE_TOOLCHAIN" = "$cgo_key"; \
+    test -n "$GO_CACHE_SEED"; \
+    mkdir -p /export/go-mod "/export/go-build/$cgo_key"; \
+    cp -a /go/pkg/mod/. /export/go-mod/; \
+    cp -a "/root/.cache/go-build/$cgo_key/." "/export/go-build/$cgo_key/"
+
+FROM scratch AS go-cache-export
+COPY --from=go-cache-collect /export/ /
 
 # Stage 3: Web Admin (Vue 3 + Element Plus) — build from source inside Docker
 FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS admin-ui-builder

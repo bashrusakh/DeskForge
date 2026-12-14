@@ -126,9 +126,12 @@ PRs read caches but do not export full intermediate layers; main alone updates
 the registry cache. In #273 the ARM64 cache upload took 253 seconds after the
 image was built. Rust Docker dependencies use a cargo-chef recipe plus the external hbb_common
 manifest; real local crates and generated protobuf/version sources are rebuilt.
-Go Docker module and compiler mounts are restored by buildkit-cache-dance and
-saved with a stable per-platform dependency key (not a per-commit key).
-The CGO cache is further namespaced by installed compiler/libc versions.
+Go Docker caches are keyed by architecture, Go build instructions, module
+manifests, Go version and the complete installed apk package inventory. They
+are restored into BuildKit mounts by buildkit-cache-dance. Cold or incomplete
+caches receive a fresh build seed, and only populated mounts are exported and
+saved after the image tests. Warm hits reuse the seed and skip cache upload.
+PR caches are scoped to the PR merge ref; the first main run seeds main caches.
 The AMD64 browser test uses Chrome and nginx already installed on the hosted
 runner, logs the browser version, and caches Python package downloads. Local
 browser tests still default to Playwright's bundled Chromium; CI pins Playwright
