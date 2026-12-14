@@ -9,9 +9,11 @@
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
-    >
-    </filter-bar>
+    />
     <page-section class="list-body" :title="T('SharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
+      <template #actions>
+        <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+      </template>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
@@ -38,17 +40,18 @@
             { prop: 'peer_id', label: T('Peer'), align: 'center' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
             { prop: 'expires_at', label: T('ExpireTime'), align: 'center', minWidth: 200, slot: 'expire' },
-            { label: T('ShareDuration') + ' (' + T('Second') + ')', align: 'center', slot: 'duration' }
+            { label: T('ShareDuration'), align: 'center', slot: 'duration' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #user="{ row }">
           <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
         </template>
         <template #expire="{ row }">
-          <el-tag :type="expiryTagType(row)">{{ expiryLabel(row) }}</el-tag>
+          <div>{{ expiryLabel(row) }}</div>
+          <el-tag :type="expiryTagType(row)">{{ T(expiryStatusKey(row)) }}</el-tag>
         </template>
         <template #duration="{ row }">
-          {{ row.expire === 0 ? T('Forever') : row.expire }}
+          <span :title="durationDetail(row)">{{ durationLabel(row) }}</span>
         </template>
       </data-table>
     </page-section>
@@ -68,6 +71,7 @@
   import { onActivated, onMounted, ref, watch, reactive } from 'vue'
   import { loadAllUsers } from '@/global'
   import { T } from '@/utils/i18n'
+import { historyRangeField } from '@/utils/historyRange.mjs'
   import { remove, list, batchDelete } from '@/api/share_record'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { useRepositories } from '@/views/share_record/index'
@@ -91,6 +95,9 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     toBatchDelete,
     expiryLabel,
     expiryTagType,
+    expiryStatusKey,
+    durationLabel,
+    durationDetail,
   } = useRepositories('admin')
 
   const sortFields = ["created_at", "expires_at"]
@@ -106,6 +113,7 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   }
 
   const filterFields = [
+    historyRangeField(T),
     {
       key: 'user_id',
       label: 'User',

@@ -1,0 +1,29 @@
+name: WebClient browser integration
+description: Exercise the staged AMD64 image with the runner's installed Chrome
+runs:
+  using: composite
+  steps:
+    - name: Restore Python package downloads
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/pip
+        key: webclient-pip-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/webclient-browser/action.yml') }}
+    - name: Prepare installed Chrome for browser tests
+      shell: bash
+      run: |
+        set -eu
+        # ubuntu-24.04 includes Chrome and nginx; avoid browser/CDN/apt downloads.
+        command -v google-chrome
+        google-chrome --version
+        command -v nginx
+        python3 -m venv "$RUNNER_TEMP/webclient-venv"
+        python="$RUNNER_TEMP/webclient-venv/bin/python"
+        timeout 120s "$python" -m pip install playwright==1.66.0
+        timeout 30s "$python" -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch(channel="chrome").close(); p.stop()'
+    - name: Exercise WebClient MFA
+      shell: bash
+      env:
+        DESKFORGE_TEST_BROWSER_CHANNEL: chrome
+      run: |
+        source "$RUNNER_TEMP/webclient-venv/bin/activate"
+        timeout 8m bash tests/webclient_mfa_browser.sh

@@ -72,6 +72,7 @@
   import { loadAllUsers } from '@/global'
   import { useRepositories } from '@/views/login/log.js'
   import { T } from '@/utils/i18n'
+import { historyRangeField } from '@/utils/historyRange.mjs'
   import { list } from '@/api/peer'
   import { downBlob, jsonToCsv } from '@/utils/file'
   import PageHeader from '@/components/ui/PageHeader.vue'
@@ -117,6 +118,7 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   }
 
   const filterFields = [
+    historyRangeField(T),
     {
       key: 'user_id',
       label: 'User',

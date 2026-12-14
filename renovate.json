@@ -48,7 +48,8 @@
       "matchDepNames": [
         "go"
       ],
-      "groupName": "Go toolchain"
+      "groupName": "Go toolchain",
+      "rangeStrategy": "auto"
     },
     {
       "matchDatasources": [
@@ -185,14 +186,15 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^go\\.work$/"
+        "go.work"
       ],
       "matchStrings": [
-        "(?:^|\\n)go\\s+(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+        "(?:^|\\r?\\n)go[ \\t]+(?<currentValue>\\d+\\.\\d+\\.\\d+)(?:\\r?\\n|$)"
       ],
       "depNameTemplate": "go",
       "datasourceTemplate": "golang-version",
-      "versioningTemplate": "go-mod-directive"
+      "versioningTemplate": "semver",
+      "depTypeTemplate": "golang"
     }
   ],
   "postUpdateOptions": [

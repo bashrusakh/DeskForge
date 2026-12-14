@@ -4,9 +4,9 @@ use crate::{
         use_ws, Config, Socks5Server, EXE_RENDEZVOUS_SERVER, PROD_RENDEZVOUS_SERVER, RELAY_PORT,
         RENDEZVOUS_PORT,
     },
+    libsodium_rs::crypto_secretbox::Key,
     protobuf::Message,
     socket_client::split_host_port,
-    sodiumoxide::crypto::secretbox::Key,
     tcp::{DynTcpStream, Encrypt, KxTranscript},
     tls::{get_cached_tls_accept_invalid_cert, get_cached_tls_type, upsert_tls_cache, TlsType},
     ResultType,
@@ -597,7 +597,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn test_secured_stream_rejects_plaintext_text() {
-        sodiumoxide::init().expect("failed to initialize sodiumoxide");
+        libsodium_rs::ensure_init().expect("failed to initialize libsodium");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -611,7 +611,7 @@ mod tests {
 
         let tcp = TcpStream::connect(addr).await.unwrap();
         let mut client = ws_from_tcp(tcp, addr).await;
-        client.set_key(Key([0x42; sodiumoxide::crypto::secretbox::KEYBYTES]));
+        client.set_key(Key::from_bytes(&[0x42; libsodium_rs::crypto_secretbox::KEYBYTES]).unwrap());
 
         let result = client.next().await;
         assert!(

@@ -1,6 +1,9 @@
 ﻿package admin
 
-import "rustdesk-server/api/model"
+import (
+	"rustdesk-server/api/model"
+	"gorm.io/gorm"
+)
 
 type PeerForm struct {
 	RowId    uint   `json:"row_id" `
@@ -14,6 +17,15 @@ type PeerForm struct {
 	Version  string `json:"version"`
 	GroupId  uint   `json:"group_id"`
 	Alias    string `json:"alias"`
+}
+
+// PeerUpdateForm distinguishes omitted optional metadata from an explicit
+// empty string. Other fields retain the existing non-zero update semantics.
+type PeerUpdateForm struct {
+	PeerForm
+	Hostname *string `json:"hostname"`
+	Username *string `json:"username"`
+	Alias    *string `json:"alias"`
 }
 
 type PeerBatchDeleteForm struct {
@@ -41,12 +53,26 @@ type PeerQuery struct {
 	PageQuery
 	SortQuery
 	TimeAgo  int    `json:"time_ago" form:"time_ago"`
+	Presence string `form:"presence" binding:"omitempty,oneof=online offline unknown"`
 	Id       string `json:"id" form:"id"`
 	Hostname string `json:"hostname" form:"hostname"`
 	Uuids    string `json:"uuids" form:"uuids"`
 	Ip       string `json:"ip" form:"ip"`
 	Username string `json:"username" form:"username"`
 	Alias    string `json:"alias" form:"alias"`
+}
+
+// ApplyPresence uses the same server instant as the list snapshot. A
+// missing or future heartbeat is unknown, not a confirmed online device.
+func (q PeerQuery) ApplyPresence(tx *gorm.DB, now int64) {
+	switch q.Presence {
+	case "online":
+		tx.Where("last_online_time > ? AND last_online_time <= ?", now-model.PeerPresenceWindowSeconds, now)
+	case "offline":
+		tx.Where("last_online_time > 0 AND last_online_time <= ?", now-model.PeerPresenceWindowSeconds)
+	case "unknown":
+		tx.Where("(last_online_time <= 0 OR last_online_time > ?)", now)
+	}
 }
 
 type SimpleDataQuery struct {

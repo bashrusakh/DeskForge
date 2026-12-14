@@ -8,6 +8,13 @@
         <el-form-item :label="T('Hostname')">
           <el-input v-model="listQuery.hostname" clearable/>
         </el-form-item>
+        <el-form-item :label="T('Status')" label-width="auto">
+          <el-select v-model="listQuery.presence" clearable :value-on-clear="null">
+            <el-option value="online" :label="T('DeviceOnline')"/>
+            <el-option value="offline" :label="T('DeviceOffline')"/>
+            <el-option value="unknown" :label="T('DashboardUnknown')"/>
+          </el-select>
+        </el-form-item>
         <el-form-item :label="T('DeviceLastOnline')" label-width="auto">
           <el-select v-model="listQuery.time_ago" clearable>
             <el-option
@@ -27,12 +34,14 @@
         </el-form-item>
         <el-form-item>
           <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
           <el-popover :visible="showImport" placement="bottom" :width="600">
             <el-upload
                 class="upload-demo"
                 drag
                 accept=".csv"
                 :before-upload="parseCsv"
+                :disabled="importing"
             >
               <el-icon class="el-icon--upload">
                 <upload-filled/>
@@ -49,9 +58,9 @@
                 </div>
               </template>
             </el-upload>
-            <el-button @click="showImport=false" type="primary">{{ T('Cancel') }}</el-button>
+            <el-button :disabled="importing" @click="showImport=false" type="primary">{{ T('Cancel') }}</el-button>
             <template #reference>
-              <el-button @click="showImport=true">{{ T('Import') }}</el-button>
+              <el-button :loading="importing" @click="showImport=true">{{ T('Import') }}</el-button>
             </template>
           </el-popover>
         </el-form-item>
@@ -64,10 +73,14 @@
           <div class="device-table-subtitle">{{ T('DeviceListHelp') }}</div>
         </div>
         <div class="device-table-actions">
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
-        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
           <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
         </div>
+      </div>
+      <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
+        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
+        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
       </div>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
@@ -97,17 +110,14 @@
           :columns="tableColumns"
       >
         <template #status="{ row }">
-          <div class="device-status" :class="{ 'is-online': isOnline(row), 'is-offline': !isOnline(row) }">
-            <connection-pulse :status="isOnline(row) ? 'online' : 'offline'" :animated="isOnline(row)" />
-            <span>{{ T(isOnline(row) ? 'DeviceOnline' : 'DeviceOffline') }}</span>
-          </div>
+          <peer-presence :status="presence(row)"/>
         </template>
         <template #id="{ row }">
           <copyable-text :text="row.id" />
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span> {{ row.last_online_time ? timeAgo(row.last_online_time * 1000) : '-' }}</span>
+            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #group="{ row }">
@@ -221,21 +231,20 @@
     <app-dialog
         v-model="columnSettingVisible"
         :title="T('ColumnSetting')"
+        :confirm-text="T('Save')"
         @confirm="saveColumnSetting"
     >
-      <div v-for="(row, key) in visibleColumns" :key="key" style="margin-bottom: 10px;display: flex;align-items: center">
-        <div style="width: 200px">
-          <el-checkbox v-model="row.visible" :label="true">{{ T(row.label) }}</el-checkbox>
-        </div>
-        <div @click="upColumn(key)" style="width: 100px;cursor: pointer">
-          <el-icon :size="20">
-            <ArrowUp/>
-          </el-icon>
-        </div>
-        <div @click="downColumn(key)" style="width: 100px;cursor: pointer">
-          <el-icon :size="20">
-            <ArrowDown/>
-          </el-icon>
+      <div v-for="(row, index) in columnDraft" :key="row.name" class="column-setting-row">
+        <el-checkbox v-model="row.visible">{{ T(row.label) }}</el-checkbox>
+        <div class="column-setting-actions">
+          <el-button :icon="ArrowUp" :disabled="index === 0"
+                     :aria-label="T('MoveColumnUp', { param: T(row.label) })"
+                     :title="T('MoveColumnUp', { param: T(row.label) })"
+                     @click="reorderColumn(index, -1, $event)"/>
+          <el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"
+                     :aria-label="T('MoveColumnDown', { param: T(row.label) })"
+                     :title="T('MoveColumnDown', { param: T(row.label) })"
+                     @click="reorderColumn(index, 1, $event)"/>
         </div>
       </div>
     </app-dialog>
@@ -243,31 +252,36 @@
 </template>
 
 <script setup>
-  import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
+  import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { batchRemove, create, list, remove, update } from '@/api/peer'
   import { list as groupList } from '@/api/device_group'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
-  import { timeAgo } from '@/utils/time'
-  import { jsonToCsv, downBlob, parseCsvRows } from '@/utils/file'
+  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
+  import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import PeerPresence from '@/components/ui/PeerPresence.vue'
+  import { parseCsvRows } from '@/utils/file'
+  import { downloadCsvRows } from '@/utils/exportCsv'
+  import { preparePeerImport, importPeerRows } from './peerCsvImport.mjs'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
-  import { ArrowUp, Setting } from '@element-plus/icons-vue'
+  import { ArrowUp, ArrowDown, Setting } from '@element-plus/icons-vue'
   import { batchCreateFromPeers } from '@/api/address_book'
   import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
   import createABForm from '@/views/peer/createABForm.vue'
   import { UploadFilled } from '@element-plus/icons-vue'
-  import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings } from './columnSettings.mjs'
+  import { createPeerForm } from './peerForm.mjs'
 
   const appStore = useAppStore()
 
@@ -299,6 +313,7 @@
     page_size: 10,
     sort_by: "", sort_order: "",
     time_ago: null,
+    presence: null,
     id: '',
     hostname: '',
     username: '',
@@ -306,7 +321,7 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const getList = createLatestListLoader(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     if (listQuery.page === 1) {
@@ -342,39 +357,15 @@
   const formVisible = ref(false)
   const form = ref(null)
   const submitting = ref(false)
-  const formData = reactive({
-    row_id: 0,
-    group_id: null,
-    cpu: '',
-    hostname: '',
-    id: '',
-    memory: '',
-    os: '',
-    username: '',
-    uuid: '',
-    version: '',
-  })
+  const formData = reactive(createPeerForm())
 
   const toEdit = (row) => {
+    Object.assign(formData, createPeerForm(row))
     formVisible.value = true
-    //将row中的数据赋值给formData
-    Object.keys(formData).forEach(key => {
-      formData[key] = row[key]
-    })
   }
   const toAdd = () => {
+    Object.assign(formData, createPeerForm())
     formVisible.value = true
-    //重置formData
-    formData.row_id = 0
-    formData.group_id = null
-    formData.cpu = ''
-    formData.hostname = ''
-    formData.id = ''
-    formData.memory = ''
-    formData.os = ''
-    formData.username = ''
-    formData.uuid = ''
-    formData.version = ''
   }
   const submit = async () => {
     if (submitting.value) return
@@ -392,14 +383,6 @@
       submitting.value = false
     }
   }
-
-  const timeDis = (time) => {
-    if (!time) return Number.POSITIVE_INFINITY
-    let now = new Date().getTime()
-    let after = new Date(time * 1000).getTime()
-    return (now - after) / 1000
-  }
-  const isOnline = (row) => timeDis(row.last_online_time) < 60
 
   const timeFilters = computed(() => [
     { text: T('MinutesLess', { param: 1 }, 1), value: -60 },
@@ -427,7 +410,8 @@
     let pageFailed = false
     while (all.length < MAX_ROWS) {
       const res = await list(q).catch(_ => false)
-      if (!res || !res.data || !Array.isArray(res.data.list)) {
+      if (res?.code === 0 && res.data?.total === 0 && res.data.list == null) break
+      if (res?.code !== 0 || !res.data || !Array.isArray(res.data.list)) {
         pageFailed = true
         break
       }
@@ -449,62 +433,56 @@
         delete item.user
         return item
       })
-      const csv = jsonToCsv(data)
-      downBlob(csv, 'peers.csv')
+      downloadCsvRows(data, 'peers.csv')
       if (truncated) {
         ElMessage.warning(T('ExportTruncated', { param: MAX_ROWS }))
       }
+    } else {
+      ElMessage.info(T('TableNoRecords'))
     }
   }
 
   const showImport = ref(false)
-  const canKeys = ['id', 'cpu', 'hostname', 'memory', 'os', 'username', 'uuid', 'version', 'group_id']
-  const parseCsv = (file) => {
-    const reader = new FileReader()
-    reader.onload = async (e) => {
-      const data = e.target.result
-      const rows = parseCsvRows(data)
-      if (rows.length < 2) {
+  const importing = ref(false)
+  const parseCsv = async file => {
+    if (importing.value) return false
+    importing.value = true
+    try {
+      const prepared = preparePeerImport(parseCsvRows(await file.text()))
+      if (prepared.empty) {
         ElMessage.warning(T('CsvNoData'))
-        return
+        return false
       }
-      // Strip UTF-8 BOM from first column header
-      rows[0][0] = (rows[0][0] || '').replace(/^\uFEFF/, '')
-      const keys = rows[0]
-      const missing = canKeys.filter(k => k !== 'group_id' && !keys.includes(k))
-      if (missing.length) {
-        ElMessage.error(T('ImportMissingColumns', { param: missing.join(', ') }))
-        return
+      if (prepared.missing.length) {
+        ElMessage.error(T('ImportMissingColumns', { param: prepared.missing.join(', ') }))
+        return false
       }
-      const values = rows.slice(1).map(rowFields => {
-        const obj = {}
-        keys.forEach((k, i) => {
-          if (rowFields[i] !== undefined) obj[k] = rowFields[i]
-        })
-        return obj
-      }).filter(item => item.id)
-      values.forEach(item => {
-        item.group_id = parseInt(item.group_id) || 0
-        Object.keys(item).forEach(key => {
-          if (!canKeys.includes(key)) {
-            delete item[key]
-          }
-        })
+      const { succeeded, unconfirmed } = await importPeerRows(prepared.valid, create)
+      if (succeeded.length) getList()
+      const message = T('PeerImportSummary', {
+        total: prepared.total, ok: succeeded.length,
+        skipped: prepared.skipped.length, failed: unconfirmed.length,
       })
-      const results = await Promise.allSettled(values.map(item => create(item)))
-      const ok = results.filter(r => r.status === 'fulfilled').length
-      const fail = results.filter(r => r.status === 'rejected').length
-      if (fail === 0) {
-        ElMessage.success(T('OperationSuccess'))
-      } else if (ok > 0) {
-        ElMessage.warning(`${T('Import')}: ${ok} ${T('Success')}, ${fail} ${T('Failed')}`)
+      if (succeeded.length === prepared.total && succeeded.length > 0) {
+        ElMessage.success(message)
       } else {
-        ElMessage.error(T('OperationFailed'))
+        const skipped = prepared.skipped.map(row => '#' + row.record)
+        const failed = unconfirmed.map(row => '#' + row.record + ' (' + row.payload.id + ')')
+        const describe = (items) => items.slice(0, 20).join(', ') +
+          (items.length > 20 ? ' (+' + (items.length - 20) + ')' : '')
+        const details = [message]
+        if (skipped.length) details.push(T('PeerImportSkipped', { rows: describe(skipped) }))
+        if (failed.length) details.push(T('PeerImportUnconfirmed', { rows: describe(failed) }))
+        await ElMessageBox.alert(details.join('\n'), T('Import'), {
+          type: succeeded.length ? 'warning' : 'error', confirmButtonText: T('Confirm'),
+        }).catch(() => {})
       }
-      getList()
-
+    } catch {
+      ElMessage.error(T('PeerImportReadFailed'))
+    } finally {
+      importing.value = false
     }
-    reader.readAsText(file)
+    // This is a local parser, not an Element Plus network upload.
     return false
   }
 
@@ -587,7 +565,8 @@
     { name: 'created_at', visible: true, label: 'CreatedAt' },
     { name: 'updated_at', visible: true, label: 'UpdatedAt' },
   ])
-  const visibleColumns = ref(JSON.parse(localStorage.getItem('peer_visible_columns')) || allColumns.value)
+  const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
+  const columnDraft = ref([])
 
   const columnProps = {
     id: { prop: 'id', label: 'ID', align: 'left', width: 160, slot: 'id' },
@@ -611,38 +590,45 @@
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
-    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }]
+    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }].map(deviceColumnWidth)
   })
   watch(() => visibleColumns.value.filter(c => c.visible).map(c => c.name).join('|'), () => {
     if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })
   })
   const showColumnSetting = () => {
+    columnDraft.value = cloneColumnSettings(visibleColumns.value)
     columnSettingVisible.value = true
   }
+  const reorderColumn = async (index, direction, event) => {
+    const button = event?.currentTarget
+    const row = button?.closest('.column-setting-row')
+    if (!moveColumn(columnDraft.value, index, direction)) return
+    await nextTick()
+    if (!row?.isConnected) return
+    // Keep focus on the moved record, including at the first/last boundary.
+    if (!button.disabled) button.focus()
+    else row.querySelector('button:not(:disabled)')?.focus()
+  }
   const saveColumnSetting = () => {
-    localStorage.setItem('peer_visible_columns', JSON.stringify(visibleColumns.value))
+    try {
+      visibleColumns.value = persistColumnSettings(columnDraft.value, value => localStorage.setItem('peer_visible_columns', value))
+    } catch {
+      ElMessage.error(T('OperationFailed'))
+      return
+    }
     ElMessage.success(T('OperationSuccess'))
     columnSettingVisible.value = false
-  }
-
-  const upColumn = (index) => {
-    if (index === 0) return
-    const col = visibleColumns.value[index]
-    visibleColumns.value.splice(index, 1)
-    visibleColumns.value.splice(index - 1, 0, col)
-
-  }
-  const downColumn = (index) => {
-    if (index === visibleColumns.value.length - 1) return
-    const col = visibleColumns.value[index]
-    visibleColumns.value.splice(index, 1)
-    visibleColumns.value.splice(index + 1, 0, col)
-
   }
 </script>
 
 <style scoped lang="scss">
-.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.column-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 10px; }
+.column-setting-row :deep(.el-checkbox) { min-width: 0; height: auto; margin-right: 0; }
+.column-setting-row :deep(.el-checkbox__label) { white-space: normal; overflow-wrap: anywhere; }
+.column-setting-actions { display: flex; gap: 8px; }
+.column-setting-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .list-query .el-select {
   --el-select-width: 180px;
@@ -662,9 +648,9 @@
 
 .device-table-toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
   margin-bottom: 14px;
 }
 
@@ -686,27 +672,4 @@
   align-items: center;
 }
 
-.device-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: var(--color-surface-2);
-  color: var(--color-muted);
-  font-size: 12px;
-  font-weight: 700;
-
-  &.is-online {
-    background: var(--color-success-soft);
-    color: var(--color-success);
-  }
-}
-
-@media (max-width: 720px) {
-  .device-table-toolbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-}
 </style>
