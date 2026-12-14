@@ -642,22 +642,29 @@ func TestRequiredAdministratorMFA(t *testing.T) {
 	if got, _ := us.InfoByAccessToken(old.Token); got.Id != 0 {
 		t.Fatal("pre-policy session authorized without a factor")
 	}
-	if token, challenge, err := us.BeginLoginWithInheritedAuth(u, &model.LoginLog{Type: model.LoginLogTypeOauth}, &old.AuthenticatedAt, old.Id); !errors.Is(err, ErrMFAEnrollmentRequired) || token != nil || challenge != "" {
+	if token, challenge, err := us.BeginAdminLogin(u, &model.LoginLog{Type: model.LoginLogTypeOauth}, &old.AuthenticatedAt, old.Id); !errors.Is(err, ErrMFAEnrollmentRequired) || token != nil || challenge != "" {
 		t.Fatalf("old session could delegate first enrollment: %v", err)
+	}
+	_, initial, err := us.BeginAdminLogin(u, &model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeAccount}, nil, 0)
+	if err != nil || !IsMFAEnrollmentChallenge(initial) {
+		t.Fatalf("admin enrollment challenge missing: %v", err)
 	}
 	for _, client := range []string{model.LoginLogClientApp, model.LoginLogClientWeb, model.LoginLogClientWebAdmin} {
 		token, challenge, err := us.BeginLogin(u, &model.LoginLog{Client: client, Type: model.LoginLogTypeAccount})
-		if err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
-			t.Fatalf("%s obtained normal session before enrollment: %v", client, err)
-		}
-		if got, _ := us.InfoByAccessToken(challenge); got.Id != 0 {
-			t.Fatal("enrollment challenge authorized as a token")
-		}
-		if _, _, err := us.FinishLogin(challenge, "123456"); err == nil {
-			t.Fatal("enrollment challenge accepted as a login challenge")
+		if !errors.Is(err, ErrMFAEnrollmentRequired) || token != nil || challenge != "" {
+			t.Fatalf("%s bypassed native enrollment rejection: %v", client, err)
 		}
 	}
-	_, challenge, err := us.BeginLogin(u, &model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeOauth})
+	if _, err := us.StartRequiredMFA(initial); err != nil {
+		t.Fatal("native retry invalidated web enrollment")
+	}
+	if got, _ := us.InfoByAccessToken(initial); got.Id != 0 {
+		t.Fatal("enrollment challenge authorized as a token")
+	}
+	if _, _, err := us.FinishLogin(initial, "123456"); err == nil {
+		t.Fatal("enrollment challenge accepted as a login challenge")
+	}
+	_, challenge, err := us.BeginAdminLogin(u, &model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeOauth}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -703,7 +710,7 @@ func TestRequiredAdministratorMFA(t *testing.T) {
 	if err := us.ResetMFA(u.Username); err != nil {
 		t.Fatal(err)
 	}
-	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
+	if token, challenge, err := us.BeginAdminLogin(us.InfoById(u.Id), &model.LoginLog{}, nil, 0); err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
 		t.Fatalf("operator reset bypassed mandatory re-enrollment: %v", err)
 	}
 }
@@ -712,7 +719,7 @@ func TestRequiredMFAPolicyRoleAndConfiguration(t *testing.T) {
 	us, u := mfaTestAccount(t)
 	Config.App.RequireAdminMFA = true
 	t.Setenv("SECRET_ENCRYPTION_KEY", "")
-	if token, challenge, err := us.BeginLogin(u, &model.LoginLog{}); !errors.Is(err, ErrMFAEnrollmentUnavailable) || token != nil || challenge != "" {
+	if token, challenge, err := us.BeginAdminLogin(u, &model.LoginLog{}, nil, 0); !errors.Is(err, ErrMFAEnrollmentUnavailable) || token != nil || challenge != "" {
 		t.Fatalf("missing encryption key failed open: %v", err)
 	}
 	if err := DB.Model(u).Update("is_admin", false).Error; err != nil {
@@ -738,7 +745,7 @@ func TestRequiredMFAPolicyRoleAndConfiguration(t *testing.T) {
 func TestRequiredMFAEnrollmentChallengeInvalidation(t *testing.T) {
 	us, u := mfaTestAccount(t)
 	Config.App.RequireAdminMFA = true
-	_, challenge, err := us.BeginLogin(u, &model.LoginLog{})
+	_, challenge, err := us.BeginAdminLogin(u, &model.LoginLog{}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,7 +757,7 @@ func TestRequiredMFAEnrollmentChallengeInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, next, err := us.BeginLogin(u, &model.LoginLog{})
+	_, next, err := us.BeginAdminLogin(u, &model.LoginLog{}, nil, 0)
 	if err != nil || next == challenge {
 		t.Fatalf("challenge was not rotated: %v", err)
 	}

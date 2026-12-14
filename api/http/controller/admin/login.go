@@ -86,14 +86,14 @@ func (ct *Login) Login(c *gin.Context) {
 		return
 	}
 
-	ut, challenge, err := service.AllService.UserService.BeginLogin(u, &model.LoginLog{
+	ut, challenge, err := service.AllService.UserService.BeginAdminLogin(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   model.LoginLogClientWebAdmin,
 		Uuid:     "", //must be empty
 		Ip:       clientIp,
 		Type:     model.LoginLogTypeAccount,
 		Platform: f.Platform,
-	})
+	}, nil, 0)
 
 	if err != nil {
 		if errors.Is(err, service.ErrMFAEnrollmentRequired) || errors.Is(err, service.ErrMFAEnrollmentUnavailable) {

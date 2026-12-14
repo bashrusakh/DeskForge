@@ -230,6 +230,16 @@ func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog
 // BeginLoginWithInheritedAuth preserves the full-login instant for session-derived
 // OAuth handoffs. Nil denotes independent first-factor authentication.
 func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64, sourceSessionID uint) (*model.UserToken, string, error) {
+	return us.beginLogin(authenticated, log, inheritedAuthenticatedAt, sourceSessionID, false)
+}
+
+// BeginAdminLogin is used only by the web-admin login routes. Native clients
+// cannot start an enrollment or supersede an in-flight enrollment by retrying.
+func (us *UserService) BeginAdminLogin(authenticated *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64, sourceSessionID uint) (*model.UserToken, string, error) {
+	return us.beginLogin(authenticated, log, inheritedAuthenticatedAt, sourceSessionID, true)
+}
+
+func (us *UserService) beginLogin(authenticated *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64, sourceSessionID uint, allowEnrollment bool) (*model.UserToken, string, error) {
 	// Bound descriptive metadata to the MySQL string-column limit without
 	// truncating identity fields used for device binding.
 	log.Client = loginDescription(log.Client)
@@ -252,7 +262,7 @@ func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, lo
 		enroll := us.AdminMFAEnrollmentRequired(u)
 		if enroll {
 			// A pre-policy bearer session is not an independent first factor.
-			if inheritedAuthenticatedAt != nil {
+			if !allowEnrollment || inheritedAuthenticatedAt != nil {
 				return ErrMFAEnrollmentRequired
 			}
 			if !utils.HasSecretEncryptionKey() {

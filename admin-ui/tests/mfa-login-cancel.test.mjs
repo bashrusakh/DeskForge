@@ -90,6 +90,8 @@ test('enrollment completion returns recovery codes without persisting an access 
   assert.equal(result.recovery_codes, recovery)
   assert.equal(calls[0].proof, 'proof')
   assert.equal(calls[0].challenge, 'enroll:challenge')
+  ctx.verifyMFA = async () => ({ data: { token: 'unexpected-token' } })
+  await assert.rejects(ctx.store.verifyMFA('enroll:challenge', '123456', 'proof'), /Invalid enrollment response/)
   assert.match(source, /v-if="mfaRecovery.length"/)
   assert.match(source, /mfaEnrollment.value\?\.proof/)
 })

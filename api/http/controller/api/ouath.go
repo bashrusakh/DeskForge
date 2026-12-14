@@ -91,7 +91,11 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.Use
 		return nil, nil, ""
 	}
 
-	ut, challenge, err := service.AllService.UserService.BeginLoginWithInheritedAuth(u, &model.LoginLog{
+	beginLogin := service.AllService.UserService.BeginLoginWithInheritedAuth
+	if adminResponse {
+		beginLogin = service.AllService.UserService.BeginAdminLogin
+	}
+	ut, challenge, err := beginLogin(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   v.DeviceType,
 		DeviceId: v.Id,
