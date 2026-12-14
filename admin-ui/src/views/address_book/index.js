@@ -7,6 +7,7 @@ import { T } from '@/utils/i18n'
 import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
 import { useRepositories as useTagRepositories } from '@/views/tag/index'
 import { simpleData } from '@/api/peer'
+import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },
@@ -44,6 +45,7 @@ export function useRepositories (api_type = 'my') {
     return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.id === item.id) }))
   })
   const handlerQuery = () => {
+    listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
       getList()
     } else {

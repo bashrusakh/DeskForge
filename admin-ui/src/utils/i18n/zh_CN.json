@@ -800,6 +800,9 @@
   "ExportPageFailed": {
     "One": "导出失败：无法加载所有页面。请重试。"
   },
+  "RustDeskClientLaunchHint": {
+    "One": "如果 RustDesk 未打开，请检查是否已安装客户端以及浏览器是否允许打开链接。也可以使用 Web 客户端（如可用）。"
+  },
   "RustDeskClientNotFound": {
     "One": "未找到 RustDesk 客户端。请安装 RustDesk 以连接。"
   },
