@@ -201,10 +201,6 @@ pub async fn listen_signal() -> Result<()> {
     unreachable!();
 }
 
-pub fn check_software_update() {
-    // Disabled - no external update checks
-}
-
 #[cfg(test)]
 mod signing_key_tests {
     use super::*;

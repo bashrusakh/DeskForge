@@ -1,38 +1,13 @@
-use async_trait::async_trait;
 use hbb_common::{log, ResultType};
 use sqlx::{
-    sqlite::SqliteConnectOptions, ConnectOptions, Connection, Error as SqlxError, SqliteConnection,
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    ConnectOptions, Row, SqlitePool,
 };
-use std::{ops::DerefMut, str::FromStr};
-//use sqlx::postgres::PgPoolOptions;
-//use sqlx::mysql::MySqlPoolOptions;
-
-type Pool = deadpool::managed::Pool<DbPool>;
-
-pub struct DbPool {
-    url: String,
-}
-
-#[async_trait]
-impl deadpool::managed::Manager for DbPool {
-    type Type = SqliteConnection;
-    type Error = SqlxError;
-    async fn create(&self) -> Result<SqliteConnection, SqlxError> {
-        let mut opt = SqliteConnectOptions::from_str(&self.url).unwrap();
-        opt.log_statements(log::LevelFilter::Debug);
-        SqliteConnection::connect_with(&opt).await
-    }
-    async fn recycle(
-        &self,
-        obj: &mut SqliteConnection,
-    ) -> deadpool::managed::RecycleResult<SqlxError> {
-        Ok(obj.ping().await?)
-    }
-}
+use std::str::FromStr;
 
 #[derive(Clone)]
 pub struct Database {
-    pool: Pool,
+    pool: SqlitePool,
 }
 
 #[derive(Default)]
@@ -55,21 +30,22 @@ impl Database {
             .unwrap_or_else(|_| "1".to_owned())
             .parse()
             .unwrap_or(1);
+        let n = u32::try_from(n).unwrap_or(u32::MAX).max(1);
         log::debug!("MAX_DATABASE_CONNECTIONS={}", n);
-        let pool = Pool::new(
-            DbPool {
-                url: url.to_owned(),
-            },
-            n,
-        );
-        let _ = pool.get().await?; // test
+        let mut opt = SqliteConnectOptions::from_str(url)?;
+        opt.log_statements(log::LevelFilter::Debug);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(n)
+            .connect_with(opt)
+            .await?;
         let db = Database { pool };
         db.create_tables().await?;
         Ok(db)
     }
 
     async fn create_tables(&self) -> ResultType<()> {
-        sqlx::query!(
+        let mut conn = self.pool.acquire().await?;
+        sqlx::query(
             "
             create table if not exists peer (
                 guid blob primary key not null,
@@ -86,27 +62,39 @@ impl Database {
             create index if not exists index_peer_user on peer (user);
             create index if not exists index_peer_created_at on peer (created_at);
             create index if not exists index_peer_status on peer (status);
-        "
+        ",
         )
-        .execute(self.pool.get().await?.deref_mut())
+        .execute(&mut *conn)
         .await?;
         Ok(())
     }
 
     pub async fn count_peers(&self) -> ResultType<i64> {
+        let mut conn = self.pool.acquire().await?;
         Ok(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM peer")
-            .fetch_one(self.pool.get().await?.deref_mut())
+            .fetch_one(&mut *conn)
             .await?)
     }
 
     pub async fn get_peer(&self, id: &str) -> ResultType<Option<Peer>> {
-        Ok(sqlx::query_as!(
-            Peer,
-            "select guid, id, uuid, pk, user, status, info from peer where id = ?",
-            id
-        )
-        .fetch_optional(self.pool.get().await?.deref_mut())
-        .await?)
+        let mut conn = self.pool.acquire().await?;
+        let row =
+            sqlx::query("select guid, id, uuid, pk, user, status, info from peer where id = ?")
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        Ok(match row {
+            Some(row) => Some(Peer {
+                guid: row.try_get("guid")?,
+                id: row.try_get("id")?,
+                uuid: row.try_get("uuid")?,
+                pk: row.try_get("pk")?,
+                user: row.try_get("user")?,
+                info: row.try_get("info")?,
+                status: row.try_get("status")?,
+            }),
+            None => None,
+        })
     }
 
     pub async fn insert_peer(
@@ -117,16 +105,15 @@ impl Database {
         info: &str,
     ) -> ResultType<Vec<u8>> {
         let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
-        sqlx::query!(
-            "insert into peer(guid, id, uuid, pk, info) values(?, ?, ?, ?, ?)",
-            guid,
-            id,
-            uuid,
-            pk,
-            info
-        )
-        .execute(self.pool.get().await?.deref_mut())
-        .await?;
+        let mut conn = self.pool.acquire().await?;
+        sqlx::query("insert into peer(guid, id, uuid, pk, info) values(?, ?, ?, ?, ?)")
+            .bind(&guid)
+            .bind(id)
+            .bind(uuid)
+            .bind(pk)
+            .bind(info)
+            .execute(&mut *conn)
+            .await?;
         Ok(guid)
     }
 
@@ -137,15 +124,14 @@ impl Database {
         pk: &[u8],
         info: &str,
     ) -> ResultType<()> {
-        sqlx::query!(
-            "update peer set id=?, pk=?, info=? where guid=?",
-            id,
-            pk,
-            info,
-            guid
-        )
-        .execute(self.pool.get().await?.deref_mut())
-        .await?;
+        let mut conn = self.pool.acquire().await?;
+        sqlx::query("update peer set id=?, pk=?, info=? where guid=?")
+            .bind(id)
+            .bind(pk)
+            .bind(info)
+            .bind(guid)
+            .execute(&mut *conn)
+            .await?;
         Ok(())
     }
 }
@@ -156,6 +142,59 @@ mod tests {
     #[test]
     fn test_insert() {
         insert();
+    }
+
+    #[test]
+    fn test_peer_roundtrip() {
+        roundtrip();
+    }
+
+    #[tokio::main(flavor = "multi_thread")]
+    async fn roundtrip() {
+        let path = "test_peer_roundtrip.sqlite3";
+        let _ = std::fs::remove_file(path);
+        let db = super::Database::new(path).await.unwrap();
+        assert_eq!(db.count_peers().await.unwrap(), 0);
+        let guid = db
+            .insert_peer("peer-1", &[1, 2, 3], &[4, 5], "info-1")
+            .await
+            .unwrap();
+        assert_eq!(guid.len(), 16);
+        let peer = db.get_peer("peer-1").await.unwrap().unwrap();
+        assert_eq!(peer.guid, guid);
+        assert_eq!(peer.id, "peer-1");
+        assert_eq!(peer.uuid, vec![1, 2, 3]);
+        assert_eq!(peer.pk, vec![4, 5]);
+        assert_eq!(peer.user, None);
+        assert_eq!(peer.info, "info-1");
+        assert_eq!(peer.status, None);
+        {
+            let mut conn = db.pool.acquire().await.unwrap();
+            sqlx::query("update peer set user = ?, status = ? where id = ?")
+                .bind(b"user-1".as_slice())
+                .bind(7i64)
+                .bind("peer-1")
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+        }
+        let peer = db.get_peer("peer-1").await.unwrap().unwrap();
+        assert_eq!(peer.user, Some(b"user-1".to_vec()));
+        assert_eq!(peer.status, Some(7));
+        assert!(db.get_peer("missing").await.unwrap().is_none());
+        db.update_pk(&guid, "peer-2", &[9, 9], "info-2")
+            .await
+            .unwrap();
+        assert!(db.get_peer("peer-1").await.unwrap().is_none());
+        let peer = db.get_peer("peer-2").await.unwrap().unwrap();
+        assert_eq!(peer.guid, guid);
+        assert_eq!(peer.id, "peer-2");
+        assert_eq!(peer.uuid, vec![1, 2, 3]);
+        assert_eq!(peer.pk, vec![9, 9]);
+        assert_eq!(peer.info, "info-2");
+        assert_eq!(db.count_peers().await.unwrap(), 1);
+        drop(db);
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::main(flavor = "multi_thread")]
