@@ -323,14 +323,7 @@ function customClientFixture (apis) {
   }
   vm.createContext(context)
   vm.runInContext(
-    customClientSlices.lifecycleGuard +
-    customClientSlices.loadBuilds +
-    customClientSlices.loadPresets +
-    customClientSlices.deletePreset +
-    customClientSlices.deleteBuild +
-    customClientSlices.loadConfig +
-    customClientSlices.loadPresetIntoForm +
-    customClientSlices.onPresetSelect + `
+    Object.values(customClientSlices).join('\n') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { lifecycleGuard, loadBuilds, loadPresets, deletePreset, deleteBuild, loadConfig, onPresetSelect };
   `, context)
