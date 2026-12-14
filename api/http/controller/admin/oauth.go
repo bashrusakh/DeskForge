@@ -1,14 +1,17 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	adminReq "rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
 
@@ -58,6 +61,11 @@ func (o *Oauth) ToBind(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if err := service.AllService.UserService.RequireRecentSession(u.Id, c.GetString("token")); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	_, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
 
 	utr := service.AllService.UserService.UserThirdInfo(u.Id, f.Op)
 	if utr.Id > 0 {
@@ -72,11 +80,8 @@ func (o *Oauth) ToBind(c *gin.Context) {
 	}
 
 	service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
-		Action:   service.OauthActionTypeBind,
-		Op:       f.Op,
-		UserId:   u.Id,
-		Verifier: verifier,
-		Nonce:    nonce,
+		Action: service.OauthActionTypeBind, Op: f.Op, UserId: u.Id,
+		Verifier: verifier, Nonce: nonce, SourceSessionID: session.Id,
 	}, 5*60)
 
 	response.Success(c, gin.H{
@@ -108,13 +113,24 @@ func (o *Oauth) Confirm(c *gin.Context) {
 		return
 	}
 	v := service.AllService.OauthService.GetOauthCache(j.Code)
-	if v == nil {
+	if !global.Config.App.WebSso || v == nil || v.Op != model.OauthTypeWebauth ||
+		v.Action != service.OauthActionTypeLogin || v.UserId != 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	source, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
+	if source.Id != u.Id || session.Id == 0 || session.ExpiredAt <= time.Now().Unix() {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
 	v.UserId = u.Id
-	service.AllService.OauthService.SetOauthCache(j.Code, v, 0)
+	v.InheritedAuthenticatedAt = &session.AuthenticatedAt
+	v.SourceSessionID = session.Id
+	if !service.AllService.OauthService.UpdatePendingOauthLogin(j.Code, v) {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+		return
+	}
 	response.Success(c, v)
 }
 
@@ -140,22 +156,25 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	oauthService := service.AllService.OauthService
-	oauthCache := oauthService.GetOauthCache(j.Code)
-	if oauthCache == nil {
+	user := service.AllService.UserService.CurUser(c)
+	source, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
+	if source.Id != user.Id || session.Id == 0 || session.ExpiredAt <= time.Now().Unix() {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
+	if err := service.AllService.UserService.RequireRecentSession(user.Id, c.GetString("token")); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	oauthCache, err := service.AllService.OauthService.BindPendingOauthLogin(j.Code, user.Id, session)
+	if errors.Is(err, service.ErrOauthHandoffExpired) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
-	oauthUser := oauthCache.ToOauthUser()
-	user := service.AllService.UserService.CurUser(c)
-	err = oauthService.BindOauthUser(user.Id, oauthUser, oauthCache.Op)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
 		return
 	}
-
-	oauthCache.UserId = user.Id
-	oauthService.SetOauthCache(j.Code, oauthCache, 0)
 	response.Success(c, oauthCache)
 }
 
@@ -178,12 +197,16 @@ func (o *Oauth) Unbind(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if err := service.AllService.UserService.RequireRecentSession(u.Id, c.GetString("token")); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	utr := service.AllService.UserService.UserThirdInfo(u.Id, f.Op)
 	if utr.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err = service.AllService.OauthService.UnBindOauthUser(u.Id, f.Op)
+	err = service.AllService.OauthService.UnbindOauthUserFromSession(u.Id, c.GetString("token"), f.Op)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

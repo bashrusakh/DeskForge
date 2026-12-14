@@ -1187,11 +1187,10 @@ export default defineComponent({
       // retain the raw port suffix and path/query/fragment exactly as entered.
       const parts = current.match(/^(https?:\/\/)([^/?#]*)([\s\S]*)$/i)
       if (parts && !parts[2].includes('@')) {
-        // Go's URL.Hostname/Port split at the last colon only if its suffix is
-        // an optional numeric port (including an explicit empty port). This
-        // also covers accepted unbracketed IPv6; colons inside brackets cannot
-        // match because the closing bracket follows them. Keep the raw suffix
-        // rather than serializing a parsed URL and normalizing other components.
+        // For server-valid URLs, a trailing colon and optional digits form
+        // the port suffix (including an explicit empty port). Colons inside
+        // bracketed IPv6 cannot match because the closing bracket follows them.
+        // Keep the raw suffix rather than normalizing other components.
         const port = parts[2].match(/:[0-9]*$/)?.[0] || ''
         return parts[1] + host + port + parts[3]
       }
@@ -1426,7 +1425,7 @@ export default defineComponent({
 
     let silentBuildsPending = false
 
-    // B-017: при silent=true не дёргаем спиннер — для фонового поллинга.
+    // при silent=true не дёргаем спиннер — для фонового поллинга.
     const loadBuilds = async (silent = false) => {
       if (!lifecycleGuard.mounted || (silent && (loading.value || silentBuildsPending))) return null
       if (silent) silentBuildsPending = true
@@ -1459,7 +1458,7 @@ export default defineComponent({
       return generation
     }
 
-    // B-017: история билдов не обновлялась сама — строки висели в pending/building,
+    // история билдов не обновлялась сама — строки висели в pending/building,
     // пока пользователь не перезагрузит. Поллим список пока есть незавершённые
     // билды и останавливаемся, когда все терминальные.
     const POLL_MS = 12000
@@ -1833,7 +1832,7 @@ export default defineComponent({
         const res = await fetchConfig()
         if (!lifecycleGuard.isCurrent('config', generation)) return
         if (res?.data) {
-          // B-016: retain server defaults separately so a partial preset can reset
+          // retain server defaults separately so a partial preset can reset
           // the form and reapply them without overwriting explicit preset fields.
           // Issue #82 precedence applies ONLY to these defaults: the
           // env-configured public_* external address wins when set, otherwise

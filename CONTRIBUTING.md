@@ -92,6 +92,41 @@ After installing dependencies, run the development server instead of the build c
 
 Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 
+## CI build order and cache
+
+Pull requests classify changed paths and run the applicable Go, Rust, Admin UI,
+installer and native Docker checks in parallel. Unknown paths or unavailable
+history select full CI. Documentation-only changes do not build application
+images. Known repository metadata is excluded by the same tested policy as
+the push trigger and latest freshness check. Browser assets use AMD64 integration
+checks; Go/Rust native changes,
+npm build-tool changes and Docker/Compose changes retain both architectures.
+Test-only Go changes run Go checks. Go and Rust source suites do not trigger
+one another; native image checks retain runtime integration coverage. The
+classifier uses the actual PR merge commit's first parent and has regression tests.
+
+The existing required check names are preserved during rollout. CI gate verifies
+the classification and each applicable job, including explicit platform no-ops.
+After this workflow is merged and validated, use CI gate as the required status
+check. Do not remove the existing requirements before the new gate is available.
+
+Main pushes (except known metadata/Renovate-only changes) retain full source
+checks on the merged commit, then build and test
+each native image by digest, including AMD64 browser tests, before promoting
+the multi-platform manifest. One
+main run can execute while only the newest pending run is retained; the running
+publication is not cancelled. Manual dispatch runs full validation without publishing; scheduled CI is disabled. A tested commit-specific image is published
+even if newer code reaches main; latest is updated only when no newer image inputs
+exist. The publication verdict rejects an unexpectedly skipped publish job.
+
+Rust dependency/target cache is keyed by toolchain and manifests via rust-cache;
+workspace crates are not intentionally reused. Admin UI uses the npm download
+cache. Docker reads the existing per-platform registry and Actions layer caches;
+PRs read caches but do not export full intermediate layers; main alone updates
+the registry cache. In #273 the ARM64 cache upload took 253 seconds after the
+image was built. Cache hits are not a substitute for tests. Compare cold and warm
+runs before estimating performance gains.
+
 ## Before Submitting
 
 - Check `git status`, review the full diff, and make sure only intended files are included.

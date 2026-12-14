@@ -51,7 +51,6 @@ if (share_token) {
 
 let fetching = false
 export function getServerConf(token){
-    console.log('getServerConf', token)
     if(fetching){
         return
     }

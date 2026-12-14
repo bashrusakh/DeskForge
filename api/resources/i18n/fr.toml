@@ -167,3 +167,11 @@ other = "Banni."
 description = "Register success wait admin confirm."
 one = "Inscription réussie, veuillez attendre la confirmation de l'administrateur."
 other = "Inscription réussie, veuillez attendre la confirmation de l'administrateur."
+
+[RegisterSuccessSignIn]
+one = "Compte créé avec succès. Veuillez vous reconnecter."
+other = "Compte créé avec succès. Veuillez vous reconnecter."
+
+[MFATemporarilyBlocked]
+one = "Trop de tentatives de vérification à deux facteurs. Réessayez plus tard."
+other = "Trop de tentatives de vérification à deux facteurs. Réessayez plus tard."

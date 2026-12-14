@@ -49,8 +49,8 @@ use url::Url;
 use crate::config;
 use crate::protobuf::Message;
 use crate::rx_probe::RxProbe;
-use crate::sodiumoxide::crypto::secretbox::Key;
 use crate::ResultType;
+use libsodium_rs::crypto_secretbox::Key;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum WebRTCConnectionState {
