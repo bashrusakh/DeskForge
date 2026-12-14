@@ -230,11 +230,11 @@
           <el-button :icon="ArrowUp" :disabled="index === 0"
                      :aria-label="T('MoveColumnUp', { param: T(row.label) })"
                      :title="T('MoveColumnUp', { param: T(row.label) })"
-                     @click="moveColumn(columnDraft, index, -1)"/>
+                     @click="reorderColumn(index, -1, $event)"/>
           <el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"
                      :aria-label="T('MoveColumnDown', { param: T(row.label) })"
                      :title="T('MoveColumnDown', { param: T(row.label) })"
-                     @click="moveColumn(columnDraft, index, 1)"/>
+                     @click="reorderColumn(index, 1, $event)"/>
         </div>
       </div>
     </app-dialog>
@@ -242,7 +242,7 @@
 </template>
 
 <script setup>
-  import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
+  import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { batchRemove, create, list, remove, update } from '@/api/peer'
   import { list as groupList } from '@/api/device_group'
   import { ElMessage, ElMessageBox } from 'element-plus'
@@ -621,6 +621,16 @@
     columnDraft.value = cloneColumnSettings(visibleColumns.value)
     columnSettingVisible.value = true
   }
+  const reorderColumn = async (index, direction, event) => {
+    const button = event?.currentTarget
+    const row = button?.closest('.column-setting-row')
+    if (!moveColumn(columnDraft.value, index, direction)) return
+    await nextTick()
+    if (!row?.isConnected) return
+    // Keep focus on the moved record, including at the first/last boundary.
+    if (!button.disabled) button.focus()
+    else row.querySelector('button:not(:disabled)')?.focus()
+  }
   const saveColumnSetting = () => {
     try {
       visibleColumns.value = persistColumnSettings(columnDraft.value, value => localStorage.setItem('peer_visible_columns', value))
@@ -634,7 +644,9 @@
 </script>
 
 <style scoped lang="scss">
-.column-setting-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 10px; }
+.column-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 10px; }
+.column-setting-row :deep(.el-checkbox) { min-width: 0; height: auto; margin-right: 0; }
+.column-setting-row :deep(.el-checkbox__label) { white-space: normal; overflow-wrap: anywhere; }
 .column-setting-actions { display: flex; gap: 8px; }
 .column-setting-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .device-table-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

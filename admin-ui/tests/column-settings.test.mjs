@@ -48,3 +48,12 @@ test('dialog edits a draft, table and sort watcher use committed settings; reord
   assert.match(text, /<el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"/)
   assert.match(text, /:aria-label="T\('MoveColumnDown'/)
 })
+
+test('reorder restores focus to the moved row and aligns controls independently of label width', () => {
+  const text = readFileSync(new URL('../src/views/peer/index.vue', import.meta.url), 'utf8')
+  assert.match(text, /@click="reorderColumn\(index, -1, \$event\)"/)
+  assert.match(text, /await nextTick\(\)/)
+  assert.match(text, /if \(!button.disabled\) button.focus\(\)/)
+  assert.match(text, /row.querySelector\('button:not\(:disabled\)'\)\?\.focus\(\)/)
+  assert.match(text, /grid-template-columns: minmax\(0, 1fr\) auto/)
+})
