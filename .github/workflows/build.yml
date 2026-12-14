@@ -361,9 +361,16 @@ jobs:
         with:
           builder: ${{ steps.buildx.outputs.name }}
           platform: ${{ matrix.platform }}
+      - name: Configure optional Rust compiler cache
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        uses: ./.github/actions/rust-sccache
       - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        env:
+          DESKFORGE_SCCACHE_CONFIG: ${{ env.DESKFORGE_SCCACHE_CONFIG }}
         with:
+          secret-envs: deskforge_sccache=DESKFORGE_SCCACHE_CONFIG
           context: .
           file: docker/Dockerfile
           platforms: linux/${{ matrix.platform }}
@@ -520,10 +527,17 @@ jobs:
         with:
           builder: ${{ steps.buildx.outputs.name }}
           platform: ${{ matrix.platform }}
+      - name: Configure optional Rust compiler cache
+        if: ${{ vars.DESKFORGE_SCCACHE != '0' }}
+        continue-on-error: true
+        uses: ./.github/actions/rust-sccache
       - name: Build and stage by digest
         id: build
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        env:
+          DESKFORGE_SCCACHE_CONFIG: ${{ env.DESKFORGE_SCCACHE_CONFIG }}
         with:
+          secret-envs: deskforge_sccache=DESKFORGE_SCCACHE_CONFIG
           context: .
           file: docker/Dockerfile
           platforms: linux/${{ matrix.platform }}
