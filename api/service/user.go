@@ -85,6 +85,11 @@ func (us *UserService) InfoByAccessToken(token string) (*model.User, *model.User
 		return u, ut
 	}
 	DB.Where("id = ?", ut.UserId).First(u)
+	// Block pre-policy sessions and sessions of newly promoted, unenrolled
+	// administrators across both web and native API authentication.
+	if us.AdminMFAEnrollmentRequired(u) {
+		return &model.User{}, &model.UserToken{}
+	}
 	return u, ut
 }
 

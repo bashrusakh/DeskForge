@@ -76,8 +76,11 @@ export const useUserStore = defineStore({
         return Promise.reject(res)
       }
     },
-    async verifyMFA (challenge, code) {
-      const res = await verifyMFA({ challenge, code })
+    async verifyMFA (challenge, code, proof) {
+      const res = await verifyMFA({ challenge, code, ...(proof ? { proof } : {}) })
+      // Required enrollment is not a login. Never persist its challenge or
+      // recovery codes as account data; a separate full login follows.
+      if (proof && Array.isArray(res.data?.recovery_codes) && !res.data.token) return res.data
       if (!res.data?.token) throw new Error('Missing access token')
       this.saveUserData(res.data)
       useAppStore().loadConfig()

@@ -2109,5 +2109,11 @@
   },
   "ProfilePopupBlocked": {
     "One": "Allow pop-ups for this site and try connecting again."
+  },
+  "MFAAdminRequired": {
+    "One": "Two-factor authentication is required for administrators."
+  },
+  "MFAManualSecret": {
+    "One": "Manual authenticator secret"
   }
 }

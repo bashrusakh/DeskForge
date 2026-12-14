@@ -631,3 +631,139 @@ func TestMFAOperatorUnlockPreservesFactorAndSessions(t *testing.T) {
 		t.Fatal("unlock bypassed the required second factor")
 	}
 }
+
+func TestRequiredAdministratorMFA(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	old, _, err := us.BeginLogin(u, &model.LoginLog{Client: model.LoginLogClientWebAdmin})
+	if err != nil || old == nil {
+		t.Fatalf("pre-policy login: %v", err)
+	}
+	Config.App.RequireAdminMFA = true
+	if got, _ := us.InfoByAccessToken(old.Token); got.Id != 0 {
+		t.Fatal("pre-policy session authorized without a factor")
+	}
+	if token, challenge, err := us.BeginLoginWithInheritedAuth(u, &model.LoginLog{Type: model.LoginLogTypeOauth}, &old.AuthenticatedAt, old.Id); !errors.Is(err, ErrMFAEnrollmentRequired) || token != nil || challenge != "" {
+		t.Fatalf("old session could delegate first enrollment: %v", err)
+	}
+	for _, client := range []string{model.LoginLogClientApp, model.LoginLogClientWeb, model.LoginLogClientWebAdmin} {
+		token, challenge, err := us.BeginLogin(u, &model.LoginLog{Client: client, Type: model.LoginLogTypeAccount})
+		if err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
+			t.Fatalf("%s obtained normal session before enrollment: %v", client, err)
+		}
+		if got, _ := us.InfoByAccessToken(challenge); got.Id != 0 {
+			t.Fatal("enrollment challenge authorized as a token")
+		}
+		if _, _, err := us.FinishLogin(challenge, "123456"); err == nil {
+			t.Fatal("enrollment challenge accepted as a login challenge")
+		}
+	}
+	_, challenge, err := us.BeginLogin(u, &model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeOauth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, err := us.StartRequiredMFA(challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := us.EnableRequiredMFA(challenge, setup.Proof, "invalid"); err == nil {
+		t.Fatal("invalid confirmation accepted")
+	}
+	if _, err := us.EnableMFA(u.Id, old.Token, setup.Proof, code); err == nil {
+		t.Fatal("enrollment proof accepted from pre-policy session")
+	}
+	codes, err := us.EnableRequiredMFA(challenge, setup.Proof, code)
+	if err != nil || len(codes) != 10 {
+		t.Fatalf("required setup failed: %v", err)
+	}
+	if _, err := us.EnableRequiredMFA(challenge, setup.Proof, code); err == nil {
+		t.Fatal("enrollment proof reused")
+	}
+	var sessions int64
+	if err := DB.Model(&model.UserToken{}).Where("user_id = ?", u.Id).Count(&sessions).Error; err != nil || sessions != 0 {
+		t.Fatalf("enrollment issued or retained sessions: %d / %v", sessions, err)
+	}
+	_, loginChallenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || loginChallenge == "" || IsMFAEnrollmentChallenge(loginChallenge) {
+		t.Fatalf("enrolled account did not receive normal MFA challenge: %v", err)
+	}
+	_, token, err := us.FinishLogin(loginChallenge, codes[0])
+	if err != nil || token == nil {
+		t.Fatalf("recovery login failed: %v", err)
+	}
+	if err := us.DisableMFA(u.Id, token.Token); !errors.Is(err, ErrMFARequiredByPolicy) {
+		t.Fatalf("administrator could disable required MFA: %v", err)
+	}
+	if _, err := us.RegenerateRecoveryCodes(u.Id, token.Token); err != nil {
+		t.Fatalf("required policy broke recovery rotation: %v", err)
+	}
+	if err := us.ResetMFA(u.Username); err != nil {
+		t.Fatal(err)
+	}
+	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
+		t.Fatalf("operator reset bypassed mandatory re-enrollment: %v", err)
+	}
+}
+
+func TestRequiredMFAPolicyRoleAndConfiguration(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	Config.App.RequireAdminMFA = true
+	t.Setenv("SECRET_ENCRYPTION_KEY", "")
+	if token, challenge, err := us.BeginLogin(u, &model.LoginLog{}); !errors.Is(err, ErrMFAEnrollmentUnavailable) || token != nil || challenge != "" {
+		t.Fatalf("missing encryption key failed open: %v", err)
+	}
+	if err := DB.Model(u).Update("is_admin", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	ordinary := us.InfoById(u.Id)
+	token, challenge, err := us.BeginLogin(ordinary, &model.LoginLog{})
+	if err != nil || token == nil || challenge != "" {
+		t.Fatalf("policy changed ordinary user login: %v", err)
+	}
+	if err := DB.Model(u).Update("is_admin", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := us.InfoByAccessToken(token.Token); got.Id != 0 {
+		t.Fatal("newly promoted administrator retained password-only access")
+	}
+	Config.App.RequireAdminMFA = false
+	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err != nil || token == nil || challenge != "" {
+		t.Fatalf("explicitly disabled policy broke legacy login: %v", err)
+	}
+}
+
+func TestRequiredMFAEnrollmentChallengeInvalidation(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	Config.App.RequireAdminMFA = true
+	_, challenge, err := us.BeginLogin(u, &model.LoginLog{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, err := us.StartRequiredMFA(challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, next, err := us.BeginLogin(u, &model.LoginLog{})
+	if err != nil || next == challenge {
+		t.Fatalf("challenge was not rotated: %v", err)
+	}
+	if _, err := us.EnableRequiredMFA(next, setup.Proof, code); err == nil {
+		t.Fatal("old proof accepted for new challenge")
+	}
+	if _, err := us.StartRequiredMFA(challenge); err == nil {
+		t.Fatal("superseded challenge accepted")
+	}
+	if err := DB.Model(&model.MFAChallenge{}).Where("user_id = ?", u.Id).Update("expires_at", time.Now().Add(-time.Second).Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := us.StartRequiredMFA(next); err == nil {
+		t.Fatal("expired challenge accepted")
+	}
+}

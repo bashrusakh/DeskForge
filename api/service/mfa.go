@@ -29,6 +29,26 @@ var ErrMFAExpired = fmt.Errorf("%w: challenge expired", ErrMFA)
 var ErrMFAInvalidCode = fmt.Errorf("%w: incorrect factor", ErrMFA)
 var ErrRecentLogin = errors.New("sign in again before changing account credentials")
 var ErrMFASetup = errors.New("sign in again before changing two-factor authentication")
+var ErrMFAEnrollmentRequired = errors.New("administrator must enroll two-factor authentication in the web admin panel")
+var ErrMFARequiredByPolicy = errors.New("two-factor authentication is required for administrators")
+var ErrMFAEnrollmentUnavailable = errors.New("administrator two-factor enrollment requires SECRET_ENCRYPTION_KEY")
+
+const mfaEnrollmentPrefix = "enroll:"
+
+// AdminMFARequired uses the current account role, not a role from a token.
+func (us *UserService) AdminMFARequired(u *model.User) bool {
+	return Config != nil && Config.App.RequireAdminMFA && us.IsAdmin(u)
+}
+
+func (us *UserService) AdminMFAEnrollmentRequired(u *model.User) bool {
+	return us.AdminMFARequired(u) && u.MFASecret == ""
+}
+
+// An enrollment challenge has a separate namespace and cannot be passed to
+// FinishLogin (which accepts only a 64-character verification challenge).
+func IsMFAEnrollmentChallenge(challenge string) bool {
+	return len(challenge) == len(mfaEnrollmentPrefix)+64 && strings.HasPrefix(challenge, mfaEnrollmentPrefix)
+}
 
 const mfaLifetime = 5 * time.Minute
 
@@ -157,6 +177,9 @@ func verifyFactor(tx *gorm.DB, u *model.User, code string, now time.Time) (bool,
 }
 
 func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64) (*model.UserToken, error) {
+	if us.AdminMFAEnrollmentRequired(u) {
+		return nil, ErrMFAEnrollmentRequired
+	}
 	token := us.GenerateToken(u)
 	if token == "" {
 		return nil, errors.New("cannot generate access token")
@@ -226,7 +249,16 @@ func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, lo
 				return err
 			}
 		}
-		if u.MFASecret == "" {
+		enroll := us.AdminMFAEnrollmentRequired(u)
+		if enroll {
+			// A pre-policy bearer session is not an independent first factor.
+			if inheritedAuthenticatedAt != nil {
+				return ErrMFAEnrollmentRequired
+			}
+			if !utils.HasSecretEncryptionKey() {
+				return ErrMFAEnrollmentUnavailable
+			}
+		} else if u.MFASecret == "" {
 			token, err = us.issueSession(tx, u, log, inheritedAuthenticatedAt)
 			return err
 		}
@@ -236,6 +268,9 @@ func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, lo
 		challenge, err = mfaRandom(32)
 		if err != nil {
 			return err
+		}
+		if enroll {
+			challenge = mfaEnrollmentPrefix + challenge
 		}
 		pending := &model.MFAChallenge{
 			UserId: u.Id, Digest: mfaDigest(challenge), Fingerprint: mfaFingerprint(u),
@@ -377,6 +412,57 @@ func (us *UserService) StartMFA(userID uint, token string) (*MFAEnrollment, erro
 	if err := recentSession(DB, userID, token); err != nil {
 		return nil, err
 	}
+	return newMFAEnrollment(u, token)
+}
+
+// StartRequiredMFA accepts only a first-factor enrollment challenge. It
+// never creates a bearer session, and the proof is bound to the challenge.
+func (us *UserService) StartRequiredMFA(challenge string) (*MFAEnrollment, error) {
+	if !IsMFAEnrollmentChallenge(challenge) {
+		return nil, ErrMFASetup
+	}
+	var pending model.MFAChallenge
+	if err := DB.Where("digest = ?", mfaDigest(challenge)).First(&pending).Error; err != nil {
+		return nil, ErrMFASetup
+	}
+	var enrollment *MFAEnrollment
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		u, err := lockedAccount(tx, pending.UserId)
+		if err != nil {
+			return err
+		}
+		if err := us.checkRequiredMFAChallenge(tx, u, challenge); err != nil {
+			return err
+		}
+		enrollment, err = newMFAEnrollment(u, challenge)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return enrollment, nil
+}
+
+func (us *UserService) checkRequiredMFAChallenge(tx *gorm.DB, u *model.User, challenge string) error {
+	if !IsMFAEnrollmentChallenge(challenge) || !us.AdminMFAEnrollmentRequired(u) {
+		return ErrMFASetup
+	}
+	var pending model.MFAChallenge
+	if err := tx.Where("user_id = ? AND digest = ?", u.Id, mfaDigest(challenge)).First(&pending).Error; err != nil {
+		return ErrMFASetup
+	}
+	if pending.ExpiresAt <= time.Now().Unix() || pending.Fingerprint != mfaFingerprint(u) ||
+		pending.InheritedAuthenticatedAt != nil || pending.SourceSessionID != 0 ||
+		(Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount) {
+		return ErrMFASetup
+	}
+	return nil
+}
+
+func newMFAEnrollment(u *model.User, credential string) (*MFAEnrollment, error) {
+	if err := utils.RequireSecretEncryptionKey(); err != nil {
+		return nil, err
+	}
 	// Bound the escaped label, not the rune count: Unicode usernames can
 	// expand substantially in an otpauth URI. Preserve ordinary labels.
 	label := u.Username
@@ -396,8 +482,8 @@ func (us *UserService) StartMFA(userID uint, token string) (*MFAEnrollment, erro
 		return nil, err
 	}
 	data, err := json.Marshal(enrollmentProof{
-		UserId:      userID,
-		Session:     mfaDigest(token),
+		UserId:      u.Id,
+		Session:     mfaDigest(credential),
 		Seed:        key.Secret(),
 		Fingerprint: mfaFingerprint(u),
 		ExpiresAt:   time.Now().Add(mfaLifetime).Unix(),
@@ -424,6 +510,23 @@ func revokeMFASessions(tx *gorm.DB, id uint) error {
 }
 
 func (us *UserService) EnableMFA(userID uint, token, proof, code string) ([]string, error) {
+	return us.enableMFA(userID, token, proof, code, false)
+}
+
+// EnableRequiredMFA consumes the enrollment challenge and returns recovery
+// codes only. The administrator must authenticate again to obtain a token.
+func (us *UserService) EnableRequiredMFA(challenge, proof, code string) ([]string, error) {
+	if !IsMFAEnrollmentChallenge(challenge) {
+		return nil, ErrMFASetup
+	}
+	var pending model.MFAChallenge
+	if err := DB.Where("digest = ?", mfaDigest(challenge)).First(&pending).Error; err != nil {
+		return nil, ErrMFASetup
+	}
+	return us.enableMFA(pending.UserId, challenge, proof, code, true)
+}
+
+func (us *UserService) enableMFA(userID uint, token, proof, code string, required bool) ([]string, error) {
 	if len(proof) > 4096 || !utils.IsEncryptedSecret(proof) {
 		return nil, ErrMFASetup
 	}
@@ -445,8 +548,17 @@ func (us *UserService) EnableMFA(userID uint, token, proof, code string) ([]stri
 		if u.MFASecret != "" || p.ExpiresAt <= now.Unix() || p.Fingerprint != mfaFingerprint(u) {
 			return ErrMFASetup
 		}
-		if err := recentSession(tx, userID, token); err != nil {
-			return err
+		if required {
+			if err := us.checkRequiredMFAChallenge(tx, u, token); err != nil {
+				return err
+			}
+		} else {
+			if us.AdminMFAEnrollmentRequired(u) {
+				return ErrMFAEnrollmentRequired
+			}
+			if err := recentSession(tx, userID, token); err != nil {
+				return err
+			}
 		}
 		step, ok := totpStep(p.Seed, code, now, 0)
 		if !ok {
@@ -493,6 +605,9 @@ func (us *UserService) DisableMFA(userID uint, token string) error {
 		}
 		if u.MFASecret == "" {
 			return ErrMFASetup
+		}
+		if us.AdminMFARequired(u) {
+			return ErrMFARequiredByPolicy
 		}
 		// All sessions issued for an enrolled account have already passed
 		// MFA, and enrollment revoked every earlier session. A recent full

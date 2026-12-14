@@ -502,4 +502,84 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	if banned, captcha := global.LoginLimiter.CheckSecurityStatus("192.0.2.1"); banned || captcha {
 		t.Fatal("disabled password route counted a failed attempt")
 	}
+	// Required administrator enrollment is a pre-authentication flow,
+	// not a password-only session. Test both independent first factors.
+	global.Config.App.DisablePwdLogin = false
+	required := &model.User{Username: "required-admin", Password: password, IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(required).Error; err != nil {
+		t.Fatal(err)
+	}
+	legacy, _, err := service.AllService.UserService.BeginLogin(required, &model.LoginLog{})
+	if err != nil || legacy == nil {
+		t.Fatalf("legacy login: %v", err)
+	}
+	global.Config.App.RequireAdminMFA = true
+	checkProtected(legacy.Token, http.StatusOK)
+	if result := request(http.MethodPost, "/api/login", `{"username":"required-admin","password":"valid-password","type":"account"}`); result["error"] != service.ErrMFAEnrollmentRequired.Error() || result["access_token"] != nil {
+		t.Fatal("native password login bypassed enrollment")
+	}
+	for _, native := range []bool{true, false} {
+		state := "required-admin-oidc-" + map[bool]string{true: "native", false: "admin"}[native]
+		os.SetOauthCache(state, &service.OauthCacheItem{UserId: required.Id, Action: service.OauthActionTypeLogin}, 0)
+		path := "/api/admin/oidc/auth-query"
+		if native {
+			path = "/api/oidc/auth-query"
+		}
+		result := request(http.MethodGet, path+"?code="+state, "")
+		if native {
+			if result["error"] != service.ErrMFAEnrollmentRequired.Error() || result["access_token"] != nil {
+				t.Fatal("native OIDC bypassed enrollment")
+			}
+		} else {
+			payload, ok := result["data"].(map[string]interface{})
+			if !ok || payload["mfa_required"] != true || payload["token"] != nil || payload["enrollment"] == nil {
+				t.Fatal("admin OIDC did not return an enrollment-only challenge")
+			}
+		}
+	}
+	first = request(http.MethodPost, "/api/admin/login", `{"username":"required-admin","password":"valid-password"}`)
+	data, _ = first["data"].(map[string]interface{})
+	enrollment, ok := data["enrollment"].(map[string]interface{})
+	challenge, _ = data["challenge"].(string)
+	if !ok || !service.IsMFAEnrollmentChallenge(challenge) || data["token"] != nil {
+		t.Fatal("password login did not return enrollment-only response")
+	}
+	checkProtected(challenge, http.StatusOK)
+	confirmation, err := totp.GenerateCode(enrollment["secret"].(string), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupPayload, _ := json.Marshal(map[string]string{"challenge": challenge, "proof": enrollment["proof"].(string), "code": confirmation})
+	completion := request(http.MethodPost, "/api/admin/login/2fa", string(setupPayload))
+	completed, _ := completion["data"].(map[string]interface{})
+	recovery, ok := completed["recovery_codes"].([]interface{})
+	if !ok || len(recovery) != 10 || completed["token"] != nil {
+		t.Fatal("required enrollment must return only recovery codes")
+	}
+	if replay := request(http.MethodPost, "/api/admin/login/2fa", string(setupPayload)); replay["code"] == float64(0) {
+		t.Fatal("required enrollment was replayable")
+	}
+	first = request(http.MethodPost, "/api/admin/login", `{"username":"required-admin","password":"valid-password"}`)
+	data, _ = first["data"].(map[string]interface{})
+	challenge, _ = data["challenge"].(string)
+	if challenge == "" || service.IsMFAEnrollmentChallenge(challenge) || data["enrollment"] != nil {
+		t.Fatal("enrolled account did not return a regular factor challenge")
+	}
+	verifyPayload, _ := json.Marshal(map[string]string{"challenge": challenge, "code": recovery[0].(string)})
+	verified := request(http.MethodPost, "/api/admin/login/2fa", string(verifyPayload))
+	verifiedData, _ := verified["data"].(map[string]interface{})
+	requiredToken, _ := verifiedData["token"].(string)
+	if requiredToken == "" {
+		t.Fatal("regular second factor did not issue token")
+	}
+	checkProtected(requiredToken, http.StatusNoContent)
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/admin/user/2fa/disable", nil)
+	req.Header.Set("api-token", requiredToken)
+	r.ServeHTTP(w, req)
+	var disabled map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &disabled); err != nil || disabled["code"] == float64(0) {
+		t.Fatal("required administrator could disable MFA")
+	}
+
 }

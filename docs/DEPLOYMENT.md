@@ -118,8 +118,41 @@ external-proxy mode and configure each WebSocket endpoint separately.
 
 ## Two-factor authentication
 
-2FA is optional per account and applies to web, RustDesk account and OIDC login.
-It does not affect devices using only the server public key.
+2FA applies to web, RustDesk account and OIDC login. It does not affect devices
+using only the server public key. Ordinary users can enroll voluntarily.
+
+### Mandatory administrator policy
+
+Set a stable, unique `SECRET_ENCRYPTION_KEY` and configure HTTPS before enabling:
+
+```dotenv
+RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true
+```
+
+Recreate the API container with the updated environment. The policy defaults to
+false on upgrades so installations without an encryption key are not silently
+locked out. When enabled, it is enforced for every administrator, including
+existing accounts and newly promoted users:
+
+- A password or independent OIDC first factor produces a five-minute, enrollment-only
+  challenge in the web admin panel. No API access token or JWT is issued before
+  enrollment. Scan the QR code, confirm the authenticator code, save the recovery
+  codes, and sign in again using 2FA.
+- Stock/native RustDesk and bundled WebClient sign-in reject unenrolled administrators
+  with instructions to enroll through the admin panel first.
+- Password-only API sessions of unenrolled administrators cannot access resources
+  or authorize session-derived SSO while policy is active. Successful enrollment
+  revokes all old API sessions and pending challenges. Existing enrolled sessions
+  are unchanged. This does not revoke already issued stateless HBBS JWTs or close
+  active remote-control sessions.
+- Administrators cannot disable 2FA via API or UI. Local `reset-2fa` remains
+  an operator recovery tool: the next login requires fresh enrollment. Never
+  discard or rotate an existing encryption key; missing keys fail closed.
+- The operator can explicitly revert the policy in server configuration if necessary;
+  this does not remove existing factors. Password-only sessions blocked solely by
+  policy may become usable until their expiry if policy is deliberately disabled.
+
+### Voluntary enrollment
 
 1. Serve the web/API over HTTPS and configure `SECRET_ENCRYPTION_KEY` in `.env`
    (if unset, generate a random value with `openssl rand -hex 32` and recreate

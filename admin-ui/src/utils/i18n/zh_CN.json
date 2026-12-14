@@ -1987,5 +1987,11 @@
   },
   "ProfilePopupBlocked": {
     "One": "请允许此站点打开弹出窗口，然后重试连接。"
+  },
+  "MFAAdminRequired": {
+    "One": "管理员必须启用双重身份验证。"
+  },
+  "MFAManualSecret": {
+    "One": "手动输入验证器密钥"
   }
 }

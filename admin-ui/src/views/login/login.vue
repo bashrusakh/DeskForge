@@ -11,7 +11,21 @@
       <img src="@/assets/logo.png" alt="logo" class="login-logo"/>
       <h2>{{ T(mfaChallenge ? 'MFATitle' : 'Login') }}</h2>
 
-      <el-form v-if="mfaChallenge" label-position="top" class="login-form" @submit.prevent="completeMFA">
+      <div v-if="mfaRecovery.length" class="login-form">
+        <h3>{{ T('MFARecovery') }}</h3>
+        <p>{{ T('MFARecoveryNotice') }}</p>
+        <el-input type="textarea" :rows="10" :model-value="mfaRecovery.join('\n')" readonly />
+        <el-button type="primary" class="login-button" @click="acknowledgeEnrollment">{{ T('MFASaved') }}</el-button>
+      </div>
+      <el-form v-else-if="mfaChallenge" label-position="top" class="login-form" @submit.prevent="completeMFA">
+        <template v-if="mfaEnrollment">
+          <el-alert :title="T('MFAAdminRequired')" type="info" :closable="false" />
+          <p>{{ T('MFAScan') }}</p>
+          <img :src="mfaEnrollment.qr" alt="TOTP QR" width="200" height="200" />
+          <el-form-item :label="T('MFAManualSecret')">
+            <el-input :model-value="mfaEnrollment.secret" readonly />
+          </el-form-item>
+        </template>
         <el-form-item :label="T('MFACode')">
           <el-input v-model="mfaCode" autocomplete="one-time-code" maxlength="64"
                     @keyup.enter="completeMFA" class="login-input" />
@@ -61,11 +75,11 @@
 </template>
 
 <script setup>
-  import { reactive, onMounted, ref } from 'vue'
+  import { reactive, onMounted, onBeforeUnmount, ref } from 'vue'
   import { useUserStore } from '@/store/user'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
-  import { useRoute, useRouter } from 'vue-router'
+  import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
   import { loginOptions, captcha } from '@/api/login'
   import { getCode, removeCode } from '@/utils/auth'
 
@@ -104,13 +118,23 @@
   const redirect = route.query?.redirect
   const mfaChallenge = ref('')
   const mfaCode = ref('')
+  const mfaEnrollment = ref(null)
+  const mfaRecovery = ref([])
   const mfaBusy = ref(false)
   const loginBusy = ref(false)
 
   const acceptLogin = (res) => {
     if (res?.mfa_required && res.challenge) {
       mfaChallenge.value = res.challenge
+      mfaEnrollment.value = res.enrollment || null
+      mfaCode.value = ''
       form.password = ''
+      return
+    }
+    if (mfaEnrollment.value && Array.isArray(res?.recovery_codes) && res.recovery_codes.length === 10 && !res.token) {
+      mfaRecovery.value = res.recovery_codes
+      mfaEnrollment.value = null
+      mfaCode.value = ''
       return
     }
     if (!res?.token) return
@@ -118,10 +142,11 @@
     router.push({ path: redirect || '/dashboard', replace: true })
   }
   const completeMFA = async () => {
-    if (mfaBusy.value || !mfaCode.value.trim()) return
+    if (mfaBusy.value || mfaRecovery.value.length || !mfaCode.value.trim() ||
+        (mfaEnrollment.value && !/^\d{6}$/.test(mfaCode.value.trim()))) return
     mfaBusy.value = true
     try {
-      acceptLogin(await userStore.verifyMFA(mfaChallenge.value, mfaCode.value.trim()))
+      acceptLogin(await userStore.verifyMFA(mfaChallenge.value, mfaCode.value.trim(), mfaEnrollment.value?.proof))
     } catch (_) {
       mfaCode.value = ''
     } finally {
@@ -129,9 +154,10 @@
     }
   }
   const cancelMFA = () => {
-    if (mfaBusy.value) return
+    if (mfaBusy.value || mfaRecovery.value.length) return
     mfaChallenge.value = ''
     mfaCode.value = ''
+    mfaEnrollment.value = null
     return loadLoginOptions(false)
   }
   const login = async () => {
@@ -227,6 +253,21 @@
     }
     return loadLoginOptions(allowAutoOIDC)
   })
+
+  const acknowledgeEnrollment = () => {
+    mfaRecovery.value = []
+    mfaChallenge.value = ''
+    mfaCode.value = ''
+    return loadLoginOptions(false)
+  }
+  const beforeUnload = event => {
+    if (!mfaRecovery.value.length) return
+    event.preventDefault()
+    event.returnValue = ''
+  }
+  onBeforeRouteLeave(() => mfaRecovery.value.length === 0)
+  onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+  onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
   const register = () => {
     router.push('/register')
