@@ -122,7 +122,7 @@ func (ct *User) List(c *gin.Context) {
 // @Router /admin/user/update [post]
 // @Security token
 func (ct *User) Update(c *gin.Context) {
-	f := &admin.UserForm{}
+	f := &admin.UserUpdateForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -136,7 +136,7 @@ func (ct *User) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := f.ToUser()
+	u := f.UserForm.ToUser()
 	curUser := service.AllService.UserService.CurUser(c)
 	if curUser != nil && curUser.Id == u.Id {
 		// Self-lockout guards: an admin must not be able to lock
@@ -151,7 +151,7 @@ func (ct *User) Update(c *gin.Context) {
 			return
 		}
 	}
-	err := service.AllService.UserService.Update(u)
+	err := service.AllService.UserService.UpdateAdmin(u, f.Email, f.Nickname, f.Remark)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
