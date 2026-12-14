@@ -64,8 +64,8 @@
           <div class="device-table-subtitle">{{ T('DeviceListHelp') }}</div>
         </div>
         <div class="device-table-actions">
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
-        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
           <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
         </div>
       </div>
@@ -662,9 +662,9 @@
 
 .device-table-toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
   margin-bottom: 14px;
 }
 
@@ -703,10 +703,4 @@
   }
 }
 
-@media (max-width: 720px) {
-  .device-table-toolbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-}
 </style>

@@ -38,9 +38,9 @@
 <style scoped lang="scss">
 .page-header {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
   margin-bottom: 18px;
 }
 
@@ -80,14 +80,13 @@ p {
 
 .page-header__actions {
   display: flex;
-  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
   gap: 10px;
 }
 
-@media (max-width: 720px) {
-  .page-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+.page-header__actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>

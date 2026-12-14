@@ -1,0 +1,34 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+const style = (text, selector) => {
+  const match = text.match(new RegExp(selector.replaceAll('.', '\\.') + '\\s*\\{([^}]*)\\}'))
+  assert.ok(match, selector)
+  return match[1]
+}
+
+test('page and device header actions stay at the start without constraining tables', () => {
+  for (const [path, selector] of [
+    ['components/ui/PageHeader.vue', '.page-header'],
+    ['views/peer/index.vue', '.device-table-toolbar'],
+  ]) {
+    const css = style(src(path), selector)
+    assert.match(css, /align-items:\s*flex-start/)
+    assert.match(css, /flex-direction:\s*column/)
+    assert.doesNotMatch(css, /space-between/)
+  }
+  for (const path of ['views/user/index.vue', 'views/peer/index.vue']) {
+    const text = src(path)
+    assert.ok(text.indexOf('@click="toAdd"') < text.indexOf('@click="toExport"'), path)
+  }
+})
+
+test('bulk actions precede the variable-width count in DOM and layout', () => {
+  const text = src('components/ui/ActionsToolbar.vue')
+  assert.ok(text.indexOf('class="actions-toolbar__buttons"') < text.indexOf('class="actions-toolbar__count"'))
+  assert.match(style(text, '.actions-toolbar'), /justify-content:\s*flex-start/)
+  assert.match(style(text, '.actions-toolbar__buttons'), /flex-wrap:\s*wrap/)
+  assert.match(text, /aria-live="polite"/)
+})
