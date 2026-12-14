@@ -756,8 +756,7 @@ impl Config {
 
     fn load() -> Config {
         let mut config = Config::load_::<Config>("");
-        if (!config.password.is_empty() || !config.enc_id.is_empty())
-            && crate::get_uuid().is_err()
+        if (!config.password.is_empty() || !config.enc_id.is_empty()) && crate::get_uuid().is_err()
         {
             log::error!("Password encryption key unavailable; skipping config migration");
             return config;
@@ -870,7 +869,8 @@ impl Config {
         let mut config = self.clone();
         // An unavailable encryption key is not corrupted password storage.
         // Leave the stored configuration intact rather than clearing credentials.
-        if !config.password.is_empty() && crate::get_uuid().is_err() {
+        if (!config.password.is_empty() || !config.enc_id.is_empty()) && crate::get_uuid().is_err()
+        {
             log::error!("Password encryption key unavailable; skipping config save");
             return;
         }
