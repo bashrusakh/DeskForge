@@ -54,7 +54,7 @@ function versionsFixture() {
   }
   vm.createContext(context)
   vm.runInContext(between('const extractApiError =', '\nexport default') +
-    between('    const versionsState =', '\n    // B-017: при silent=true') +
+    between('    const versionsState =', '\n    // при silent=true') +
     between('    const loadVersions =', '\n    const loadConfig =') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { loadVersions, versionsState, versionsReady, versions,
@@ -140,7 +140,7 @@ function fixture(platform = 'linux') {
     between('    const isFieldInvalid', '    const resetFormFields') +
     // Real lifecycleGuard (house per-key generation pattern) so the picker's
     // race-guard logic is exercised as implemented, not as a copy.
-    between('    const requestGenerations = Object.create(null)', '    // B-017: при silent=true') + `
+    between('    const requestGenerations = Object.create(null)', '    // при silent=true') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { rules, requiredFieldSet, invalidFields, serverFieldErrors,
       serverFieldError, serverFieldMessage, applyServerFieldErrors,
@@ -193,7 +193,7 @@ function presetSaveFixture() {
     between('    const requiredFieldNames', '    const useServerKey') +
     between('    const useServerKey', '    const isFieldInvalid') +
     between('    const isFieldInvalid', '    const resetFormFields') +
-    between('    const requestGenerations = Object.create(null)', '    // B-017: при silent=true') +
+    between('    const requestGenerations = Object.create(null)', '    // при silent=true') +
     between('    const presets = ref([])', '    const clearSavedPresetPassword') +
     between('    const onPresetSelect', '    const deletePreset') + `
     globalThis.api = { presets, selectedPresetId, onPresetSelect, saveCurrentAsPreset,
@@ -1351,10 +1351,15 @@ test('Local-IP replacement preserves components across the real server accepted 
     ['http://[2001:db8::1]:21114/rustdesk?tenant=one#api', 'http://', ':21114/rustdesk?tenant=one#api'],
     ['https://[fe80::1%25eth0]:/path?q=one#fragment', 'https://', ':/path?q=one#fragment'],
     ['http://[fe80::1%25eth0]/path?q=one#fragment', 'http://', '/path?q=one#fragment'],
-    ['http://2001:db8::1:21114/rustdesk?tenant=one', 'http://', ':21114/rustdesk?tenant=one'],
-    // Go treats the last numeric segment as a port even without brackets.
-    ['https://2001:db8::1/path?q=one#fragment', 'https://', ':1/path?q=one#fragment'],
-    ['http://2001:db8::/path?q=one#fragment', 'http://', ':/path?q=one#fragment'],
+    ['http://[2001:db8::1]:21114/rustdesk?tenant=one', 'http://', ':21114/rustdesk?tenant=one'],
+    ['https://[2001:db8::1]/path?q=one#fragment', 'https://', '/path?q=one#fragment'],
+    ['http://[2001:db8::]:/path?q=one#fragment', 'http://', ':/path?q=one#fragment'],
+  ]
+  // Current Go rejects unbracketed IPv6 in HTTP(S) URL authorities.
+  const invalidOriginals = [
+    'http://2001:db8::1:21114/rustdesk?tenant=one',
+    'https://2001:db8::1/path?q=one#fragment',
+    'http://2001:db8::/path?q=one#fragment',
   ]
   const cases = originals.flatMap(([original, scheme, suffix]) =>
     ['10.0.0.5', 'fd00::5'].map(address => {
@@ -1383,15 +1388,19 @@ func main() {
   }
   if err := json.NewEncoder(os.Stdout).Encode(output); err != nil { panic(err) }
 }`)
-    // Use the API module's Go-version defaults, not standalone-toolchain defaults
-    // (Go 1.26 changed HTTP authority parsing). No production validator copy.
+    // Use the API module's Go-version defaults, not standalone-toolchain defaults.
+    // No production validator copy.
     const result = spawnSync('go', ['run', join(dir, 'main.go')], {
       cwd: new URL('../../api/', import.meta.url),
-      input: JSON.stringify(cases.flatMap(c => [c.original, c.actual, c.expected])),
+      input: JSON.stringify([...cases.flatMap(c => [c.original, c.actual, c.expected]), ...invalidOriginals]),
       encoding: 'utf8', env: { ...process.env, GOWORK: 'off' },
     })
     assert.equal(result.status, 0, result.stderr)
     const oracle = JSON.parse(result.stdout)
+    assert.equal(oracle.length, cases.length * 3 + invalidOriginals.length)
+    for (const [index, original] of invalidOriginals.entries()) {
+      assert.equal(oracle[cases.length * 3 + index].Valid, false, `server must reject: ${original}`)
+    }
     for (const [index, c] of cases.entries()) {
       const [before, after, expected] = oracle.slice(index * 3, index * 3 + 3)
       assert.equal(before.Valid, true, `server acceptance precondition: ${c.original}`)

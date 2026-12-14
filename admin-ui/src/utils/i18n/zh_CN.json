@@ -1885,5 +1885,107 @@
   },
   "GithubOpenRun": {
     "One": "在 GitHub 中打开"
+  },
+  "MFATitle": {
+    "One": "双因素认证"
+  },
+  "MFADescription": {
+    "One": "保护网页管理端和 RustDesk 客户端的账户。"
+  },
+  "MFACode": {
+    "One": "验证器代码或恢复代码"
+  },
+  "MFAEnabled": {
+    "One": "已启用"
+  },
+  "MFADisabled": {
+    "One": "已禁用"
+  },
+  "MFAEnable": {
+    "One": "启用 2FA"
+  },
+  "MFADisable": {
+    "One": "禁用 2FA"
+  },
+  "MFAKeyRequired": {
+    "One": "请在服务器设置 SECRET_ENCRYPTION_KEY 以启用 2FA。"
+  },
+  "MFAScan": {
+    "One": "使用验证器扫描二维码或手动输入密钥，然后输入六位验证码确认。"
+  },
+  "MFARecovery": {
+    "One": "恢复代码"
+  },
+  "MFARecoveryNotice": {
+    "One": "请妥善保存这些一次性恢复代码。它们不会再次显示。所有现有会话已撤销。"
+  },
+  "MFASaved": {
+    "One": "已保存代码，重新登录"
+  },
+  "MFASessionNotice": {
+    "One": "更改 2FA 需要近期登录，并会撤销现有会话。"
+  },
+  "MFARegenerate": {
+    "One": "重新生成恢复代码"
+  },
+  "MFARegenerateNotice": {
+    "One": "替换所有现有恢复代码？所有 API 会话将被撤销。"
+  },
+  "ProfileSettings": {
+    "One": "我的账户"
+  },
+  "ProfileDetails": {
+    "One": "账户信息"
+  },
+  "ProfileDisplayName": {
+    "One": "显示名称"
+  },
+  "ProfileEmail": {
+    "One": "电子邮件"
+  },
+  "ProfilePasswordHelp": {
+    "One": "管理用于登录账户的本地密码。"
+  },
+  "ProfileSignInMethods": {
+    "One": "已连接的登录方式"
+  },
+  "ProfileSignInMethodsHelp": {
+    "One": "连接或断开外部身份提供商。在其他窗口完成登录后刷新列表。"
+  },
+  "ProfileProvidersLoading": {
+    "One": "正在加载登录方式…"
+  },
+  "ProfileProvidersError": {
+    "One": "无法加载登录方式，请刷新重试。"
+  },
+  "ProfileNoProviders": {
+    "One": "未配置提供商"
+  },
+  "ProfileNoProvidersHelp": {
+    "One": "外部身份提供商由管理员配置。"
+  },
+  "ProfileProviderConnected": {
+    "One": "已连接"
+  },
+  "ProfileProviderDisconnected": {
+    "One": "未连接"
+  },
+  "ProfileConnectProvider": {
+    "One": "连接"
+  },
+  "ProfileDisconnectProvider": {
+    "One": "断开"
+  },
+  "ProfileDisconnectConfirm": {
+    "One": "从你的账户断开 {provider}？"
+  },
+  "ProfileFirstPasswordHelp": {
+    "One": "设置首个本地密码需要近期登录，设置后需重新登录。"
+  },
+  "ProfileProviderRecentLogin": {
+    "One": "连接或断开身份提供商需要近期登录。如果服务器要求重新登录，请退出并重新登录后再试。"
+  },
+  "ProfilePopupBlocked": {
+    "One": "请允许此站点打开弹出窗口，然后重试连接。"
   }
 }

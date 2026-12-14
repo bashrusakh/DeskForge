@@ -182,7 +182,6 @@ export function decrypt(signed, nonce, key) {
 }
 
 window.setByName = (name, value) => {
-    myconsole('setByName', name, value);
     switch (name) {
         case 'remote_id':
             localStorage.setItem('remote-id', value);
@@ -279,7 +278,6 @@ window.setByName = (name, value) => {
 
 window.getByName = (name, arg) => {
     let v = _getByName(name, arg);
-    myconsole('getByName', name, arg, v);
     if (typeof v == 'string' || v instanceof String) return v;
     if (v == undefined || v == null) return '';
     return JSON.stringify(v);

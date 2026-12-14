@@ -116,6 +116,62 @@ The same-origin gateway targets the local HBBS/HBBR only. For distributed
 ID/relay servers or existing dedicated WSS endpoints, leave the gateway off in
 external-proxy mode and configure each WebSocket endpoint separately.
 
+## Two-factor authentication
+
+2FA is optional per account and applies to web, RustDesk account and OIDC login.
+It does not affect devices using only the server public key.
+
+1. Serve the web/API over HTTPS and configure `SECRET_ENCRYPTION_KEY` in `.env`
+   (if unset, generate a random value with `openssl rand -hex 32` and recreate
+   the container; never replace an existing key).
+2. Sign in, open **Profile → Two-factor authentication**, scan the QR code
+   with a standard authenticator app and confirm a six-digit code.
+3. Save the ten single-use recovery codes before signing in again.
+
+Enabling or disabling 2FA revokes existing web/API sessions. The existing HBBS
+`MUST_LOGIN` check validates JWT signatures and expiry without consulting the API
+session database, so previously issued JWTs may still satisfy that connection
+check until expiry. This does not terminate active remote-control sessions.
+Configuration changes require a login within the last five minutes. Sessions from
+before the update require a new login for these changes. Web SSO and OAuth account
+binding confirmed through an existing session preserve that session's original
+full-login time. Adding or removing a provider and setting a first local
+password also require a recent full login. Later independent provider logins
+are new authentications. Revoked source sessions cannot complete delegated
+logins. Five failed factor attempts trigger escalating account lockouts
+(5 minutes, 15 minutes, 1 hour, 6 hours, then 24 hours); successful factor
+verification or a local unlock/reset clears the escalation. To replace lost or used
+backup codes, sign in with the authenticator and select **Regenerate recovery codes**;
+this invalidates the old set and revokes existing API sessions. Use a recovery code in the web login if the
+authenticator is lost. After successful recovery login, disable and re-enroll 2FA.
+A trusted server operator can recover any account, including the main administrator, using the local deployment. If the factor is still available, prefer unlocking:
+
+```bash
+docker compose exec -w /app rustdesk /app/apimain unlock-2fa admin
+```
+
+This clears only the failed-attempt counter and lockout. TOTP, recovery codes,
+replay protection, pending challenges, and existing API sessions remain intact.
+The next login still requires the second factor.
+
+If the factor and recovery codes are lost, perform a full reset:
+
+```bash
+docker compose exec -w /app rustdesk /app/apimain reset-2fa admin
+```
+
+Use the selected Compose file (e.g. `-f compose.standalone.yaml`) and replace
+`admin` with the account username. A reset disables the factor, removes the TOTP
+secret and recovery codes, clears replay and lockout state, and revokes existing
+API sessions. Both commands are local-only and log the username on success.
+Neither changes the password or account role. After a reset, sign in again and
+re-enroll 2FA.
+Keep the existing
+encryption key with database backups. Administrator-enforced enrollment is not
+part of this initial optional-account feature. Do not downgrade to a server
+version without 2FA enforcement while enrolled accounts exist; such a version
+will not enforce their factors. Follow the backup/restore procedure for rollback.
+
 ## Updates and backups
 
 The published image supports Linux amd64 and arm64 hosts. Before updating, back up
@@ -239,14 +295,14 @@ remove those containers before upgrading. Keep the existing `rdgen-data` volume:
 it contains client build artifacts. Do not remove deployment volumes as part of
 this cleanup.
 
-`SOURCE_DATE_EPOCH` sets Rust build metadata; otherwise active builds use `unknown`.
+`SOURCE_DATE_EPOCH` sets Rust build metadata for local builds; otherwise active builds use `unknown`. CI uses a stable image epoch (`0`) and passes `RUST_BUILD_EPOCH` (the latest commit touching Rust sources or the Dockerfile) only to the final Rust build. This preserves deterministic Rust metadata without invalidating dependencies or Rust binaries on unrelated API/UI commits.
 Wall-clock metadata is limited to local debug builds with
 `RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
 
 ## Environment notes
 
 - `SECRET_ENCRYPTION_KEY`: required for new non-empty secret writes and secret-bearing
-  Custom Builder operations; without it those writes are rejected, not stored in
+  Custom Builder operations and TOTP enrollment; without it those writes are rejected, not stored in
   plaintext. Existing plaintext rows remain readable and are encrypted when saved again
   with the key configured.
 - `RUSTDESK_API_RUSTDESK_PUBLIC_*`: optional Custom Client Builder prefills, distinct from
