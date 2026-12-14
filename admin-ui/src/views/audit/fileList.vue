@@ -59,10 +59,14 @@
           </el-tag>
         </template>
         <template #fileInfo="{ row }">
-          <template v-if="!row.is_file">
+          <div v-if="row.fileInfo.invalid" role="status">
+            <el-tag type="warning">{{ T('InvalidParam', { param: T('FileInfo') }) }}</el-tag>
+          </div>
+          <div v-else-if="row.fileInfo.missing">{{ T('DashboardUnknown') }}</div>
+          <template v-if="!row.is_file && row.fileInfo.files.length">
             <div class="file-info-list">
               <div
-                  v-for="(file, index) in row.info?.files?.slice(0, showDirFileNum) || []"
+                  v-for="(file, index) in row.fileInfo.files.slice(0, showDirFileNum)"
                   :key="`${row.id}-${index}`"
                   class="file-info-item"
               >
@@ -70,13 +74,14 @@
                 <span class="file-info-size">{{ sizeFormat(file[1]) }}</span>
               </div>
             </div>
-            <el-button size="small" v-if="row.info.files.length>showDirFileNum" style="width: 100%;margin-top: 5px" type="primary" @click="showAllFile(row.info.files)">
-              {{ T('More') }}({{ row.info.files.length - showDirFileNum }})
+            <el-button size="small" v-if="row.fileInfo.files.length>showDirFileNum" style="width: 100%;margin-top: 5px" type="primary" @click="showAllFile(row.fileInfo.files)">
+              {{ T('More') }}({{ row.fileInfo.files.length - showDirFileNum }})
             </el-button>
           </template>
-          <div v-else>
-            {{ sizeFormat(row.info.files[0][1]) }}
+          <div v-else-if="row.is_file && row.fileInfo.files.length">
+            {{ sizeFormat(row.fileInfo.files[0][1]) }}
           </div>
+          <div v-else-if="!row.fileInfo.invalid && !row.fileInfo.missing">—</div>
         </template>
       </data-table>
     </page-section>

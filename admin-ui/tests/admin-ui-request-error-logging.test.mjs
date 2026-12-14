@@ -344,20 +344,20 @@ function serverHealthFixture (fetchHealth) {
 // src/views/index/index.vue — the dashboard stats / login-log load.
 const dashboardSource = readSource('../src/views/index/index.vue')
 const dashboardSlice = between(dashboardSource,
-  '    const loadStats = async () => {', '\n    const connectNative = () => {')
+  '    const loadStats = createSnapshotLoader(', '\n    const connectNative = () => {')
+const dashboardSnapshotsSource = readSource('../src/utils/dashboardSnapshots.mjs')
 
 function dashboardFixture (fetchStats, fetchLoginLogs) {
   const { calls, console } = makeConsole()
   const context = {
     ref, console, calls, T: value => value,
     fetchStats, fetchLoginLogs,
-    stats: ref({}),
-    recentLogs: ref([]),
-    statsLoading: ref(true), logsLoading: ref(true),
-    statsError: ref(false), logsError: ref(false),
+    statsSnapshot: reactive({ data: {}, loading: false, error: false, receivedAt: null }),
+    logsSnapshot: reactive({ data: [], loading: false, error: false, receivedAt: null }),
   }
   vm.createContext(context)
-  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
+  vm.runInContext(dashboardSnapshotsSource.replace(/^export /gm, '') + '\n' +
+    dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
   return context
 }
 
@@ -645,23 +645,26 @@ test('the dashboard load failure does not log the raw axios error', async () => 
     async () => ({}),
   )
   await ctx.api.loadStats()
-  assert.equal(ctx.statsError.value, true)
-  assert.equal(ctx.statsLoading.value, false)
+  assert.equal(ctx.statsSnapshot.error, true)
+  assert.equal(ctx.statsSnapshot.loading, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/stats')
-  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/stats')
-  assertNoRawErrorArgument(dashboardSlice, 'dashboard/stats')
+  assert.ok(serializedLogs(ctx.calls).includes('Dashboard snapshot refresh failed'))
+  assertNoRawErrorArgument(dashboardSnapshotsSource, 'dashboard/stats')
 })
 
 test('dashboard history failure is independent and does not log secrets', async () => {
-  const ctx = dashboardFixture(async () => ({ data: { total_users: 0 } }), async () => { throw axiosErrorWithSecrets() })
+  const ctx = dashboardFixture(async () => ({ code: 0, data: {
+    online_ids: null, registered_ids: null, online_peers: 0, total_peers: 0,
+    total_users: 0, total_groups: 0, recent_logins: 0, total_logins: 0,
+  } }), async () => { throw axiosErrorWithSecrets() })
   await Promise.all([ctx.api.loadStats(), ctx.api.loadLogs()])
-  assert.equal(ctx.stats.value.total_users, 0)
-  assert.equal(ctx.statsError.value, false)
-  assert.equal(ctx.logsError.value, true)
-  assert.equal(ctx.logsLoading.value, false)
+  assert.equal(ctx.statsSnapshot.data.total_users, 0)
+  assert.equal(ctx.statsSnapshot.error, false)
+  assert.equal(ctx.logsSnapshot.error, true)
+  assert.equal(ctx.logsSnapshot.loading, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/login_log')
-  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/login_log')
-  assertNoRawErrorArgument(dashboardSlice, 'dashboard/login_log')
+  assert.ok(serializedLogs(ctx.calls).includes('Dashboard snapshot refresh failed'))
+  assertNoRawErrorArgument(dashboardSnapshotsSource, 'dashboard/login_log')
 })
 
 test('the server-config load failure does not log the raw axios error', async () => {

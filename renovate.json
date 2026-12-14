@@ -48,7 +48,8 @@
       "matchDepNames": [
         "go"
       ],
-      "groupName": "Go toolchain"
+      "groupName": "Go toolchain",
+      "rangeStrategy": "auto"
     },
     {
       "matchDatasources": [
@@ -179,20 +180,29 @@
       "minimumReleaseAgeBehaviour": "timestamp-required",
       "internalChecksFilter": "strict",
       "automerge": true
+    },
+    {
+      "description": "Temporary Renovate pause; preserve existing PRs and branches",
+      "matchPackageNames": [
+        "*"
+      ],
+      "enabled": false,
+      "automerge": false
     }
   ],
   "customManagers": [
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^go\\.work$/"
+        "go.work"
       ],
       "matchStrings": [
-        "(?:^|\\n)go\\s+(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+        "(?:^|\\r?\\n)go[ \\t]+(?<currentValue>\\d+\\.\\d+\\.\\d+)(?:\\r?\\n|$)"
       ],
       "depNameTemplate": "go",
       "datasourceTemplate": "golang-version",
-      "versioningTemplate": "go-mod-directive"
+      "versioningTemplate": "semver",
+      "depTypeTemplate": "golang"
     }
   ],
   "postUpdateOptions": [
@@ -205,7 +215,11 @@
   "internalChecksAsSuccess": false,
   "separateMinorPatch": true,
   "lockFileMaintenance": {
-    "enabled": true,
+    "enabled": false,
     "automerge": false
+  },
+  "pruneStaleBranches": false,
+  "vulnerabilityAlerts": {
+    "enabled": false
   }
 }

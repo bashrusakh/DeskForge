@@ -106,7 +106,8 @@ export function useDel () {
 
 export function useChangePwd () {
   const changePass = async (admin) => {
-    const input = await ElMessageBox.prompt(T('PleaseInputNewPassword'), T('ResetPassword'), {
+    const identity = `${admin.username} (#${admin.id})`
+    const input = await ElMessageBox.prompt(T('PleaseInputNewPassword') + '\n' + identity, T('ResetPassword'), {
       inputType: 'password',
       inputValidator: value => isValidAccountPassword(value) || T('AccountPasswordLength'),
       confirmButtonText: T('Confirm'),
@@ -115,7 +116,7 @@ export function useChangePwd () {
     if (!input) {
       return
     }
-    const confirm = await ElMessageBox.confirm(T('Confirm?', { param: T('ResetPassword') }), {
+    const confirm = await ElMessageBox.confirm(T('Confirm?', { param: T('ResetPassword') + ' — ' + identity }), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
     }).catch(_ => false)

@@ -96,11 +96,12 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.row_id ? T('Create') : T('Update')"
         width="800"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px" :disabled="submitting" @submit.prevent="submit">
         <el-form-item :label="T('Name')" required prop="collection_id">
           <el-select v-model="formData.collection_id" clearable @change="changeCollectionForUpdate">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
@@ -151,13 +152,15 @@
     </app-dialog>
     <app-dialog
         v-model="shareToWebClientVisible"
-        width="900"
+        :title="T('ShareByWebClient')"
+        width="600"
+        :loading="sharePending"
         :show-confirm="false"
         :hide-footer="true"
     >
-      <shareByWebClient :id="shareToWebClientForm.id"
-                        @cancel="shareToWebClientVisible=false"
-                        @success=""/>
+      <shareByWebClient v-if="shareToWebClientVisible" :id="shareToWebClientForm.id"
+                        @loading-change="sharePending = $event"
+                        @cancel="shareToWebClientVisible=false"/>
     </app-dialog>
     <app-dialog
         v-model="batchEditTagVisible"
@@ -215,6 +218,7 @@
     formVisible,
     platformList,
     formData,
+    submitting,
     toEdit,
     toAdd,
     submit,
@@ -239,10 +243,12 @@
   watch(() => listQuery.page_size, handlerQuery)
 
   const shareToWebClientVisible = ref(false)
+  const sharePending = ref(false)
   const shareToWebClientForm = reactive({
     id: '',
   })
   const toShowShare = (row) => {
+    if (sharePending.value) return
     shareToWebClientForm.id = row.id
     shareToWebClientVisible.value = true
   }

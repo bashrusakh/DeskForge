@@ -2,10 +2,11 @@ import { reactive } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { list, remove, fileList, fileRemove, batchDelete, fileBatchDelete } from '@/api/audit'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { formatTime } from '@/utils/time'
+import { formatAuditConnRow } from './auditTime.mjs'
 import { T } from '@/utils/i18n'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
+import { normalizeFileAuditRow } from './fileAuditInfo.mjs'
 
 export function useRepositories () {
   const listRes = reactive({
@@ -19,7 +20,8 @@ export function useRepositories () {
     from_peer: null,
   })
 
-  const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(item => ({ ...item, close_time: item.close_time ? formatTime(item.close_time * 1000) : '-' })))
+  const displayRow = row => formatAuditConnRow(row, T('AuditUnknownTimezone'))
+  const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(displayRow))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -57,10 +59,7 @@ export function useRepositories () {
     const res = await list(q).catch(_ => false)
     const rows = csvResponseRows(res)
     if (rows !== null) {
-      downloadCsvRows(rows.map(item => ({
-        ...item,
-        close_time: item.close_time ? formatTime(item.close_time * 1000) : '-',
-      })), 'connectLog.csv', res.data.total)
+      downloadCsvRows(rows.map(displayRow), 'connectLog.csv', res.data.total)
     }
   }
   return {
@@ -86,7 +85,7 @@ export function useFileRepositories () {
     from_peer: null,
   })
 
-  const getList = createLatestListLoader(listQuery, listRes, fileList, rows => rows.map(item => ({ ...item, info: item.info ? JSON.parse(item.info) : '-' })))
+  const getList = createLatestListLoader(listQuery, listRes, fileList, rows => rows.map(normalizeFileAuditRow))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()

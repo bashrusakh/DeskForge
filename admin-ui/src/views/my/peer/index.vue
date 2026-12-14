@@ -138,11 +138,12 @@
 
     <app-dialog
         v-model="ABFormVisible"
+        :loading="ABSubmitting"
         :title="T('Create')"
         width="800"
         @confirm="ABSubmit"
     >
-      <el-form class="dialog-form" ref="form" :model="ABFormData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="ABFormData" label-width="120px" :disabled="ABSubmitting" @submit.prevent="ABSubmit">
         <el-form-item :label="T('Name')" required prop="collection_id">
           <el-select v-model="ABFormData.collection_id" clearable @change="changeCollectionForUpdate">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
@@ -358,6 +359,7 @@
     platformList: ABPlatformList,
     formVisible: ABFormVisible,
     formData: ABFormData,
+    submitting: ABSubmitting,
     collectionListResForUpdate,
     getCollectionListForUpdate,
     tagListRes,
