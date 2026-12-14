@@ -11,7 +11,8 @@ class CredentialEditorTest(unittest.TestCase):
     def test_refocus_after_editor_replacement(self):
         with sync_playwright() as playwright:
             executable = os.environ.get("CHROMIUM_EXECUTABLE_PATH")
-            with playwright.chromium.launch(executable_path=executable) as browser:
+            channel = None if executable else os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL")
+            with playwright.chromium.launch(executable_path=executable, channel=channel) as browser:
                 page = browser.new_page()
                 page.set_content('''
                     <input data-semantics-role="text-field" aria-label="Password">
