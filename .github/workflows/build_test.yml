@@ -20,7 +20,6 @@ jobs:
           cache: true
           cache-dependency-path: |
             api/go.sum
-            go.work.sum
       - name: Go tests and vet
         working-directory: api
         run: |

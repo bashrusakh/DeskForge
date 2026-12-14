@@ -74,8 +74,8 @@ Go (from repository root):
 
 ```bash
 (cd api && go build -o release/apimain cmd/apimain.go)
-(cd api && GOWORK=off go vet ./...)
-(cd api && GOWORK=off go test ./...)
+(cd api && go vet ./...)
+(cd api && go test ./...)
 ```
 
 Admin UI (install/build, from repository root):

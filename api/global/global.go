@@ -4,7 +4,6 @@ import (
 	"github.com/gin-gonic/gin"
 	ut "github.com/go-playground/universal-translator"
 	"github.com/go-playground/validator/v10"
-	"github.com/go-redis/redis/v8"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/cache"
 	"rustdesk-server/api/lib/jwt"
@@ -23,7 +22,6 @@ var (
 	ConfigPath string = ""
 	Config     config.Config
 	Viper      *viper.Viper
-	Redis      *redis.Client
 	Cache      cache.Handler
 	Validator  struct {
 		Validate    *validator.Validate

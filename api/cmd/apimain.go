@@ -208,13 +208,6 @@ func InitGlobal() error {
 
 	global.InitI18n()
 
-	//redis
-	global.Redis = redis.NewClient(&redis.Options{
-		Addr:     global.Config.Redis.Addr,
-		Password: global.Config.Redis.Password,
-		DB:       global.Config.Redis.Db,
-	})
-
 	//cache
 	if global.Config.Cache.Type == cache.TypeFile {
 		fc := cache.NewFileCache()
