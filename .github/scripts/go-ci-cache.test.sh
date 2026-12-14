@@ -10,11 +10,16 @@ prefix=go-ci-v1-toolchain-deps
 plan() { bash "$script" plan "$mod" "$build" "$marker" "$prefix" "$1"; }
 get() { sed -n "s/^$1=//p"; }
 finalize() { bash "$script" finalize "$mod" "$build" "$marker" "$1" "$2" | get save; }
+# Negative fixtures must verify the diagnostic without emitting Actions annotations.
+assert_incomplete() {
+  test "$(finalize true "$1" 2>"$tmp/expected-warning")" = false
+  test "$(cat "$tmp/expected-warning")" = '::warning::Go CI cache is incomplete after successful checks; not saving'
+}
 test "$(plan '' | get needs-save)" = true
 mkdir -p "$mod/cache/download/example" "$build"
 printf 'zip' > "$mod/cache/download/example/a.zip"
 printf 'action' > "$build/a-a"
-test "$(finalize true missing)" = false
+assert_incomplete missing
 test ! -e "$marker"
 printf 'data' > "$build/a-d"
 test "$(finalize true missing)" = true
@@ -29,7 +34,7 @@ test "$(plan "$prefix-2-1" | get needs-save)" = false
 # A partial cache must be repaired even if the primary dependency identity matches.
 rm "$build/a-d"
 test "$(plan "$prefix-2-1" | get needs-save)" = true
-test "$(finalize true "$before")" = false
+assert_incomplete "$before"
 printf 'data' > "$build/a-d"
 test "$(finalize true "$before")" = true
 rm "$mod/cache/download/example/b.zip"
