@@ -22,21 +22,36 @@ function setup() {
   return ctx
 }
 
-test('unknown or failed login options cannot expose a password login', async () => {
+test('password login survives pending or failed login options; only confirmed SSO-only hides it', async () => {
   const c = setup()
   let calls = 0
   c.userStore.login = async () => { calls++ }
-  await c.api.login()
   c.loginOptions = async () => { throw Error('offline') }
   await c.api.loadLoginOptions()
   assert.equal(c.api.loginOptionsState.value, 'error')
+  assert.equal(c.api.disablePwd.value, false)
+  await c.api.login()
+  assert.equal(calls, 1)
+
+  let finish
+  c.loginOptions = () => new Promise(resolve => { finish = resolve })
+  const pending = c.api.loadLoginOptions(false)
+  assert.equal(c.api.loginOptionsState.value, 'loading')
+  await c.api.login()
+  assert.equal(calls, 2)
+  finish({ code: 0, data: { ops: ['oidc'], disable_pwd: true, register: false, need_captcha: false, auto_oidc: false } })
+  await pending
+  assert.equal(c.api.loginOptionsState.value, 'ready')
   assert.equal(c.api.disablePwd.value, true)
   await c.api.login()
-  assert.equal(calls, 0)
+  assert.equal(calls, 2)
+
   c.loginOptions = async () => ({ code: 0, data: { ops: [], disable_pwd: false, register: false, need_captcha: false, auto_oidc: false } })
   await c.api.loadLoginOptions(false)
   assert.equal(c.api.loginOptionsState.value, 'ready')
   assert.equal(c.api.disablePwd.value, false)
+  await c.api.login()
+  assert.equal(calls, 3)
 })
 
 test('CAPTCHA failure clears stale challenge and blocks password submission until retry succeeds', async () => {

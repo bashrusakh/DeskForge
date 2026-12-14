@@ -36,32 +36,34 @@
         </el-form-item>
       </el-form>
 
-      <div v-else-if="loginOptionsState !== 'ready'" class="login-form" role="status">
-        <p>{{ T(loginOptionsState === 'error' ? 'LoginOptionsFailed' : 'LoginOptionsLoading') }}</p>
-        <el-button v-if="loginOptionsState === 'error'" :disabled="loginBusy" @click="loadLoginOptions(false)">{{ T('Retry') }}</el-button>
-      </div>
-      <el-form v-else-if="!disablePwd" label-position="top" class="login-form" @submit.prevent="login" :disabled="loginBusy">
-        <el-form-item :label="T('Username')">
-          <el-input v-model="form.username" autocomplete="username" class="login-input"></el-input>
-        </el-form-item>
+      <template v-else>
+        <div v-if="loginOptionsState !== 'ready'" class="login-options-status" role="status">
+          <p>{{ T(loginOptionsState === 'error' ? 'LoginOptionsFailed' : 'LoginOptionsLoading') }}</p>
+          <el-button v-if="loginOptionsState === 'error'" :disabled="loginBusy" @click="loadLoginOptions(false)">{{ T('Retry') }}</el-button>
+        </div>
+        <el-form v-if="loginOptionsState !== 'ready' || !disablePwd" label-position="top" class="login-form" @submit.prevent="login" :disabled="loginBusy">
+          <el-form-item :label="T('Username')">
+            <el-input v-model="form.username" autocomplete="username" class="login-input"></el-input>
+          </el-form-item>
 
-        <el-form-item :label="T('Password')">
-          <el-input v-model="form.password" type="password" autocomplete="current-password" show-password
-                    class="login-input"></el-input>
-        </el-form-item>
-        <el-form-item :label="T('Captcha')" v-if="captchaRequired">
-          <el-input v-model="form.captcha" :disabled="captchaState !== 'ready'" class="login-input"/>
-          <div class="captcha-actions">
-            <img v-if="captchaCode" :src="captchaCode.b64" class="captcha" :alt="T('Captcha')" @error="invalidateCaptcha"/>
-            <span v-if="captchaState !== 'ready'" role="status">{{ T(captchaState === 'error' ? 'LoginCaptchaFailed' : 'DashboardLoading') }}</span>
-            <el-button :loading="captchaState === 'loading'" :disabled="loginBusy" @click="retryCaptcha">{{ T('LoginCaptchaRefresh') }}</el-button>
-          </div>
-        </el-form-item>
-        <el-form-item>
-          <el-button :loading="loginBusy" :disabled="captchaRequired && captchaState !== 'ready'" native-type="submit" type="primary" class="login-button">{{ T('Login') }}</el-button>
-          <el-button v-if="allowRegister" :disabled="loginBusy" @click="register" class="login-button">{{ T('Register') }}</el-button>
-        </el-form-item>
-      </el-form>
+          <el-form-item :label="T('Password')">
+            <el-input v-model="form.password" type="password" autocomplete="current-password" show-password
+                      class="login-input"></el-input>
+          </el-form-item>
+          <el-form-item :label="T('Captcha')" v-if="captchaRequired">
+            <el-input v-model="form.captcha" :disabled="captchaState !== 'ready'" class="login-input"/>
+            <div class="captcha-actions">
+              <img v-if="captchaCode" :src="captchaCode.b64" class="captcha" :alt="T('Captcha')" @error="invalidateCaptcha"/>
+              <span v-if="captchaState !== 'ready'" role="status">{{ T(captchaState === 'error' ? 'LoginCaptchaFailed' : 'DashboardLoading') }}</span>
+              <el-button :loading="captchaState === 'loading'" :disabled="loginBusy" @click="retryCaptcha">{{ T('LoginCaptchaRefresh') }}</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item>
+            <el-button :loading="loginBusy" :disabled="captchaRequired && captchaState !== 'ready'" native-type="submit" type="primary" class="login-button">{{ T('Login') }}</el-button>
+            <el-button v-if="allowRegister" :disabled="loginBusy" @click="register" class="login-button">{{ T('Register') }}</el-button>
+          </el-form-item>
+        </el-form>
+      </template>
 
       <div class="divider" v-if="!mfaChallenge && loginOptionsState === 'ready' && options.length > 0 && !disablePwd">
         <span>{{ T('or login in with') }}</span>
@@ -170,7 +172,7 @@
     return loadLoginOptions(false)
   }
   const login = async () => {
-    if (loginBusy.value || mfaChallenge.value || loginOptionsState.value !== 'ready' || disablePwd.value ||
+    if (loginBusy.value || mfaChallenge.value || (loginOptionsState.value === 'ready' && disablePwd.value) ||
         (captchaRequired.value && (captchaState.value !== 'ready' || !form.captcha.trim()))) return
     loginBusy.value = true
     try {
@@ -246,14 +248,14 @@
   }
 
   const allowRegister = ref(false)
-  const disablePwd = ref(true)
+  const disablePwd = ref(false)
   const loginOptionsState = ref('idle')
   const loadLoginOptions = async (allowAutoOIDC = true) => {
     if (loginOptionsState.value === 'loading') return
     loginOptionsState.value = 'loading'
     options.splice(0)
     allowRegister.value = false
-    disablePwd.value = true
+    disablePwd.value = false
     try {
       const res = await loginOptions()
       const data = res?.data
@@ -433,7 +435,8 @@ h2 {
   font-weight: 700;
 }
 
-.login-form {
+.login-form,
+.login-options-status {
   margin-bottom: 20px;
 }
 
