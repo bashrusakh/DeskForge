@@ -44,6 +44,9 @@ export function createSnapshotLoader(state, fetchSnapshot, readSnapshot, now = D
       state.receivedAt = receivedAt
       return true
     } catch {
+      // Fixed diagnostic: neither the response nor an AxiosError message
+      // is needed here, and either may contain request credentials.
+      console.warn('Dashboard snapshot refresh failed')
       state.error = true
       return false
     } finally {
