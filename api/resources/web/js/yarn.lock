@@ -260,7 +260,7 @@ libsodium-wrappers@^0.8.0:
   dependencies:
     libsodium "^0.8.0"
 
-libsodium@^0.7.9:
+libsodium@^0.7.16:
   version "0.7.16"
   resolved "https://registry.npmjs.org/libsodium/-/libsodium-0.7.16.tgz"
   integrity sha512-3HrzSPuzm6Yt9aTYCDxYEG8x8/6C0+ag655Y7rhhWZM9PT4NpdnbqlzXhGZlDnkgR6MeSTnOt/VIyHLs9aSf+Q==
