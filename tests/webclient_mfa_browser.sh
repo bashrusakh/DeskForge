@@ -2,6 +2,9 @@
 # Run only against the throwaway CI image, never an operator's deployment.
 set -euo pipefail
 
+# Test editor replacement and focus loss in Chromium before the real integration.
+python tests/webclient_credentials_test.py
+
 tmp=$(mktemp -d)
 container=deskforge-webclient-ci
 cleanup() {

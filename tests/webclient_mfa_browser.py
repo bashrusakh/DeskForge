@@ -12,6 +12,8 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
+from webclient_credentials import enter_credential
+
 
 BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
 PASSWORD = os.environ["DESKFORGE_TEST_PASSWORD"]
@@ -98,60 +100,11 @@ def is_login(response):
     return response.url == BASE + "/api/login" and response.request.method == "POST"
 
 
-def credential_field(page, label):
-    # The shipped engine creates actual input/textarea elements with this
-    # marker and copies the semantic label to aria-label (A.aCy / A.xt).
-    return page.locator(
-        f'[data-semantics-role="text-field"][aria-label^="{label}"]'
-    )
-
-
-def enter_credential(page, label, value):
-    field = credential_field(page, label)
-    field.wait_for(state="visible")
-    # Use the actual labeled editor, not a union with rendered label text.
-    if not field.evaluate("(el) => el.matches(':focus')"):
-        field.click()
-    expect(field).to_be_focused()
-    # Browser focus may precede Flutter's semantic text-input activation.
-    # Let the renderer process the focus change before sending keyboard input.
-    field.evaluate("""() => new Promise(resolve =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve)))""")
-    expect(field).to_be_focused()
-    field.press("Control+a")
-    page.keyboard.insert_text(value)
-
-    # The legacy engine asynchronously reflects editing state in the semantic
-    # input. Wait for the exact value (or its password mask), not a one-shot
-    # snapshot. Do not retry typing or expose credentials in assertion logs.
-    expected = {"value": value, "password": label == "Password"}
-    deadline = time.monotonic() + 5
-    while True:
-        state = field.evaluate(
-            """(el, args) => ({
-                accepted: el.value === args.value ||
-                    (args.password && el.value === '\u2022'.repeat(args.value.length)),
-                focused: el.matches(':focus'),
-                empty: el.value === ''
-            })""",
-            expected,
-        )
-        if state["accepted"]:
-            return
-        if time.monotonic() >= deadline:
-            raise AssertionError(
-                f"{label}: labeled editor did not reflect the complete input "
-                f"(focused={state['focused']}, empty={state['empty']})"
-            )
-        page.wait_for_timeout(50)
-
-
 def first_factor(page):
     flutter_button(page, "Show menu").click()
     flutter_button(page, "Login").click()
-    # The password widget schedules its own focus on mount. Enter it first
-    # after that focus actually reaches its labeled editor, then Username.
-    expect(credential_field(page, "Password")).to_be_focused()
+    # The password widget schedules its own focus on mount. Enter it first;
+    # the editor helper waits for and restores focus if Flutter replaces it.
     enter_credential(page, "Password", PASSWORD)
     enter_credential(page, "Username", "admin")
 
