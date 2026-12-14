@@ -19,6 +19,7 @@ and the established product requirement still needs that change.
 | `src/socket_client.rs`: `query_nip_io()`, `ipv4_to_ipv6()` | Remove external wildcard-DNS host; IPv4 fallback returns the existing no-IPv6 error / literal pass-through instead of external mapping. |
 | `src/websocket.rs`: `test_check_ws` | Use an explicit fallback server in the test, restoring its config afterward; preserve the host-matching assertion under the empty rendezvous default. |
 | `src/socket_client.rs`: `test_nat64` | Test literal pass-through and deterministic no-IPv6 failure; no dependency on external DNS. |
+| `Cargo.toml`, `Cargo.lock`, `.gitignore`, `src/lib.rs`, `src/config.rs`, `src/config/permanent_password.rs`, `src/password_security.rs`, `src/tcp.rs`, `src/stream.rs`, `src/websocket.rs`, `src/webrtc.rs` | Replace Sodiumoxide with maintained `libsodium-rs`; preserve Ed25519 key files, CryptoBox/SecretBox wire and password formats, and split-key derivation. Use checked constructors, propagate key-generation errors, reject malformed key exchanges, and retain legacy fixture tests. Keep the standalone Cargo lockfile for CI with WebRTC enabled. Do not format secret keys with `Debug`: the new binding exposes bytes. |
 | Library formatting | Keep rustfmt output required by CI; no semantic change. |
 
 Do not reintroduce removed endpoint constants or empty the helper-URL map merely

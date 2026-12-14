@@ -17,10 +17,6 @@ use hbb_common::{
         register_pk_response::Result::{INVALID_ID_FORMAT, TOO_FREQUENT, UUID_MISMATCH},
         *,
     },
-    sodiumoxide::crypto::{
-        box_, box_::PublicKey, box_::SecretKey, secretbox, secretbox::Key, secretbox::Nonce, sign,
-    },
-    sodiumoxide::hex,
     tcp,
     tcp::Encrypt,
     tcp::{listen_any, FramedStream},
@@ -38,6 +34,11 @@ use hbb_common::{
     AddrMangle, ResultType,
 };
 use ipnetwork::Ipv4Network;
+use libsodium_rs::{
+    crypto_box::{self as box_, PublicKey, SecretKey},
+    crypto_sign as sign,
+    utils::bin2hex,
+};
 
 use crate::jwt;
 use std::io::Error;
@@ -139,7 +140,7 @@ enum LoopFailure {
 impl RendezvousServer {
     #[tokio::main(flavor = "multi_thread")]
     pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
-        let (key, sk) = Self::get_server_sk(key);
+        let (key, sk) = Self::get_server_sk(key)?;
         let nat_port = port - 1;
         let ws_port = port + 2;
         let pm = PeerMap::new().await?;
@@ -167,7 +168,7 @@ impl RendezvousServer {
             )
         };
         // For privacy use per connection key pair
-        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::gen_keypair();
+        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let mut rs = Self {
             tcp_punch: Arc::new(Mutex::new(HashMap::new())),
             pm,
@@ -547,8 +548,13 @@ impl RendezvousServer {
                     rr.socket_addr = Default::default();
                     let id = rr.id();
                     if !id.is_empty() {
-                        let pk = self.get_pk(&rr.version, id.to_owned()).await;
-                        rr.set_pk(pk);
+                        match self.get_pk(&rr.version, id.to_owned()).await {
+                            Ok(pk) => rr.set_pk(pk),
+                            Err(err) => {
+                                log::error!("Failed to sign peer key: {err}");
+                                return false;
+                            }
+                        }
                     }
                     let mut msg_out = RendezvousMessage::new();
                     if !rr.relay_server.is_empty() {
@@ -613,38 +619,32 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::KeyExchange(ex)) => {
-                    log::trace!("KeyExchange {:?} <- bytes: {:?}", addr, hex::encode(&bytes));
+                    log::trace!("KeyExchange {:?} <- bytes: {:?}", addr, bin2hex(&bytes));
                     if ex.keys.len() != 2 {
                         log::error!("Handshake failed: invalid phase 2 key exchange message");
                         return false;
                     }
-                    log::trace!("KeyExchange their_pk: {:?}", hex::encode(&ex.keys[0]));
-                    log::trace!("KeyExchange box: {:?}", hex::encode(&ex.keys[1]));
-                    let their_pk: [u8; 32] = ex.keys[0].to_vec().try_into().unwrap();
-                    let cryptobox: [u8; 48] = ex.keys[1].to_vec().try_into().unwrap();
-                    let symetric_key = get_symetric_key_from_msg(
-                        self.inner.secure_tcp_sk_b.0,
-                        their_pk,
-                        &cryptobox,
-                    );
-                    log::debug!("KeyExchange symetric key: {:?}", hex::encode(&symetric_key));
-                    let key = secretbox::Key::from_slice(&symetric_key);
-                    match key {
-                        Some(key) => {
-                            if let Some(sink) = sink.as_mut() {
-                                match sink {
-                                    Sink::Wss(s) => s.encrypt = Some(Encrypt::new(key)),
-                                    Sink::Tss(s) => s.encrypt = Some(Encrypt::new(key)),
-                                }
-                            }
-                            log::debug!("KeyExchange symetric key set");
-                            return true;
-                        }
-                        None => {
-                            log::error!("KeyExchange symetric key NOT set");
+                    log::trace!("KeyExchange their_pk: {:?}", bin2hex(&ex.keys[0]));
+                    log::trace!("KeyExchange box: {:?}", bin2hex(&ex.keys[1]));
+                    let key = match Encrypt::decode(
+                        &ex.keys[1],
+                        &ex.keys[0],
+                        &self.inner.secure_tcp_sk_b,
+                    ) {
+                        Ok(key) => key,
+                        Err(err) => {
+                            log::error!("Handshake failed: {err}");
                             return false;
                         }
+                    };
+                    if let Some(sink) = sink.as_mut() {
+                        match sink {
+                            Sink::Wss(s) => s.encrypt = Some(Encrypt::new(key)),
+                            Sink::Tss(s) => s.encrypt = Some(Encrypt::new(key)),
+                        }
                     }
+                    log::debug!("KeyExchange symmetric key set");
+                    return true;
                 }
                 Some(rendezvous_message::Union::OnlineRequest(or)) => {
                     let mut states = self.peers_online_state(or.peers).await;
@@ -833,7 +833,7 @@ impl RendezvousServer {
         let mut msg_out = RendezvousMessage::new();
         let mut p = PunchHoleResponse {
             socket_addr: AddrMangle::encode(addr).into(),
-            pk: self.get_pk(&phs.version, phs.id).await,
+            pk: self.get_pk(&phs.version, phs.id).await?,
             relay_server: phs.relay_server.clone(),
             ..Default::default()
         };
@@ -867,7 +867,7 @@ impl RendezvousServer {
         let mut msg_out = RendezvousMessage::new();
         let mut p = PunchHoleResponse {
             socket_addr: la.local_addr.clone(),
-            pk: self.get_pk(&la.version, la.id).await,
+            pk: self.get_pk(&la.version, la.id).await?,
             relay_server: la.relay_server,
             ..Default::default()
         };
@@ -1389,7 +1389,7 @@ impl RendezvousServer {
             }));
             // Avoid key exchange if answering on nat helper port
             if !key.is_empty() {
-                self.key_exchange_phase1(addr, &mut sink).await;
+                self.key_exchange_phase1(addr, &mut sink).await?;
             }
             while let Ok(Some(Ok(mut bytes))) = timeout(30_000, b.next()).await {
                 // log::debug!("receive tcp data from {:?} {:?}", addr, bytes);
@@ -1414,32 +1414,25 @@ impl RendezvousServer {
     }
 
     #[inline]
-    async fn get_pk(&mut self, version: &str, id: String) -> Bytes {
-        if version.is_empty() || self.inner.sk.is_none() {
-            Bytes::new()
-        } else {
-            match self.pm.get(&id).await {
-                Some(peer) => {
-                    let pk = peer.read().await.pk.clone();
-                    sign::sign(
-                        &hbb_common::rendezvous_proto::IdPk {
-                            id,
-                            pk,
-                            ..Default::default()
-                        }
-                        .write_to_bytes()
-                        .unwrap_or_default(),
-                        self.inner.sk.as_ref().unwrap(),
-                    )
-                    .into()
-                }
-                _ => Bytes::new(),
-            }
+    async fn get_pk(&mut self, version: &str, id: String) -> ResultType<Bytes> {
+        let Some(sk) = self.inner.sk.as_ref().filter(|_| !version.is_empty()) else {
+            return Ok(Bytes::new());
+        };
+        let Some(peer) = self.pm.get(&id).await else {
+            return Ok(Bytes::new());
+        };
+        let pk = peer.read().await.pk.clone();
+        let message = hbb_common::rendezvous_proto::IdPk {
+            id,
+            pk,
+            ..Default::default()
         }
+        .write_to_bytes()?;
+        Ok(Bytes::from(sign::sign(&message, sk)?))
     }
 
     #[inline]
-    fn get_server_sk(key: &str) -> (String, Option<sign::SecretKey>) {
+    fn get_server_sk(key: &str) -> ResultType<(String, Option<sign::SecretKey>)> {
         let mut out_sk = None;
         let mut key = key.to_owned();
         if let Ok(sk) = base64::decode(&key) {
@@ -1448,12 +1441,12 @@ impl RendezvousServer {
                 key = base64::encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
                 let mut tmp = [0u8; sign::SECRETKEYBYTES];
                 tmp[..].copy_from_slice(&sk);
-                out_sk = Some(sign::SecretKey(tmp));
+                out_sk = Some(sign::SecretKey::from_bytes_exact(tmp));
             }
         }
 
         if key.is_empty() || key == "-" || key == "_" {
-            let (pk, sk) = crate::common::gen_sk(0);
+            let (pk, sk) = crate::common::gen_sk(0)?;
             out_sk = sk;
             if !key.is_empty() {
                 key = pk;
@@ -1463,7 +1456,7 @@ impl RendezvousServer {
         if !key.is_empty() {
             log::info!("Key: {}", key);
         }
-        (key, out_sk)
+        Ok((key, out_sk))
     }
 
     #[inline]
@@ -1484,14 +1477,17 @@ impl RendezvousServer {
         false
     }
 
-    async fn key_exchange_phase1(&mut self, addr: SocketAddr, sink: &mut Option<Sink>) {
+    async fn key_exchange_phase1(
+        &mut self,
+        addr: SocketAddr,
+        sink: &mut Option<Sink>,
+    ) -> ResultType<()> {
         let mut msg_out = RendezvousMessage::new();
         log::debug!("KeyExchange phase 1: send our pk for this tcp connection in a message signed with our server key");
         let sk = &self.inner.sk;
         match sk {
             Some(sk) => {
-                let our_pk_b = self.inner.secure_tcp_pk_b.clone();
-                let sm = sign::sign(&our_pk_b.0, &sk);
+                let sm = sign::sign(self.inner.secure_tcp_pk_b.as_bytes(), sk)?;
 
                 let bytes_sm = Bytes::from(sm);
                 msg_out.set_key_exchange(KeyExchange {
@@ -1501,12 +1497,13 @@ impl RendezvousServer {
                 log::trace!(
                     "KeyExchange {:?} -> bytes: {:?}",
                     addr,
-                    hex::encode(Bytes::from(msg_out.write_to_bytes().unwrap()))
+                    bin2hex(&msg_out.write_to_bytes()?)
                 );
                 Self::send_to_sink(sink, msg_out).await;
             }
             None => {}
         }
+        Ok(())
     }
 }
 
@@ -1606,23 +1603,4 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
     let s = listen_any(port as _).await?;
     log::debug!("listen on tcp {:?}", s.local_addr());
     Ok(s)
-}
-
-fn get_symetric_key_from_msg(
-    our_sk_b: [u8; 32],
-    their_pk_b: [u8; 32],
-    sealed_value: &[u8; 48],
-) -> [u8; 32] {
-    let their_pk_b = box_::PublicKey(their_pk_b);
-    let nonce = box_::Nonce([0u8; box_::NONCEBYTES]);
-    let sk = box_::SecretKey(our_sk_b);
-    let key = box_::open(sealed_value, &nonce, &their_pk_b, &sk);
-    match key {
-        Ok(key) => {
-            let mut key_array = [0u8; 32];
-            key_array.copy_from_slice(&key);
-            key_array
-        }
-        Err(e) => panic!("Error while opening the seal key{:?}", e),
-    }
 }
