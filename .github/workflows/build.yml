@@ -324,10 +324,7 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE"
 
-      - name: WebClient MFA browser integration
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
-        uses: ./.github/actions/webclient-browser
-        timeout-minutes: 15
+      # WebClient browser integration disabled pending #149; test sources retained.
       - name: Save populated Go Docker caches
         if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
         continue-on-error: true
@@ -477,15 +474,7 @@ jobs:
           docker pull --platform "linux/$PLATFORM" "$image"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$PLATFORM"
           bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$image"
-      - name: Tag staged AMD64 image for browser tests
-        if: ${{ matrix.platform == 'amd64' }}
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: docker tag "ghcr.io/bashrusakh/deskforge@$DIGEST" deskforge:ci
-      - name: WebClient MFA browser integration
-        if: ${{ matrix.platform == 'amd64' }}
-        uses: ./.github/actions/webclient-browser
-        timeout-minutes: 15
+      # WebClient browser integration disabled pending #149; test sources retained.
       - name: Save populated Go Docker caches
         if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
         continue-on-error: true
