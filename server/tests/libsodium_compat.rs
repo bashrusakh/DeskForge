@@ -69,3 +69,69 @@ fn legacy_keyed_blake2b() {
         hex2bin("414c8ed1812334074f0a844e83c6c829c516385ed665abc90252903abccaca39").unwrap()
     );
 }
+
+#[test]
+fn legacy_key_exchange_payload_and_split_streams() {
+    use hbb_common::tcp::{Encrypt, KxTranscript};
+
+    let (sender_pk, _) = crypto_box::KeyPair::from_seed(&(0..32).collect::<Vec<u8>>())
+        .unwrap()
+        .into_tuple();
+    let (_, receiver_sk) = crypto_box::KeyPair::from_seed(&(32..64).collect::<Vec<u8>>())
+        .unwrap()
+        .into_tuple();
+    let mut key_box = hex2bin(
+        "2245ef507f02f5aa9a91b9df005dd7a2ebcc9a043c59b30279728fe0ffe18029d44986ed4a48ce88b41c1e3cd5c7574d",
+    )
+    .unwrap();
+    let key = Encrypt::decode(&key_box, sender_pk.as_bytes(), &receiver_sk).unwrap();
+    assert_eq!(key.as_bytes(), (0..32).collect::<Vec<u8>>().as_slice());
+    assert!(Encrypt::decode(&key_box, &sender_pk.as_bytes()[..31], &receiver_sk).is_err());
+    key_box[0] ^= 1;
+    assert!(Encrypt::decode(&key_box, sender_pk.as_bytes(), &receiver_sk).is_err());
+
+    let transcript = KxTranscript {
+        initiator_pk: &[1; 32],
+        responder_pk: &[2; 32],
+        advertised: 1,
+        picked: 1,
+    };
+    let mut initiator = Encrypt::new_split(key.clone(), true, &transcript).unwrap();
+    let mut responder = Encrypt::new_split(key, false, &transcript).unwrap();
+    let forward = initiator.enc(MESSAGE);
+    let backward = responder.enc(MESSAGE);
+    assert_eq!(
+        bin2hex(&forward),
+        "64a8d549a67f8e8b7cc9e4b2c3ba25d1bff308e9a4507450b36274129014fb1063cb86c840936f"
+    );
+    assert_eq!(
+        bin2hex(&backward),
+        "e33486841a15f03658065ff35e66f00578e72790bd978c104268f9bf5129e2821805cacd635272"
+    );
+    let mut forward = hbb_common::bytes::BytesMut::from(forward.as_slice());
+    let mut backward = hbb_common::bytes::BytesMut::from(backward.as_slice());
+    responder.dec(&mut forward).unwrap();
+    initiator.dec(&mut backward).unwrap();
+    assert_eq!(&forward[..], MESSAGE);
+    assert_eq!(&backward[..], MESSAGE);
+}
+
+#[test]
+fn password_storage_keeps_legacy_and_current_formats() {
+    use hbb_common::password_security::symmetric_crypt;
+
+    let mut key_bytes = hbb_common::get_uuid();
+    key_bytes.resize(crypto_secretbox::KEYBYTES, 0);
+    let key = crypto_secretbox::Key::from_bytes(&key_bytes).unwrap();
+    let nonce = crypto_secretbox::Nonce::from_bytes([0; crypto_secretbox::NONCEBYTES]);
+    let legacy = crypto_secretbox::seal(MESSAGE, &nonce, &key);
+    assert_eq!(symmetric_crypt(&legacy, false).unwrap(), MESSAGE);
+
+    let current = symmetric_crypt(MESSAGE, true).unwrap();
+    assert_eq!(current[0], 1);
+    assert_eq!(
+        current.len(),
+        1 + crypto_secretbox::NONCEBYTES + MESSAGE.len() + crypto_secretbox::MACBYTES
+    );
+    assert_eq!(symmetric_crypt(&current, false).unwrap(), MESSAGE);
+}
