@@ -9,8 +9,7 @@ FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866
 # Map Docker TARGETARCH to the musl Rust target so arm64 builds produce aarch64 binaries
 # (s6-overlay stage already uses this mapping for its own arch selection).
 ARG TARGETARCH
-# Optional trusted commit timestamp for deterministic Rust build metadata. When
-# omitted, hbb_common emits "unknown" rather than reading the wall clock.
+# Optional reproducible image timestamp; CI uses a stable value for layer reuse.
 ARG SOURCE_DATE_EPOCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools sqlite3 perl && rm -rf /var/lib/apt/lists/*
@@ -50,6 +49,9 @@ RUN rm -f /tmp/dummy.db && \
 # Copy actual source
 COPY server/src ./src
 
+# Keep Rust-specific metadata out of the expensive dependency layer. Local builds
+# may still supply SOURCE_DATE_EPOCH directly; without either argument the date is unknown.
+ARG RUST_BUILD_EPOCH
 # Build the server binaries for the selected musl target (including rustdesk-utils for key generation)
 ENV DATABASE_URL=sqlite:///tmp/dummy.db
 RUN case "${TARGETARCH}" in \
@@ -57,7 +59,10 @@ RUN case "${TARGETARCH}" in \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported TARGETARCH: ${TARGETARCH}" && exit 1 ;; \
      esac && \
-     if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi && \
+     if [ -n "${RUST_BUILD_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH="$RUST_BUILD_EPOCH"; \
+     elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi && \
+     # Copied sources can be older than cached dummy targets: force Cargo to see real source changes.
+     find src -type f -exec touch {} + && \
      cargo build --locked --release --target ${RUST_TARGET} --bin hbbs --bin hbbr --bin rustdesk-utils && \
     # Stage the binaries at arch-independent paths so the final stage can COPY them
     # without re-deriving the musl target. Mirrors what `cargo install` does.
@@ -75,9 +80,10 @@ RUN apk add --no-cache gcc musl-dev
 
 WORKDIR /build/api
 
-# Copy source and use the checked-in module lock metadata.
-COPY api ./
+# Cache dependency downloads independently of API source changes.
+COPY api/go.mod api/go.sum ./
 RUN go mod download
+COPY api ./
 
 # Build the API binary
 RUN CGO_ENABLED=1 GOOS=linux go build -ldflags "-s -w" -o apimain ./cmd/apimain.go
