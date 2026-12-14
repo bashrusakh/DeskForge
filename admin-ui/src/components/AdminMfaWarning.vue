@@ -36,7 +36,7 @@ watch([adminId, retry], async ([id], _, onCleanup) => {
   loadError.value = false
   if (!id) return
   try {
-    const res = await request({ url: '/user/2fa', method: 'get', skipErrorMessage: true })
+    const res = await request({ url: '/user/2fa', method: 'get', skipErrorMessage: true, skipAuthRedirect: true })
     if (!active) return
     const data = res?.data
     if (!data || !['enabled', 'required', 'configured'].every(key => typeof data[key] === 'boolean')) {
