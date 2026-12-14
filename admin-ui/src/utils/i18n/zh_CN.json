@@ -1987,5 +1987,14 @@
   },
   "ProfilePopupBlocked": {
     "One": "请允许此站点打开弹出窗口，然后重试连接。"
+  },
+  "HistoryCreatedRange": {
+    "One": "创建时间（本地时间）"
+  },
+  "HistoryRangeFrom": {
+    "One": "开始（含）"
+  },
+  "HistoryRangeTo": {
+    "One": "结束（不含）"
   }
 }
