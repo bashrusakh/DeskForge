@@ -194,6 +194,11 @@ const cases = [
     ]
   }
 ];
+cases.push(
+  { paths: ['api/service/user.go'], want: ['go', 'rust', 'ui', 'amd64', 'arm64'] },
+  { paths: ['api/go.sum'], want: ['go', 'rust', 'ui', 'amd64', 'arm64'] },
+  { paths: ['api/http/middleware/rustauth.go'], want: ['go', 'rust', 'ui', 'amd64', 'arm64'] }
+);
 for (const { paths, full, want } of cases) {
   test(JSON.stringify({ paths, full }), () => {
     const flags = classify(paths, full);

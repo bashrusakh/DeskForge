@@ -106,8 +106,10 @@ the classification and each applicable job, including explicit platform no-ops.
 After this workflow is merged and validated, use CI gate as the required status
 check. Do not remove the existing requirements before the new gate is available.
 
-Main pushes retain full source checks on the merged commit, then build and test
-each native image by digest before promoting the multi-platform manifest. One
+Main pushes (except documentation/Renovate-only changes) retain full source
+checks on the merged commit, then build and test
+each native image by digest, including AMD64 browser tests, before promoting
+the multi-platform manifest. One
 main run can execute while only the newest pending run is retained; the running
 publication is not cancelled. A daily scheduled run and manual dispatch run
 full validation without publishing. Existing protection against stale latest

@@ -25,6 +25,8 @@ export function classify(paths, forceFull = false) {
     if (path.startsWith("api/") || /^(go\.mod|go\.work|go\.work\.sum)$/.test(path)) {
       enable("go", "ui", "amd64", "arm64");
       if (/^(go\.mod|go\.work|go\.work\.sum)$/.test(path) ||
+          /^api\/(config|http\/middleware|http\/router|lib\/jwt)\//.test(path) ||
+          /^api\/(cmd\/apimain\.go|go\.(mod|sum)|service\/(user|oauth|mfa)\.go|model\/(user|userToken)\.go|utils\/secretcrypt\.go)$/.test(path) ||
           /(^|\/)(auth|jwt|login|key|crypto|config|mfa|token|password)[^/]*(\/|\.|$)/i.test(path)) enable("rust");
       continue;
     }

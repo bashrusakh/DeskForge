@@ -3,29 +3,13 @@ name: Build
 on:
   push:
     branches: [main]
-    paths:
-      - "api/**"
-      - "admin-ui/**"
-      - "server/**"
-      - "libs/**"
-      - "go.mod"
-      - "go.work"
-      - "go.work.sum"
-      - "rust-toolchain.toml"
-      - ".node-version"
-      - "docker/**"
-      - ".dockerignore"
-      - "Dockerfile"
-      - "docker-compose.yml"
-      - "docker-compose.yaml"
-      - "compose.yml"
-      - "compose.yaml"
-      - "compose.standalone.yaml"
-      - ".env.example"
-      - "install.sh"
-      - "tests/**"
-      - ".github/workflows/**"
-      - ".github/scripts/**"
+    paths-ignore:
+      - "README.md"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - "AGENTS.md"
+      - "docs/**/*.md"
+      - "github-build/**/*.md"
       - "renovate.json"
   # Required checks must run even for documentation-only pull requests.
   pull_request:
@@ -425,6 +409,26 @@ jobs:
           docker pull --platform "linux/$PLATFORM" "$image"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$PLATFORM"
           bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$image"
+      - name: Tag staged AMD64 image for browser tests
+        if: ${{ matrix.platform == 'amd64' }}
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: docker tag "ghcr.io/bashrusakh/deskforge@$DIGEST" deskforge:ci
+      - name: Install Chromium browser test dependencies
+        if: ${{ matrix.platform == 'amd64' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/webclient-venv"
+          "$RUNNER_TEMP/webclient-venv/bin/python" -m pip install playwright==1.66.0
+          "$RUNNER_TEMP/webclient-venv/bin/python" -m playwright install --with-deps chromium
+          if ! command -v nginx >/dev/null; then
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+      - name: WebClient MFA browser integration
+        if: ${{ matrix.platform == 'amd64' }}
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/webclient-venv/bin/activate"
+          bash tests/webclient_mfa_browser.sh
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -524,18 +528,17 @@ jobs:
             exit 1
           fi
           if [ "$main_sha" != "$GITHUB_SHA" ]; then
+            # Keep the publication trigger and stale-input policy conservative:
+            # only known documentation and Renovate config cannot affect images.
+            # Do not let process-substitution hide a failed git diff.
+            git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha" > "$RUNNER_TEMP/newer-paths"
             changed_image_inputs=0
             while IFS= read -r -d '' path; do
               case "$path" in
-                api/*|admin-ui/*|server/*|libs/*|docker/*|.github/workflows/*|\
-                go.mod|go.work|go.work.sum|rust-toolchain.toml|.node-version|.dockerignore|Dockerfile|\
-                docker-compose.yml|docker-compose.yaml|compose.yml|compose.yaml|compose.standalone.yaml|\
-                .env.example|install.sh|tests/*|.github/scripts/*)
-                  changed_image_inputs=1
-                  break
-                  ;;
+                README.md|CHANGELOG.md|CONTRIBUTING.md|AGENTS.md|docs/*.md|github-build/*.md|renovate.json) ;;
+                *) changed_image_inputs=1; break ;;
               esac
-            done < <(git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha")
+            done < "$RUNNER_TEMP/newer-paths"
             if [ "$changed_image_inputs" -eq 1 ]; then
               echo "main advanced with image inputs to $main_sha; refusing stale $GITHUB_SHA"
               exit 1
