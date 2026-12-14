@@ -2052,5 +2052,62 @@
   },
   "MFARegenerateNotice": {
     "One": "Replace all existing recovery codes? This signs out all API sessions."
+  },
+  "ProfileSettings": {
+    "One": "My profile"
+  },
+  "ProfileDetails": {
+    "One": "Account details"
+  },
+  "ProfileDisplayName": {
+    "One": "Display name"
+  },
+  "ProfileEmail": {
+    "One": "Email"
+  },
+  "ProfilePasswordHelp": {
+    "One": "Manage the local password used to sign in to your account."
+  },
+  "ProfileSignInMethods": {
+    "One": "Connected sign-in methods"
+  },
+  "ProfileSignInMethodsHelp": {
+    "One": "Connect or disconnect an external identity provider. Refresh after completing sign-in in another window."
+  },
+  "ProfileProvidersLoading": {
+    "One": "Loading sign-in methods…"
+  },
+  "ProfileProvidersError": {
+    "One": "Could not load sign-in methods. Refresh to try again."
+  },
+  "ProfileNoProviders": {
+    "One": "No providers configured"
+  },
+  "ProfileNoProvidersHelp": {
+    "One": "External identity providers are configured by your administrator."
+  },
+  "ProfileProviderConnected": {
+    "One": "Connected"
+  },
+  "ProfileProviderDisconnected": {
+    "One": "Not connected"
+  },
+  "ProfileConnectProvider": {
+    "One": "Connect"
+  },
+  "ProfileDisconnectProvider": {
+    "One": "Disconnect"
+  },
+  "ProfileDisconnectConfirm": {
+    "One": "Disconnect {provider} from your account?"
+  },
+  "ProfileFirstPasswordHelp": {
+    "One": "Setting your first local password requires a recent sign-in and signs you out."
+  },
+  "ProfileProviderRecentLogin": {
+    "One": "Connecting or disconnecting a provider requires a recent sign-in. If the server asks you to sign in again, sign out and sign in before retrying."
+  },
+  "ProfilePopupBlocked": {
+    "One": "Allow pop-ups for this site and try connecting again."
   }
 }

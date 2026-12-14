@@ -1935,5 +1935,62 @@
   },
   "MFARegenerateNotice": {
     "One": "Заменить все резервные коды? Все сеансы API будут отозваны."
+  },
+  "ProfileSettings": {
+    "One": "Мой профиль"
+  },
+  "ProfileDetails": {
+    "One": "Учётная запись"
+  },
+  "ProfileDisplayName": {
+    "One": "Отображаемое имя"
+  },
+  "ProfileEmail": {
+    "One": "Email"
+  },
+  "ProfilePasswordHelp": {
+    "One": "Управление локальным паролем для входа в учётную запись."
+  },
+  "ProfileSignInMethods": {
+    "One": "Подключённые способы входа"
+  },
+  "ProfileSignInMethodsHelp": {
+    "One": "Подключайте и отключайте внешних провайдеров входа. Обновите список после завершения входа в другом окне."
+  },
+  "ProfileProvidersLoading": {
+    "One": "Загрузка способов входа…"
+  },
+  "ProfileProvidersError": {
+    "One": "Не удалось загрузить способы входа. Обновите список."
+  },
+  "ProfileNoProviders": {
+    "One": "Провайдеры не настроены"
+  },
+  "ProfileNoProvidersHelp": {
+    "One": "Внешних провайдеров входа настраивает администратор."
+  },
+  "ProfileProviderConnected": {
+    "One": "Подключён"
+  },
+  "ProfileProviderDisconnected": {
+    "One": "Не подключён"
+  },
+  "ProfileConnectProvider": {
+    "One": "Подключить"
+  },
+  "ProfileDisconnectProvider": {
+    "One": "Отключить"
+  },
+  "ProfileDisconnectConfirm": {
+    "One": "Отключить {provider} от вашей учётной записи?"
+  },
+  "ProfileFirstPasswordHelp": {
+    "One": "Для установки первого локального пароля необходимо недавно войти в учётную запись; после установки потребуется повторный вход."
+  },
+  "ProfileProviderRecentLogin": {
+    "One": "Для подключения или отключения провайдера требуется недавний вход. Если сервер требует повторной аутентификации, выйдите и войдите снова, затем повторите действие."
+  },
+  "ProfilePopupBlocked": {
+    "One": "Разрешите всплывающие окна для этого сайта и повторите подключение."
   }
 }

@@ -541,8 +541,14 @@ func (us *UserService) GenerateUsernameByOauth(name string) string {
 
 // UserThirdsByUserId
 func (us *UserService) UserThirdsByUserId(userId uint) (res []*model.UserThird) {
-	DB.Where("user_id = ?", userId).Find(&res)
+	res, _ = us.UserThirdsByUserIdChecked(userId)
 	return res
+}
+
+func (us *UserService) UserThirdsByUserIdChecked(userId uint) ([]*model.UserThird, error) {
+	res := make([]*model.UserThird, 0)
+	err := DB.Where("user_id = ?", userId).Find(&res).Error
+	return res, err
 }
 
 func (us *UserService) UserThirdInfo(userId uint, op string) *model.UserThird {
