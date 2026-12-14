@@ -9,7 +9,7 @@
       </template>
     </page-header>
     <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="80px">
+      <el-form inline label-width="80px" @submit.prevent="handlerQuery">
         <el-form-item :label="T('Owner')">
           <el-select v-model="listQuery.user_id" clearable>
             <el-option
@@ -21,7 +21,7 @@
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button native-type="submit">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
@@ -76,11 +76,12 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.id ? T('Create') : T('Update')"
         width="800"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px" :disabled="submitting" @submit.prevent="submit">
         <el-form-item :label="T('Owner')" prop="user_id" required>
           <el-select v-model="formData.user_id">
             <el-option
@@ -136,6 +137,7 @@
     del,
     formVisible,
     formData,
+    submitting,
     toEdit,
     toAdd,
     submit,

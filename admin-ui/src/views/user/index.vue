@@ -10,12 +10,12 @@
       </template>
     </page-header>
     <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="80px">
+      <el-form inline label-width="80px" @submit.prevent="handlerQuery">
         <el-form-item :label="T('Username')">
           <el-input v-model="listQuery.username"></el-input>
         </el-form-item>
         <el-form-item>
-          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button native-type="submit">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
