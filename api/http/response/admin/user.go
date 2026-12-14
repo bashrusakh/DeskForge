@@ -39,13 +39,20 @@ type ShareGroupItem struct {
 	Type int    `json:"type"`
 }
 
+type MFAEnrollmentPayload struct {
+	Secret string `json:"secret"`
+	QR     string `json:"qr"`
+	Proof  string `json:"proof"`
+}
+
 type MFAChallengePayload struct {
-	MFARequired bool   `json:"mfa_required"`
-	Challenge   string `json:"challenge"`
+	MFARequired bool                  `json:"mfa_required"`
+	Challenge   string                `json:"challenge"`
+	Enrollment  *MFAEnrollmentPayload `json:"enrollment,omitempty"`
 }
 
 // LoginResult documents the two alternative first-factor response payloads.
-// When mfa_required is true, only that flag and challenge are returned.
+// When mfa_required is true, no token is returned; required setup includes enrollment.
 // Otherwise the response is a LoginPayload with an access token.
 type LoginResult struct {
 	LoginPayload
@@ -55,8 +62,16 @@ type LoginResult struct {
 type MFAStatusPayload struct {
 	Enabled    bool `json:"enabled"`
 	Configured bool `json:"configured"`
+	Required   bool `json:"required"`
 }
 
 type MFARecoveryPayload struct {
 	RecoveryCodes []string `json:"recovery_codes"`
+}
+
+// MFAVerifyResult documents the alternative login and enrollment responses.
+// Enrollment returns only recovery codes, never an access token.
+type MFAVerifyResult struct {
+	LoginPayload
+	MFARecoveryPayload
 }

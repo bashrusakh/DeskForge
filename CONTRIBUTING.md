@@ -108,10 +108,12 @@ classifier uses the actual PR merge commit's first parent and has regression tes
 PR source checks run in parallel. Native Docker AMD64 and ARM64 jobs start
 only after all applicable source checks succeed; failed source checks skip
 both image builds. Native architectures still run in parallel with each other.
-Across PRs, heavy Docker builds have one active job per architecture and a FIFO
-queue of up to 100 pending jobs per architecture. This preserves slots for
-short checks on the shared runner pool; different PRs never supersede one
-another. Workflow-level cancellation still removes obsolete runs of the same
+Across PRs, heavy Docker builds use two stable PR-number lanes per architecture,
+each with one active job and a queue of up to 100 pending jobs. Even PR numbers
+use the original build group and odd numbers use a second group. Lanes are
+independent, not a work-stealing pool, so an idle lane does not drain another
+lane's queue. This preserves slots for short checks; different PRs do not
+supersede one another while queue capacity remains. Workflow-level cancellation still removes obsolete runs of the same
 PR. No-op checks and manual validation bypass the PR Docker queues. Release
 builds use their own latest-wins workflow group. This trades individual PR
 Docker latency for shared CI responsiveness; if a queue fills, GitHub cancels
@@ -122,8 +124,15 @@ the classification and each applicable job, including explicit platform no-ops.
 After this workflow is merged and validated, use CI gate as the required status
 check. Do not remove the existing requirements before the new gate is available.
 
-Main pushes (except known metadata/Renovate-only changes) retain full source
-checks on the merged commit, then build and test
+Automatic main pushes (except known metadata/Renovate-only changes) first
+pass the release-debounce environment. Configure its **Wait timer to 3 minutes**
+in repository Settings > Environments; the timer is repository configuration,
+not YAML. No secrets, reviewers or custom protection rules are needed.
+The wait does not allocate a runner; `deployment: false` avoids deployment
+records. If the environment has not been configured, there is no actual delay.
+PR checks and manual dispatch bypass this gate. A newer release cancels the
+previous waiting/running release through the existing concurrency group.
+Main releases retain full source checks on the merged commit, then build and test
 each native image by digest, including AMD64 browser tests, before promoting
 the multi-platform manifest. Latest wins: a newer release run cancels the
 previous running/pending release, including compilation and publication steps.
@@ -137,6 +146,13 @@ cache exports. To retry, dispatch Build on main with publish=true, not an old
 run's re-run button. Manual dispatch defaults to validation without publication;
 publication is rejected outside main. Scheduled CI is disabled.
 
+Host Go checks use an independent `go-ci-v1` cache for module downloads and
+compiler artifacts, with actual toolchain/runner image identity, workspace
+dependency hashes and fallback restore keys. Only successful Go checks write
+this cache; Admin UI uses setup-go without its built-in cache. The manifest
+validates both restored trees, and a new generation repairs partial caches or
+adds newly downloaded modules. Exact valid hits with no new modules avoid
+re-uploading. This cache is separate from the Alpine Docker caches.
 Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
 suite). Both server/target and libs/hbb_common/target are cached by rust-cache;
 workspace crates are not intentionally reused. Admin UI uses the npm download

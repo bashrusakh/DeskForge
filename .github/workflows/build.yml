@@ -37,8 +37,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
 
 jobs:
+  release-wait:
+    name: Automatic release debounce
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    # Configure the 3-minute wait timer in repository Settings > Environments.
+    # GitHub waits before allocating a runner; do not create deployment records.
+    environment:
+      name: release-debounce
+      deployment: false
+    steps:
+      - run: echo "Automatic release debounce completed"
+
   changes:
     name: Classify CI changes
+    needs: release-wait
+    if: >-
+      ${{ !cancelled() &&
+          ((github.event_name == 'push' && needs.release-wait.result == 'success') ||
+           (github.event_name != 'push' && needs.release-wait.result == 'skipped')) }}
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.diff.outputs.go }}
@@ -48,6 +65,7 @@ jobs:
       amd64: ${{ steps.diff.outputs.amd64 }}
       arm64: ${{ steps.diff.outputs.arm64 }}
       validate_config: ${{ steps.diff.outputs.validate_config }}
+      docker-lane: ${{ steps.diff.outputs.docker-lane }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,10 +78,13 @@ jobs:
         run: |
           node --test .github/scripts/classify-ci.test.mjs
           bash .github/scripts/go-docker-cache.test.sh
+          bash .github/scripts/go-ci-cache.test.sh
+          sh .github/scripts/rust-sccache.test.sh
       - name: Classify changes
         id: diff
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           FULL_CI: ${{ github.event_name != 'pull_request' }}
         run: node .github/scripts/classify-ci.mjs
 
@@ -110,16 +131,66 @@ jobs:
         if: ${{ needs.changes.outputs.go == 'true' }}
         with:
           go-version-file: api/go.mod
-          cache: true
-          cache-dependency-path: |
-            api/go.sum
-            go.work.sum
+          cache: false
+      - name: Identify Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        id: go-ci-cache
+        env:
+          DEPS: ${{ hashFiles('go.mod', 'go.sum', 'go.work', 'go.work.sum', 'api/go.mod', 'api/go.sum') }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/go-ci-cache.sh key "$DEPS" >> "$GITHUB_OUTPUT"
+      - name: Restore Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        id: go-ci-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-ci-cache.outputs.mod }}
+            ${{ steps.go-ci-cache.outputs.build }}
+            .ci-go-cache/manifest
+          key: ${{ steps.go-ci-cache.outputs.key }}
+          restore-keys: |
+            ${{ steps.go-ci-cache.outputs.prefix }}-
+            ${{ steps.go-ci-cache.outputs.toolchain-prefix }}-
+      - name: Inspect restored Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        id: go-ci-plan
+        env:
+          MOD: ${{ steps.go-ci-cache.outputs.mod }}
+          BUILD: ${{ steps.go-ci-cache.outputs.build }}
+          PREFIX: ${{ steps.go-ci-cache.outputs.prefix }}
+          MATCHED: ${{ steps.go-ci-restore.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/go-ci-cache.sh plan "$MOD" "$BUILD" ../.ci-go-cache/manifest "$PREFIX" "$MATCHED" >> "$GITHUB_OUTPUT"
       - run: go test ./...
         if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go vet ./...
         if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go build -o /tmp/deskforge-apimain ./cmd/apimain.go
         if: ${{ needs.changes.outputs.go == 'true' }}
+      - name: Validate populated Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        id: go-ci-final
+        env:
+          MOD: ${{ steps.go-ci-cache.outputs.mod }}
+          BUILD: ${{ steps.go-ci-cache.outputs.build }}
+          NEEDS_SAVE: ${{ steps.go-ci-plan.outputs.needs-save }}
+          OLD_MODULES: ${{ steps.go-ci-plan.outputs.modules }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/go-ci-cache.sh finalize "$MOD" "$BUILD" ../.ci-go-cache/manifest "$NEEDS_SAVE" "$OLD_MODULES" >> "$GITHUB_OUTPUT"
+      - name: Save populated Go CI cache
+        if: ${{ needs.changes.outputs.go == 'true' && steps.go-ci-final.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ${{ steps.go-ci-cache.outputs.mod }}
+            ${{ steps.go-ci-cache.outputs.build }}
+            .ci-go-cache/manifest
+          key: ${{ steps.go-ci-cache.outputs.key }}
 
   installer:
     needs: changes
@@ -161,10 +232,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: api/go.mod
-          cache: true
-          cache-dependency-path: |
-            api/go.sum
-            go.work.sum
+          # UI helpers must not publish incomplete Go checks caches.
+          cache: false
       - run: node --test tests/*.test.mjs
       - run: node --test ../tests/webclient-mfa.test.mjs
 
@@ -235,7 +304,8 @@ jobs:
           ((needs.changes.outputs.rust == 'true' && needs.rust.result == 'success') ||
            (needs.changes.outputs.rust == 'false' && needs.rust.result == 'skipped')) &&
           contains(fromJSON('["true","false"]'), needs.changes.outputs.amd64) &&
-          contains(fromJSON('["true","false"]'), needs.changes.outputs.arm64) }}
+          contains(fromJSON('["true","false"]'), needs.changes.outputs.arm64) &&
+          contains(fromJSON('["build","build-1"]'), needs.changes.outputs.docker-lane) }}
     name: ${{ matrix.check_name }}
     strategy:
       fail-fast: false
@@ -249,11 +319,11 @@ jobs:
             runner: ubuntu-24.04-arm
             check_name: Docker ARM64 build and health
             image: deskforge:arm64-ci
-    # Reserve shared Free-plan capacity for short CI jobs. Each architecture
-    # has one heavy PR build; unlike readiness, distinct PRs must not be dropped.
+    # Two stable PR-number lanes per architecture reserve shared runner capacity.
+    # Keep the original 'build' lane so older queued jobs share the same limit.
     # No-op checks and manual validation must not wait behind unrelated PR builds.
     concurrency:
-      group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && 'build' || github.run_id }}
+      group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && needs.changes.outputs.docker-lane || github.run_id }}
       cancel-in-progress: false
       queue: max
     runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs[matrix.platform] == 'true' && matrix.runner || 'ubuntu-24.04' }}
@@ -292,9 +362,17 @@ jobs:
         with:
           builder: ${{ steps.buildx.outputs.name }}
           platform: ${{ matrix.platform }}
+      # Set repository Actions variable DESKFORGE_SCCACHE=0 to bypass this cache.
+      - name: Configure optional Rust compiler cache
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        uses: ./.github/actions/rust-sccache
       - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        env:
+          DESKFORGE_SCCACHE_CONFIG: ${{ env.DESKFORGE_SCCACHE_CONFIG }}
         with:
+          secret-envs: deskforge_sccache=DESKFORGE_SCCACHE_CONFIG
           context: .
           file: docker/Dockerfile
           platforms: linux/${{ matrix.platform }}
@@ -451,10 +529,18 @@ jobs:
         with:
           builder: ${{ steps.buildx.outputs.name }}
           platform: ${{ matrix.platform }}
+      # Set repository Actions variable DESKFORGE_SCCACHE=0 to bypass this cache.
+      - name: Configure optional Rust compiler cache
+        if: ${{ vars.DESKFORGE_SCCACHE != '0' }}
+        continue-on-error: true
+        uses: ./.github/actions/rust-sccache
       - name: Build and stage by digest
         id: build
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        env:
+          DESKFORGE_SCCACHE_CONFIG: ${{ env.DESKFORGE_SCCACHE_CONFIG }}
         with:
+          secret-envs: deskforge_sccache=DESKFORGE_SCCACHE_CONFIG
           context: .
           file: docker/Dockerfile
           platforms: linux/${{ matrix.platform }}
