@@ -67,6 +67,7 @@
         <span>{{ T('or login in with') }}</span>
       </div>
 
+      <p v-if="!mfaChallenge && loginOptionsState === 'ready' && disablePwd && !options.length" role="status">{{ T('LoginNoMethods') }} <el-button @click="loadLoginOptions(false)">{{ T('Retry') }}</el-button></p>
       <div v-if="!mfaChallenge && loginOptionsState === 'ready'" class="oidc-options">
         <div v-for="(option, index) in options" :key="index" class="oidc-option">
           <el-button :disabled="loginBusy" @click="handleOIDCLogin(option.name)" class="oidc-btn">
