@@ -11,11 +11,16 @@ export const connectByClient = (id) => {
   const a = document.createElement('a')
   a.href = `rustdesk://${target}`
   a.target = '_self'
-  a.click()
 
-  // Visibility is not proof of installation or a successful connection.
-  // Provide only conditional advice, never assert the client is missing.
+  // Register before dispatch so a visibility change during protocol launch
+  // is observed. Visibility is not proof of installation or connection.
   cancelLaunchHint = scheduleNativeLaunchHint(document, () => {
     ElMessage.info(T('RustDeskClientLaunchHint'))
   })
+  try {
+    a.click()
+  } catch {
+    cancelLaunchHint()
+    ElMessage.info(T('RustDeskClientLaunchHint'))
+  }
 }

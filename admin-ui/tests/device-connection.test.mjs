@@ -55,3 +55,9 @@ test('dashboard connection and device/contact filters use the same normalizer', 
     assert.ok(locale.RustDeskClientLaunchHint.One)
   }
 })
+
+test('native launch registers the hint before dispatch and cleans up on dispatch failure', () => {
+  const source = readFileSync(new URL('../src/utils/peer.js', import.meta.url), 'utf8')
+  assert.ok(source.indexOf('cancelLaunchHint = scheduleNativeLaunchHint(') < source.indexOf('a.click()'))
+  assert.match(source, /try \{\s+a.click\(\)\s+\} catch \{\s+cancelLaunchHint\(\)/)
+})
