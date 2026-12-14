@@ -16,6 +16,13 @@
         <el-form-item :label="T('Hostname')">
           <el-input v-model="listQuery.hostname" clearable/>
         </el-form-item>
+        <el-form-item :label="T('Status')" label-width="auto">
+          <el-select v-model="listQuery.presence" clearable :value-on-clear="null">
+            <el-option value="online" :label="T('DeviceOnline')"/>
+            <el-option value="offline" :label="T('DeviceOffline')"/>
+            <el-option value="unknown" :label="T('DashboardUnknown')"/>
+          </el-select>
+        </el-form-item>
         <el-form-item :label="T('LastOnlineTime')">
           <el-select v-model="listQuery.time_ago" clearable>
             <el-option
@@ -29,10 +36,15 @@
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
     <page-section class="list-body" :title="T('MyDevices')" :subtitle="T('RecordCount', { count: listRes.total })">
+      <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
+        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
+        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+      </div>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
@@ -58,6 +70,7 @@
           row-key="id"
           :columns="[
             { prop: 'id', label: 'ID', align: 'left', width: 150, slot: 'id' },
+            { label: T('Status'), align: 'left', minWidth: 140, slot: 'status' },
             { prop: 'cpu', label: 'CPU', align: 'left', width: 100, showOverflowTooltip: true },
             { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
             { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
@@ -73,13 +86,15 @@
             { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
       >
+        <template #status="{ row }">
+          <peer-presence :status="presence(row)"/>
+        </template>
         <template #id="{ row }">
           <copyable-text :text="row.id" />
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span> {{ row.last_online_time ? timeAgo(row.last_online_time * 1000) : '-' }}</span>
-            <span class="dot" :class="{red: timeDis(row.last_online_time) >= 60, green: timeDis(row.last_online_time)< 60}"></span>
+            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #rowActions="{ row }">
@@ -230,7 +245,8 @@
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
-  import { timeAgo } from '@/utils/time'
+  import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
@@ -243,7 +259,7 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
@@ -257,12 +273,13 @@
     page_size: 10,
     sort_by: "", sort_order: "",
     time_ago: null,
+    presence: null,
     id: '',
     hostname: '',
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const getList = createLatestListLoader(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     if (listQuery.page === 1) {
@@ -330,12 +347,6 @@
     Object.keys(formData).forEach(key => {
       formData[key] = row[key]
     })
-  }
-
-  const timeDis = (time) => {
-    let now = new Date().getTime()
-    let after = new Date(time * 1000).getTime()
-    return (now - after) / 1000
   }
 
   const timeFilters = computed(() => [
@@ -463,6 +474,7 @@
 </script>
 
 <style scoped lang="scss">
+.peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .list-query .el-select {
   --el-select-width: 180px;
 }
@@ -480,19 +492,4 @@
   align-items: center;
 }
 
-.dot {
-  width: 6px;
-  height: 6px;
-  display: block;
-  border-radius: 50%;
-  margin-left: 10px;
-
-  &.red {
-    background-color: red;
-  }
-
-  &.green {
-    background-color: green;
-  }
-}
 </style>
