@@ -2,7 +2,7 @@
   <div class="sidebar-shell" :class="{ 'is-collapsed': setting.sideIsCollapse }">
     <div class="sidebar-brand">
       <div class="brand-mark">
-        <connection-pulse status="online" />
+        <el-icon aria-hidden="true"><el-icon-connection /></el-icon>
       </div>
       <div class="brand-copy">
         <div class="brand-title">{{ setting.title }}</div>
@@ -16,13 +16,12 @@
 </template>
 <script>
   import Menus from '@/layout/components/menu/index.vue'
-  import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import { defineComponent, computed } from 'vue'
   import { useAppStore } from '@/store/app'
 
   export default defineComponent({
     name: 'GAside',
-    components: { Menus, ConnectionPulse },
+    components: { Menus },
     setup () {
       const appStore = useAppStore()
       const setting = computed(() => appStore.setting)

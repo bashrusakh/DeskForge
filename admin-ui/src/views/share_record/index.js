@@ -1,4 +1,6 @@
 import { reactive, ref } from 'vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { shareExpiry } from '@/utils/shareExpiry.mjs'
 import { batchDelete as admin_batchDelete, list as admin_list, remove as admin_remove } from '@/api/share_record'
 import { batchDelete as my_batchDelete, list as my_list, remove as my_remove } from '@/api/my/share_record'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -11,22 +13,15 @@ const apis = {
 
 export function useRepositories (api_type = 'my') {
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: 'created_at', sort_order: 'desc',
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await apis[api_type].list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list)
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -79,13 +74,13 @@ export function useRepositories (api_type = 'my') {
     }
   }
 
-  const expired = (row) => {
-    if (row.expire === 0) {
-      return false
-    }
-    const now = new Date().getTime()
-    const created_at = new Date(row.created_at).getTime()
-    return row.expire * 1000 + created_at < now
+  const expiryLabel = row => {
+    const expiry = shareExpiry(row)
+    return expiry.kind === 'forever' ? T('Forever') : expiry.label
+  }
+  const expiryTagType = row => {
+    const { kind } = shareExpiry(row)
+    return kind === 'forever' || kind === 'active' ? 'success' : 'info'
   }
 
   return {
@@ -96,6 +91,7 @@ export function useRepositories (api_type = 'my') {
     del,
     multipleSelection,
     toBatchDelete,
-    expired,
+    expiryLabel,
+    expiryTagType,
   }
 }

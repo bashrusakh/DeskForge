@@ -1,14 +1,17 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	adminReq "rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
 
@@ -58,6 +61,11 @@ func (o *Oauth) ToBind(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if err := service.AllService.UserService.RequireRecentSession(u.Id, c.GetString("token")); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	_, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
 
 	utr := service.AllService.UserService.UserThirdInfo(u.Id, f.Op)
 	if utr.Id > 0 {
@@ -72,11 +80,8 @@ func (o *Oauth) ToBind(c *gin.Context) {
 	}
 
 	service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
-		Action:   service.OauthActionTypeBind,
-		Op:       f.Op,
-		UserId:   u.Id,
-		Verifier: verifier,
-		Nonce:    nonce,
+		Action: service.OauthActionTypeBind, Op: f.Op, UserId: u.Id,
+		Verifier: verifier, Nonce: nonce, SourceSessionID: session.Id,
 	}, 5*60)
 
 	response.Success(c, gin.H{
@@ -108,12 +113,20 @@ func (o *Oauth) Confirm(c *gin.Context) {
 		return
 	}
 	v := service.AllService.OauthService.GetOauthCache(j.Code)
-	if v == nil {
+	if !global.Config.App.WebSso || v == nil || v.Op != model.OauthTypeWebauth ||
+		v.Action != service.OauthActionTypeLogin || v.UserId != 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	source, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
+	if source.Id != u.Id || session.Id == 0 || session.ExpiredAt <= time.Now().Unix() {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
 	v.UserId = u.Id
+	v.InheritedAuthenticatedAt = &session.AuthenticatedAt
+	v.SourceSessionID = session.Id
 	if !service.AllService.OauthService.UpdatePendingOauthLogin(j.Code, v) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
@@ -143,23 +156,23 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	oauthService := service.AllService.OauthService
-	oauthCache := oauthService.GetOauthCache(j.Code)
-	if oauthCache == nil || oauthCache.Action != service.OauthActionTypeLogin || oauthCache.UserId != 0 || oauthCache.OpenId == "" {
+	user := service.AllService.UserService.CurUser(c)
+	source, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
+	if source.Id != user.Id || session.Id == 0 || session.ExpiredAt <= time.Now().Unix() {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
+	if err := service.AllService.UserService.RequireRecentSession(user.Id, c.GetString("token")); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	oauthCache, err := service.AllService.OauthService.BindPendingOauthLogin(j.Code, user.Id, session)
+	if errors.Is(err, service.ErrOauthHandoffExpired) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
-	oauthUser := oauthCache.ToOauthUser()
-	user := service.AllService.UserService.CurUser(c)
-	err = oauthService.BindOauthUser(user.Id, oauthUser, oauthCache.Op)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "BindFail"))
-		return
-	}
-
-	oauthCache.UserId = user.Id
-	if !oauthService.UpdatePendingOauthLogin(j.Code, oauthCache) {
-		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
 	response.Success(c, oauthCache)
@@ -184,12 +197,16 @@ func (o *Oauth) Unbind(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if err := service.AllService.UserService.RequireRecentSession(u.Id, c.GetString("token")); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	utr := service.AllService.UserService.UserThirdInfo(u.Id, f.Op)
 	if utr.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err = service.AllService.OauthService.UnBindOauthUser(u.Id, f.Op)
+	err = service.AllService.OauthService.UnbindOauthUserFromSession(u.Id, c.GetString("token"), f.Op)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -237,6 +254,10 @@ func (o *Oauth) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if f.ClientSecret == "" {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
@@ -279,7 +300,11 @@ func (o *Oauth) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.OauthService.List(query.Page, query.PageSize, nil)
+	res, err := service.AllService.OauthService.ListChecked(query.Page, query.PageSize, nil)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load providers")
+		return
+	}
 	response.Success(c, res)
 }
 
@@ -307,6 +332,17 @@ func (o *Oauth) Update(c *gin.Context) {
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
+		return
+	}
+	existing := service.AllService.OauthService.InfoById(f.Id)
+	if existing.Id == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	// The response intentionally never returns the secret. An empty update
+	// leaves the stored secret intact; GORM Updates skips zero-value strings.
+	if f.ClientSecret == "" && existing.ClientSecret == "" {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
 	u := f.ToOauth()
@@ -343,7 +379,7 @@ func (o *Oauth) Delete(c *gin.Context) {
 	}
 	u := service.AllService.OauthService.InfoById(f.Id)
 	if u.Id > 0 {
-		// AU-L-007: не удаляем провайдер, если через него привязаны аккаунты —
+		// Не удаляем провайдер, если через него привязаны аккаунты —
 		// иначе у этих пользователей пропадёт способ входа. Сначала отвязать.
 		if bound := service.AllService.OauthService.CountBoundUsers(u.Op); bound > 0 {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+

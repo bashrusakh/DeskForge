@@ -1,12 +1,10 @@
 <template>
   <div class="security-page">
     <page-header
-        title="API Tokens"
-        subtitle="Review active user API sessions, expiry state, and revoke stale tokens."
-        eyebrow="Security"
-        pulse="warning"
+:title="T('ApiSessionsTitle')"
+        :subtitle="T('ApiSessionsHelp')"
     />
-    <page-section class="list-query" title="Filters" subtitle="Filter token sessions by owner before revoking individual or selected tokens.">
+    <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="80px">
         <el-form-item :label="T('User')">
           <el-select v-model="listQuery.user_id" clearable>
@@ -23,36 +21,45 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="API Tokens" :subtitle="`${listRes.total} tokens`">
+    <page-section class="list-body" :title="T('ApiSessionsTitle')" :subtitle="listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
-            {{ T('Logout') }} ({{ selected.length }})
+          <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
+            {{ T('RevokeSession') }} ({{ selected.length }})
           </el-button>
         </template>
       </actions-toolbar>
       <data-table
+          :error="listRes.error"
+          @retry="getList"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'created_at', order: 'descending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'id', align: 'center', width: 100 },
+            { prop: 'id', label: 'ID', align: 'center', width: 100 },
             { label: T('Owner'), align: 'center', slot: 'owner' },
             { label: T('Token'), align: 'center', slot: 'token' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('ExpireTime'), align: 'center', slot: 'expire' }
-          ]"
+            { prop: 'expired_at', label: T('ExpireTime'), align: 'center', slot: 'expire' },
+            { label: T('Actions'), width: 160, slot: 'actions' }
+          ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">
-          <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
+          <span v-if="row.user_id"><el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username || '#' + row.user_id }}</el-tag></span>
         </template>
         <template #token="{ row }">
-          <span> {{ maskToken(row.token) }} </span>
+          <span> {{ row.token || '—' }} </span>
         </template>
         <template #expire="{ row }">
-          <el-tag :type="expired(row)?'info':'success'">{{ row.expired_at ? new Date(row.expired_at * 1000).toLocaleString() : '-' }}</el-tag>
+          <div>{{ sessionExpiry(row.expired_at).date?.toLocaleString() || '—' }}</div>
+          <el-tag :type="expiryTagType(row)">{{ T(expiryLabelKey(row)) }}</el-tag>
+        </template>
+        <template #actions="{ row }">
+          <el-button type="danger" link @click="del(row)">{{ T('RevokeSession') }}</el-button>
         </template>
       </data-table>
     </page-section>
@@ -73,9 +80,11 @@
   import { loadAllUsers } from '@/global'
   import { useRepositories } from '@/views/user/token.js'
   import { T } from '@/utils/i18n'
+  import { sessionExpiry } from '@/utils/sessionExpiry.mjs'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
@@ -90,19 +99,20 @@
     batchDelete,
   } = useRepositories()
 
+  const sortFields = ["created_at","expired_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)
 
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
-  const maskToken = (token) => {
-    return token.slice(0, 4) + '****' + token.slice(-4)
-  }
-  const expired = (row) => {
-    const now = new Date().getTime()
-    return row.expired_at * 1000 < now
-  }
+  const expiryLabelKey = row => ({
+    expired: 'SessionExpired',
+    current: 'SessionNotExpired',
+    unknown: 'SessionExpiryUnknown',
+  })[sessionExpiry(row.expired_at).kind]
+  const expiryTagType = row => sessionExpiry(row.expired_at).kind === 'current' ? 'success' : 'info'
 
   const multipleSelection = ref([])
   const handleSelectionChange = (val) => {

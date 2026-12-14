@@ -34,7 +34,7 @@ func (s *Jwt) GenerateToken(userId uint) string {
 			UserId: userId,
 			RegisteredClaims: jwt.RegisteredClaims{
 				ExpiresAt: jwt.NewNumericDate(time.Now().Add(s.TokenExpireDuration)),
-				ID: uuid.NewString(),
+				ID:        uuid.NewString(),
 			},
 		})
 	token, err := t.SignedString(s.Key)

@@ -47,6 +47,10 @@ type OauthCacheItem struct {
 	Email      string `json:"email"`
 	Verifier   string `json:"verifier"` // used for oauth pkce
 	Nonce      string `json:"nonce"`
+	// Internal-only provenance of session-derived authorization. Nil means independent authentication.
+	InheritedAuthenticatedAt *int64 `json:"-"`
+	SourceSessionID           uint   `json:"-"`
+	binding                  bool
 }
 
 func (oci *OauthCacheItem) ToOauthUser() *model.OauthUser {
@@ -112,7 +116,7 @@ func (os *OauthService) UpdatePendingOauthLogin(key string, item *OauthCacheItem
 			return false
 		}
 		current := raw.(*OauthCacheItem)
-		if current.Action != OauthActionTypeLogin || current.UserId != 0 || item.Action != current.Action {
+		if current.Action != OauthActionTypeLogin || current.UserId != 0 || current.binding || item.Action != current.Action || item.Op != current.Op {
 			return false
 		}
 		snapshot := *item
@@ -120,6 +124,74 @@ func (os *OauthService) UpdatePendingOauthLogin(key string, item *OauthCacheItem
 			return true
 		}
 	}
+}
+
+var ErrOauthHandoffExpired = errors.New("OAuth handoff expired or already used")
+
+// BindPendingOauthLogin reserves a provider-verified, unbound login state
+// before inserting a binding. Only the reservation owner may publish it.
+func (os *OauthService) BindPendingOauthLogin(key string, userID uint, session *model.UserToken) (*OauthCacheItem, error) {
+	return os.bindPendingOauthLogin(key, userID, session.AuthenticatedAt, session.Id, func(item *OauthCacheItem) error {
+		return os.bindOauthUserFromSession(userID, session.Id, item.ToOauthUser(), item.Op)
+	})
+}
+
+// CompleteOauthBinding consumes a profile-initiated binding after provider
+// verification. Recheck the authorizing session at the actual DB write.
+func (os *OauthService) CompleteOauthBinding(key string, oauthUser *model.OauthUser) error {
+	raw, ok := OauthCache.Load(key)
+	if !ok {
+		return ErrOauthHandoffExpired
+	}
+	item := raw.(*OauthCacheItem)
+	if item.Action != OauthActionTypeBind || item.UserId == 0 || !OauthCache.CompareAndDelete(key, raw) {
+		return ErrOauthHandoffExpired
+	}
+	return os.bindOauthUserFromSession(item.UserId, item.SourceSessionID, oauthUser, item.Op)
+}
+
+func (os *OauthService) bindOauthUserFromSession(userID, sessionID uint, oauthUser *model.OauthUser, op string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockedAccount(tx, userID); err != nil {
+			return err
+		}
+		now := time.Now()
+		session, err := validSourceSession(tx, userID, sessionID, now)
+		if err != nil || !isRecentSession(session, now.Unix()) {
+			return ErrRecentLogin
+		}
+		return os.bindOauthUserTx(tx, userID, oauthUser, op)
+	})
+}
+
+func (os *OauthService) bindPendingOauthLogin(key string, userID uint, authenticatedAt int64, sourceSessionID uint, bind func(*OauthCacheItem) error) (*OauthCacheItem, error) {
+	raw, ok := OauthCache.Load(key)
+	if !ok {
+		return nil, ErrOauthHandoffExpired
+	}
+	current := raw.(*OauthCacheItem)
+	if current.Action != OauthActionTypeLogin || current.UserId != 0 || current.binding || current.OpenId == "" || current.Op == model.OauthTypeWebauth {
+		return nil, ErrOauthHandoffExpired
+	}
+	reserved := *current
+	reserved.binding = true
+	if !OauthCache.CompareAndSwap(key, raw, &reserved) {
+		return nil, ErrOauthHandoffExpired
+	}
+	if err := bind(current); err != nil {
+		// Restore the pending state only if it still exists.
+		OauthCache.CompareAndSwap(key, &reserved, raw)
+		return nil, err
+	}
+	completed := *current
+	completed.UserId = userID
+	completed.InheritedAuthenticatedAt = &authenticatedAt
+	completed.SourceSessionID = sourceSessionID
+	// A binding approved before expiry may finish after expiry. Its DB
+	// write succeeded, so report success, but never resurrect the state.
+	// The client must start a new login if the handoff has expired.
+	OauthCache.CompareAndSwap(key, &reserved, &completed)
+	return &completed, nil
 }
 
 func (os *OauthService) SetOauthCache(key string, item *OauthCacheItem, expire uint) {
@@ -141,6 +213,9 @@ func (os *OauthService) BeginAuth(op string) (error error, state, verifier, nonc
 	verifier = ""
 	nonce = ""
 	if op == model.OauthTypeWebauth {
+		if !Config.App.WebSso {
+			return errors.New("Web SSO is disabled"), "", "", "", ""
+		}
 		url = Config.Rustdesk.ApiServer + "/admin/#/oauth/" + state
 		//url = "http://localhost:8888/admin/#/oauth/" + code
 		return nil, state, verifier, nonce, url
@@ -399,18 +474,44 @@ func (os *OauthService) UserThirdInfo(op string, openId string) *model.UserThird
 
 // BindOauthUser: Bind third party account
 func (os *OauthService) BindOauthUser(userId uint, oauthUser *model.OauthUser, op string) error {
-	utr := &model.UserThird{}
-	err, oauthType := os.GetTypeByOp(op)
-	if err != nil {
+	return os.bindOauthUserTx(DB, userId, oauthUser, op)
+}
+
+func (os *OauthService) bindOauthUserTx(tx *gorm.DB, userId uint, oauthUser *model.OauthUser, op string) error {
+	if oauthUser == nil || oauthUser.OpenId == "" || op == "" {
+		return errors.New("missing OAuth identity")
+	}
+	var provider model.Oauth
+	if err := tx.Where("op = ?", op).First(&provider).Error; err != nil {
 		return err
 	}
-	utr.FromOauthUser(userId, oauthUser, oauthType, op)
-	return DB.Create(utr).Error
+	var count int64
+	if err := tx.Model(&model.UserThird{}).Where("op = ? AND open_id = ?", op, oauthUser.OpenId).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 0 {
+		return errors.New("OAuth identity already bound")
+	}
+	utr := &model.UserThird{}
+	utr.FromOauthUser(userId, oauthUser, provider.OauthType, op)
+	return tx.Create(utr).Error
 }
 
 // UnBindOauthUser: Unbind third party account
 func (os *OauthService) UnBindOauthUser(userId uint, op string) error {
 	return os.UnBindThird(op, userId)
+}
+
+func (os *OauthService) UnbindOauthUserFromSession(userID uint, token, op string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockedAccount(tx, userID); err != nil {
+			return err
+		}
+		if err := recentSession(tx, userID, token); err != nil {
+			return ErrRecentLogin
+		}
+		return tx.Where("user_id = ? AND op = ?", userID, op).Delete(&model.UserThird{}).Error
+	})
 }
 
 // UnBindThird: Unbind third party account
@@ -438,7 +539,7 @@ func (os *OauthService) InfoByOp(op string) *model.Oauth {
 }
 
 // CountBoundUsers — сколько аккаунтов привязано к OAuth-провайдеру (по op).
-// Используется перед удалением провайдера (PLAN §6, AU-L-007): нельзя сносить
+// Используется перед удалением провайдера: нельзя сносить
 // провайдер, через который пользователи входят, не осиротив их способ логина.
 func (os *OauthService) CountBoundUsers(op string) int64 {
 	var n int64
@@ -464,18 +565,26 @@ func (os *OauthService) constructScopes(scopes string) []string {
 	return strings.Split(scopes, ",")
 }
 
-func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.OauthList) {
-	res = &model.OauthList{}
+func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.OauthList {
+	res, _ := os.ListChecked(page, pageSize, where)
+	return res
+}
+
+func (os *OauthService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.OauthList, error) {
+	res := &model.OauthList{Oauths: []*model.Oauth{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.Oauth{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Oauths)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Oauths).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // GetTypeByOp opOauthType

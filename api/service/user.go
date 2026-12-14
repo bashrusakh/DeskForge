@@ -123,18 +123,27 @@ func (us *UserService) CurUser(c *gin.Context) *model.User {
 	return u
 }
 
-func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.UserList) {
-	res = &model.UserList{}
+func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.UserList {
+	res, _ := us.ListChecked(page, pageSize, where)
+	return res
+}
+
+// ListChecked distinguishes database errors from an empty directory.
+func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
+	res := &model.UserList{Users: []*model.User{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.User{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Users)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Users).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (us *UserService) ListByIds(ids []uint) (res []*model.User) {
@@ -175,10 +184,14 @@ func (us *UserService) Create(u *model.User) error {
 		return errors.New("UsernameExists")
 	}
 	u.Username = us.formatUsername(u.Username)
-	var err error
-	u.Password, err = utils.EncryptPassword(u.Password)
-	if err != nil {
-		return err
+	// An account without a local password (e.g. pre-provisioned for SSO)
+	// must not have a bcrypt hash of the empty string.
+	if u.Password != "" {
+		var err error
+		u.Password, err = utils.EncryptPassword(u.Password)
+		if err != nil {
+			return err
+		}
 	}
 	res := DB.Create(u).Error
 	return res
@@ -209,47 +222,39 @@ func (us *UserService) Logout(u *model.User, token string) error {
 
 // Delete oauth
 func (us *UserService) Delete(u *model.User) error {
-	tx := DB.Begin()
-
-	userCount, err := us.getAdminUserCountTx(tx)
-	if err != nil {
-		tx.Rollback()
+	if u == nil || u.Id == 0 {
+		return errors.New("invalid account")
+	}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		current, counts, err := us.lockAccountMutation(tx, u.Id)
+		if err != nil {
+			return err
+		}
+		if err := us.checkAdminTransition(current, counts, false, current.Status); err != nil {
+			return err
+		}
+		if err := tx.Delete(current).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.MFAChallenge{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.UserThird{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBook{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error
+	}); err != nil {
 		return err
 	}
-	if userCount <= 1 && us.IsAdmin(u) {
-		tx.Rollback()
-		return errors.New("The last admin user cannot be deleted")
-	}
-
-	if err := tx.Delete(u).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	//  OAuth 
-	if err := tx.Where("user_id = ?", u.Id).Delete(&model.UserThird{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	//  ab
-	if err := tx.Where("user_id = ?", u.Id).Delete(&model.AddressBook{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	//  abc
-	if err := tx.Where("user_id = ?", u.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	//  abcr
-	if err := tx.Where("user_id = ?", u.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	tx.Commit()
-	// peer
+	// Preserve existing best-effort peer unlink after a successful commit.
 	if err := AllService.PeerService.EraseUserId(u.Id); err != nil {
 		Logger.Warn("User deleted successfully, but failed to unlink peer.")
-		return nil
 	}
 	return nil
 }
@@ -257,7 +262,7 @@ func (us *UserService) Delete(u *model.User) error {
 // Update 
 // UpdateProfile обновляет поля профиля, которые пользователь правит сам
 // (nickname, email). Явный Select — чтобы очистка nickname сохранялась
-// (Updates(struct) пропускает zero-value). PLAN §6, AU-M-021.
+// (Updates(struct) пропускает zero-value).
 func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
 	return DB.Model(&model.User{}).Where("id = ?", id).
 		Select("nickname", "email").
@@ -265,18 +270,51 @@ func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
 }
 
 func (us *UserService) Update(u *model.User) error {
-	currentUser := us.InfoById(u.Id)
-	//  IsAdmin пјЊ
-	if us.IsAdmin(currentUser) {
-		adminCount := us.getAdminUserCount()
-		// пјЊ
-		if adminCount <= 1 && (!us.IsAdmin(u) || u.Status == model.COMMON_STATUS_DISABLED) {
-			return errors.New("The last admin user cannot be disabled or demoted")
-		}
+	if u == nil || u.Id == 0 {
+		return errors.New("invalid account")
 	}
-	// Generic account updates (including LDAP sync) must not overwrite
-	// concurrent authentication state loaded in an older user snapshot.
-	return DB.Model(u).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
+	// A zero status or nil role is omitted by the existing struct-update
+	// contract. Validate explicit status values without changing that contract.
+	if u.Status != 0 && u.Status != model.COMMON_STATUS_ENABLE && u.Status != model.COMMON_STATUS_DISABLED {
+		return errors.New("invalid account status")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		current, counts, err := us.lockAccountMutation(tx, u.Id)
+		if err != nil {
+			return err
+		}
+		nextAdmin, nextStatus := us.IsAdmin(current), current.Status
+		if u.IsAdmin != nil {
+			nextAdmin = *u.IsAdmin
+		}
+		if u.Status != 0 {
+			nextStatus = u.Status
+		}
+		if err := us.checkAdminTransition(current, counts, nextAdmin, nextStatus); err != nil {
+			return err
+		}
+		// Generic account updates (including LDAP sync) must not overwrite
+		// concurrent authentication state loaded in an older user snapshot.
+		return tx.Model(current).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
+	})
+}
+
+// UpdateStatus writes only the requested availability field. An old UI row must
+// not overwrite a newer username, group, role, or authentication configuration.
+func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
+	if id == 0 || (status != model.COMMON_STATUS_ENABLE && status != model.COMMON_STATUS_DISABLED) {
+		return errors.New("invalid account status")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		current, counts, err := us.lockAccountMutation(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := us.checkAdminTransition(current, counts, us.IsAdmin(current), status); err != nil {
+			return err
+		}
+		return tx.Model(current).Update("status", status).Error
+	})
 }
 
 // FlushToken token
@@ -312,17 +350,48 @@ func (us *UserService) UpdatePassword(u *model.User, password string) error {
 	if err != nil {
 		return err
 	}
-	err = DB.Model(u).Update("password", u.Password).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, u.Id).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&current).Update("password", u.Password).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+	})
+}
+
+// ChangeCurrentPassword rechecks the verified password snapshot under the
+// account lock. Creating a first password requires a recent full login.
+func (us *UserService) ChangeCurrentPassword(u *model.User, token, password string) error {
+	hash, err := utils.EncryptPassword(password)
 	if err != nil {
 		return err
 	}
-	err = us.FlushToken(u)
-	return err
+	return DB.Transaction(func(tx *gorm.DB) error {
+		current, err := lockedAccount(tx, u.Id)
+		if err != nil {
+			return err
+		}
+		if current.Password != u.Password {
+			return ErrRecentLogin
+		}
+		if current.Password == "" {
+			if err := recentSession(tx, u.Id, token); err != nil {
+				return ErrRecentLogin
+			}
+		}
+		if err := tx.Model(current).Update("password", hash).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+	})
 }
 
 // IsAdmin 
 func (us *UserService) IsAdmin(u *model.User) bool {
-	return u != nil && *u.IsAdmin
+	return u != nil && u.IsAdmin != nil && *u.IsAdmin
 }
 
 // RouteNames
@@ -336,24 +405,50 @@ func (us *UserService) RouteNames(u *model.User) []string {
 // GroupUsersForShare returns the minimum directory data needed by the
 // address-book share-rule picker without exposing the full admin directory.
 func (us *UserService) GroupUsersForShare(currentUser *model.User) ([]*model.Group, []*model.User) {
+	groups, users, _ := us.GroupUsersForShareChecked(currentUser)
+	return groups, users
+}
+
+// GroupUsersChecked preserves the existing picker scope and reports database
+// failures rather than returning a partially loaded recipient directory.
+func (us *UserService) GroupUsersChecked() ([]*model.Group, []*model.User, error) {
+	groups, err := AllService.GroupService.ListChecked(1, 999, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	users, err := us.ListChecked(1, 9999, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return groups.Groups, users.Users, nil
+}
+
+func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*model.Group, []*model.User, error) {
 	if currentUser == nil || currentUser.Id == 0 {
-		return nil, nil
+		return nil, nil, errors.New("missing current user")
 	}
 	if us.IsAdmin(currentUser) {
-		allGroups := AllService.GroupService.List(1, 999, nil)
-		allUsers := us.List(1, 9999, nil)
-		return allGroups.Groups, allUsers.Users
+		return us.GroupUsersChecked()
 	}
-	group := AllService.GroupService.InfoById(currentUser.GroupId)
+	var group model.Group
+	err := DB.Where("id = ?", currentUser.GroupId).First(&group).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, err
+	}
 	groups := make([]*model.Group, 0, 1)
 	if group.Id > 0 {
-		groups = append(groups, group)
+		groups = append(groups, &group)
 	}
 	if group.Type == model.GroupTypeShare {
-		users := us.ListByGroupId(currentUser.GroupId, 1, 9999)
-		return groups, users.Users
+		users, err := us.ListChecked(1, 9999, func(tx *gorm.DB) {
+			tx.Where("group_id = ?", currentUser.GroupId)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return groups, users.Users, nil
 	}
-	return groups, []*model.User{currentUser}
+	return groups, []*model.User{currentUser}, nil
 }
 
 // InfoByOauthId oauthnameopenId
@@ -400,7 +495,9 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 		if user.Id != 0 {
 			ut.FromOauthUser(user.Id, oauthUser, oauthType, op)
-			DB.Create(ut)
+			if err := DB.Create(ut).Error; err != nil {
+				return err, nil
+			}
 			return nil, user
 		}
 	}
@@ -416,14 +513,21 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		GroupId:  AllService.GroupService.DefaultGroupId(),
 	}
 	oauthUser.ToUser(user, false)
-	tx.Create(user)
-	if user.Id == 0 {
+	if tx.Error != nil {
+		return tx.Error, nil
+	}
+	if err := tx.Create(user).Error; err != nil || user.Id == 0 {
 		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), user
+		return errors.New("OauthRegisterFailed"), nil
 	}
 	ut.UserId = user.Id
-	tx.Create(ut)
-	tx.Commit()
+	if err := tx.Create(ut).Error; err != nil {
+		tx.Rollback()
+		return err, nil
+	}
+	if err := tx.Commit().Error; err != nil {
+		return err, nil
+	}
 	return nil, user
 }
 
@@ -437,8 +541,14 @@ func (us *UserService) GenerateUsernameByOauth(name string) string {
 
 // UserThirdsByUserId
 func (us *UserService) UserThirdsByUserId(userId uint) (res []*model.UserThird) {
-	DB.Where("user_id = ?", userId).Find(&res)
+	res, _ = us.UserThirdsByUserIdChecked(userId)
 	return res
+}
+
+func (us *UserService) UserThirdsByUserIdChecked(userId uint) ([]*model.UserThird, error) {
+	res := make([]*model.UserThird, 0)
+	err := DB.Where("user_id = ?", userId).Find(&res).Error
+	return res, err
 }
 
 func (us *UserService) UserThirdInfo(userId uint, op string) *model.UserThird {
@@ -494,17 +604,26 @@ func (us *UserService) Register(username string, email string, password string, 
 }
 
 func (us *UserService) TokenList(page uint, size uint, f func(tx *gorm.DB)) *model.UserTokenList {
-	res := &model.UserTokenList{}
+	res, _ := us.TokenListChecked(page, size, f)
+	return res
+}
+
+// TokenListChecked reports database failures without exposing token secrets.
+func (us *UserService) TokenListChecked(page uint, size uint, f func(tx *gorm.DB)) (*model.UserTokenList, error) {
+	res := &model.UserTokenList{UserTokens: []model.UserToken{}}
 	res.Page = int64(page)
 	res.PageSize = int64(size)
 	tx := DB.Model(&model.UserToken{})
 	if f != nil {
 		f(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, size))
-	tx.Find(&res.UserTokens)
-	return res
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, size)).Find(&res.UserTokens).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (us *UserService) TokenInfoById(id uint) *model.UserToken {
@@ -531,29 +650,49 @@ func (us *UserService) getUserCount() int64 {
 	return count
 }
 
-// helper functions, getAdminUserCount
-func (us *UserService) getAdminUserCount() int64 {
-	var count int64
-	DB.Model(&model.User{}).Where("is_admin = ?", true).Count(&count)
-	return count
+type adminCounts struct {
+	total  int
+	active int
 }
 
-// helper functions, getAdminUserCountTx — counted inside a transaction for atomicity
-func (us *UserService) getAdminUserCountTx(tx *gorm.DB) (int64, error) {
-	// Lock the admin rows FOR UPDATE so a concurrent delete cannot read the same
-	// count and also proceed. We Find() rows and count in Go instead of COUNT(*):
-	// clause.Locking on an aggregate breaks Postgres
-	// (ERROR: FOR UPDATE is not allowed with aggregate functions).
-	// On SQLite the row-lock hint is a no-op, but the DB is opened with
-	// _txlock=immediate (see api/lib/orm/sqlite.go) so every transaction takes the
-	// write lock at BEGIN, serializing writers and closing the same race.
+// lockAccountMutation is shared by deletion, full updates and status changes.
+// Lock all administrator rows in the same order before reading the target.
+// Count rows in Go rather than applying FOR UPDATE to an aggregate (Postgres).
+// SQLite serializes writers using BEGIN IMMEDIATE in the production ORM.
+func (us *UserService) lockAccountMutation(tx *gorm.DB, id uint) (*model.User, adminCounts, error) {
 	var admins []model.User
+	var counts adminCounts
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("is_admin = ?", true).
-		Find(&admins).Error; err != nil {
-		return 0, err
+		Where("is_admin = ?", true).Order("id ASC").Find(&admins).Error; err != nil {
+		return nil, counts, err
 	}
-	return int64(len(admins)), nil
+	counts.total = len(admins)
+	for _, admin := range admins {
+		if admin.Status == model.COMMON_STATUS_ENABLE {
+			counts.active++
+		}
+	}
+	var current model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
+		return nil, counts, err
+	}
+	return &current, counts, nil
+}
+
+func (us *UserService) checkAdminTransition(current *model.User, counts adminCounts, nextAdmin bool, nextStatus model.StatusCode) error {
+	if !us.IsAdmin(current) {
+		return nil
+	}
+	if current.Status == model.COMMON_STATUS_ENABLE &&
+		(!nextAdmin || nextStatus != model.COMMON_STATUS_ENABLE) && counts.active <= 1 {
+		return errors.New("The last active admin user cannot be disabled, demoted or deleted")
+	}
+	// Also preserve the existing protection for the last administrator role
+	// in a legacy database that already has no enabled administrator.
+	if !nextAdmin && counts.total <= 1 {
+		return errors.New("The last admin user cannot be demoted or deleted")
+	}
+	return nil
 }
 
 // UserTokenExpireTimestamp token

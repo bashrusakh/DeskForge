@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
@@ -21,11 +23,11 @@ type Login struct {
 // Login authenticates an administrator before the admin middleware is applied.
 // @Tags Auth
 // @Summary Log in to the admin panel
-// @Description Public pre-authentication route for administrator credentials; it returns the admin access-token payload on success.
+// @Description Returns a session for an unenrolled account, or mfa_required and an opaque challenge (no token) for an enrolled account. Complete the challenge at /admin/login/2fa.
 // @Accept  json
 // @Produce  json
 // @Param body body admin.Login true "Admin login credentials payload"
-// @Success 200 {object} response.Response{data=adResp.LoginPayload}
+// @Success 200 {object} response.Response{data=adResp.LoginResult}
 // @Failure 500 {object} response.Response
 // @Router /admin/login [post]
 func (ct *Login) Login(c *gin.Context) {
@@ -94,6 +96,10 @@ func (ct *Login) Login(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFABlocked) {
+			response.Fail(c, 101, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+			return
+		}
 		response.Fail(c, 101, "Login failed")
 		return
 	}
@@ -237,14 +243,14 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 // OidcAuthQuery completes the public admin OIDC authorization flow.
 // @Tags Oauth
 // @Summary Complete admin OIDC authorization
-// @Description Public pre-authentication route exchanging the OIDC state code and provider callback values for an admin login payload.
+// @Description Exchanges completed OIDC state for a session, or mfa_required and an opaque challenge (no token). Complete the challenge at /admin/login/2fa.
 // @Produce  json
-// @Success 200 {object} response.Response{data=adResp.LoginPayload}
+// @Success 200 {object} response.Response{data=adResp.LoginResult}
 // @Failure 400 {object} response.ErrorResponse "OIDC authorization query failed"
 // @Router /admin/oidc/auth-query [get]
 func (ct *Login) OidcAuthQuery(c *gin.Context) {
 	o := &api.Oauth{}
-	u, ut, challenge := o.OidcAuthQueryPre(c)
+	u, ut, challenge := o.OidcAuthQueryPre(c, true)
 	if challenge != "" {
 		responseMFARequired(c, challenge)
 		return
@@ -265,21 +271,33 @@ func responseLoginSuccess(c *gin.Context, u *model.User, token string) {
 
 func responseMFARequired(c *gin.Context, challenge string) {
 	c.Header("Cache-Control", "no-store")
-	response.Success(c, gin.H{"mfa_required": true, "challenge": challenge})
+	response.Success(c, adResp.MFAChallengePayload{MFARequired: true, Challenge: challenge})
 }
 
 // VerifyMFA completes a password or OIDC login; the challenge is not a token.
+// @Tags Auth
+// @Summary Complete two-factor login
+// @Description Public pre-authentication route. Submit the short-lived challenge and an authenticator or recovery code. A session is issued only on success. Verification failures use a nonzero response envelope code.
+// @Accept json
+// @Produce json
+// @Param body body admin.MFAVerifyForm true "Two-factor login proof"
+// @Success 200 {object} response.Response{data=adResp.LoginPayload}
+// @Router /admin/login/2fa [post]
 func (ct *Login) VerifyMFA(c *gin.Context) {
-	var f struct {
-		Challenge string `json:"challenge"`
-		Code string `json:"code"`
-	}
-	if err := c.ShouldBindJSON(&f); err != nil {
+	var f admin.MFAVerifyForm
+	if err := c.ShouldBindJSON(&f); err != nil || strings.TrimSpace(f.Challenge) == "" || strings.TrimSpace(f.Code) == "" {
 		response.Fail(c, 101, "Invalid verification")
 		return
 	}
 	u, ut, err := service.AllService.UserService.FinishLogin(f.Challenge, f.Code)
 	if err != nil {
+		if errors.Is(err, service.ErrMFAInvalidCode) {
+			global.Logger.WithField("ip", c.ClientIP()).Warn("Invalid second-factor code")
+		}
+		if errors.Is(err, service.ErrMFABlocked) {
+			response.Fail(c, 101, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+			return
+		}
 		response.Fail(c, 101, service.ErrMFA.Error())
 		return
 	}

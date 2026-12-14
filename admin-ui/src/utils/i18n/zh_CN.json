@@ -447,10 +447,10 @@
     "One": "用户管理"
   },
   "UserAdd": {
-    "One": "用户添加"
+    "One": "创建用户"
   },
   "UserEdit": {
-    "One": "用户编辑"
+    "One": "编辑用户"
   },
   "TagsManage": {
     "One": "标签管理"
@@ -956,6 +956,936 @@
   "APIOnlineDevices": {
     "One": "API 心跳在线设备"
   },
+  "AccountPasswordLength": {
+    "One": "请输入 4–32 个字符，UTF-8 编码不超过 72 字节。"
+  }
+,
+  "AccountRole": {
+    "One": "角色"
+  },
+  "AccountAdministrator": {
+    "One": "管理员"
+  },
+  "AccountSelfProtection": {
+    "One": "不能禁用、降级或删除自己的账户。"
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "创建无本地密码的账户（SSO）"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "仅在账户通过外部身份提供商登录时使用。"
+  }
+,
+  "AccountSetPassword": {
+    "One": "设置密码"
+  }
+,
+  "AccountIdentity": {
+    "One": "账户信息"
+  },
+  "AccountDisplayName": {
+    "One": "显示名称（可选）"
+  },
+  "AccountEmailOptional": {
+    "One": "电子邮件（可选）"
+  },
+  "AccountCredentials": {
+    "One": "登录凭据"
+  },
+  "AccountAccess": {
+    "One": "访问权限"
+  },
+  "AccountAdminRoleHelp": {
+    "One": "可以管理用户、设备、安全和服务器设置。"
+  },
+  "AccountUserRoleHelp": {
+    "One": "可以使用自己的设备和共享资源。"
+  },
+  "AccountChooseGroup": {
+    "One": "选择组"
+  },
+  "AccountGroupsLoadError": {
+    "One": "无法加载组。"
+  },
+  "AccountActive": {
+    "One": "已启用"
+  },
+  "AccountBlocked": {
+    "One": "已禁用"
+  },
+  "AccountManageStatusInList": {
+    "One": "在用户列表中禁用或启用此账户。"
+  },
+  "AccountActiveOnCreate": {
+    "One": "新账户默认启用。"
+  },
+  "AccountAdditionalOptions": {
+    "One": "其他选项"
+  },
+  "AccountLoading": {
+    "One": "正在加载账户…"
+  },
+  "AccountLoadError": {
+    "One": "无法加载账户。"
+  },
+  "AccountBlock": {
+    "One": "禁用"
+  },
+  "AccountUnblock": {
+    "One": "启用"
+  },
+  "AccountBlockConfirm": {
+    "One": "禁用账户“{username}”并阻止其登录？"
+  }
+,
+  "UsersAndGroups": {
+    "One": "用户和组"
+  },
+  "AllCollections": {
+    "One": "所有集合"
+  },
+  "AllContacts": {
+    "One": "所有联系人"
+  },
+  "AllTags": {
+    "One": "所有标签"
+  },
+  "AllSharedSessions": {
+    "One": "所有共享会话"
+  },
+  "PersonalResources": {
+    "One": "个人资源"
+  },
+  "MyProfile": {
+    "One": "我的账户"
+  },
+  "MyLoginHistory": {
+    "One": "我的登录记录"
+  },
+  "Devices": {
+    "One": "设备"
+  },
+  "MyDevices": {
+    "One": "我的设备"
+  },
+  "AllDevices": {
+    "One": "所有设备"
+  },
+  "MyCollections": {
+    "One": "我的集合"
+  },
+  "MyContacts": {
+    "One": "我的联系人"
+  },
+  "MyTags": {
+    "One": "我的标签"
+  },
+  "MySharedSessions": {
+    "One": "我的共享会话"
+  },
+  "Monitoring": {
+    "One": "监控"
+  },
+  "Users": {
+    "One": "用户"
+  },
+  "Groups": {
+    "One": "组"
+  },
+  "AccountInfo": {
+    "One": "账户信息"
+  }
+,
+  "DashboardLoading": {
+    "One": "加载中…"
+  },
+  "DashboardUnknown": {
+    "One": "未知"
+  },
+  "DashboardProbeReachable": {
+    "One": "控制端口可达"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "控制端口不可达"
+  },
+  "LocalControlPort": {
+    "One": "本地控制端口"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "中继活动数据不可用"
+  },
+  "DashboardNoConnections": {
+    "One": "没有活动连接"
+  },
+  "DashboardNoActivity": {
+    "One": "没有近期活动"
+  },
+  "TableLoading": {
+    "One": "加载中…"
+  },
+  "TableNoRecords": {
+    "One": "没有记录"
+  },
+  "RowConnect": {
+    "One": "连接"
+  },
+  "RowWebClient": {
+    "One": "网页客户端"
+  },
+  "OAuthProvidersTitle": {
+    "One": "登录提供商"
+  },
+  "OAuthProvidersHelp": {
+    "One": "配置用于联合登录的外部身份提供商。"
+  },
+  "OAuthEditProvider": {
+    "One": "编辑登录提供商"
+  },
+  "OAuthCreateProvider": {
+    "One": "添加登录提供商"
+  },
+  "OAuthProviderType": {
+    "One": "提供商类型"
+  },
+  "OAuthProviderName": {
+    "One": "提供商名称"
+  },
+  "OAuthIssuer": {
+    "One": "颁发者 URL"
+  },
+  "OAuthScopes": {
+    "One": "请求的权限范围"
+  },
+  "OAuthClientId": {
+    "One": "客户端 ID"
+  },
+  "OAuthClientSecret": {
+    "One": "客户端密钥"
+  },
+  "OAuthSecretKeep": {
+    "One": "留空以保留已存储的密钥。"
+  },
+  "OAuthCallback": {
+    "One": "回调 URL"
+  },
+  "OAuthCopyCallback": {
+    "One": "复制回调 URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "PKCE 验证方式"
+  },
+  "OAuthS256": {
+    "One": "S256（推荐）"
+  },
+  "OAuthPlain": {
+    "One": "Plain（兼容旧版）"
+  },
+  "OAuthPkceHelp": {
+    "One": "优先使用 S256，仅在身份提供商要求时使用 plain。"
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "高级凭据"
+  },
+  "AddressBookPasswordHash": {
+    "One": "设备密码哈希"
+  },
+  "AddressBookHashHelp": {
+    "One": "可选的预计算哈希，不是明文密码。编辑时留空将保留已存储的值。"
+  },
+  "RevokeSession": {
+    "One": "撤销会话"
+  },
+  "ApiSessionsTitle": {
+    "One": "API 会话"
+  },
+  "ApiSessionsHelp": {
+    "One": "查看和撤销已签发的 API 会话。撤销后选定令牌将失效。"
+  },
+  "RuleRecipient": {
+    "One": "接收者"
+  },
+  "RuleRecipientType": {
+    "One": "接收者类型"
+  },
+  "RulePermission": {
+    "One": "权限"
+  },
+  "RuleGrantAccess": {
+    "One": "授予访问权限"
+  },
+  "RuleEditAccess": {
+    "One": "编辑访问权限"
+  },
+  "RuleSelectRecipient": {
+    "One": "请选择有效的接收者和权限。"
+  },
+  "ConfigReadOnlyHelp": {
+    "One": "只读服务器连接设置和功能。"
+  },
+  "ConfigEndpointsHelp": {
+    "One": "连接地址和公钥。"
+  },
+  "ConfigPublicKey": {
+    "One": "公钥"
+  },
+  "ConfigCopyKey": {
+    "One": "复制完整公钥"
+  },
+  "ConfigFeaturesHelp": {
+    "One": "服务器功能。"
+  },
+  "ConfigTitle": {
+    "One": "服务器标题"
+  },
+  "ConfigWebClient": {
+    "One": "网页客户端"
+  },
+  "ConfigPersonalApi": {
+    "One": "个人 API"
+  },
+  "ConfigLanguage": {
+    "One": "语言"
+  },
+  "ConfigTokenExpiry": {
+    "One": "令牌有效期"
+  },
+  "CommandPageHelp": {
+    "One": "操作 ID 和中继服务器。"
+  },
+  "CommandSimpleTitle": {
+    "One": "常用操作"
+  },
+  "CommandSimpleHelp": {
+    "One": "运行时服务器设置。"
+  },
+  "CommandAdvancedTitle": {
+    "One": "高级命令"
+  },
+  "CommandAdvancedHelp": {
+    "One": "命令可能影响已连接的客户端，发送前请确认目标和参数。"
+  },
+  "CommandCatalog": {
+    "One": "命令目录"
+  },
+  "CommandSendId": {
+    "One": "发送到 ID 服务器"
+  },
+  "CommandSendRelay": {
+    "One": "发送到中继服务器"
+  },
+  "CommandCreate": {
+    "One": "创建命令"
+  },
+  "CommandEdit": {
+    "One": "编辑命令"
+  },
+  "CommandName": {
+    "One": "命令"
+  },
+  "CommandArguments": {
+    "One": "参数／示例"
+  },
+  "CommandTarget": {
+    "One": "目标服务器"
+  },
+  "CommandDescription": {
+    "One": "描述"
+  },
+  "CommandIdServer": {
+    "One": "ID 服务器"
+  },
+  "CommandExample": {
+    "One": "示例"
+  },
+  "CommandCompleted": {
+    "One": "命令已发送"
+  },
+  "CommandWaiting": {
+    "One": "等待输出"
+  },
+  "CommandCopy": {
+    "One": "复制"
+  },
+  "CommandClear": {
+    "One": "清空"
+  },
+  "CommandRequired": {
+    "One": "输入命令并选择服务器。"
+  },
+  "CommandConfirmSend": {
+    "One": "向 {target} 发送命令？"
+  },
+  "DashboardOverview": {
+    "One": "概览"
+  },
+  "DashboardIdInventory": {
+    "One": "ID 服务器设备"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "在 hbbs 注册的 ID，独立于 API 登录。"
+  },
+  "DashboardApiInventory": {
+    "One": "API 设备"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "向 API 报告的设备；最近五分钟内在线。"
+  },
+  "DashboardAccountActivity": {
+    "One": "账户与登录活动"
+  },
+  "DashboardConnectTitle": {
+    "One": "连接设备"
+  },
+  "DashboardConnectHelp": {
+    "One": "输入 DeskForge ID，通过客户端或网页客户端连接。"
+  },
+  "DashboardDeviceId": {
+    "One": "DeskForge ID"
+  },
+  "DashboardConnect": {
+    "One": "连接"
+  },
+  "DashboardAccountId": {
+    "One": "账户 #{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "密码"
+  },
+  "DashboardLoginFederated": {
+    "One": "联合登录"
+  },
+  "DashboardClientAdmin": {
+    "One": "管理控制台"
+  },
+  "DashboardClientNative": {
+    "One": "原生客户端"
+  },
+  "DashboardViewHistory": {
+    "One": "查看历史"
+  },
+  "DashboardServerHealth": {
+    "One": "服务器状态"
+  },
+  "DashboardRelayActivity": {
+    "One": "中继活动"
+  },
+  "DashboardRefreshCadence": {
+    "One": "每 {seconds} 秒更新"
+  },
+  "DashboardActiveSessions": {
+    "One": "活动会话"
+  },
+  "DashboardBandwidth": {
+    "One": "实时带宽"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "总计"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "单连接峰值"
+  },
+  "DashboardDowngrade": {
+    "One": "降速后的速率限制"
+  },
+  "DashboardTopConnections": {
+    "One": "主要连接"
+  },
+  "DashboardByTraffic": {
+    "One": "按总流量"
+  },
+  "DashboardDuration": {
+    "One": "时长"
+  },
+  "DashboardTraffic": {
+    "One": "流量"
+  },
+  "DashboardSpeed": {
+    "One": "速度"
+  },
+  "DashboardRelayControls": {
+    "One": "中继控制"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ 另有 {count} 个连接"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} 秒"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} 小时 {minutes} 分钟"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} 分钟"
+  },
+  "TotalUsers": {
+    "One": "用户总数"
+  },
+  "TotalGroups": {
+    "One": "组总数"
+  },
+  "TotalLogins": {
+    "One": "登录事件"
+  },
+  "RecentLogins": {
+    "One": "24 小时登录"
+  },
+  "RecentActivity": {
+    "One": "最近活动"
+  },
+  "QuickActions": {
+    "One": "快捷操作"
+  },
+  "DashboardEndpoint": {
+    "One": "远程端点"
+  },
+  "DeviceGroups": {
+    "One": "设备组"
+  },
+  "Collections": {
+    "One": "集合"
+  },
+  "HistoryControls": {
+    "One": "历史记录操作"
+  },
+  "SessionControls": {
+    "One": "会话操作"
+  },
+  "Filters": {
+    "One": "筛选条件"
+  },
+  "RecordCount": {
+    "One": "记录数：{count}"
+  },
+  "ConnectionHistory": {
+    "One": "连接历史"
+  },
+  "FileTransferHistory": {
+    "One": "文件传输历史"
+  },
+  "LoginHistory": {
+    "One": "登录历史"
+  },
+  "SharedSessions": {
+    "One": "共享会话"
+  },
+  "LoginClient": {
+    "One": "客户端"
+  },
+  "LoginMethod": {
+    "One": "登录方式"
+  },
+  "LoginPlatform": {
+    "One": "平台／用户代理"
+  },
+  "DeviceGroup": {
+    "One": "设备组"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "删除集合会永久删除其中保存的设备和共享规则."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "More": {
+    "One": "更多"
+  },
+  "Size": {
+    "One": "大小"
+  },
+  "ColumnSetting": {
+    "One": "列设置"
+  },
+  "Failed": {
+    "One": "失败"
+  },
+  "IdP": {
+    "One": "身份提供商"
+  },
+  "InvalidParam": {
+    "One": "无效值：{param}"
+  },
+  "Oauth": {
+    "One": "OAuth 提供商"
+  },
+  "OperationFailed": {
+    "One": "操作失败"
+  },
+  "PkceMethod": {
+    "One": "PKCE 方法"
+  },
+  "Success": {
+    "One": "成功"
+  },
+  "Tag": {
+    "One": "标签"
+  },
+  "Token": {
+    "One": "令牌"
+  },
+  "Your IdP Name": {
+    "One": "身份提供商名称"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "导出或清理前筛选连接事件."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "导出或清理前筛选文件传输记录."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "导出或删除前筛选登录事件."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "清理前筛选共享会话."
+  },
+  "DeviceListHelp": {
+    "One": "设备状态、所有者和连接操作."
+  },
+  "DeviceOnline": {
+    "One": "在线"
+  },
+  "DeviceOffline": {
+    "One": "离线"
+  },
+  "DeviceLastOnline": {
+    "One": "最近在线"
+  },
+  "PageNotFound": {
+    "One": "页面不存在"
+  },
+  "BackToDashboard": {
+    "One": "返回概览"
+  },
+  "CollectionsHelp": {
+    "One": "管理已保存的设备集合及其共享规则."
+  },
+  "ContactsHelp": {
+    "One": "管理已保存的设备、别名、标签和连接."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "查看远程连接的来源、目标和时间."
+  },
+  "FileHistoryHelp": {
+    "One": "查看文件传输方向、设备和时间."
+  },
+  "DeviceGroupsHelp": {
+    "One": "将远程设备组织成组."
+  },
+  "UserGroupsHelp": {
+    "One": "管理用户组及共享资源访问权限."
+  },
+  "LoginHistoryHelp": {
+    "One": "按账户、设备和时间查看登录事件."
+  },
+  "MyCollectionsHelp": {
+    "One": "管理自己的集合和共享规则."
+  },
+  "MyContactsHelp": {
+    "One": "管理自己保存的设备和标签."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "查看与自己账户关联的登录事件."
+  },
+  "MyDevicesHelp": {
+    "One": "查看并连接自己的设备."
+  },
+  "MySharedSessionsHelp": {
+    "One": "查看和撤销自己的网页客户端共享链接."
+  },
+  "MyTagsHelp": {
+    "One": "管理已保存设备的标签."
+  },
+  "SharedSessionsHelp": {
+    "One": "查看并撤销网页客户端共享链接."
+  },
+  "TagsHelp": {
+    "One": "使用颜色标签组织已保存的设备."
+  },
+  "UsersHelp": {
+    "One": "管理账户、组成员身份和访问权限."
+  },
+  "PageNotFoundDescription": {
+    "One": "请求的页面不存在或已无法在此管理控制台中访问。"
+  },
+  "GithubRotateConfirm": {
+    "One": "立即替换服务器已保存的加密密钥？构建前请同步到 GitHub。"
+  },
+  "GithubSyncConfirm": {
+    "One": "替换已保存 GitHub 仓库中的 WORKFLOW_PAYLOAD_KEY？"
+  },
+  "GithubDispatchConfirm": {
+    "One": "使用已保存的设置启动实际 GitHub Actions 构建？这会消耗 Actions 分钟数。"
+  },
+  "GithubSaveBeforeActions": {
+    "One": "执行提供商操作前请保存更改。"
+  },
+  "GithubGenerateKey": {
+    "One": "生成新密钥"
+  },
+  "GithubSyncKey": {
+    "One": "推送到 GitHub Secrets"
+  },
+  "GithubTestConnection": {
+    "One": "测试连接"
+  },
+  "GithubDispatchTest": {
+    "One": "启动测试构建"
+  },
+  "BuilderPresetsLoadFailed": {
+    "One": "无法刷新预设。"
+  },
+  "BuilderHistoryLoadFailed": {
+    "One": "无法刷新构建历史记录。显示的数据可能已过时。"
+  },
+  "Retry": {
+    "One": "重试"
+  },
+  "ShareDuration": {
+    "One": "有效时长"
+  },
+  "SessionExpired": {
+    "One": "已过期"
+  },
+  "SessionNotExpired": {
+    "One": "未过期"
+  },
+  "SessionExpiryUnknown": {
+    "One": "过期时间未知"
+  },
+  "NewBuild": {
+    "One": "新建构建"
+  },
+  "AppName": {
+    "One": "应用名称"
+  },
+  "CustomServer": {
+    "One": "自定义服务器"
+  },
+  "Host": {
+    "One": "主机"
+  },
+  "Key": {
+    "One": "密钥"
+  },
+  "ApiServer": {
+    "One": "API 服务器"
+  },
+  "RelayServer": {
+    "One": "中继服务器"
+  },
+  "CompanyName": {
+    "One": "公司名称"
+  },
+  "CustomUrl": {
+    "One": "自定义下载链接"
+  },
+  "Security": {
+    "One": "安全"
+  },
+  "PasswordApproveMode": {
+    "One": "会话确认方式"
+  },
+  "Click": {
+    "One": "手动确认"
+  },
+  "PasswordAndClick": {
+    "One": "密码和手动确认"
+  },
+  "PermanentPassword": {
+    "One": "固定密码"
+  },
+  "Direction": {
+    "One": "连接方向"
+  },
+  "OutgoingOnly": {
+    "One": "仅出站"
+  },
+  "Bidirectional": {
+    "One": "双向"
+  },
+  "DenyLan": {
+    "One": "禁止局域网连接"
+  },
+  "EnableDirectIP": {
+    "One": "允许 IP 直连"
+  },
+  "AutoClose": {
+    "One": "断开连接时自动关闭"
+  },
+  "HideConnectionManagement": {
+    "One": "隐藏连接管理"
+  },
+  "Theme": {
+    "One": "主题"
+  },
+  "Light": {
+    "One": "浅色"
+  },
+  "Dark": {
+    "One": "深色"
+  },
+  "FollowSystem": {
+    "One": "跟随系统"
+  },
+  "RemoveWallpaper": {
+    "One": "移除壁纸"
+  },
+  "Permissions": {
+    "One": "权限"
+  },
+  "PermissionType": {
+    "One": "权限类型"
+  },
+  "Custom": {
+    "One": "自定义"
+  },
+  "FullAccess": {
+    "One": "完全访问"
+  },
+  "ScreenShare": {
+    "One": "仅查看屏幕"
+  },
+  "Keyboard": {
+    "One": "键盘"
+  },
+  "Clipboard": {
+    "One": "剪贴板"
+  },
+  "FileTransfer": {
+    "One": "文件传输"
+  },
+  "Audio": {
+    "One": "音频"
+  },
+  "TCPTunneling": {
+    "One": "TCP 隧道"
+  },
+  "RemoteRestart": {
+    "One": "远程重启"
+  },
+  "Recording": {
+    "One": "会话录制"
+  },
+  "BlockingInput": {
+    "One": "阻止用户输入"
+  },
+  "RemoteModification": {
+    "One": "远程修改设置"
+  },
+  "Printer": {
+    "One": "打印机"
+  },
+  "Camera": {
+    "One": "摄像头"
+  },
+  "Terminal": {
+    "One": "终端"
+  },
+  "Other": {
+    "One": "其他"
+  },
+  "CycleMonitor": {
+    "One": "循环切换显示器"
+  },
+  "XOffline": {
+    "One": "无显示器模式（X11）"
+  },
+  "RemoveNewVersionNotif": {
+    "One": "禁用更新通知"
+  },
+  "AndroidAppId": {
+    "One": "Android 应用 ID"
+  },
+  "Reset": {
+    "One": "重置"
+  },
+  "BuildHistory": {
+    "One": "构建历史"
+  },
+  "BuildStatus": {
+    "One": "状态"
+  },
+  "Download": {
+    "One": "下载"
+  },
+  "ClientBuilder": {
+    "One": "客户端构建器"
+  },
+  "Server": {
+    "One": "服务器"
+  },
+  "GithubBuildSettings": {
+    "One": "GitHub 构建"
+  },
+  "BuilderPageTitle": {
+    "One": "自定义客户端构建器"
+  },
+  "BuilderPageHelp": {
+    "One": "创建兼容 RustDesk 的品牌客户端，预设服务器、安全、权限和品牌设置。"
+  },
+  "BuilderNewBuildHelp": {
+    "One": "配置构建参数，并可保存或加载预设。"
+  },
+  "BuilderSelectPreset": {
+    "One": "选择预设"
+  },
+  "BuilderDownloadUrlPlaceholder": {
+    "One": "下载链接"
+  },
+  "BuilderCycleMonitorHint": {
+    "One": "远程会话期间按 Tab 键切换显示器。"
+  },
+  "BuilderXOfflineHint": {
+    "One": "为无显示器服务器启用 X11 无头模式。"
+  },
+  "BuilderUpdateNotificationHint": {
+    "One": "隐藏客户端的新版本可用提示。"
+  },
+  "BuilderAndroidAppIdHint": {
+    "One": "自定义 Android APK 软件包名称（默认：com.carriez.flutter_hbb）。"
+  },
+  "BuilderDownloadFailed": {
+    "One": "下载失败"
+  },
+  "GithubBuildPageTitle": {
+    "One": "GitHub 构建集成"
+  },
+  "GithubBuildPageHelp": {
+    "One": "配置 GitHub Actions 客户端构建，并在此服务器上接收构建产物。"
+  },
+  "GithubProviderTitle": {
+    "One": "GitHub 提供方设置"
+  },
+  "GithubProviderHelp": {
+    "One": "配置的仓库、个人访问令牌和构建载荷加密密钥。"
+  },
+  "GithubRepositoryLabel": {
+    "One": "仓库（owner/name）"
+  },
+  "GithubPatLabel": {
+    "One": "GitHub 令牌（PAT）"
+  },
+  "GithubSecretSavedPlaceholder": {
+    "One": "已保存 — 留空以保留当前值"
+  },
+  "GithubPayloadKeyLabel": {
+    "One": "加密密钥（WORKFLOW_PAYLOAD_KEY）"
+  },
+  "GithubPayloadKeyPlaceholder": {
+    "One": "粘贴或生成密钥"
+  },
+  "GithubPayloadKeyHint": {
+    "One": "密钥必须与派生仓库 GitHub Secrets 中的 WORKFLOW_PAYLOAD_KEY 一致。使用下方按钮生成新密钥，然后复制到 github.com/<repo>/settings/secrets/actions。"
+  },
+  "GithubRunId": {
+    "One": "运行 ID：{id}"
+  },
+  "GithubOpenRun": {
+    "One": "在 GitHub 中打开"
+  },
   "MFATitle": {
     "One": "双因素认证"
   },
@@ -1000,8 +1930,7 @@
   },
   "MFARegenerateNotice": {
     "One": "替换所有现有恢复代码？所有 API 会话将被撤销。"
-  }
-,
+  },
   "ProfileSettings": {
     "One": "我的账户"
   },
@@ -1049,5 +1978,14 @@
   },
   "ProfileDisconnectConfirm": {
     "One": "从你的账户断开 {provider}？"
+  },
+  "ProfileFirstPasswordHelp": {
+    "One": "设置首个本地密码需要近期登录，设置后需重新登录。"
+  },
+  "ProfileProviderRecentLogin": {
+    "One": "连接或断开身份提供商需要近期登录。如果服务器要求重新登录，请退出并重新登录后再试。"
+  },
+  "ProfilePopupBlocked": {
+    "One": "请允许此站点打开弹出窗口，然后重试连接。"
   }
 }

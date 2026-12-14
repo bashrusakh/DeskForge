@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"math"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,16 +37,17 @@ func (ct *Dashboard) Stats(c *gin.Context) {
 	var onlinePeers int64
 	var recentLogins int64
 
-	global.DB.Model(&model.User{}).Count(&totalUsers)
-	global.DB.Model(&model.Peer{}).Count(&totalPeers)
-	global.DB.Model(&model.Group{}).Count(&totalGroups)
-	global.DB.Model(&model.LoginLog{}).Count(&totalLoginLogs)
-
 	onlineSince := time.Now().Add(-onlinePeerWindow).Unix()
-	global.DB.Model(&model.Peer{}).Where("last_online_time > ?", onlineSince).Count(&onlinePeers)
-
 	recentSince := time.Now().UTC().Add(-24 * time.Hour)
-	global.DB.Model(&model.LoginLog{}).Where("created_at > ?", recentSince).Count(&recentLogins)
+	if global.DB.Model(&model.User{}).Count(&totalUsers).Error != nil ||
+		global.DB.Model(&model.Peer{}).Count(&totalPeers).Error != nil ||
+		global.DB.Model(&model.Group{}).Count(&totalGroups).Error != nil ||
+		global.DB.Model(&model.LoginLog{}).Count(&totalLoginLogs).Error != nil ||
+		global.DB.Model(&model.Peer{}).Where("last_online_time > ?", onlineSince).Count(&onlinePeers).Error != nil ||
+		global.DB.Model(&model.LoginLog{}).Where("created_at > ?", recentSince).Count(&recentLogins).Error != nil {
+		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load dashboard statistics")
+		return
+	}
 
 	// HBBS registrations are independent of API inventory and user login.
 	var registeredIDs, onlineIDs *int64
@@ -81,13 +84,54 @@ func parsePeerCounts(raw string) (*int64, *int64) {
 	return &registered, &online
 }
 
-func parseRelayValue(raw string) float64 {
+// Unknown or malformed telemetry must never be reported as a measured zero.
+func parseRelayValue(raw string) *float64 {
 	v := strings.TrimSpace(raw)
-	v = strings.TrimSuffix(v, "Mb/s")
-	v = strings.TrimSuffix(v, "mb/s")
-	v = strings.TrimSpace(v)
-	n, _ := strconv.ParseFloat(v, 64)
-	return n
+	if !strings.HasSuffix(strings.ToLower(v), "mb/s") {
+		return nil
+	}
+	n, err := strconv.ParseFloat(strings.TrimSpace(v[:len(v)-4]), 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
+		return nil
+	}
+	return &n
+}
+
+func parseUsageNumber(raw, suffix string) (float64, bool) {
+	if !strings.HasSuffix(raw, suffix) {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(strings.TrimSuffix(raw, suffix), 64)
+	return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0
+}
+
+// A successful empty usage response means zero connections. An invalid row
+// invalidates the snapshot rather than silently undercounting connections.
+func parseRelayUsage(raw string) []usageRow {
+	rows := []usageRow{}
+	if strings.TrimSpace(raw) == "" {
+		return rows
+	}
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		parts := strings.Fields(line)
+		if len(parts) != 6 || !strings.HasSuffix(parts[0], ":") {
+			return nil
+		}
+		ip := strings.TrimSuffix(parts[0], ":")
+		if ip == "" || !strings.HasSuffix(parts[1], "s") {
+			return nil
+		}
+		elapsed, err := strconv.ParseInt(strings.TrimSuffix(parts[1], "s"), 10, 64)
+		total, totalOK := parseUsageNumber(parts[2], "MB")
+		highest, highestOK := parseUsageNumber(parts[3], "kb/s")
+		avg, avgOK := parseUsageNumber(parts[4], "kb/s")
+		speed, speedOK := parseUsageNumber(parts[5], "kb/s")
+		if err != nil || elapsed < 0 || !totalOK || !highestOK || !avgOK || !speedOK {
+			return nil
+		}
+		rows = append(rows, usageRow{IP: ip, Time: elapsed, Total: total, Highest: highest, Avg: avg, Speed: speed})
+	}
+	return rows
 }
 
 type usageRow struct {
@@ -115,7 +159,7 @@ func (ct *Dashboard) Health(c *gin.Context) {
 
 	var (
 		wg                                          sync.WaitGroup
-		idOnline, relayOnline                       bool
+		idOnline, relayOnline, usageOK              bool
 		usageRaw, totalBWRaw, singleBWRaw, limitRaw string
 	)
 
@@ -135,44 +179,37 @@ func (ct *Dashboard) Health(c *gin.Context) {
 
 	run(idPort, "h", &idOnline, nil)
 	run(relayPort, "h", &relayOnline, nil)
-	run(relayPort, "u", nil, &usageRaw)
+	run(relayPort, "u", &usageOK, &usageRaw)
 	run(relayPort, "total-bandwidth", nil, &totalBWRaw)
 	run(relayPort, "single-bandwidth", nil, &singleBWRaw)
 	run(relayPort, "limit-speed", nil, &limitRaw)
 
 	wg.Wait()
 
-	usage := []usageRow{}
-	activeConns := 0
-	currentTotalKbps := 0.0
-	currentPeakKbps := 0.0
-	if usageRaw != "" {
-		for _, line := range strings.Split(strings.TrimSpace(usageRaw), "\n") {
-			parts := strings.Fields(line)
-			if len(parts) < 6 {
-				continue
+	var usage []usageRow
+	var activeConns *int
+	var currentTotalKbps, currentPeakKbps *float64
+	if usageOK {
+		usage = parseRelayUsage(usageRaw)
+		if usage != nil {
+			count, total, peak := len(usage), 0.0, 0.0
+			for _, row := range usage {
+				total += row.Speed
+				if row.Speed > peak {
+					peak = row.Speed
+				}
 			}
-			ip := strings.TrimRight(parts[0], ":")
-			timeVal, _ := strconv.ParseInt(strings.TrimSuffix(parts[1], "s"), 10, 64)
-			totalVal, _ := strconv.ParseFloat(strings.TrimSuffix(parts[2], "MB"), 64)
-			highestVal, _ := strconv.ParseFloat(strings.TrimSuffix(parts[3], "kb/s"), 64)
-			avgVal, _ := strconv.ParseFloat(strings.TrimSuffix(parts[4], "kb/s"), 64)
-			speedVal, _ := strconv.ParseFloat(strings.TrimSuffix(parts[5], "kb/s"), 64)
-			usage = append(usage, usageRow{
-				IP: ip, Time: timeVal, Total: totalVal,
-				Highest: highestVal, Avg: avgVal, Speed: speedVal,
-			})
-			currentTotalKbps += speedVal
-			if speedVal > currentPeakKbps {
-				currentPeakKbps = speedVal
+			if math.IsInf(total, 0) {
+				usage = nil
+			} else {
+				activeConns, currentTotalKbps, currentPeakKbps = &count, &total, &peak
+				sort.Slice(usage, func(i, j int) bool {
+					return usage[i].Total > usage[j].Total
+				})
+				if len(usage) > 5 {
+					usage = usage[:5]
+				}
 			}
-		}
-		activeConns = len(usage)
-		sort.Slice(usage, func(i, j int) bool {
-			return usage[i].Total > usage[j].Total
-		})
-		if len(usage) > 5 {
-			usage = usage[:5]
 		}
 	}
 

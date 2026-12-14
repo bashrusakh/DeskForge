@@ -251,9 +251,9 @@ const assertNoRawErrorArgument = (source, label) => {
 const customClientSource = readSource('../src/views/custom-client/index.vue')
 const customClientSlices = {
   lifecycleGuard: between(customClientSource,
-    '    const requestGenerations = Object.create(null)', '    // B-017: при silent=true'),
+    '    const requestGenerations = Object.create(null)', '    // при silent=true'),
   loadBuilds: between(customClientSource,
-    '    const loadBuilds = async (silent = false) => {', '\n    // B-017: история билдов не обновлялась сама'),
+    '    const loadBuilds = async (silent = false) => {', '\n    // история билдов не обновлялась сама'),
   loadPresets: between(customClientSource,
     '    const loadPresets = async () => {', '\n    // Single source of truth for the fields persisted inside custom_json.'),
   deletePreset: between(customClientSource,
@@ -282,6 +282,8 @@ function customClientFixture (apis) {
     fetchConfig: apis.fetchConfig,
     applyServerConfigDefaults: () => {},
     builds: ref([]),
+    buildHistoryError: ref(false),
+    presetsError: ref(false),
     total: ref(0),
     loading: ref(false),
     presets: ref([]),
@@ -291,6 +293,7 @@ function customClientFixture (apis) {
     publicApiServerMissing: ref(false),
     page: ref(1),
     pageSize: ref(10),
+    buildSortOrder: ref('desc'),
     // State the preset loader touches.
     form: reactive({}),
     formRef: ref(null),
@@ -322,20 +325,26 @@ function customClientFixture (apis) {
 // src/components/dashboard/ServerHealth.vue — the dashboard/health poll.
 const serverHealthSource = readSource('../src/components/dashboard/ServerHealth.vue')
 const serverHealthSlice = between(serverHealthSource,
-  '    const REFRESH_SECONDS = 15', '\n    const refreshNow = () => {')
+  '    const REFRESH_SECONDS = 15', '\n    onMounted(() => {')
+const dashboardStateSource = readSource('../src/utils/dashboardState.js')
+const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateSource).toString('base64'))
+
+const dashboardEnglish = JSON.parse(readSource('../src/utils/i18n/en.json'))
+const dashboardTranslate = (key, params = {}) => (dashboardEnglish[key]?.One || key)
+  .replace(/{(\w+)}/g, (match, name) => name in params ? params[name] : match)
 
 function serverHealthFixture (fetchHealth) {
   const { calls, console } = makeConsole()
-  const context = { ref, console, calls, T: value => value, fetchHealth }
+  const context = { ref, console, calls, T: dashboardTranslate, fetchHealth, knownNumber }
   vm.createContext(context)
-  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load };', context)
+  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load, idOnline, relayOnline, idPort, relayPort, activeConnections, totalBW, singleBW, limitSpeed, currentTotalKbps, currentPeakKbps, usage, extraCount, loading, hasSettled, error, fmtDuration, fmtTotal, fmtSpeed };', context)
   return context
 }
 
 // src/views/index/index.vue — the dashboard stats / login-log load.
 const dashboardSource = readSource('../src/views/index/index.vue')
 const dashboardSlice = between(dashboardSource,
-  '    const loadData = async () => {', '\n    const connectNative = () => {')
+  '    const loadStats = async () => {', '\n    const connectNative = () => {')
 
 function dashboardFixture (fetchStats, fetchLoginLogs) {
   const { calls, console } = makeConsole()
@@ -344,10 +353,11 @@ function dashboardFixture (fetchStats, fetchLoginLogs) {
     fetchStats, fetchLoginLogs,
     stats: ref({}),
     recentLogs: ref([]),
-    loading: ref(true),
+    statsLoading: ref(true), logsLoading: ref(true),
+    statsError: ref(false), logsError: ref(false),
   }
   vm.createContext(context)
-  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadData };', context)
+  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
   return context
 }
 
@@ -363,7 +373,7 @@ function serverConfigFixture (fetchAllConfig) {
     onMounted: () => {},
     fetchAllConfig,
     cfg: ref({}),
-    loading: ref(true),
+    loading: ref(true), error: ref(false),
   }
   vm.createContext(context)
   vm.runInContext(serverConfigSlice + '\n    globalThis.api = { loadData };', context)
@@ -541,15 +551,117 @@ test('the server-health poll failure does not log the raw axios error', async ()
   assertNoRawErrorArgument(serverHealthSlice, 'dashboard/health')
 })
 
+test('server health preserves measured zero, clears a failed snapshot, and prevents overlapping requests', async () => {
+  let calls = 0
+  let finish
+  const ctx = serverHealthFixture(() => {
+    calls++
+    if (calls > 1) return Promise.reject(axiosErrorWithSecrets())
+    return new Promise(resolve => { finish = resolve })
+  })
+  const pending = ctx.api.load()
+  await ctx.api.load()
+  assert.equal(calls, 1)
+  finish({ data: { id_server: { online: true }, active_connections: 0, usage: [] } })
+  await pending
+  assert.equal(ctx.api.idOnline.value, true)
+  assert.equal(ctx.api.activeConnections.value, 0)
+  assert.equal(ctx.api.usage.value.length, 0)
+  assert.equal(ctx.api.error.value, false)
+  assert.equal(ctx.api.fmtDuration(0), '0 s')
+  assert.equal(ctx.api.fmtDuration(59), '59 s')
+  assert.equal(ctx.api.fmtDuration(60), '1 min')
+  assert.equal(ctx.api.fmtTotal(0), '0 MB')
+  assert.equal(ctx.api.fmtTotal(0.01), '0.01 MB')
+  assert.equal(ctx.api.fmtSpeed(0), '0 kb/s')
+  assert.equal(ctx.api.fmtTotal(null), '—')
+  assert.equal(ctx.api.fmtSpeed(null), '—')
+  await ctx.api.load()
+  assert.equal(ctx.api.error.value, true)
+  assert.equal(ctx.api.idOnline.value, null)
+  assert.equal(ctx.api.activeConnections.value, null)
+  assert.equal(ctx.api.usage.value, null)
+  assert.equal(ctx.api.loading.value, false)
+})
+
+test('server health keeps the visible snapshot during refresh and the failure state during retry', async () => {
+  let finish, fail
+  let requests = 0
+  const ctx = serverHealthFixture(() => {
+    requests++
+    return new Promise((resolve, reject) => { finish = resolve; fail = reject })
+  })
+  const api = ctx.api
+  const first = api.load()
+  assert.equal(api.hasSettled.value, false)
+  assert.equal(api.loading.value, true)
+  const data = {
+    id_server: { online: true, port: 21115 }, relay_server: { online: false, port: 21117 },
+    active_connections: 2, total_bandwidth: 100, single_bandwidth: 10, limit_speed: 4,
+    current_total_kbps: 5, current_peak_kbps: 3, usage: [{ ip: 'example' }],
+  }
+  finish({ data })
+  await first
+  assert.equal(api.hasSettled.value, true)
+  const keys = ['idOnline', 'relayOnline', 'idPort', 'relayPort', 'activeConnections', 'totalBW',
+    'singleBW', 'limitSpeed', 'currentTotalKbps', 'currentPeakKbps', 'usage', 'extraCount']
+  const snapshot = keys.map(key => api[key].value)
+  const refresh = api.load()
+  assert.equal(api.loading.value, true)
+  assert.equal(api.hasSettled.value, true)
+  assert.equal(api.error.value, false)
+  keys.forEach((key, i) => assert.equal(api[key].value, snapshot[i], key))
+  await api.load()
+  assert.equal(requests, 2)
+  fail(new Error('unavailable'))
+  await refresh
+  assert.equal(api.error.value, true)
+  keys.filter(key => key !== 'extraCount').forEach(key => assert.equal(api[key].value, null, key))
+  assert.equal(api.extraCount.value, 0)
+  const retry = api.load()
+  assert.equal(api.error.value, true)
+  assert.equal(api.hasSettled.value, true)
+  finish({ data: { id_server: { online: false }, active_connections: 0, usage: [] } })
+  await retry
+  assert.equal(api.error.value, false)
+  assert.equal(api.idOnline.value, false)
+  assert.equal(api.relayOnline.value, null)
+  assert.equal(api.activeConnections.value, 0)
+  assert.equal(api.loading.value, false)
+})
+
+test('server health does not mask or unmount the relay metrics during polling', () => {
+  const template = serverHealthSource.split('<script>')[0]
+  assert.doesNotMatch(template, /v-loading/)
+  assert.doesNotMatch(template, /v-if="loading"|v-else-if="loading"/)
+  assert.match(template, /v-else-if="!hasSettled"/)
+  assert.match(template, /v-if="error"/)
+  assert.match(template, /class="sessions-bw-row"/)
+})
+
 test('the dashboard load failure does not log the raw axios error', async () => {
   const ctx = dashboardFixture(
     async () => { throw axiosErrorWithSecrets() },
     async () => ({}),
   )
-  await ctx.api.loadData()
+  await ctx.api.loadStats()
+  assert.equal(ctx.statsError.value, true)
+  assert.equal(ctx.statsLoading.value, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/stats')
   assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/stats')
   assertNoRawErrorArgument(dashboardSlice, 'dashboard/stats')
+})
+
+test('dashboard history failure is independent and does not log secrets', async () => {
+  const ctx = dashboardFixture(async () => ({ data: { total_users: 0 } }), async () => { throw axiosErrorWithSecrets() })
+  await Promise.all([ctx.api.loadStats(), ctx.api.loadLogs()])
+  assert.equal(ctx.stats.value.total_users, 0)
+  assert.equal(ctx.statsError.value, false)
+  assert.equal(ctx.logsError.value, true)
+  assert.equal(ctx.logsLoading.value, false)
+  assertNoRequestSecretsLogged(ctx.calls, 'dashboard/login_log')
+  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/login_log')
+  assertNoRawErrorArgument(dashboardSlice, 'dashboard/login_log')
 })
 
 test('the server-config load failure does not log the raw axios error', async () => {
@@ -652,4 +764,79 @@ test('a non-axios failure still logs a bounded diagnostic with its message', asy
   const rendered = serializedLogs(ctx.calls)
   assert.ok(rendered.includes('boom in list'),
     `the bounded diagnostic must carry the message, got: ${rendered}`)
+})
+
+test('build history loads and polls using the selected server sort and page', async () => {
+  const requests = []
+  const ctx = customClientFixture({
+    list: async params => {
+      requests.push(params)
+      return { data: { list: [{ id: 1 }], total: 25 } }
+    },
+    listPresets: async () => ({}),
+    removePreset: async () => ({}),
+    remove: async () => ({}),
+    fetchConfig: async () => ({}),
+  })
+  ctx.buildSortOrder.value = 'asc'
+  ctx.page.value = 2
+  await ctx.api.loadBuilds()
+  await ctx.api.loadBuilds(true)
+  assert.equal(requests.length, 2)
+  for (const params of requests) {
+    assert.equal(params.sort_by, 'created_at')
+    assert.equal(params.sort_order, 'asc')
+    assert.equal(params.page, 2)
+    assert.equal(params.page_size, 10)
+  }
+  ctx.loading.value = true
+  await ctx.api.loadBuilds(true)
+  assert.equal(requests.length, 2, 'poll must not supersede an explicit page/sort load')
+})
+
+
+test('build history skips overlapping silent polls without blocking explicit loads', async () => {
+  const pending = []
+  const ctx = customClientFixture({
+    list: () => new Promise(resolve => pending.push(resolve)),
+  })
+  const poll = ctx.api.loadBuilds(true)
+  assert.equal(ctx.loading.value, false)
+  assert.equal(await ctx.api.loadBuilds(true), null)
+  assert.equal(pending.length, 1)
+  const manual = ctx.api.loadBuilds()
+  assert.equal(pending.length, 2)
+  assert.equal(await ctx.api.loadBuilds(true), null)
+  pending[1]({ data: { list: [{ id: 2 }], total: 1 } })
+  await manual
+  pending[0]({ data: { list: [{ id: 1 }], total: 1 } })
+  await poll
+  assert.equal(ctx.builds.value[0].id, 2)
+  const next = ctx.api.loadBuilds(true)
+  assert.equal(pending.length, 3)
+  pending[2]({ data: { list: [{ id: 3 }], total: 1 } })
+  await next
+  assert.equal(ctx.builds.value[0].id, 3)
+})
+
+test('build history marks failed sorted loads and clears the error after retry', async () => {
+  let fail = false
+  const ctx = customClientFixture({
+    list: async () => {
+      if (fail) throw new Error('unavailable')
+      return { data: { list: [{ id: 1 }], total: 25 } }
+    },
+  })
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, false)
+  fail = true
+  ctx.page.value = 2
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, true)
+  assert.equal(ctx.loading.value, false)
+  assert.equal(ctx.page.value, 2)
+  fail = false
+  await ctx.api.loadBuilds()
+  assert.equal(ctx.buildHistoryError.value, false)
+  assert.equal(ctx.page.value, 2)
 })

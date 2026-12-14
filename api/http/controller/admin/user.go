@@ -46,13 +46,13 @@ func (ct *User) Detail(c *gin.Context) {
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.UserForm true "User form payload"
+// @Param body body admin.CreateUserForm true "New account with optional local password"
 // @Success 200 {object} response.Response{data=model.User}
 // @Failure 500 {object} response.Response
 // @Router /admin/user/create [post]
 // @Security token
 func (ct *User) Create(c *gin.Context) {
-	f := &admin.UserForm{}
+	f := &admin.CreateUserForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -80,6 +80,8 @@ func (ct *User) Create(c *gin.Context) {
 // @Param page query int false "Page number for the user list"
 // @Param page_size query int false "Number of users per page"
 // @Param username query int false "Username filter"
+// @Param sort_by query string false "Sort field: username, nickname, created_at"
+// @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.UserList}
 // @Failure 500 {object} response.Response
 // @Router /admin/user/list [get]
@@ -90,11 +92,21 @@ func (ct *User) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.UserService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	order, err := query.UserOrder()
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.UserService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+query.Username+"%")
 		}
+		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 	response.Success(c, res)
 }
 
@@ -142,6 +154,33 @@ func (ct *User) Update(c *gin.Context) {
 	err := service.AllService.UserService.Update(u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
+	}
+	response.Success(c, nil)
+}
+
+// UpdateStatus changes account availability without rewriting profile or role fields.
+// @Tags
+// @Accept json
+// @Produce json
+// @Param body body admin.UserStatusForm true "Account status update"
+// @Success 200 {object} response.Response
+// @Router /admin/user/status [post]
+// @Security token
+func (ct *User) UpdateStatus(c *gin.Context) {
+	f := &admin.UserStatusForm{}
+	if err := c.ShouldBindJSON(f); err != nil || f.Id == 0 ||
+		(f.Status != model.COMMON_STATUS_ENABLE && f.Status != model.COMMON_STATUS_DISABLED) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	current := service.AllService.UserService.CurUser(c)
+	if current == nil || current.Id == 0 || !service.AllService.UserService.IsAdmin(current) || current.Id == f.Id {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+		return
+	}
+	if err := service.AllService.UserService.UpdateStatus(f.Id, f.Status); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+": "+err.Error())
 		return
 	}
 	response.Success(c, nil)
@@ -264,15 +303,24 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	// Verify the old password only when the account already has one set
-	if !service.AllService.UserService.IsPasswordEmptyByUser(u) {
+	if u == nil || u.Id == 0 {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
+	// The server, not the UI's credential-state flag, determines whether
+	// an existing local password must be verified.
+	if u.Password != "" {
+		if len(global.Validator.ValidVar(c, f.OldPassword, "required,gte=4")) > 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "OldPasswordError"))
+			return
+		}
 		ok, _, err := utils.VerifyPassword(u.Password, f.OldPassword)
 		if err != nil || !ok {
 			response.Fail(c, 101, response.TranslateMsg(c, "OldPasswordError"))
 			return
 		}
 	}
-	err := service.AllService.UserService.UpdatePassword(u, f.NewPassword)
+	err := service.AllService.UserService.ChangeCurrentPassword(u, c.GetString("token"), f.NewPassword)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -280,7 +328,7 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 	response.Success(c, nil)
 }
 
-// UpdateCurrent — обновление профиля текущего пользователя (PLAN §6, AU-M-021).
+// UpdateCurrent — обновление профиля текущего пользователя.
 // Редактируемы только nickname и email; username — идентификатор, role/status/group
 // меняет лишь админ. Email проверяется на уникальность.
 // @Tags User
@@ -335,13 +383,21 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 // @Security token
 func (ct *User) MyOauth(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
-	oal := service.AllService.OauthService.List(1, 100, nil)
-	ops := make([]string, 0)
-	for _, oa := range oal.Oauths {
-		ops = append(ops, oa.Op)
+	if u == nil || u.Id == 0 {
+		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
 	}
-	uts := service.AllService.UserService.UserThirdsByUserId(u.Id)
-	var res []*adResp.UserOauthItem
+	oal, err := service.AllService.OauthService.ListChecked(1, 100, nil)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load sign-in methods")
+		return
+	}
+	uts, err := service.AllService.UserService.UserThirdsByUserIdChecked(u.Id)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load sign-in methods")
+		return
+	}
+	res := make([]*adResp.UserOauthItem, 0, len(oal.Oauths))
 	for _, oa := range oal.Oauths {
 		item := &adResp.UserOauthItem{
 			Op: oa.Op,
@@ -367,11 +423,14 @@ func (ct *User) MyOauth(c *gin.Context) {
 // @Router /admin/user/groupUsers [post]
 // @Security token
 func (ct *User) GroupUsers(c *gin.Context) {
-	aG := service.AllService.GroupService.List(1, 999, nil)
-	aU := service.AllService.UserService.List(1, 9999, nil)
+	groups, users, err := service.AllService.UserService.GroupUsersChecked()
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load recipients")
+		return
+	}
 	response.Success(c, gin.H{
-		"groups": aG.Groups,
-		"users":  aU.Users,
+		"groups": groups,
+		"users":  users,
 	})
 }
 
@@ -391,7 +450,11 @@ func (ct *User) GroupUsersForShare(c *gin.Context) {
 		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
 		return
 	}
-	groups, users := service.AllService.UserService.GroupUsersForShare(cu)
+	groups, users, err := service.AllService.UserService.GroupUsersForShareChecked(cu)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load recipients")
+		return
+	}
 	groupItems := make([]*adResp.ShareGroupItem, 0, len(groups))
 	for _, group := range groups {
 		groupItems = append(groupItems, &adResp.ShareGroupItem{
@@ -464,7 +527,7 @@ func (ct *User) Register(c *gin.Context) {
 		Type:   model.LoginLogTypeAccount,
 	})
 	if ut == nil {
-		response.Fail(c, 101, "Login failed")
+		response.Fail(c, 101, response.TranslateMsg(c, "RegisterSuccessSignIn"))
 		return
 	}
 	responseLoginSuccess(c, u, ut.Token)

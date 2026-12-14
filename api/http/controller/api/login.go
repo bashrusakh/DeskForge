@@ -2,9 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
@@ -19,10 +22,10 @@ type Login struct {
 // Login
 // @Tags
 // @Summary
-// @Description
+// @Description Password login requires username and password (type account or omitted). Second-factor completion uses type email_code or tfa_code, secret and tfaCode; username and password are not required. The first factor can return email_check with tfa_type tfa_check and an opaque secret instead of a session.
 // @Accept  json
 // @Produce  json
-// @Param body body api.LoginForm true "Login credentials payload"
+// @Param body body api.LoginRequest true "Password credentials or second-factor challenge and code"
 // @Success 200 {object} apiResp.LoginRes
 // @Failure 500 {object} response.ErrorResponse
 // @Router /login [post]
@@ -34,6 +37,10 @@ func (l *Login) Login(c *gin.Context) {
 	err := c.ShouldBindJSON(f)
 	//fmt.Println(f)
 	if err != nil {
+		if global.Config.App.DisablePwdLogin {
+			response.Error(c, response.TranslateMsg(c, "PwdLoginDisabled"))
+			return
+		}
 		loginLimiter.RecordFailedAttempt(clientIp)
 		global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", "ParamsError", c.RemoteIP(), c.ClientIP()))
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -43,13 +50,23 @@ func (l *Login) Login(c *gin.Context) {
 	// RustDesk's existing TOTP verification request uses email_code plus
 	// tfaCode and the opaque secret issued after first-factor authentication.
 	if f.Type == "email_code" || f.Type == "tfa_code" {
-		if f.TfaCode == "" {
+		if strings.TrimSpace(f.TfaCode) == "" || f.Secret == "" {
 			response.Error(c, "Invalid verification")
 			return
 		}
 		u, ut, err := service.AllService.UserService.FinishLogin(f.Secret, f.TfaCode)
 		if err != nil {
-			response.Error(c, service.ErrMFA.Error())
+			switch {
+			case errors.Is(err, service.ErrMFABlocked):
+				c.JSON(http.StatusBadRequest, gin.H{"error": response.TranslateMsg(c, "MFATemporarilyBlocked"), "mfa_error": "blocked"})
+			case errors.Is(err, service.ErrMFAExpired):
+				c.JSON(http.StatusBadRequest, gin.H{"error": service.ErrMFA.Error(), "mfa_error": "expired"})
+			default:
+				if errors.Is(err, service.ErrMFAInvalidCode) {
+					global.Logger.WithField("ip", clientIp).Warn("Invalid second-factor code")
+				}
+				response.Error(c, service.ErrMFA.Error())
+			}
 			return
 		}
 		loginLimiter.RemoveAttempts(clientIp)
@@ -103,6 +120,10 @@ func (l *Login) Login(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFABlocked) {
+			response.Error(c, response.TranslateMsg(c, "MFATemporarilyBlocked"))
+			return
+		}
 		response.Error(c, "Login failed")
 		return
 	}

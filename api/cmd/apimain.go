@@ -27,6 +27,7 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
 // 286 adds account MFA state, login challenges and an absolute login timestamp.
 // DatabaseVersion bumped to 285 so the branding preflight below actually runs
 // on an install that is already at 284 — the pre-PR tip of `main`. The 283->284
@@ -64,12 +65,12 @@ import (
 // version/build-ref identity fields on `custom_builds` (PR5 / Phase 5). Earlier bump: 273 added
 // immutable GitHub build provenance fields (PR4 / Phase 4). Earlier bumps: 272
 // `server_cmd_states` for persisting admin server-command state across
-// restarts (PLAN §6, AU-C-001), 271 `server_cmd_audits`, 270
-// `download_key_expires_at` on `custom_builds` for capability-URL expiry
-// (B-006), 269 `github_run_id` for restart-safe GitHub Actions polling (B-003).
+// restarts, 271 `server_cmd_audits`, 270
+// `download_key_expires_at` on `custom_builds` for capability-URL expiry,
+// 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 286
+	DatabaseVersion                         = 287
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 )
@@ -96,10 +97,10 @@ var rootCmd = &cobra.Command{
 		return InitGlobal()
 	},
 	Run: func(cmd *cobra.Command, args []string) {
-		// Возобновить поллинг in-flight GitHub-сборок после рестарта (PLAN §6, B-003).
+		// Возобновить поллинг in-flight GitHub-сборок после рестарта.
 		// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
 		admin.ResumePendingPolls()
-		// AU-C-001: переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
+		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
 		admin.ReplayServerCmds()
 		global.Logger.Info("API SERVER START")
@@ -128,14 +129,27 @@ var resetPwdCmd = &cobra.Command{
 	},
 }
 var resetMFACmd = &cobra.Command{
-	Use: "reset-2fa [username]",
+	Use:   "reset-2fa [username]",
 	Short: "Reset an account's 2FA and revoke its sessions (local recovery)",
-	Args: cobra.ExactArgs(1),
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := service.AllService.UserService.ResetMFA(args[0]); err != nil {
 			return fmt.Errorf("reset 2FA failed: %w", err)
 		}
 		global.Logger.WithField("username", args[0]).Info("Account 2FA reset; sessions revoked")
+		return nil
+	},
+}
+
+var unlockMFACmd = &cobra.Command{
+	Use:   "unlock-2fa [username]",
+	Short: "Clear an account's 2FA lockout without disabling its factor (local recovery)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := service.AllService.UserService.UnlockMFA(args[0]); err != nil {
+			return fmt.Errorf("unlock 2FA failed: %w", err)
+		}
+		global.Logger.WithField("username", args[0]).Info("Account 2FA lockout cleared")
 		return nil
 	},
 }
@@ -173,7 +187,7 @@ var resetUserPwdCmd = &cobra.Command{
 
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {
@@ -371,6 +385,16 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	}
 	if err := preflightCustomBuildBrandingFields(db, version); err != nil {
 		return fmt.Errorf("custom branding fields preflight: %w", err)
+	}
+	if version >= 287 && db.Migrator().HasTable(&model.UserThird{}) && db.Migrator().HasColumn(&model.UserThird{}, "op") {
+		var duplicates []struct{ Count int64 }
+		if err := db.Model(&model.UserThird{}).Select("COUNT(*) AS count").
+			Group("op, open_id").Having("COUNT(*) > 1").Limit(1).Find(&duplicates).Error; err != nil {
+			return fmt.Errorf("OAuth identity uniqueness preflight: %w", err)
+		}
+		if len(duplicates) != 0 {
+			return errors.New("duplicate OAuth identities; resolve conflicting bindings before migration")
+		}
 	}
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)

@@ -34,4 +34,5 @@ type TagQuery struct {
 	IsMy         int  `form:"is_my"`
 	CollectionId *int `form:"collection_id"`
 	PageQuery
+	SortQuery
 }

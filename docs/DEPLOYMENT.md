@@ -51,6 +51,27 @@ directories use mode `770`, Compose `640`, and `.env` `600`. With sudo, new file
 and directories belong to the invoking user and group. Existing permissions and ownership
 are unchanged.
 
+## Web client
+
+The built-in web client is enabled by default (`app.web-client: 1` in the
+bundled API configuration). Both standard and standalone Compose deployments
+inherit this default unless `.env` overrides it.
+
+Open `/webclient/` on the public API origin. To disable browser-based remote
+sessions, set `RUSTDESK_API_APP_WEB_CLIENT=0` in `.env`; set it to `1` to
+re-enable them. Apply the change from the deployment directory:
+
+```bash
+docker compose up -d
+```
+
+For standalone HTTPS, use `docker compose -f compose.standalone.yaml up -d`
+instead. Compose recreates the container when its environment changes; a simple
+container restart does not reload `.env`. The admin UI reports the server's
+current web client availability. Disabling the web client does not disable the
+native client API or the ID/relay services. Browser connectivity also requires
+reachable WebSocket endpoints; see [Standalone HTTPS](#standalone-https).
+
 ## Standalone HTTPS
 
 Use the default Compose deployment behind a reverse proxy (HTTP port `21114`), or
@@ -112,20 +133,44 @@ Enabling or disabling 2FA revokes existing web/API sessions. The existing HBBS
 session database, so previously issued JWTs may still satisfy that connection
 check until expiry. This does not terminate active remote-control sessions.
 Configuration changes require a login within the last five minutes. Sessions from
-before the update require a new login for these changes. To replace lost or used
+before the update require a new login for these changes. Web SSO and OAuth account
+binding confirmed through an existing session preserve that session's original
+full-login time. Adding or removing a provider and setting a first local
+password also require a recent full login. Later independent provider logins
+are new authentications. Revoked source sessions cannot complete delegated
+logins. Five failed factor attempts trigger escalating account lockouts
+(5 minutes, 15 minutes, 1 hour, 6 hours, then 24 hours); successful factor
+verification or a local unlock/reset clears the escalation. To replace lost or used
 backup codes, sign in with the authenticator and select **Regenerate recovery codes**;
 this invalidates the old set and revokes existing API sessions. Use a recovery code in the web login if the
 authenticator is lost. After successful recovery login, disable and re-enroll 2FA.
-A trusted server operator can reset a lost factor from the local deployment:
+A trusted server operator can recover any account, including the main administrator, using the local deployment. If the factor is still available, prefer unlocking:
+
+```bash
+docker compose exec -w /app rustdesk /app/apimain unlock-2fa admin
+```
+
+This clears only the failed-attempt counter and lockout. TOTP, recovery codes,
+replay protection, pending challenges, and existing API sessions remain intact.
+The next login still requires the second factor.
+
+If the factor and recovery codes are lost, perform a full reset:
 
 ```bash
 docker compose exec -w /app rustdesk /app/apimain reset-2fa admin
 ```
 
 Use the selected Compose file (e.g. `-f compose.standalone.yaml`) and replace
-`admin` with the account username. Reset revokes sessions. Keep the existing
+`admin` with the account username. A reset disables the factor, removes the TOTP
+secret and recovery codes, clears replay and lockout state, and revokes existing
+API sessions. Both commands are local-only and log the username on success.
+Neither changes the password or account role. After a reset, sign in again and
+re-enroll 2FA.
+Keep the existing
 encryption key with database backups. Administrator-enforced enrollment is not
-part of this initial optional-account feature.
+part of this initial optional-account feature. Do not downgrade to a server
+version without 2FA enforcement while enrolled accounts exist; such a version
+will not enforce their factors. Follow the backup/restore procedure for rollback.
 
 ## Updates and backups
 
@@ -242,6 +287,13 @@ Compose file, and pre-upgrade data backup if the new deployment migrated the dat
 From the repository root, set a unique nonempty `RUSTDESK_API_JWT_KEY` in `.env`. The
 source overlay uses `deskforge:source`, separate from the published image. Build and
 start commands are in [CONTRIBUTING.md, Dev Commands](../CONTRIBUTING.md#dev-commands).
+
+The source overlay builds the combined server/API/admin UI image only. Client
+builds use the GitHub provider described in [Client Builder](../github-build/README.md).
+If you previously started the retired local client builders manually, stop and
+remove those containers before upgrading. Keep the existing `rdgen-data` volume:
+it contains client build artifacts. Do not remove deployment volumes as part of
+this cleanup.
 
 `SOURCE_DATE_EPOCH` sets Rust build metadata; otherwise active builds use `unknown`.
 Wall-clock metadata is limited to local debug builds with

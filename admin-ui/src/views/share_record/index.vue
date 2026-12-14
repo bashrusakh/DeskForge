@@ -2,23 +2,31 @@
   <div class="monitoring-page">
     <page-header
         :title="T('SharedSessions')"
-        subtitle="Review shared web-client sessions, owners, peer IDs, creation time, and expiration state."
-        eyebrow="Monitoring"
-        pulse="warning"
+        :subtitle="T('SharedSessionsHelp')"
     />
     <filter-bar
         :title="T('Filters')"
-        :subtitle="T('Filter shared sessions before cleanup.')"
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
     >
-      <template #actions>
-        <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
-      </template>
     </filter-bar>
-    <page-section class="list-body" :title="T('SharedSessions')" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('SharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
+      <actions-toolbar :selected="multipleSelection">
+        <template #default="{ disabled, selected }">
+          <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
+            {{ T('DeleteSelected') }} ({{ selected.length }})
+          </el-button>
+        </template>
+      </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'created_at', order: 'descending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
@@ -29,14 +37,18 @@
             { label: T('User'), align: 'center', width: 120, slot: 'user' },
             { prop: 'peer_id', label: T('Peer'), align: 'center' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('ExpireTime') + ' (' + T('Second') + ')', align: 'center', slot: 'expire' }
-          ]"
+            { prop: 'expires_at', label: T('ExpireTime'), align: 'center', minWidth: 200, slot: 'expire' },
+            { label: T('ShareDuration') + ' (' + T('Second') + ')', align: 'center', slot: 'duration' }
+          ].map(column => sortableColumn(column, sortFields))"
       >
         <template #user="{ row }">
           <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
         </template>
         <template #expire="{ row }">
-          <el-tag :type="expired(row)?'info':'success'">{{ row.expire ? row.expire : T('Forever') }}</el-tag>
+          <el-tag :type="expiryTagType(row)">{{ expiryLabel(row) }}</el-tag>
+        </template>
+        <template #duration="{ row }">
+          {{ row.expire === 0 ? T('Forever') : row.expire }}
         </template>
       </data-table>
     </page-section>
@@ -63,6 +75,8 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
   getAllUsers()
@@ -75,9 +89,12 @@
     del,
     multipleSelection,
     toBatchDelete,
-    expired,
+    expiryLabel,
+    expiryTagType,
   } = useRepositories('admin')
 
+  const sortFields = ["created_at", "expires_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)
 

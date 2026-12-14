@@ -447,7 +447,7 @@
     "One": "Пользователи"
   },
   "UserAdd": {
-    "One": "Добавить пользователя"
+    "One": "Создать пользователя"
   },
   "UserEdit": {
     "One": "Редактировать пользователя"
@@ -943,6 +943,954 @@
   "APIOnlineDevices": {
     "One": "Онлайн по API heartbeat"
   },
+  "AccountPasswordLength": {
+    "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
+  }
+,
+  "AccountRole": {
+    "One": "Роль"
+  },
+  "AccountAdministrator": {
+    "One": "Администратор"
+  },
+  "AccountSelfProtection": {
+    "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
+  }
+,
+  "AccountWithoutLocalPassword": {
+    "One": "Создать без локального пароля (SSO)"
+  },
+  "AccountWithoutLocalPasswordHelp": {
+    "One": "Используйте только для входа через внешний провайдер идентификации."
+  }
+,
+  "AccountSetPassword": {
+    "One": "Установить пароль"
+  }
+,
+  "AccountIdentity": {
+    "One": "Учётная запись"
+  },
+  "AccountDisplayName": {
+    "One": "Отображаемое имя (необязательно)"
+  },
+  "AccountEmailOptional": {
+    "One": "Email (необязательно)"
+  },
+  "AccountCredentials": {
+    "One": "Данные для входа"
+  },
+  "AccountAccess": {
+    "One": "Права доступа"
+  },
+  "AccountAdminRoleHelp": {
+    "One": "Может управлять пользователями, устройствами, безопасностью и настройками сервера."
+  },
+  "AccountUserRoleHelp": {
+    "One": "Может работать со своими устройствами и доступными общими ресурсами."
+  },
+  "AccountChooseGroup": {
+    "One": "Выберите группу"
+  },
+  "AccountGroupsLoadError": {
+    "One": "Не удалось загрузить группы."
+  },
+  "AccountActive": {
+    "One": "Активен"
+  },
+  "AccountBlocked": {
+    "One": "Заблокирован"
+  },
+  "AccountManageStatusInList": {
+    "One": "Заблокировать или разблокировать аккаунт можно в списке пользователей."
+  },
+  "AccountActiveOnCreate": {
+    "One": "Новые учётные записи активны по умолчанию."
+  },
+  "AccountAdditionalOptions": {
+    "One": "Дополнительные параметры"
+  },
+  "AccountLoading": {
+    "One": "Загрузка учётной записи…"
+  },
+  "AccountLoadError": {
+    "One": "Не удалось загрузить учётную запись."
+  },
+  "AccountBlock": {
+    "One": "Заблокировать"
+  },
+  "AccountUnblock": {
+    "One": "Разблокировать"
+  },
+  "AccountBlockConfirm": {
+    "One": "Заблокировать учётную запись «{username}» и запретить вход?"
+  }
+,
+  "UsersAndGroups": {
+    "One": "Пользователи и группы"
+  },
+  "AllCollections": {
+    "One": "Все коллекции"
+  },
+  "AllContacts": {
+    "One": "Все контакты"
+  },
+  "AllTags": {
+    "One": "Все теги"
+  },
+  "AllSharedSessions": {
+    "One": "Все общие сеансы"
+  },
+  "PersonalResources": {
+    "One": "Личные ресурсы"
+  },
+  "MyProfile": {
+    "One": "Мой профиль"
+  },
+  "MyLoginHistory": {
+    "One": "История моих входов"
+  },
+  "Devices": {
+    "One": "Устройства"
+  },
+  "MyDevices": {
+    "One": "Мои устройства"
+  },
+  "AllDevices": {
+    "One": "Все устройства"
+  },
+  "MyCollections": {
+    "One": "Мои коллекции"
+  },
+  "MyContacts": {
+    "One": "Мои контакты"
+  },
+  "MyTags": {
+    "One": "Мои теги"
+  },
+  "MySharedSessions": {
+    "One": "Мои общие сеансы"
+  },
+  "Monitoring": {
+    "One": "Мониторинг"
+  },
+  "Users": {
+    "One": "Пользователи"
+  },
+  "Groups": {
+    "One": "Группы"
+  },
+  "AccountInfo": {
+    "One": "Учётная запись"
+  }
+,
+  "DashboardLoading": {
+    "One": "Загрузка…"
+  },
+  "DashboardUnknown": {
+    "One": "Неизвестно"
+  },
+  "DashboardProbeReachable": {
+    "One": "Порт управления доступен"
+  },
+  "DashboardProbeUnreachable": {
+    "One": "Порт управления недоступен"
+  },
+  "LocalControlPort": {
+    "One": "Локальный порт управления"
+  },
+  "DashboardTelemetryUnavailable": {
+    "One": "Данные об активности Relay недоступны"
+  },
+  "DashboardNoConnections": {
+    "One": "Нет активных подключений"
+  },
+  "DashboardNoActivity": {
+    "One": "Нет недавних событий"
+  },
+  "TableLoading": {
+    "One": "Загрузка…"
+  },
+  "TableNoRecords": {
+    "One": "Нет записей"
+  },
+  "RowConnect": {
+    "One": "Подключиться"
+  },
+  "RowWebClient": {
+    "One": "Веб-клиент"
+  },
+  "OAuthProvidersTitle": {
+    "One": "Провайдеры входа"
+  },
+  "OAuthProvidersHelp": {
+    "One": "Настройка внешних провайдеров для входа в систему."
+  },
+  "OAuthEditProvider": {
+    "One": "Редактировать провайдера"
+  },
+  "OAuthCreateProvider": {
+    "One": "Добавить провайдера"
+  },
+  "OAuthProviderType": {
+    "One": "Тип провайдера"
+  },
+  "OAuthProviderName": {
+    "One": "Название провайдера"
+  },
+  "OAuthIssuer": {
+    "One": "URL издателя"
+  },
+  "OAuthScopes": {
+    "One": "Запрашиваемые разрешения (scopes)"
+  },
+  "OAuthClientId": {
+    "One": "Идентификатор клиента"
+  },
+  "OAuthClientSecret": {
+    "One": "Секрет клиента"
+  },
+  "OAuthSecretKeep": {
+    "One": "Оставьте пустым, чтобы сохранить текущий секрет."
+  },
+  "OAuthCallback": {
+    "One": "URL обратного вызова"
+  },
+  "OAuthCopyCallback": {
+    "One": "Копировать URL"
+  },
+  "OAuthPkce": {
+    "One": "PKCE"
+  },
+  "OAuthPkceMethod": {
+    "One": "Метод проверки PKCE"
+  },
+  "OAuthS256": {
+    "One": "S256 (рекомендуется)"
+  },
+  "OAuthPlain": {
+    "One": "Plain (совместимость)"
+  },
+  "OAuthPkceHelp": {
+    "One": "Предпочтителен S256. Используйте plain только по требованию провайдера."
+  },
+  "AddressBookAdvancedCredentials": {
+    "One": "Дополнительные данные доступа"
+  },
+  "AddressBookPasswordHash": {
+    "One": "Хеш пароля устройства"
+  },
+  "AddressBookHashHelp": {
+    "One": "Необязательный готовый хеш, а не открытый пароль. При редактировании пустое поле сохраняет прежнее значение."
+  },
+  "RevokeSession": {
+    "One": "Отозвать сеанс"
+  },
+  "ApiSessionsTitle": {
+    "One": "API-сеансы"
+  },
+  "ApiSessionsHelp": {
+    "One": "Просмотр и отзыв выданных API-сеансов. Отзыв делает выбранный токен недействительным."
+  },
+  "RuleRecipient": {
+    "One": "Получатель"
+  },
+  "RuleRecipientType": {
+    "One": "Тип получателя"
+  },
+  "RulePermission": {
+    "One": "Разрешение"
+  },
+  "RuleGrantAccess": {
+    "One": "Предоставить доступ"
+  },
+  "RuleEditAccess": {
+    "One": "Изменить доступ"
+  },
+  "RuleSelectRecipient": {
+    "One": "Выберите получателя и разрешение."
+  },
+  "ConfigReadOnlyHelp": {
+    "One": "Параметры подключения и возможности сервера (только просмотр)."
+  },
+  "ConfigEndpointsHelp": {
+    "One": "Адреса подключения и публичный ключ."
+  },
+  "ConfigPublicKey": {
+    "One": "Публичный ключ"
+  },
+  "ConfigCopyKey": {
+    "One": "Копировать полный ключ"
+  },
+  "ConfigFeaturesHelp": {
+    "One": "Возможности сервера."
+  },
+  "ConfigTitle": {
+    "One": "Название сервера"
+  },
+  "ConfigWebClient": {
+    "One": "Веб-клиент"
+  },
+  "ConfigPersonalApi": {
+    "One": "Личный API"
+  },
+  "ConfigLanguage": {
+    "One": "Язык"
+  },
+  "ConfigTokenExpiry": {
+    "One": "Срок токена"
+  },
+  "CommandPageHelp": {
+    "One": "Управление ID- и Relay-серверами."
+  },
+  "CommandSimpleTitle": {
+    "One": "Основные операции"
+  },
+  "CommandSimpleHelp": {
+    "One": "Доступные настройки работающих серверов."
+  },
+  "CommandAdvancedTitle": {
+    "One": "Расширенные команды"
+  },
+  "CommandAdvancedHelp": {
+    "One": "Команды могут влиять на подключённых клиентов. Проверьте сервер и аргументы перед отправкой."
+  },
+  "CommandCatalog": {
+    "One": "Каталог команд"
+  },
+  "CommandSendId": {
+    "One": "Отправить в ID-сервер"
+  },
+  "CommandSendRelay": {
+    "One": "Отправить в Relay-сервер"
+  },
+  "CommandCreate": {
+    "One": "Создать команду"
+  },
+  "CommandEdit": {
+    "One": "Редактировать команду"
+  },
+  "CommandName": {
+    "One": "Команда"
+  },
+  "CommandArguments": {
+    "One": "Аргументы / пример"
+  },
+  "CommandTarget": {
+    "One": "Целевой сервер"
+  },
+  "CommandDescription": {
+    "One": "Описание"
+  },
+  "CommandIdServer": {
+    "One": "ID-сервер"
+  },
+  "CommandExample": {
+    "One": "Пример"
+  },
+  "CommandCompleted": {
+    "One": "Команда отправлена"
+  },
+  "CommandWaiting": {
+    "One": "Ожидание результата"
+  },
+  "CommandCopy": {
+    "One": "Копировать"
+  },
+  "CommandClear": {
+    "One": "Очистить"
+  },
+  "CommandRequired": {
+    "One": "Введите команду и выберите сервер."
+  },
+  "CommandConfirmSend": {
+    "One": "Отправить команду на {target}?"
+  },
+  "DashboardOverview": {
+    "One": "Обзор"
+  },
+  "DashboardIdInventory": {
+    "One": "Устройства ID-сервера"
+  },
+  "DashboardIdInventoryHelp": {
+    "One": "ID, зарегистрированные в hbbs независимо от входа в API."
+  },
+  "DashboardApiInventory": {
+    "One": "Устройства API"
+  },
+  "DashboardApiInventoryHelp": {
+    "One": "Устройства, отправляющие данные в API; онлайн за последние 5 минут."
+  },
+  "DashboardAccountActivity": {
+    "One": "Учётные записи и активность входов"
+  },
+  "DashboardConnectTitle": {
+    "One": "Подключение к устройству"
+  },
+  "DashboardConnectHelp": {
+    "One": "Введите ID DeskForge для подключения через приложение или веб-клиент."
+  },
+  "DashboardDeviceId": {
+    "One": "ID DeskForge"
+  },
+  "DashboardConnect": {
+    "One": "Подключиться"
+  },
+  "DashboardAccountId": {
+    "One": "Учётная запись №{id}"
+  },
+  "DashboardLoginPassword": {
+    "One": "Пароль"
+  },
+  "DashboardLoginFederated": {
+    "One": "Вход через провайдера"
+  },
+  "DashboardClientAdmin": {
+    "One": "Админ-панель"
+  },
+  "DashboardClientNative": {
+    "One": "Приложение"
+  },
+  "DashboardViewHistory": {
+    "One": "Вся история"
+  },
+  "DashboardServerHealth": {
+    "One": "Состояние сервера"
+  },
+  "DashboardRelayActivity": {
+    "One": "Активность Relay"
+  },
+  "DashboardRefreshCadence": {
+    "One": "Обновление каждые {seconds} с"
+  },
+  "DashboardActiveSessions": {
+    "One": "Активные сеансы"
+  },
+  "DashboardBandwidth": {
+    "One": "Текущая пропускная способность"
+  },
+  "DashboardBandwidthTotal": {
+    "One": "Всего"
+  },
+  "DashboardBandwidthPeak": {
+    "One": "Пик на подключение"
+  },
+  "DashboardDowngrade": {
+    "One": "Ограничение сниженной скорости"
+  },
+  "DashboardTopConnections": {
+    "One": "Основные подключения"
+  },
+  "DashboardByTraffic": {
+    "One": "По объёму трафика"
+  },
+  "DashboardDuration": {
+    "One": "Длительность"
+  },
+  "DashboardTraffic": {
+    "One": "Трафик"
+  },
+  "DashboardSpeed": {
+    "One": "Скорость"
+  },
+  "DashboardRelayControls": {
+    "One": "Управление Relay"
+  },
+  "DashboardMoreConnections": {
+    "One": "+ ещё {count} подключений"
+  },
+  "DashboardSeconds": {
+    "One": "{seconds} с"
+  },
+  "DashboardHoursMinutes": {
+    "One": "{hours} ч {minutes} мин"
+  },
+  "DashboardMinutes": {
+    "One": "{minutes} мин"
+  },
+  "TotalUsers": {
+    "One": "Всего пользователей"
+  },
+  "TotalGroups": {
+    "One": "Всего групп"
+  },
+  "TotalLogins": {
+    "One": "События входа"
+  },
+  "RecentLogins": {
+    "One": "Входы за 24 часа"
+  },
+  "RecentActivity": {
+    "One": "Последняя активность"
+  },
+  "QuickActions": {
+    "One": "Быстрые действия"
+  },
+  "DashboardEndpoint": {
+    "One": "Удалённый адрес"
+  },
+  "DeviceGroups": {
+    "One": "Группы устройств"
+  },
+  "Collections": {
+    "One": "Коллекции"
+  },
+  "HistoryControls": {
+    "One": "Управление историей"
+  },
+  "SessionControls": {
+    "One": "Управление сеансами"
+  },
+  "Filters": {
+    "One": "Фильтры"
+  },
+  "RecordCount": {
+    "One": "Записей: {count}"
+  },
+  "ConnectionHistory": {
+    "One": "История подключений"
+  },
+  "FileTransferHistory": {
+    "One": "История передачи файлов"
+  },
+  "LoginHistory": {
+    "One": "История входов"
+  },
+  "SharedSessions": {
+    "One": "Общие сеансы"
+  },
+  "LoginClient": {
+    "One": "Клиент"
+  },
+  "LoginMethod": {
+    "One": "Способ входа"
+  },
+  "LoginPlatform": {
+    "One": "Платформа / User-Agent"
+  },
+  "DeviceGroup": {
+    "One": "Группа устройств"
+  },
+  "DeletingCollectionsWarning": {
+    "One": "При удалении коллекции также удаляются её устройства и правила доступа."
+  },
+  "Id": {
+    "One": "ID"
+  },
+  "Information": {
+    "One": "Информация"
+  },
+  "More": {
+    "One": "Ещё"
+  },
+  "Size": {
+    "One": "Размер"
+  },
+  "View": {
+    "One": "Просмотр"
+  },
+  "ColumnSetting": {
+    "One": "Настройки столбцов"
+  },
+  "Email": {
+    "One": "Email"
+  },
+  "Failed": {
+    "One": "Ошибка"
+  },
+  "IdP": {
+    "One": "Провайдер входа"
+  },
+  "Import": {
+    "One": "Импорт"
+  },
+  "InvalidParam": {
+    "One": "Недопустимое значение: {param}"
+  },
+  "Oauth": {
+    "One": "Провайдер OAuth"
+  },
+  "OperationFailed": {
+    "One": "Операция не выполнена"
+  },
+  "PkceMethod": {
+    "One": "Метод PKCE"
+  },
+  "Success": {
+    "One": "Успешно"
+  },
+  "Tag": {
+    "One": "Тег"
+  },
+  "Token": {
+    "One": "Токен"
+  },
+  "Check your IdP docs, without": {
+    "One": "Сверьтесь с документацией провайдера; без"
+  },
+  "Optional, default is": {
+    "One": "Необязательно, по умолчанию"
+  },
+  "Your IdP Name": {
+    "One": "Название провайдера входа"
+  },
+  "Filter connection events before export or cleanup.": {
+    "One": "Отфильтруйте подключения перед экспортом или удалением."
+  },
+  "Filter file transfer records before export or cleanup.": {
+    "One": "Отфильтруйте передачу файлов перед экспортом или удалением."
+  },
+  "Narrow login events before exporting or deleting records.": {
+    "One": "Отфильтруйте входы перед экспортом или удалением."
+  },
+  "Filter shared sessions before cleanup.": {
+    "One": "Отфильтруйте общие сеансы перед удалением."
+  },
+  "DeviceListHelp": {
+    "One": "Состояние устройств, владельцы и подключение."
+  },
+  "DeviceOnline": {
+    "One": "В сети"
+  },
+  "DeviceOffline": {
+    "One": "Не в сети"
+  },
+  "DeviceLastOnline": {
+    "One": "Последняя активность"
+  },
+  "PageNotFound": {
+    "One": "Страница не найдена"
+  },
+  "BackToDashboard": {
+    "One": "К обзору"
+  },
+  "CollectionsHelp": {
+    "One": "Управление коллекциями устройств и правилами доступа."
+  },
+  "ContactsHelp": {
+    "One": "Управление сохранёнными устройствами, псевдонимами, тегами и подключениями."
+  },
+  "ConnectionHistoryHelp": {
+    "One": "История удалённых подключений, источники, получатели и время."
+  },
+  "FileHistoryHelp": {
+    "One": "История передачи файлов, направление, устройства и время."
+  },
+  "DeviceGroupsHelp": {
+    "One": "Объединение удалённых устройств в группы."
+  },
+  "UserGroupsHelp": {
+    "One": "Управление группами пользователей и доступом к общим ресурсам."
+  },
+  "LoginHistoryHelp": {
+    "One": "История входов по учётным записям, устройствам и времени."
+  },
+  "MyCollectionsHelp": {
+    "One": "Управление своими коллекциями и правилами доступа."
+  },
+  "MyContactsHelp": {
+    "One": "Управление своими сохранёнными устройствами и тегами."
+  },
+  "MyLoginHistoryHelp": {
+    "One": "История входов в вашу учётную запись."
+  },
+  "MyDevicesHelp": {
+    "One": "Просмотр своих устройств и подключение к ним."
+  },
+  "MySharedSessionsHelp": {
+    "One": "Просмотр и отзыв своих ссылок общего доступа."
+  },
+  "MyTagsHelp": {
+    "One": "Управление тегами своих сохранённых устройств."
+  },
+  "SharedSessionsHelp": {
+    "One": "Просмотр и отзыв ссылок общего доступа."
+  },
+  "TagsHelp": {
+    "One": "Группировка сохранённых устройств с помощью цветных тегов."
+  },
+  "UsersHelp": {
+    "One": "Управление учётными записями, группами и доступом."
+  },
+  "PageNotFoundDescription": {
+    "One": "Запрошенная страница не существует или больше недоступна в этой панели управления."
+  },
+  "GithubRotateConfirm": {
+    "One": "Заменить сохранённый ключ шифрования сервера? Перед сборкой синхронизируйте его с GitHub."
+  },
+  "GithubSyncConfirm": {
+    "One": "Заменить WORKFLOW_PAYLOAD_KEY в сохранённом репозитории GitHub?"
+  },
+  "GithubDispatchConfirm": {
+    "One": "Запустить реальную сборку GitHub Actions с сохранёнными настройками? Расходуются минуты Actions."
+  },
+  "GithubSaveBeforeActions": {
+    "One": "Сохраните изменения перед выполнением операций с провайдером."
+  },
+  "GithubGenerateKey": {
+    "One": "Создать новый ключ"
+  },
+  "GithubSyncKey": {
+    "One": "Отправить в GitHub Secrets"
+  },
+  "GithubTestConnection": {
+    "One": "Проверить подключение"
+  },
+  "GithubDispatchTest": {
+    "One": "Запустить тестовую сборку"
+  },
+  "BuilderPresetsLoadFailed": {
+    "One": "Не удалось обновить пресеты."
+  },
+  "BuilderHistoryLoadFailed": {
+    "One": "Не удалось обновить историю сборок. Отображаемые данные могут быть устаревшими."
+  },
+  "Retry": {
+    "One": "Повторить"
+  },
+  "ShareDuration": {
+    "One": "Длительность"
+  },
+  "SessionExpired": {
+    "One": "Истёк"
+  },
+  "SessionNotExpired": {
+    "One": "Не истёк"
+  },
+  "SessionExpiryUnknown": {
+    "One": "Срок неизвестен"
+  },
+  "NewBuild": {
+    "One": "Новая сборка"
+  },
+  "AppName": {
+    "One": "Название приложения"
+  },
+  "CustomServer": {
+    "One": "Настройки сервера"
+  },
+  "Host": {
+    "One": "Хост"
+  },
+  "Key": {
+    "One": "Ключ"
+  },
+  "ApiServer": {
+    "One": "API-сервер"
+  },
+  "RelayServer": {
+    "One": "Сервер ретрансляции"
+  },
+  "CompanyName": {
+    "One": "Название компании"
+  },
+  "CustomUrl": {
+    "One": "Ссылка для скачивания"
+  },
+  "Security": {
+    "One": "Безопасность"
+  },
+  "PasswordApproveMode": {
+    "One": "Способ подтверждения сеанса"
+  },
+  "Click": {
+    "One": "Подтверждение вручную"
+  },
+  "PasswordAndClick": {
+    "One": "Пароль и подтверждение вручную"
+  },
+  "PermanentPassword": {
+    "One": "Постоянный пароль"
+  },
+  "Direction": {
+    "One": "Направление подключений"
+  },
+  "OutgoingOnly": {
+    "One": "Только исходящие"
+  },
+  "Bidirectional": {
+    "One": "Двунаправленные"
+  },
+  "DenyLan": {
+    "One": "Запретить подключения по локальной сети"
+  },
+  "EnableDirectIP": {
+    "One": "Разрешить прямое подключение по IP"
+  },
+  "AutoClose": {
+    "One": "Автозакрытие при отключении"
+  },
+  "HideConnectionManagement": {
+    "One": "Скрыть управление подключениями"
+  },
+  "Theme": {
+    "One": "Тема"
+  },
+  "Light": {
+    "One": "Светлая"
+  },
+  "Dark": {
+    "One": "Тёмная"
+  },
+  "FollowSystem": {
+    "One": "Как в системе"
+  },
+  "RemoveWallpaper": {
+    "One": "Убирать обои"
+  },
+  "Permissions": {
+    "One": "Разрешения"
+  },
+  "PermissionType": {
+    "One": "Тип разрешений"
+  },
+  "Custom": {
+    "One": "Выборочно"
+  },
+  "FullAccess": {
+    "One": "Полный доступ"
+  },
+  "ScreenShare": {
+    "One": "Только просмотр экрана"
+  },
+  "Keyboard": {
+    "One": "Клавиатура"
+  },
+  "Clipboard": {
+    "One": "Буфер обмена"
+  },
+  "FileTransfer": {
+    "One": "Передача файлов"
+  },
+  "Audio": {
+    "One": "Звук"
+  },
+  "TCPTunneling": {
+    "One": "TCP-туннелирование"
+  },
+  "RemoteRestart": {
+    "One": "Удалённая перезагрузка"
+  },
+  "Recording": {
+    "One": "Запись сеанса"
+  },
+  "BlockingInput": {
+    "One": "Блокировка ввода пользователя"
+  },
+  "RemoteModification": {
+    "One": "Удалённое изменение настроек"
+  },
+  "Printer": {
+    "One": "Принтер"
+  },
+  "Camera": {
+    "One": "Камера"
+  },
+  "Terminal": {
+    "One": "Терминал"
+  },
+  "Other": {
+    "One": "Прочее"
+  },
+  "CycleMonitor": {
+    "One": "Переключение мониторов"
+  },
+  "XOffline": {
+    "One": "Режим без монитора (X11)"
+  },
+  "RemoveNewVersionNotif": {
+    "One": "Отключить уведомления об обновлениях"
+  },
+  "AndroidAppId": {
+    "One": "Идентификатор приложения Android"
+  },
+  "Reset": {
+    "One": "Сбросить"
+  },
+  "BuildHistory": {
+    "One": "История сборок"
+  },
+  "BuildStatus": {
+    "One": "Статус"
+  },
+  "Download": {
+    "One": "Скачать"
+  },
+  "ClientBuilder": {
+    "One": "Конструктор клиента"
+  },
+  "Server": {
+    "One": "Сервер"
+  },
+  "GithubBuildSettings": {
+    "One": "Сборки GitHub"
+  },
+  "BuilderPageTitle": {
+    "One": "Конструктор клиента"
+  },
+  "BuilderPageHelp": {
+    "One": "Создавайте брендированные клиенты, совместимые с RustDesk, с заданными параметрами сервера, безопасности и разрешений."
+  },
+  "BuilderNewBuildHelp": {
+    "One": "Настройте параметры сборки и при необходимости сохраните или загрузите пресет."
+  },
+  "BuilderSelectPreset": {
+    "One": "Выберите пресет"
+  },
+  "BuilderDownloadUrlPlaceholder": {
+    "One": "Ссылка для скачивания"
+  },
+  "BuilderCycleMonitorHint": {
+    "One": "Нажмите Tab для переключения между мониторами во время удалённого сеанса."
+  },
+  "BuilderXOfflineHint": {
+    "One": "Включить режим X11 для серверов без монитора."
+  },
+  "BuilderUpdateNotificationHint": {
+    "One": "Скрывать уведомления о новой версии клиента."
+  },
+  "BuilderAndroidAppIdHint": {
+    "One": "Собственное имя пакета Android APK (по умолчанию: com.carriez.flutter_hbb)."
+  },
+  "BuilderDownloadFailed": {
+    "One": "Не удалось скачать файл"
+  },
+  "GithubBuildPageTitle": {
+    "One": "Интеграция сборок с GitHub"
+  },
+  "GithubBuildPageHelp": {
+    "One": "Настройте сборку клиентов через GitHub Actions и получение артефактов на этом сервере."
+  },
+  "GithubProviderTitle": {
+    "One": "Настройки GitHub"
+  },
+  "GithubProviderHelp": {
+    "One": "Репозиторий, персональный токен доступа и ключ шифрования параметров сборки."
+  },
+  "GithubRepositoryLabel": {
+    "One": "Репозиторий (owner/name)"
+  },
+  "GithubPatLabel": {
+    "One": "Токен GitHub (PAT)"
+  },
+  "GithubSecretSavedPlaceholder": {
+    "One": "Уже сохранено — оставьте поле пустым, чтобы не менять значение"
+  },
+  "GithubPayloadKeyLabel": {
+    "One": "Ключ шифрования (WORKFLOW_PAYLOAD_KEY)"
+  },
+  "GithubPayloadKeyPlaceholder": {
+    "One": "Вставьте или сгенерируйте ключ"
+  },
+  "GithubPayloadKeyHint": {
+    "One": "Ключ должен совпадать с секретом WORKFLOW_PAYLOAD_KEY в GitHub Secrets форка. Чтобы создать новый ключ, воспользуйтесь кнопкой ниже, затем скопируйте его в github.com/<repo>/settings/secrets/actions."
+  },
+  "GithubRunId": {
+    "One": "ID запуска: {id}"
+  },
+  "GithubOpenRun": {
+    "One": "Открыть в GitHub"
+  },
   "MFATitle": {
     "One": "Двухфакторная аутентификация"
   },
@@ -987,8 +1935,7 @@
   },
   "MFARegenerateNotice": {
     "One": "Заменить все резервные коды? Все сеансы API будут отозваны."
-  }
-,
+  },
   "ProfileSettings": {
     "One": "Мой профиль"
   },
@@ -1036,5 +1983,14 @@
   },
   "ProfileDisconnectConfirm": {
     "One": "Отключить {provider} от вашей учётной записи?"
+  },
+  "ProfileFirstPasswordHelp": {
+    "One": "Для установки первого локального пароля необходимо недавно войти в учётную запись; после установки потребуется повторный вход."
+  },
+  "ProfileProviderRecentLogin": {
+    "One": "Для подключения или отключения провайдера требуется недавний вход. Если сервер требует повторной аутентификации, выйдите и войдите снова, затем повторите действие."
+  },
+  "ProfilePopupBlocked": {
+    "One": "Разрешите всплывающие окна для этого сайта и повторите подключение."
   }
 }

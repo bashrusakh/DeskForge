@@ -2,8 +2,10 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
 	"strings"
 )
@@ -112,18 +114,27 @@ func (s *AddressBookService) UpdateAddressBook(abs []*model.AddressBook, userId 
 
 }
 
-func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.AddressBookList) {
-	res = &model.AddressBookList{}
+func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
+	res, _ := s.ListChecked(page, pageSize, where)
+	return res
+}
+
+// ListChecked distinguishes database errors from an empty directory.
+func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
+	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.AddressBook{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.AddressBooks)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AddressBooks).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
@@ -178,6 +189,9 @@ func (s *AddressBookService) UpdateAll(u *model.AddressBook) error {
 
 // ShareByWebClient
 func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
+	if m == nil || !model.ValidShareDuration(m.Expire) {
+		return errors.New("invalid share duration")
+	}
 	m.ShareToken = uuid.New().String()
 	return DB.Create(m).Error
 }
@@ -211,18 +225,27 @@ func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, page
 	})
 	return
 }
-func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *gorm.DB)) (res *model.AddressBookCollectionList) {
-	res = &model.AddressBookCollectionList{}
+func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookCollectionList {
+	res, _ := s.ListCollectionChecked(page, pageSize, where)
+	return res
+}
+
+// ListCollectionChecked distinguishes database errors from an empty directory.
+func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookCollectionList, error) {
+	res := &model.AddressBookCollectionList{AddressBookCollection: []*model.AddressBookCollection{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.AddressBookCollection{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.AddressBookCollection)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AddressBookCollection).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 func (s *AddressBookService) ListCollectionByIds(ids []uint) (res []*model.AddressBookCollection) {
 	DB.Where("id in ?", ids).Find(&res)
@@ -331,17 +354,25 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 }
 
 func (s *AddressBookService) ListRules(page uint, size uint, f func(tx *gorm.DB)) *model.AddressBookCollectionRuleList {
-	res := &model.AddressBookCollectionRuleList{}
+	res, _ := s.ListRulesChecked(page, size, f)
+	return res
+}
+
+func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {
+	res := &model.AddressBookCollectionRuleList{AddressBookCollectionRule: []*model.AddressBookCollectionRule{}}
 	res.Page = int64(page)
 	res.PageSize = int64(size)
 	tx := DB.Model(&model.AddressBookCollectionRule{})
 	if f != nil {
 		f(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, size))
-	tx.Find(&res.AddressBookCollectionRule)
-	return res
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, size)).Find(&res.AddressBookCollectionRule).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (s *AddressBookService) UpdateRule(t *model.AddressBookCollectionRule) error {
@@ -365,4 +396,15 @@ func (s *AddressBookService) BatchUpdateTags(abs []*model.AddressBook, tags []st
 	}
 	tagsv, _ := json.Marshal(tags)
 	return DB.Model(&model.AddressBook{}).Where("row_id in ?", ids).Update("tags", tagsv).Error
+}
+
+// JoinCollectionSortOwner is used only for the admin collection owner sort.
+// A left join keeps collections whose owner no longer exists in the result.
+func JoinCollectionSortOwner(tx *gorm.DB) {
+	tx.Joins("LEFT JOIN ? AS ? ON ? = ?",
+		clause.Table{Name: tx.NamingStrategy.TableName("User")},
+		clause.Table{Name: "sort_owner"},
+		clause.Column{Table: "sort_owner", Name: "id"},
+		clause.Column{Table: clause.CurrentTable, Name: "user_id"},
+	)
 }

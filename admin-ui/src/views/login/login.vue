@@ -2,14 +2,9 @@
   <div class="login-container">
     <theme-switch class="auth-theme" />
     <section class="auth-visual">
-      <div class="visual-kicker"><connection-pulse status="online" /> Remote access server</div>
+      <div class="visual-kicker">Remote access server</div>
       <h1>Operate your DeskForge network from one console.</h1>
       <p>Sign in to manage devices, users, security events, server controls, and custom client builds.</p>
-      <div class="signal-card">
-        <div><span>ID</span><strong>ready</strong></div>
-        <div><span>Relay</span><strong>available</strong></div>
-        <div><span>API</span><strong>protected</strong></div>
-      </div>
     </section>
 
     <div class="login-card">
@@ -134,10 +129,10 @@
     }
   }
   const cancelMFA = () => {
+    if (mfaBusy.value) return
     mfaChallenge.value = ''
     mfaCode.value = ''
-    options.splice(0)
-    loadLoginOptions()
+    return loadLoginOptions(false)
   }
   const login = async () => {
     if (loginBusy.value || mfaChallenge.value) return
@@ -175,7 +170,6 @@
   import oidcImage from '@/assets/oidc.png'
   import webauthImage from '@/assets/webauth.png'
   import defaultImage from '@/assets/oidc.png'
-  import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
 
   const providerImageMap = {
@@ -192,17 +186,16 @@
 
   const allowRegister = ref(false)
   const disablePwd = ref(false)
-  const loadLoginOptions = async () => {
+  const loadLoginOptions = async (allowAutoOIDC = true) => {
     try {
       const res = await loginOptions().catch(_ => false)
       if (!res || !res.data) return console.error('No valid response received')
-      res.data.ops.map(option => (options.push({ name: option }))) // 创建新的对象数组
-      if (res.data.auto_oidc) {
-        // 如果有自动OIDC登录选项，直接调用第一个
-        handleOIDCLogin(res.data.ops[0])
-      }
+      options.splice(0, options.length, ...res.data.ops.map(name => ({ name })))
       disablePwd.value = res.data.disable_pwd
       allowRegister.value = res.data.register
+      if (allowAutoOIDC && res.data.auto_oidc && res.data.ops.length === 1) {
+        handleOIDCLogin(res.data.ops[0])
+      }
       if (res.data.need_captcha) {
         loadCaptcha()
       }
@@ -213,6 +206,7 @@
 
   onMounted(async () => {
     const code = getCode()
+    let allowAutoOIDC = true
     if (code) {
       // Do not race an OIDC callback exchange against a manual login.
       loginBusy.value = true
@@ -223,14 +217,15 @@
           acceptLogin(res)
           return
         }
-      } catch (_) {
-        // The request interceptor reports the error.
+      } catch (error) {
+        // The interceptor already displays the translated lockout message.
+        if (error?.code === 423) allowAutoOIDC = false
       } finally {
         loginBusy.value = false
       }
       removeCode()
     }
-    loadLoginOptions()
+    return loadLoginOptions(allowAutoOIDC)
   })
 
   const register = () => {

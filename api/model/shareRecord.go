@@ -1,5 +1,10 @@
 package model
 
+import "time"
+
+// MaxShareExpirySeconds is the largest whole-second duration representable by time.Duration.
+const MaxShareExpirySeconds int64 = (1<<63 - 1) / int64(time.Second)
+
 type ShareRecord struct {
 	IdModel
 	UserId       uint   `json:"user_id" gorm:"default:0;not null;index"`
@@ -9,6 +14,29 @@ type ShareRecord struct {
 	Password     string `json:"-" gorm:"default:'';not null;"`
 	Expire       int64  `json:"expire" gorm:"default:0;not null;"`
 	TimeModel
+}
+
+// ValidShareDuration accepts unlimited shares (0) and positive durations
+// representable without overflowing time.Duration.
+func ValidShareDuration(seconds int64) bool {
+	return seconds >= 0 && seconds <= MaxShareExpirySeconds
+}
+
+// Expiry returns the finite expiry and whether the record is valid.
+// A nil expiry with valid=true denotes an unlimited share.
+func (r *ShareRecord) Expiry() (expiry *time.Time, valid bool) {
+	if r == nil || !ValidShareDuration(r.Expire) {
+		return nil, false
+	}
+	if r.Expire == 0 {
+		return nil, true
+	}
+	created := time.Time(r.CreatedAt)
+	if created.IsZero() {
+		return nil, false
+	}
+	value := created.Add(time.Duration(r.Expire) * time.Second)
+	return &value, true
 }
 
 // ShareRecordList
@@ -22,10 +50,11 @@ type ShareRecordList struct {
 // ShareRecord for internal reads and write/input handling, but never cross
 // these response boundaries.
 type ShareRecordSafe struct {
-	Id     uint   `json:"id"`
-	UserId uint   `json:"user_id"`
-	PeerId string `json:"peer_id"`
-	Expire int64  `json:"expire"`
+	Id        uint   `json:"id"`
+	UserId    uint   `json:"user_id"`
+	PeerId    string `json:"peer_id"`
+	Expire    int64  `json:"expire"`
+	ExpiresAt *int64 `json:"expires_at"` // Unix seconds; null for unlimited or unavailable expiry.
 	TimeModel
 }
 
@@ -40,11 +69,17 @@ func (r *ShareRecord) Safe() *ShareRecordSafe {
 	if r == nil {
 		return nil
 	}
+	var expiresAt *int64
+	if expiry, valid := r.Expiry(); valid && expiry != nil {
+		value := expiry.Unix()
+		expiresAt = &value
+	}
 	return &ShareRecordSafe{
 		Id:        r.Id,
 		UserId:    r.UserId,
 		PeerId:    r.PeerId,
 		Expire:    r.Expire,
+		ExpiresAt: expiresAt,
 		TimeModel: r.TimeModel,
 	}
 }

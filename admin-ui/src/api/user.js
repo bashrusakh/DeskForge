@@ -54,6 +54,10 @@ export function update (data) {
   })
 }
 
+export function updateStatus (data) {
+  return request({ url: '/user/status', method: 'post', data })
+}
+
 export function remove (data) {
   return request({
     url: '/user/delete',
@@ -85,7 +89,7 @@ export function myOauth () {
   })
 }
 
-// AU-M-021: update the current user's own profile (nickname, email)
+// update the current user's own profile (nickname, email)
 export function updateCurrent (data) {
   return request({
     url: '/user/updateCurrent',

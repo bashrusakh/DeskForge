@@ -35,6 +35,8 @@ func (ct *LoginLog) Detail(c *gin.Context) {
 // @Param page query int false "Page number for the login-log list"
 // @Param page_size query int false "Number of login-log records per page"
 // @Param user_id query int false "ID"
+// @Param sort_by query string false "Sort field: created_at"
+// @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.LoginLogList}
 // @Failure 500 {object} response.Response
 // @Router /admin/login_log/list [get]
@@ -45,13 +47,22 @@ func (ct *LoginLog) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	res := service.AllService.LoginLogService.List(query.Page, query.PageSize, func(tx *gorm.DB) {
+	order, err := query.HistoryOrder(false, false)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res, err := service.AllService.LoginLogService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
 		tx.Where("is_deleted = ?", model.IsDeletedNo)
-		tx.Order("id desc")
+		tx.Clauses(order)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load login history")
+		return
+	}
 	response.Success(c, res)
 }
 

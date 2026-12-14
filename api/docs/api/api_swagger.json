@@ -811,6 +811,7 @@
         },
         "/login": {
             "post": {
+                "description": "Password login requires username and password (type account or omitted). Second-factor completion uses type email_code or tfa_code, secret and tfaCode; username and password are not required. The first factor can return email_check with tfa_type tfa_check and an opaque secret instead of a session.",
                 "consumes": [
                     "application/json"
                 ],
@@ -822,12 +823,12 @@
                 ],
                 "parameters": [
                     {
-                        "description": "Login credentials payload",
+                        "description": "Password credentials or second-factor challenge and code",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/api.LoginForm"
+                            "$ref": "#/definitions/api.LoginRequest"
                         }
                     }
                 ],
@@ -1612,11 +1613,8 @@
                 }
             }
         },
-        "api.LoginForm": {
+        "api.LoginRequest": {
             "type": "object",
-            "required": [
-                "username"
-            ],
             "properties": {
                 "autoLogin": {
                     "type": "boolean"
@@ -1628,14 +1626,25 @@
                     "type": "string"
                 },
                 "password": {
+                    "description": "Required for password login only",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 4
                 },
+                "secret": {
+                    "description": "Required for second-factor completion; opaque first-factor challenge",
+                    "type": "string"
+                },
+                "tfaCode": {
+                    "description": "Required for second-factor completion; authenticator or recovery code",
+                    "type": "string"
+                },
                 "type": {
+                    "description": "account (or omitted) for password login; email_code or tfa_code for second-factor completion",
                     "type": "string"
                 },
                 "username": {
+                    "description": "Required for password login only",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 2

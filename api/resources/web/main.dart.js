@@ -25166,7 +25166,12 @@ s=7
 return A.L(A.aJf(j,B.o.ep(h),i),$async$aEj)
 case 7:n=d
 i=n
-i=A.aRo(A.aQM(A.aPD(i.e).c.a.h(0,"charset")).cB(0,i.w))
+if(typeof window.deskforgeCompleteLogin!=="function"){q="Login component unavailable; reload the page"
+s=1
+break}
+s=8
+return A.L(A.h8(window.deskforgeCompleteLogin(A.aQM(A.aPD(i.e).c.a.h(0,"charset")).cB(0,i.w),A.f(k)),t.N),$async$aEj)
+case 8:i=A.aRo(d)
 q=i
 s=1
 break
@@ -25265,7 +25270,7 @@ aDY(){var s,r="getByName",q=$.aC(),p=q.af(r,["option","api-server"])
 if(p===""){p=q.af(r,["option","custom-rendezvous-server"])
 if(p!=="")if(B.d.v(p,":")){s=p.split(":")
 if(s.length===2){q=A.dR(s[1],null)
-p="http://"+A.f(s[0])+":"+(q-2)}}else p="http://"+p+":21114"}return p===""/**/"?window.location.origin:p},
+p="http://"+A.f(s[0])+":"+(q-2)}}else p="http://"+p+":21114"}return p===""?window.location.origin:p},
 b7I(){var s={},r=A.oV(null),q=A.oV(null)
 s.a=!1
 s.b=""
@@ -88226,7 +88231,7 @@ return A.R8(A.bd(B.d3,null,null),new A.aB8(s),new A.aB9(s,a),t.N)}}
 A.aB8.prototype={
 $1(a){var s,r=null,q=t.S5,p=A.a([],q),o=t.N
 p=B.c.O(p,A.a([A.eS(A.aq(A.ac("ID/Relay Server"),r,r,r,r,r,r,r),!0,"server",o)],q))
-if(B.d.v(A.aDY(),""))s=A.a([],q)
+if(A.aDY()==="")s=A.a([],q)
 else{s=this.a
 s=A.a([A.eS(A.aq(s==null?A.ac("Login"):A.ac("Logout")+(" ("+s+")"),r,r,r,r,r,r,r),!0,"login",o)],q)}return B.c.O(B.c.O(p,s),A.a([A.eS(A.aq(A.ac("About")+" RustDesk",r,r,r,r,r,r,r),!0,"about",o)],q))},
 $S:514}

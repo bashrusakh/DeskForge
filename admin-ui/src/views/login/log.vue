@@ -2,24 +2,34 @@
   <div class="monitoring-page">
     <page-header
         :title="T('LoginHistory')"
-        subtitle="Audit sign-ins by user, client, device, IP address, platform, and time."
-        eyebrow="Monitoring"
-        pulse="warning"
+        :subtitle="T('LoginHistoryHelp')"
     />
     <filter-bar
         :title="T('Filters')"
-        :subtitle="T('Narrow login events before exporting or deleting records.')"
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
     >
       <template #actions>
-        <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
-        <el-button type="success" @click="toExport">{{ T('Export') }}</el-button>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </filter-bar>
-    <page-section class="list-body" title="Login events" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('LoginHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
+      <actions-toolbar :selected="multipleSelection">
+        <template #default="{ disabled, selected }">
+          <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
+            {{ T('DeleteSelected') }} ({{ selected.length }})
+          </el-button>
+        </template>
+      </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'created_at', order: 'descending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
@@ -28,20 +38,20 @@
           :columns="[
             { prop: 'id', label: 'ID', align: 'center', width: 100 },
             { label: T('Owner'), align: 'center', width: 120, slot: 'owner' },
-            { prop: 'client', label: 'client', align: 'center', width: 120 },
+            { prop: 'client', label: T('LoginClient'), align: 'center', width: 120 },
             { label: T('Peer'), align: 'center', slot: 'peer' },
             { prop: 'uuid', label: 'uuid', align: 'center' },
-            { prop: 'ip', label: 'ip', align: 'center', width: 150 },
-            { prop: 'type', label: 'type', align: 'center', width: 100 },
-            { prop: 'platform', label: 'Platform/UA', align: 'center', width: 120, showOverflowTooltip: true },
+            { prop: 'ip', label: 'IP', align: 'center', width: 150 },
+            { prop: 'type', label: T('LoginMethod'), align: 'center', width: 100 },
+            { prop: 'platform', label: T('LoginPlatform'), align: 'center', width: 120, showOverflowTooltip: true },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
-          ]"
+          ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">
           <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
         </template>
         <template #peer="{ row }">
-          {{ row.device_id ? row.device_id : peer?.id }}
+          {{ row.device_id ? row.device_id : row.peer?.id }}
         </template>
       </data-table>
     </page-section>
@@ -68,6 +78,8 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
   getAllUsers()
@@ -82,6 +94,8 @@
     toExport,
   } = useRepositories('admin')
 
+  const sortFields = ["created_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)
 

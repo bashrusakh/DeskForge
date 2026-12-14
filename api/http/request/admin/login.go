@@ -12,10 +12,12 @@ type LoginLogQuery struct {
 	UserId int `form:"user_id"`
 	IsMy   int `form:"is_my"`
 	PageQuery
+	SortQuery
 }
 type LoginTokenQuery struct {
 	UserId int `form:"user_id"`
 	PageQuery
+	SortQuery
 }
 
 type LoginLogIds struct {

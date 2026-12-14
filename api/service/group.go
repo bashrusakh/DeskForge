@@ -17,7 +17,7 @@ func (us *GroupService) InfoById(id uint) *model.Group {
 
 // DefaultGroupId возвращает id системной группы по умолчанию (Type=GroupTypeDefault),
 // в которую попадают новорегистрируемые пользователи. Раньше id=1 был зашит в коде
-// (PLAN §6, AU-L-015) — это ломается, если порядок создания групп иной. Фолбэк на 1
+// — это ломается, если порядок создания групп иной. Фолбэк на 1
 // сохраняет прежнее поведение, если группа почему-то не найдена.
 func (us *GroupService) DefaultGroupId() uint {
 	g := &model.Group{}
@@ -27,18 +27,27 @@ func (us *GroupService) DefaultGroupId() uint {
 	return 1
 }
 
-func (us *GroupService) List(page, pageSize uint, where func(tx *gorm.DB)) (res *model.GroupList) {
-	res = &model.GroupList{}
+func (us *GroupService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.GroupList {
+	res, _ := us.ListChecked(page, pageSize, where)
+	return res
+}
+
+// ListChecked distinguishes database errors from an empty directory.
+func (us *GroupService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.GroupList, error) {
+	res := &model.GroupList{Groups: []*model.Group{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.Group{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Groups)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Groups).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // Create 
@@ -71,18 +80,27 @@ func (us *GroupService) DeviceGroupInfoById(id uint) *model.DeviceGroup {
 	return u
 }
 
-func (us *GroupService) DeviceGroupList(page, pageSize uint, where func(tx *gorm.DB)) (res *model.DeviceGroupList) {
-	res = &model.DeviceGroupList{}
+func (us *GroupService) DeviceGroupList(page, pageSize uint, where func(tx *gorm.DB)) *model.DeviceGroupList {
+	res, _ := us.DeviceGroupListChecked(page, pageSize, where)
+	return res
+}
+
+// DeviceGroupListChecked distinguishes database errors from an empty directory.
+func (us *GroupService) DeviceGroupListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.DeviceGroupList, error) {
+	res := &model.DeviceGroupList{DeviceGroups: []*model.DeviceGroup{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.DeviceGroup{})
 	if where != nil {
 		where(tx)
 	}
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.DeviceGroups)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.DeviceGroups).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (us *GroupService) DeviceGroupCreate(u *model.DeviceGroup) error {

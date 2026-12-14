@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -61,7 +62,7 @@ func (o *Oauth) OidcAuth(c *gin.Context) {
 	})
 }
 
-func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken, string) {
+func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.User, *model.UserToken, string) {
 	var u *model.User
 	q := &api.OidcAuthQuery{}
 
@@ -90,7 +91,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 		return nil, nil, ""
 	}
 
-	ut, challenge, err := service.AllService.UserService.BeginLogin(u, &model.LoginLog{
+	ut, challenge, err := service.AllService.UserService.BeginLoginWithInheritedAuth(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   v.DeviceType,
 		DeviceId: v.Id,
@@ -98,9 +99,18 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 		Ip:       c.ClientIP(),
 		Type:     model.LoginLogTypeOauth,
 		Platform: v.DeviceOs,
-	})
+	}, v.InheritedAuthenticatedAt, v.SourceSessionID)
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFABlocked) {
+			message := response.TranslateMsg(c, "MFATemporarilyBlocked")
+			if adminResponse {
+				response.Fail(c, http.StatusLocked, message)
+			} else {
+				response.Error(c, message)
+			}
+			return nil, nil, ""
+		}
 		response.Error(c, response.TranslateMsg(c, "LoginFailed"))
 		return nil, nil, ""
 	}
@@ -117,7 +127,7 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context) (*model.User, *model.UserToken,
 // @Failure 400 {object} response.ErrorResponse "OIDC authorization query failed"
 // @Router /oidc/auth-query [get]
 func (o *Oauth) OidcAuthQuery(c *gin.Context) {
-	u, ut, challenge := o.OidcAuthQueryPre(c)
+	u, ut, challenge := o.OidcAuthQueryPre(c, false)
 	if challenge != "" {
 		writeMFAChallenge(c, u, challenge)
 		return
@@ -200,7 +210,7 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 			return
 		}
 
-		err := oauthService.BindOauthUser(userId, oauthUser, op)
+		err := oauthService.CompleteOauthBinding(cacheKey, oauthUser)
 		if err != nil {
 			c.HTML(http.StatusOK, "oauth_fail.html", gin.H{
 				"message": "BindFail",

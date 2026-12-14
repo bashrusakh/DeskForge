@@ -1,13 +1,13 @@
 <template>
   <div class="app-container">
     <page-header
-        title="GitHub Build Integration"
-        subtitle="Settings for building Windows clients via GitHub Actions and receiving rustqs artifacts back on this server."
-        eyebrow="Server"
+        :title="T('GithubBuildPageTitle')"
+        :subtitle="T('GithubBuildPageHelp')"
+        :eyebrow="T('Server')"
         pulse="warning"
     />
 
-    <page-section title="GitHub provider settings" subtitle="Configured repository, PAT, and encrypted payload key.">
+    <page-section :title="T('GithubProviderTitle')" :subtitle="T('GithubProviderHelp')">
 
       <section
         class="workflow-approval"
@@ -40,21 +40,21 @@
 
         <el-alert v-if="configError" type="error" :closable="false" show-icon>
           <span>{{ configErrorMessage || T('WorkflowApprovalConfigError') }}</span>
-          <el-button ref="workflowRetryRef" class="workflow-approval__retry" size="small" @click="retryWorkflowLoad">
+          <el-button ref="workflowRetryRef" class="workflow-approval__retry" size="small" :disabled="busy || dirty" @click="retryWorkflowLoad">
             {{ T('WorkflowApprovalRetry') }}
           </el-button>
         </el-alert>
 
         <div v-else-if="workflowTagsState === 'loading'" role="status" aria-live="polite" aria-atomic="true">
           <loading-state :title="T('WorkflowApprovalLoading')" />
-          <el-button ref="workflowRetryRef" class="workflow-approval__retry" size="small" @click="retryWorkflowLoad">
+          <el-button ref="workflowRetryRef" class="workflow-approval__retry" size="small" :disabled="busy || dirty" @click="retryWorkflowLoad">
             {{ T('WorkflowApprovalRetry') }}
           </el-button>
         </div>
 
         <el-alert v-else-if="workflowTagsState === 'error'" type="error" :closable="false" show-icon>
           <span>{{ workflowTagsError || T('WorkflowApprovalLoadError') }}</span>
-          <el-button ref="workflowRetryRef" class="workflow-approval__retry" size="small" @click="retryWorkflowLoad">
+          <el-button ref="workflowRetryRef" class="workflow-approval__retry" size="small" :disabled="busy || dirty" @click="retryWorkflowLoad">
             {{ T('WorkflowApprovalRetry') }}
           </el-button>
         </el-alert>
@@ -62,7 +62,7 @@
         <div v-else-if="workflowTagsState === 'empty'" role="status" aria-live="polite" aria-atomic="true">
           <empty-state :title="T('WorkflowApprovalEmpty')">
             <template #actions>
-              <el-button ref="workflowRetryRef" size="small" @click="retryWorkflowLoad">
+              <el-button ref="workflowRetryRef" size="small" :disabled="busy || dirty" @click="retryWorkflowLoad">
                 {{ T('WorkflowApprovalRetry') }}
               </el-button>
             </template>
@@ -78,7 +78,7 @@
             v-model="selectedWorkflowTag"
             class="workflow-approval__select"
             :placeholder="T('WorkflowApprovalTagPlaceholder')"
-            :disabled="approving"
+            :disabled="!canAct('approve')"
           >
             <el-option
               v-for="option in workflowTags"
@@ -97,7 +97,7 @@
             class="workflow-approval__action"
             type="primary"
             :loading="approving"
-            :disabled="!selectedWorkflowTag"
+            :disabled="!selectedWorkflowTag || !canAct('approve')"
             @click="onApproveWorkflowRef"
           >
             {{ approving ? T('WorkflowApprovalApproving') : T('WorkflowApprovalApprove') }}
@@ -105,11 +105,11 @@
         </div>
       </section>
 
-      <el-form ref="formRef" :model="form" label-position="top" v-loading="loading">
+      <el-form ref="formRef" :model="form" label-position="top" v-loading="loading" :disabled="busy || !hasLoadedConfig">
         <el-form-item
           ref="repoFormItemRef"
           prop="repo"
-          label="Repository (owner/name)"
+          :label="T('GithubRepositoryLabel')"
           :error="repoError || undefined"
         >
           <el-input
@@ -127,13 +127,13 @@
           </template>
         </el-form-item>
 
-        <el-form-item label="GitHub Token (PAT)">
+        <el-form-item :label="T('GithubPatLabel')">
           <el-input
             id="github-pat-input"
             v-model="form.token"
             :type="showToken ? 'text' : 'password'"
             aria-describedby="github-pat-permissions"
-            :placeholder="info.has_token ? '(already saved — empty = keep current)' : 'github_pat_...'"
+            :placeholder="info.has_token ? T('GithubSecretSavedPlaceholder') : 'github_pat_...'"
           >
             <template #append>
               <button
@@ -162,7 +162,7 @@
 
         <el-form-item>
           <template #label>
-            <span id="payload-key-label">Encryption key (WORKFLOW_PAYLOAD_KEY)</span>
+            <span id="payload-key-label">{{ T('GithubPayloadKeyLabel') }}</span>
           </template>
           <el-input
             id="payload-key-input"
@@ -170,7 +170,7 @@
             :type="showPayloadKey ? 'text' : 'password'"
             aria-labelledby="payload-key-label"
             aria-describedby="payload-key-hint"
-            :placeholder="info.has_payload_key ? '(already saved — empty = keep current)' : 'paste or click Generate'"
+            :placeholder="info.has_payload_key ? T('GithubSecretSavedPlaceholder') : T('GithubPayloadKeyPlaceholder')"
           >
             <template #append>
               <button
@@ -185,12 +185,10 @@
             </template>
           </el-input>
           <div id="payload-key-hint" class="hint-text">
-            Must match the GitHub Secret <code>WORKFLOW_PAYLOAD_KEY</code> in the fork.
-            Click Generate to create a fresh key — you'll need to copy it to
-            github.com/&lt;repo&gt;/settings/secrets/actions.
+            {{ T('GithubPayloadKeyHint') }}
           </div>
-          <el-button size="small" @click="onGenerate" :loading="generating">Generate new key</el-button>
-          <el-button size="small" @click="onSyncSecret" :loading="syncing">Push to GitHub Secrets</el-button>
+          <el-button size="small" @click="onGenerate" :loading="generating" :disabled="!canAct('generate')">{{ T('GithubGenerateKey') }}</el-button>
+          <el-button size="small" @click="onSyncSecret" :loading="syncing" :disabled="!canAct('sync')">{{ T('GithubSyncKey') }}</el-button>
           <el-alert v-if="generateError" :closable="false" type="error" show-icon>
             {{ generateError }}
           </el-alert>
@@ -208,7 +206,7 @@
               aria-describedby="generated-key-warning"
             >
               <template #append>
-                <el-button @click="copyKey">Copy</el-button>
+                <el-button @click="copyKey">{{ T('CommandCopy') }}</el-button>
               </template>
             </el-input>
             <p id="generated-key-warning" class="warn">{{ T('GeneratedKeyWarning') }}</p>
@@ -219,11 +217,12 @@
           </el-alert>
         </el-form-item>
 
+        <el-alert v-if="dirty" :title="T('GithubSaveBeforeActions')" type="info" :closable="false" show-icon />
         <div class="github-build-save-region" :aria-busy="saving || testing || dispatching">
           <div class="github-build-action-bar" role="group" :aria-label="T('Actions')">
-            <el-button type="primary" @click="onSave" :loading="saving">Save</el-button>
-            <el-button @click="onTest" :loading="testing">Test connection</el-button>
-            <el-button @click="onDispatchTest" :loading="dispatching">Trigger test build</el-button>
+            <el-button type="primary" @click="onSave" :loading="saving" :disabled="busy || !hasLoadedConfig">{{ T('Save') }}</el-button>
+            <el-button @click="onTest" :loading="testing" :disabled="!canAct('test')">{{ T('GithubTestConnection') }}</el-button>
+            <el-button @click="onDispatchTest" :loading="dispatching" :disabled="!canAct('dispatch')">{{ T('GithubDispatchTest') }}</el-button>
           </div>
           <p id="github-build-save-status" class="github-build-save-status" role="status" aria-live="polite" aria-atomic="true">{{ saveStatus }}</p>
 
@@ -240,9 +239,9 @@
           >
             <div v-if="dispatchResult.message">{{ dispatchResult.message }}</div>
             <div v-if="dispatchResult.run_id">
-              Run id={{ dispatchResult.run_id }}
+              {{ T('GithubRunId', { id: dispatchResult.run_id }) }}
               <template v-if="dispatchResult.html_url">
-                · <a :href="dispatchResult.html_url" target="_blank">Open in GitHub</a>
+                · <a :href="dispatchResult.html_url" target="_blank" rel="noopener noreferrer">{{ T('GithubOpenRun') }}</a>
               </template>
             </div>
           </el-alert>
@@ -311,6 +310,12 @@ const dispatchResult = ref(null)
 const saveError = ref('')
 const saveStatus = ref('')
 const repoError = ref('')
+const savedRepo = ref('')
+const hasLoadedConfig = ref(false)
+const dirty = computed(() => form.repo.trim() !== savedRepo.value || !!form.token || !!form.payload_key)
+const busy = computed(() => loading.value || saving.value || testing.value || dispatching.value || generating.value || syncing.value || approving.value)
+const canAct = action => hasLoadedConfig.value && !busy.value && !dirty.value && !!savedRepo.value &&
+  (action === 'generate' || (info.has_token && (!['sync', 'dispatch'].includes(action) || info.has_payload_key)))
 
 function clearRepositoryError () {
   if (repoError.value) repoError.value = ''
@@ -333,7 +338,9 @@ async function validateRepository () {
 }
 
 async function load () {
+  if (busy.value || dirty.value) return
   loading.value = true
+  hasLoadedConfig.value = false
   configError.value = false
   configErrorMessage.value = ''
   approvalError.value = ''
@@ -350,6 +357,8 @@ async function load () {
     const res = await api.get()
     const d = res.data || res
     form.repo = d.repo || ''
+    savedRepo.value = form.repo
+    hasLoadedConfig.value = true
     info.has_token = !!d.has_token
     info.has_payload_key = !!d.has_payload_key
     applyApprovalState(d)
@@ -407,7 +416,7 @@ function selectCurrentWorkflowTag () {
 }
 
 async function onApproveWorkflowRef () {
-  if (!selectedWorkflowTag.value) return
+  if (!selectedWorkflowTag.value || !canAct('approve')) return
   approving.value = true
   approvalError.value = ''
   try {
@@ -445,12 +454,13 @@ const workflowRefStatusType = computed(() => {
 })
 
 async function onSave () {
-  if (!await validateRepository()) return
+  if (busy.value || !hasLoadedConfig.value) return
   saving.value = true
-  saveError.value = ''
-  saveStatus.value = T('GithubBuildSaveSaving')
   let saved = false
   try {
+    if (!await validateRepository()) return
+    saveError.value = ''
+    saveStatus.value = T('GithubBuildSaveSaving')
     await api.save({
       repo: form.repo.trim(),
       token: form.token,
@@ -464,6 +474,12 @@ async function onSave () {
   }
   saveStatus.value = saved ? T('GithubBuildSaveSuccess') : saveError.value
   if (!saved) return
+  savedRepo.value = form.repo.trim()
+  generatedKey.value = ''
+  generatedKeyStatus.value = ''
+  syncResult.value = null
+  testResult.value = null
+  dispatchResult.value = null
   form.token = ''
   form.payload_key = ''
   showToken.value = false
@@ -484,7 +500,11 @@ function extractApiError (error, fallbackKey) {
 }
 
 async function onGenerate () {
+  if (!canAct('generate')) return
+  if (info.has_payload_key && !window.confirm(T('GithubRotateConfirm'))) return
   generating.value = true
+  generatedKey.value = ''
+  syncResult.value = null
   generateError.value = ''
   generatedKeyStatus.value = ''
   try {
@@ -513,6 +533,7 @@ async function copyKey () {
 }
 
 async function onSyncSecret () {
+  if (!canAct('sync') || !window.confirm(T('GithubSyncConfirm'))) return
   syncing.value = true
   syncResult.value = null
   try {
@@ -526,7 +547,7 @@ async function onSyncSecret () {
 }
 
 async function onTest () {
-  if (!await validateRepository()) return
+  if (!canAct('test')) return
   testing.value = true
   testResult.value = null
   try {
@@ -540,9 +561,9 @@ async function onTest () {
 }
 
 async function onDispatchTest () {
-  if (!await validateRepository()) return
-  // B-009: это реальная сборка на GitHub Actions (тратит минуты) — подтверждаем.
-  if (!window.confirm('This triggers a REAL build on GitHub Actions and consumes Actions minutes. Continue?')) return
+  if (!canAct('dispatch')) return
+  // это реальная сборка на GitHub Actions (тратит минуты) — подтверждаем.
+  if (!window.confirm(T('GithubDispatchConfirm'))) return
   dispatching.value = true
   dispatchResult.value = null
   try {

@@ -2,24 +2,34 @@
   <div class="monitoring-page">
     <page-header
         :title="T('FileTransferHistory')"
-        subtitle="Inspect file movement direction, peer IDs, paths, counts, sizes, and transfer time."
-        eyebrow="Monitoring"
-        pulse="warning"
+        :subtitle="T('FileHistoryHelp')"
     />
     <filter-bar
         :title="T('Filters')"
-        :subtitle="T('Filter file transfer records before export or cleanup.')"
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
     >
       <template #actions>
-        <el-button type="danger" @click="toBatchDelete">{{ T('BatchDelete') }}</el-button>
-        <el-button type="success" @click="toExport">{{ T('Export') }}</el-button>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </filter-bar>
-    <page-section class="list-body" :title="T('FileTransferHistory')" :subtitle="`${listRes.total} records`">
+    <page-section class="list-body" :title="T('FileTransferHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
+      <actions-toolbar :selected="multipleSelection">
+        <template #default="{ disabled, selected }">
+          <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
+            {{ T('DeleteSelected') }} ({{ selected.length }})
+          </el-button>
+        </template>
+      </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
+          :default-sort="{ prop: 'created_at', order: 'descending' }"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
@@ -38,7 +48,7 @@
             { label: T('Path'), prop: 'path', align: 'center', width: 150, showOverflowTooltip: true },
             { label: 'uuid', prop: 'uuid', align: 'center', width: 120, showOverflowTooltip: true },
             { label: T('CreatedAt'), prop: 'created_at', align: 'center', minWidth: 120 }
-          ]"
+          ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
           <el-tag v-if="row.type === 1" type="warning"> {{ T('ToRemote') }}:
@@ -115,6 +125,8 @@ import PageSection from '@/components/ui/PageSection.vue'
 import FilterBar from '@/components/ui/FilterBar.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
 const showDirFileNum = 3
 const {
@@ -127,7 +139,9 @@ const {
   toExport,
 } = useFileRepositories()
 
-onMounted(getList)
+const sortFields = ["created_at"]
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
+  onMounted(getList)
 onActivated(getList)
 
 watch(() => listQuery.page, getList)

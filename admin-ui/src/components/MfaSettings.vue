@@ -42,7 +42,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { T } from '@/utils/i18n'
 import request from '@/utils/request'
 import { removeToken, removeCode } from '@/utils/auth'
@@ -57,6 +58,16 @@ const enrollDialog = ref(false)
 const disableDialog = ref(false)
 const recoveryDialog = ref(false)
 const regenerateDialog = ref(false)
+let leaving = false
+const blocksNavigation = () => !leaving && (busy.value || recovery.value.length > 0)
+onBeforeRouteLeave(() => !blocksNavigation())
+const beforeUnload = event => {
+  if (!blocksNavigation()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 const post = (path, data = {}) => request({ url: '/user/2fa/' + path, method: 'post', data })
 onMounted(async () => {
@@ -109,6 +120,7 @@ const regenerate = async () => {
   }
 }
 const signOut = () => {
+  leaving = true
   recovery.value = []
   removeToken()
   removeCode()

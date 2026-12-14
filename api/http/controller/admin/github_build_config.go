@@ -17,7 +17,7 @@ import (
 	"rustdesk-server/api/service"
 )
 
-// GithubBuildConfig — HTTP контроллер для настроек GitHub-сборки (PLAN.md §8.8.5).
+// GithubBuildConfig — HTTP контроллер для настроек GitHub-сборки.
 // Все эндпоинты под /admin/github_build_config/* (admin-only).
 type GithubBuildConfig struct{}
 
@@ -292,7 +292,7 @@ func (h *GithubBuildConfig) SyncSecret(c *gin.Context) {
 // Диспетчит workflow_dispatch и возвращает run_id. Статус — в GitHub Actions
 // (длинный poll здесь не держим, чтобы не ловить обрыв прокси).
 //
-// PLAN §6, B-009: раньше слался ПУСТОЙ payload (`map[string]any{}`) → реальная
+// раньше слался ПУСТОЙ payload (`map[string]any{}`) → реальная
 // сборка с пустыми server/key/app_name падала поздно или давала непригодный
 // артефакт, впустую тратя минуты Actions и засоряя историю. Теперь:
 //   - запуск требует явного подтверждения (`{"confirm": true}` в теле) — это

@@ -89,13 +89,13 @@ export const asyncRoutes = [
       {
         path: 'add',
         name: 'UserAdd',
-        meta: { title: 'UserAdd', hide: true },
+        meta: { title: 'UserAdd', hide: true, activeMenu: 'UserList' },
         component: () => import('@/views/user/edit.vue'),
       },
       {
         path: 'edit/:id',
         name: 'UserEdit',
-        meta: { title: 'UserEdit', hide: true },
+        meta: { title: 'UserEdit', hide: true, activeMenu: 'UserList' },
         component: () => import('@/views/user/edit.vue'),
       },
     ],

@@ -13,6 +13,7 @@ import (
 	"rustdesk-server/api/utils"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type CustomBuildService struct{}
@@ -49,22 +50,28 @@ func (e *CustomBuildCleanupPending) Error() string {
 
 func (e *CustomBuildCleanupPending) Unwrap() error { return e.Cause }
 
-// BuildOutputDir returns the on-disk path where the build agent writes
-// artifacts for a given build id. The convention `/rdgen-data/output/<id>`
-// is shared with docker/entrypoint-{linux,win}.sh and is referenced by the
-// download handler in api/http/controller/admin/custom_build.go — keep this
-// helper as the single source of truth so callers can't drift.
+// BuildOutputDir returns the on-disk directory for a build's published artifacts.
+// The API stores provider-backed artifacts under `/rdgen-data/output/<id>`.
+// Keep this helper as the single source of truth for publication, download
+// and cleanup paths.
 var BuildOutputDir = func(id uint) string {
 	return filepath.Join("/rdgen-data", "output", fmt.Sprintf("%d", id))
 }
 
 func (is *CustomBuildService) List(page, pageSize uint) (*model.CustomBuildList, error) {
+	return is.ListOrdered(page, pageSize, clause.OrderBy{Columns: []clause.OrderByColumn{
+		{Column: clause.Column{Name: "created_at"}, Desc: true},
+		{Column: clause.Column{Name: "id"}},
+	}})
+}
+
+func (is *CustomBuildService) ListOrdered(page, pageSize uint, order clause.OrderBy) (*model.CustomBuildList, error) {
 	res := &model.CustomBuildList{}
 	tx := DB.Model(&model.CustomBuild{})
 	if err := tx.Count(&res.Total).Error; err != nil {
 		return nil, err
 	}
-	if err := tx.Scopes(Paginate(page, pageSize)).Order("id desc").Find(&res.CustomBuilds).Error; err != nil {
+	if err := tx.Clauses(order).Scopes(Paginate(page, pageSize)).Find(&res.CustomBuilds).Error; err != nil {
 		return nil, err
 	}
 	return res, nil

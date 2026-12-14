@@ -1,12 +1,14 @@
 <template>
   <div class="workspace-page">
     <page-header
-        title="My Devices"
-        subtitle="Review your own devices, connection status, and address book actions."
-        eyebrow="Workspace"
-        pulse="online"
-    />
-    <page-section class="list-query" title="Filters" subtitle="Filter devices by ID, hostname, or last online time.">
+        :title="T('MyDevices')"
+        :subtitle="T('MyDevicesHelp')"
+    >
+      <template #actions>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
+      </template>
+    </page-header>
+    <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="150px">
         <el-form-item label="ID">
           <el-input v-model="listQuery.id" clearable/>
@@ -27,21 +29,13 @@
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="success" @click="toExport">{{ T('Export') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" title="My Devices" :subtitle="`${listRes.total} devices`">
+    <page-section class="list-body" :title="T('MyDevices')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="success" @click="connectByClient(selected[0].id)">{{ T('Link') }}</el-button>
-            <el-button v-if="appStore.setting.appConfig.web_client" @click="toWebClientLink(selected[0])">Web Client</el-button>
-            <el-button @click="toAddressBook(selected[0])">{{ T('AddToAddressBook') }}</el-button>
-            <el-button type="primary" @click="toView(selected[0])">{{ T('View') }}</el-button>
-            <el-button type="danger" @click="del(selected[0])">{{ T('Delete') }}</el-button>
-          </template>
-          <el-button type="primary" :disabled="disabled" @click="toBatchAddToAB">
+          <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }} ({{ selected.length }})
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
@@ -49,7 +43,13 @@
           </el-button>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.error" role="alert">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="getList">{{ T('Refresh') }}</el-button>
+      </div>
       <data-table
+          v-show="!listRes.error"
+          @sort-change="changeSort"
           :data="listRes.list"
           :loading="listRes.loading"
           size="small"
@@ -57,20 +57,21 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 150, slot: 'id' },
-            { prop: 'cpu', label: 'CPU', align: 'center', width: 100, showOverflowTooltip: true },
-            { prop: 'hostname', label: T('Hostname'), align: 'center', width: 120 },
+            { prop: 'id', label: 'ID', align: 'left', width: 150, slot: 'id' },
+            { prop: 'cpu', label: 'CPU', align: 'left', width: 100, showOverflowTooltip: true },
+            { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
             { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
-            { prop: 'os', label: T('Os'), align: 'center', width: 120, showOverflowTooltip: true },
-            { label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
-            { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'center', minWidth: 120 },
-            { prop: 'username', label: T('Username'), align: 'center', width: 120 },
-            { prop: 'uuid', label: T('Uuid'), align: 'center', width: 120, showOverflowTooltip: true },
-            { prop: 'version', label: T('Version'), align: 'center', width: 80 },
-            { prop: 'alias', label: T('Alias'), align: 'center', width: 80 },
+            { prop: 'os', label: T('Os'), align: 'left', width: 120, showOverflowTooltip: true },
+            { prop: 'last_online_time', label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
+            { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'left', minWidth: 120 },
+            { prop: 'username', label: T('Username'), align: 'left', width: 120 },
+            { prop: 'uuid', label: T('Uuid'), align: 'left', width: 120, showOverflowTooltip: true },
+            { prop: 'version', label: T('Version'), align: 'left', width: 80 },
+            { prop: 'alias', label: T('Alias'), align: 'left', width: 80 },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 150 },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 }
-          ]"
+            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 },
+            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
+          ].map(column => sortableColumn(column, sortFields))"
       >
         <template #id="{ row }">
           <copyable-text :text="row.id" />
@@ -80,6 +81,15 @@
             <span> {{ row.last_online_time ? timeAgo(row.last_online_time * 1000) : '-' }}</span>
             <span class="dot" :class="{red: timeDis(row.last_online_time) >= 60, green: timeDis(row.last_online_time)< 60}"></span>
           </div>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
+            { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+            { id: 'toAddressBook', label: T('AddToAddressBook'), run: () => toAddressBook(row) },
+            { id: 'toView', label: T('View'), run: () => toView(row) },
+            { id: 'del', label: T('Delete'), run: () => del(row), danger: true }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -221,29 +231,26 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
+  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const appStore = useAppStore()
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: "", sort_order: "",
     time_ago: null,
     id: '',
     hostname: '',
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const sortFields = ["id","hostname","last_online_time","created_at"]
+  const getList = createLatestListLoader(listQuery, listRes, list)
+  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()

@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { list, remove, fileList, fileRemove, batchDelete, fileBatchDelete } from '@/api/audit'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatTime } from '@/utils/time'
@@ -8,27 +9,17 @@ import { useBatchRemove } from '@/composables/useBatchRemove'
 
 export function useRepositories () {
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: 'created_at', sort_order: 'desc',
     peer_id: null,
     from_peer: null,
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list.map(item => {
-        item.close_time = item.close_time ? formatTime(item.close_time * 1000) : '-'
-        return item
-      })
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(item => ({ ...item, close_time: item.close_time ? formatTime(item.close_time * 1000) : '-' })))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -85,27 +76,17 @@ export function useRepositories () {
 
 export function useFileRepositories () {
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    sort_by: 'created_at', sort_order: 'desc',
     peer_id: null,
     from_peer: null,
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await fileList(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list.map(item => {
-        item.info = item.info ? JSON.parse(item.info) : '-'
-        return item
-      })
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, fileList, rows => rows.map(item => ({ ...item, info: item.info ? JSON.parse(item.info) : '-' })))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()

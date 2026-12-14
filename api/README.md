@@ -31,6 +31,29 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default) |
 | `/ws/id`, `/ws/relay` | Same-origin WebSocket gateway to local HBBS/HBBR; enabled by standalone HTTPS or `DESKFORGE_WS_PROXY=1` |
 
+## Local server commands
+
+The API sends commands to the HBBS/HBBR loopback control ports. Responses are
+plain text terminated by connection closure. A successful empty response is
+valid; timeouts, read failures and responses larger than 1 MiB are errors and
+must not be treated as partial successes. IPv4 fallback is connection-only:
+once connected, the API does not replay a failed exchange because a mutation
+may already have been applied. Inspect the current server state before retrying
+an operation with an unknown outcome.
+
+## Shared-session lists
+
+The admin and personal share-record list endpoints accept `sort_by=expires_at`
+with `sort_order=asc` or `desc`. Expiry is the stored creation time plus the
+duration `expire` (seconds); it is returned as `expires_at` (Unix seconds).
+Unlimited links (`expire=0`) and unavailable expiry values have a null timestamp
+and sort last in either direction. New shares accept only nonnegative durations
+representable by Go's time.Duration (up to 9223372036 seconds). Existing finite
+shares with an invalid duration or missing creation time are rejected at access;
+unlimited shares retain their existing behavior. Equal expiry seconds are ordered by ID.
+The default remains newest creation first, and ownership filters apply before
+sorting and pagination. The response never includes share tokens or passwords.
+
 ## Dashboard statistics
 
 Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`
@@ -66,9 +89,14 @@ stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLO
 
 ```bash
 ./apimain reset-admin-pwd <password>   # reset the admin password
-./apimain reset-2fa <username>          # local operator recovery; revokes sessions
+./apimain unlock-2fa <username>         # clear 2FA attempt counter and lockout only
+./apimain reset-2fa <username>          # disable 2FA, clear lockout and revoke API sessions
 ./apimain -h                            # help
 ```
+
+`unlock-2fa` is a local operator command that clears only the account's failed-factor counter and lockout, preserving 2FA enrollment, recovery codes, replay protection, pending challenges and existing API sessions. The user must still pass 2FA when signing in.
+
+`reset-2fa` is a local operator recovery command for any account, including the main administrator. It removes the TOTP secret and recovery codes, clears the replay state and failed-attempt lockout, and revokes existing API sessions. It does not change the password or account role. Re-enroll 2FA after recovery.
 
 ## Layout
 
@@ -159,10 +187,10 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **286** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **287** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
 preset provenance snapshots; 285 validates existing branding fields before migration;
-286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp.
+286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration.
 Sessions issued before migration require a new login to change 2FA settings.
 SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
 coverage is not established by those tests.

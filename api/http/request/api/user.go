@@ -36,8 +36,23 @@ type LoginForm struct {
 	Uuid       string            `json:"uuid"  label:"uuid"`
 	Username   string            `json:"username" validate:"required,gte=2,lte=32" label:""`
 	Password   string            `json:"password,omitempty" validate:"gte=4,lte=32" label:""`
-	TfaCode string `json:"tfaCode,omitempty"`
-	Secret string `json:"secret,omitempty"`
+	TfaCode    string            `json:"tfaCode,omitempty"`
+	Secret     string            `json:"secret,omitempty"`
+}
+
+// LoginRequest documents the alternative wire forms accepted by LoginForm.
+// Swagger 2.0 cannot express conditional required properties; the controller
+// validates password credentials and second-factor proofs on separate paths.
+type LoginRequest struct {
+	AutoLogin  bool              `json:"autoLogin"`
+	DeviceInfo DeviceInfoInLogin `json:"deviceInfo"`
+	Id         string            `json:"id"`
+	Type       string            `json:"type" description:"account (or omitted) for password login; email_code or tfa_code for second-factor completion"`
+	Uuid       string            `json:"uuid"`
+	Username   string            `json:"username" minLength:"2" maxLength:"32" description:"Required for password login only"`
+	Password   string            `json:"password" minLength:"4" maxLength:"32" description:"Required for password login only"`
+	TfaCode    string            `json:"tfaCode" description:"Required for second-factor completion; authenticator or recovery code"`
+	Secret     string            `json:"secret" description:"Required for second-factor completion; opaque first-factor challenge"`
 }
 
 type UserListQuery struct {

@@ -20,16 +20,17 @@
       </el-form>
     </page-section>
 
-    <page-section :title="T('Password')" :subtitle="T('ProfilePasswordHelp')">
-      <el-button @click="showChangePwd">{{ T('ChangePassword') }}</el-button>
+    <page-section :title="T('Password')" :subtitle="T(userStore.has_local_password === false ? 'ProfileFirstPasswordHelp' : 'ProfilePasswordHelp')">
+      <el-button @click="showChangePwd">{{ T(userStore.has_local_password === false ? 'AccountSetPassword' : 'ChangePassword') }}</el-button>
     </page-section>
 
     <mfa-settings />
 
     <page-section :title="T('ProfileSignInMethods')" :subtitle="T('ProfileSignInMethodsHelp')">
       <template #actions>
-        <el-button :loading="oidcLoading" @click="getMyOauth">{{ T('Refresh') }}</el-button>
+        <el-button :loading="oidcLoading" :disabled="busyProvider !== null" @click="refreshProviders">{{ T('Refresh') }}</el-button>
       </template>
+      <p class="profile-help">{{ T('ProfileProviderRecentLogin') }}</p>
       <p v-if="oidcLoading" role="status" class="profile-help">{{ T('ProfileProvidersLoading') }}</p>
       <div v-else-if="oidcError" role="alert" class="profile-help">{{ T('ProfileProvidersError') }}</div>
       <data-table v-else :data="oidcData" row-key="op"
@@ -45,10 +46,10 @@
           </el-tag>
         </template>
         <template #actions="{ row }">
-          <el-button v-if="row.status === 1" type="danger" link :loading="busyProviders.has(row.op)" @click="toUnBind(row)">
+          <el-button v-if="row.status === 1" type="danger" link :disabled="busyProvider !== null" :loading="busyProvider === row.op" @click="toUnBind(row)">
             {{ T('ProfileDisconnectProvider') }}
           </el-button>
-          <el-button v-else type="primary" link :loading="busyProviders.has(row.op)" @click="toBind(row)">
+          <el-button v-else type="primary" link :disabled="busyProvider !== null" :loading="busyProvider === row.op" @click="toBind(row)">
             {{ T('ProfileConnectProvider') }}
           </el-button>
         </template>
@@ -75,23 +76,31 @@ const userStore = useUserStore()
 const changePwdVisible = ref(false)
 const showChangePwd = () => { changePwdVisible.value = true }
 
-const savedProfile = ref({ nickname: userStore.nickname || '', email: userStore.email || '' })
+const profilePayload = profile => ({
+  nickname: (profile.nickname || '').trim(),
+  email: (profile.email || '').trim(),
+})
+const savedProfile = ref(profilePayload(userStore))
 const profileForm = reactive({ ...savedProfile.value })
-const dirty = computed(() => profileForm.nickname !== savedProfile.value.nickname ||
-  profileForm.email !== savedProfile.value.email)
+const dirty = computed(() => {
+  const payload = profilePayload(profileForm)
+  return payload.nickname !== savedProfile.value.nickname || payload.email !== savedProfile.value.email
+})
 const saving = ref(false)
 const saveProfile = async () => {
   if (saving.value || !dirty.value) return
   saving.value = true
   try {
-    const res = await updateCurrent({ ...profileForm }).catch(() => false)
+    const payload = profilePayload(profileForm)
+    const res = await updateCurrent(payload).catch(() => false)
     if (!res || res.code !== 0) return
-    // Do not turn a rejected request or a failed follow-up refresh into a save success.
-    savedProfile.value = { ...profileForm }
+    // The update is confirmed even if the subsequent account refresh fails.
+    savedProfile.value = payload
+    Object.assign(profileForm, payload)
     ElMessage.success(T('OperationSuccess'))
-    const refreshed = await userStore.info()
+    const refreshed = await userStore.info().catch(() => false)
     if (refreshed) {
-      savedProfile.value = { nickname: userStore.nickname || '', email: userStore.email || '' }
+      savedProfile.value = profilePayload(userStore)
       Object.assign(profileForm, savedProfile.value)
     }
   } finally {
@@ -100,38 +109,63 @@ const saveProfile = async () => {
 }
 
 const oidcData = ref([])
-const oidcLoading = ref(true)
+const oidcLoading = ref(false)
 const oidcError = ref(false)
-const busyProviders = reactive(new Set())
+const busyProvider = ref(null)
 const getMyOauth = async () => {
+  if (oidcLoading.value) return
   oidcLoading.value = true
   oidcError.value = false
   try {
     const res = await myOauth().catch(() => false)
-    if (!res || res.code !== 0) {
+    const rows = res?.data
+    if (res?.code !== 0 || !Array.isArray(rows) ||
+        !rows.every(row => typeof row?.op === 'string' && row.op.length > 0 && (row.status === 0 || row.status === 1)) ||
+        new Set(rows.map(row => row.op)).size !== rows.length) {
+      oidcData.value = []
       oidcError.value = true
       return
     }
-    oidcData.value = Array.isArray(res.data) ? res.data : []
+    oidcData.value = rows
   } finally {
     oidcLoading.value = false
   }
 }
+const refreshProviders = () => {
+  if (busyProvider.value === null) return getMyOauth()
+}
 onMounted(getMyOauth)
 
+const providerActionsBlocked = () => oidcLoading.value || oidcError.value || busyProvider.value !== null
 const toBind = async (row) => {
-  if (busyProviders.has(row.op)) return
-  busyProviders.add(row.op)
+  if (providerActionsBlocked() || row.status !== 0) return
+  busyProvider.value = row.op
+  let popup
+  let redirected = false
   try {
+    // Open within the click gesture; opening after awaiting the API can be blocked.
+    popup = window.open('about:blank', '_blank')
+    if (!popup) {
+      ElMessage.error(T('ProfilePopupBlocked'))
+      return
+    }
+    popup.opener = null
     const res = await bind({ op: row.op }).catch(() => false)
-    if (res?.data?.url) window.open(res.data.url)
+    if (res?.code !== 0 || popup.closed) return
+    const url = new URL(res.data?.url)
+    if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Invalid provider URL')
+    popup.location.replace(url.href)
+    redirected = true
+  } catch (_) {
+    ElMessage.error(T('OperationFailed'))
   } finally {
-    busyProviders.delete(row.op)
+    if (popup && !popup.closed && !redirected) popup.close()
+    busyProvider.value = null
   }
 }
 const toUnBind = async (row) => {
-  if (busyProviders.has(row.op)) return
-  busyProviders.add(row.op)
+  if (providerActionsBlocked() || row.status !== 1) return
+  busyProvider.value = row.op
   try {
     const confirmed = await ElMessageBox.confirm(T('ProfileDisconnectConfirm', { provider: row.op }), {
       confirmButtonText: T('ProfileDisconnectProvider'),
@@ -142,7 +176,7 @@ const toUnBind = async (row) => {
     const res = await unbind({ op: row.op }).catch(() => false)
     if (res?.code === 0) await getMyOauth()
   } finally {
-    busyProviders.delete(row.op)
+    busyProvider.value = null
   }
 }
 </script>

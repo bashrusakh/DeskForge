@@ -1,26 +1,18 @@
 <template>
   <div class="security-page">
     <page-header
-        title="OAuth Providers"
-        subtitle="Configure GitHub, Google, LinuxDo, and OIDC providers for federated login."
-        eyebrow="Security"
-        pulse="warning"
-    />
-    <page-section class="list-query" title="Provider controls" subtitle="Refresh the provider list or add a new identity provider.">
-      <el-form inline label-width="80px">
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-          <el-button type="danger" @click="toAdd">{{ T('Add') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" title="OAuth Providers" :subtitle="`${listRes.total} providers`">
+        :title="T('OAuthProvidersTitle')"
+        :subtitle="T('OAuthProvidersHelp')"
+    >
+      <template #actions>
+        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+      </template>
+    </page-header>
+    <page-section class="list-body" :title="T('OAuthProvidersTitle')" :subtitle="listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
-          <template v-if="selected.length === 1">
-            <el-button type="primary" @click="toEdit(selected[0])">{{ T('Edit') }}</el-button>
-          </template>
-          <el-button type="danger" :disabled="disabled" @click="bulkDel">
+          <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
@@ -28,20 +20,34 @@
       <data-table
           :data="listRes.list"
           :loading="listRes.loading"
+          :error="listRes.error"
+          @retry="getList"
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { prop: 'op', label: T('IdP'), align: 'center' },
-            { prop: 'oauth_type', label: T('Type'), align: 'center' },
-            { prop: 'auto_register', label: T('AutoRegister'), align: 'center' },
-            { prop: 'pkce_enable', label: T('PkceEnable'), align: 'center' },
-            { prop: 'pkce_method', label: T('PkceMethod'), align: 'center' },
+            { prop: 'id', label: 'ID', align: 'left', width: 100 },
+            { prop: 'op', label: T('IdP'), align: 'left' },
+            { prop: 'oauth_type', label: T('Type'), align: 'left' },
+            { label: T('AutoRegister'), align: 'left', slot: 'registration' },
+            { label: T('OAuthPkce'), align: 'left', slot: 'pkce' },
+            { prop: 'pkce_method', label: T('PkceMethod'), align: 'left' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' }
+            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
+            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
       >
+        <template #registration="{ row }">
+          <el-tag :type="row.auto_register ? 'success' : 'info'">{{ T(row.auto_register ? 'Available' : 'NotAvailable') }}</el-tag>
+        </template>
+        <template #pkce="{ row }">
+          <el-tag :type="row.pkce_enable ? 'success' : 'info'">{{ row.pkce_enable ? (row.pkce_method || '—') : T('NotAvailable') }}</el-tag>
+        </template>
+        <template #rowActions="{ row }">
+          <row-actions :actions="[
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+          ]" />
+        </template>
       </data-table>
     </page-section>
     <page-section class="list-page">
@@ -55,58 +61,61 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
-        :title="!formData.id ? T('Create') : T('Update')"
-        width="800"
+        :title="T(formData.id ? 'OAuthEditProvider' : 'OAuthCreateProvider')"
+        :confirm-text="T(formData.id ? 'Save' : 'Create')"
+        :loading="submitting"
+        width="640"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" :rules="rules" label-width="120px">
-        <el-form-item label="Type" prop="oauth_type">
+      <el-form class="dialog-form" ref="form" :model="formData" :rules="rules" label-position="top" :disabled="submitting">
+        <el-form-item :label="T('OAuthProviderType')" prop="oauth_type">
           <el-radio-group v-model="formData.oauth_type" :disabled="!!formData.id">
             <el-radio v-for="item in types" :key="item.value" :value="item.value" style="display: block">
               {{ item.label }}
             </el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="formData.oauth_type === 'oidc'" label="IdP" prop="op">
+        <el-form-item v-if="formData.oauth_type === 'oidc'" :label="T('OAuthProviderName')" prop="op">
           <el-input v-model="formData.op" :placeholder="T('Your IdP Name')"></el-input>
         </el-form-item>
-        <el-form-item v-if="formData.oauth_type === 'oidc'" label="Issuer" prop="issuer">
+        <el-form-item v-if="formData.oauth_type === 'oidc'" :label="T('OAuthIssuer')" prop="issuer">
           <el-input v-model="formData.issuer" :placeholder="`${T('Check your IdP docs, without')} '/.well-known/openid-configuration'`"></el-input>
         </el-form-item>
-        <el-form-item v-show="formData.oauth_type === 'oidc'" label="Scopes" prop="scopes">
+        <el-form-item v-show="formData.oauth_type === 'oidc'" :label="T('OAuthScopes')" prop="scopes">
           <el-input v-model="formData.scopes" :placeholder="`${T('Optional, default is')} 'openid,profile,email'`"></el-input>
         </el-form-item>
-        <el-form-item label="ClientId" prop="client_id">
+        <el-form-item :label="T('OAuthClientId')" prop="client_id">
           <el-input v-model="formData.client_id"></el-input>
         </el-form-item>
-        <el-form-item label="ClientSecret" prop="client_secret">
+        <el-form-item :label="T('OAuthClientSecret')" prop="client_secret">
           <el-input
               v-model="formData.client_secret"
-              :type="formData.id ? 'password' : 'text'"
-              :show-password="!formData.id"
+              type="password"
+              show-password
+              autocomplete="new-password"
+              :placeholder="formData.id ? T('OAuthSecretKeep') : ''"
           >
           </el-input>
+          <p v-if="formData.id" class="field-help">{{ T('OAuthSecretKeep') }}</p>
         </el-form-item>
-        <el-form-item label="RedirectUrl" prop="redirect_url">
+        <el-form-item :label="T('OAuthCallback')" prop="redirect_url">
           <div style="font-size: 0.85em; color: var(--color-muted); margin-bottom: 4px;">{{ T('CopyThisUrlToProvider') }}</div>
-          <div @click="copyRedirectUrl" style="cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">{{ defaultRedirect() }}
-            <el-icon>
-              <CopyDocument></CopyDocument>
-            </el-icon>
-          </div>
+          <code class="callback-url">{{ defaultRedirect() }}</code>
+          <el-button :icon="CopyDocument" @click="copyRedirectUrl">{{ T('OAuthCopyCallback') }}</el-button>
         </el-form-item>
-        <el-form-item label="PkceEnable" prop="pkce_enable">
+        <el-form-item :label="T('OAuthPkce')" prop="pkce_enable">
           <el-switch v-model="formData.pkce_enable"
                      :active-value="true"
                      :inactive-value="false">
           </el-switch>
         </el-form-item>
 
-        <el-form-item v-if="formData.pkce_enable" label="PkceMethod" prop="pkce_method">
-          <el-select v-model="formData.pkce_method" placeholder="Select PKCE Method">
-            <el-option label="S256 (Recommended)" value="S256"></el-option>
-            <el-option label="Plain" value="plain"></el-option>
+        <el-form-item v-if="formData.pkce_enable" :label="T('OAuthPkceMethod')" prop="pkce_method">
+          <el-select v-model="formData.pkce_method">
+            <el-option :label="T('OAuthS256')" value="S256"></el-option>
+            <el-option :label="T('OAuthPlain')" value="plain"></el-option>
           </el-select>
+          <p class="field-help">{{ T('OAuthPkceHelp') }}</p>
         </el-form-item>
         <el-form-item :label="T('AutoRegister')" prop="auto_register">
           <el-switch v-model="formData.auto_register"
@@ -128,11 +137,13 @@
   import { handleClipboard } from '@/utils/clipboard'
   import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
+  import { createLatestListLoader } from '@/utils/serverSort.mjs'
   import { CopyDocument } from '@element-plus/icons-vue'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const app = useAppStore()
@@ -142,7 +153,7 @@
   }
 
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
@@ -154,15 +165,7 @@
     { value: 'linuxdo', label: 'LinuxDo' },
     { value: 'oidc', label: 'OIDC' },
   ]
-  const getList = async () => {
-    listRes.loading = true
-    const res = await list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, list)
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -203,7 +206,10 @@
   })
   const rules = {
     client_id: [{ required: true, message: T('ParamRequired', { param: 'client_id' }), trigger: 'blur' }],
-    client_secret: [{ required: true, message: T('ParamRequired', { param: 'client_secret' }), trigger: 'blur' }],
+    client_secret: [{ validator: (_rule, value, callback) => {
+      if (!formData.id && !value) callback(new Error(T('ParamRequired', { param: T('OAuthClientSecret') })))
+      else callback()
+    }, trigger: 'blur' }],
     // redirect_url: [{ required: true, message: T('ParamRequired', { param: 'redirect_url' }), trigger: 'blur' }],
     oauth_type: [{ required: true, message: T('ParamRequired', { param: 'oauth_type' }), trigger: 'blur' }],
     issuer: [{ required: true, message: T('ParamRequired', { param: 'issuer' }), trigger: 'blur' }],
@@ -245,7 +251,7 @@
     formData.oauth_type = row.oauth_type
     formData.issuer = row.issuer
     formData.client_id = row.client_id
-    formData.client_secret = row.client_secret
+    formData.client_secret = ''
     // formData.redirect_url = row.redirect_url || defaultRedirect()
     formData.scopes = row.scopes
     formData.auto_register = !!row.auto_register
@@ -267,23 +273,31 @@
     formData.pkce_method = 'S256'
   }
   const form = ref(null)
+  const submitting = ref(false)
   const submit = async () => {
-    const v = await form.value.validate().catch(err => false)
-    if (!v) {
-      return
-    }
-    const api = formData.id ? update : create
-    const res = await api(formData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    if (submitting.value) return
+    submitting.value = true
+    try {
+      if (!await form.value.validate().catch(() => false)) return
+      const api = formData.id ? update : create
+      const res = await api({ ...formData }).catch(() => false)
+      if (res?.code === 0) {
+        formData.client_secret = ''
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      submitting.value = false
     }
   }
+  watch(formVisible, visible => { if (!visible) formData.client_secret = '' })
 
 </script>
 
 <style scoped lang="scss">
+.field-help { margin: 4px 0 0; width: 100%; color: var(--color-muted); font-size: 13px; }
+.callback-url { overflow-wrap: anywhere; width: 100%; margin-bottom: 8px; }
 .security-page {
   :deep(.list-page .el-card__body) {
     display: flex;

@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { list, remove, changePwd } from '@/api/user'
 import { list as groups } from '@/api/group'
 import { useRouter } from 'vue-router'
@@ -6,33 +7,24 @@ import { ElMessageBox, ElMessage } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { downBlob, jsonToCsv } from '@/utils/file'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
+import { isValidAccountPassword } from './accountActions.mjs'
 
 export function useRepositories () {
 
   const listRes = reactive({
-    list: [], total: 0, loading: false,
+    list: [], total: 0, loading: false, error: false,
     groups: [],
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
     username: '',
+    sort_by: 'username', sort_order: 'asc',
   })
 
-  const getList = async () => {
-    listRes.loading = true
-    const res = await list(listQuery).catch(_ => false)
-    listRes.loading = false
-    if (res) {
-      listRes.list = res.data.list
-      listRes.total = res.data.total
-      listRes.list.forEach(u => {
-        if (u.status !== ENABLE_STATUS && u.status !== DISABLE_STATUS) {
-          u.status = DISABLE_STATUS
-        }
-      })
-    }
-  }
+  const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(u => ({
+    ...u, status: u.status === ENABLE_STATUS || u.status === DISABLE_STATUS ? u.status : DISABLE_STATUS,
+  })))
 
   const handlerQuery = () => {
     if (listQuery.page === 1) {
@@ -117,6 +109,8 @@ export function useDel () {
 export function useChangePwd () {
   const changePass = async (admin) => {
     const input = await ElMessageBox.prompt(T('PleaseInputNewPassword'), T('ResetPassword'), {
+      inputType: 'password',
+      inputValidator: value => isValidAccountPassword(value) || T('AccountPasswordLength'),
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
     }).catch(_ => false)

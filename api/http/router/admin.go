@@ -69,7 +69,7 @@ func Init(g *gin.Engine) {
 func RustdeskCmdBind(adg *gin.RouterGroup) {
 	cont := &admin.Rustdesk{}
 	rg := adg.Group("/rustdesk").Use(middleware.AdminPrivilege())
-	// AU-S-001: журналируем мутирующие server-команды (кто/что/когда/результат).
+	// Журналируем мутирующие server-команды (кто/что/когда/результат).
 	audit := middleware.ServerCmdAudit()
 	rg.POST("/sendCmd", audit, cont.SendCmd)
 	rg.GET("/cmdList", cont.CmdList)
@@ -115,7 +115,7 @@ func UserBind(rg *gin.RouterGroup) {
 		aR.POST("/2fa/disable", mfa.Disable)
 		aR.POST("/2fa/recovery", mfa.RegenerateRecovery)
 		aR.POST("/changeCurPwd", cont.ChangeCurPwd)
-		aR.POST("/updateCurrent", cont.UpdateCurrent) // AU-M-021
+		aR.POST("/updateCurrent", cont.UpdateCurrent)
 		aR.POST("/myOauth", cont.MyOauth)
 		//aR.GET("/myPeer", cont.MyPeer)
 	}
@@ -126,6 +126,7 @@ func UserBind(rg *gin.RouterGroup) {
 		aRP.GET("/detail/:id", cont.Detail)
 		aRP.POST("/create", cont.Create)
 		aRP.POST("/update", cont.Update)
+		aRP.POST("/status", cont.UpdateStatus)
 		aRP.POST("/delete", cont.Delete)
 		aRP.POST("/changePwd", cont.UpdatePassword)
 		aRP.POST("/groupUsers", cont.GroupUsers)
@@ -393,7 +394,7 @@ func CustomBuildBind(rg *gin.RouterGroup) {
 	aR.GET("/list", cont.List)
 	aR.GET("/manifest/:id", cont.Manifest)
 	aR.GET("/download/:id", cont.DownloadByID)
-	// /detail/:id intentionally not exposed: never had a UI consumer (PLAN §6, B-014).
+	// /detail/:id intentionally not exposed: never had a UI consumer.
 	aR.POST("/create", cont.Create)
 	aR.POST("/delete", cont.Delete)
 	aR.GET("/versions", cont.Versions)

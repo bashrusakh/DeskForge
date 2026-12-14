@@ -31,7 +31,6 @@ import (
 )
 
 // GithubBuildConfigService — singleton-настройки + криптография + дёрганье GitHub API.
-// См. PLAN.md §8.8.5.
 type GithubBuildConfigService struct{}
 
 // Get возвращает singleton-запись настроек. Если её нет — создаёт пустую с id=1.
