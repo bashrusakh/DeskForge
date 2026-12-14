@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createClockTicker } from '../src/composables/clockTicker.mjs'
 import { sessionExpiry } from '../src/utils/sessionExpiry.mjs'
 import { shareExpiry } from '../src/utils/shareExpiry.mjs'
-import { shareDurationParts, formatShareDuration } from '../src/utils/shareDuration.mjs'
+import { shareDurationParts, formatShareDuration, formatShareDurationSeconds } from '../src/utils/shareDuration.mjs'
 
 test('one ticker transitions both expiry kinds and stops when inactive', () => {
   let now = 1700000000000
@@ -41,7 +41,7 @@ test('duration formatting preserves all nonzero units and rejects invalid values
     { unit: 'minute', value: 1 }, { unit: 'second', value: 1 },
   ])
   assert.deepEqual(shareDurationParts(2592000), [{ unit: 'day', value: 30 }])
-  for (const value of [0, -1, null, '60', NaN, 1.1]) assert.equal(shareDurationParts(value), null)
+  for (const value of [0, -1, null, '60', NaN, 1.1, 9223372037]) assert.equal(shareDurationParts(value), null)
   for (const locale of ['en', 'ru', 'zh-CN']) {
     assert.equal(typeof formatShareDuration(90061, locale), 'string')
     assert.ok(formatShareDuration(2592000, locale).includes('30'))
@@ -61,4 +61,10 @@ test('expiry views depend on the reactive clock and lifecycle stops hidden timer
   assert.match(clock, /onBeforeUnmount\(deactivate\)/)
   assert.match(clock, /!document.hidden/)
   assert.doesNotMatch(clock, /getList|fetch\(/)
+})
+
+test('invalid persisted locale cannot crash duration cells and detail retains exact seconds', () => {
+  assert.equal(formatShareDuration(61, 'invalid_locale'), formatShareDuration(61, 'en'))
+  assert.equal(formatShareDurationSeconds(61, 'invalid_locale'), '61 seconds')
+  assert.equal(formatShareDurationSeconds(9223372037, 'en'), undefined)
 })

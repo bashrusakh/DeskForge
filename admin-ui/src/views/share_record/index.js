@@ -2,7 +2,7 @@ import { reactive, ref } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { shareExpiry } from '@/utils/shareExpiry.mjs'
 import { useReactiveNow } from '@/composables/useReactiveNow'
-import { formatShareDuration } from '@/utils/shareDuration.mjs'
+import { formatShareDuration, formatShareDurationSeconds } from '@/utils/shareDuration.mjs'
 import { useAppStore } from '@/store/app'
 import { batchDelete as admin_batchDelete, list as admin_list, remove as admin_remove } from '@/api/share_record'
 import { batchDelete as my_batchDelete, list as my_list, remove as my_remove } from '@/api/my/share_record'
@@ -91,8 +91,7 @@ export function useRepositories (api_type = 'my') {
   })[expiry(row).kind]
   const durationLabel = row => row.expire === 0 ? T('Forever') :
     formatShareDuration(row.expire, appStore.setting.lang) ?? '—'
-  const durationDetail = row => Number.isSafeInteger(row.expire) && row.expire > 0
-    ? new Intl.NumberFormat(appStore.setting.lang, { style: 'unit', unit: 'second', unitDisplay: 'long' }).format(row.expire) : undefined
+  const durationDetail = row => formatShareDurationSeconds(row.expire, appStore.setting.lang)
 
   return {
     listRes,

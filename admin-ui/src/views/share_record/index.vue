@@ -9,11 +9,10 @@
         :fields="filterFields"
         :filters="listQuery"
         @filter="handlerQuery"
-    >
-    </filter-bar>
+    />
     <page-section class="list-body" :title="T('SharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
       <template #actions>
-        <el-button :loading="listRes.loading" :disabled="listRes.loading || multipleSelection.length > 0" @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
       </template>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
