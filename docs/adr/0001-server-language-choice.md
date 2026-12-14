@@ -1,7 +1,7 @@
 # ADR 0001: Server language choice (Rust network core + Go API)
 
 - **Status:** Proposed
-- **Branch:** `chore/arch-optimization` (experimental; base `f09b2be`)
+- **Branch:** `chore/arch-optimization` (experimental; base `acca779`)
 - **Date recorded:** 2026-12-15
 
 > Status note: the repository has no pre-existing ADR directory or status
@@ -40,7 +40,7 @@ chains (Cargo + Go modules, both in one Docker image under s6).
 | `server/src/*.rs` | 3,529 | `find server/src -name '*.rs' \| xargs wc -l` |
 | `libs/hbb_common/src/*.rs` (all) | 13,434 | same, over the tracked library |
 | `libs/hbb_common/src` server-used (approx.) | ~9,597 | total minus `websocket.rs` (914) and `webrtc.rs` (2,923), which are feature-gated off in the server build (`default-features = false`); still includes `#[cfg(feature = "client")]` branches in `stream.rs`/`socket_client.rs`, so this is an upper bound on compiled server code, not an exact figure |
-| `api` production Go | 32,711 | `find api -name '*.go' ! -name '*_test.go' -not -path 'api/docs/*'` (excludes generated Swagger docs, 11,993 lines, and 23,102 lines of tests) |
+| `api` production Go | 32,711 | `find api -name '*.go' ! -name '*_test.go' -not -path 'api/docs/*'` (excludes generated Swagger docs, 11,993 lines, and non-doc test lines, 22,989; total `*_test.go` is 23,102, of which 113 sit under `api/docs`) |
 | `libs/hbb_common/protos/rendezvous.proto` | 310 | the wire protocol definition a port must reproduce byte-for-byte |
 
 By this measure the Rust network core to be reimplemented in a Go-only move
@@ -55,7 +55,7 @@ by either move except through the HTTP API contract.
 These were obtained without changing the language split:
 
 - **Server lockfile:** `grep -c '^\[\[package\]\]' server/Cargo.lock` went
-  539 (`1d40135`, pre-optimization state on this branch) → 474 (`de09a83`,
+  539 (`1d40135`, pre-branch ancestor, pre-optimization state) → 474 (`de09a83`,
   unused deps incl. the git `reqwest` dropped, sqlx macros → runtime
   queries) → 465 (`33f197e`, tungstenite 0.29 unification + `hbb_common`
   `client` profile). Git-sourced packages in the server lock: 7 — see

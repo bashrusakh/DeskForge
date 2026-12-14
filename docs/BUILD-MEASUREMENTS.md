@@ -55,8 +55,9 @@ image: healthy container, `/admin/` redirected, port 21114 not on loopback.
 - The sqlx dummy-DB creation was removed from the Dockerfile and CI earlier on
   this branch (`dd6bf40`, "ci: remove sqlx dummy-DB build steps"), so builds no
   longer need a dummy database.
-- PR #284 ("stream Go Docker cache exports as tar archives") was merged into
-  `main` upstream before this branch; it is unrelated to these measurements.
+- PR #284 ("stream Go Docker cache exports as tar archives", `2d785fc`) was
+  merged upstream into `main` after this branch's base (`acca779`); it is
+  unrelated to these measurements.
 
 ## Interpretation
 

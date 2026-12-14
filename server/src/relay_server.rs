@@ -464,7 +464,8 @@ async fn make_pair(
         let mut config = WebSocketConfig::default();
         config.max_message_size = Some(64 << 20);
         config.max_frame_size = Some(16 << 20);
-        // Keep the 0.17 8 KiB read-buffer profile; 128 KiB would need measured throughput justification.
+        // 8 KiB read buffer: far below the 0.29 128 KiB eager default (per connection) and above
+        // 0.17's 4 KiB read chunk; 128 KiB would need measured throughput justification.
         config.read_buffer_size = 8 * 1024;
         let ws_stream =
             tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)).await?;
