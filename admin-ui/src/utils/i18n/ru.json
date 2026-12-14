@@ -1105,6 +1105,15 @@
     "One": "Учётная запись"
   }
 ,
+  "UnsavedChanges": {
+    "One": "Отменить несохранённые изменения?"
+  },
+  "DiscardChanges": {
+    "One": "Отменить изменения"
+  },
+  "SaveInProgress": {
+    "One": "Выполняется сохранение."
+  },
   "DashboardReceivedAt": {
     "One": "Получено (часы браузера, UTC): {time}"
   },

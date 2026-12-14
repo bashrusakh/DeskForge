@@ -2,7 +2,7 @@
   <user-account-form v-if="validRoute" :key="accountId" :account-id="accountId" />
   <page-section v-else>
     <p>{{ T('AccountLoadError') }}</p>
-    <el-button @click="router.replace({ name: 'UserList' })">{{ T('Cancel') }}</el-button>
+    <el-button @click="router.replace({ name: 'UserList', query: userListRouteQuery(route.query) })">{{ T('Cancel') }}</el-button>
   </page-section>
 </template>
 
@@ -12,6 +12,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { T } from '@/utils/i18n'
 import PageSection from '@/components/ui/PageSection.vue'
 import UserAccountForm from './UserAccountForm.vue'
+import { userListRouteQuery } from './composables/accountFormContext.mjs'
 
 const route = useRoute()
 const router = useRouter()

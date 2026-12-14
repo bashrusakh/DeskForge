@@ -1118,6 +1118,15 @@
     "One": "账户信息"
   }
 ,
+  "UnsavedChanges": {
+    "One": "放弃未保存的更改？"
+  },
+  "DiscardChanges": {
+    "One": "放弃更改"
+  },
+  "SaveInProgress": {
+    "One": "正在保存。"
+  },
   "DashboardReceivedAt": {
     "One": "上次接收（浏览器时间，UTC）：{time}"
   },
