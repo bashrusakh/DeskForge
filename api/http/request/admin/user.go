@@ -74,6 +74,7 @@ type UserQuery struct {
 	PageQuery
 	SortQuery
 	Username string `form:"username"`
+	Email string `form:"email"`
 }
 type UserStatusForm struct {
 	Id     uint             `json:"id"`

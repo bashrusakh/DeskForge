@@ -1288,6 +1288,9 @@
   "ExportPageFailed": {
     "One": "Export failed: could not load all pages. Please try again."
   },
+  "RustDeskClientLaunchHint": {
+    "One": "If RustDesk did not open, check that the client is installed and the browser allows the link. You can also use the web client if available."
+  },
   "RustDeskClientNotFound": {
     "One": "RustDesk client not found. Please install RustDesk to connect."
   },
@@ -1420,6 +1423,15 @@
     "One": "Personal resources"
   }
 ,
+  "UnsavedChanges": {
+    "One": "Discard unsaved changes?"
+  },
+  "DiscardChanges": {
+    "One": "Discard changes"
+  },
+  "SaveInProgress": {
+    "One": "A save is in progress."
+  },
   "DashboardReceivedAt": {
     "One": "Last received (browser clock, UTC): {time}"
   },
@@ -1774,6 +1786,9 @@
   "LoginPlatform": {
     "One": "Platform / user agent"
   },
+  "UngroupedDevices": {
+    "One": "Ungrouped"
+  },
   "DeviceGroup": {
     "One": "Device group"
   },
@@ -1809,6 +1824,12 @@
   },
   "View": {
     "One": "View"
+  },
+  "MoveColumnUp": {
+    "One": "Move {param} up"
+  },
+  "MoveColumnDown": {
+    "One": "Move {param} down"
   },
   "ColumnSetting": {
     "One": "Column settings"
@@ -1866,6 +1887,12 @@
   },
   "DeviceListHelp": {
     "One": "Device status, ownership and connection actions."
+  },
+  "DeviceSnapshotAt": {
+    "One": "Heartbeat snapshot (UTC): {time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "Out of date or unavailable; refresh for current status."
   },
   "DeviceOnline": {
     "One": "Online"
@@ -2232,5 +2259,20 @@
   },
   "MFAStatusUnavailable": {
     "One": "Could not check two-factor authentication status."
+  },
+  "LoginOptionsFailed": {
+    "One": "Could not load sign-in methods. Try again."
+  },
+  "LoginOptionsLoading": {
+    "One": "Loading sign-in methods…"
+  },
+  "LoginCaptchaFailed": {
+    "One": "Could not load CAPTCHA. Try again."
+  },
+  "LoginCaptchaRefresh": {
+    "One": "Refresh CAPTCHA"
+  },
+  "LoginNoMethods": {
+    "One": "No sign-in methods are available."
   }
 }
