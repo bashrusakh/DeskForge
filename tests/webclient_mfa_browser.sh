@@ -22,31 +22,37 @@ if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
   printf '::add-mask::%s\n' "$password" "$secret" "$jwt"
 fi
 
-docker run --detach --name "$container" \
-  -p 127.0.0.1:21114:21114 \
-  -e RUSTDESK_API_APP_WEB_CLIENT=1 \
-  -e DESKFORGE_WS_PROXY=1 \
-  -e RUSTDESK_API_RUSTDESK_ID_SERVER=127.0.0.1:21116 \
-  -e RUSTDESK_API_RUSTDESK_RELAY_SERVER=127.0.0.1:21117 \
-  -e RUSTDESK_API_RUSTDESK_API_SERVER=http://127.0.0.1:21114 \
-  -e SECRET_ENCRYPTION_KEY="$secret" \
-  -e RUSTDESK_API_JWT_KEY="$jwt" deskforge:ci >/dev/null
+start_container() {
+  docker run --detach --name "$container" \
+    -e RUSTDESK_API_APP_REQUIRE_ADMIN_MFA="$1" \
+    -p 127.0.0.1:21114:21114 \
+    -e RUSTDESK_API_APP_WEB_CLIENT=1 \
+    -e DESKFORGE_WS_PROXY=1 \
+    -e RUSTDESK_API_RUSTDESK_ID_SERVER=127.0.0.1:21116 \
+    -e RUSTDESK_API_RUSTDESK_RELAY_SERVER=127.0.0.1:21117 \
+    -e RUSTDESK_API_RUSTDESK_API_SERVER=http://127.0.0.1:21114 \
+    -e SECRET_ENCRYPTION_KEY="$secret" \
+    -e RUSTDESK_API_JWT_KEY="$jwt" deskforge:ci >/dev/null
 
-ready=0
-for attempt in $(seq 1 60); do
-  if docker exec "$container" /usr/bin/healthcheck.sh >/dev/null 2>&1 &&
-      curl -fsS http://127.0.0.1:21114/webclient/ >/dev/null; then
-    ready=1
-    break
-  fi
-  sleep 2
-done
-test "$ready" = 1
+  ready=0
+  for attempt in $(seq 1 60); do
+    if docker exec "$container" /usr/bin/healthcheck.sh >/dev/null 2>&1 &&
+        curl -fsS http://127.0.0.1:21114/webclient/ >/dev/null; then
+      ready=1
+      break
+    fi
+    sleep 2
+  done
+  test "$ready" = 1
 
-# Use the supported local admin password reset command, with the same env as
-# the running API. The test verifies the resulting login, not just exit code.
-docker exec "$container" /command/s6-envdir /run/s6/container_environment \
-  /app/apimain reset-admin-pwd "$password" >/dev/null 2>&1
+  # Use the supported local admin password reset command, with the same env as
+  # the running API. The test verifies the resulting login, not just exit code.
+  docker exec "$container" /command/s6-envdir /run/s6/container_environment \
+    /app/apimain reset-admin-pwd "$password" >/dev/null 2>&1
+
+}
+
+start_container false
 
 # A loopback-only reverse proxy exercises HTTPS/WSS without public DNS, ACME,
 # external infrastructure or weakening the product TLS configuration.
@@ -89,3 +95,12 @@ DESKFORGE_TEST_CERT_SPKI="$spki" \
   DESKFORGE_TEST_URL=https://127.0.0.1:24443 \
   DESKFORGE_TEST_PASSWORD="$password" \
   python tests/webclient_mfa_browser.py
+
+# Test mandatory enrollment in a fresh container using the same CI image and
+# loopback HTTPS proxy. Keep the optional-MFA compatibility test above intact.
+docker rm -fv "$container" >/dev/null
+start_container true
+DESKFORGE_TEST_CERT_SPKI="$spki" \
+  DESKFORGE_TEST_URL=https://127.0.0.1:24443 \
+  DESKFORGE_TEST_PASSWORD="$password" \
+  python tests/admin_required_mfa_browser.py
