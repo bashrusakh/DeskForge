@@ -6,6 +6,7 @@ import { formatTime } from '@/utils/time'
 import { T } from '@/utils/i18n'
 import { downBlob, jsonToCsv } from '@/utils/file'
 import { useBatchRemove } from '@/composables/useBatchRemove'
+import { normalizeFileAuditRow } from './fileAuditInfo.mjs'
 
 export function useRepositories () {
   const listRes = reactive({
@@ -86,7 +87,7 @@ export function useFileRepositories () {
     from_peer: null,
   })
 
-  const getList = createLatestListLoader(listQuery, listRes, fileList, rows => rows.map(item => ({ ...item, info: item.info ? JSON.parse(item.info) : '-' })))
+  const getList = createLatestListLoader(listQuery, listRes, fileList, rows => rows.map(normalizeFileAuditRow))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
