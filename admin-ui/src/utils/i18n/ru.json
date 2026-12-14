@@ -592,6 +592,9 @@
   "FromName": {
     "One": "От имени"
   },
+  "AuditUnknownTimezone": {
+    "One": "часовой пояс неизвестен"
+  },
   "CloseTime": {
     "One": "Время закрытия"
   },

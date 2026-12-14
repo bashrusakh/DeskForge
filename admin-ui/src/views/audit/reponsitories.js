@@ -2,7 +2,7 @@ import { reactive } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { list, remove, fileList, fileRemove, batchDelete, fileBatchDelete } from '@/api/audit'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { formatTime } from '@/utils/time'
+import { formatAuditConnRow } from './auditTime.mjs'
 import { T } from '@/utils/i18n'
 import { downBlob, jsonToCsv } from '@/utils/file'
 import { useBatchRemove } from '@/composables/useBatchRemove'
@@ -19,7 +19,8 @@ export function useRepositories () {
     from_peer: null,
   })
 
-  const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(item => ({ ...item, close_time: item.close_time ? formatTime(item.close_time * 1000) : '-' })))
+  const displayRow = row => formatAuditConnRow(row, T('AuditUnknownTimezone'))
+  const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(displayRow))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -56,10 +57,7 @@ export function useRepositories () {
     q.page = 1
     const res = await list(q).catch(_ => false)
     if (res) {
-      const csv = jsonToCsv(res.data.list.map(item => ({
-        ...item,
-        close_time: item.close_time ? formatTime(item.close_time * 1000) : '-',
-      })))
+      const csv = jsonToCsv(res.data.list.map(displayRow))
       downBlob(csv, 'connectLog.csv')
     }
   }

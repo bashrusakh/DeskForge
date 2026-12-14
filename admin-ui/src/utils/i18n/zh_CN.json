@@ -578,6 +578,9 @@
   "FromName": {
     "One": "来源名称"
   },
+  "AuditUnknownTimezone": {
+    "One": "时区未知"
+  },
   "CloseTime": {
     "One": "关闭时间"
   },

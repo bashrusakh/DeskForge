@@ -25,7 +25,7 @@ type Audit struct {
 // @Param from_peer query int false "Source peer ID filter for audit connections"
 // @Param sort_by query string false "Sort field: created_at, close_time"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
-// @Success 200 {object} response.Response{data=model.AuditConnList}
+// @Success 200 {object} response.Response{data=model.AuditConnHistoryList}
 // @Failure 500 {object} response.Response
 // @Router /admin/audit_conn/list [get]
 // @Security token
@@ -53,7 +53,7 @@ func (a *Audit) ConnList(c *gin.Context) {
 		response.FailStatus(c, 500, 500, "failed to load history")
 		return
 	}
-	response.Success(c, res)
+	response.Success(c, res.History())
 }
 
 // ConnDelete 
