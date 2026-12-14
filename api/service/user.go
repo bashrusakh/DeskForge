@@ -105,21 +105,12 @@ func (us *UserService) GenerateToken(u *model.User) string {
 
 // Login 
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
-	token := us.GenerateToken(u)
-	ut := &model.UserToken{
-		UserId:     u.Id,
-		Token:      token,
-		DeviceUuid: llog.Uuid,
-		DeviceId:   llog.DeviceId,
-		ExpiredAt:  us.UserTokenExpireTimestamp(),
+	// Legacy callers (e.g. registration) must never bypass an enabled factor.
+	token, challenge, err := us.BeginLogin(u, llog)
+	if err != nil || challenge != "" {
+		return nil
 	}
-	DB.Create(ut)
-	llog.UserTokenId = ut.Id
-	DB.Create(llog)
-	if llog.Uuid != "" {
-		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)
-	}
-	return ut
+	return token
 }
 
 // CurUser 
@@ -245,6 +236,9 @@ func (us *UserService) Delete(u *model.User) error {
 		if err := tx.Delete(current).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.MFAChallenge{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("user_id = ?", current.Id).Delete(&model.UserThird{}).Error; err != nil {
 			return err
 		}
@@ -299,7 +293,9 @@ func (us *UserService) Update(u *model.User) error {
 		if err := us.checkAdminTransition(current, counts, nextAdmin, nextStatus); err != nil {
 			return err
 		}
-		return tx.Model(current).Updates(u).Error
+		// Generic account updates (including LDAP sync) must not overwrite
+		// concurrent authentication state loaded in an older user snapshot.
+		return tx.Model(current).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
 	})
 }
 
@@ -354,12 +350,43 @@ func (us *UserService) UpdatePassword(u *model.User, password string) error {
 	if err != nil {
 		return err
 	}
-	err = DB.Model(u).Update("password", u.Password).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, u.Id).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&current).Update("password", u.Password).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+	})
+}
+
+// ChangeCurrentPassword rechecks the verified password snapshot under the
+// account lock. Creating a first password requires a recent full login.
+func (us *UserService) ChangeCurrentPassword(u *model.User, token, password string) error {
+	hash, err := utils.EncryptPassword(password)
 	if err != nil {
 		return err
 	}
-	err = us.FlushToken(u)
-	return err
+	return DB.Transaction(func(tx *gorm.DB) error {
+		current, err := lockedAccount(tx, u.Id)
+		if err != nil {
+			return err
+		}
+		if current.Password != u.Password {
+			return ErrRecentLogin
+		}
+		if current.Password == "" {
+			if err := recentSession(tx, u.Id, token); err != nil {
+				return ErrRecentLogin
+			}
+		}
+		if err := tx.Model(current).Update("password", hash).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+	})
 }
 
 // IsAdmin 
@@ -468,7 +495,9 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 		if user.Id != 0 {
 			ut.FromOauthUser(user.Id, oauthUser, oauthType, op)
-			DB.Create(ut)
+			if err := DB.Create(ut).Error; err != nil {
+				return err, nil
+			}
 			return nil, user
 		}
 	}
@@ -484,14 +513,21 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		GroupId:  AllService.GroupService.DefaultGroupId(),
 	}
 	oauthUser.ToUser(user, false)
-	tx.Create(user)
-	if user.Id == 0 {
+	if tx.Error != nil {
+		return tx.Error, nil
+	}
+	if err := tx.Create(user).Error; err != nil || user.Id == 0 {
 		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), user
+		return errors.New("OauthRegisterFailed"), nil
 	}
 	ut.UserId = user.Id
-	tx.Create(ut)
-	tx.Commit()
+	if err := tx.Create(ut).Error; err != nil {
+		tx.Rollback()
+		return err, nil
+	}
+	if err := tx.Commit().Error; err != nil {
+		return err, nil
+	}
 	return nil, user
 }
 
@@ -505,8 +541,14 @@ func (us *UserService) GenerateUsernameByOauth(name string) string {
 
 // UserThirdsByUserId
 func (us *UserService) UserThirdsByUserId(userId uint) (res []*model.UserThird) {
-	DB.Where("user_id = ?", userId).Find(&res)
+	res, _ = us.UserThirdsByUserIdChecked(userId)
 	return res
+}
+
+func (us *UserService) UserThirdsByUserIdChecked(userId uint) ([]*model.UserThird, error) {
+	res := make([]*model.UserThird, 0)
+	err := DB.Where("user_id = ?", userId).Find(&res).Error
+	return res, err
 }
 
 func (us *UserService) UserThirdInfo(userId uint, op string) *model.UserThird {

@@ -251,9 +251,9 @@ const assertNoRawErrorArgument = (source, label) => {
 const customClientSource = readSource('../src/views/custom-client/index.vue')
 const customClientSlices = {
   lifecycleGuard: between(customClientSource,
-    '    const requestGenerations = Object.create(null)', '    // B-017: при silent=true'),
+    '    const requestGenerations = Object.create(null)', '    // при silent=true'),
   loadBuilds: between(customClientSource,
-    '    const loadBuilds = async (silent = false) => {', '\n    // B-017: история билдов не обновлялась сама'),
+    '    const loadBuilds = async (silent = false) => {', '\n    // история билдов не обновлялась сама'),
   loadPresets: between(customClientSource,
     '    const loadPresets = async () => {', '\n    // Single source of truth for the fields persisted inside custom_json.'),
   deletePreset: between(customClientSource,

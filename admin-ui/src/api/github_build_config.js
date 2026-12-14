@@ -35,7 +35,7 @@ export function syncSecret () {
 }
 
 export function dispatchTest () {
-  // B-009: confirm=true — это реальный билд (тратит минуты Actions), не дешёвый чек.
+  // confirm=true — это реальный билд (тратит минуты Actions), не дешёвый чек.
   return request({
     url: '/github_build_config/dispatch_test',
     method: 'post',
