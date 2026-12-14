@@ -1,13 +1,14 @@
 <template>
   <el-card class="simple-card" shadow="never">
     <template #header>
-      <div class="card-header"><span>{{ name }}</span></div>
+      <div class="card-header"><span>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</span></div>
     </template>
+    <p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p>
     <el-form @submit.prevent="save">
       <el-form-item>
         <span v-if="state.loading" role="status">{{ T('DashboardLoading') }}</span>
         <span v-else-if="state.option === null" role="status">{{ T('DashboardUnknown') }}</span>
-        <el-switch v-else v-model="state.option" :aria-label="name"
+        <el-switch v-else v-model="state.option" :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay')"
                    active-value="Y" inactive-value="N" :disabled="!canSend || state.saving"/>
       </el-form-item>
       <el-form-item v-if="state.error">
