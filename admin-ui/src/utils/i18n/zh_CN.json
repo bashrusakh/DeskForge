@@ -1930,5 +1930,17 @@
   },
   "MFARegenerateNotice": {
     "One": "替换所有现有恢复代码？所有 API 会话将被撤销。"
+  },
+  "ABSelectedDevices": {
+    "One": "已选设备：{count}"
+  },
+  "ABMultipleOwnersDestination": {
+    "One": "设备将添加到所选 {count} 位用户各自的个人地址簿，不附带标签。"
+  },
+  "ABBatchResult": {
+    "One": "已创建：{created}；已存在：{skipped}；失败：{failed}。"
+  },
+  "ABBatchUnknownResult": {
+    "One": "服务器未返回批量操作结果。重试前请刷新地址簿。"
   }
 }
