@@ -8,6 +8,7 @@ import { useRepositories as useCollectionRepositories } from '@/views/address_bo
 import { useRepositories as useTagRepositories } from '@/views/tag/index'
 import { simpleData } from '@/api/peer'
 import { createContactDraft, contactDraftFromPeer } from './contactDraft.mjs'
+import { ownerId, collectionId, reloadScopedOptions } from './contactDirectoryScope.mjs'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },
@@ -18,9 +19,10 @@ export function useRepositories (api_type = 'my') {
   const {
     listRes: collectionListRes,
     listQuery: collectionListQuery,
-    getList: getCollectionList,
+    getList: loadCollections,
   } = useCollectionRepositories(api_type)
   collectionListQuery.page_size = 9999
+  const getCollectionList = () => reloadScopedOptions(loadCollections, api_type === 'my' || ownerId(collectionListQuery.user_id) !== null)
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
@@ -82,15 +84,24 @@ export function useRepositories (api_type = 'my') {
   const {
     listRes: collectionListResForUpdate,
     listQuery: collectionListQueryForUpdate,
-    getList: getCollectionListForUpdate,
+    getList: loadFormCollections,
   } = useCollectionRepositories(api_type)
   collectionListQueryForUpdate.page_size = 9999
+  const getCollectionListForUpdate = () => reloadScopedOptions(loadFormCollections, api_type === 'my' || ownerId(collectionListQueryForUpdate.user_id) !== null)
   const {
     listRes: tagListRes,
     listQuery: tagListQuery,
-    getList: getTagList,
+    getList: loadFormTags,
   } = useTagRepositories(api_type)
   tagListQuery.page_size = 9999
+  const getTagList = () => reloadScopedOptions(loadFormTags, collectionId(tagListQuery.collection_id) !== null && (api_type === 'my' || ownerId(tagListQuery.user_id) !== null))
+  const resetFormOptions = () => {
+    collectionListQueryForUpdate.user_id = null
+    tagListQuery.user_id = null
+    tagListQuery.collection_id = null
+    loadFormCollections.reset()
+    loadFormTags.reset()
+  }
 
   const toEdit = (row) => {
     formVisible.value = true
@@ -98,24 +109,29 @@ export function useRepositories (api_type = 'my') {
     Object.keys(formData).forEach(key => {
       formData[key] = key === 'hash' || key === 'password' ? '' : row[key]
     })
-    collectionListQueryForUpdate.user_id = row.user_id
-    tagListQuery.user_id = row.user_id
-    tagListQuery.collection_id = row.collection_id
+    collectionListQueryForUpdate.user_id = ownerId(row.user_id)
+    tagListQuery.user_id = ownerId(row.user_id)
+    tagListQuery.collection_id = collectionId(row.collection_id)
     getCollectionListForUpdate()
     getTagList()
 
   }
   const toAdd = () => {
     Object.assign(formData, createContactDraft())
-    tagListRes.list = []
+    resetFormOptions()
     if (api_type === 'my') {
       formData.collection_id = 0
+      getCollectionListForUpdate()
       changeCollectionForUpdate(0)
     }
     formVisible.value = true
   }
   const submit = async () => {
     if (submitting.value) return
+    if (collectionListResForUpdate.loading || tagListRes.loading || collectionListResForUpdate.error || tagListRes.error) {
+      ElMessage.warning(T('FailedToLoad'))
+      return
+    }
     if (!formData.id?.trim()) {
       ElMessage.warning(T('ParamRequired', { param: 'ID' }))
       return
@@ -124,7 +140,7 @@ export function useRepositories (api_type = 'my') {
       ElMessage.warning(T('ParamRequired', { param: T('Owner') }))
       return
     }
-    if (formData.collection_id == null) {
+    if (collectionId(formData.collection_id) === null) {
       ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
       return
     }
@@ -142,40 +158,34 @@ export function useRepositories (api_type = 'my') {
     }
   }
 
-  const changeQueryUser = async (val) => {
-    tagListRes.list = []
+  const changeQueryUser = (val) => {
     listQuery.collection_id = null
-    if (!val) {
-      collectionListRes.list = []
-    } else {
-      collectionListQuery.user_id = val
-      getCollectionList()
-    }
+    collectionListQuery.user_id = ownerId(val)
+    return getCollectionList()
   }
-  const changeUserForUpdate = async (val) => {
-    tagListRes.list = []
+  const changeUserForUpdate = (val) => {
+    const owner = ownerId(val)
+    resetFormOptions()
+    formData.user_id = owner
     formData.tags = []
-    formData.collection_id = 0
-    if (!val) {
-      collectionListResForUpdate.list = []
-    } else {
-      collectionListQueryForUpdate.user_id = val
-      getCollectionListForUpdate()
-    }
+    formData.collection_id = owner === null ? null : 0
+    collectionListQueryForUpdate.user_id = owner
+    getCollectionListForUpdate()
+    return changeCollectionForUpdate(formData.collection_id)
   }
-  const changeCollectionForUpdate = async (val) => {
-    tagListRes.list = []
+  const changeCollectionForUpdate = (val) => {
     formData.tags = []
-    tagListQuery.user_id = formData.user_id
-    tagListQuery.collection_id = val
-    getTagList()
+    tagListQuery.user_id = ownerId(formData.user_id)
+    tagListQuery.collection_id = collectionId(val)
+    return getTagList()
   }
 
   const fromPeer = (peer) => {
     Object.assign(formData, contactDraftFromPeer(peer))
-    tagListRes.list = []
+    resetFormOptions()
     if (api_type === 'my') {
       formData.collection_id = 0
+      getCollectionListForUpdate()
       changeCollectionForUpdate(0)
     }
   }
