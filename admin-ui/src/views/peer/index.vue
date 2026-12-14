@@ -183,13 +183,14 @@
 
     <app-dialog
         v-model="ABFormVisible"
-        :title="T('Create')"
+        :title="T('AddToAddressBook')"
+        :loading="ABFormBusy"
         width="800"
         destroy-on-close
         :show-confirm="false"
         :hide-footer="true"
     >
-      <createABForm :peer="clickRow" @success="ABFormVisible=false" @cancel="ABFormVisible=false"></createABForm>
+      <createABForm :peer="clickRow" @success="ABFormVisible=false" @cancel="ABFormVisible=false" @busy="ABFormBusy=$event"></createABForm>
     </app-dialog>
 
     <app-dialog
@@ -211,7 +212,7 @@
             ></el-option>
           </el-select>
         </el-form-item>
-        <el-form-item  :label="T('AddressBook')" required prop="collection_id">
+        <el-form-item :label="T('AddressBook')" required prop="collection_id">
           <el-select v-model="batchABFormData.collection_id" filterable clearable :value-on-clear="null"
                      :loading="collectionListResForBatchCreateAB.loading"
                      :disabled="!batchABFormData.user_id || collectionListResForBatchCreateAB.loading || collectionListResForBatchCreateAB.error">
@@ -516,6 +517,7 @@
   }
 
   const ABFormVisible = ref(false)
+  const ABFormBusy = ref(false)
   const clickRow = ref({})
   const toAddressBook = (row) => {
     clickRow.value = row
