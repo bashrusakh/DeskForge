@@ -19,7 +19,7 @@ use hbb_common::{
     },
     ResultType,
 };
-use sodiumoxide::crypto::sign;
+use libsodium_rs::crypto_sign as sign;
 use std::{
     collections::{HashMap, HashSet},
     io::prelude::*,

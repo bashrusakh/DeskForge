@@ -5,7 +5,7 @@ use hbb_common::{
     get_version_number, log, tokio, ResultType,
 };
 use ini::Ini;
-use sodiumoxide::crypto::sign;
+use libsodium_rs::crypto_sign as sign;
 use std::{
     io::prelude::*,
     io::Read,
@@ -124,7 +124,7 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
                 tmp[..].copy_from_slice(&sk);
                 let pk = base64::encode(&tmp[sign::SECRETKEYBYTES / 2..]);
                 log::info!("Private key comes from {}", sk_file);
-                return (pk, Some(sign::SecretKey(tmp)));
+                return (pk, Some(sign::SecretKey::from_bytes_exact(tmp)));
             } else {
                 // don't use log here, since it is async
                 println!("Fatal error: malformed private key in {sk_file}.");
@@ -133,8 +133,10 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
         }
     } else {
         let gen_func = || {
-            let (tmp, sk) = sign::gen_keypair();
-            (base64::encode(tmp), sk)
+            let (tmp, sk) = sign::KeyPair::generate()
+                .expect("failed to generate server signing keypair")
+                .into_tuple();
+            (base64::encode(tmp.as_bytes()), sk)
         };
         let (mut pk, mut sk) = gen_func();
         for _ in 0..300 {
@@ -147,7 +149,7 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
         if let Ok(mut f) = std::fs::File::create(&pub_file) {
             f.write_all(pk.as_bytes()).ok();
             if let Ok(mut f) = std::fs::File::create(sk_file) {
-                let s = base64::encode(&sk);
+                let s = base64::encode(sk.as_bytes());
                 if f.write_all(s.as_bytes()).is_ok() {
                     log::info!("Private/public key written to {}/{}", sk_file, pub_file);
                     log::debug!("Public key: {}", pk);

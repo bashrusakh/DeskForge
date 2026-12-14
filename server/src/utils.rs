@@ -1,6 +1,6 @@
 use dns_lookup::{lookup_addr, lookup_host};
 use hbb_common::{bail, ResultType};
-use sodiumoxide::crypto::sign;
+use libsodium_rs::crypto_sign as sign;
 use std::{
     env,
     net::{IpAddr, TcpStream},
@@ -25,9 +25,11 @@ fn error_then_help(msg: &str) {
 }
 
 fn gen_keypair() {
-    let (pk, sk) = sign::gen_keypair();
-    let public_key = base64::encode(pk);
-    let secret_key = base64::encode(sk);
+    let (pk, sk) = sign::KeyPair::generate()
+        .expect("failed to generate signing keypair")
+        .into_tuple();
+    let public_key = base64::encode(pk.as_bytes());
+    let secret_key = base64::encode(sk.as_bytes());
     println!("Public Key:  {public_key}");
     println!("Secret Key:  {secret_key}");
 }
@@ -39,8 +41,8 @@ fn validate_keypair(pk: &str, sk: &str) -> ResultType<()> {
     }
     let sk1 = sk1.unwrap();
 
-    let secret_key = sign::SecretKey::from_slice(sk1.as_slice());
-    if secret_key.is_none() {
+    let secret_key = sign::SecretKey::from_bytes(sk1.as_slice());
+    if secret_key.is_err() {
         bail!("Invalid Secret key");
     }
     let secret_key = secret_key.unwrap();
@@ -51,16 +53,16 @@ fn validate_keypair(pk: &str, sk: &str) -> ResultType<()> {
     }
     let pk1 = pk1.unwrap();
 
-    let public_key = sign::PublicKey::from_slice(pk1.as_slice());
-    if public_key.is_none() {
+    let public_key = sign::PublicKey::from_bytes(pk1.as_slice());
+    if public_key.is_err() {
         bail!("Invalid Public key");
     }
     let public_key = public_key.unwrap();
 
     let random_data_to_test = b"This is meh.";
-    let signed_data = sign::sign(random_data_to_test, &secret_key);
+    let signed_data = sign::sign(random_data_to_test, &secret_key)?;
     let verified_data = sign::verify(&signed_data, &public_key);
-    if verified_data.is_err() {
+    if verified_data.is_none() {
         bail!("Key pair is INVALID");
     }
     let verified_data = verified_data.unwrap();

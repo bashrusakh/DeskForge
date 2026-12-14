@@ -1,7 +1,7 @@
 #[cfg(feature = "webrtc")]
 use crate::webrtc;
 use crate::{bail, tcp, websocket, ResultType};
-use sodiumoxide::crypto::secretbox::Key;
+use libsodium_rs::crypto_secretbox::Key;
 use std::net::SocketAddr;
 use tokio::net::TcpStream;
 

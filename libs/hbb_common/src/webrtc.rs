@@ -49,7 +49,7 @@ use url::Url;
 use crate::config;
 use crate::protobuf::Message;
 use crate::rx_probe::RxProbe;
-use crate::sodiumoxide::crypto::secretbox::Key;
+use libsodium_rs::crypto_secretbox::Key;
 use crate::ResultType;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
