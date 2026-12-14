@@ -11,10 +11,13 @@
     <page-section class="list-query" :title="T('Filters')">
       <el-form inline label-width="120px">
         <el-form-item :label="T('Name')">
-          <el-select v-model="listQuery.collection_id" clearable>
+          <el-select v-model="listQuery.collection_id" filterable clearable :value-on-clear="null" :loading="collectionListRes.loading">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
+            <el-option v-if="listQuery.collection_id > 0 && !collectionListRes.list.some(c => c.id === listQuery.collection_id)"
+                       :value="listQuery.collection_id" :label="'#' + listQuery.collection_id"/>
             <el-option v-for="c in collectionListRes.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
+          <directory-feedback :state="collectionListRes" @retry="getCollectionList"/>
         </el-form-item>
         <el-form-item :label="T('Id')">
           <el-input v-model="listQuery.id" clearable></el-input>
@@ -103,10 +106,16 @@
     >
       <el-form class="dialog-form" ref="form" :model="formData" label-width="120px" :disabled="submitting" @submit.prevent="submit">
         <el-form-item :label="T('Name')" required prop="collection_id">
-          <el-select v-model="formData.collection_id" clearable @change="changeCollectionForUpdate">
+          <el-select v-model="formData.collection_id" filterable clearable :value-on-clear="null"
+                     :loading="collectionListResForUpdate.loading"
+                     :disabled="collectionListResForUpdate.loading || collectionListResForUpdate.error"
+                     @change="changeCollectionForUpdate">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
+            <el-option v-if="formData.collection_id > 0 && !collectionListResForUpdate.list.some(c => c.id === formData.collection_id)"
+                       :value="formData.collection_id" :label="'#' + formData.collection_id"/>
             <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
+          <directory-feedback :state="collectionListResForUpdate" @retry="getCollectionListForUpdate"/>
         </el-form-item>
         <el-form-item label="ID" prop="id" required>
           <el-input v-model="formData.id"></el-input>
@@ -139,7 +148,8 @@
         </el-form-item>
 
         <el-form-item :label="T('Tags')" prop="tags">
-          <el-select v-model="formData.tags" multiple>
+          <el-select v-model="formData.tags" filterable multiple :loading="tagListRes.loading"
+                     :disabled="tagListRes.loading || tagListRes.error || formData.collection_id == null">
             <el-option
                 v-for="item in tagListRes.list"
                 :key="item.name"
@@ -147,6 +157,7 @@
                 :value="item.name"
             ></el-option>
           </el-select>
+          <directory-feedback :state="tagListRes" @retry="getTagList"/>
         </el-form-item>
       </el-form>
     </app-dialog>
@@ -203,6 +214,7 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
 
   const appStore = useAppStore()
   const {
@@ -223,6 +235,7 @@
     toAdd,
     submit,
     tagListRes,
+    getTagList,
     changeCollectionForUpdate,
     getCollectionListForUpdate,
     collectionListResForUpdate,
@@ -231,7 +244,6 @@
   } = useRepositories('my')
 
   onMounted(getCollectionList)
-  onMounted(getCollectionListForUpdate)
   const sortFields = ["alias","id","hostname"]
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
 
