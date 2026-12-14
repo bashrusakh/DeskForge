@@ -1538,6 +1538,12 @@
   "Size": {
     "One": "大小"
   },
+  "MoveColumnUp": {
+    "One": "上移{param}"
+  },
+  "MoveColumnDown": {
+    "One": "下移{param}"
+  },
   "ColumnSetting": {
     "One": "列设置"
   },
