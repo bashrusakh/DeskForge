@@ -1,6 +1,7 @@
 package admin
 
 type ShareRecordQuery struct {
+	HistoryRange
 	UserId uint `json:"user_id" form:"user_id"`
 	PageQuery
 	SortQuery

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/go-redis/redis/v8"
+	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
@@ -231,6 +231,7 @@ func InitGlobal() error {
 
 	//redis
 	global.Redis = redis.NewClient(&redis.Options{
+		Protocol: 2,
 		Addr:     global.Config.Redis.Addr,
 		Password: global.Config.Redis.Password,
 		DB:       global.Config.Redis.Db,
@@ -243,6 +244,7 @@ func InitGlobal() error {
 		global.Cache = fc
 	} else if global.Config.Cache.Type == cache.TypeRedis {
 		global.Cache = cache.NewRedis(&redis.Options{
+			Protocol: 2,
 			Addr:     global.Config.Cache.RedisAddr,
 			Password: global.Config.Cache.RedisPwd,
 			DB:       global.Config.Cache.RedisDb,

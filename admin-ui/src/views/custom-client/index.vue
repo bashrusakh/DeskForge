@@ -1654,7 +1654,7 @@ export default defineComponent({
 
     const deletePreset = async (preset) => {
       try {
-        await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), { type: 'warning' })
+        await ElMessageBox.confirm(T('Confirm?', { param: `${T('Delete')} — ${preset.name || ''} (#${preset.id})` }), { type: 'warning' })
         await removePreset({ id: preset.id })
         if (selectedPresetId.value === preset.id) selectedPresetId.value = null
         ElMessage.success(T('OperationSuccess'))
@@ -1734,7 +1734,7 @@ export default defineComponent({
 
     const deleteBuild = async (row) => {
       try {
-        await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), { type: 'warning' })
+        await ElMessageBox.confirm(T('Confirm?', { param: `${T('Delete')} — #${row.id}` }), { type: 'warning' })
         await remove({ id: row.id })
         ElMessage.success(T('OperationSuccess'))
         loadBuilds()

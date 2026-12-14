@@ -9,9 +9,8 @@ package model
 // Семантика хранения:
 //   - replace-команды (rs/aur/ml и произвольные с option) — одна строка на
 //     (target, cmd), последнее значение побеждает;
-//   - аддитивные `<x>-add` / `<x>-remove` (blocklist/blacklist) — строка на
-//     каждый активный add; remove удаляет соответствующий add. Так таблица
-//     всегда отражает текущий набор, а реаплей его точно воспроизводит.
+//   - blocklist/blacklist — canonical add rows, one per active entry;
+//     removing a subset or all removes the corresponding replay entries.
 type ServerCmdState struct {
 	IdModel
 	Target string `json:"target" gorm:"size:16;index:idx_target_cmd;default:'';not null;"`

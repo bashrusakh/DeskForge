@@ -1,7 +1,7 @@
 <template>
   <div class="access-page">
     <page-header
-        :title="T('AddressBook')"
+        :title="T('Contacts')"
         :subtitle="T('ContactsHelp')"
     >
       <template #actions>
@@ -40,7 +40,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" :title="T('AddressBook')" :subtitle="T('RecordCount', { count: listRes.total })">
+    <page-section class="list-body" :title="T('Contacts')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
@@ -106,11 +106,12 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.row_id ? T('Create') : T('Update')"
         width="800"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px" :disabled="submitting" @submit.prevent="submit">
         <el-form-item :label="T('Owner')" prop="user_id" required>
           <el-select v-model="formData.user_id" @change="changeUserForUpdate">
             <el-option
@@ -208,6 +209,7 @@
     formVisible,
     platformList,
     formData,
+    submitting,
     toEdit,
     toAdd,
     submit,
