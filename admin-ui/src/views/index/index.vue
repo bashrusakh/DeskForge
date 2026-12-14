@@ -24,14 +24,15 @@
 
     <div class="dashboard-snapshot-controls">
       <strong>{{ T('DashboardOverview') }}</strong>
-      <el-button :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading" @click="loadStats">{{ T('Refresh') }}</el-button>
+      <el-button :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading"
+                 :aria-label="T('Refresh') + ' — ' + T('DashboardOverview')" @click="loadStats">{{ T('Refresh') }}</el-button>
       <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: statsSnapshot.receivedAt || '—' }) }}</span>
     </div>
     <div v-if="statsSnapshot.error" role="alert" class="dashboard-load-state">
       {{ T(statsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
     </div>
     <div v-else-if="statsSnapshot.loading" role="status" class="dashboard-load-state">{{ T('DashboardLoading') }}</div>
-    <section class="overview-grid" :aria-label="T('DashboardOverview')">
+    <section class="overview-grid" :aria-label="T('DashboardOverview')" :aria-busy="statsSnapshot.loading">
       <el-card shadow="never" class="overview-card">
         <h2>{{ T('DashboardIdInventory') }}</h2>
         <p>{{ T('DashboardIdInventoryHelp') }}</p>
@@ -90,14 +91,15 @@
             </div>
           </template>
           <div class="dashboard-snapshot-controls">
-            <el-button :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading" @click="loadLogs">{{ T('Refresh') }}</el-button>
+            <el-button :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
+                       :aria-label="T('Refresh') + ' — ' + T('LoginHistory')" @click="loadLogs">{{ T('Refresh') }}</el-button>
             <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: logsSnapshot.receivedAt || '—' }) }}</span>
           </div>
           <div v-if="logsSnapshot.error" role="alert" class="dashboard-load-state">
             {{ T(logsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
           </div>
           <div v-else-if="logsSnapshot.loading" role="status" class="dashboard-load-state">{{ T('DashboardLoading') }}</div>
-          <div v-if="recentLogs.length" class="activity-list">
+          <div v-if="recentLogs.length" class="activity-list" :aria-busy="logsSnapshot.loading">
             <div v-for="log in recentLogs" :key="log.id" class="activity-item">
               <div class="activity-user">
                 <strong>{{ accountLabel(log) }}</strong>

@@ -11,6 +11,12 @@ export function readDashboardStats(response) {
     else if (key === 'online_ids' || key === 'registered_ids') result[key] = null
     else throw Error('Missing statistics counter: ' + key)
   }
+  // HBBS reports the two counters together. A partial or contradictory
+  // measurement cannot establish either of them.
+  if (result.online_ids === null || result.registered_ids === null || result.online_ids > result.registered_ids) {
+    result.online_ids = null
+    result.registered_ids = null
+  }
   return result
 }
 
@@ -19,7 +25,8 @@ export function readDashboardLogs(response) {
   if (response?.code !== 0 || !validCount(data?.total)) throw Error('Invalid login history response')
   const rows = data.list ?? []
   if (!Array.isArray(rows) || rows.length !== Math.min(10, data.total) ||
-      rows.some(row => !row || typeof row !== 'object' || !validCount(row.id) || row.id === 0)) throw Error('Invalid login history rows')
+      rows.some(row => !row || typeof row !== 'object' || !validCount(row.id) || row.id === 0) ||
+      new Set(rows.map(row => row.id)).size !== rows.length) throw Error('Invalid login history rows')
   return rows
 }
 

@@ -51,3 +51,13 @@ test('metrics and activity refresh independently with no overlapping calls', asy
   release({ code: 0, data: stats })
   assert.equal(await pending, true)
 })
+
+test('HBBS partial or contradictory measurements stay unknown; duplicate history rows are rejected', () => {
+  for (const pair of [{ online_ids: 5, registered_ids: null }, { online_ids: 4, registered_ids: 3 }]) {
+    const actual = readDashboardStats({ code: 0, data: { ...stats, ...pair } })
+    assert.equal(actual.online_ids, null)
+    assert.equal(actual.registered_ids, null)
+  }
+  assert.equal(readDashboardStats({ code: 0, data: { ...stats, online_ids: 0, registered_ids: 0 } }).online_ids, 0)
+  assert.throws(() => readDashboardLogs({ code: 0, data: { total: 2, list: [{ id: 1 }, { id: 1 }] } }))
+})
