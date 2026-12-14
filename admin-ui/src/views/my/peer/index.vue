@@ -84,7 +84,7 @@
             { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 150 },
             { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 },
             { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
-          ].map(column => sortableColumn(column, sortFields))"
+          ].map(column => sortableColumn(deviceColumnWidth(column), sortFields))"
       >
         <template #status="{ row }">
           <peer-presence :status="presence(row)"/>
@@ -245,6 +245,7 @@
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
+  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
