@@ -27,9 +27,9 @@ test('served bundle selects both same-origin WSS routes and preserves legacy dir
   const name = helper.match(/^function (\w+)/)[1]
   const url = (enabled, protocol, relay, host = 'desk.example.org', offset = 0) => {
     const location = { host: 'web.example.org:8443' }
-    // er is the bundle's SCHEMA constant and $r its default port (21116).
+    // ri is the bundle's SCHEMA constant and $r its default port (21116).
     const make = runInNewContext(helper + ';' + name, {
-      window: { deskforgeWsProxy: enabled }, location, er: protocol, $r: 21116,
+      window: { deskforgeWsProxy: enabled }, location, ri: protocol, $r: 21116,
     })
     return make(host, relay, offset)
   }
