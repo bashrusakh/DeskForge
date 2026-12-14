@@ -37,7 +37,7 @@
             <el-form-item :label="T('Platform')" prop="platform" :error="serverFieldError('platform') || undefined">
               <!--
                 Windows x64 and Linux x64 are validated end-to-end (GitHub Actions run
-                evidence). Android remains unavailable pending validation. 32-bit Windows
+                evidence). Android arm64 is enabled for production builds. 32-bit Windows
                 and macOS are not supported.
               -->
               <el-tooltip :content="requiredMessage('platform')" :disabled="!isFieldInvalid('platform')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
@@ -53,7 +53,7 @@
                 >
                   <el-option :label="T('PlatformWindows')" value="windows" />
                   <el-option :label="T('PlatformLinux')" value="linux" />
-                  <el-option :label="T('PlatformAndroidUnavailable')" value="android" disabled />
+                  <el-option :label="T('PlatformAndroid')" value="android" />
                 </el-select>
               </el-tooltip>
               <template #error="{ error }">
@@ -1400,9 +1400,9 @@ export default defineComponent({
     //   - submitBuild и StartBuild были заблокированы для ВСЕХ не-ready состояний.
     const versionsState = ref('loading')
     const versionsReady = computed(() => versionsState.value === 'ready')
-    // Android remains a valid persisted enum value for legacy presets, but the
-    // backend production capability gate keeps it unavailable until validated.
-    const productionPlatformReady = computed(() => form.platform === 'windows' || form.platform === 'linux')
+    // Android is a valid persisted enum value (including legacy presets) and is
+    // enabled for production builds alongside Windows and Linux.
+    const productionPlatformReady = computed(() => form.platform === 'windows' || form.platform === 'linux' || form.platform === 'android')
     const page = ref(1)
     const pageSize = ref(10)
     const buildSortOrder = ref('desc')

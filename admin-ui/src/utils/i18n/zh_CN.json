@@ -179,8 +179,8 @@
   "PlatformLinux": {
     "One": "Linux x64"
   },
-  "PlatformAndroidUnavailable": {
-    "One": "Android arm64 — 实验性 / 暂不可用（PR11）"
+  "PlatformAndroid": {
+    "One": "Android arm64"
   },
   "ProductionPlatformUnavailable": {
     "One": "此平台为实验性平台，在 PR11 完成验证前不可用于生产构建。"

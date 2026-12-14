@@ -406,17 +406,19 @@ func TestPublishDownloadedArtifactRejectsUnprovenExistingOutputAndPreservesSibli
 	_ = root
 }
 
-func TestPublishDownloadedArtifactCapabilityGateRejectsAndroidOnly(t *testing.T) {
+func TestPublishDownloadedArtifactCapabilityGateAdmitsAndroidAndLinux(t *testing.T) {
 	t.Run("android", func(t *testing.T) {
 		root := withTestOutputRoot(t)
 		build := &model.CustomBuild{IdModel: model.IdModel{Id: 100}, Platform: "android", AppName: "rustqs"}
-		archive := makeArtifactZip(t, map[string]string{"nested/binary": "binary", "custom_.txt": "settings"})
-		if _, err := publishDownloadedArtifact(build, archive); err == nil || !strings.Contains(err.Error(), "production capability") {
-			t.Fatalf("publishDownloadedArtifact() error = %v, want explicit capability-unavailable error", err)
+		archive := makeArtifactZip(t, map[string]string{"rustqs.apk": "apk", "custom_.txt": "settings"})
+		if _, err := publishDownloadedArtifact(build, archive); err != nil {
+			t.Fatalf("publishDownloadedArtifact() android error = %v, want published output", err)
 		}
 		outDir := filepath.Join(root, "output", "100")
-		if _, err := os.Stat(outDir); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("unvalidated platform output stat = %v, want absent", err)
+		for _, name := range []string{"rustqs.apk", "custom_.txt"} {
+			if _, err := os.Stat(filepath.Join(outDir, name)); err != nil {
+				t.Fatalf("published android output %s stat = %v", name, err)
+			}
 		}
 	})
 	t.Run("linux", func(t *testing.T) {

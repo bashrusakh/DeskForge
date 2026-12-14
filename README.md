@@ -12,14 +12,14 @@ ID/relay servers · REST API · web admin panel · custom client builder
 </div>
 
 DeskForge runs the RustDesk backend on your own server with a browser admin panel.
-It can also build branded Windows and Linux clients through GitHub Actions in your RustDesk fork.
+It can also build branded Windows, Linux and Android clients through GitHub Actions in your RustDesk fork.
 
 ## Features
 
 - Users, groups, tags, personal/shared address books, guest sharing, and audit log
 - JWT, OAuth (GitHub, Google, OIDC), LDAP, [account-wide TOTP 2FA](docs/DEPLOYMENT.md#two-factor-authentication), captcha, and brute-force protection
 - English, Russian, and Chinese admin UI with light/dark themes
-- Custom Windows x64 and Linux x64 client builder (Android is not enabled)
+- Custom Windows x64, Linux x64 and Android client builder
 
 Not implemented compared with RustDesk Pro: RBAC, session recording, device policy,
 remote scripts, HA, and backup/restore.

@@ -525,15 +525,22 @@ func TestDispatchBuildRejectsInvalidReleaseAssetIdentity(t *testing.T) {
 	}
 }
 
-func TestDispatchBuildRejectsUnvalidatedPlatformsAtServiceBoundary(t *testing.T) {
+func TestDispatchBuildAndroidPastCapabilityGateFailsSpecValidation(t *testing.T) {
 	withGithubTransport(t, githubRoundTripFunc(func(*http.Request) (*http.Response, error) {
-		t.Fatal("unexpected provider request for unavailable platform")
+		t.Fatal("unexpected provider request for android dispatch without android_app_id")
 		return nil, nil
 	}))
+	// Android passes the capability gate and reaches workflow dispatch spec
+	// normalization, which still requires android_app_id before any provider
+	// request.
 	result, err := (&GithubBuildConfigService{}).DispatchBuild(context.Background(), githubConfig(), githubVersionIdentity(), string(PlatformAndroid), nil)
 	var unavailable *ProductionCapabilityUnavailableError
-	if result != nil || !errors.As(err, &unavailable) {
-		t.Fatalf("DispatchBuild(%q) = %#v, %T %v; want capability rejection", string(PlatformAndroid), result, err, err)
+	if result != nil || err == nil || errors.As(err, &unavailable) {
+		t.Fatalf("DispatchBuild(%q) = %#v, %T %v; want non-capability rejection from spec normalization", string(PlatformAndroid), result, err, err)
+	}
+	var contractErr *GithubContractError
+	if !errors.As(err, &contractErr) {
+		t.Fatalf("DispatchBuild(%q) error = %T %v; want GithubContractError from spec normalization", string(PlatformAndroid), err, err)
 	}
 }
 

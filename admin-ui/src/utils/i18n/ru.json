@@ -179,8 +179,8 @@
   "PlatformLinux": {
     "One": "Linux x64"
   },
-  "PlatformAndroidUnavailable": {
-    "One": "Android arm64 — экспериментальная / недоступна (PR11)"
+  "PlatformAndroid": {
+    "One": "Android arm64"
   },
   "ProductionPlatformUnavailable": {
     "One": "Эта платформа экспериментальна и недоступна для production-сборок до подтверждения в PR11."

@@ -1583,27 +1583,26 @@ func TestCustomBuildProgressSupportsDownloadLifecycleStatesWithRunGuard(t *testi
 	}
 }
 
-func TestCustomBuildProgressCannotTransitionAndroidToDone(t *testing.T) {
+func TestCustomBuildProgressAllowsAndroidCompletion(t *testing.T) {
 	db := newCustomPersistenceDB(t)
-	build := &model.CustomBuild{Status: model.CustomBuildStatusExtracting, Platform: "android", GithubRunId: 909, GithubArtifactID: 42}
+	build := &model.CustomBuild{Status: model.CustomBuildStatusExtracting, Platform: "android", AppName: "rustqs", Version: "1.2.3", GithubRunId: 909, GithubArtifactID: 42}
 	if err := db.Create(build).Error; err != nil {
 		t.Fatalf("create build: %v", err)
 	}
-	err := (&CustomBuildService{}).UpdateProgress(BuildProgress{
+	recordValidPublication(t, build)
+	if err := (&CustomBuildService{}).UpdateProgress(BuildProgress{
 		BuildID: build.Id, ExpectedRunID: build.GithubRunId,
 		ExpectedArtifactID: build.GithubArtifactID,
-		Status:             model.CustomBuildStatusDone, BuildLog: "must remain non-done",
-	})
-	var unavailable *ProductionCapabilityUnavailableError
-	if !errors.As(err, &unavailable) {
-		t.Fatalf("UpdateProgress() error = %T %v, want capability-unavailable error", err, err)
+		Status:             model.CustomBuildStatusDone, BuildLog: "completed",
+	}); err != nil {
+		t.Fatalf("UpdateProgress() android completion error = %v", err)
 	}
 	var stored model.CustomBuild
 	if err := db.First(&stored, build.Id).Error; err != nil {
 		t.Fatalf("read build: %v", err)
 	}
-	if stored.Status != model.CustomBuildStatusExtracting {
-		t.Fatalf("status after rejected completion = %q, want extracting", stored.Status)
+	if stored.Status != model.CustomBuildStatusDone {
+		t.Fatalf("status after android completion = %q, want done", stored.Status)
 	}
 }
 
