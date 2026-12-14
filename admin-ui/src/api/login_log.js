@@ -1,9 +1,10 @@
 import request from '@/utils/request'
+import { historyRangeParams } from '@/utils/historyRange.mjs'
 
 export function list (params) {
   return request({
     url: '/login_log/list',
-    params,
+    params: historyRangeParams(params),
   })
 }
 

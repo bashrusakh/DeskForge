@@ -215,3 +215,29 @@ func (ps *PeerService) BatchDeleteByOwner(rowIds []uint, userId uint) error {
 func (ps *PeerService) Update(u *model.Peer) error {
 	return DB.Model(u).Updates(u).Error
 }
+
+// UpdateAdmin applies administrator-editable metadata. Pointer fields allow
+// explicit clearing without changing the existing behavior for omitted fields.
+// Ownership, heartbeat and other server-managed fields are not written here.
+func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias *string) error {
+	if u == nil || u.RowId == 0 {
+		return errors.New("invalid peer")
+	}
+	changes := struct {
+		Id       string
+		Cpu      string
+		Hostname *string
+		Memory   string
+		Os       string
+		Username *string
+		Uuid     string
+		Version  string
+		GroupId  uint
+		Alias    *string
+	}{
+		Id: u.Id, Cpu: u.Cpu, Hostname: hostname, Memory: u.Memory,
+		Os: u.Os, Username: username, Uuid: u.Uuid, Version: u.Version,
+		GroupId: u.GroupId, Alias: alias,
+	}
+	return DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error
+}

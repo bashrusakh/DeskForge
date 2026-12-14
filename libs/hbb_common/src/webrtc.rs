@@ -49,8 +49,8 @@ use url::Url;
 use crate::config;
 use crate::protobuf::Message;
 use crate::rx_probe::RxProbe;
-use crate::sodiumoxide::crypto::secretbox::Key;
 use crate::ResultType;
+use libsodium_rs::crypto_secretbox::Key;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum WebRTCConnectionState {
@@ -1140,7 +1140,9 @@ impl WebRTCStream {
     /// callers that abandon a stream (e.g. an offerer that lost the transport race) must call it.
     #[inline]
     pub async fn close(&self) {
-        self.pc.close().await.ok();
+        if let Err(err) = self.pc.close().await {
+            log::debug!("WebRTC close failed: {}", err);
+        }
     }
 
     /// Tear the pc down as an independent task on `WEBRTC_RT` — the runtime that owns the
@@ -1441,12 +1443,31 @@ impl WebRTCStream {
         // the second reader that corrupts `acc`. The cost — a would-be second reader blocking
         // until a packet arrives — is a state the design does not permit anyway.
         let mut st = self.recv_state.lock().await;
+        let mut state = self.state_notify.clone();
         loop {
             let RecvState { acc, scratch } = &mut *st;
             if scratch.len() < RECV_BUF_SIZE {
                 scratch.resize(SCRATCH_REFILL, 0);
             }
-            let n = match dc.read(&mut scratch[..RECV_BUF_SIZE]).await {
+            // The detached SCTP reader is not guaranteed to wake when the peer
+            // connection reaches a terminal state. In particular, the pinned
+            // SCTP implementation can miss a notify_waiters() between checking
+            // read_shutdown and registering its waiter. Observe the persistent
+            // terminal state as well. A recoverable Disconnected is not terminal.
+            let read = tokio::select! {
+                biased;
+                result = dc.read(&mut scratch[..RECV_BUF_SIZE]) => result,
+                terminal = state.wait_for(|s| matches!(s, WebRTCConnectionState::Closed(_))) => {
+                    let reason = match terminal {
+                        Ok(state) => format!("{:?}", &*state),
+                        Err(err) => err.to_string(),
+                    };
+                    *acc = BytesMut::new();
+                    self.close_detached();
+                    return Some(Err(Error::new(ErrorKind::Other, reason)));
+                }
+            };
+            let n = match read {
                 Ok(n) => n,
                 Err(err) => {
                     // Release the partial message, as the framing-violation paths below do: the
@@ -2743,6 +2764,41 @@ IHR5cCBzcmZseCByYWRkciAwLjAuMC4wIHJwb3J0IDY0MDA4XHJcbmE9ZW5kLW9mLWNhbmRpZGF0ZXNc
         answerer.close().await;
     }
 
+    // Deterministically exercise the terminal-state path even when SCTP never
+    // wakes its detached reader. Poll next() before sending the state so this
+    // covers an in-flight receive rather than the initial readiness check.
+    #[tokio::test]
+    async fn test_terminal_state_wakes_pending_read() {
+        use super::WebRTCConnectionState;
+        use tokio::sync::watch;
+
+        let (mut offerer, answerer) = connect_loopback().await;
+        offerer.detached_dc().await.unwrap();
+        let key = format!("offer:{}", offerer.session_key());
+        let (tx, rx) = watch::channel(WebRTCConnectionState::Open);
+        offerer.state_notify = rx;
+        {
+            let read = offerer.next();
+            tokio::pin!(read);
+            assert!(futures::poll!(&mut read).is_pending());
+            tx.send(WebRTCConnectionState::Closed("test terminal state".into()))
+                .unwrap();
+            match timeout(Duration::from_secs(5), &mut read).await {
+                Ok(Some(Err(err))) => assert!(err.to_string().contains("test terminal state")),
+                other => panic!("expected terminal read error, got {:?}", other),
+            }
+        }
+        drop(crate::Stream::WebRTC(offerer));
+        answerer.close().await;
+        timeout(Duration::from_secs(10), async {
+            while SESSIONS.lock().await.contains_key(&key) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("terminal read did not evict session");
+    }
+
     // The peer-initiated end: `next()` hits EOF and fires its own `close_detached` before the
     // session's final close (here via `Stream`'s Drop) is issued. Both land on the serialized
     // closer thread, so the first runs to completion and the second is a benign no-op — the pc
@@ -2751,11 +2807,17 @@ IHR5cCBzcmZseCByYWRkciAwLjAuMC4wIHJwb3J0IDY0MDA4XHJcbmE9ZW5kLW9mLWNhbmRpZGF0ZXNc
     async fn test_eof_close_then_drop_still_evicts() {
         let (mut offerer, answerer) = connect_loopback().await;
         let key = format!("offer:{}", offerer.session_key());
-        answerer.close().await;
+        answerer.pc.close().await.expect("answerer peer close");
         match timeout(Duration::from_secs(5), offerer.next()).await {
             Ok(None) | Ok(Some(Err(_))) => {} // EOF path fired close_detached internally
             Ok(Some(Ok(b))) => panic!("expected EOF after peer close, got {} bytes", b.len()),
-            Err(_) => panic!("offerer.next() hung after peer close"),
+            Err(_) => panic!(
+                "offerer.next() hung after peer close: peer={:?}, ice={:?}, sctp={:?}, state={:?}",
+                offerer.pc.connection_state(),
+                offerer.pc.ice_connection_state(),
+                offerer.pc.sctp().state(),
+                &*offerer.state_notify.borrow()
+            ),
         }
         drop(crate::Stream::WebRTC(offerer)); // second close via Drop
 

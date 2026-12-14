@@ -1,9 +1,10 @@
 import request from '@/utils/request'
+import { historyRangeParams } from '@/utils/historyRange.mjs'
 
 export function list (params) {
   return request({
     url: '/audit_conn/list',
-    params,
+    params: historyRangeParams(params),
   })
 }
 
@@ -26,7 +27,7 @@ export function batchDelete (data) {
 export function fileList (params) {
   return request({
     url: '/audit_file/list',
-    params,
+    params: historyRangeParams(params),
   })
 }
 

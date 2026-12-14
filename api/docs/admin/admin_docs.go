@@ -3310,7 +3310,7 @@ const docTemplateadmin = `{
         },
         "/admin/login": {
             "post": {
-                "description": "Returns a session for an unenrolled account, or mfa_required and an opaque challenge (no token) for an enrolled account. Complete the challenge at /admin/login/2fa.",
+                "description": "Returns a session when no factor is required, or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof. Complete at /admin/login/2fa.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3388,7 +3388,7 @@ const docTemplateadmin = `{
         },
         "/admin/login/2fa": {
             "post": {
-                "description": "Public pre-authentication route. Submit the short-lived challenge and an authenticator or recovery code. A session is issued only on success. Verification failures use a nonzero response envelope code.",
+                "description": "Public pre-authentication route. Submit challenge and factor code for login, or enrollment challenge, proof and authenticator code for required setup. Enrollment returns recovery codes only; sign in again for a session.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3422,7 +3422,7 @@ const docTemplateadmin = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/admin.LoginPayload"
+                                            "$ref": "#/definitions/admin.MFAVerifyResult"
                                         }
                                     }
                                 }
@@ -5645,7 +5645,7 @@ const docTemplateadmin = `{
         },
         "/admin/oidc/auth-query": {
             "get": {
-                "description": "Exchanges completed OIDC state for a session, or mfa_required and an opaque challenge (no token). Complete the challenge at /admin/login/2fa.",
+                "description": "Exchanges completed OIDC state for a session or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof.",
                 "produces": [
                     "application/json"
                 ],
@@ -6829,7 +6829,7 @@ const docTemplateadmin = `{
                         "token": []
                     }
                 ],
-                "description": "Returns whether the current account has enrolled and whether the secret encryption key is configured.",
+                "description": "Returns enrollment, encryption-key availability and whether server policy requires 2FA for the account.",
                 "produces": [
                     "application/json"
                 ],
@@ -6866,7 +6866,7 @@ const docTemplateadmin = `{
                         "token": []
                     }
                 ],
-                "description": "Requires a recent full login. Clears the factor and revokes API sessions.",
+                "description": "Requires a recent full login; forbidden when administrator policy requires the factor. Clears the factor and revokes API sessions.",
                 "produces": [
                     "application/json"
                 ],
@@ -8127,6 +8127,9 @@ const docTemplateadmin = `{
                 "email": {
                     "type": "string"
                 },
+                "enrollment": {
+                    "$ref": "#/definitions/admin.MFAEnrollmentPayload"
+                },
                 "has_local_password": {
                     "type": "boolean"
                 },
@@ -8164,6 +8167,20 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "admin.MFAEnrollmentPayload": {
+            "type": "object",
+            "properties": {
+                "proof": {
+                    "type": "string"
+                },
+                "qr": {
+                    "type": "string"
+                },
+                "secret": {
+                    "type": "string"
+                }
+            }
+        },
         "admin.MFARecoveryPayload": {
             "type": "object",
             "properties": {
@@ -8183,6 +8200,9 @@ const docTemplateadmin = `{
                 },
                 "enabled": {
                     "type": "boolean"
+                },
+                "required": {
+                    "type": "boolean"
                 }
             }
         },
@@ -8193,6 +8213,47 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "code": {
+                    "type": "string"
+                },
+                "proof": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.MFAVerifyResult": {
+            "type": "object",
+            "properties": {
+                "avatar": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "has_local_password": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "nickname": {
+                    "type": "string"
+                },
+                "recovery_codes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "route_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "token": {
+                    "type": "string"
+                },
+                "username": {
                     "type": "string"
                 }
             }

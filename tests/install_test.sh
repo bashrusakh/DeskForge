@@ -3,7 +3,7 @@
 # for config parsing when available. Run in a disposable directory.
 set -eu
 # Run baseline cases independently of how the test harness itself was invoked.
-unset SUDO_UID SUDO_GID
+unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -65,8 +65,13 @@ grep -Fq "Install directory:     $D" "$TMP/fresh.out"
 grep -Fq 'JWT secret:            generated in .env' "$TMP/fresh.out"
 grep -Fq "docker compose --project-directory '$D' logs | grep \"Admin Password\"" "$TMP/fresh.out"
 grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
+# Fresh installation defaults to mandatory MFA with a separate stable key.
+grep -Fxq 'RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true' "$D/.env"
+grep -Eq '^SECRET_ENCRYPTION_KEY=[0-9a-f]{64}$' "$D/.env"
 jwt=$(sed -n 's/^RUSTDESK_API_JWT_KEY=//p' "$D/.env")
-if grep -Fq "$jwt" "$TMP/fresh.out"; then exit 1; fi
+secret=$(sed -n 's/^SECRET_ENCRYPTION_KEY=//p' "$D/.env")
+[ "$jwt" != "$secret" ]
+if grep -Fq "$jwt" "$TMP/fresh.out" || grep -Fq "$secret" "$TMP/fresh.out"; then exit 1; fi
 [ "$(stat -c %a "$D/.env")" = 600 ]
 [ "$(stat -c %a "$D/compose.yaml")" = 640 ]
 [ "$(stat -c %a "$D")" = 770 ]
@@ -78,8 +83,8 @@ printf 'persistent\n' >"$D/data/server/test"
 before=$(snapshot "$D")
 run "$D" DOWNLOAD_FAIL=1 RUSTDESK_API_JWT_KEY=ignored >"$TMP/rerun.out"
 grep -Fq 'JWT secret:            preserved in .env' "$TMP/rerun.out"
-if grep -Fq "$jwt" "$TMP/rerun.out"; then exit 1; fi
-unset jwt
+if grep -Fq "$jwt" "$TMP/rerun.out" || grep -Fq "$secret" "$TMP/rerun.out"; then exit 1; fi
+unset jwt secret
 [ "$before" = "$(snapshot "$D")" ]
 [ "$(cat "$D/data/server/test")" = persistent ]
 [ "$(grep -c ' up --no-build -d$' "$TMP/log")" -eq 2 ]
@@ -116,8 +121,32 @@ fi
 
 # A second fresh installation receives a different key.
 run "$TMP/second"
-if cmp -s "$TMP/fresh/deskforge/.env" "$TMP/second/.env"; then exit 1; fi
-echo 'PASS unique generated key'
+for key in RUSTDESK_API_JWT_KEY SECRET_ENCRYPTION_KEY; do
+    first=$(sed -n "s/^$key=//p" "$TMP/fresh/deskforge/.env")
+    second=$(sed -n "s/^$key=//p" "$TMP/second/.env")
+    [ -n "$first" ] && [ -n "$second" ] && [ "$first" != "$second" ]
+done
+unset first second
+echo 'PASS unique generated keys'
+
+# Explicit fresh opt-out, unchanged rerun, and missing configuration with data.
+D=$TMP/opt-out
+run "$D" RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false
+grep -Fxq 'RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false' "$D/.env"
+grep -Eq '^SECRET_ENCRYPTION_KEY=[0-9a-f]{64}$' "$D/.env"
+before=$(snapshot "$D")
+run "$D" RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true DOWNLOAD_FAIL=1
+[ "$before" = "$(snapshot "$D")" ]
+D=$TMP/lost-env
+mkdir -p "$D/data/api"
+printf 'preserve\n' >"$D/data/api/existing"
+: >"$TMP/log"
+reject "$D"
+grep -Fq 'existing data without .env' "$TMP/error"
+[ ! -e "$D/.env" ]
+[ "$(cat "$D/data/api/existing")" = preserve ]
+no_start
+echo 'PASS explicit opt-out and no key replacement for existing data'
 
 # Existing JWTs, including invalid ones, are never rewritten.
 for kind in missing blank legacy valid quoted; do
@@ -165,6 +194,8 @@ cmp "$ROOT/compose.yaml" "$D/compose.yaml"
 grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
 [ "$(stat -c %a "$D/.env")" = 600 ]
 grep -q ' up --no-build -d$' "$TMP/log"
+grep -Fxq 'RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true' "$D/.env"
+grep -Eq '^SECRET_ENCRYPTION_KEY=[0-9a-f]{64}$' "$D/.env"
 echo 'PASS interrupted install and retry without replacing Compose'
 
 # Configuration, pull and start errors do not modify an existing configuration.

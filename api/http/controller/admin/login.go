@@ -23,7 +23,7 @@ type Login struct {
 // Login authenticates an administrator before the admin middleware is applied.
 // @Tags Auth
 // @Summary Log in to the admin panel
-// @Description Returns a session for an unenrolled account, or mfa_required and an opaque challenge (no token) for an enrolled account. Complete the challenge at /admin/login/2fa.
+// @Description Returns a session when no factor is required, or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof. Complete at /admin/login/2fa.
 // @Accept  json
 // @Produce  json
 // @Param body body admin.Login true "Admin login credentials payload"
@@ -86,16 +86,20 @@ func (ct *Login) Login(c *gin.Context) {
 		return
 	}
 
-	ut, challenge, err := service.AllService.UserService.BeginLogin(u, &model.LoginLog{
+	ut, challenge, err := service.AllService.UserService.BeginAdminLogin(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   model.LoginLogClientWebAdmin,
 		Uuid:     "", //must be empty
 		Ip:       clientIp,
 		Type:     model.LoginLogTypeAccount,
 		Platform: f.Platform,
-	})
+	}, nil, 0)
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFAEnrollmentRequired) || errors.Is(err, service.ErrMFAEnrollmentUnavailable) {
+			response.Fail(c, 101, err.Error())
+			return
+		}
 		if errors.Is(err, service.ErrMFABlocked) {
 			response.Fail(c, 101, response.TranslateMsg(c, "MFATemporarilyBlocked"))
 			return
@@ -243,7 +247,7 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 // OidcAuthQuery completes the public admin OIDC authorization flow.
 // @Tags Oauth
 // @Summary Complete admin OIDC authorization
-// @Description Exchanges completed OIDC state for a session, or mfa_required and an opaque challenge (no token). Complete the challenge at /admin/login/2fa.
+// @Description Exchanges completed OIDC state for a session or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof.
 // @Produce  json
 // @Success 200 {object} response.Response{data=adResp.LoginResult}
 // @Failure 400 {object} response.ErrorResponse "OIDC authorization query failed"
@@ -271,22 +275,43 @@ func responseLoginSuccess(c *gin.Context, u *model.User, token string) {
 
 func responseMFARequired(c *gin.Context, challenge string) {
 	c.Header("Cache-Control", "no-store")
-	response.Success(c, adResp.MFAChallengePayload{MFARequired: true, Challenge: challenge})
+	payload := adResp.MFAChallengePayload{MFARequired: true, Challenge: challenge}
+	if service.IsMFAEnrollmentChallenge(challenge) {
+		enrollment, err := service.AllService.UserService.StartRequiredMFA(challenge)
+		if err != nil {
+			response.Fail(c, http.StatusLocked, "Administrator two-factor setup unavailable; sign in again")
+			return
+		}
+		payload.Enrollment = &adResp.MFAEnrollmentPayload{
+			Secret: enrollment.Secret, QR: enrollment.QR, Proof: enrollment.Proof,
+		}
+	}
+	response.Success(c, payload)
 }
 
 // VerifyMFA completes a password or OIDC login; the challenge is not a token.
 // @Tags Auth
 // @Summary Complete two-factor login
-// @Description Public pre-authentication route. Submit the short-lived challenge and an authenticator or recovery code. A session is issued only on success. Verification failures use a nonzero response envelope code.
+// @Description Public pre-authentication route. Submit challenge and factor code for login, or enrollment challenge, proof and authenticator code for required setup. Enrollment returns recovery codes only; sign in again for a session.
 // @Accept json
 // @Produce json
 // @Param body body admin.MFAVerifyForm true "Two-factor login proof"
-// @Success 200 {object} response.Response{data=adResp.LoginPayload}
+// @Success 200 {object} response.Response{data=adResp.MFAVerifyResult}
 // @Router /admin/login/2fa [post]
 func (ct *Login) VerifyMFA(c *gin.Context) {
 	var f admin.MFAVerifyForm
 	if err := c.ShouldBindJSON(&f); err != nil || strings.TrimSpace(f.Challenge) == "" || strings.TrimSpace(f.Code) == "" {
 		response.Fail(c, 101, "Invalid verification")
+		return
+	}
+	if service.IsMFAEnrollmentChallenge(f.Challenge) {
+		c.Header("Cache-Control", "no-store")
+		codes, err := service.AllService.UserService.EnableRequiredMFA(f.Challenge, f.Proof, f.Code)
+		if err != nil {
+			response.Fail(c, 101, "Invalid or expired setup; sign in again if necessary")
+			return
+		}
+		response.Success(c, adResp.MFARecoveryPayload{RecoveryCodes: codes})
 		return
 	}
 	u, ut, err := service.AllService.UserService.FinishLogin(f.Challenge, f.Code)
