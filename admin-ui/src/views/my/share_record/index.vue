@@ -37,14 +37,15 @@
             { prop: 'peer_id', label: T('Peer'), align: 'center' },
             { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
             { prop: 'expires_at', label: T('ExpireTime'), align: 'center', minWidth: 200, slot: 'expire' },
-            { label: T('ShareDuration') + ' (' + T('Second') + ')', align: 'center', slot: 'duration' }
+            { label: T('ShareDuration'), align: 'center', slot: 'duration' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #expire="{ row }">
-          <el-tag :type="expiryTagType(row)">{{ expiryLabel(row) }}</el-tag>
+          <div>{{ expiryLabel(row) }}</div>
+          <el-tag :type="expiryTagType(row)">{{ T(expiryStatusKey(row)) }}</el-tag>
         </template>
         <template #duration="{ row }">
-          {{ row.expire === 0 ? T('Forever') : row.expire }}
+          <span :title="durationDetail(row)">{{ durationLabel(row) }}</span>
         </template>
       </data-table>
     </page-section>
@@ -80,6 +81,9 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     toBatchDelete,
     expiryLabel,
     expiryTagType,
+    expiryStatusKey,
+    durationLabel,
+    durationDetail,
   } = useRepositories('my')
 
   const sortFields = ["created_at", "expires_at"]
