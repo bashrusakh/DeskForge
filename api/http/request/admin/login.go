@@ -9,6 +9,7 @@ type Login struct {
 }
 
 type LoginLogQuery struct {
+	HistoryRange
 	UserId int `form:"user_id"`
 	IsMy   int `form:"is_my"`
 	PageQuery

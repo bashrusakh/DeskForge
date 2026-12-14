@@ -163,13 +163,15 @@
     </app-dialog>
     <app-dialog
         v-model="shareToWebClientVisible"
-        width="900"
+        :title="T('ShareByWebClient')"
+        width="600"
+        :loading="sharePending"
         :show-confirm="false"
         :hide-footer="true"
     >
-      <shareByWebClient :id="shareToWebClientForm.id"
-                        @cancel="shareToWebClientVisible=false"
-                        @success=""/>
+      <shareByWebClient v-if="shareToWebClientVisible" :id="shareToWebClientForm.id"
+                        @loading-change="sharePending = $event"
+                        @cancel="shareToWebClientVisible=false"/>
     </app-dialog>
     <app-dialog
         v-model="batchEditTagVisible"
@@ -253,10 +255,12 @@
   watch(() => listQuery.page_size, handlerQuery)
 
   const shareToWebClientVisible = ref(false)
+  const sharePending = ref(false)
   const shareToWebClientForm = reactive({
     id: '',
   })
   const toShowShare = (row) => {
+    if (sharePending.value) return
     shareToWebClientForm.id = row.id
     shareToWebClientVisible.value = true
   }

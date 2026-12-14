@@ -295,7 +295,7 @@ remove those containers before upgrading. Keep the existing `rdgen-data` volume:
 it contains client build artifacts. Do not remove deployment volumes as part of
 this cleanup.
 
-`SOURCE_DATE_EPOCH` sets Rust build metadata; otherwise active builds use `unknown`.
+`SOURCE_DATE_EPOCH` sets Rust build metadata for local builds; otherwise active builds use `unknown`. CI uses a stable image epoch (`0`) and passes `RUST_BUILD_EPOCH` (the latest commit touching Rust sources or the Dockerfile) only to the final Rust build. This preserves deterministic Rust metadata without invalidating dependencies or Rust binaries on unrelated API/UI commits.
 Wall-clock metadata is limited to local debug builds with
 `RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
 

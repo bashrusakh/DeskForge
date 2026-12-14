@@ -1,6 +1,7 @@
 package admin
 
 type AuditQuery struct {
+	HistoryRange
 	PeerId   string `form:"peer_id"`
 	FromPeer string `form:"from_peer"`
 	PageQuery

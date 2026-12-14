@@ -35,6 +35,8 @@ func (ct *LoginLog) Detail(c *gin.Context) {
 // @Param page query int false "Page number for the login-log list"
 // @Param page_size query int false "Number of login-log records per page"
 // @Param user_id query int false "ID"
+// @Param created_from query string false "Inclusive creation time (RFC3339)"
+// @Param created_to query string false "Exclusive creation time (RFC3339)"
 // @Param sort_by query string false "Sort field: created_at"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.LoginLogList}
@@ -47,12 +49,18 @@ func (ct *LoginLog) List(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	from, to, err := query.Bounds()
+	if err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	order, err := query.HistoryOrder(false, false)
 	if err != nil {
 		response.Fail(c, 101, err.Error())
 		return
 	}
 	res, err := service.AllService.LoginLogService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+		admin.ApplyHistoryRange(tx, from, to)
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
 		}
