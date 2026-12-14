@@ -92,6 +92,22 @@ After installing dependencies, run the development server instead of the build c
 
 Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 
+## CI build order and cache
+
+The Build workflow runs Go, Rust, Admin UI and installer checks in parallel.
+The two native Docker platform jobs start only after all applicable checks pass;
+the matrix cancels unfinished peers on failure. CI gate requires successful checks
+or the explicitly classified documentation/config-only skip. The existing required
+Docker check names remain unchanged: failed prerequisites or intentional skips
+only run a lightweight status check, not a Docker build or an ARM64 runner.
+
+Docker builds read the platform-specific registry cache maintained by main and
+the GitHub Actions cache. Pull requests write only their own Actions cache.
+Main tests staged platform digests before promoting the multi-platform image;
+cache export is best effort, not a substitute for tests. The first run before
+the registry cache exists may be cold. Compare BuildKit cached operations and
+build/cache export durations on successive runs before assessing speedup.
+
 ## Before Submitting
 
 - Check `git status`, review the full diff, and make sure only intended files are included.
