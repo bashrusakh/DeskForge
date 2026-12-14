@@ -571,7 +571,7 @@ mod test {
     #[test]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn test_decrypt_with_pk_fallback() {
-
+        use super::*;
 
         let uuid = crate::get_uuid();
         let pk = crate::config::Config::get_key_pair().1;

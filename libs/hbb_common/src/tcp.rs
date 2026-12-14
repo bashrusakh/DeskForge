@@ -390,7 +390,7 @@ impl Encrypt {
                 bytes.put_slice(&res);
                 Ok(())
             }
-            Err(()) => Err(Error::new(ErrorKind::Other, "decryption error")),
+            Err(_) => Err(Error::new(ErrorKind::Other, "decryption error")),
         }
     }
 
