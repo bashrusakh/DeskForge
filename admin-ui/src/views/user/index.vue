@@ -35,7 +35,7 @@
       <data-table
           v-show="!listRes.error"
           @sort-change="changeSort"
-          :default-sort="{ prop: 'username', order: 'ascending' }"
+          :default-sort="defaultSort"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
@@ -102,7 +102,8 @@
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
   import { updateStatus } from '@/api/user'
   import { ElMessage, ElMessageBox } from 'element-plus'
-  import { onMounted, reactive, watch } from 'vue'
+  import { computed, onMounted, reactive, watch } from 'vue'
+  import { useRoute } from 'vue-router'
   import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
   import { useUserStore } from '@/store/user'
   import PageHeader from '@/components/ui/PageHeader.vue'
@@ -116,6 +117,7 @@
   import { remove as apiRemove } from '@/api/user'
 
   const appStore = useAppStore()
+  const route = useRoute()
   const {
     listRes,
     listQuery,
@@ -123,7 +125,8 @@
     getList,
     getGroups,
     toExport,
-  } = useRepositories()
+  } = useRepositories(route.query)
+  const defaultSort = computed(() => ({ prop: listQuery.sort_by, order: listQuery.sort_order === 'desc' ? 'descending' : 'ascending' }))
 
   const sortFields = ["username","nickname","created_at"]
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'username')
@@ -135,7 +138,7 @@
   watch(() => listQuery.page, getList)
   watch(() => listQuery.page_size, handlerQuery)
 
-  const { toEdit, toAdd, toAddressBook, toTag } = useToEditOrAdd()
+  const { toEdit, toAdd, toAddressBook, toTag } = useToEditOrAdd(listQuery)
 
   const { changePass } = useChangePwd()
 

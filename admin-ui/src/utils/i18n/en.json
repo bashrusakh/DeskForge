@@ -1402,6 +1402,15 @@
     "One": "Personal resources"
   }
 ,
+  "UnsavedChanges": {
+    "One": "Discard unsaved changes?"
+  },
+  "DiscardChanges": {
+    "One": "Discard changes"
+  },
+  "SaveInProgress": {
+    "One": "A save is in progress."
+  },
   "DashboardLoading": {
     "One": "Loading…"
   },

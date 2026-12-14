@@ -1,11 +1,12 @@
-import { ref, onMounted, reactive } from 'vue'
+import { computed, ref, onMounted, reactive } from 'vue'
 import { create, detail, update } from '@/api/user'
 import { ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { list as groups } from '@/api/group'
 import { T } from '@/utils/i18n'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
 import { isValidAccountPassword, buildCreateAccountPayload } from './accountActions.mjs'
+import { accountFormSnapshot, userListRouteQuery } from './accountFormContext.mjs'
 
 const defaultForm = () => ({
   username: '', email: '', nickname: '', remark: '',
@@ -16,6 +17,9 @@ const defaultForm = () => ({
 export function useGetDetail (id) {
   const item = ref({})
   const form = ref(defaultForm())
+  const baseline = ref(accountFormSnapshot(form.value))
+  const markClean = () => { baseline.value = accountFormSnapshot(form.value) }
+  const dirty = computed(() => baseline.value !== accountFormSnapshot(form.value))
   const groupsList = ref([])
   const ready = ref(!(id > 0))
   const detailLoading = ref(false)
@@ -25,9 +29,10 @@ export function useGetDetail (id) {
     detailLoading.value = true
     try {
       const res = await detail(id).catch(() => false)
-      if (!res?.data?.id) return
+      if (res?.code !== 0 || res.data?.id !== id) return
       item.value = { ...res.data }
       form.value = { ...res.data, is_admin: !!res.data.is_admin, status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS }
+      markClean()
       ready.value = true
     } finally {
       detailLoading.value = false
@@ -56,6 +61,8 @@ export function useGetDetail (id) {
   onMounted(getGroups)
   return {
     form,
+    dirty,
+    markClean,
     item,
     getDetail,
     groupsList,
@@ -67,10 +74,13 @@ export function useGetDetail (id) {
   }
 }
 
-export function useSubmit (form, id, ready, groupsLoading, groupsFailed) {
+export function useSubmit (form, id, ready, groupsLoading, groupsFailed, markClean) {
   const root = ref(null)
   const submitting = ref(false)
   const router = useRouter()
+  const route = useRoute()
+  const saved = ref(false)
+  const returnToList = () => router.replace({ name: 'UserList', query: userListRouteQuery(route.query) })
   const rules = reactive({
     username: [{ required: true, message: T('ParamRequired', { param: T('Username') }) }],
     // email: [{ required: true, message: T('ParamRequired', { param: T('Email') }) }],
@@ -110,14 +120,17 @@ export function useSubmit (form, id, ready, groupsLoading, groupsFailed) {
   const submitFunc = id > 0 ? submitUpdate : submitCreate
 
   const submit = async () => {
-    if (submitting.value || !ready.value || groupsLoading.value || groupsFailed.value) return
+    if (submitting.value || saved.value || !ready.value || groupsLoading.value || groupsFailed.value) return
     submitting.value = true
     try {
       if (!await validate()) return
       const res = await submitFunc()
       if (res) {
+        // A successful create must never be resubmitted if navigation fails.
+        saved.value = true
+        markClean()
         ElMessage.success(T('OperationSuccess'))
-        router.replace({ name: 'UserList' })
+        await returnToList()
       }
     } finally {
       submitting.value = false
@@ -125,7 +138,7 @@ export function useSubmit (form, id, ready, groupsLoading, groupsFailed) {
   }
 
   const cancel = () => {
-    router.replace({ name: 'UserList' })
+    if (!submitting.value) return returnToList()
   }
 
   return {
@@ -134,6 +147,7 @@ export function useSubmit (form, id, ready, groupsLoading, groupsFailed) {
     validate,
     submit,
     submitting,
+    saved,
     cancel,
   }
 }

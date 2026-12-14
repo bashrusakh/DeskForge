@@ -72,9 +72,9 @@
           </el-form-item>
         </details>
         <div class="account-footer">
-          <el-button @click="cancel">{{ T('Cancel') }}</el-button>
+          <el-button :disabled="submitting" @click="cancel">{{ T('Cancel') }}</el-button>
           <el-button native-type="submit" type="primary" :loading="submitting"
-                     :disabled="groupsLoading || groupsFailed">
+                     :disabled="groupsLoading || groupsFailed || saved">
             {{ T(isEditing ? 'Save' : 'UserAdd') }}
           </el-button>
         </div>
@@ -85,6 +85,8 @@
 
 <script setup>
 import { computed } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/store/user'
 import { T } from '@/utils/i18n'
 import { ENABLE_STATUS } from '@/utils/common_options'
@@ -97,9 +99,15 @@ import { useGetDetail, useSubmit } from './composables/edit'
 const props = defineProps({ accountId: { type: Number, required: true } })
 const isEditing = props.accountId > 0
 const userStore = useUserStore()
-const { form, item, getDetail, groupsList, getGroups, groupsLoading, groupsFailed, ready, detailLoading } = useGetDetail(props.accountId)
+const { form, dirty, markClean, item, getDetail, groupsList, getGroups, groupsLoading, groupsFailed, ready, detailLoading } = useGetDetail(props.accountId)
 const canManageAccess = computed(() => !isEditing || canManageAccount(item.value, userStore.id))
-const { root, rules, submit, submitting, cancel } = useSubmit(form, props.accountId, ready, groupsLoading, groupsFailed)
+const { root, rules, submit, submitting, saved, cancel } = useSubmit(form, props.accountId, ready, groupsLoading, groupsFailed, markClean)
+const { allowLeave } = useUnsavedChanges(dirty, computed(() => submitting.value && !saved.value))
+onBeforeRouteLeave(allowLeave)
+onBeforeRouteUpdate((to, from) => {
+  if (to.name === from.name && to.params.id === from.params.id) return true
+  return allowLeave(to)
+})
 const clearLocalPassword = () => {
   form.value.password = ''
   form.value.confirmPassword = ''

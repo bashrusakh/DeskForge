@@ -1097,6 +1097,15 @@
     "One": "账户信息"
   }
 ,
+  "UnsavedChanges": {
+    "One": "放弃未保存的更改？"
+  },
+  "DiscardChanges": {
+    "One": "放弃更改"
+  },
+  "SaveInProgress": {
+    "One": "正在保存。"
+  },
   "DashboardLoading": {
     "One": "加载中…"
   },

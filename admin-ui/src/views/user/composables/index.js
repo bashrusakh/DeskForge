@@ -8,8 +8,9 @@ import { T } from '@/utils/i18n'
 import { downBlob, jsonToCsv } from '@/utils/file'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
 import { isValidAccountPassword } from './accountActions.mjs'
+import { readUserListContext, userListRouteQuery } from './accountFormContext.mjs'
 
-export function useRepositories () {
+export function useRepositories (initialQuery = {}) {
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
@@ -20,6 +21,7 @@ export function useRepositories () {
     page_size: 10,
     username: '',
     sort_by: 'username', sort_order: 'asc',
+    ...readUserListContext(initialQuery),
   })
 
   const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(u => ({
@@ -62,14 +64,18 @@ export function useRepositories () {
   }
 }
 
-export function useToEditOrAdd () {
+export function useToEditOrAdd (listQuery) {
   const router = useRouter()
-  const toEdit = (row) => {
-    router.push('/admin/users/edit/' + row.id)
+  const openAccountForm = async (target) => {
+    const query = userListRouteQuery(listQuery)
+    // Put the current context on the list history entry as well as the
+    // form, so both browser Back and explicit Save/Cancel can restore it.
+    await router.replace({ name: 'UserList', query })
+    if (router.currentRoute.value.name !== 'UserList') return
+    await router.push({ ...target, query })
   }
-  const toAdd = () => {
-    router.push('/admin/users/add')
-  }
+  const toEdit = row => openAccountForm({ name: 'UserEdit', params: { id: row.id } })
+  const toAdd = () => openAccountForm({ name: 'UserAdd' })
   const toTag = (row) => {
     router.push('/admin/address-book/tags?user_id=' + row.id)
   }
