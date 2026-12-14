@@ -326,6 +326,18 @@
   "RuntimeSettingsWarning": {
     "One": "这些设置仅在运行时生效，服务器重启后将重置为默认值，不会持久化到磁盘。"
   },
+  "PeerImportSummary": {
+    "One": "CSV 记录：{total}；已导入：{ok}；已跳过：{skipped}；未确认：{failed}。"
+  },
+  "PeerImportSkipped": {
+    "One": "以下 CSV 记录缺少设备 ID：{rows}。"
+  },
+  "PeerImportUnconfirmed": {
+    "One": "以下记录未确认导入：{rows}。重试前请检查设备列表。"
+  },
+  "PeerImportReadFailed": {
+    "One": "无法读取或处理 CSV 文件。"
+  },
   "CsvNoData": {
     "One": "CSV 文件中未找到数据行。"
   },
