@@ -1643,6 +1643,9 @@
   "GithubDispatchTest": {
     "One": "启动测试构建"
   },
+  "BuilderPresetInvalid": {
+    "One": "无法加载预设。当前草稿和所选预设未更改。"
+  },
   "BuilderPresetsLoadFailed": {
     "One": "无法刷新预设。"
   },
