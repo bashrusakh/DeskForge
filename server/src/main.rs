@@ -136,8 +136,8 @@ mod tests {
             .args(args())
             .try_get_matches_from(["hbbs"])
             .unwrap();
-        assert!(args().iter().all(|arg| matches
-            .get_one::<String>(arg.get_id().as_str())
-            .is_none()));
+        assert!(args()
+            .iter()
+            .all(|arg| matches.get_one::<String>(arg.get_id().as_str()).is_none()));
     }
 }

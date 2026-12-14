@@ -205,6 +205,8 @@ jobs:
         working-directory: server
       - run: cargo test --locked
         working-directory: server
+      - run: cargo test --locked --lib --features webrtc
+        working-directory: libs/hbb_common
 
   docker:
     needs: changes

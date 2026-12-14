@@ -27,11 +27,11 @@ pub use futures_util;
 pub mod config;
 pub mod mem;
 pub use lazy_static;
+pub use libsodium_rs;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use mac_address;
 pub use rand;
 pub use regex;
-pub use sodiumoxide;
 pub use tokio_socks;
 pub use tokio_socks::IntoTargetAddr;
 pub use tokio_socks::TargetAddr;
@@ -381,7 +381,7 @@ pub fn get_exe_time() -> SystemTime {
 /// Known cases where machine_uid::get() may fail:
 /// - Windows shutdown: "The media is write protected. (os error 19)"
 /// - macOS (hard to reproduce, reproduced at login screen): "No matching IOPlatformUUID in `ioreg -rd1 -c IOPlatformExpertDevice` command"
-pub fn get_uuid() -> Vec<u8> {
+pub fn get_uuid() -> ResultType<Vec<u8>> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -417,14 +417,14 @@ pub fn get_uuid() -> Vec<u8> {
         }
 
         if let Some(uid) = CACHED_MACHINE_UID.get() {
-            return uid.clone();
+            return Ok(uid.clone());
         }
 
         match machine_uid::get() {
             Ok(id) => {
                 let uid: Vec<u8> = id.into();
                 let _ = CACHED_MACHINE_UID.set(uid.clone());
-                return uid;
+                return Ok(uid);
             }
             Err(e) => {
                 if LOG_COUNT
@@ -438,7 +438,7 @@ pub fn get_uuid() -> Vec<u8> {
             }
         }
     }
-    Config::get_key_pair().1
+    Ok(Config::get_key_pair()?.1)
 }
 
 #[inline]
