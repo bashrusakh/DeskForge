@@ -64,7 +64,7 @@ These were obtained without changing the language split:
   `go.mod`/`go.work`/`go.work.sum`; the `api` module builds standalone.
 - **npm lockfile:** `admin-ui/package-lock.json` `packages` entries went
   265 → 187 (`29fec83`) → 182 (`f09b2be`, clipboard package replaced by the
-  native API).
+  native API) → 176 (`cbacd9f`, HEAD).
 - **Dummy DB gone:** `de09a83` converted the four compile-time sqlx macros
   to runtime queries and `dd6bf40` removed the dummy-DB/`DATABASE_URL`
   build steps from CI and the Dockerfile; Rust check/test no longer need a
@@ -78,11 +78,32 @@ These were obtained without changing the language split:
 | **B. Go-only** | Port `hbbs`/`hbbr` + server-used `hbb_common` to Go; one binary/toolchain with the API | Single language, single module, shared types for JWT/key/command handling; removes Cargo from the image and the git-dependency inventory. | Largest protocol risk: ~13k lines of Rust (protobuf rendezvous, framed streams, relay pairing/limiting, NAT test, WebSocket endpoints incl. the `set_config` message-cap semantics, SQLite peer registry, Ed25519/SecretBox wire formats) must be reproduced byte-compatibly against released RustDesk clients or every client breaks. The `hbb_common` client-facing `websocket`/`webrtc` code is out of scope only because the server build gates it off — a Go port must not silently change that. |
 | **C. Rust-only** | Port the Go API (admin API, native-client API, Client Builder) to Rust | Single toolchain on the side that already owns the protocol; could share `hbb_common` types directly. | Largest surface to reimplement: ~33k lines of production Go including OIDC/LDAP/MFA, GORM models over three database engines, audit/address-book services, and the GitHub Actions dispatch/polling/artifact pipeline — none of which exists in the Rust tree today. The admin UI's HTTP contract would have to be preserved or the UI ported too. |
 
+## Effort estimate
+
+**Order-of-magnitude planning ranges, not committed schedules.** These come
+from the measured line counts above plus the known hidden complexity
+(byte-compatible protocol, NAT/punch-hole behavior, crypto and wire formats,
+rendezvous/relay semantics, and a multi-client regression matrix). Confidence
+is **LOW** for every port: line counts are a proxy, and the PoC must measure
+actual throughput before any decision. Assumptions common to the ranges:
+engineers already familiar with this codebase; the existing Rust/Go test
+fixtures and interop harness are available; no new product features during a
+port; the RustDesk client (Rust) stays unchanged in every option.
+
+| Option | Effort (engineer-months) | Confidence | Basis |
+| --- | --- | --- | --- |
+| **A. Keep Rust + Go** | Near zero migration effort now; ongoing cost is two toolchains and two dependency ecosystems (qualitative, not sized here) | High for "no port needed" | No port; the cross-language maintenance cost is already part of normal operations. |
+| **B. Go-only server** | **PoC 2–4**, then **production 12–24** | LOW | PoC covers the network core only (rendezvous, relay pairing, key handling, framed/WebSocket streams, command channel, peer DB, client interop). Production then reproduces ~13k Rust lines byte-compatibly (3.5k `server/` + ~9.6k upper-bound server-used `hbb_common`) at an assumed effective 1–2k lines/engineer-month including tests, plus roughly 3–6 engineer-months of multi-client/platform regression and deployment integration. Excludes client-side Rust, which stays. |
+| **C. Rust-only server** | **Production 24–48** | LOW | ~33k Go production lines (32.7k measured) reimplemented in Rust at a similar assumed rate, including auth/MFA/LDAP/OIDC, GORM models and migrations across SQLite/MySQL/PostgreSQL, audit/address-book services, Client Builder/GitHub dispatch/polling and admin UI HTTP contracts. Largest surface and highest regression risk of the three. Excludes the Vue admin UI (~34k lines), unaffected unless the HTTP contract changes. |
+
+These ranges are planning inputs only. None of them authorizes a port, and
+they should be replaced by PoC measurements before any decision.
+
 ## Recommendation
 
 Keep **Option A (Rust + Go)** now. The measured optimization work on this
 branch shows the split's costs shrinking (lockfile 539 → 465 packages, root
-Go workspace removed, npm lock 265 → 182, dummy-DB build steps removed)
+Go workspace removed, npm lock 265 → 176, dummy-DB build steps removed)
 without accepting protocol risk, and neither single-language option has a
 cost profile that justifies a rewrite of the working, client-compatible core.
 
