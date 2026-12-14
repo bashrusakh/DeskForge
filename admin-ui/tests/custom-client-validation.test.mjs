@@ -54,7 +54,7 @@ function versionsFixture() {
   }
   vm.createContext(context)
   vm.runInContext(between('const extractApiError =', '\nexport default') +
-    between('    const versionsState =', '\n    // B-017: при silent=true') +
+    between('    const versionsState =', '\n    // при silent=true') +
     between('    const loadVersions =', '\n    const loadConfig =') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { loadVersions, versionsState, versionsReady, versions,
@@ -140,7 +140,7 @@ function fixture(platform = 'linux') {
     between('    const isFieldInvalid', '    const resetFormFields') +
     // Real lifecycleGuard (house per-key generation pattern) so the picker's
     // race-guard logic is exercised as implemented, not as a copy.
-    between('    const requestGenerations = Object.create(null)', '    // B-017: при silent=true') + `
+    between('    const requestGenerations = Object.create(null)', '    // при silent=true') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { rules, requiredFieldSet, invalidFields, serverFieldErrors,
       serverFieldError, serverFieldMessage, applyServerFieldErrors,
@@ -193,7 +193,7 @@ function presetSaveFixture() {
     between('    const requiredFieldNames', '    const useServerKey') +
     between('    const useServerKey', '    const isFieldInvalid') +
     between('    const isFieldInvalid', '    const resetFormFields') +
-    between('    const requestGenerations = Object.create(null)', '    // B-017: при silent=true') +
+    between('    const requestGenerations = Object.create(null)', '    // при silent=true') +
     between('    const presets = ref([])', '    const clearSavedPresetPassword') +
     between('    const onPresetSelect', '    const deletePreset') + `
     globalThis.api = { presets, selectedPresetId, onPresetSelect, saveCurrentAsPreset,

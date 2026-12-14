@@ -83,7 +83,7 @@ RUN go mod download
 RUN CGO_ENABLED=1 GOOS=linux go build -ldflags "-s -w" -o apimain ./cmd/apimain.go
 
 # Stage 3: Web Admin (Vue 3 + Element Plus) — build from source inside Docker
-FROM node:20.20.2-bookworm@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5 AS admin-ui-builder
+FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS admin-ui-builder
 WORKDIR /build/admin-ui
 COPY admin-ui/package*.json ./
 RUN npm ci

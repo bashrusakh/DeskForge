@@ -427,8 +427,8 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		t.Fatal("database uniqueness constraint missing")
 	}
 	// An approved SSO handoff must not survive revocation of its source.
-	start := request(http.MethodPost, "/api/oidc/auth", `{"op":"webauth"}`)
-	state, _ := start["code"].(string)
+	revocationStart := request(http.MethodPost, "/api/oidc/auth", `{"op":"webauth"}`)
+	state, _ := revocationStart["code"].(string)
 	if state == "" {
 		t.Fatal("missing revocation test handoff")
 	}

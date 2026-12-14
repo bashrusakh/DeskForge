@@ -44,7 +44,7 @@
     list: [],
     target: RELAY_TARGET,
   })
-  // AU-M-014: устойчивый парсинг ответа usage. Раньше res.data.split('\n')...
+  // устойчивый парсинг ответа usage. Раньше res.data.split('\n')...
   // split(" ") падал, если data не строка, и ломался на CRLF / повторных пробелах.
   const parseUsage = (raw) => {
     if (typeof raw !== 'string') {

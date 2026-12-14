@@ -1424,9 +1424,12 @@ export default defineComponent({
       },
     }
 
-    // B-017: при silent=true не дёргаем спиннер — для фонового поллинга.
+    let silentBuildsPending = false
+
+    // при silent=true не дёргаем спиннер — для фонового поллинга.
     const loadBuilds = async (silent = false) => {
-      if (!lifecycleGuard.mounted || (silent && loading.value)) return null
+      if (!lifecycleGuard.mounted || (silent && (loading.value || silentBuildsPending))) return null
+      if (silent) silentBuildsPending = true
       const generation = lifecycleGuard.start('builds')
       if (!silent) {
         loading.value = true
@@ -1449,13 +1452,14 @@ export default defineComponent({
           console.error('Failed to load custom builds:', e?.message || String(e))
         }
       } finally {
+        if (silent) silentBuildsPending = false
         if (lifecycleGuard.isCurrent('builds', generation) && !silent) loading.value = false
       }
       if (lifecycleGuard.isCurrent('builds', generation)) ensurePolling()
       return generation
     }
 
-    // B-017: история билдов не обновлялась сама — строки висели в pending/building,
+    // история билдов не обновлялась сама — строки висели в pending/building,
     // пока пользователь не перезагрузит. Поллим список пока есть незавершённые
     // билды и останавливаемся, когда все терминальные.
     const POLL_MS = 12000
@@ -1829,7 +1833,7 @@ export default defineComponent({
         const res = await fetchConfig()
         if (!lifecycleGuard.isCurrent('config', generation)) return
         if (res?.data) {
-          // B-016: retain server defaults separately so a partial preset can reset
+          // retain server defaults separately so a partial preset can reset
           // the form and reapply them without overwriting explicit preset fields.
           // Issue #82 precedence applies ONLY to these defaults: the
           // env-configured public_* external address wins when set, otherwise

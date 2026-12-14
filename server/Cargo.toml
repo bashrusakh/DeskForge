@@ -24,10 +24,10 @@ serde_json = "1.0"
 lazy_static = "1.4"
 clap = "2"
 rust-ini = "0.18"
-minreq = { version = "2.4", features = ["punycode"] }
+minreq = { version = "3.0", features = ["punycode"] }
 machine-uid = "0.2"
 mac_address = "1.1.5"
-whoami = "1.2"
+whoami = "2.0"
 base64 = "0.13"
 axum = { version = "0.5", features = ["headers"] }
 sqlx = { version = "0.6", features = [ "runtime-tokio-rustls", "sqlite", "macros", "chrono", "json" ] }
@@ -45,7 +45,7 @@ tokio-tungstenite = "0.17"
 tungstenite = "0.17"
 regex = "1.4"
 tower-http = { version = "0.3", features = ["fs", "trace", "cors"] }
-http = "0.2"
+http = "1.0"
 flexi_logger = { version = "0.22", features = ["async", "use_chrono_for_offset", "dont_minimize_extra_stacks"] }
 ipnetwork = "0.20"
 local-ip-address = "0.5.1"

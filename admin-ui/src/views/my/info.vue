@@ -69,7 +69,7 @@
     changePwdVisible.value = true
   }
 
-  // AU-M-021: профиль теперь редактируемый (nickname, email).
+  // профиль теперь редактируемый (nickname, email).
   const profileForm = reactive({
     nickname: userStore.nickname || '',
     email: userStore.email || '',
