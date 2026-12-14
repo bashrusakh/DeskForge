@@ -124,7 +124,14 @@ workspace crates are not intentionally reused. Admin UI uses the npm download
 cache. Docker reads the existing per-platform registry and Actions layer caches;
 PRs read caches but do not export full intermediate layers; main alone updates
 the registry cache. In #273 the ARM64 cache upload took 253 seconds after the
-image was built. Cache hits are not a substitute for tests. Compare cold and warm
+image was built. Rust Docker dependencies use a cargo-chef recipe plus the external hbb_common
+manifest; real local crates and generated protobuf/version sources are rebuilt.
+Go Docker module and compiler mounts are restored by buildkit-cache-dance and
+saved with a stable per-platform dependency key (not a per-commit key).
+The CGO cache is further namespaced by installed compiler/libc versions.
+The AMD64 browser test caches Playwright downloads, installs only Chromium
+headless shell, and installs system dependencies only if its launch probe fails.
+Cache hits are not a substitute for tests. Compare cold and warm
 runs before estimating performance gains.
 
 ## Before Submitting

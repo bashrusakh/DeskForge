@@ -1,14 +1,28 @@
 name: WebClient browser integration
-description: Install browser dependencies and exercise the staged AMD64 image
+description: Restore Chromium headless shell and exercise the staged AMD64 image
 runs:
   using: composite
   steps:
+    - name: Restore browser downloads
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/.cache/pip
+        key: webclient-browser-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/webclient-browser/action.yml') }}
     - name: Install Chromium browser test dependencies
       shell: bash
       run: |
         python3 -m venv "$RUNNER_TEMP/webclient-venv"
-        "$RUNNER_TEMP/webclient-venv/bin/python" -m pip install playwright==1.66.0
-        "$RUNNER_TEMP/webclient-venv/bin/python" -m playwright install --with-deps chromium
+        python="$RUNNER_TEMP/webclient-venv/bin/python"
+        "$python" -m pip install playwright==1.66.0
+        "$python" -m playwright install --only-shell chromium
+        # The runner usually has the required shared libraries already.
+        # Probe the exact pinned browser; install system dependencies only if needed.
+        if ! "$python" -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()'; then
+          "$python" -m playwright install-deps chromium
+          "$python" -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()'
+        fi
         if ! command -v nginx >/dev/null; then
           sudo apt-get install -y --no-install-recommends nginx
         fi

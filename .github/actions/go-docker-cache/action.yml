@@ -1,0 +1,32 @@
+name: Go Docker compiler cache
+description: Persist Go module and CGO compilation caches across ephemeral native builders
+inputs:
+  builder:
+    description: Buildx builder name
+    required: true
+  platform:
+    description: Native build architecture
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore Go caches
+      id: go-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .ci-cache/go-mod
+          .ci-cache/go-build
+        key: docker-go-v1-${{ inputs.platform }}-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}
+        restore-keys: docker-go-v1-${{ inputs.platform }}-${{ hashFiles('docker/Dockerfile') }}-
+    - name: Inject Go caches into BuildKit
+      uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+      with:
+        builder: ${{ inputs.builder }}
+        scratch-dir: .ci-cache/scratch
+        cache-map: |
+          {
+            ".ci-cache/go-mod": "/go/pkg/mod",
+            ".ci-cache/go-build": "/root/.cache/go-build"
+          }
+        skip-extraction: ${{ steps.go-cache.outputs.cache-hit == 'true' }}

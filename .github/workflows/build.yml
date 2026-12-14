@@ -251,7 +251,14 @@ jobs:
           test -n "$epoch"
           echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        id: buildx
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+      - name: Restore Go Docker caches
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        uses: ./.github/actions/go-docker-cache
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
       - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         with:
@@ -369,7 +376,13 @@ jobs:
           test -n "$epoch"
           echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
+        id: buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Restore Go Docker caches
+        uses: ./.github/actions/go-docker-cache
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
       - name: Log in to GHCR
         uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
         with:

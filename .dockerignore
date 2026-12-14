@@ -11,3 +11,4 @@ rustdesk-cache/
 *.apk
 *.dll
 offline-kit/artifacts/
+.ci-cache/
