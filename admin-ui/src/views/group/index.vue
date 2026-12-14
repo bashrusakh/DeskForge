@@ -9,6 +9,16 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
+    <page-section class="list-query" :title="T('Filters')">
+      <el-form inline label-position="top" @submit.prevent="handlerQuery">
+        <el-form-item :label="T('Name')">
+          <el-input v-model="listQuery.name" clearable/>
+        </el-form-item>
+        <el-form-item>
+          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
+        </el-form-item>
+      </el-form>
+    </page-section>
     <page-section class="list-body" :title="T('Group')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
@@ -103,6 +113,7 @@
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    name: '',
     sort_by: "name", sort_order: "asc",
   })
 

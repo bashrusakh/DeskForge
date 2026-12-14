@@ -34,3 +34,9 @@ func (gf *DeviceGroupForm) ToDeviceGroup() *model.DeviceGroup {
 	group.Name = gf.Name
 	return group
 }
+
+// GroupQuery applies the name filter before pagination in either directory.
+type GroupQuery struct {
+	SortedPageQuery
+	Name string `form:"name"`
+}

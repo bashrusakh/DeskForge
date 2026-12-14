@@ -1,14 +1,24 @@
 <template>
   <div class="devices-page">
     <el-card class="list-query device-filter-card" shadow="hover">
-      <el-form inline label-width="60px">
+      <el-form inline label-position="top" @submit.prevent="handlerQuery">
         <el-form-item label="ID">
           <el-input v-model="listQuery.id" clearable/>
         </el-form-item>
         <el-form-item :label="T('Hostname')">
           <el-input v-model="listQuery.hostname" clearable/>
         </el-form-item>
-        <el-form-item :label="T('DeviceLastOnline')" label-width="auto">
+        <el-form-item :label="T('Alias')">
+          <el-input v-model="listQuery.alias" clearable/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceGroup')">
+          <el-select v-model="listQuery.group_id" filterable clearable :value-on-clear="null"
+                     :loading="groupListRes.loading" :disabled="groupListRes.error || groupListRes.loading">
+            <el-option :value="0" :label="T('UngroupedDevices')"/>
+            <el-option v-for="group in groupListRes.list" :key="group.id" :value="group.id" :label="group.name"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('DeviceLastOnline')">
           <el-select v-model="listQuery.time_ago" clearable>
             <el-option
                 v-for="item in timeFilters"
@@ -26,7 +36,7 @@
           <el-input v-model="listQuery.ip" clearable/>
         </el-form-item>
         <el-form-item>
-          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
           <el-popover :visible="showImport" placement="bottom" :width="600">
             <el-upload
                 class="upload-demo"
@@ -56,6 +66,10 @@
           </el-popover>
         </el-form-item>
       </el-form>
+      <div v-if="groupListRes.error" role="alert">
+        {{ T('DeviceGroup') }}: {{ T('FailedToLoad') }}
+        <el-button text @click="getGroupList">{{ T('Refresh') }}</el-button>
+      </div>
     </el-card>
     <el-card class="list-body device-table-card" shadow="hover">
       <div class="device-table-toolbar">
@@ -111,7 +125,7 @@
           </div>
         </template>
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ groupListRes.list?.find(g => g.id === row.group_id)?.name }} </el-tag> </span>
+          <span v-if="row.group_id"> <el-tag>{{ groupListRes.list.find(g => g.id === row.group_id)?.name ?? '#' + row.group_id }} </el-tag> </span>
           <span v-else> - </span>
         </template>
         <template #rowActions="{ row }">
@@ -145,7 +159,7 @@
           <el-input v-model="formData.id"></el-input>
         </el-form-item>
         <el-form-item :label="T('Group')" prop="group_id">
-          <el-select v-model="formData.group_id">
+          <el-select v-model="formData.group_id" filterable :loading="groupListRes.loading" :disabled="groupListRes.error || groupListRes.loading">
             <el-option
                 v-for="item in groupListRes.list"
                 :key="item.id"
@@ -200,7 +214,7 @@
     >
       <el-form class="dialog-form" ref="form" :model="batchABFormData" label-width="120px">
         <el-form-item :label="T('Owner')" prop="user_id" required>
-          <el-select v-model="batchABFormData.user_id" @change="changeUserForBatchCreateAB">
+          <el-select v-model="batchABFormData.user_id" filterable @change="changeUserForBatchCreateAB">
             <el-option
                 v-for="item in allUsers"
                 :key="item.id"
@@ -210,7 +224,7 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="T('Name')" required prop="collection_id">
-          <el-select v-model="batchABFormData.collection_id" clearable>
+          <el-select v-model="batchABFormData.collection_id" filterable clearable>
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListResForBatchCreateAB.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
@@ -268,24 +282,26 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
 
   const appStore = useAppStore()
 
   //group
   const groupListRes = reactive({
-    list: [], total: 0, loading: false,
-  })
-  const groupListQuery = reactive({
-    page: 1,
-    page_size: 999,
+    list: [], total: 0, loading: false, error: false,
   })
   const getGroupList = async () => {
+    if (groupListRes.loading) return
     groupListRes.loading = true
-    const res = await groupList(groupListQuery).catch(_ => false)
-    groupListRes.loading = false
-    if (res) {
-      groupListRes.list = res.data.list
-      groupListRes.total = res.data.total
+    groupListRes.error = false
+    try {
+      const rows = await loadDirectoryRows(groupList)
+      groupListRes.list = rows
+      groupListRes.total = rows.length
+    } catch {
+      groupListRes.error = true
+    } finally {
+      groupListRes.loading = false
     }
   }
   onMounted(getGroupList)
@@ -301,6 +317,8 @@
     time_ago: null,
     id: '',
     hostname: '',
+    alias: '',
+    group_id: null,
     username: '',
     ip: '',
   })

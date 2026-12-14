@@ -79,6 +79,8 @@ func (ct *Peer) Create(c *gin.Context) {
 // @Param time_ago query int false "Last-online time offset filter"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
+// @Param alias query string false "Alias filter"
+// @Param group_id query int false "Device group ID; 0 means ungrouped"
 // @Param uuids query string false "uuids "
 // @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
@@ -123,6 +125,9 @@ func (ct *Peer) List(c *gin.Context) {
 		}
 		if query.Alias != "" {
 			tx.Where("alias like ?", "%"+query.Alias+"%")
+		}
+		if query.GroupId != nil {
+			tx.Where("group_id = ?", *query.GroupId)
 		}
 		tx.Clauses(order)
 	})

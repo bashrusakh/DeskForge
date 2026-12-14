@@ -1,0 +1,33 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { loadDirectoryRows } from '../src/utils/directoryRows.mjs'
+
+test('group selector loads all pages in stable order', async () => {
+  const calls = []
+  const result = await loadDirectoryRows(async query => {
+    calls.push(query)
+    return { code: 0, data: { total: 3, list: query.page === 1 ? [{ id: 2 }, { id: 5 }] : [{ id: 8 }] } }
+  }, 2)
+  assert.deepEqual(result.map(x => x.id), [2, 5, 8])
+  assert.deepEqual(calls, [1,2].map(page => ({ page, page_size: 2, sort_by: 'name', sort_order: 'asc' })))
+})
+
+test('incomplete or changing directories fail explicitly', async () => {
+  await assert.rejects(loadDirectoryRows(async () => ({ code: 0, data: { total: 2, list: [{ id: 1 }] } }), 2))
+  await assert.rejects(loadDirectoryRows(async () => ({ code: 0, data: { total: 2, list: [{ id: 1 }] } }), 1))
+  assert.deepEqual(await loadDirectoryRows(async () => ({ code: 0, data: { total: 0 } })), [])
+})
+
+test('device and group filters are sent through the paginated list query', () => {
+  const src = path => readFileSync(new URL('../src/views/' + path, import.meta.url), 'utf8')
+  const peer = src('peer/index.vue')
+  assert.match(peer, /v-model="listQuery.group_id" filterable clearable :value-on-clear="null"/)
+  assert.match(peer, /<el-option :value="0" :label="T\('UngroupedDevices'\)"/)
+  assert.match(peer, /v-model="listQuery.alias"/)
+  assert.match(peer, /group_id: null,/)
+  for (const path of ['group/index.vue','group/deviceGroupList.vue']) {
+    assert.match(src(path), /v-model="listQuery.name"/)
+    assert.match(src(path), /@submit.prevent="handlerQuery"/)
+  }
+})
