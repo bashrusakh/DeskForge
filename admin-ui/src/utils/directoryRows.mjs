@@ -1,5 +1,6 @@
-// Fetch a complete, stable directory instead of silently limiting selectors
-// to the first page. Reject changing/invalid results so callers can retry.
+// Load every reported page instead of silently limiting selectors to the
+// first page. Reject detectable inconsistencies; offset pagination does not
+// guarantee a snapshot if records change concurrently.
 export async function loadDirectoryRows(fetchPage, pageSize = 1000) {
   if (!Number.isSafeInteger(pageSize) || pageSize <= 0) throw Error('Invalid directory page size')
   const rows = []

@@ -127,7 +127,7 @@
           </div>
         </template>
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ groupListRes.list.find(g => g.id === row.group_id)?.name ?? '#' + row.group_id }} </el-tag> </span>
+          <span v-if="row.group_id"> <el-tag>{{ groupListRes.list.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
           <span v-else> - </span>
         </template>
         <template #rowActions="{ row }">

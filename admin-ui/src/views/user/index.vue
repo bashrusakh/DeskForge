@@ -64,7 +64,7 @@
           @selection-change="selectedRows = $event"
       >
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ listRes.groups.find(g => g.id === row.group_id)?.name ?? '#' + row.group_id }} </el-tag> </span>
+          <span v-if="row.group_id"> <el-tag>{{ listRes.groups.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
           <span v-else> - </span>
         </template>
         <template #role="{ row }">

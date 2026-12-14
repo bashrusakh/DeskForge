@@ -55,5 +55,5 @@ test('user email filters and group lookup failures are wired to the visible page
   assert.match(repo, /email: '',/)
   assert.match(repo, /listRes.groups = await loadDirectoryRows\(groups\)/)
   assert.match(page, /v-else-if="listRes.groupsError" role="alert"/)
-  assert.match(page, /\?\.name \?\? '#' \+ row.group_id/)
+  assert.match(page, /\?\.name \|\| '#' \+ row.group_id/)
 })
