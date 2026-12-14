@@ -1520,6 +1520,9 @@
   "LoginPlatform": {
     "One": "平台／用户代理"
   },
+  "UngroupedDevices": {
+    "One": "未分组"
+  },
   "DeviceGroup": {
     "One": "设备组"
   },

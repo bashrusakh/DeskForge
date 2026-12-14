@@ -10,12 +10,15 @@
       </template>
     </page-header>
     <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="80px" @submit.prevent="handlerQuery">
+      <el-form inline label-position="top" @submit.prevent="handlerQuery">
         <el-form-item :label="T('Username')">
-          <el-input v-model="listQuery.username"></el-input>
+          <el-input v-model="listQuery.username" clearable/>
+        </el-form-item>
+        <el-form-item :label="T('Email')">
+          <el-input v-model="listQuery.email" clearable/>
         </el-form-item>
         <el-form-item>
-          <el-button native-type="submit">{{ T('Filter') }}</el-button>
+          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
@@ -28,6 +31,11 @@
           <span v-if="selected.some(row => userStore.id > 0 && row.id === userStore.id)" class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.groupsLoading" role="status">{{ T('Group') }}: {{ T('TableLoading') }}</div>
+      <div v-else-if="listRes.groupsError" role="alert">
+        {{ T('Group') }}: {{ T('FailedToLoad') }}
+        <el-button text @click="getGroups">{{ T('Refresh') }}</el-button>
+      </div>
       <div v-if="listRes.error" role="alert">
         {{ T('FailedToLoad') }}
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
@@ -56,7 +64,7 @@
           @selection-change="selectedRows = $event"
       >
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ listRes.groups?.find(g => g.id === row.group_id)?.name }} </el-tag> </span>
+          <span v-if="row.group_id"> <el-tag>{{ listRes.groups.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
           <span v-else> - </span>
         </template>
         <template #role="{ row }">

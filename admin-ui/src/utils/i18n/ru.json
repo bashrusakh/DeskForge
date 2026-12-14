@@ -1507,6 +1507,9 @@
   "LoginPlatform": {
     "One": "Платформа / User-Agent"
   },
+  "UngroupedDevices": {
+    "One": "Без группы"
+  },
   "DeviceGroup": {
     "One": "Группа устройств"
   },

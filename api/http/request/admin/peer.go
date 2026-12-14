@@ -60,6 +60,7 @@ type PeerQuery struct {
 	Ip       string `json:"ip" form:"ip"`
 	Username string `json:"username" form:"username"`
 	Alias    string `json:"alias" form:"alias"`
+	GroupId  *uint  `json:"group_id" form:"group_id"`
 }
 
 // ApplyPresence uses the same server instant as the list snapshot. A

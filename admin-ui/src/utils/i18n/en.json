@@ -1786,6 +1786,9 @@
   "LoginPlatform": {
     "One": "Platform / user agent"
   },
+  "UngroupedDevices": {
+    "One": "Ungrouped"
+  },
   "DeviceGroup": {
     "One": "Device group"
   },
