@@ -69,7 +69,10 @@ func TestRelayListReplayPersistence(t *testing.T) {
 	persist("blocklist-remove", "192.0.2.2|192.0.2.4")
 	assertOptions("blocklist-add")
 	persist("blocklist-add", "192.0.2.5|192.0.2.6")
-	persist("blocklist-remove", "all")
+	// The relay parser reads the first ASCII-space-delimited argument.
+	persist("blocklist-remove", " all")
+	assertOptions("blocklist-add", "192.0.2.5", "192.0.2.6")
+	persist("blocklist-remove", "all trailing")
 	assertOptions("blocklist-add")
 	persist("ba", "192.0.2.7")
 	assertOptions("blacklist-add", "192.0.2.1", "192.0.2.7")

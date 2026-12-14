@@ -106,7 +106,13 @@ func relayListCommand(cmd string) (list string, add bool, ok bool) {
 
 // hbbr uses cmd.trim().split(' ') and reads only the first argument.
 func relayListArgument(option string) string {
-	return strings.SplitN(strings.TrimSpace(option), " ", 2)[0]
+	// Trim the complete wire command, not the argument in isolation:
+	// an additional leading ASCII space is an empty first argument in hbbr.
+	parts := strings.SplitN(strings.TrimSpace("cmd "+option), " ", 3)
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[1]
 }
 
 func persistRelayList(target, list string, add bool, option string) error {
@@ -132,6 +138,9 @@ func persistRelayList(target, list string, add bool, option string) error {
 				return
 			}
 			for _, ip := range strings.Split(arg, "|") {
+				if ip == "" {
+					continue
+				}
 				if insert {
 					active[ip] = true
 				} else {
