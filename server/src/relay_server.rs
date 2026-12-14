@@ -464,6 +464,8 @@ async fn make_pair(
         let mut config = WebSocketConfig::default();
         config.max_message_size = Some(64 << 20);
         config.max_frame_size = Some(16 << 20);
+        // Keep the 0.17 8 KiB read-buffer profile; 128 KiB would need measured throughput justification.
+        config.read_buffer_size = 8 * 1024;
         let ws_stream =
             tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)).await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
