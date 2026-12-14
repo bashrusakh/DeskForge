@@ -523,6 +523,9 @@
   "ExpireTime": {
     "One": "Expires"
   },
+  "ShareCreationUnconfirmed": {
+    "One": "Sharing could not be confirmed. Check your shared sessions before trying again."
+  },
   "ShareByWebClient": {
     "One": "Share By Web Client"
   },

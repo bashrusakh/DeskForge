@@ -518,6 +518,12 @@
   "ExpireTime": {
     "One": "过期时间"
   },
+  "Contacts": {
+    "One": "联系人"
+  },
+  "ShareCreationUnconfirmed": {
+    "One": "无法确认共享链接是否已创建。重试前请检查您的共享会话。"
+  },
   "ShareByWebClient": {
     "One": "通过 Web Client 分享"
   },
