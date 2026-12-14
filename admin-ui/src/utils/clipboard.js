@@ -9,22 +9,28 @@ export async function handleClipboard (text, event) {
   try {
     await navigator.clipboard.writeText(value)
     ElMessage.success(T('CopySuccess'))
+    return
   } catch (_) {
-    const input = document.createElement('textarea')
+    // The Clipboard API is unavailable (for example in an insecure context)
+    // or the write was denied: fall back to the legacy execCommand path.
+  }
+  let input
+  try {
+    input = document.createElement('textarea')
     input.value = value
     input.setAttribute('readonly', 'readonly')
     input.style.position = 'fixed'
     input.style.opacity = '0'
     document.body.appendChild(input)
     input.select()
-    let copied = false
+    document.execCommand('copy')
+      ? ElMessage.success(T('CopySuccess'))
+      : ElMessage.error(T('CopyFailed'))
+  } catch (_) {
+    ElMessage.error(T('CopyFailed'))
+  } finally {
     try {
-      copied = document.execCommand('copy')
-    } catch (__) {
-      copied = false
-    } finally {
-      document.body.removeChild(input)
-    }
-    copied ? ElMessage.success(T('CopySuccess')) : ElMessage.error(T('CopyFailed'))
+      if (input) input.remove()
+    } catch (_) {}
   }
 }
