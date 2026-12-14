@@ -148,13 +148,24 @@ func persistRelayList(target, list string, add bool, option string) error {
 				}
 			}
 		}
+		// SQL collations can match Ba/Br and ba/br case-insensitively
+		// (for example MySQL's common *_ci collations). Classify in Go
+		// with exact case and delete only IDs from the requested list.
+		ids := make([]uint, 0, len(rows))
 		for _, row := range rows {
-			_, insert, _ := relayListCommand(row.Cmd)
+			rowList, insert, ok := relayListCommand(row.Cmd)
+			if !ok || rowList != list {
+				continue
+			}
 			apply(insert, relayListArgument(row.Option))
+			ids = append(ids, row.Id)
 		}
 		apply(add, option)
-		if err := tx.Where("target = ? AND cmd IN ?", target, commands).Delete(&model.ServerCmdState{}).Error; err != nil {
-			return err
+		for start := 0; start < len(ids); start += 500 {
+			end := min(start+500, len(ids))
+			if err := tx.Where("id IN ?", ids[start:end]).Delete(&model.ServerCmdState{}).Error; err != nil {
+				return err
+			}
 		}
 		for ip := range active {
 			if err := tx.Create(&model.ServerCmdState{Target: target, Cmd: list + "-add", Option: ip}).Error; err != nil {
