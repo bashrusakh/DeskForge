@@ -250,7 +250,8 @@
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
   import { timeAgo } from '@/utils/time'
-  import { jsonToCsv, downBlob, parseCsvRows } from '@/utils/file'
+  import { parseCsvRows } from '@/utils/file'
+  import { downloadCsvRows } from '@/utils/exportCsv'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
@@ -427,7 +428,8 @@
     let pageFailed = false
     while (all.length < MAX_ROWS) {
       const res = await list(q).catch(_ => false)
-      if (!res || !res.data || !Array.isArray(res.data.list)) {
+      if (res?.code === 0 && res.data?.total === 0 && res.data.list == null) break
+      if (res?.code !== 0 || !res.data || !Array.isArray(res.data.list)) {
         pageFailed = true
         break
       }
@@ -449,11 +451,12 @@
         delete item.user
         return item
       })
-      const csv = jsonToCsv(data)
-      downBlob(csv, 'peers.csv')
+      downloadCsvRows(data, 'peers.csv')
       if (truncated) {
         ElMessage.warning(T('ExportTruncated', { param: MAX_ROWS }))
       }
+    } else {
+      ElMessage.info(T('TableNoRecords'))
     }
   }
 
