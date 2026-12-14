@@ -74,6 +74,7 @@ type UserQuery struct {
 	PageQuery
 	SortQuery
 	Username string `form:"username"`
+	Email string `form:"email"`
 }
 type UserStatusForm struct {
 	Id     uint             `json:"id"`
@@ -114,6 +115,7 @@ type UserTokenBatchDeleteForm struct {
 type MFAVerifyForm struct {
 	Challenge string `json:"challenge"`
 	Code      string `json:"code"`
+	Proof     string `json:"proof,omitempty"`
 }
 
 type MFAEnableForm struct {

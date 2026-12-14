@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
 import { list, remove, changePwd } from '@/api/user'
 import { list as groups } from '@/api/group'
 import { useRouter } from 'vue-router'
@@ -8,18 +9,21 @@ import { T } from '@/utils/i18n'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
 import { isValidAccountPassword } from './accountActions.mjs'
+import { readUserListContext, userListRouteQuery } from './accountFormContext.mjs'
 
-export function useRepositories () {
+export function useRepositories (initialQuery = {}) {
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
-    groups: [],
+    groups: [], groupsLoading: false, groupsError: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
     username: '',
+    email: '',
     sort_by: 'username', sort_order: 'asc',
+    ...readUserListContext(initialQuery),
   })
 
   const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(u => ({
@@ -36,9 +40,16 @@ export function useRepositories () {
   }
 
   const getGroups = async () => {
-    const res = await groups({ page_size: 9999 }).catch(_ => false)
-    if (res) {
-      listRes.groups = res.data.list
+    if (listRes.groupsLoading) return
+    listRes.groupsLoading = true
+    listRes.groupsError = false
+    try {
+      listRes.groups = await loadDirectoryRows(groups)
+    } catch {
+      listRes.groups = []
+      listRes.groupsError = true
+    } finally {
+      listRes.groupsLoading = false
     }
   }
 
@@ -60,14 +71,26 @@ export function useRepositories () {
   }
 }
 
-export function useToEditOrAdd () {
+export function useToEditOrAdd (listQuery) {
   const router = useRouter()
-  const toEdit = (row) => {
-    router.push('/admin/users/edit/' + row.id)
+  let opening = false
+  const openAccountForm = async (target) => {
+    if (opening || router.currentRoute.value.name !== 'UserList') return
+    opening = true
+    try {
+      const query = userListRouteQuery(listQuery)
+      const location = { name: 'UserList', query }
+      const expectedPath = router.resolve(location).fullPath
+      // Preserve list context for browser Back as well as Save/Cancel.
+      await router.replace(location)
+      if (router.currentRoute.value.fullPath !== expectedPath) return
+      await router.push({ ...target, query })
+    } finally {
+      opening = false
+    }
   }
-  const toAdd = () => {
-    router.push('/admin/users/add')
-  }
+  const toEdit = row => openAccountForm({ name: 'UserEdit', params: { id: row.id } })
+  const toAdd = () => openAccountForm({ name: 'UserAdd' })
   const toTag = (row) => {
     router.push('/admin/address-book/tags?user_id=' + row.id)
   }

@@ -1,21 +1,26 @@
 import { ElMessage } from 'element-plus'
 import { T } from '@/utils/i18n'
+import { normalizeDeviceId, scheduleNativeLaunchHint } from './deviceConnection.mjs'
+
+let cancelLaunchHint = () => {}
 
 export const connectByClient = (id) => {
-  let a = document.createElement('a')
-  a.href = `rustdesk://${id}`
+  const target = normalizeDeviceId(id)
+  if (!target) return
+  cancelLaunchHint()
+  const a = document.createElement('a')
+  a.href = `rustdesk://${target}`
   a.target = '_self'
-  a.click()
 
-  // If the RustDesk client is not installed, the protocol handler does nothing.
-  // The browser gives us no reliable signal either way, so this is a
-  // best-effort heuristic: after 3s, if the tab is still visible (i.e. the OS
-  // didn't switch focus to the client), assume the protocol wasn't handled
-  // and prompt the user. False positives are possible on slow client launches
-  // and false negatives if the user just changes tabs.
-  setTimeout(() => {
-    if (!document.hidden) {
-      ElMessage.info(T('RustDeskClientNotFound'))
-    }
-  }, 3000)
+  // Register before dispatch so a visibility change during protocol launch
+  // is observed. Visibility is not proof of installation or connection.
+  cancelLaunchHint = scheduleNativeLaunchHint(document, () => {
+    ElMessage.info(T('RustDeskClientLaunchHint'))
+  })
+  try {
+    a.click()
+  } catch {
+    cancelLaunchHint()
+    ElMessage.info(T('RustDeskClientLaunchHint'))
+  }
 }

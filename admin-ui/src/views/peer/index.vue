@@ -1,14 +1,33 @@
 <template>
   <div class="devices-page">
     <el-card class="list-query device-filter-card" shadow="hover">
-      <el-form inline label-width="60px">
+      <el-form inline label-position="top" @submit.prevent="handlerQuery">
         <el-form-item label="ID">
           <el-input v-model="listQuery.id" clearable/>
         </el-form-item>
         <el-form-item :label="T('Hostname')">
           <el-input v-model="listQuery.hostname" clearable/>
         </el-form-item>
-        <el-form-item :label="T('DeviceLastOnline')" label-width="auto">
+        <el-form-item :label="T('Alias')">
+          <el-input v-model="listQuery.alias" clearable/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceGroup')">
+          <el-select v-model="listQuery.group_id" filterable clearable :value-on-clear="null"
+                     :loading="groupListRes.loading">
+            <el-option :value="0" :label="T('UngroupedDevices')"/>
+            <el-option v-if="listQuery.group_id > 0 && !groupListRes.list.some(group => group.id === listQuery.group_id)"
+                       :value="listQuery.group_id" :label="'#' + listQuery.group_id"/>
+            <el-option v-for="group in groupListRes.list" :key="group.id" :value="group.id" :label="group.name"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('Status')" label-width="auto">
+          <el-select v-model="listQuery.presence" clearable :value-on-clear="null">
+            <el-option value="online" :label="T('DeviceOnline')"/>
+            <el-option value="offline" :label="T('DeviceOffline')"/>
+            <el-option value="unknown" :label="T('DashboardUnknown')"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('DeviceLastOnline')">
           <el-select v-model="listQuery.time_ago" clearable>
             <el-option
                 v-for="item in timeFilters"
@@ -26,7 +45,8 @@
           <el-input v-model="listQuery.ip" clearable/>
         </el-form-item>
         <el-form-item>
-          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
+          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
           <el-popover :visible="showImport" placement="bottom" :width="600">
             <el-upload
                 class="upload-demo"
@@ -57,6 +77,10 @@
           </el-popover>
         </el-form-item>
       </el-form>
+      <div v-if="groupListRes.error" role="alert">
+        {{ T('DeviceGroup') }}: {{ T('FailedToLoad') }}
+        <el-button text @click="getGroupList">{{ T('Refresh') }}</el-button>
+      </div>
     </el-card>
     <el-card class="list-body device-table-card" shadow="hover">
       <div class="device-table-toolbar">
@@ -69,6 +93,10 @@
           <el-button @click="toExport">{{ T('Export') }}</el-button>
           <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
         </div>
+      </div>
+      <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
+        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
+        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
       </div>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
@@ -98,21 +126,18 @@
           :columns="tableColumns"
       >
         <template #status="{ row }">
-          <div class="device-status" :class="{ 'is-online': isOnline(row), 'is-offline': !isOnline(row) }">
-            <connection-pulse :status="isOnline(row) ? 'online' : 'offline'" :animated="isOnline(row)" />
-            <span>{{ T(isOnline(row) ? 'DeviceOnline' : 'DeviceOffline') }}</span>
-          </div>
+          <peer-presence :status="presence(row)"/>
         </template>
         <template #id="{ row }">
           <copyable-text :text="row.id" />
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span> {{ row.last_online_time ? timeAgo(row.last_online_time * 1000) : '-' }}</span>
+            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ groupListRes.list?.find(g => g.id === row.group_id)?.name }} </el-tag> </span>
+          <span v-if="row.group_id"> <el-tag>{{ groupListRes.list.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
           <span v-else> - </span>
         </template>
         <template #rowActions="{ row }">
@@ -146,7 +171,9 @@
           <el-input v-model="formData.id"></el-input>
         </el-form-item>
         <el-form-item :label="T('Group')" prop="group_id">
-          <el-select v-model="formData.group_id">
+          <el-select v-model="formData.group_id" filterable :loading="groupListRes.loading" :disabled="groupListRes.error || groupListRes.loading">
+            <el-option v-if="formData.group_id > 0 && !groupListRes.list.some(group => group.id === formData.group_id)"
+                       :value="formData.group_id" :label="'#' + formData.group_id"/>
             <el-option
                 v-for="item in groupListRes.list"
                 :key="item.id"
@@ -154,6 +181,10 @@
                 :value="item.id"
             ></el-option>
           </el-select>
+          <div v-if="groupListRes.error" role="alert">
+            {{ T('FailedToLoad') }}
+            <el-button text :disabled="submitting" @click="getGroupList">{{ T('Refresh') }}</el-button>
+          </div>
         </el-form-item>
         <el-form-item :label="T('Username')" prop="username">
           <el-input v-model="formData.username"></el-input>
@@ -228,21 +259,20 @@
     <app-dialog
         v-model="columnSettingVisible"
         :title="T('ColumnSetting')"
+        :confirm-text="T('Save')"
         @confirm="saveColumnSetting"
     >
-      <div v-for="(row, key) in visibleColumns" :key="key" style="margin-bottom: 10px;display: flex;align-items: center">
-        <div style="width: 200px">
-          <el-checkbox v-model="row.visible" :label="true">{{ T(row.label) }}</el-checkbox>
-        </div>
-        <div @click="upColumn(key)" style="width: 100px;cursor: pointer">
-          <el-icon :size="20">
-            <ArrowUp/>
-          </el-icon>
-        </div>
-        <div @click="downColumn(key)" style="width: 100px;cursor: pointer">
-          <el-icon :size="20">
-            <ArrowDown/>
-          </el-icon>
+      <div v-for="(row, index) in columnDraft" :key="row.name" class="column-setting-row">
+        <el-checkbox v-model="row.visible">{{ T(row.label) }}</el-checkbox>
+        <div class="column-setting-actions">
+          <el-button :icon="ArrowUp" :disabled="index === 0"
+                     :aria-label="T('MoveColumnUp', { param: T(row.label) })"
+                     :title="T('MoveColumnUp', { param: T(row.label) })"
+                     @click="reorderColumn(index, -1, $event)"/>
+          <el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"
+                     :aria-label="T('MoveColumnDown', { param: T(row.label) })"
+                     :title="T('MoveColumnDown', { param: T(row.label) })"
+                     @click="reorderColumn(index, 1, $event)"/>
         </div>
       </div>
     </app-dialog>
@@ -250,13 +280,15 @@
 </template>
 
 <script setup>
-  import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
+  import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { batchRemove, create, list, remove, update } from '@/api/peer'
   import { list as groupList } from '@/api/device_group'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
-  import { timeAgo } from '@/utils/time'
+  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
+  import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { parseCsvRows } from '@/utils/file'
   import { downloadCsvRows } from '@/utils/exportCsv'
   import { preparePeerImport, importPeerRows } from './peerCsvImport.mjs'
@@ -264,43 +296,49 @@
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
-  import { ArrowUp, Setting } from '@element-plus/icons-vue'
+  import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
+  import { ArrowUp, ArrowDown, Setting } from '@element-plus/icons-vue'
   import { batchCreateFromPeers } from '@/api/address_book'
   import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
   import createABForm from '@/views/peer/createABForm.vue'
   import { UploadFilled } from '@element-plus/icons-vue'
-  import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
+  import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
+  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings } from './columnSettings.mjs'
   import { createPeerForm } from './peerForm.mjs'
 
   const appStore = useAppStore()
 
   //group
   const groupListRes = reactive({
-    list: [], total: 0, loading: false,
-  })
-  const groupListQuery = reactive({
-    page: 1,
-    page_size: 999,
+    list: [], total: 0, loading: false, error: false,
   })
   const getGroupList = async () => {
+    if (groupListRes.loading) return
     groupListRes.loading = true
-    const res = await groupList(groupListQuery).catch(_ => false)
-    groupListRes.loading = false
-    if (res) {
-      groupListRes.list = res.data.list
-      groupListRes.total = res.data.total
+    groupListRes.error = false
+    try {
+      const rows = await loadDirectoryRows(groupList)
+      groupListRes.list = rows
+      groupListRes.total = rows.length
+    } catch {
+      groupListRes.error = true
+      groupListRes.list = []
+      groupListRes.total = 0
+    } finally {
+      groupListRes.loading = false
     }
   }
   onMounted(getGroupList)
+  onActivated(getGroupList)
   //
 
   const listRes = reactive({
@@ -311,16 +349,20 @@
     page_size: 10,
     sort_by: "", sort_order: "",
     time_ago: null,
+    presence: null,
     id: '',
     hostname: '',
+    alias: '',
+    group_id: null,
     username: '',
     ip: '',
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const getList = createLatestListLoader(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
+    listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
       getList()
     } else {
@@ -380,14 +422,6 @@
       submitting.value = false
     }
   }
-
-  const timeDis = (time) => {
-    if (!time) return Number.POSITIVE_INFINITY
-    let now = new Date().getTime()
-    let after = new Date(time * 1000).getTime()
-    return (now - after) / 1000
-  }
-  const isOnline = (row) => timeDis(row.last_online_time) < 60
 
   const timeFilters = computed(() => [
     { text: T('MinutesLess', { param: 1 }, 1), value: -60 },
@@ -602,7 +636,8 @@
     { name: 'created_at', visible: true, label: 'CreatedAt' },
     { name: 'updated_at', visible: true, label: 'UpdatedAt' },
   ])
-  const visibleColumns = ref(JSON.parse(localStorage.getItem('peer_visible_columns')) || allColumns.value)
+  const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
+  const columnDraft = ref([])
 
   const columnProps = {
     id: { prop: 'id', label: 'ID', align: 'left', width: 160, slot: 'id' },
@@ -626,37 +661,44 @@
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
-    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }]
+    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }].map(deviceColumnWidth)
   })
   watch(() => visibleColumns.value.filter(c => c.visible).map(c => c.name).join('|'), () => {
     if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })
   })
   const showColumnSetting = () => {
+    columnDraft.value = cloneColumnSettings(visibleColumns.value)
     columnSettingVisible.value = true
   }
+  const reorderColumn = async (index, direction, event) => {
+    const button = event?.currentTarget
+    const row = button?.closest('.column-setting-row')
+    if (!moveColumn(columnDraft.value, index, direction)) return
+    await nextTick()
+    if (!row?.isConnected) return
+    // Keep focus on the moved record, including at the first/last boundary.
+    if (!button.disabled) button.focus()
+    else row.querySelector('button:not(:disabled)')?.focus()
+  }
   const saveColumnSetting = () => {
-    localStorage.setItem('peer_visible_columns', JSON.stringify(visibleColumns.value))
+    try {
+      visibleColumns.value = persistColumnSettings(columnDraft.value, value => localStorage.setItem('peer_visible_columns', value))
+    } catch {
+      ElMessage.error(T('OperationFailed'))
+      return
+    }
     ElMessage.success(T('OperationSuccess'))
     columnSettingVisible.value = false
-  }
-
-  const upColumn = (index) => {
-    if (index === 0) return
-    const col = visibleColumns.value[index]
-    visibleColumns.value.splice(index, 1)
-    visibleColumns.value.splice(index - 1, 0, col)
-
-  }
-  const downColumn = (index) => {
-    if (index === visibleColumns.value.length - 1) return
-    const col = visibleColumns.value[index]
-    visibleColumns.value.splice(index, 1)
-    visibleColumns.value.splice(index + 1, 0, col)
-
   }
 </script>
 
 <style scoped lang="scss">
+.column-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 10px; }
+.column-setting-row :deep(.el-checkbox) { min-width: 0; height: auto; margin-right: 0; }
+.column-setting-row :deep(.el-checkbox__label) { white-space: normal; overflow-wrap: anywhere; }
+.column-setting-actions { display: flex; gap: 8px; }
+.column-setting-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .list-query .el-select {
@@ -699,23 +741,6 @@
   display: flex;
   justify-content: center;
   align-items: center;
-}
-
-.device-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: var(--color-surface-2);
-  color: var(--color-muted);
-  font-size: 12px;
-  font-weight: 700;
-
-  &.is-online {
-    background: var(--color-success-soft);
-    color: var(--color-success);
-  }
 }
 
 </style>

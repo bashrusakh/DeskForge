@@ -75,6 +75,7 @@ func (ct *DeviceGroup) Create(c *gin.Context) {
 // @Produce  json
 // @Param page query int false "Page number for the device-group list"
 // @Param page_size query int false "Number of device groups per page"
+// @Param name query string false "Group name filter"
 // @Param sort_by query string false "Sort field: name"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.GroupList}
@@ -82,7 +83,7 @@ func (ct *DeviceGroup) Create(c *gin.Context) {
 // @Router /admin/device_group/list [get]
 // @Security token
 func (ct *DeviceGroup) List(c *gin.Context) {
-	query := &admin.SortedPageQuery{}
+	query := &admin.GroupQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -93,6 +94,9 @@ func (ct *DeviceGroup) List(c *gin.Context) {
 		return
 	}
 	res, err := service.AllService.GroupService.DeviceGroupListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+		if query.Name != "" {
+			tx.Where("name like ?", "%"+query.Name+"%")
+		}
 		tx.Clauses(order)
 	})
 	if err != nil {

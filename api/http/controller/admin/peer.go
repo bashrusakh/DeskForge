@@ -6,6 +6,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"strconv"
 	"time"
@@ -77,8 +78,11 @@ func (ct *Peer) Create(c *gin.Context) {
 // @Param page query int false "Page number for the peer list"
 // @Param page_size query int false "Number of peers per page"
 // @Param time_ago query int false "Last-online time offset filter"
+// @Param presence query string false "Heartbeat status: online, offline, unknown"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
+// @Param alias query string false "Alias filter"
+// @Param group_id query int false "Device group ID; 0 means ungrouped"
 // @Param uuids query string false "uuids "
 // @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
@@ -97,13 +101,15 @@ func (ct *Peer) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
+	snapshot := time.Now().Unix()
 	res, err := service.AllService.PeerService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+		query.ApplyPresence(tx, snapshot)
 		if query.TimeAgo > 0 {
-			lt := time.Now().Unix() - int64(query.TimeAgo)
+			lt := snapshot - int64(query.TimeAgo)
 			tx.Where("last_online_time < ?", lt)
 		}
 		if query.TimeAgo < 0 {
-			lt := time.Now().Unix() + int64(query.TimeAgo)
+			lt := snapshot + int64(query.TimeAgo)
 			tx.Where("last_online_time > ?", lt)
 		}
 		if query.Id != "" {
@@ -124,12 +130,17 @@ func (ct *Peer) List(c *gin.Context) {
 		if query.Alias != "" {
 			tx.Where("alias like ?", "%"+query.Alias+"%")
 		}
+		if query.GroupId != nil {
+			tx.Where("group_id = ?", *query.GroupId)
+		}
 		tx.Clauses(order)
 	})
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
+	res.SnapshotAt = snapshot
+	res.PresenceWindowSeconds = model.PeerPresenceWindowSeconds
 	response.Success(c, res)
 }
 

@@ -124,6 +124,7 @@ import { loadAllUsers } from '@/global'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
+import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '@/utils/dashboardSnapshots.mjs'
 
@@ -149,14 +150,14 @@ export default defineComponent({
       readDashboardLogs)
 
     const connectNative = () => {
-      const id = quickId.value.trim()
+      const id = normalizeDeviceId(quickId.value)
       if (id) {
         connectByClient(id)
       }
     }
 
     const openWebClient = () => {
-      const id = quickId.value.trim()
+      const id = normalizeDeviceId(quickId.value)
       if (id && webClientEnabled.value) {
         // web client is served by this same Go API → use the origin the user is on,
         // not the configured api-server (which may be loopback). See ConfigJs.
