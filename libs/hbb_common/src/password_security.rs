@@ -115,20 +115,18 @@ fn is_encrypted(v: &[u8]) -> bool {
     }
 }
 
-pub fn encrypt_str_or_original(s: &str, version: &str, max_len: usize) -> String {
+pub fn encrypt_str_or_original(s: &str, version: &str, max_len: usize) -> Result<String, ()> {
     if is_encrypted(s.as_bytes()) {
         log::error!("Duplicate encryption!");
-        return s.to_owned();
+        return Ok(s.to_owned());
     }
     if s.chars().count() > max_len {
-        return String::default();
+        return Ok(String::default());
     }
-    if version == "00" {
-        if let Ok(s) = encrypt(s.as_bytes()) {
-            return version.to_owned() + &s;
-        }
+    if version == "00" && !s.is_empty() {
+        return encrypt(s.as_bytes()).map(|encrypted| version.to_owned() + &encrypted);
     }
-    s.to_owned()
+    Ok(s.to_owned())
 }
 
 // String: password
@@ -158,22 +156,21 @@ pub fn decrypt_str_or_original(s: &str, current_version: &str) -> (String, bool,
     )
 }
 
-pub fn encrypt_vec_or_original(v: &[u8], version: &str, max_len: usize) -> Vec<u8> {
+pub fn encrypt_vec_or_original(v: &[u8], version: &str, max_len: usize) -> Result<Vec<u8>, ()> {
     if is_encrypted(v) {
         log::error!("Duplicate encryption!");
-        return v.to_owned();
+        return Ok(v.to_owned());
     }
     if v.len() > max_len {
-        return vec![];
+        return Ok(vec![]);
     }
-    if version == "00" {
-        if let Ok(s) = encrypt(v) {
-            let mut version = version.to_owned().into_bytes();
-            version.append(&mut s.into_bytes());
-            return version;
-        }
+    if version == "00" && !v.is_empty() {
+        let encrypted = encrypt(v)?;
+        let mut result = version.as_bytes().to_vec();
+        result.extend(encrypted.into_bytes());
+        return Ok(result);
     }
-    v.to_owned()
+    Ok(v.to_owned())
 }
 
 // Vec<u8>: password
@@ -214,7 +211,9 @@ fn decrypt(v: &[u8]) -> Result<Vec<u8>, ()> {
 }
 
 pub fn symmetric_crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>, ()> {
-    let uuid = crate::get_uuid();
+    let uuid = crate::get_uuid().map_err(|err| {
+        log::error!("Failed to obtain password encryption key: {err}");
+    })?;
     let mut keybuf = uuid.clone();
     keybuf.resize(secretbox::KEYBYTES, 0);
     let key = secretbox::Key::from_bytes(&keybuf).map_err(|_| ())?;
@@ -295,7 +294,7 @@ mod test {
 
         println!("test str");
         let data = "1ü1111";
-        let encrypted = encrypt_str_or_original(data, version, max_len);
+        let encrypted = encrypt_str_or_original(data, version, max_len).unwrap();
         let (decrypted, succ, store) = decrypt_str_or_original(&encrypted, version);
         println!("data: {data}");
         println!("encrypted: {encrypted}");
@@ -308,13 +307,13 @@ mod test {
         assert!(store);
         assert!(!decrypt_str_or_original(&decrypted, version).1);
         assert_eq!(
-            encrypt_str_or_original(&encrypted, version, max_len),
+            encrypt_str_or_original(&encrypted, version, max_len).unwrap(),
             encrypted
         );
 
         println!("test vec");
         let data: Vec<u8> = "1ü1111".as_bytes().to_vec();
-        let encrypted = encrypt_vec_or_original(&data, version, max_len);
+        let encrypted = encrypt_vec_or_original(&data, version, max_len).unwrap();
         let (decrypted, succ, store) = decrypt_vec_or_original(&encrypted, version);
         println!("data: {data:?}");
         println!("encrypted: {encrypted:?}");
@@ -327,7 +326,7 @@ mod test {
         assert!(store);
         assert!(!decrypt_vec_or_original(&decrypted, version).1);
         assert_eq!(
-            encrypt_vec_or_original(&encrypted, version, max_len),
+            encrypt_vec_or_original(&encrypted, version, max_len).unwrap(),
             encrypted
         );
 
@@ -388,7 +387,7 @@ mod test {
                 data.push(rng.gen_range(0..255));
             }
             let start: Instant = Instant::now();
-            let encrypted = encrypt_vec_or_original(&data, version, len);
+            let encrypted = encrypt_vec_or_original(&data, version, len).unwrap();
             assert_ne!(data, decrypted);
             let t1 = start.elapsed();
             let start = Instant::now();
@@ -445,9 +444,9 @@ mod test {
         // Real encrypted data should be detected
         let version = "00";
         let max_len = 128;
-        let encrypted_str = encrypt_str_or_original("1", version, max_len);
+        let encrypted_str = encrypt_str_or_original("1", version, max_len).unwrap();
         assert!(is_encrypted(encrypted_str.as_bytes()));
-        let encrypted_vec = encrypt_vec_or_original(b"1", version, max_len);
+        let encrypted_vec = encrypt_vec_or_original(b"1", version, max_len).unwrap();
         assert!(is_encrypted(&encrypted_vec));
 
         // Original unencrypted data should not be detected as encrypted
@@ -462,7 +461,7 @@ mod test {
         let version = "00";
         let max_len = 128;
 
-        let encrypted_str = encrypt_str_or_original("1", version, max_len);
+        let encrypted_str = encrypt_str_or_original("1", version, max_len).unwrap();
         let decoded = BASE64
             .decode(&encrypted_str.as_bytes()[VERSION_LEN..])
             .unwrap();
@@ -471,7 +470,7 @@ mod test {
             "decoded encrypted payload must be at least MACBYTES"
         );
 
-        let encrypted_vec = encrypt_vec_or_original(b"1", version, max_len);
+        let encrypted_vec = encrypt_vec_or_original(b"1", version, max_len).unwrap();
         let decoded = BASE64.decode(&encrypted_vec[VERSION_LEN..]).unwrap();
         assert!(
             decoded.len() >= secretbox::MACBYTES,
@@ -503,7 +502,7 @@ mod test {
         use super::*;
 
         let data = b"test password 123";
-        let uuid = crate::get_uuid();
+        let uuid = crate::get_uuid().unwrap();
         let mut keybuf = uuid.clone();
         keybuf.resize(secretbox::KEYBYTES, 0);
         let key = secretbox::Key::from_bytes(&keybuf).unwrap();
@@ -517,7 +516,7 @@ mod test {
     fn test_decrypt_legacy_payload_starting_with_v1_marker() {
         use super::*;
 
-        let mut keybuf = crate::get_uuid();
+        let mut keybuf = crate::get_uuid().unwrap();
         keybuf.resize(secretbox::KEYBYTES, 0);
         let key = secretbox::Key::from_bytes(&keybuf).unwrap();
         let nonce = secretbox::Nonce::from_bytes([0; secretbox::NONCEBYTES]);
@@ -548,7 +547,7 @@ mod test {
         use super::*;
 
         let data = "test password 123";
-        let uuid = crate::get_uuid();
+        let uuid = crate::get_uuid().unwrap();
         let mut keybuf = uuid.clone();
         keybuf.resize(secretbox::KEYBYTES, 0);
         let key = secretbox::Key::from_bytes(&keybuf).unwrap();
@@ -568,7 +567,7 @@ mod test {
         use super::*;
 
         let data = b"test password 123";
-        let uuid = crate::get_uuid();
+        let uuid = crate::get_uuid().unwrap();
         let mut keybuf = uuid.clone();
         keybuf.resize(secretbox::KEYBYTES, 0);
         let key = secretbox::Key::from_bytes(&keybuf).unwrap();
@@ -589,8 +588,8 @@ mod test {
     fn test_decrypt_with_pk_fallback() {
         use super::*;
 
-        let uuid = crate::get_uuid();
-        let pk = crate::config::Config::get_key_pair().1;
+        let uuid = crate::get_uuid().unwrap();
+        let pk = crate::config::Config::get_key_pair().unwrap().1;
 
         // Ensure uuid != pk, otherwise fallback branch won't be tested
         if uuid == pk {
@@ -621,8 +620,8 @@ mod test {
     fn test_decrypt_v1_with_pk_fallback() {
         use super::*;
 
-        let uuid = crate::get_uuid();
-        let pk = crate::config::Config::get_key_pair().1;
+        let uuid = crate::get_uuid().unwrap();
+        let pk = crate::config::Config::get_key_pair().unwrap().1;
 
         if uuid == pk {
             eprintln!("skip: uuid == pk, fallback branch won't be tested");
