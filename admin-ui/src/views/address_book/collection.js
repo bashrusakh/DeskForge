@@ -60,13 +60,24 @@ export function useRepositories (api_type = 'my') {
     Object.assign(formData, createCollectionForm(api_type))
     formVisible.value = true
   }
+  const submitting = ref(false)
   const submit = async () => {
-    const api = formData.id ? apis[api_type].update : apis[api_type].create
-    const res = await api(formData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    if (submitting.value) return
+    if (!formData.name?.trim()) {
+      ElMessage.warning(T('ParamRequired', { param: T('Name') }))
+      return
+    }
+    submitting.value = true
+    try {
+      const api = formData.id ? apis[api_type].update : apis[api_type].create
+      const res = await api({ ...formData }).catch(() => false)
+      if (res?.code === 0) {
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      submitting.value = false
     }
   }
   return {
@@ -77,6 +88,7 @@ export function useRepositories (api_type = 'my') {
     del,
     formVisible,
     formData,
+    submitting,
     toEdit,
     toAdd,
     submit,
