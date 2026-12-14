@@ -64,7 +64,7 @@ These were obtained without changing the language split:
   `go.mod`/`go.work`/`go.work.sum`; the `api` module builds standalone.
 - **npm lockfile:** `admin-ui/package-lock.json` `packages` entries went
   265 → 187 (`29fec83`) → 182 (`f09b2be`, clipboard package replaced by the
-  native API) → 176 (`cbacd9f`, HEAD).
+  native API) → 176 (`cbacd9f`; unchanged at HEAD).
 - **Dummy DB gone:** `de09a83` converted the four compile-time sqlx macros
   to runtime queries and `dd6bf40` removed the dummy-DB/`DATABASE_URL`
   build steps from CI and the Dockerfile; Rust check/test no longer need a
@@ -89,6 +89,9 @@ actual throughput before any decision. Assumptions common to the ranges:
 engineers already familiar with this codebase; the existing Rust/Go test
 fixtures and interop harness are available; no new product features during a
 port; the RustDesk client (Rust) stays unchanged in every option.
+The effort ranges include integration and multi-client regression
+contingency beyond the raw line-rate basis; line count ÷ rate is a floor,
+not the quoted range.
 
 | Option | Effort (engineer-months) | Confidence | Basis |
 | --- | --- | --- | --- |
