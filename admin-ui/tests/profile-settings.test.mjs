@@ -13,11 +13,14 @@ const setup = (overrides = {}) => {
     closed: false, opener: {}, location: { replace: url => { popup.url = url } },
     close: () => { popup.closed = true },
   }
+  const listeners = new Map()
+  let mount, unmount
   const context = {
     ref: value => ({ value }),
     reactive: value => value,
     computed: getter => ({ get value() { return getter() } }),
-    onMounted: () => {},
+    onMounted: fn => { mount = fn },
+    onBeforeUnmount: fn => { unmount = fn },
     useUserStore: () => store,
     updateCurrent: async payload => { calls.saves.push(payload); return { code: 0 } },
     myOauth: async () => { calls.loads++; return { code: 0, data: [] } },
@@ -25,13 +28,17 @@ const setup = (overrides = {}) => {
     unbind: async data => { calls.unbinds.push(data.op); return { code: 0 } },
     ElMessage: { success: text => calls.success.push(text), error: text => calls.errors.push(text) },
     ElMessageBox: { confirm: async () => true },
-    window: { open: () => popup },
+    window: {
+      open: () => popup,
+      addEventListener: (name, fn) => { listeners.set(name, fn) },
+      removeEventListener: (name, fn) => { if (listeners.get(name) === fn) listeners.delete(name) },
+    },
     URL,
     T: key => key,
     ...overrides,
   }
-  const state = vm.runInNewContext(script + '\n;({profileForm, dirty, saving, savedProfile, saveProfile, oidcData, oidcLoading, oidcError, busyProvider, getMyOauth, refreshProviders, toBind, toUnBind})', context)
-  return { ...state, calls, popup, store }
+  const state = vm.runInNewContext(script + '\n;({profileForm, dirty, saving, savedProfile, saveProfile, oidcData, oidcInitialized, oidcLoading, oidcError, busyProvider, getMyOauth, refreshProviders, toBind, toUnBind})', context)
+  return { ...state, calls, popup, store, mount, unmount, listeners }
 }
 
 test('profile saves only real changes and locks duplicate submissions', async () => {
@@ -128,6 +135,21 @@ test('provider binding opens in the click gesture, detaches opener and closes on
   await blocked.toBind({ op: 'github', status: 0 })
   assert.equal(blocked.calls.binds.length, 0)
   assert.deepEqual(blocked.calls.errors, ['ProfilePopupBlocked'])
+})
+
+test('initial provider state is loading and returning to the window reloads actual bindings', async () => {
+  let response = { code: 0, data: [{ op: 'github', status: 0 }] }
+  const s = setup({ myOauth: async () => response })
+  assert.equal(s.oidcInitialized.value, false)
+  assert.match(source, /v-if="!oidcInitialized \|\| oidcLoading"/)
+  await s.mount()
+  assert.equal(s.oidcInitialized.value, true)
+  assert.equal(s.oidcData.value[0].status, 0)
+  response = { code: 0, data: [{ op: 'github', status: 1 }] }
+  await s.listeners.get('focus')()
+  assert.equal(s.oidcData.value[0].status, 1)
+  s.unmount()
+  assert.equal(s.listeners.has('focus'), false)
 })
 
 test('profile keeps the existing MFA component and distinguishes first password', () => {

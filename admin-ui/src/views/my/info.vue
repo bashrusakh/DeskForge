@@ -31,7 +31,7 @@
         <el-button :loading="oidcLoading" :disabled="busyProvider !== null" @click="refreshProviders">{{ T('Refresh') }}</el-button>
       </template>
       <p class="profile-help">{{ T('ProfileProviderRecentLogin') }}</p>
-      <p v-if="oidcLoading" role="status" class="profile-help">{{ T('ProfileProvidersLoading') }}</p>
+      <p v-if="!oidcInitialized || oidcLoading" role="status" class="profile-help">{{ T('ProfileProvidersLoading') }}</p>
       <div v-else-if="oidcError" role="alert" class="profile-help">{{ T('ProfileProvidersError') }}</div>
       <data-table v-else :data="oidcData" row-key="op"
                   :empty-title="T('ProfileNoProviders')" :empty-description="T('ProfileNoProvidersHelp')"
@@ -62,7 +62,7 @@
 <script setup>
 import changePwdDialog from '@/components/changePwdDialog.vue'
 import MfaSettings from '@/components/MfaSettings.vue'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useUserStore } from '@/store/user'
 import { bind, unbind } from '@/api/oauth'
 import { myOauth, updateCurrent } from '@/api/user'
@@ -109,6 +109,7 @@ const saveProfile = async () => {
 }
 
 const oidcData = ref([])
+const oidcInitialized = ref(false)
 const oidcLoading = ref(false)
 const oidcError = ref(false)
 const busyProvider = ref(null)
@@ -128,13 +129,20 @@ const getMyOauth = async () => {
     }
     oidcData.value = rows
   } finally {
+    oidcInitialized.value = true
     oidcLoading.value = false
   }
 }
 const refreshProviders = () => {
   if (busyProvider.value === null) return getMyOauth()
 }
-onMounted(getMyOauth)
+// The OAuth callback runs in a separate window. Read authoritative state
+// again when the user returns; do not infer success from the popup closing.
+onMounted(() => {
+  window.addEventListener('focus', refreshProviders)
+  return getMyOauth()
+})
+onBeforeUnmount(() => window.removeEventListener('focus', refreshProviders))
 
 const providerActionsBlocked = () => oidcLoading.value || oidcError.value || busyProvider.value !== null
 const toBind = async (row) => {
