@@ -2052,5 +2052,17 @@
   },
   "MFARegenerateNotice": {
     "One": "Replace all existing recovery codes? This signs out all API sessions."
+  },
+  "ABSelectedDevices": {
+    "One": "Selected devices: {count}"
+  },
+  "ABMultipleOwnersDestination": {
+    "One": "The device will be added to the personal address book of each of the {count} selected users, without tags."
+  },
+  "ABBatchResult": {
+    "One": "Created: {created}; already present: {skipped}; failed: {failed}."
+  },
+  "ABBatchUnknownResult": {
+    "One": "The server did not report batch results. Refresh the address book before retrying."
   }
 }
