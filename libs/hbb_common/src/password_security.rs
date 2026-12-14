@@ -204,15 +204,16 @@ fn encrypt(v: &[u8]) -> Result<String, ()> {
 
 fn decrypt(v: &[u8]) -> Result<Vec<u8>, ()> {
     if !v.is_empty() {
-        BASE64.decode(v).map_err(|_| ()).and_then(|v| symmetric_crypt(&v, false))
+        BASE64
+            .decode(v)
+            .map_err(|_| ())
+            .and_then(|v| symmetric_crypt(&v, false))
     } else {
         Err(())
     }
 }
 
 pub fn symmetric_crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>, ()> {
-
-
     let uuid = crate::get_uuid();
     let mut keybuf = uuid.clone();
     keybuf.resize(secretbox::KEYBYTES, 0);
@@ -349,8 +350,7 @@ mod test {
         // When decoded length reaches MACBYTES, it is treated as encrypted-like
         // and should not trigger repeated store.
         let exact_mac = vec![0u8; libsodium_rs::crypto_secretbox::MACBYTES];
-        let exact_mac_b64 =
-            BASE64.encode(&exact_mac);
+        let exact_mac_b64 = BASE64.encode(&exact_mac);
         let data = format!("00{exact_mac_b64}");
         let (_, succ, store) = decrypt_str_or_original(&data, version);
         assert!(!succ);
@@ -398,7 +398,6 @@ mod test {
     fn test_is_encrypted() {
         use super::*;
 
-
         // Empty data should not be considered encrypted
         assert!(!is_encrypted(b""));
         assert!(!is_encrypted(b"0"));
@@ -440,12 +439,13 @@ mod test {
     fn test_encrypted_payload_min_len_macbytes() {
         use super::*;
 
-
         let version = "00";
         let max_len = 128;
 
         let encrypted_str = encrypt_str_or_original("1", version, max_len);
-        let decoded = BASE64.decode(&encrypted_str.as_bytes()[VERSION_LEN..]).unwrap();
+        let decoded = BASE64
+            .decode(&encrypted_str.as_bytes()[VERSION_LEN..])
+            .unwrap();
         assert!(
             decoded.len() >= secretbox::MACBYTES,
             "decoded encrypted payload must be at least MACBYTES"
@@ -482,7 +482,6 @@ mod test {
     fn test_decrypt_legacy_zero_nonce_payload() {
         use super::*;
 
-
         let data = b"test password 123";
         let uuid = crate::get_uuid();
         let mut keybuf = uuid.clone();
@@ -497,7 +496,6 @@ mod test {
     #[test]
     fn test_decrypt_legacy_payload_starting_with_v1_marker() {
         use super::*;
-
 
         let mut keybuf = crate::get_uuid();
         keybuf.resize(secretbox::KEYBYTES, 0);
@@ -529,7 +527,6 @@ mod test {
     fn test_decrypt_legacy_string_does_not_request_store() {
         use super::*;
 
-
         let data = "test password 123";
         let uuid = crate::get_uuid();
         let mut keybuf = uuid.clone();
@@ -549,7 +546,6 @@ mod test {
     #[test]
     fn test_decrypt_legacy_vec_does_not_request_store() {
         use super::*;
-
 
         let data = b"test password 123";
         let uuid = crate::get_uuid();
@@ -604,7 +600,6 @@ mod test {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn test_decrypt_v1_with_pk_fallback() {
         use super::*;
-
 
         let uuid = crate::get_uuid();
         let pk = crate::config::Config::get_key_pair().1;

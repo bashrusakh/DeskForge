@@ -1,5 +1,5 @@
-use sha2::{Digest, Sha256};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use sha2::{Digest, Sha256};
 
 use crate::{
     log,
@@ -76,16 +76,12 @@ fn encrypt_permanent_password_storage(storage: &str) -> Option<String> {
         return None;
     }
     let encrypted = symmetric_crypt(storage.as_bytes(), true).ok()?;
-    Some(
-        PERMANENT_PASSWORD_ENC_VERSION.to_owned()
-            + &BASE64.encode(encrypted),
-    )
+    Some(PERMANENT_PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(encrypted))
 }
 
 pub(super) fn decrypt_permanent_password_str_or_original(storage: &str) -> (String, bool, bool) {
     if storage.len() > VERSION_LEN && storage.starts_with(PERMANENT_PASSWORD_ENC_VERSION) {
-        if let Ok(decoded) = BASE64.decode(
-            &storage.as_bytes()[VERSION_LEN..]) {
+        if let Ok(decoded) = BASE64.decode(&storage.as_bytes()[VERSION_LEN..]) {
             if let Ok(v) = symmetric_crypt(&decoded, false) {
                 return (String::from_utf8_lossy(&v).to_string(), true, false);
             }
@@ -358,8 +354,8 @@ mod tests {
     #[test]
     fn test_invalid_current_version_storage_is_not_usable_for_auth() {
         let encrypted = symmetric_crypt(b"not-a-hash", true).unwrap();
-        let encrypted_non_hash = PERMANENT_PASSWORD_ENC_VERSION.to_owned()
-            + &BASE64.encode(encrypted);
+        let encrypted_non_hash =
+            PERMANENT_PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(encrypted);
 
         assert!(!local_permanent_password_storage_is_usable_for_auth(
             &encrypted_non_hash,
@@ -397,8 +393,7 @@ mod tests {
     #[test]
     fn test_password_is_empty_or_not_hashed_treats_locked_00_storage_as_hashed() {
         let invalid_payload = vec![42u8; libsodium_rs::crypto_secretbox::MACBYTES + 1];
-        let locked_storage = PASSWORD_ENC_VERSION.to_owned()
-            + &BASE64.encode(invalid_payload);
+        let locked_storage = PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(invalid_payload);
 
         assert!(!password_is_empty_or_not_hashed(&locked_storage));
     }

@@ -2,11 +2,11 @@ use crate::{bail, bytes_codec::BytesCodec, config::Socks5Server, proxy::Proxy, R
 use anyhow::Context as AnyhowCtx;
 use bytes::{BufMut, Bytes, BytesMut};
 use futures::{SinkExt, StreamExt};
-use protobuf::Message;
 use libsodium_rs::{
     crypto_box as box_, crypto_generichash as generichash,
     crypto_secretbox::{self as secretbox, Key, Nonce},
 };
+use protobuf::Message;
 use std::{
     io::{self, Error, ErrorKind},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},

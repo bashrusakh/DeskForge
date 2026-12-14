@@ -27,11 +27,11 @@ pub use futures_util;
 pub mod config;
 pub mod mem;
 pub use lazy_static;
+pub use libsodium_rs;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use mac_address;
 pub use rand;
 pub use regex;
-pub use libsodium_rs;
 pub use tokio_socks;
 pub use tokio_socks::IntoTargetAddr;
 pub use tokio_socks::TargetAddr;

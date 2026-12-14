@@ -10,13 +10,13 @@ use std::{
 };
 
 use anyhow::{anyhow, Result};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use libsodium_rs::crypto_sign as sign;
 use rand::Rng;
 use regex::Regex;
 use serde as de;
 use serde_derive::{Deserialize, Serialize};
 use serde_json;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use libsodium_rs::crypto_sign as sign;
 
 mod permanent_password;
 
@@ -1929,8 +1929,7 @@ impl PeerConfig {
                         .to_owned();
 
                     let id_decoded_string = if id.starts_with("base64_") && id.len() != 7 {
-                        let id_decoded =
-                            BASE64.decode(&id[7..]).unwrap_or_default();
+                        let id_decoded = BASE64.decode(&id[7..]).unwrap_or_default();
                         String::from_utf8_lossy(&id_decoded).as_ref().to_owned()
                     } else {
                         id
@@ -3241,14 +3240,13 @@ mod tests {
     fn test_validate_or_decrypt_rejects_corrupted_00_permanent_password_storage() {
         let legacy_storage =
             encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN);
-        let mut invalid_payload = BASE64.decode(
-            &legacy_storage.as_bytes()[PASSWORD_ENC_VERSION.len()..])
-        .unwrap();
+        let mut invalid_payload = BASE64
+            .decode(&legacy_storage.as_bytes()[PASSWORD_ENC_VERSION.len()..])
+            .unwrap();
         *invalid_payload.last_mut().unwrap() ^= 1;
 
         let mut cfg = Config::default();
-        cfg.password = PASSWORD_ENC_VERSION.to_owned()
-            + &BASE64.encode(invalid_payload);
+        cfg.password = PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(invalid_payload);
         cfg.salt = "salt123".to_owned();
 
         assert!(Config::validate_or_decrypt_permanent_password_storage(&mut cfg).is_err());
@@ -3271,8 +3269,8 @@ mod tests {
         let mut cfg = Config::default();
         let invalid_payload =
             crate::password_security::symmetric_crypt(b"not-a-hash", true).unwrap();
-        let invalid_storage = PERMANENT_PASSWORD_ENC_VERSION.to_owned()
-            + &BASE64.encode(invalid_payload);
+        let invalid_storage =
+            PERMANENT_PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(invalid_payload);
         cfg.password = invalid_storage.clone();
         cfg.id = "123456789".to_owned();
 
@@ -3426,14 +3424,14 @@ mod tests {
     #[test]
     fn test_permanent_password_sync_rejects_non_current_storage_payloads() {
         let invalid_payload = vec![42u8; libsodium_rs::crypto_secretbox::MACBYTES + 1];
-        let invalid_storage = PERMANENT_PASSWORD_ENC_VERSION.to_owned()
-            + &BASE64.encode(invalid_payload);
+        let invalid_storage =
+            PERMANENT_PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(invalid_payload);
         let encrypted_legacy_plaintext =
             encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN);
 
         let encrypted = crate::password_security::symmetric_crypt(b"not-a-hash", true).unwrap();
-        let encrypted_non_hash = PERMANENT_PASSWORD_ENC_VERSION.to_owned()
-            + &BASE64.encode(encrypted);
+        let encrypted_non_hash =
+            PERMANENT_PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(encrypted);
         for storage in [
             "00secret",
             &encrypted_legacy_plaintext,

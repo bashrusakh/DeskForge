@@ -31,7 +31,10 @@ fn legacy_secretbox_ciphertext() {
         bin2hex(&ciphertext),
         "e30183eb891c524016dd60c10630d8041a9a4b2481a5d077de1cec5105ff2be33bc72fb3e55146"
     );
-    assert_eq!(crypto_secretbox::open(&ciphertext, &nonce, &key).unwrap(), MESSAGE);
+    assert_eq!(
+        crypto_secretbox::open(&ciphertext, &nonce, &key).unwrap(),
+        MESSAGE
+    );
     let mut invalid = ciphertext;
     invalid[0] ^= 1;
     assert!(crypto_secretbox::open(&invalid, &nonce, &key).is_err());
@@ -49,7 +52,10 @@ fn legacy_public_key_box_ciphertext() {
         bin2hex(&ciphertext),
         "3e6947f2104316f5422b294a0a946011a3ea73a04efafc21db8f87c5bfb89762c577a76bdc838d"
     );
-    assert_eq!(crypto_box::open(&ciphertext, &nonce, &sender_pk, &receiver_sk).unwrap(), MESSAGE);
+    assert_eq!(
+        crypto_box::open(&ciphertext, &nonce, &sender_pk, &receiver_sk).unwrap(),
+        MESSAGE
+    );
 }
 
 #[test]
