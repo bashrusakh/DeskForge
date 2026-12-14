@@ -219,7 +219,7 @@
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListResForBatchCreateAB.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
-          <directory-feedback :state="collectionListResForBatchCreateAB" @retry="getCollectionListForBatchCreateAB"/>
+          <directory-feedback :state="collectionListResForBatchCreateAB" @retry="retryBatchCollections"/>
         </el-form-item>
       </el-form>
     </app-dialog>
@@ -558,6 +558,9 @@
       return getCollectionListForBatchCreateAB()
     }
   }
+  const retryBatchCollections = () => {
+    if (ownerId(batchABFormData.value.user_id) !== null) return getCollectionListForBatchCreateAB()
+  }
   const toBatchAddToAB = () => {
     const ids = [...new Set(multipleSelection.value.map(i => i.row_id))]
     if (!ids.length || ids.some(id => ownerId(id) === null)) {
@@ -565,6 +568,7 @@
       return
     }
     getCollectionListForBatchCreateAB.reset()
+    collectionListQueryForBatchCreateAB.user_id = null
     batchABFormData.value = { collection_id: null, tags: [], peer_ids: ids, user_id: null }
     batchABFormVisible.value = true
     batchABForm.value?.clearValidate()
