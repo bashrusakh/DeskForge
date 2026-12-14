@@ -2,9 +2,10 @@
   <el-card class="simple-card" shadow="never">
     <template #header>
       <div class="card-header">
-        <span>RELAY_SERVERS</span>
+        <span>{{ T('CommandRelayServers') }}</span>
       </div>
     </template>
+    <p>{{ T('CommandRelayServersHelp') }}</p>
     <el-form :disabled="!canSend || saving || loading" @submit.prevent="save">
       <el-form-item>
         <el-input v-model="form.option"></el-input>

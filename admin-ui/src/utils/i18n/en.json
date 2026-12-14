@@ -2122,6 +2122,63 @@
   "MFARegenerateNotice": {
     "One": "Replace all existing recovery codes? This signs out all API sessions."
   },
+  "CommandAvailable": {
+    "One": "Available"
+  },
+  "CommandHelpMissing": {
+    "One": "No command help returned"
+  },
+  "CommandProbeFailed": {
+    "One": "Availability check failed"
+  },
+  "CommandCheckAvailability": {
+    "One": "Check availability"
+  },
+  "CommandMustLoginUnsupported": {
+    "One": "This ID server does not advertise must-login support."
+  },
+  "CommandBlocklist": {
+    "One": "Blocked IPs (BLOCK_LIST)"
+  },
+  "CommandBlacklist": {
+    "One": "Speed-limited IPs (BLACK_LIST)"
+  },
+  "CommandBlocklistHelp": {
+    "One": "Reject relay connections from these IPs."
+  },
+  "CommandBlacklistHelp": {
+    "One": "Apply the restricted relay speed to these IPs."
+  },
+  "CommandClearList": {
+    "One": "Clear list"
+  },
+  "CommandIpSeparator": {
+    "One": "Separate multiple IPs with |."
+  },
+  "CommandIpRequired": {
+    "One": "Enter IP addresses; use Clear list to remove all entries."
+  },
+  "CommandClearListConfirm": {
+    "One": "Remove every entry from {list}?"
+  },
+  "CommandRelayServers": {
+    "One": "Relay servers (RELAY_SERVERS)"
+  },
+  "CommandRelayServersHelp": {
+    "One": "Relay server addresses advertised by the ID server."
+  },
+  "CommandMustLogin": {
+    "One": "Require login (MUST_LOGIN)"
+  },
+  "CommandMustLoginHelp": {
+    "One": "Require clients to log in before connecting."
+  },
+  "CommandAlwaysRelay": {
+    "One": "Always use relay (ALWAYS_USE_RELAY)"
+  },
+  "CommandAlwaysRelayHelp": {
+    "One": "Use relay connections instead of direct connections."
+  },
   "ProfileSettings": {
     "One": "My profile"
   },
