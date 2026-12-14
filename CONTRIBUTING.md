@@ -94,19 +94,30 @@ Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 
 ## CI build order and cache
 
-The Build workflow runs Go, Rust, Admin UI and installer checks in parallel.
-The two native Docker platform jobs start only after all applicable checks pass;
-the matrix cancels unfinished peers on failure. CI gate requires successful checks
-or the explicitly classified documentation/config-only skip. The existing required
-Docker check names remain unchanged: failed prerequisites or intentional skips
-only run a lightweight status check, not a Docker build or an ARM64 runner.
+Pull requests classify changed paths and run the applicable Go, Rust, Admin UI,
+installer and native Docker checks in parallel. Unknown paths or unavailable
+history select full CI. Documentation-only changes do not build application
+images. Browser assets use AMD64 integration checks; Go/Rust native changes,
+npm build-tool changes and Docker/Compose changes retain both architectures.
+Test-only Go changes run Go checks. The classifier has regression tests.
 
-Docker builds read the platform-specific registry cache maintained by main and
-the GitHub Actions cache. Pull requests write only their own Actions cache.
-Main tests staged platform digests before promoting the multi-platform image;
-cache export is best effort, not a substitute for tests. The first run before
-the registry cache exists may be cold. Compare BuildKit cached operations and
-build/cache export durations on successive runs before assessing speedup.
+The existing required check names are preserved during rollout. CI gate verifies
+the classification and each applicable job, including explicit platform no-ops.
+After this workflow is merged and validated, use CI gate as the required status
+check. Do not remove the existing requirements before the new gate is available.
+
+Main pushes retain full source checks on the merged commit, then build and test
+each native image by digest before promoting the multi-platform manifest. One
+main run can execute while only the newest pending run is retained; the running
+publication is not cancelled. A daily scheduled run and manual dispatch run
+full validation without publishing. Existing protection against stale latest
+promotion remains in effect.
+
+Rust dependency/target cache is keyed by toolchain and manifests via rust-cache;
+workspace crates are not intentionally reused. Admin UI uses the npm download
+cache. Docker reads the existing per-platform registry and Actions layer caches;
+PRs write only their own Actions cache. Cache hits are not a substitute for tests.
+Compare cold and warm runs before estimating performance gains.
 
 ## Before Submitting
 

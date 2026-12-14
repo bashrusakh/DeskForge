@@ -25,16 +25,21 @@ on:
       - "install.sh"
       - "tests/**"
       - ".github/workflows/**"
+      - ".github/scripts/**"
+      - "renovate.json"
   # Required checks must run even for documentation-only pull requests.
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "27 3 * * *"
 
 permissions:
   contents: read
 
-# Cancel superseded PR runs without cancelling main-branch publication.
+# Cancel superseded PR runs. For main, allow one running and one newest pending
+# run (default concurrency queue); never interrupt an in-flight publication.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'publish-main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -42,40 +47,26 @@ jobs:
     name: Classify CI changes
     runs-on: ubuntu-latest
     outputs:
-      skip_app: ${{ steps.diff.outputs.skip_app }}
+      go: ${{ steps.diff.outputs.go }}
+      rust: ${{ steps.diff.outputs.rust }}
+      ui: ${{ steps.diff.outputs.ui }}
+      installer: ${{ steps.diff.outputs.installer }}
+      amd64: ${{ steps.diff.outputs.amd64 }}
+      arm64: ${{ steps.diff.outputs.arm64 }}
       validate_config: ${{ steps.diff.outputs.validate_config }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Test change classification
+        run: node --test .github/scripts/classify-ci.test.mjs
       - name: Classify changes
         id: diff
-        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -eu
-          # Unknown history or an empty diff: validate config and run full CI.
-          skip_app=true
-          validate_config=false
-          if [ -z "$BASE_SHA" ] || ! git merge-base --is-ancestor "$BASE_SHA" HEAD 2>/dev/null ||
-             ! git diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-paths" ||
-             [ ! -s "$RUNNER_TEMP/changed-paths" ]; then
-            skip_app=false
-            validate_config=true
-          else
-            while IFS= read -r -d '' path; do
-              case "$path" in
-                renovate.json) validate_config=true ;;
-                .github/workflows/build.yml) validate_config=true; skip_app=false ;;
-                README.md|CHANGELOG.md|CONTRIBUTING.md|AGENTS.md|docs/*.md) ;;
-                *) skip_app=false ;;
-              esac
-            done < "$RUNNER_TEMP/changed-paths"
-          fi
-          echo "skip_app=$skip_app" >> "$GITHUB_OUTPUT"
-          echo "validate_config=$validate_config" >> "$GITHUB_OUTPUT"
+          FULL_CI: ${{ github.event_name != 'pull_request' }}
+        run: node .github/scripts/classify-ci.mjs
 
   go:
     needs: changes
@@ -117,7 +108,7 @@ jobs:
           test -f renovate.json
           npx --yes --package renovate@45.30.1 -- renovate-config-validator --no-global renovate.json
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: ${{ needs.changes.outputs.skip_app != 'true' }}
+        if: ${{ needs.changes.outputs.go == 'true' }}
         with:
           go-version-file: api/go.mod
           cache: true
@@ -125,15 +116,15 @@ jobs:
             api/go.sum
             go.work.sum
       - run: go test ./...
-        if: ${{ needs.changes.outputs.skip_app != 'true' }}
+        if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go vet ./...
-        if: ${{ needs.changes.outputs.skip_app != 'true' }}
+        if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go build -o /tmp/deskforge-apimain ./cmd/apimain.go
-        if: ${{ needs.changes.outputs.skip_app != 'true' }}
+        if: ${{ needs.changes.outputs.go == 'true' }}
 
   installer:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.installer == 'true' }}
     name: Installer checks
     runs-on: ubuntu-24.04
     steps:
@@ -147,7 +138,7 @@ jobs:
 
   admin-ui:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
     name: Admin UI build
     runs-on: ubuntu-24.04
     defaults:
@@ -160,6 +151,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: admin-ui/package-lock.json
       - run: npm ci
       - run: npm run build
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -174,7 +167,7 @@ jobs:
 
   rust:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
     name: Rust checks
     runs-on: ubuntu-24.04
     env:
@@ -184,6 +177,11 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: server -> target
+          cache-workspace-crates: false
+          cache-bin: false
       - run: cargo fmt --all -- --check
         working-directory: server
       - run: cargo fmt --all -- --check
@@ -219,14 +217,13 @@ jobs:
         working-directory: server
 
   docker:
-    needs: [changes, go, installer, admin-ui, rust]
-    # Expand the matrix even on a failed prerequisite or doc-only PR so the
-    # existing required check names are always reported. Only actual builds
-    # need the native platform runner.
+    needs: changes
+    # Keep both existing required check names; unneeded platforms use a cheap
+    # status job, while actual builds and source checks run independently.
     if: ${{ !cancelled() && github.event_name != 'push' }}
     name: ${{ matrix.check_name }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - platform: amd64
@@ -237,38 +234,26 @@ jobs:
             runner: ubuntu-24.04-arm
             check_name: Docker ARM64 build and health
             image: deskforge:arm64-ci
-    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.skip_app == 'false' && needs.go.result == 'success' && needs.installer.result == 'success' && needs.admin-ui.result == 'success' && needs.rust.result == 'success' && matrix.runner || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs[matrix.platform] == 'true' && matrix.runner || 'ubuntu-24.04' }}
     steps:
-      - name: Require successful prerequisites
+      - name: Require successful classification
         env:
           CHANGES: ${{ needs.changes.result }}
-          SKIP_APP: ${{ needs.changes.outputs.skip_app }}
-          GO: ${{ needs.go.result }}
-          INSTALLER: ${{ needs.installer.result }}
-          ADMIN_UI: ${{ needs.admin-ui.result }}
-          RUST: ${{ needs.rust.result }}
+          BUILD_PLATFORM: ${{ needs.changes.outputs[matrix.platform] }}
         run: |
           set -eu
           test "$CHANGES" = success
-          test "$GO" = success
-          case "$SKIP_APP" in
-            true) expected=skipped ;;
-            false) expected=success ;;
-            *) exit 1 ;;
-          esac
-          for result in "$INSTALLER" "$ADMIN_UI" "$RUST"; do
-            test "$result" = "$expected"
-          done
+          case "$BUILD_PLATFORM" in true|false) ;; *) exit 1 ;; esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Verify native runner architecture
-        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
       - name: Set Rust build date
-        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         id: source-date
         run: |
           set -eu
@@ -276,9 +261,9 @@ jobs:
           test -n "$epoch"
           echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
       - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
-        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         with:
           context: .
           file: docker/Dockerfile
@@ -294,10 +279,10 @@ jobs:
             type=gha,scope=deskforge-${{ matrix.platform }}
           cache-to: type=gha,scope=deskforge-${{ matrix.platform }},mode=max,ignore-error=true
       - name: Verify image architecture
-        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         run: test "$(docker image inspect --format '{{.Architecture}}' '${{ matrix.image }}')" = '${{ matrix.platform }}'
       - name: Validate source Compose overlay
-        if: ${{ needs.changes.outputs.skip_app == 'false' && matrix.platform == 'amd64' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
         run: |
           set -eu
           cp .env.example .env
@@ -305,7 +290,7 @@ jobs:
           docker compose -f compose.yaml -f docker/compose.source.yaml config --quiet
           test "$(docker compose -f compose.yaml -f docker/compose.source.yaml config --services)" = rustdesk
       - name: Standalone Compose and HTTPS listener smoke test
-        if: ${{ needs.changes.outputs.skip_app == 'false' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         env:
           PLATFORM: ${{ matrix.platform }}
           IMAGE: ${{ matrix.image }}
@@ -315,7 +300,7 @@ jobs:
       # Chromium against the AMD64 image (deskforge:ci), so it stays on the
       # AMD64 matrix entry only.
       - name: Install Chromium browser test dependencies
-        if: ${{ needs.changes.outputs.skip_app == 'false' && matrix.platform == 'amd64' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/webclient-venv"
           "$RUNNER_TEMP/webclient-venv/bin/python" -m pip install playwright==1.66.0
@@ -324,7 +309,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends nginx
           fi
       - name: WebClient MFA browser integration
-        if: ${{ needs.changes.outputs.skip_app == 'false' && matrix.platform == 'amd64' }}
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
         timeout-minutes: 8
         run: |
           source "$RUNNER_TEMP/webclient-venv/bin/activate"
@@ -333,39 +318,54 @@ jobs:
   ci-gate:
     name: CI gate
     needs: [changes, go, installer, admin-ui, rust, docker]
-    if: ${{ always() && github.event_name != 'push' }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require all applicable checks
         env:
           CHANGES: ${{ needs.changes.result }}
-          SKIP_APP: ${{ needs.changes.outputs.skip_app }}
           GO: ${{ needs.go.result }}
           INSTALLER: ${{ needs.installer.result }}
-          ADMIN_UI: ${{ needs.admin-ui.result }}
+          UI: ${{ needs.admin-ui.result }}
           RUST: ${{ needs.rust.result }}
           DOCKER: ${{ needs.docker.result }}
+          RUN_GO: ${{ needs.changes.outputs.go }}
+          RUN_INSTALLER: ${{ needs.changes.outputs.installer }}
+          RUN_UI: ${{ needs.changes.outputs.ui }}
+          RUN_RUST: ${{ needs.changes.outputs.rust }}
+          RUN_AMD64: ${{ needs.changes.outputs.amd64 }}
+          RUN_ARM64: ${{ needs.changes.outputs.arm64 }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -eu
-          printf 'changes=%s skip_app=%s go=%s installer=%s admin_ui=%s rust=%s docker=%s\n' \
-            "$CHANGES" "$SKIP_APP" "$GO" "$INSTALLER" "$ADMIN_UI" "$RUST" "$DOCKER"
           test "$CHANGES" = success
-          test "$GO" = success
-          case "$SKIP_APP" in
-            true) expected=skipped ;;
-            false) expected=success ;;
-            *) exit 1 ;;
-          esac
-          for result in "$INSTALLER" "$ADMIN_UI" "$RUST"; do
-            test "$result" = "$expected"
+          for flag in "$RUN_GO" "$RUN_INSTALLER" "$RUN_UI" "$RUN_RUST" "$RUN_AMD64" "$RUN_ARM64"; do
+            case "$flag" in true|false) ;; *) exit 1 ;; esac
           done
-          # The Docker matrix reports success for an intentional doc/config skip.
-          test "$DOCKER" = success
+          # Go always performs the toolchain/configuration checks.
+          test "$GO" = success
+          check_result() {
+            if [ "$1" = true ]; then test "$2" = success; else test "$2" = skipped; fi
+          }
+          check_result "$RUN_INSTALLER" "$INSTALLER"
+          check_result "$RUN_UI" "$UI"
+          check_result "$RUN_RUST" "$RUST"
+          if [ "$EVENT" = push ]; then
+            # The full source suite is required before publication; native images
+            # are then built and tested exactly once on the final main commit.
+            for flag in "$RUN_GO" "$RUN_INSTALLER" "$RUN_UI" "$RUN_RUST" "$RUN_AMD64" "$RUN_ARM64"; do
+              test "$flag" = true
+            done
+            test "$DOCKER" = skipped
+          else
+            # Each platform reports success for an explicit, validated no-op.
+            test "$DOCKER" = success
+          fi
 
   publish-image-platform:
     name: Build and stage GHCR platform image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [go, installer, admin-ui, rust]
+    needs: [ci-gate]
     strategy:
       fail-fast: true
       matrix:
@@ -450,7 +450,6 @@ jobs:
       packages: write
     concurrency:
       group: publish-ghcr-${{ github.ref }}
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -529,9 +528,9 @@ jobs:
             while IFS= read -r -d '' path; do
               case "$path" in
                 api/*|admin-ui/*|server/*|libs/*|docker/*|.github/workflows/*|\
-                go.mod|go.work|go.work.sum|.dockerignore|Dockerfile|\
-                docker-compose.yml|docker-compose.yaml|compose.yml|compose.yaml|\
-                .env.example|install.sh)
+                go.mod|go.work|go.work.sum|rust-toolchain.toml|.node-version|.dockerignore|Dockerfile|\
+                docker-compose.yml|docker-compose.yaml|compose.yml|compose.yaml|compose.standalone.yaml|\
+                .env.example|install.sh|tests/*|.github/scripts/*)
                   changed_image_inputs=1
                   break
                   ;;
