@@ -7,8 +7,7 @@ import { oidcAuth, oidcQuery, verifyMFA } from '@/api/login'
 
 let pendingLogout = null
 
-export const useUserStore = defineStore({
-  id: 'user',
+export const useUserStore = defineStore('user', {
   state: () => ({
     id: 0,
     has_local_password: null,
