@@ -87,7 +87,7 @@ COPY api ./
 # compiler and libc; namespace GOCACHE by their installed package versions.
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    cgo_key="$(apk info -v gcc musl musl-dev | sort | sha256sum | cut -d ' ' -f 1)" && \
+    cgo_key="$(apk info -v | sort | sha256sum | cut -d ' ' -f 1)" && \
     CGO_ENABLED=1 GOOS=linux GOCACHE="/root/.cache/go-build/$cgo_key" \
       go build -mod=readonly -ldflags "-s -w" -o apimain ./cmd/apimain.go
 
@@ -96,7 +96,9 @@ FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d7
 WORKDIR /build/admin-ui
 COPY admin-ui/package*.json ./
 RUN npm ci
-COPY admin-ui/ ./
+COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/jsconfig.json admin-ui/vite.config.js ./
+COPY admin-ui/src ./src
+COPY admin-ui/public ./public
 RUN npm run build
 
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)

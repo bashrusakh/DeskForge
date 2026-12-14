@@ -129,8 +129,13 @@ manifest; real local crates and generated protobuf/version sources are rebuilt.
 Go Docker module and compiler mounts are restored by buildkit-cache-dance and
 saved with a stable per-platform dependency key (not a per-commit key).
 The CGO cache is further namespaced by installed compiler/libc versions.
-The AMD64 browser test caches Playwright downloads, installs only Chromium
-headless shell, and installs system dependencies only if its launch probe fails.
+The AMD64 browser test uses Chrome and nginx already installed on the hosted
+runner, logs the browser version, and caches Python package downloads. Local
+browser tests still default to Playwright's bundled Chromium; CI pins Playwright
+but follows the hosted runner's Chrome version. No browser/CDN or apt download
+is needed in CI.
+Docker excludes Go unit tests, Admin UI tests and known non-build files from
+its context. Vite copies its explicit config, public assets and source.
 Cache hits are not a substitute for tests. Compare cold and warm
 runs before estimating performance gains.
 

@@ -12,3 +12,12 @@ rustdesk-cache/
 *.dll
 offline-kit/artifacts/
 .ci-cache/
+
+# CI-only files are not inputs to the application image.
+api/**/*_test.go
+!api/resources/**/*_test.go
+admin-ui/tests/
+api/README.md
+admin-ui/README.md
+api/build.sh
+api/build.bat
