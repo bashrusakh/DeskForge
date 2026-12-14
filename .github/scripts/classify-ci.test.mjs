@@ -102,7 +102,7 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
   const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
   assert.ok(docker);
   assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, rust]'));
-  assert.ok(docker.includes("!cancelled() && github.event_name != 'push'"));
+  assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main')"));
   for (const job of ['changes', 'go']) {
     assert.ok(docker.includes("needs." + job + ".result == 'success'"));
   }
@@ -152,4 +152,19 @@ test('superseded release skips both native builds and publish, never accepts fai
   assert.ok(workflow.includes('test "$PUBLISH" = skipped'));
   assert.ok(workflow.includes('server -> target\n            libs/hbb_common -> target'));
   assert.ok(!workflow.includes('run: cargo check --locked'));
+});
+
+
+test('latest-wins release concurrency includes explicit main-only manual publish', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const release = "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main'";
+  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + release + ") }}"));
+  assert.ok(workflow.includes("(" + release + ") && 'publish-main' || github.run_id"));
+  assert.ok(workflow.includes('type: boolean\n        default: false'));
+  assert.ok(workflow.includes("inputs.publish && github.ref != 'refs/heads/main'"));
+  for (const job of ['publish-image-platform', 'publish-image', 'publish-verdict']) {
+    const block = workflow.split('\n  ' + job + ':\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+    assert.ok(block?.includes(release));
+  }
+  assert.ok(workflow.includes('RELEASE: ${{ ' + release + ' }}'));
 });

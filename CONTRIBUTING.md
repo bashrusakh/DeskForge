@@ -117,15 +117,17 @@ check. Do not remove the existing requirements before the new gate is available.
 Main pushes (except known metadata/Renovate-only changes) retain full source
 checks on the merged commit, then build and test
 each native image by digest, including AMD64 browser tests, before promoting
-the multi-platform manifest. One
-main run can execute while only the newest pending run is retained; the running
-publication is not cancelled. After source checks, a freshness guard skips both
-native builds if newer image inputs exist on main; metadata-only commits do not
-supersede a release. If a newer commit arrives during the native build, the
-tested SHA manifest can still be published, but latest is rechecked before
-promotion. The publication verdict accepts only the explicit superseded
-no-op or successful publication. Manual dispatch runs full validation without
-publishing; scheduled CI is disabled.
+the multi-platform manifest. Latest wins: a newer release run cancels the
+previous running/pending release, including compilation and publication steps.
+The previous tested latest remains available until a verified multi-platform
+manifest replaces it. Intermediate commits need not receive SHA tags. After
+source checks, a freshness guard skips superseded native builds; metadata-only
+commits do not trigger a replacement release. Freshness is checked again before
+latest promotion. Cancellation can leave staged digests or a verified SHA tag
+without latest promotion; continuous merges can delay releases and interrupt
+cache exports. To retry, dispatch Build on main with publish=true, not an old
+run's re-run button. Manual dispatch defaults to validation without publication;
+publication is rejected outside main. Scheduled CI is disabled.
 
 Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
 suite). Both server/target and libs/hbb_common/target are cached by rust-cache;

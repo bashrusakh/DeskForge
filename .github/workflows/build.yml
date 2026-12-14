@@ -22,15 +22,19 @@ on:
   # Required checks must run even for documentation-only pull requests.
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish tested Docker images from main
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# Cancel superseded PR runs. For main, allow one running and one newest pending
-# run (default concurrency queue); never interrupt an in-flight publication.
+# Cancel superseded PR runs and releases. Manual validation is independent.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'publish-main' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') && 'publish-main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
 
 jobs:
   changes:
@@ -49,6 +53,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Reject publication outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main' }}
+        run: exit 1
       - name: Test change classification
         run: |
           node --test .github/scripts/classify-ci.test.mjs
@@ -215,7 +222,7 @@ jobs:
     # Run both native image jobs only after all applicable source checks pass.
     # Explicitly accept skipped checks only for unselected components.
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' &&
+      ${{ !cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') &&
           needs.changes.result == 'success' && needs.go.result == 'success' &&
           ((needs.changes.outputs.installer == 'true' && needs.installer.result == 'success') ||
            (needs.changes.outputs.installer == 'false' && needs.installer.result == 'skipped')) &&
@@ -347,7 +354,7 @@ jobs:
           RUN_RUST: ${{ needs.changes.outputs.rust }}
           RUN_AMD64: ${{ needs.changes.outputs.amd64 }}
           RUN_ARM64: ${{ needs.changes.outputs.arm64 }}
-          EVENT: ${{ github.event_name }}
+          RELEASE: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
         run: |
           set -eu
           test "$CHANGES" = success
@@ -362,7 +369,7 @@ jobs:
           check_result "$RUN_INSTALLER" "$INSTALLER"
           check_result "$RUN_UI" "$UI"
           check_result "$RUN_RUST" "$RUST"
-          if [ "$EVENT" = push ]; then
+          if [ "$RELEASE" = true ]; then
             # The full source suite is required before publication; native images
             # are then built and tested exactly once on the final main commit.
             for flag in "$RUN_GO" "$RUN_INSTALLER" "$RUN_UI" "$RUN_RUST" "$RUN_AMD64" "$RUN_ARM64"; do
@@ -375,12 +382,12 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Check release freshness before native builds
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
         id: release-freshness
         run: |
           set -eu
@@ -393,7 +400,7 @@ jobs:
 
   publish-image-platform:
     name: Build and stage GHCR platform image
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     needs: [ci-gate]
     strategy:
       fail-fast: true
@@ -499,7 +506,7 @@ jobs:
 
   publish-image:
     name: Promote GHCR multi-platform image
-    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     needs: [publish-image-platform]
     runs-on: ubuntu-24.04
     permissions:
@@ -613,7 +620,7 @@ jobs:
   publish-verdict:
     name: Publication verdict
     needs: [ci-gate, publish-image-platform, publish-image]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require actual publication
