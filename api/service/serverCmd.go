@@ -7,6 +7,8 @@ import (
 	"strings"
 	"rustdesk-server/api/model"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type ServerCmdService struct{}
@@ -59,6 +61,11 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 	if cmd == "" || option == "" {
 		return nil
 	}
+	if target == model.ServerCmdTargetRelayServer {
+		if list, add, ok := relayListCommand(cmd); ok {
+			return persistRelayList(target, list, add, option)
+		}
+	}
 	switch {
 	case strings.HasSuffix(cmd, "-remove"):
 		base := strings.TrimSuffix(cmd, "-remove")
@@ -79,6 +86,94 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 		}
 		return DB.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
 	}
+}
+
+// relayListCommand matches the case-sensitive commands accepted by hbbr.
+func relayListCommand(cmd string) (list string, add bool, ok bool) {
+	switch cmd {
+	case "blocklist-add", "Ba":
+		return "blocklist", true, true
+	case "blocklist-remove", "Br":
+		return "blocklist", false, true
+	case "blacklist-add", "ba":
+		return "blacklist", true, true
+	case "blacklist-remove", "br":
+		return "blacklist", false, true
+	default:
+		return "", false, false
+	}
+}
+
+// hbbr uses cmd.trim().split(' ') and reads only the first argument.
+func relayListArgument(option string) string {
+	// Trim the complete wire command, not the argument in isolation:
+	// an additional leading ASCII space is an empty first argument in hbbr.
+	parts := strings.SplitN(strings.TrimSpace("cmd "+option), " ", 3)
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[1]
+}
+
+func persistRelayList(target, list string, add bool, option string) error {
+	option = relayListArgument(option)
+	if option == "" {
+		return nil
+	}
+	commands := []string{list + "-add", list + "-remove", "Ba", "Br"}
+	if list == "blacklist" {
+		commands = []string{list + "-add", list + "-remove", "ba", "br"}
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var rows []model.ServerCmdState
+		if err := tx.Where("target = ? AND cmd IN ?", target, commands).Order("id asc").Find(&rows).Error; err != nil {
+			return err
+		}
+		// Reconstruct legacy packed/aliased rows in replay order, then apply
+		// the successful mutation and write a canonical set of add commands.
+		active := make(map[string]bool)
+		apply := func(insert bool, arg string) {
+			if !insert && arg == "all" {
+				clear(active)
+				return
+			}
+			for _, ip := range strings.Split(arg, "|") {
+				if ip == "" {
+					continue
+				}
+				if insert {
+					active[ip] = true
+				} else {
+					delete(active, ip)
+				}
+			}
+		}
+		// SQL collations can match Ba/Br and ba/br case-insensitively
+		// (for example MySQL's common *_ci collations). Classify in Go
+		// with exact case and delete only IDs from the requested list.
+		ids := make([]uint, 0, len(rows))
+		for _, row := range rows {
+			rowList, insert, ok := relayListCommand(row.Cmd)
+			if !ok || rowList != list {
+				continue
+			}
+			apply(insert, relayListArgument(row.Option))
+			ids = append(ids, row.Id)
+		}
+		apply(add, option)
+		for start := 0; start < len(ids); start += 500 {
+			end := min(start+500, len(ids))
+			if err := tx.Where("id IN ?", ids[start:end]).Delete(&model.ServerCmdState{}).Error; err != nil {
+				return err
+			}
+		}
+		for ip := range active {
+			if err := tx.Create(&model.ServerCmdState{Target: target, Cmd: list + "-add", Option: ip}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // AllCmdStates — все сохранённые состояния в порядке применения (для реаплея).
