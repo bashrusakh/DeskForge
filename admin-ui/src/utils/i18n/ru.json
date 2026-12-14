@@ -1935,5 +1935,62 @@
   },
   "MFARegenerateNotice": {
     "One": "Заменить все резервные коды? Все сеансы API будут отозваны."
+  },
+  "CommandAvailable": {
+    "One": "Доступно"
+  },
+  "CommandHelpMissing": {
+    "One": "Справка команд не получена"
+  },
+  "CommandProbeFailed": {
+    "One": "Не удалось проверить доступность"
+  },
+  "CommandCheckAvailability": {
+    "One": "Проверить доступность"
+  },
+  "CommandMustLoginUnsupported": {
+    "One": "ID-сервер не объявляет поддержку must-login."
+  },
+  "CommandBlocklist": {
+    "One": "Блокировка IP (BLOCK_LIST)"
+  },
+  "CommandBlacklist": {
+    "One": "Ограничение скорости IP (BLACK_LIST)"
+  },
+  "CommandBlocklistHelp": {
+    "One": "Запрещает подключения через relay с этих IP."
+  },
+  "CommandBlacklistHelp": {
+    "One": "Применяет ограниченную скорость relay для этих IP."
+  },
+  "CommandClearList": {
+    "One": "Очистить список"
+  },
+  "CommandIpSeparator": {
+    "One": "Разделяйте IP символом |."
+  },
+  "CommandIpRequired": {
+    "One": "Укажите IP; для удаления всех записей используйте очистку списка."
+  },
+  "CommandClearListConfirm": {
+    "One": "Удалить все записи из списка «{list}»?"
+  },
+  "CommandRelayServers": {
+    "One": "Серверы ретрансляции (RELAY_SERVERS)"
+  },
+  "CommandRelayServersHelp": {
+    "One": "Адреса relay-серверов, сообщаемые ID-сервером."
+  },
+  "CommandMustLogin": {
+    "One": "Обязательный вход (MUST_LOGIN)"
+  },
+  "CommandMustLoginHelp": {
+    "One": "Требовать вход в учётную запись перед подключением."
+  },
+  "CommandAlwaysRelay": {
+    "One": "Всегда через relay (ALWAYS_USE_RELAY)"
+  },
+  "CommandAlwaysRelayHelp": {
+    "One": "Использовать ретрансляцию вместо прямого подключения."
   }
 }
