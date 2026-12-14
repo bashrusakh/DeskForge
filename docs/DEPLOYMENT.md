@@ -133,7 +133,16 @@ Recreate the API container with the updated environment. The policy defaults to
 false on both fresh installations and upgrades. The installer does not enable
 it automatically, even if an encryption key is configured. When explicitly
 enabled, it is enforced for every administrator, including
-existing accounts and newly promoted users:
+existing accounts and newly promoted users.
+
+When enforcement is disabled, the API logs a warning on each server startup
+(visible in `docker compose logs rustdesk`). The admin panel displays an
+administrator-only warning while enforcement is off, and separately reports
+whether the signed-in administrator has enabled their own 2FA. A missing
+encryption key is reported independently. These warnings do not enable policy
+or block ordinary optional-MFA sign-in.
+
+With enforcement enabled:
 
 - A password or independent OIDC first factor produces a five-minute, enrollment-only
   challenge in the web admin panel. No API access token or JWT is issued before

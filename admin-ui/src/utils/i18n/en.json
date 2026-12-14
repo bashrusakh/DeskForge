@@ -2115,5 +2115,17 @@
   },
   "MFAManualSecret": {
     "One": "Manual authenticator secret"
+  },
+  "MFASecurityWarning": {
+    "One": "Two-factor authentication security"
+  },
+  "MFAAdminPolicyOff": {
+    "One": "Administrator 2FA enforcement is disabled. To require it for every administrator, configure HTTPS and the encryption key, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true on the server."
+  },
+  "MFAAccountNotEnabled": {
+    "One": "Your administrator account does not have 2FA enabled. Set it up in your profile."
+  },
+  "MFAStatusUnavailable": {
+    "One": "Could not check two-factor authentication status."
   }
 }

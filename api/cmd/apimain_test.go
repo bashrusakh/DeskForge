@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"strings"
@@ -569,4 +570,39 @@ func TestDatabaseAutoUpdateBrandingPreflightGate(t *testing.T) {
 
 func ptr[T any](value T) *T {
 	return &value
+}
+
+func TestMFAPolicyStartupLog(t *testing.T) {
+	oldLogger, oldPolicy := global.Logger, global.Config.App.RequireAdminMFA
+	t.Cleanup(func() {
+		global.Logger, global.Config.App.RequireAdminMFA = oldLogger, oldPolicy
+	})
+	for _, tc := range []struct {
+		name string
+		required bool
+		key string
+		policyWarning bool
+		keyWarning bool
+	}{
+		{"fresh default", false, "", true, true},
+		{"optional with key", false, "test-secret", true, false},
+		{"required with key", true, "test-secret", false, false},
+		{"required without key", true, "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SECRET_ENCRYPTION_KEY", tc.key)
+			var output bytes.Buffer
+			global.Logger = logrus.New()
+			global.Logger.SetOutput(&output)
+			global.Config.App.RequireAdminMFA = tc.required
+			logMFAPolicy()
+			got := output.String()
+			if strings.Contains(got, "Administrator 2FA enforcement disabled") != tc.policyWarning ||
+				strings.Contains(got, "SECRET_ENCRYPTION_KEY is not configured") != tc.keyWarning ||
+				strings.Contains(got, "Administrator 2FA enforcement enabled") != tc.required ||
+				strings.Contains(got, "test-secret") {
+				t.Fatal("incorrect startup security posture log (values withheld)")
+			}
+		})
+	}
 }

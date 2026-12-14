@@ -50,6 +50,13 @@ start_container() {
   done
   test "$ready" = 1
 
+  # Verify the actual container startup log, without printing its contents.
+  if [[ "$1" == true ]]; then
+    docker logs "$container" 2>&1 | grep -F 'Administrator 2FA enforcement enabled' >/dev/null
+  else
+    docker logs "$container" 2>&1 | grep -F 'Administrator 2FA enforcement disabled' >/dev/null
+  fi
+
   # Use the supported local admin password reset command, with the same env as
   # the running API. The test verifies the resulting login, not just exit code.
   docker exec "$container" /command/s6-envdir /run/s6/container_environment \

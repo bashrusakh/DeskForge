@@ -1993,5 +1993,17 @@
   },
   "MFAManualSecret": {
     "One": "手动输入验证器密钥"
+  },
+  "MFASecurityWarning": {
+    "One": "双重身份验证安全"
+  },
+  "MFAAdminPolicyOff": {
+    "One": "管理员强制双重身份验证已关闭。若要对所有管理员强制启用，请配置 HTTPS 和加密密钥，然后在服务器上设置 RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true。"
+  },
+  "MFAAccountNotEnabled": {
+    "One": "您的管理员账户尚未启用双重身份验证。请在个人资料中设置。"
+  },
+  "MFAStatusUnavailable": {
+    "One": "无法检查双重身份验证状态。"
   }
 }
