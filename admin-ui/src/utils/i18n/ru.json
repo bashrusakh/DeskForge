@@ -1105,6 +1105,12 @@
     "One": "Учётная запись"
   }
 ,
+  "DashboardReceivedAt": {
+    "One": "Получено (часы браузера, UTC): {time}"
+  },
+  "DashboardRefreshFailedPrevious": {
+    "One": "Не удалось обновить. Показан предыдущий снимок, а не текущие данные."
+  },
   "DashboardLoading": {
     "One": "Загрузка…"
   },

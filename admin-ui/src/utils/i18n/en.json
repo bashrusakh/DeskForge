@@ -1420,6 +1420,12 @@
     "One": "Personal resources"
   }
 ,
+  "DashboardReceivedAt": {
+    "One": "Last received (browser clock, UTC): {time}"
+  },
+  "DashboardRefreshFailedPrevious": {
+    "One": "Refresh failed. Showing the previous snapshot, not current data."
+  },
   "DashboardLoading": {
     "One": "Loading…"
   },
