@@ -2,11 +2,11 @@ use crate::{bail, bytes_codec::BytesCodec, config::Socks5Server, proxy::Proxy, R
 use anyhow::Context as AnyhowCtx;
 use bytes::{BufMut, Bytes, BytesMut};
 use futures::{SinkExt, StreamExt};
-use protobuf::Message;
-use sodiumoxide::crypto::{
-    box_, generichash,
-    secretbox::{self, Key, Nonce},
+use libsodium_rs::{
+    crypto_box as box_, crypto_generichash as generichash,
+    crypto_secretbox::{self as secretbox, Key, Nonce},
 };
+use protobuf::Message;
 use std::{
     io::{self, Error, ErrorKind},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -249,9 +249,9 @@ impl FramedStream {
     }
 
     fn get_nonce(seqnum: u64) -> Nonce {
-        let mut nonce = Nonce([0u8; secretbox::NONCEBYTES]);
-        nonce.0[..std::mem::size_of_val(&seqnum)].copy_from_slice(&seqnum.to_le_bytes());
-        nonce
+        let mut nonce = [0u8; secretbox::NONCEBYTES];
+        nonce[..std::mem::size_of_val(&seqnum)].copy_from_slice(&seqnum.to_le_bytes());
+        Nonce::from_bytes(nonce)
     }
 }
 
@@ -364,9 +364,7 @@ impl Encrypt {
         {
             bail!("key exchange transcript has a public key of the wrong length");
         }
-        let failed = |_| anyhow::anyhow!("key derivation failed");
-        let mut h =
-            generichash::State::new(Some(secretbox::KEYBYTES), Some(&key.0)).map_err(failed)?;
+        let mut h = generichash::State::new(Some(key.as_bytes()), secretbox::KEYBYTES)?;
         for part in [
             KX_SPLIT_CONTEXT,
             &[direction],
@@ -375,11 +373,9 @@ impl Encrypt {
             t.initiator_pk,
             t.responder_pk,
         ] {
-            h.update(part).map_err(failed)?;
+            h.update(part);
         }
-        let mut subkey = [0u8; secretbox::KEYBYTES];
-        subkey.copy_from_slice(h.finalize().map_err(failed)?.as_ref());
-        Ok(Key(subkey))
+        Ok(Key::from_bytes(&h.finalize())?)
     }
 
     pub fn dec(&mut self, bytes: &mut BytesMut) -> Result<(), Error> {
@@ -394,7 +390,7 @@ impl Encrypt {
                 bytes.put_slice(&res);
                 Ok(())
             }
-            Err(()) => Err(Error::new(ErrorKind::Other, "decryption error")),
+            Err(_) => Err(Error::new(ErrorKind::Other, "decryption error")),
         }
     }
 
@@ -412,18 +408,17 @@ impl Encrypt {
         if their_pk_b.len() != box_::PUBLICKEYBYTES {
             anyhow::bail!("Handshake failed: pk length {}", their_pk_b.len());
         }
-        let nonce = box_::Nonce([0u8; box_::NONCEBYTES]);
-        let mut pk_ = [0u8; box_::PUBLICKEYBYTES];
-        pk_[..].copy_from_slice(their_pk_b);
-        let their_pk_b = box_::PublicKey(pk_);
+        if symmetric_data.len() != secretbox::KEYBYTES + box_::MACBYTES {
+            anyhow::bail!("Handshake failed: invalid sealed key length");
+        }
+        let nonce = box_::Nonce::from_bytes_exact([0u8; box_::NONCEBYTES]);
+        let their_pk_b = box_::PublicKey::from_bytes(their_pk_b)?;
         let symmetric_key = box_::open(symmetric_data, &nonce, &their_pk_b, &our_sk_b)
             .map_err(|_| anyhow::anyhow!("Handshake failed: box decryption failure"))?;
         if symmetric_key.len() != secretbox::KEYBYTES {
             anyhow::bail!("Handshake failed: invalid secret key length from peer");
         }
-        let mut key = [0u8; secretbox::KEYBYTES];
-        key[..].copy_from_slice(&symmetric_key);
-        Ok(Key(key))
+        Ok(Key::from_bytes(&symmetric_key)?)
     }
 }
 
@@ -453,7 +448,7 @@ mod tests {
 
     #[test]
     fn test_v0_shares_one_key_across_directions() {
-        let key = secretbox::gen_key();
+        let key = Key::generate();
         let (mut initiator, mut responder) = (Encrypt::new(key.clone()), Encrypt::new(key));
         let sent = seal_and_open(&mut initiator, &mut responder, b"hello");
         let back = seal_and_open(&mut responder, &mut initiator, b"hello");
@@ -465,7 +460,7 @@ mod tests {
     #[test]
     fn test_wire_vectors() {
         let hex = |b: &[u8]| b.iter().map(|b| format!("{:02x}", b)).collect::<String>();
-        let key = Key([0x11u8; 32]);
+        let key = Key::from_bytes(&[0x11u8; 32]).unwrap();
         assert_eq!(
             hex(&Encrypt::new(key.clone()).enc(b"hello")),
             "3b768f827fdcc4af555b9e42533be6611e2c333481"
@@ -478,29 +473,29 @@ mod tests {
         };
         let Encrypt(send, _, _, recv) = Encrypt::new_split(key.clone(), true, &t).unwrap();
         assert_eq!(
-            hex(&send.0),
+            hex(send.as_bytes()),
             "c189ec6e1935c0751cfc85a0f075405cae507d7925bb19687caf56cbb54e0ecf"
         );
         assert_eq!(
-            hex(&recv.unwrap().0),
+            hex(recv.unwrap().as_bytes()),
             "8a62648e9195cb10ea900c0a24d2a166c1e982347a2dc6833c3e756bf5715d36"
         );
         // With the two versions equal, swapping their order in the derivation would go unseen.
         t.advertised = 3;
         let Encrypt(send, _, _, recv) = Encrypt::new_split(key, true, &t).unwrap();
         assert_eq!(
-            hex(&send.0),
+            hex(send.as_bytes()),
             "25b0778ae600f9731c7fa457d1cc5d40071b0aa3d34c90b53e1d5344b0e7123a"
         );
         assert_eq!(
-            hex(&recv.unwrap().0),
+            hex(recv.unwrap().as_bytes()),
             "5bbde0ac6a708d4cd1ff807125d79cb6030bde62f7a66b6cc1a79e31bd657756"
         );
     }
 
     #[test]
     fn test_split_directions_use_different_keys() {
-        let key = secretbox::gen_key();
+        let key = Key::generate();
         let t = transcript(KX_VERSION_LATEST);
         let mut initiator = Encrypt::new_split(key.clone(), true, &t).unwrap();
         let mut responder = Encrypt::new_split(key.clone(), false, &t).unwrap();
@@ -516,7 +511,7 @@ mod tests {
 
     #[test]
     fn test_split_roles_must_differ() {
-        let key = secretbox::gen_key();
+        let key = Key::generate();
         let t = transcript(KX_VERSION_LATEST);
         let mut a = Encrypt::new_split(key.clone(), true, &t).unwrap();
         let mut b = Encrypt::new_split(key, true, &t).unwrap();
@@ -535,7 +530,7 @@ mod tests {
 
     #[test]
     fn test_split_binds_the_transcript() {
-        let key = secretbox::gen_key();
+        let key = Key::generate();
         // The two sides put different advertisements into the transcript.
         let mut initiator =
             Encrypt::new_split(key.clone(), true, &transcript(KX_VERSION_LATEST + 1)).unwrap();
@@ -553,6 +548,6 @@ mod tests {
             advertised: KX_VERSION_LATEST,
             picked: KX_VERSION_LATEST,
         };
-        assert!(Encrypt::new_split(secretbox::gen_key(), true, &t).is_err());
+        assert!(Encrypt::new_split(Key::generate(), true, &t).is_err());
     }
 }
