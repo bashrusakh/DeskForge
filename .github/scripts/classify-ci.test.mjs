@@ -1,30 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, changedPaths } from './classify-ci.mjs';
+import { readFileSync } from 'node:fs';
+import { classify, changedPaths, prChangedPaths, hasImageInputs, NON_IMAGE_PATHS } from './classify-ci.mjs';
 
 const cases = [
   {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
   {"paths":["renovate.json"],"want":["validate_config"]},
-  {"paths":["api/http/controller/api/login.go"],"want":["go","rust","ui","amd64","arm64"]},
+  {"paths":["api/http/controller/api/login.go"],"want":["go","ui","amd64","arm64"]},
   {"paths":["api/http/router/mfa_test.go"],"want":["go"]},
   {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64"]},
   {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
   {"paths":["admin-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
-  {"paths":["server/Cargo.lock","libs/hbb_common/src/tcp.rs"],"want":["go","rust","amd64","arm64"]},
+  {"paths":["server/Cargo.lock","libs/hbb_common/src/tcp.rs"],"want":["rust","amd64","arm64"]},
   {"paths":["tests/install_test.sh","compose.standalone.yaml"],"want":["installer","amd64","arm64"]},
   {"paths":["tests/webclient_mfa_browser.sh"],"want":["ui","amd64"]},
   {"paths":["docker/Dockerfile"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["new-component/file"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":[".github/workflows/build.yml"],"want":["go","rust","ui","installer","amd64","arm64","validate_config"]},
-  {"paths":["admin-ui/src/App.vue","server/src/main.rs"],"want":["go","rust","ui","amd64","arm64"]},
+  {"paths":["admin-ui/src/App.vue","server/src/main.rs"],"want":["rust","ui","amd64","arm64"]},
   {"paths":["api/foo_test.go","README.md"],"full":true,"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":null,"want":["go","rust","ui","installer","amd64","arm64","validate_config"]},
   {"paths":[],"want":["go","rust","ui","installer","amd64","arm64","validate_config"]}
 ];
 cases.push(
-  { paths: ['api/service/user.go'], want: ['go', 'rust', 'ui', 'amd64', 'arm64'] },
-  { paths: ['api/go.sum'], want: ['go', 'rust', 'ui', 'amd64', 'arm64'] },
-  { paths: ['api/http/middleware/rustauth.go'], want: ['go', 'rust', 'ui', 'amd64', 'arm64'] }
+  { paths: ['api/service/user.go'], want: ['go', 'ui', 'amd64', 'arm64'] },
+  { paths: ['api/go.sum'], want: ['go', 'ui', 'amd64', 'arm64'] },
+  { paths: ['api/http/middleware/rustauth.go'], want: ['go', 'ui', 'amd64', 'arm64'] }
 );
 for (const { paths, full, want } of cases) {
   test(JSON.stringify({ paths, full }), () => {
@@ -47,4 +48,50 @@ test('NUL-separated git paths preserve whitespace and both rename sides', () => 
   assert.deepEqual(paths, ['api/a_test.go', 'server/src/file with space.rs']);
   assert.ok(calls[1][1].includes('--no-renames'));
   assert.ok(calls[1][1].includes('-z'));
+});
+
+test('metadata policy agrees with GitHub trigger', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const block = workflow.match(/    paths-ignore:\n((?:      - "[^"]+"\n)+)/);
+  assert.ok(block);
+  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), NON_IMAGE_PATHS);
+});
+
+test('metadata changes are not image inputs; unknown paths fail closed', () => {
+  const metadata = ['LICENSE', 'NOTICE', '.gitignore', '.github/ISSUE_TEMPLATE/bug_report.yml',
+    '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/triage-pr.yml', 'docs/a.md', 'docs/nested/a.md'];
+  assert.equal(hasImageInputs(metadata), false);
+  assert.deepEqual(Object.values(classify(metadata)), Object.values(classify(['README.md'])));
+  assert.equal(hasImageInputs([]), false);
+  assert.equal(hasImageInputs(null), true);
+  assert.equal(hasImageInputs(['docs/a.md', 'server/src/main.rs']), true);
+  assert.equal(hasImageInputs(['.github/workflows/build.yml']), true);
+  assert.equal(hasImageInputs(['.github/workflows/triage-new.yml']), true);
+  assert.equal(hasImageInputs(['docs/script.sh']), true);
+});
+
+test('use actual merge parent and validate PR head', () => {
+  const merge = 'a'.repeat(40), base = 'b'.repeat(40), head = 'c'.repeat(40);
+  const calls = [];
+  const run = (command, args) => {
+    calls.push(args);
+    if (args[0] === 'rev-list') return Buffer.from(merge + ' ' + base + ' ' + head);
+    if (args[0] === 'merge-base') return Buffer.alloc(0);
+    return Buffer.from('admin-ui/src/App.vue\0');
+  };
+  assert.deepEqual(prChangedPaths(head, run), ['admin-ui/src/App.vue']);
+  assert.ok(calls[2].includes(base));
+  assert.equal(prChangedPaths('d'.repeat(40), run), null);
+  assert.equal(prChangedPaths(head, () => Buffer.from(merge)), null);
+});
+
+test('publication jobs explicitly handle skipped ancestors and verdict checks both', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  for (const [job, dependency] of [['publish-image-platform', 'ci-gate'], ['publish-image', 'publish-image-platform']]) {
+    const block = workflow.split('\n  ' + job + ':\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+    assert.ok(block);
+    assert.ok(block.includes("!cancelled() && needs." + dependency + ".result == 'success'"));
+  }
+  assert.ok(workflow.includes('needs: [ci-gate, publish-image-platform, publish-image]'));
+  assert.ok(workflow.includes('test "$PUBLISH" = success'));
 });

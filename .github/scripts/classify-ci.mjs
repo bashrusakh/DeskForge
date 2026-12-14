@@ -1,6 +1,42 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+
+// Keep the GitHub push paths-ignore list in sync (checked by tests). These
+// exact patterns are shared by PR classification and latest freshness checks.
+export const NON_IMAGE_PATHS = [
+  "README.md",
+  "CHANGELOG.md",
+  "CONTRIBUTING.md",
+  "AGENTS.md",
+  "docs/**/*.md",
+  "github-build/**/*.md",
+  "LICENSE",
+  "NOTICE",
+  ".gitignore",
+  ".github/ISSUE_TEMPLATE/**",
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  ".github/workflows/triage-backlog.yml",
+  ".github/workflows/triage-issue.yml",
+  ".github/workflows/triage-pr.yml",
+  "renovate.json"
+];
+
+// Supported glob subset: literal characters, **/ (zero or more directories),
+// ** (any suffix). The policy contains no other wildcard syntax.
+const ignoredPaths = NON_IMAGE_PATHS.map(pattern => {
+  const regex = pattern.split(/(\*\*\/|\*\*|\*)/).map(part => {
+    if (part === '**/') return '(?:.*/)?';
+    if (part === '**') return '.*';
+    if (part === '*') return '[^/]*';
+    return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }).join('');
+  return new RegExp('^' + regex + '$', 's');
+});
+
+export function hasImageInputs(paths) {
+  return paths === null || paths.some(path => !ignoredPaths.some(regex => regex.test(path)));
+}
 
 export function classify(paths, forceFull = false) {
   const keys = ["go", "rust", "ui", "installer", "amd64", "arm64", "validate_config"];
@@ -9,9 +45,8 @@ export function classify(paths, forceFull = false) {
   const full = () => enable("go", "rust", "ui", "installer", "amd64", "arm64");
   if (paths === null || paths.length === 0) { full(); enable("validate_config"); return flags; }
   for (const path of paths) {
-    if (/^(README|CHANGELOG|CONTRIBUTING|AGENTS)\.md$/.test(path) ||
-        /^(docs|github-build)\/.+\.md$/.test(path)) continue;
     if (path === "renovate.json") { enable("validate_config"); continue; }
+    if (!hasImageInputs([path])) continue;
     if (path.startsWith(".github/")) { full(); enable("validate_config"); continue; }
     // A Go test file is not part of the production Go binary or runtime resources.
     if (/^api\/.+_test\.go$/.test(path) && !path.startsWith("api/resources/")) {
@@ -21,17 +56,13 @@ export function classify(paths, forceFull = false) {
     if (path.startsWith("api/resources/web/")) {
       enable("go", "ui", "amd64"); continue;
     }
-    // The Go API shares authentication/key contracts with the native server.
+    // The language suites do not consume each other's source. Cross-component
+    // runtime compatibility is exercised by the native Docker/browser checks.
     if (path.startsWith("api/") || /^(go\.mod|go\.work|go\.work\.sum)$/.test(path)) {
-      enable("go", "ui", "amd64", "arm64");
-      if (/^(go\.mod|go\.work|go\.work\.sum)$/.test(path) ||
-          /^api\/(config|http\/middleware|http\/router|lib\/jwt)\//.test(path) ||
-          /^api\/(cmd\/apimain\.go|go\.(mod|sum)|service\/(user|oauth|mfa)\.go|model\/(user|userToken)\.go|utils\/secretcrypt\.go)$/.test(path) ||
-          /(^|\/)(auth|jwt|login|key|crypto|config|mfa|token|password)[^/]*(\/|\.|$)/i.test(path)) enable("rust");
-      continue;
+      enable("go", "ui", "amd64", "arm64"); continue;
     }
     if (path.startsWith("server/") || path.startsWith("libs/") || path === "rust-toolchain.toml") {
-      enable("rust", "go", "amd64", "arm64"); continue;
+      enable("rust", "amd64", "arm64"); continue;
     }
     if (path.startsWith("admin-ui/tests/")) { enable("ui"); continue; }
     if (path.startsWith("admin-ui/src/")) { enable("ui", "amd64"); continue; }
@@ -68,8 +99,26 @@ export function changedPaths(base, run = execFileSync) {
   }
 }
 
+// pull_request checks out GitHub's synthetic merge commit. Its first parent is
+// the actual base used for that checkout, even if the event's base SHA is stale.
+export function prChangedPaths(head, run = execFileSync) {
+  if (!/^[0-9a-f]{40}$/.test(head || '')) return null;
+  try {
+    const parents = run('git', ['rev-list', '--parents', '-n', '1', 'HEAD']).toString().trim().split(/\s+/);
+    if (parents.length !== 3 || parents[2] !== head) return null;
+    return changedPaths(parents[1], run);
+  } catch {
+    return null;
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const flags = classify(changedPaths(process.env.BASE_SHA), process.env.FULL_CI === 'true');
-  console.log(flags);
-  appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(flags).map(([key, value]) => `${key}=${value}\n`).join(''));
+  if (process.argv[2] === '--image-inputs') {
+    const paths = readFileSync(process.argv[3], 'utf8').split('\0').filter(Boolean);
+    console.log(hasImageInputs(paths));
+  } else {
+    const flags = classify(prChangedPaths(process.env.PR_HEAD_SHA), process.env.FULL_CI === 'true');
+    console.log(flags);
+    appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(flags).map(([key, value]) => `${key}=${value}\n`).join(''));
+  }
 }

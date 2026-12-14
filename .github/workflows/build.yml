@@ -10,12 +10,20 @@ on:
       - "AGENTS.md"
       - "docs/**/*.md"
       - "github-build/**/*.md"
+      - "LICENSE"
+      - "NOTICE"
+      - ".gitignore"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/PULL_REQUEST_TEMPLATE.md"
+      - ".github/workflows/triage-backlog.yml"
+      - ".github/workflows/triage-issue.yml"
+      - ".github/workflows/triage-pr.yml"
       - "renovate.json"
   # Required checks must run even for documentation-only pull requests.
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "27 3 * * *"
+    - cron: "27 3 * * 1"
 
 permissions:
   contents: read
@@ -48,7 +56,7 @@ jobs:
       - name: Classify changes
         id: diff
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           FULL_CI: ${{ github.event_name != 'pull_request' }}
         run: node .github/scripts/classify-ci.mjs
 
@@ -280,24 +288,10 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE"
 
-      # Carried over from #129. The WebClient MFA browser test drives
-      # Chromium against the AMD64 image (deskforge:ci), so it stays on the
-      # AMD64 matrix entry only.
-      - name: Install Chromium browser test dependencies
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
-        run: |
-          python3 -m venv "$RUNNER_TEMP/webclient-venv"
-          "$RUNNER_TEMP/webclient-venv/bin/python" -m pip install playwright==1.66.0
-          "$RUNNER_TEMP/webclient-venv/bin/python" -m playwright install --with-deps chromium
-          if ! command -v nginx >/dev/null; then
-            sudo apt-get install -y --no-install-recommends nginx
-          fi
       - name: WebClient MFA browser integration
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
-        timeout-minutes: 8
-        run: |
-          source "$RUNNER_TEMP/webclient-venv/bin/activate"
-          bash tests/webclient_mfa_browser.sh
+        uses: ./.github/actions/webclient-browser
+        timeout-minutes: 15
 
   ci-gate:
     name: CI gate
@@ -348,7 +342,7 @@ jobs:
 
   publish-image-platform:
     name: Build and stage GHCR platform image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: [ci-gate]
     strategy:
       fail-fast: true
@@ -414,21 +408,10 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: docker tag "ghcr.io/bashrusakh/deskforge@$DIGEST" deskforge:ci
-      - name: Install Chromium browser test dependencies
-        if: ${{ matrix.platform == 'amd64' }}
-        run: |
-          python3 -m venv "$RUNNER_TEMP/webclient-venv"
-          "$RUNNER_TEMP/webclient-venv/bin/python" -m pip install playwright==1.66.0
-          "$RUNNER_TEMP/webclient-venv/bin/python" -m playwright install --with-deps chromium
-          if ! command -v nginx >/dev/null; then
-            sudo apt-get install -y --no-install-recommends nginx
-          fi
       - name: WebClient MFA browser integration
         if: ${{ matrix.platform == 'amd64' }}
-        timeout-minutes: 8
-        run: |
-          source "$RUNNER_TEMP/webclient-venv/bin/activate"
-          bash tests/webclient_mfa_browser.sh
+        uses: ./.github/actions/webclient-browser
+        timeout-minutes: 15
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -446,7 +429,7 @@ jobs:
 
   publish-image:
     name: Promote GHCR multi-platform image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: [publish-image-platform]
     runs-on: ubuntu-24.04
     permissions:
@@ -519,56 +502,64 @@ jobs:
           JQ
           docker buildx imagetools create --dry-run "$AMD64" "$ARM64" > "$RUNNER_TEMP/candidate.json"
           jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/candidate.json" >/dev/null
-      - name: Confirm no newer image inputs are on main
+      - name: Publish and verify commit-specific manifest
+        id: sha-tag
+        env:
+          AMD64: ${{ steps.refs.outputs.amd64 }}
+          ARM64: ${{ steps.refs.outputs.arm64 }}
         run: |
+          set -eu
+          tag="ghcr.io/bashrusakh/deskforge:sha-${GITHUB_SHA}"
+          docker buildx imagetools create --tag "$tag" "$AMD64" "$ARM64"
+          docker buildx imagetools inspect --format '{{json .Manifest}}' "$tag" > "$RUNNER_TEMP/index-sha.json"
+          jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-sha.json" >/dev/null
+          digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-sha.json")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Check whether latest can advance
+        id: freshness
+        run: |
+          set -eu
           git fetch --no-tags origin main
           main_sha="$(git rev-parse FETCH_HEAD)"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" "$main_sha"; then
             echo "Cannot establish that $GITHUB_SHA is an ancestor of main ($main_sha)"
             exit 1
           fi
-          if [ "$main_sha" != "$GITHUB_SHA" ]; then
-            # Keep the publication trigger and stale-input policy conservative:
-            # only known documentation and Renovate config cannot affect images.
-            # Do not let process-substitution hide a failed git diff.
-            git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha" > "$RUNNER_TEMP/newer-paths"
-            changed_image_inputs=0
-            while IFS= read -r -d '' path; do
-              case "$path" in
-                README.md|CHANGELOG.md|CONTRIBUTING.md|AGENTS.md|docs/*.md|github-build/*.md|renovate.json) ;;
-                *) changed_image_inputs=1; break ;;
-              esac
-            done < "$RUNNER_TEMP/newer-paths"
-            if [ "$changed_image_inputs" -eq 1 ]; then
-              echo "main advanced with image inputs to $main_sha; refusing stale $GITHUB_SHA"
-              exit 1
-            fi
-            echo "main advanced only outside image inputs; promoting $GITHUB_SHA remains valid"
-          fi
-      - name: Promote verified platform digests
+          git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha" > "$RUNNER_TEMP/newer-paths"
+          changed="$(node .github/scripts/classify-ci.mjs --image-inputs "$RUNNER_TEMP/newer-paths")"
+          case "$changed" in
+            true)
+              echo "Newer image inputs on main; commit-specific tag published, leaving latest unchanged"
+              echo "promote=false" >> "$GITHUB_OUTPUT"
+              ;;
+            false) echo "promote=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - name: Promote verified commit-specific manifest
+        if: ${{ steps.freshness.outputs.promote == 'true' }}
         env:
-          AMD64: ${{ steps.refs.outputs.amd64 }}
-          ARM64: ${{ steps.refs.outputs.arm64 }}
-        run: |
-          docker buildx imagetools create \
-            --tag ghcr.io/bashrusakh/deskforge:latest \
-            --tag "ghcr.io/bashrusakh/deskforge:sha-${GITHUB_SHA}" \
-            "$AMD64" "$ARM64"
-      - name: Verify promoted platform index
+          DIGEST: ${{ steps.sha-tag.outputs.digest }}
         run: |
           set -eu
-          latest_digest=
-          sha_digest=
-          for tag in latest "sha-${GITHUB_SHA}"; do
-            index_file="$RUNNER_TEMP/index-${tag}.json"
-            docker buildx imagetools inspect --format '{{json .Manifest}}' \
-              "ghcr.io/bashrusakh/deskforge:$tag" > "$index_file"
-            jq -e -f "$RUNNER_TEMP/validate-index.jq" "$index_file" >/dev/null
-            index_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$index_file")"
-            if [ "$tag" = latest ]; then
-              latest_digest="$index_digest"
-            else
-              sha_digest="$index_digest"
-            fi
-          done
-          test "$latest_digest" = "$sha_digest"
+          docker buildx imagetools create --tag ghcr.io/bashrusakh/deskforge:latest "ghcr.io/bashrusakh/deskforge@$DIGEST"
+          docker buildx imagetools inspect --format '{{json .Manifest}}' ghcr.io/bashrusakh/deskforge:latest > "$RUNNER_TEMP/index-latest.json"
+          jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-latest.json" >/dev/null
+          latest_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-latest.json")"
+          test "$latest_digest" = "$DIGEST"
+
+  publish-verdict:
+    name: Publication verdict
+    needs: [ci-gate, publish-image-platform, publish-image]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual publication
+        env:
+          CI: ${{ needs.ci-gate.result }}
+          BUILD: ${{ needs.publish-image-platform.result }}
+          PUBLISH: ${{ needs.publish-image.result }}
+        run: |
+          set -eu
+          test "$CI" = success
+          test "$BUILD" = success
+          test "$PUBLISH" = success

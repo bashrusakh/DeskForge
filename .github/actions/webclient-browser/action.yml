@@ -1,0 +1,19 @@
+name: WebClient browser integration
+description: Install browser dependencies and exercise the staged AMD64 image
+runs:
+  using: composite
+  steps:
+    - name: Install Chromium browser test dependencies
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/webclient-venv"
+        "$RUNNER_TEMP/webclient-venv/bin/python" -m pip install playwright==1.66.0
+        "$RUNNER_TEMP/webclient-venv/bin/python" -m playwright install --with-deps chromium
+        if ! command -v nginx >/dev/null; then
+          sudo apt-get install -y --no-install-recommends nginx
+        fi
+    - name: Exercise WebClient MFA
+      shell: bash
+      run: |
+        source "$RUNNER_TEMP/webclient-venv/bin/activate"
+        timeout 8m bash tests/webclient_mfa_browser.sh
