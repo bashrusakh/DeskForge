@@ -255,6 +255,7 @@ def check_guest_and_wss(browser, share_token):
 
 def main():
     with sync_playwright() as playwright, playwright.chromium.launch(
+        channel=os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL"),
         args=["--ignore-certificate-errors-spki-list=" + CERT_SPKI]
     ) as browser:
         with new_context(browser) as context:
