@@ -114,6 +114,7 @@ type UserTokenBatchDeleteForm struct {
 type MFAVerifyForm struct {
 	Challenge string `json:"challenge"`
 	Code      string `json:"code"`
+	Proof     string `json:"proof,omitempty"`
 }
 
 type MFAEnableForm struct {

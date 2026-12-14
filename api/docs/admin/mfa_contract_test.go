@@ -48,6 +48,7 @@ func TestMFASwaggerContract(t *testing.T) {
 	for _, name := range []string{
 		"admin.LoginResult", "admin.MFAVerifyForm", "admin.MFAEnableForm",
 		"admin.MFAStatusPayload", "admin.MFARecoveryPayload", "service.MFAEnrollment",
+		"admin.MFAEnrollmentPayload", "admin.MFAVerifyResult",
 	} {
 		compare(name, document.Definitions[name], embedded.Definitions[name], yamlDoc.Definitions[name])
 	}
