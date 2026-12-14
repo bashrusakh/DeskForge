@@ -96,11 +96,12 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.row_id ? T('Create') : T('Update')"
         width="800"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px" :disabled="submitting" @submit.prevent="submit">
         <el-form-item :label="T('Name')" required prop="collection_id">
           <el-select v-model="formData.collection_id" clearable @change="changeCollectionForUpdate">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
@@ -215,6 +216,7 @@
     formVisible,
     platformList,
     formData,
+    submitting,
     toEdit,
     toAdd,
     submit,
