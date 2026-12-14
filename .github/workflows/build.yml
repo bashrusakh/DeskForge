@@ -22,15 +22,19 @@ on:
   # Required checks must run even for documentation-only pull requests.
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish tested Docker images from main
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# Cancel superseded PR runs. For main, allow one running and one newest pending
-# run (default concurrency queue); never interrupt an in-flight publication.
+# Cancel superseded PR runs and releases. Manual validation is independent.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'publish-main' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') && 'publish-main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
 
 jobs:
   changes:
@@ -49,8 +53,13 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Reject publication outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main' }}
+        run: exit 1
       - name: Test change classification
-        run: node --test .github/scripts/classify-ci.test.mjs
+        run: |
+          node --test .github/scripts/classify-ci.test.mjs
+          bash .github/scripts/go-docker-cache.test.sh
       - name: Classify changes
         id: diff
         env:
@@ -86,7 +95,7 @@ jobs:
           expected=$(awk '$1 == "go" {print $2}' api/go.mod)
           root=$(awk '$1 == "go" {print $2}' go.mod)
           workspace=$(awk '$1 == "go" {print $2}' go.work)
-          image=$(sed -n 's/^FROM golang:\([0-9][0-9.]*\)-alpine.* AS go-builder$/\1/p' docker/Dockerfile)
+          image=$(sed -n 's/^FROM golang:\([0-9][0-9.]*\)-alpine.* AS go-toolchain$/\1/p' docker/Dockerfile)
           if [ -z "$expected" ] || [ "$root" != "$expected" ] || [ "$workspace" != "$expected" ] || [ "$image" != "$expected" ]; then
             printf 'Go versions differ: api/go.mod=%s go.mod=%s go.work=%s Dockerfile=%s\n' "$expected" "$root" "$workspace" "$image"
             exit 1
@@ -169,7 +178,9 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: server -> target
+          workspaces: |
+            server -> target
+            libs/hbb_common -> target
           cache-workspace-crates: false
           cache-bin: false
       - run: cargo fmt --all -- --check
@@ -201,18 +212,26 @@ jobs:
                   create index if not exists index_peer_status on peer (status);
                   """
               )
-      - run: cargo check --locked
-        working-directory: server
       - run: cargo test --locked
         working-directory: server
       - run: cargo test --locked --lib --features webrtc
         working-directory: libs/hbb_common
 
   docker:
-    needs: changes
-    # Keep both existing required check names; unneeded platforms use a cheap
-    # status job, while actual builds and source checks run independently.
-    if: ${{ !cancelled() && github.event_name != 'push' }}
+    needs: [changes, go, installer, admin-ui, rust]
+    # Run both native image jobs only after all applicable source checks pass.
+    # Explicitly accept skipped checks only for unselected components.
+    if: >-
+      ${{ !cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') &&
+          needs.changes.result == 'success' && needs.go.result == 'success' &&
+          ((needs.changes.outputs.installer == 'true' && needs.installer.result == 'success') ||
+           (needs.changes.outputs.installer == 'false' && needs.installer.result == 'skipped')) &&
+          ((needs.changes.outputs.ui == 'true' && needs.admin-ui.result == 'success') ||
+           (needs.changes.outputs.ui == 'false' && needs.admin-ui.result == 'skipped')) &&
+          ((needs.changes.outputs.rust == 'true' && needs.rust.result == 'success') ||
+           (needs.changes.outputs.rust == 'false' && needs.rust.result == 'skipped')) &&
+          contains(fromJSON('["true","false"]'), needs.changes.outputs.amd64) &&
+          contains(fromJSON('["true","false"]'), needs.changes.outputs.arm64) }}
     name: ${{ matrix.check_name }}
     strategy:
       fail-fast: false
@@ -226,6 +245,13 @@ jobs:
             runner: ubuntu-24.04-arm
             check_name: Docker ARM64 build and health
             image: deskforge:arm64-ci
+    # Reserve shared Free-plan capacity for short CI jobs. Each architecture
+    # has one heavy PR build; unlike readiness, distinct PRs must not be dropped.
+    # No-op checks and manual validation must not wait behind unrelated PR builds.
+    concurrency:
+      group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && 'build' || github.run_id }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs[matrix.platform] == 'true' && matrix.runner || 'ubuntu-24.04' }}
     steps:
       - name: Require successful classification
@@ -253,7 +279,15 @@ jobs:
           test -n "$epoch"
           echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        id: buildx
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+      - name: Prepare Go Docker caches
+        id: go-cache
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        uses: ./.github/actions/go-docker-cache
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
       - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         with:
@@ -265,6 +299,8 @@ jobs:
           build-args: |
             SOURCE_DATE_EPOCH=0
             RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
+            GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
+            GO_CACHE_SEED=${{ steps.go-cache.outputs.seed }}
           # Read shared cache layers; do not make PR checks wait for the full
           # intermediate-layer upload. Only main exports the registry cache.
           cache-from: |
@@ -292,12 +328,24 @@ jobs:
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
         uses: ./.github/actions/webclient-browser
         timeout-minutes: 15
+      - name: Save populated Go Docker caches
+        if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/go-docker-cache-save
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
+          toolchain: ${{ steps.go-cache.outputs.toolchain }}
+          key: ${{ steps.go-cache.outputs.key }}
+          prefix: ${{ steps.go-cache.outputs.prefix }}
 
   ci-gate:
     name: CI gate
     needs: [changes, go, installer, admin-ui, rust, docker]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
+    outputs:
+      release-current: ${{ steps.release-freshness.outputs.current }}
     steps:
       - name: Require all applicable checks
         env:
@@ -313,7 +361,7 @@ jobs:
           RUN_RUST: ${{ needs.changes.outputs.rust }}
           RUN_AMD64: ${{ needs.changes.outputs.amd64 }}
           RUN_ARM64: ${{ needs.changes.outputs.arm64 }}
-          EVENT: ${{ github.event_name }}
+          RELEASE: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
         run: |
           set -eu
           test "$CHANGES" = success
@@ -328,7 +376,7 @@ jobs:
           check_result "$RUN_INSTALLER" "$INSTALLER"
           check_result "$RUN_UI" "$UI"
           check_result "$RUN_RUST" "$RUST"
-          if [ "$EVENT" = push ]; then
+          if [ "$RELEASE" = true ]; then
             # The full source suite is required before publication; native images
             # are then built and tested exactly once on the final main commit.
             for flag in "$RUN_GO" "$RUN_INSTALLER" "$RUN_UI" "$RUN_RUST" "$RUN_AMD64" "$RUN_ARM64"; do
@@ -340,9 +388,26 @@ jobs:
             test "$DOCKER" = success
           fi
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check release freshness before native builds
+        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
+        id: release-freshness
+        run: |
+          set -eu
+          current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
+          case "$current" in true|false) ;; *) exit 1 ;; esac
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          if [ "$current" = false ]; then
+            echo "Newer image inputs on main; skipping superseded release before Docker builds."
+          fi
+
   publish-image-platform:
     name: Build and stage GHCR platform image
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     needs: [ci-gate]
     strategy:
       fail-fast: true
@@ -371,6 +436,7 @@ jobs:
           test -n "$epoch"
           echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
+        id: buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       - name: Log in to GHCR
         uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
@@ -378,6 +444,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Prepare Go Docker caches
+        id: go-cache
+        uses: ./.github/actions/go-docker-cache
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
       - name: Build and stage by digest
         id: build
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
@@ -389,6 +461,8 @@ jobs:
           build-args: |
             SOURCE_DATE_EPOCH=0
             RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
+            GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
+            GO_CACHE_SEED=${{ steps.go-cache.outputs.seed }}
           cache-from: |
             type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
             type=gha,scope=deskforge-${{ matrix.platform }}
@@ -412,6 +486,16 @@ jobs:
         if: ${{ matrix.platform == 'amd64' }}
         uses: ./.github/actions/webclient-browser
         timeout-minutes: 15
+      - name: Save populated Go Docker caches
+        if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/go-docker-cache-save
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          platform: ${{ matrix.platform }}
+          toolchain: ${{ steps.go-cache.outputs.toolchain }}
+          key: ${{ steps.go-cache.outputs.key }}
+          prefix: ${{ steps.go-cache.outputs.prefix }}
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -429,7 +513,7 @@ jobs:
 
   publish-image:
     name: Promote GHCR multi-platform image
-    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     needs: [publish-image-platform]
     runs-on: ubuntu-24.04
     permissions:
@@ -519,20 +603,13 @@ jobs:
         id: freshness
         run: |
           set -eu
-          git fetch --no-tags origin main
-          main_sha="$(git rev-parse FETCH_HEAD)"
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$main_sha"; then
-            echo "Cannot establish that $GITHUB_SHA is an ancestor of main ($main_sha)"
-            exit 1
-          fi
-          git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha" > "$RUNNER_TEMP/newer-paths"
-          changed="$(node .github/scripts/classify-ci.mjs --image-inputs "$RUNNER_TEMP/newer-paths")"
-          case "$changed" in
-            true)
+          current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
+          case "$current" in
+            false)
               echo "Newer image inputs on main; commit-specific tag published, leaving latest unchanged"
               echo "promote=false" >> "$GITHUB_OUTPUT"
               ;;
-            false) echo "promote=true" >> "$GITHUB_OUTPUT" ;;
+            true) echo "promote=true" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
       - name: Promote verified commit-specific manifest
@@ -550,16 +627,27 @@ jobs:
   publish-verdict:
     name: Publication verdict
     needs: [ci-gate, publish-image-platform, publish-image]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require actual publication
         env:
           CI: ${{ needs.ci-gate.result }}
+          CURRENT: ${{ needs.ci-gate.outputs.release-current }}
           BUILD: ${{ needs.publish-image-platform.result }}
           PUBLISH: ${{ needs.publish-image.result }}
         run: |
           set -eu
           test "$CI" = success
-          test "$BUILD" = success
-          test "$PUBLISH" = success
+          case "$CURRENT" in
+            true)
+              test "$BUILD" = success
+              test "$PUBLISH" = success
+              ;;
+            false)
+              test "$BUILD" = skipped
+              test "$PUBLISH" = skipped
+              echo "Superseded release intentionally skipped."
+              ;;
+            *) exit 1 ;;
+          esac
