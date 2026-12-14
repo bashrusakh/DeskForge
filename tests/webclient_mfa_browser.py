@@ -305,8 +305,12 @@ def main():
             _, code = safe_step(secret, consumed=consumed)
             result = submit_code(page, dialog, code)
             require(result.ok, f"TOTP login HTTP {result.status}")
+            # Read the body before the dialog disappears. A completed login
+            # navigates away from the MFA challenge, and the browser drops the
+            # response body of a request the page navigated away from.
+            token = result.json().get("access_token")
             expect(dialog).to_have_count(0)
-            assert_session(page, context, result.json().get("access_token"))
+            assert_session(page, context, token)
         print("PASS recovery replay rejection and fresh TOTP login", flush=True)
 
         check_guest_and_wss(browser, share_token)
