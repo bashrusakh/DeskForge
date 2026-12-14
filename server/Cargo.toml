@@ -17,7 +17,7 @@ path = "src/utils.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-hbb_common = { path = "../libs/hbb_common" }
+hbb_common = { path = "../libs/hbb_common", default-features = false }
 serde_derive = "1.0"
 serde = "1.0"
 serde_json = "1.0"
@@ -33,8 +33,9 @@ chrono = { version = "0.4", features = ["serde"] }
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 once_cell = "1.8"
 libsodium-rs = "0.3.1"
-tokio-tungstenite = "0.17"
-tungstenite = "0.17"
+# Same git rev as hbb_common's tokio-tungstenite (its set_config patch); keep in lockstep.
+tokio-tungstenite = { git = "https://github.com/rustdesk-org/tokio-tungstenite", rev = "c241b11b03de4881faf1ecd2fe6e867c92f3013b", version = "0.29" }
+tungstenite = "0.29"
 flexi_logger = { version = "0.22", features = ["async", "use_chrono_for_offset", "dont_minimize_extra_stacks"] }
 ipnetwork = "0.20"
 local-ip-address = "0.5.1"
@@ -42,7 +43,7 @@ dns-lookup = "1.0.8"
 openssl = { version = "0.10", features = ["vendored"] }
 
 [build-dependencies]
-hbb_common = { path = "../libs/hbb_common" }
+hbb_common = { path = "../libs/hbb_common", default-features = false }
 
 #https://github.com/johnthagen/min-sized-rust
 #https://doc.rust-lang.org/cargo/reference/profiles.html#default-profiles

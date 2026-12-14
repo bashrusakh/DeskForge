@@ -445,7 +445,10 @@ async fn make_pair(
     ws: bool,
 ) -> ResultType<()> {
     if ws {
-        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        use tokio_tungstenite::tungstenite::{
+            handshake::server::{Request, Response},
+            protocol::WebSocketConfig,
+        };
         let callback = |req: &Request, response: Response| {
             let headers = req.headers();
             let real_ip = headers
@@ -457,7 +460,12 @@ async fn make_pair(
             }
             Ok(response)
         };
-        let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
+        // 0.17 defaults, unchanged in 0.29; pinned so they cannot drift silently.
+        let mut config = WebSocketConfig::default();
+        config.max_message_size = Some(64 << 20);
+        config.max_frame_size = Some(16 << 20);
+        let ws_stream =
+            tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)).await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
         let ip = hbb_common::try_into_v4(addr).ip().to_string();
         if BLOCKLIST.read().await.contains(&ip) {
@@ -682,9 +690,7 @@ impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
     }
 
     async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()> {
-        Ok(self
-            .send(tungstenite::Message::Binary(bytes.to_vec()))
-            .await?) // to-do: poor performance
+        Ok(self.send(tungstenite::Message::Binary(bytes)).await?) // to-do: poor performance
     }
 
     fn is_ws(&self) -> bool {

@@ -86,7 +86,11 @@ impl Sink {
                     if let Some(key) = s.encrypt.as_mut() {
                         bytes = key.enc(&bytes);
                     }
-                    allow_err!(s.sink.send(tungstenite::Message::Binary(bytes)).await)
+                    allow_err!(
+                        s.sink
+                            .send(tungstenite::Message::Binary(bytes.into()))
+                            .await
+                    )
                 }
                 Sink::Tss(s) => {
                     if let Some(key) = s.encrypt.as_mut() {
@@ -1356,7 +1360,10 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         let mut sink;
         if ws {
-            use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+            use tokio_tungstenite::tungstenite::{
+                handshake::server::{Request, Response},
+                protocol::WebSocketConfig,
+            };
             let callback = |req: &Request, response: Response| {
                 let headers = req.headers();
                 let real_ip = headers
@@ -1368,7 +1375,13 @@ impl RendezvousServer {
                 }
                 Ok(response)
             };
-            let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
+            // 0.17 defaults, unchanged in 0.29; pinned so they cannot drift silently.
+            let mut config = WebSocketConfig::default();
+            config.max_message_size = Some(64 << 20);
+            config.max_frame_size = Some(16 << 20);
+            let ws_stream =
+                tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config))
+                    .await?;
             let (a, mut b) = ws_stream.split();
             sink = Some(Sink::Wss(SafeWsSink {
                 sink: a,
