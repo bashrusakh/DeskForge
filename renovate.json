@@ -180,6 +180,14 @@
       "minimumReleaseAgeBehaviour": "timestamp-required",
       "internalChecksFilter": "strict",
       "automerge": true
+    },
+    {
+      "description": "Temporary Renovate pause; preserve existing PRs and branches",
+      "matchPackageNames": [
+        "*"
+      ],
+      "enabled": false,
+      "automerge": false
     }
   ],
   "customManagers": [
@@ -207,7 +215,11 @@
   "internalChecksAsSuccess": false,
   "separateMinorPatch": true,
   "lockFileMaintenance": {
-    "enabled": true,
+    "enabled": false,
     "automerge": false
+  },
+  "pruneStaleBranches": false,
+  "vulnerabilityAlerts": {
+    "enabled": false
   }
 }
