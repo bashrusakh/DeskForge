@@ -253,17 +253,22 @@ is-core-module@^2.9.0:
   dependencies:
     has "^1.0.3"
 
-libsodium-wrappers@^0.7.9:
-  version "0.7.16"
-  resolved "https://registry.npmjs.org/libsodium-wrappers/-/libsodium-wrappers-0.7.16.tgz"
-  integrity sha512-Gtr/WBx4dKjvRL1pvfwZqu7gO6AfrQ0u9vFL+kXihtHf6NfkROR8pjYWn98MFDI3jN19Ii1ZUfPR9afGiPyfHg==
+libsodium-wrappers@^0.8.0:
+  version "0.8.4"
+  resolved "https://registry.npmjs.org/libsodium-wrappers/-/libsodium-wrappers-0.8.4.tgz"
+  integrity sha512-mu8aAWucZjTB5O/BtGXtW4e1agy7uHxNYG7zPthmmD1jU43LCDmSWZLN4JhflbdPXj3yDO4lxM1O9hLDgIOXDw==
   dependencies:
-    libsodium "^0.7.16"
+    libsodium "^0.8.0"
 
-libsodium@^0.7.16, libsodium@^0.7.9:
+libsodium@^0.7.16:
   version "0.7.16"
   resolved "https://registry.npmjs.org/libsodium/-/libsodium-0.7.16.tgz"
   integrity sha512-3HrzSPuzm6Yt9aTYCDxYEG8x8/6C0+ag655Y7rhhWZM9PT4NpdnbqlzXhGZlDnkgR6MeSTnOt/VIyHLs9aSf+Q==
+
+libsodium@^0.8.0:
+  version "0.8.4"
+  resolved "https://registry.npmjs.org/libsodium/-/libsodium-0.8.4.tgz"
+  integrity sha512-lMcYaRi0zcs7tarATsQUYC7rstliIXZuoq0c6zXSgNtSNtdvBgkSegjWhpMJAXzKX3SUSwIp7+zEsob+j3LuRw==
 
 long@^4.0.0:
   version "4.0.0"
