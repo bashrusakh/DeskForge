@@ -60,7 +60,7 @@ case "$1" in
         save=true
       fi
     else
-      echo '::warning::Go CI cache is incomplete after successful checks; not saving'
+      echo '::warning::Go CI cache is incomplete after successful checks; not saving' >&2
     fi
     printf 'save=%s\n' "$save"
     ;;
