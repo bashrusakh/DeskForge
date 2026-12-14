@@ -11,14 +11,25 @@ const worker = readFileSync(new URL('flutter_service_worker.js', web), 'utf8')
 
 test('served bundle selects both same-origin WSS routes and preserves legacy direct ports', () => {
   // Exercise the actual checked-in bundle's URL helper, without loading Flutter/DOM.
-  const start = bundle.indexOf('function hu(e,u=!1,r=0)')
-  const end = bundle.indexOf('function lu(', start)
+  // Minified names change on every rebuild, so anchor on the helper's stable
+  // behavior marker and brace-match its body instead of the next function name.
+  const marker = bundle.indexOf('if(window.deskforgeWsProxy)return')
+  assert.ok(marker > 0)
+  const start = bundle.lastIndexOf('function ', marker)
+  let depth = 0
+  let end = -1
+  for (let i = bundle.indexOf('{', start); i < bundle.length; i++) {
+    if (bundle[i] === '{') depth++
+    else if (bundle[i] === '}' && --depth === 0) { end = i + 1; break }
+  }
   assert.ok(start >= 0 && end > start)
   const helper = bundle.slice(start, end)
+  const name = helper.match(/^function (\w+)/)[1]
   const url = (enabled, protocol, relay, host = 'desk.example.org', offset = 0) => {
     const location = { host: 'web.example.org:8443' }
-    const make = runInNewContext(helper + ';hu', {
-      window: { deskforgeWsProxy: enabled }, location, un: protocol, en: 21116,
+    // er is the bundle's SCHEMA constant and $r its default port (21116).
+    const make = runInNewContext(helper + ';' + name, {
+      window: { deskforgeWsProxy: enabled }, location, er: protocol, $r: 21116,
     })
     return make(host, relay, offset)
   }
