@@ -130,8 +130,9 @@ RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true
 ```
 
 Recreate the API container with the updated environment. The policy defaults to
-false on upgrades so installations without an encryption key are not silently
-locked out. When enabled, it is enforced for every administrator, including
+false on both fresh installations and upgrades. The installer does not enable
+it automatically, even if an encryption key is configured. When explicitly
+enabled, it is enforced for every administrator, including
 existing accounts and newly promoted users:
 
 - A password or independent OIDC first factor produces a five-minute, enrollment-only

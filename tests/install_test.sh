@@ -65,6 +65,11 @@ grep -Fq "Install directory:     $D" "$TMP/fresh.out"
 grep -Fq 'JWT secret:            generated in .env' "$TMP/fresh.out"
 grep -Fq "docker compose --project-directory '$D' logs | grep \"Admin Password\"" "$TMP/fresh.out"
 grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
+# Mandatory administrator MFA is opt-in even on a fresh install.
+if grep -Eq '^[[:space:]]*RUSTDESK_API_APP_REQUIRE_ADMIN_MFA[[:space:]]*=' "$D/.env"; then
+    echo "fresh installer unexpectedly sets administrator MFA policy" >&2
+    exit 1
+fi
 jwt=$(sed -n 's/^RUSTDESK_API_JWT_KEY=//p' "$D/.env")
 if grep -Fq "$jwt" "$TMP/fresh.out"; then exit 1; fi
 [ "$(stat -c %a "$D/.env")" = 600 ]

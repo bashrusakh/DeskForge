@@ -1,4 +1,6 @@
 """Real admin UI enrollment against a disposable, mandatory-policy CI server."""
+from urllib.parse import urlsplit
+
 from playwright.sync_api import expect, sync_playwright
 
 from webclient_mfa_browser import (
@@ -45,8 +47,37 @@ def main():
         with new_context(browser) as context:
             deny_native(context)
             page = context.new_page()
-            response = page.goto(BASE + "/admin/#/login", wait_until="domcontentloaded")
-            require(response is not None and response.ok, "admin login page unavailable")
+            # Capture only startup diagnostics before entering any credentials.
+            # Do not log request bodies, response bodies, headers or query strings.
+            errors, failed, http_errors = [], [], []
+            def record_error(error):
+                errors.append(str(error)[:400])
+            def record_failure(req):
+                failed.append((req.resource_type, urlsplit(req.url).path, req.failure))
+            def record_response(res):
+                if res.status >= 400:
+                    http_errors.append((res.status, urlsplit(res.url).path))
+            page.on("pageerror", record_error)
+            page.on("requestfailed", record_failure)
+            page.on("response", record_response)
+            try:
+                response = page.goto(BASE + "/admin/#/login", wait_until="domcontentloaded")
+                require(response is not None and response.ok, "admin login page unavailable")
+                expect(page.locator(".login-form input").first).to_be_visible(timeout=20000)
+            except Exception:
+                startup = page.evaluate("""() => ({
+                    path: location.pathname,
+                    route: location.hash.split('?')[0],
+                    appChildren: document.querySelector('#app')?.childElementCount ?? -1,
+                    scripts: [...document.scripts].map(s => new URL(s.src || location.href).pathname)
+                })""")
+                print(f"ADMIN UI startup: {startup}; pageerrors={errors}; "
+                      f"failed={failed}; http_errors={http_errors}", flush=True)
+                raise
+            finally:
+                page.remove_listener("pageerror", record_error)
+                page.remove_listener("requestfailed", record_failure)
+                page.remove_listener("response", record_response)
             first = login(page)
             require(first.get("mfa_required") is True and not first.get("token"),
                     "unenrolled admin received a session")

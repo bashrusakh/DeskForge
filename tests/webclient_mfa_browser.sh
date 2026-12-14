@@ -23,8 +23,13 @@ if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
 fi
 
 start_container() {
+  local -a policy_env=()
+  if [[ "$1" == true ]]; then
+    policy_env=(-e RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true)
+  fi
+  # The first container has no policy override: prove the fresh default.
   docker run --detach --name "$container" \
-    -e RUSTDESK_API_APP_REQUIRE_ADMIN_MFA="$1" \
+    "${policy_env[@]}" \
     -p 127.0.0.1:21114:21114 \
     -e RUSTDESK_API_APP_WEB_CLIENT=1 \
     -e DESKFORGE_WS_PROXY=1 \
