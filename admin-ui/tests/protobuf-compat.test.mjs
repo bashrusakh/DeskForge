@@ -11,12 +11,12 @@
 // It also covers unknown-field skipping, unknown-enum handling,
 // forceLong=number overflow throwing, and snake_case JSON keys.
 //
-// The generated TypeScript is bundled for Node with esbuild (already in
-// the tree via vite) into a temp directory; nothing is written to src.
+// The generated TypeScript is bundled for Node into a temp directory with
+// esbuild when available, otherwise with rolldown (both come from the Vite
+// toolchain already in the tree); nothing is written to src.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,14 +25,18 @@ import { pathToFileURL } from 'node:url'
 const outDir = mkdtempSync(join(tmpdir(), 'protobuf-compat-'))
 const bundle = async (entry, outfile) => {
   const src = new URL(entry, import.meta.url).pathname
+  const outfilePath = join(outDir, outfile)
   try {
     const esbuild = await import('esbuild')
-    await esbuild.build({ entryPoints: [src], bundle: true, format: 'esm', outfile: join(outDir, outfile), logLevel: 'silent' })
+    await esbuild.build({ entryPoints: [src], bundle: true, format: 'esm', outfile: outfilePath, logLevel: 'silent' })
   } catch {
-    execFileSync(join(new URL('..', import.meta.url).pathname, 'node_modules/.bin/esbuild'),
-      [src, '--bundle', '--format=esm', `--outfile=${join(outDir, outfile)}`, '--log-level=warning'], { stdio: 'inherit' })
+    // Vite 8 (rolldown) no longer ships esbuild.
+    const { rolldown } = await import('rolldown')
+    const build = await rolldown({ input: src })
+    await build.write({ file: outfilePath, format: 'esm' })
+    await build.close()
   }
-  return import(pathToFileURL(join(outDir, outfile)).href)
+  return import(pathToFileURL(outfilePath).href)
 }
 
 const message = await bundle('../src/utils/webclient/message.ts', 'message.mjs')
