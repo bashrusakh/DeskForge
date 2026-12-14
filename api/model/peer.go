@@ -19,7 +19,13 @@ type Peer struct {
 	TimeModel
 }
 
+// PeerPresenceWindowSeconds matches the device directory's existing
+// 60-second last-seen threshold, not the dashboard's five-minute metric.
+const PeerPresenceWindowSeconds int64 = 60
+
 type PeerList struct {
 	Peers []*Peer `json:"list"`
 	Pagination
+	SnapshotAt int64 `json:"snapshot_at,omitempty"`
+	PresenceWindowSeconds int64 `json:"presence_window_seconds,omitempty"`
 }

@@ -1873,6 +1873,12 @@
   "DeviceListHelp": {
     "One": "Device status, ownership and connection actions."
   },
+  "DeviceSnapshotAt": {
+    "One": "Heartbeat snapshot (UTC): {time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "Out of date or unavailable; refresh for current status."
+  },
   "DeviceOnline": {
     "One": "Online"
   },
