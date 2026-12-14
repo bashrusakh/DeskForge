@@ -253,6 +253,7 @@
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
+  import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
   import { batchCreateFromPeers } from '@/api/my/address_book'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
@@ -283,6 +284,7 @@
   const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
+    listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
       getList()
     } else {
