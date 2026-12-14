@@ -158,6 +158,7 @@ jobs:
             api/go.sum
             go.work.sum
       - run: node --test tests/*.test.mjs
+      - run: node --test ../tests/webclient-mfa.test.mjs
 
   rust:
     needs: changes
@@ -233,6 +234,20 @@ jobs:
           test "$(docker compose -f compose.yaml -f docker/compose.source.yaml config --services)" = rustdesk
       - name: Standalone Compose and HTTPS listener smoke test
         run: bash docker/scripts/ci-smoke-test.sh amd64 deskforge:ci
+
+      - name: Install Chromium browser test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/webclient-venv"
+          "$RUNNER_TEMP/webclient-venv/bin/python" -m pip install playwright==1.66.0
+          "$RUNNER_TEMP/webclient-venv/bin/python" -m playwright install --with-deps chromium
+          if ! command -v nginx >/dev/null; then
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+      - name: WebClient MFA browser integration
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/webclient-venv/bin/activate"
+          bash tests/webclient_mfa_browser.sh
 
   docker-arm64:
     needs: changes

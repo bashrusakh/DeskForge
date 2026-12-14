@@ -2007,5 +2007,50 @@
   },
   "GithubOpenRun": {
     "One": "Open in GitHub"
+  },
+  "MFATitle": {
+    "One": "Two-factor authentication"
+  },
+  "MFADescription": {
+    "One": "Protect your account in the web panel and RustDesk clients."
+  },
+  "MFACode": {
+    "One": "Authenticator or recovery code"
+  },
+  "MFAEnabled": {
+    "One": "Enabled"
+  },
+  "MFADisabled": {
+    "One": "Disabled"
+  },
+  "MFAEnable": {
+    "One": "Enable 2FA"
+  },
+  "MFADisable": {
+    "One": "Disable 2FA"
+  },
+  "MFAKeyRequired": {
+    "One": "Set SECRET_ENCRYPTION_KEY on the server to enable 2FA."
+  },
+  "MFAScan": {
+    "One": "Scan the QR code in your authenticator app, or enter the secret manually. Enter a six-digit code to confirm."
+  },
+  "MFARecovery": {
+    "One": "Recovery codes"
+  },
+  "MFARecoveryNotice": {
+    "One": "Save these single-use codes in a safe place. They will not be displayed again. All existing sessions have been revoked."
+  },
+  "MFASaved": {
+    "One": "I saved the codes — sign in again"
+  },
+  "MFASessionNotice": {
+    "One": "Changing 2FA requires a recent login and revokes existing sessions."
+  },
+  "MFARegenerate": {
+    "One": "Regenerate recovery codes"
+  },
+  "MFARegenerateNotice": {
+    "One": "Replace all existing recovery codes? This signs out all API sessions."
   }
 }

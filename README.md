@@ -17,11 +17,11 @@ It can also build branded Windows and Linux clients through GitHub Actions in yo
 ## Features
 
 - Users, groups, tags, personal/shared address books, guest sharing, and audit log
-- JWT, OAuth (GitHub, Google, OIDC), LDAP, captcha, and brute-force protection
+- JWT, OAuth (GitHub, Google, OIDC), LDAP, [account-wide TOTP 2FA](docs/DEPLOYMENT.md#two-factor-authentication), captcha, and brute-force protection
 - English, Russian, and Chinese admin UI with light/dark themes
 - Custom Windows x64 and Linux x64 client builder (Android is not enabled)
 
-Not implemented compared with RustDesk Pro: 2FA, RBAC, session recording, device policy,
+Not implemented compared with RustDesk Pro: RBAC, session recording, device policy,
 remote scripts, HA, and backup/restore.
 
 | Dashboard | Custom Client Builder |

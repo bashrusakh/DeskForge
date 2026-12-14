@@ -1,0 +1,562 @@
+package service
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/png"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/pquerna/otp"
+	"github.com/pquerna/otp/totp"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
+)
+
+var ErrMFA = errors.New("invalid or expired verification; sign in again if necessary")
+var ErrMFABlocked = errors.New("too many two-factor verification attempts; try again later")
+var ErrMFAExpired = fmt.Errorf("%w: challenge expired", ErrMFA)
+var ErrMFAInvalidCode = fmt.Errorf("%w: incorrect factor", ErrMFA)
+var ErrRecentLogin = errors.New("sign in again before changing account credentials")
+var ErrMFASetup = errors.New("sign in again before changing two-factor authentication")
+
+const mfaLifetime = 5 * time.Minute
+
+func mfaRandom(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func mfaDigest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func mfaFingerprint(u *model.User) string {
+	return mfaDigest(u.Password + "\x00" + u.MFASecret)
+}
+
+func lockedAccount(tx *gorm.DB, id uint) (*model.User, error) {
+	var u model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&u, id).Error; err != nil {
+		return nil, err
+	}
+	if u.Status != model.COMMON_STATUS_ENABLE {
+		return nil, ErrMFA
+	}
+	return &u, nil
+}
+
+// TOTP permits one clock step of skew, but a successfully used time step
+// cannot be replayed, including across web/native login routes.
+func totpStep(secret, code string, now time.Time, last int64) (int64, bool) {
+	step := now.Unix() / 30
+	var highest int64
+	matched := false
+	for _, offset := range []int64{-1, 0, 1} {
+		candidate := step + offset
+		ok, err := totp.ValidateCustom(code, secret, time.Unix(candidate*30, 0), totp.ValidateOpts{
+			Period: 30, Skew: 0, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
+		})
+		if err != nil || !ok {
+			continue
+		}
+		// Adjacent time steps can have identical digits. Never skip a
+		// previously used matching step or accept the same digits twice.
+		if candidate <= last {
+			return 0, false
+		}
+		highest, matched = candidate, true
+	}
+	return highest, matched
+}
+
+func newRecoveryCodes() ([]string, string, error) {
+	codes := make([]string, 10)
+	hashes := make([]string, len(codes))
+	for i := range codes {
+		code, err := mfaRandom(16)
+		if err != nil {
+			return nil, "", err
+		}
+		codes[i] = code
+		hashes[i] = mfaDigest(code)
+	}
+	return codes, strings.Join(hashes, ","), nil
+}
+
+func consumeRecovery(stored, code string) (string, bool) {
+	if len(code) != 32 || stored == "" {
+		return stored, false
+	}
+	hashes := strings.Split(stored, ",")
+	digest := mfaDigest(strings.ToLower(code))
+	for i, h := range hashes {
+		if subtle.ConstantTimeCompare([]byte(h), []byte(digest)) == 1 {
+			return strings.Join(append(hashes[:i], hashes[i+1:]...), ","), true
+		}
+	}
+	return stored, false
+}
+
+// verifyFactor updates the account under the same lock as session issuance.
+// A bad attempt is committed (not rolled back) so requesting a new challenge
+// does not reset the per-account limit.
+func verifyFactor(tx *gorm.DB, u *model.User, code string, now time.Time) (bool, error) {
+	if u.MFASecret == "" {
+		return false, nil
+	}
+	if u.MFABlockedUntil > now.Unix() {
+		return false, ErrMFABlocked
+	}
+	if !utils.IsEncryptedSecret(u.MFASecret) {
+		return false, ErrMFA
+	}
+	seed, err := utils.DecryptSecret(u.MFASecret)
+	if err != nil {
+		return false, err
+	}
+	changes := map[string]interface{}{}
+	step, valid := totpStep(seed, strings.TrimSpace(code), now, u.MFALastStep)
+	if valid {
+		changes["mfa_last_step"] = step
+	} else if remaining, ok := consumeRecovery(u.MFARecovery, strings.TrimSpace(code)); ok {
+		valid = true
+		changes["mfa_recovery"] = remaining
+	}
+	if valid {
+		changes["mfa_failures"] = 0
+		changes["mfa_blocked_until"] = 0
+	} else {
+		// Keep the escalation across challenges and expired lockouts; a
+		// successful factor or operator reset clears it. Cap at one day.
+		failures := u.MFAFailures + 1
+		if failures > 25 {
+			failures = 21
+		}
+		if failures%5 == 0 {
+			delays := [...]time.Duration{5*time.Minute, 15*time.Minute, time.Hour, 6*time.Hour, 24*time.Hour}
+			changes["mfa_blocked_until"] = now.Add(delays[failures/5-1]).Unix()
+		}
+		changes["mfa_failures"] = failures
+	}
+	return valid, tx.Model(u).Updates(changes).Error
+}
+
+func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64) (*model.UserToken, error) {
+	token := us.GenerateToken(u)
+	if token == "" {
+		return nil, errors.New("cannot generate access token")
+	}
+	authenticatedAt := time.Now().Unix()
+	if inheritedAuthenticatedAt != nil {
+		authenticatedAt = *inheritedAuthenticatedAt
+	}
+	ut := &model.UserToken{
+		UserId: u.Id, Token: token, DeviceUuid: log.Uuid, DeviceId: log.DeviceId,
+		ExpiredAt: us.UserTokenExpireTimestamp(), AuthenticatedAt: authenticatedAt,
+	}
+	if err := tx.Create(ut).Error; err != nil {
+		return nil, err
+	}
+	log.UserId, log.UserTokenId = u.Id, ut.Id
+	if err := tx.Create(log).Error; err != nil {
+		return nil, err
+	}
+	return ut, nil
+}
+
+func bindLoginPeer(log *model.LoginLog) {
+	if log.Uuid != "" {
+		AllService.PeerService.UuidBindUserId(log.DeviceId, log.Uuid, log.UserId)
+	}
+}
+
+func loginDescription(value string) string {
+	// PostgreSQL text columns reject embedded NUL even in short strings.
+	value = strings.ReplaceAll(value, "\x00", "")
+	n := 0
+	for i := range value {
+		if n == 256 {
+			return value[:i]
+		}
+		n++
+	}
+	return value
+}
+
+// BeginLogin is called only after password or OIDC authentication. It either
+// issues a normal session or returns a short-lived, non-authorizing challenge.
+func (us *UserService) BeginLogin(authenticated *model.User, log *model.LoginLog) (*model.UserToken, string, error) {
+	return us.BeginLoginWithInheritedAuth(authenticated, log, nil, 0)
+}
+
+// BeginLoginWithInheritedAuth preserves the full-login instant for session-derived
+// OAuth handoffs. Nil denotes independent first-factor authentication.
+func (us *UserService) BeginLoginWithInheritedAuth(authenticated *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64, sourceSessionID uint) (*model.UserToken, string, error) {
+	// Bound descriptive metadata to the MySQL string-column limit without
+	// truncating identity fields used for device binding.
+	log.Client = loginDescription(log.Client)
+	log.Platform = loginDescription(log.Platform)
+	var token *model.UserToken
+	var challenge string
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		u, err := lockedAccount(tx, authenticated.Id)
+		if err != nil {
+			return err
+		}
+		if u.Password != authenticated.Password {
+			return ErrMFA
+		}
+		if inheritedAuthenticatedAt != nil {
+			if _, err := validSourceSession(tx, u.Id, sourceSessionID, time.Now()); err != nil {
+				return err
+			}
+		}
+		if u.MFASecret == "" {
+			token, err = us.issueSession(tx, u, log, inheritedAuthenticatedAt)
+			return err
+		}
+		if u.MFABlockedUntil > time.Now().Unix() {
+			return ErrMFABlocked
+		}
+		challenge, err = mfaRandom(32)
+		if err != nil {
+			return err
+		}
+		pending := &model.MFAChallenge{
+			UserId: u.Id, Digest: mfaDigest(challenge), Fingerprint: mfaFingerprint(u),
+			ExpiresAt: time.Now().Add(mfaLifetime).Unix(), Client: log.Client,
+			InheritedAuthenticatedAt: inheritedAuthenticatedAt, SourceSessionID: sourceSessionID,
+			DeviceId: log.DeviceId, Uuid: log.Uuid, Ip: log.Ip, Type: log.Type, Platform: log.Platform,
+		}
+		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(pending).Error
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if token != nil {
+		bindLoginPeer(log)
+	}
+	return token, challenge, nil
+}
+
+func (us *UserService) FinishLogin(challenge, code string) (*model.User, *model.UserToken, error) {
+	return us.finishLogin(challenge, code, time.Now)
+}
+
+func (us *UserService) finishLogin(challenge, code string, clock func() time.Time) (*model.User, *model.UserToken, error) {
+	if len(challenge) != 64 || len(code) > 64 || strings.TrimSpace(code) == "" {
+		return nil, nil, ErrMFA
+	}
+	var pending model.MFAChallenge
+	if err := DB.Where("digest = ?", mfaDigest(challenge)).First(&pending).Error; err != nil {
+		return nil, nil, ErrMFAExpired
+	}
+	var user *model.User
+	var token *model.UserToken
+	var log model.LoginLog
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		user, err = lockedAccount(tx, pending.UserId)
+		if err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ? AND digest = ?", user.Id, mfaDigest(challenge)).First(&pending).Error; err != nil {
+			return ErrMFAExpired
+		}
+		now := clock()
+		if pending.ExpiresAt <= now.Unix() || pending.Fingerprint != mfaFingerprint(user) {
+			return ErrMFAExpired
+		}
+		if pending.InheritedAuthenticatedAt != nil {
+			if _, err := validSourceSession(tx, user.Id, pending.SourceSessionID, now); err != nil {
+				return ErrMFAExpired
+			}
+		}
+		if Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount {
+			return ErrMFA
+		}
+		valid, err := verifyFactor(tx, user, code, now)
+		if err != nil || !valid {
+			return err
+		}
+		if err := tx.Delete(&pending).Error; err != nil {
+			return err
+		}
+		log = model.LoginLog{
+			UserId: user.Id, Client: pending.Client, DeviceId: pending.DeviceId,
+			Uuid: pending.Uuid, Ip: pending.Ip, Type: pending.Type, Platform: pending.Platform,
+		}
+		token, err = us.issueSession(tx, user, &log, pending.InheritedAuthenticatedAt)
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if token == nil {
+		return nil, nil, ErrMFAInvalidCode
+	}
+	bindLoginPeer(&log)
+	return user, token, nil
+}
+
+type MFAEnrollment struct {
+	Secret string `json:"secret"`
+	QR     string `json:"qr"`
+	Proof  string `json:"proof"`
+}
+
+type enrollmentProof struct {
+	UserId      uint
+	Session     string
+	Seed        string
+	Fingerprint string
+	ExpiresAt   int64
+}
+
+// A recent full login is required for enrollment. The short-lived encrypted
+// proof binds the generated seed to that session, without a second cache/table.
+func validSourceSession(tx *gorm.DB, userID, sessionID uint, now time.Time) (*model.UserToken, error) {
+	var session model.UserToken
+	if sessionID == 0 || tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ? AND user_id = ?", sessionID, userID).First(&session).Error != nil ||
+		session.ExpiredAt <= now.Unix() {
+		return nil, ErrRecentLogin
+	}
+	return &session, nil
+}
+
+func isRecentSession(session *model.UserToken, now int64) bool {
+	return session.ExpiredAt > now && session.AuthenticatedAt > 0 &&
+		session.AuthenticatedAt <= now && session.AuthenticatedAt >= now-int64(mfaLifetime/time.Second)
+}
+
+// RequireRecentSession guards credential changes which could otherwise create
+// a new independent first factor from an old bearer session.
+func (us *UserService) RequireRecentSession(userID uint, token string) error {
+	if err := recentSession(DB, userID, token); err != nil {
+		return ErrRecentLogin
+	}
+	return nil
+}
+
+func recentSession(tx *gorm.DB, userID uint, token string) error {
+	var session model.UserToken
+	if err := tx.Where("user_id = ? AND token = ?", userID, token).First(&session).Error; err != nil {
+		return ErrMFASetup
+	}
+	now := time.Now().Unix()
+	if !isRecentSession(&session, now) {
+		return ErrMFASetup
+	}
+	return nil
+}
+
+func (us *UserService) StartMFA(userID uint, token string) (*MFAEnrollment, error) {
+	if err := utils.RequireSecretEncryptionKey(); err != nil {
+		return nil, err
+	}
+	u := us.InfoById(userID)
+	if u.Id == 0 || !us.CheckUserEnable(u) || u.MFASecret != "" {
+		return nil, ErrMFASetup
+	}
+	if err := recentSession(DB, userID, token); err != nil {
+		return nil, err
+	}
+	// Bound the escaped label, not the rune count: Unicode usernames can
+	// expand substantially in an otpauth URI. Preserve ordinary labels.
+	label := u.Username
+	if len(url.PathEscape(label)) > 256 {
+		label = fmt.Sprintf("account-%d", u.Id)
+	}
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: label})
+	if err != nil {
+		return nil, err
+	}
+	qr, err := key.Image(200, 200)
+	if err != nil {
+		return nil, err
+	}
+	var image bytes.Buffer
+	if err := png.Encode(&image, qr); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(enrollmentProof{
+		UserId:      userID,
+		Session:     mfaDigest(token),
+		Seed:        key.Secret(),
+		Fingerprint: mfaFingerprint(u),
+		ExpiresAt:   time.Now().Add(mfaLifetime).Unix(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	proof, err := utils.EncryptSecret(string(data))
+	if err != nil {
+		return nil, err
+	}
+	return &MFAEnrollment{
+		Secret: key.Secret(),
+		QR:     "data:image/png;base64," + base64.StdEncoding.EncodeToString(image.Bytes()),
+		Proof:  proof,
+	}, nil
+}
+
+func revokeMFASessions(tx *gorm.DB, id uint) error {
+	if err := tx.Where("user_id = ?", id).Delete(&model.MFAChallenge{}).Error; err != nil {
+		return err
+	}
+	return tx.Where("user_id = ?", id).Delete(&model.UserToken{}).Error
+}
+
+func (us *UserService) EnableMFA(userID uint, token, proof, code string) ([]string, error) {
+	if len(proof) > 4096 || !utils.IsEncryptedSecret(proof) {
+		return nil, ErrMFASetup
+	}
+	plain, err := utils.DecryptSecret(proof)
+	if err != nil {
+		return nil, ErrMFASetup
+	}
+	var p enrollmentProof
+	if err := json.Unmarshal([]byte(plain), &p); err != nil || p.UserId != userID || p.Session != mfaDigest(token) {
+		return nil, ErrMFASetup
+	}
+	var codes []string
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		u, err := lockedAccount(tx, userID)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		if u.MFASecret != "" || p.ExpiresAt <= now.Unix() || p.Fingerprint != mfaFingerprint(u) {
+			return ErrMFASetup
+		}
+		if err := recentSession(tx, userID, token); err != nil {
+			return err
+		}
+		step, ok := totpStep(p.Seed, code, now, 0)
+		if !ok {
+			return ErrMFA
+		}
+		seed, err := utils.EncryptSecret(p.Seed)
+		if err != nil {
+			return err
+		}
+		var hashes string
+		codes, hashes, err = newRecoveryCodes()
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(u).Updates(map[string]interface{}{
+			"mfa_secret": seed, "mfa_recovery": hashes, "mfa_last_step": step,
+			"mfa_failures": 0, "mfa_blocked_until": 0,
+		}).Error; err != nil {
+			return err
+		}
+		return revokeMFASessions(tx, userID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+
+func clearMFA(tx *gorm.DB, u *model.User) error {
+	if err := tx.Model(u).Updates(map[string]interface{}{
+		"mfa_secret": "", "mfa_recovery": "", "mfa_last_step": 0,
+		"mfa_failures": 0, "mfa_blocked_until": 0,
+	}).Error; err != nil {
+		return err
+	}
+	return revokeMFASessions(tx, u.Id)
+}
+
+func (us *UserService) DisableMFA(userID uint, token string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		u, err := lockedAccount(tx, userID)
+		if err != nil {
+			return err
+		}
+		if u.MFASecret == "" {
+			return ErrMFASetup
+		}
+		// All sessions issued for an enrolled account have already passed
+		// MFA, and enrollment revoked every earlier session. A recent full
+		// login is sufficient, including login with the last recovery code.
+		if err := recentSession(tx, userID, token); err != nil {
+			return err
+		}
+		return clearMFA(tx, u)
+	})
+}
+
+// RegenerateRecoveryCodes replaces (never retrieves) the backup codes after
+// a recent full login. Revocation matches enable/disable, so lost responses
+// can be recovered by signing in with the authenticator and trying again.
+func (us *UserService) RegenerateRecoveryCodes(userID uint, token string) ([]string, error) {
+	var codes []string
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		u, err := lockedAccount(tx, userID)
+		if err != nil {
+			return err
+		}
+		if u.MFASecret == "" {
+			return ErrMFASetup
+		}
+		if err := recentSession(tx, userID, token); err != nil {
+			return err
+		}
+		var hashes string
+		codes, hashes, err = newRecoveryCodes()
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(u).Update("mfa_recovery", hashes).Error; err != nil {
+			return err
+		}
+		return revokeMFASessions(tx, userID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+
+// UnlockMFA clears only the account's factor-attempt counter and lockout.
+// It is reserved for the local server operator, not exposed through the API.
+func (us *UserService) UnlockMFA(username string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var u model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("username = ?", username).First(&u).Error; err != nil {
+			return err
+		}
+		return tx.Model(&u).UpdateColumns(map[string]interface{}{
+			"mfa_failures": 0, "mfa_blocked_until": 0,
+		}).Error
+	})
+}
+
+// ResetMFA is reserved for the local server operator's recovery command.
+func (us *UserService) ResetMFA(username string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var u model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("username = ?", username).First(&u).Error; err != nil {
+			return err
+		}
+		return clearMFA(tx, &u)
+	})
+}
