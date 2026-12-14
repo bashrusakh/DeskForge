@@ -1,7 +1,8 @@
-import { computed, ref, onMounted, reactive } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, reactive } from 'vue'
 import { create, detail, update } from '@/api/user'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
+import { getToken } from '@/utils/auth'
 import { list as groups } from '@/api/group'
 import { T } from '@/utils/i18n'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
@@ -80,6 +81,8 @@ export function useSubmit (form, id, ready, groupsLoading, groupsFailed, markCle
   const router = useRouter()
   const route = useRoute()
   const saved = ref(false)
+  let mounted = true
+  onBeforeUnmount(() => { mounted = false })
   const returnToList = () => router.replace({ name: 'UserList', query: userListRouteQuery(route.query) })
   const rules = reactive({
     username: [{ required: true, message: T('ParamRequired', { param: T('Username') }) }],
@@ -122,15 +125,19 @@ export function useSubmit (form, id, ready, groupsLoading, groupsFailed, markCle
   const submit = async () => {
     if (submitting.value || saved.value || !ready.value || groupsLoading.value || groupsFailed.value) return
     submitting.value = true
+    const sessionToken = getToken()
     try {
-      if (!await validate()) return
+      if (!await validate() || !mounted || !sessionToken || getToken() !== sessionToken) return
       const res = await submitFunc()
-      if (res) {
+      if (res && mounted && getToken() === sessionToken) {
         // A successful create must never be resubmitted if navigation fails.
         saved.value = true
+        form.value.password = ''
+        form.value.confirmPassword = ''
         markClean()
         ElMessage.success(T('OperationSuccess'))
-        await returnToList()
+        // The successful state remains visible if navigation is rejected.
+        await returnToList().catch(() => false)
       }
     } finally {
       submitting.value = false

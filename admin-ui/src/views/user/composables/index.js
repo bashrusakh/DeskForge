@@ -66,13 +66,21 @@ export function useRepositories (initialQuery = {}) {
 
 export function useToEditOrAdd (listQuery) {
   const router = useRouter()
+  let opening = false
   const openAccountForm = async (target) => {
-    const query = userListRouteQuery(listQuery)
-    // Put the current context on the list history entry as well as the
-    // form, so both browser Back and explicit Save/Cancel can restore it.
-    await router.replace({ name: 'UserList', query })
-    if (router.currentRoute.value.name !== 'UserList') return
-    await router.push({ ...target, query })
+    if (opening || router.currentRoute.value.name !== 'UserList') return
+    opening = true
+    try {
+      const query = userListRouteQuery(listQuery)
+      const location = { name: 'UserList', query }
+      const expectedPath = router.resolve(location).fullPath
+      // Preserve list context for browser Back as well as Save/Cancel.
+      await router.replace(location)
+      if (router.currentRoute.value.fullPath !== expectedPath) return
+      await router.push({ ...target, query })
+    } finally {
+      opening = false
+    }
   }
   const toEdit = row => openAccountForm({ name: 'UserEdit', params: { id: row.id } })
   const toAdd = () => openAccountForm({ name: 'UserAdd' })

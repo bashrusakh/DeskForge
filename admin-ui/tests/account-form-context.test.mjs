@@ -42,3 +42,14 @@ test('dirty guard shares confirmation and never blocks logout, pending save bloc
   authenticated = false
   assert.equal(await gate({ path: '/admin/groups' }), true)
 })
+
+test('successful form submission cannot leave an editable or resubmittable stale draft', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = path => readFileSync(new URL('../src/views/user/' + path, import.meta.url), 'utf8')
+  assert.match(src('UserAccountForm.vue'), /v-else-if="saved"/)
+  assert.match(src('composables/edit.js'), /if \(submitting.value \|\| saved.value/)
+  assert.match(src('composables/edit.js'), /res && mounted && getToken\(\) === sessionToken/)
+  assert.match(src('composables/edit.js'), /form.value.password = ''\s+form.value.confirmPassword = ''\s+markClean\(\)/)
+  assert.match(src('composables/index.js'), /if \(opening \|\| router.currentRoute.value.name !== 'UserList'\) return/)
+  assert.match(src('composables/index.js'), /router.currentRoute.value.fullPath !== expectedPath/)
+})

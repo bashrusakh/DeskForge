@@ -7,6 +7,10 @@
         <el-button @click="cancel">{{ T('Cancel') }}</el-button>
         <el-button v-if="!detailLoading" type="primary" @click="getDetail(accountId)">{{ T('Refresh') }}</el-button>
       </div>
+      <div v-else-if="saved" class="account-load">
+        <p role="status">{{ T('OperationSuccess') }}</p>
+        <el-button type="primary" :disabled="submitting" @click="cancel">{{ T('Users') }}</el-button>
+      </div>
       <el-form v-else ref="root" :model="form" :rules="rules" label-position="top"
                :disabled="submitting" @submit.prevent="submit">
         <form-section :title="T('AccountIdentity')">
