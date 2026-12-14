@@ -208,7 +208,10 @@ jobs:
 
   docker:
     needs: [changes, go, installer, admin-ui, rust]
-    if: ${{ success() && github.event_name != 'push' && needs.changes.outputs.skip_app == 'false' }}
+    # Expand the matrix even on a failed prerequisite or doc-only PR so the
+    # existing required check names are always reported. Only actual builds
+    # need the native platform runner.
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     name: ${{ matrix.check_name }}
     strategy:
       fail-fast: true
@@ -222,15 +225,38 @@ jobs:
             runner: ubuntu-24.04-arm
             check_name: Docker ARM64 build and health
             image: deskforge:arm64-ci
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.skip_app == 'false' && needs.go.result == 'success' && needs.installer.result == 'success' && needs.admin-ui.result == 'success' && needs.rust.result == 'success' && matrix.runner || 'ubuntu-24.04' }}
     steps:
+      - name: Require successful prerequisites
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SKIP_APP: ${{ needs.changes.outputs.skip_app }}
+          GO: ${{ needs.go.result }}
+          INSTALLER: ${{ needs.installer.result }}
+          ADMIN_UI: ${{ needs.admin-ui.result }}
+          RUST: ${{ needs.rust.result }}
+        run: |
+          set -eu
+          test "$CHANGES" = success
+          test "$GO" = success
+          case "$SKIP_APP" in
+            true) expected=skipped ;;
+            false) expected=success ;;
+            *) exit 1 ;;
+          esac
+          for result in "$INSTALLER" "$ADMIN_UI" "$RUST"; do
+            test "$result" = "$expected"
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Verify native runner architecture
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
         run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
       - name: Set Rust build date
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
         id: source-date
         run: |
           set -eu
@@ -238,7 +264,9 @@ jobs:
           test -n "$epoch"
           echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
       - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
         with:
           context: .
           file: docker/Dockerfile
@@ -254,9 +282,10 @@ jobs:
             type=gha,scope=deskforge-${{ matrix.platform }}
           cache-to: type=gha,scope=deskforge-${{ matrix.platform }},mode=max,ignore-error=true
       - name: Verify image architecture
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
         run: test "$(docker image inspect --format '{{.Architecture}}' '${{ matrix.image }}')" = '${{ matrix.platform }}'
       - name: Validate source Compose overlay
-        if: ${{ matrix.platform == 'amd64' }}
+        if: ${{ needs.changes.outputs.skip_app == 'false' && matrix.platform == 'amd64' }}
         run: |
           set -eu
           cp .env.example .env
@@ -264,6 +293,7 @@ jobs:
           docker compose -f compose.yaml -f docker/compose.source.yaml config --quiet
           test "$(docker compose -f compose.yaml -f docker/compose.source.yaml config --services)" = rustdesk
       - name: Standalone Compose and HTTPS listener smoke test
+        if: ${{ needs.changes.outputs.skip_app == 'false' }}
         env:
           PLATFORM: ${{ matrix.platform }}
           IMAGE: ${{ matrix.image }}
@@ -314,9 +344,11 @@ jobs:
             false) expected=success ;;
             *) exit 1 ;;
           esac
-          for result in "$INSTALLER" "$ADMIN_UI" "$RUST" "$DOCKER"; do
+          for result in "$INSTALLER" "$ADMIN_UI" "$RUST"; do
             test "$result" = "$expected"
           done
+          # The Docker matrix reports success for an intentional doc/config skip.
+          test "$DOCKER" = success
 
   publish-image-platform:
     name: Build and stage GHCR platform image

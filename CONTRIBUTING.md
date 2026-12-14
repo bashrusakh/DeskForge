@@ -97,8 +97,9 @@ Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 The Build workflow runs Go, Rust, Admin UI and installer checks in parallel.
 The two native Docker platform jobs start only after all applicable checks pass;
 the matrix cancels unfinished peers on failure. CI gate requires successful checks
-or the explicitly classified documentation/config-only skip. The existing Docker
-check names remain unchanged.
+or the explicitly classified documentation/config-only skip. The existing required
+Docker check names remain unchanged: failed prerequisites or intentional skips
+only run a lightweight status check, not a Docker build or an ARM64 runner.
 
 Docker builds read the platform-specific registry cache maintained by main and
 the GitHub Actions cache. Pull requests write only their own Actions cache.
