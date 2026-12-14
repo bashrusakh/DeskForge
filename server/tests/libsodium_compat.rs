@@ -135,3 +135,19 @@ fn password_storage_keeps_legacy_and_current_formats() {
     );
     assert_eq!(symmetric_crypt(&current, false).unwrap(), MESSAGE);
 }
+
+#[test]
+fn legacy_key_file_passes_cli_validation() {
+    // Public, deterministic test fixture; never a deployment key.
+    let secret = include_str!("fixtures/legacy-id-ed25519.txt").trim();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rustdesk-utils"))
+        .args([
+            "validatekeypair",
+            "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+            secret,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Key pair is VALID"));
+}

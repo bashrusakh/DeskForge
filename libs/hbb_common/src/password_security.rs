@@ -262,7 +262,27 @@ fn open_secretbox_payload(data: &[u8], key: &secretbox::Key) -> Result<Vec<u8>, 
     secretbox::open(data, &legacy_nonce, key).map_err(|_| ())
 }
 
+#[cfg(test)]
 mod test {
+    #[test]
+    fn legacy_storage_fixtures() {
+        use super::*;
+
+        // Fixed test key and ciphertexts produced by native libsodium 1.0.18.
+        let key = secretbox::Key::from_bytes(&(0..32).collect::<Vec<u8>>()).unwrap();
+        let expected = b"DeskForge compatibility";
+        for storage in [
+            "007syF+ir9/D+uJBpYRiJZIg5rgyrexc1UOXQRYEg236aNVh2cLpJR",
+            "00AQABAgMEBQYHCAkKCwwNDg8QERITFBUWF+MBg+uJHFJAFt1gwQYw2AQamkskgaXQd94c7FEF/yvjO8cvs+VRRg==",
+        ] {
+            assert!(is_encrypted(storage.as_bytes()));
+            let payload = BASE64.decode(&storage.as_bytes()[VERSION_LEN..]).unwrap();
+            assert_eq!(open_secretbox_payload(&payload, &key).unwrap(), expected);
+            let mut corrupted = payload;
+            *corrupted.last_mut().unwrap() ^= 1;
+            assert!(open_secretbox_payload(&corrupted, &key).is_err());
+        }
+    }
 
     #[test]
     fn test() {

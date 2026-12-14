@@ -109,22 +109,29 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
+fn read_signing_key(mut reader: impl Read) -> std::io::Result<Option<(String, sign::SecretKey)>> {
+    let mut contents = String::new();
+    reader.read_to_string(&mut contents)?;
+    let Ok(bytes) = base64::decode(contents.trim()) else {
+        return Ok(None);
+    };
+    let Ok(sk) = sign::SecretKey::from_bytes(&bytes) else {
+        return Ok(None);
+    };
+    let pk = base64::encode(&sk.as_bytes()[sign::SECRETKEYBYTES / 2..]);
+    Ok(Some((pk, sk)))
+}
+
 pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
     let sk_file = "id_ed25519";
     if wait > 0 && !std::path::Path::new(sk_file).exists() {
         std::thread::sleep(std::time::Duration::from_millis(wait));
     }
-    if let Ok(mut file) = std::fs::File::open(sk_file) {
-        let mut contents = String::new();
-        if file.read_to_string(&mut contents).is_ok() {
-            let contents = contents.trim();
-            let sk = base64::decode(contents).unwrap_or_default();
-            if sk.len() == sign::SECRETKEYBYTES {
-                let mut tmp = [0u8; sign::SECRETKEYBYTES];
-                tmp[..].copy_from_slice(&sk);
-                let pk = base64::encode(&tmp[sign::SECRETKEYBYTES / 2..]);
+    if let Ok(file) = std::fs::File::open(sk_file) {
+        if let Ok(key) = read_signing_key(file) {
+            if let Some((pk, sk)) = key {
                 log::info!("Private key comes from {}", sk_file);
-                return (pk, Some(sign::SecretKey::from_bytes_exact(tmp)));
+                return (pk, Some(sk));
             } else {
                 // don't use log here, since it is async
                 println!("Fatal error: malformed private key in {sk_file}.");
@@ -198,4 +205,27 @@ pub async fn listen_signal() -> Result<()> {
 
 pub fn check_software_update() {
     // Disabled - no external update checks
+}
+
+#[cfg(test)]
+mod signing_key_tests {
+    use super::*;
+
+    #[test]
+    fn reads_legacy_key_file() {
+        let file = std::fs::File::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/legacy-id-ed25519.txt"
+        ))
+        .unwrap();
+        let (pk, sk) = read_signing_key(file).unwrap().unwrap();
+        assert_eq!(pk, "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=");
+        let signed = sign::sign(b"DeskForge compatibility", &sk).unwrap();
+        let public_key = sign::PublicKey::from_bytes(&base64::decode(pk).unwrap()).unwrap();
+        assert_eq!(
+            sign::verify(&signed, &public_key).as_deref(),
+            Some(b"DeskForge compatibility".as_slice())
+        );
+        assert!(read_signing_key(b"not a key".as_slice()).unwrap().is_none());
+    }
 }
