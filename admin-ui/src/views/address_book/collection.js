@@ -4,6 +4,7 @@ import { list as admin_list, create as admin_create, update as admin_update, rem
 import { list as my_list, create as my_create, update as my_update, remove as my_remove } from '@/api/my/address_book_collection'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
+import { createCollectionForm } from './collectionForm.mjs'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },
@@ -49,26 +50,15 @@ export function useRepositories (api_type = 'my') {
   }
 
   const formVisible = ref(false)
-  const formData = reactive({
-    id: 0,
-    name: '',
-  })
+  const formData = reactive(createCollectionForm(api_type))
 
   const toEdit = (row) => {
+    Object.assign(formData, createCollectionForm(api_type, row))
     formVisible.value = true
-    //将row中的数据赋值给formData
-    Object.keys(formData).forEach(key => {
-      formData[key] = row[key]
-    })
-
   }
   const toAdd = () => {
+    Object.assign(formData, createCollectionForm(api_type))
     formVisible.value = true
-    //重置formData
-    Object.keys(formData).forEach(key => {
-      formData[key] = undefined
-    })
-
   }
   const submit = async () => {
     const api = formData.id ? apis[api_type].update : apis[api_type].create

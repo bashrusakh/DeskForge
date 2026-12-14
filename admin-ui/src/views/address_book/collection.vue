@@ -1,7 +1,7 @@
 <template>
   <div class="access-page">
     <page-header
-        :title="T('AddressBook')"
+        :title="T('Collections')"
         :subtitle="T('CollectionsHelp')"
     >
       <template #actions>
@@ -25,7 +25,7 @@
         </el-form-item>
       </el-form>
     </page-section>
-    <page-section class="list-body" :title="T('AddressBook')" :subtitle="T('RecordCount', { count: listRes.total })">
+    <page-section class="list-body" :title="T('Collections')" :subtitle="T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">

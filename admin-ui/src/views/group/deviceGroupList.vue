@@ -109,6 +109,7 @@
     removeApi: remove,
     getList,
     label: T('DeviceGroup'),
+    warningMessage: T('DeletingDeviceGroupsWarning'),
   })
 
   onMounted(getList)

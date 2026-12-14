@@ -1,5 +1,6 @@
 use crate::config::Config;
-use sodiumoxide::{base64, crypto::secretbox};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use libsodium_rs::crypto_secretbox as secretbox;
 use std::sync::{Arc, RwLock};
 
 lazy_static::lazy_static! {
@@ -103,31 +104,29 @@ const FORMAT_V1: u8 = 1;
 // false negatives.
 // The decoded payload may be either legacy ciphertext or FORMAT_V1 || nonce || ciphertext.
 // Reference: secretbox::seal returns ciphertext length = plaintext length + MACBYTES
-// https://github.com/sodiumoxide/sodiumoxide/blob/3057acb1a030ad86ed8892a223d64036ab5e8523/src/crypto/secretbox/xsalsa20poly1305.rs#L67
+// https://doc.libsodium.org/secret-key_cryptography/secretbox
 fn is_encrypted(v: &[u8]) -> bool {
     if v.len() <= VERSION_LEN || !v.starts_with(b"00") {
         return false;
     }
-    match base64::decode(&v[VERSION_LEN..], base64::Variant::Original) {
-        Ok(decoded) => decoded.len() >= sodiumoxide::crypto::secretbox::MACBYTES,
+    match BASE64.decode(&v[VERSION_LEN..]) {
+        Ok(decoded) => decoded.len() >= libsodium_rs::crypto_secretbox::MACBYTES,
         Err(_) => false,
     }
 }
 
-pub fn encrypt_str_or_original(s: &str, version: &str, max_len: usize) -> String {
+pub fn encrypt_str_or_original(s: &str, version: &str, max_len: usize) -> Result<String, ()> {
     if is_encrypted(s.as_bytes()) {
         log::error!("Duplicate encryption!");
-        return s.to_owned();
+        return Ok(s.to_owned());
     }
     if s.chars().count() > max_len {
-        return String::default();
+        return Ok(String::default());
     }
-    if version == "00" {
-        if let Ok(s) = encrypt(s.as_bytes()) {
-            return version.to_owned() + &s;
-        }
+    if version == "00" && !s.is_empty() {
+        return encrypt(s.as_bytes()).map(|encrypted| version.to_owned() + &encrypted);
     }
-    s.to_owned()
+    Ok(s.to_owned())
 }
 
 // String: password
@@ -157,22 +156,21 @@ pub fn decrypt_str_or_original(s: &str, current_version: &str) -> (String, bool,
     )
 }
 
-pub fn encrypt_vec_or_original(v: &[u8], version: &str, max_len: usize) -> Vec<u8> {
+pub fn encrypt_vec_or_original(v: &[u8], version: &str, max_len: usize) -> Result<Vec<u8>, ()> {
     if is_encrypted(v) {
         log::error!("Duplicate encryption!");
-        return v.to_owned();
+        return Ok(v.to_owned());
     }
     if v.len() > max_len {
-        return vec![];
+        return Ok(vec![]);
     }
-    if version == "00" {
-        if let Ok(s) = encrypt(v) {
-            let mut version = version.to_owned().into_bytes();
-            version.append(&mut s.into_bytes());
-            return version;
-        }
+    if version == "00" && !v.is_empty() {
+        let encrypted = encrypt(v)?;
+        let mut result = version.as_bytes().to_vec();
+        result.extend(encrypted.into_bytes());
+        return Ok(result);
     }
-    v.to_owned()
+    Ok(v.to_owned())
 }
 
 // Vec<u8>: password
@@ -195,7 +193,7 @@ pub fn decrypt_vec_or_original(v: &[u8], current_version: &str) -> (Vec<u8>, boo
 
 fn encrypt(v: &[u8]) -> Result<String, ()> {
     if !v.is_empty() {
-        symmetric_crypt(v, true).map(|v| base64::encode(v, base64::Variant::Original))
+        symmetric_crypt(v, true).map(|v| BASE64.encode(v))
     } else {
         Err(())
     }
@@ -203,27 +201,29 @@ fn encrypt(v: &[u8]) -> Result<String, ()> {
 
 fn decrypt(v: &[u8]) -> Result<Vec<u8>, ()> {
     if !v.is_empty() {
-        base64::decode(v, base64::Variant::Original).and_then(|v| symmetric_crypt(&v, false))
+        BASE64
+            .decode(v)
+            .map_err(|_| ())
+            .and_then(|v| symmetric_crypt(&v, false))
     } else {
         Err(())
     }
 }
 
 pub fn symmetric_crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>, ()> {
-    use sodiumoxide::crypto::secretbox;
-    use std::convert::TryInto;
-
-    let uuid = crate::get_uuid();
+    let uuid = crate::get_uuid().map_err(|err| {
+        log::error!("Failed to obtain password encryption key: {err}");
+    })?;
     let mut keybuf = uuid.clone();
     keybuf.resize(secretbox::KEYBYTES, 0);
-    let key = secretbox::Key(keybuf.try_into().map_err(|_| ())?);
+    let key = secretbox::Key::from_bytes(&keybuf).map_err(|_| ())?;
 
     if encrypt {
-        let nonce = secretbox::gen_nonce();
+        let nonce = secretbox::Nonce::generate();
         let encrypted = secretbox::seal(data, &nonce, &key);
-        let mut output = Vec::with_capacity(1 + nonce.0.len() + encrypted.len());
+        let mut output = Vec::with_capacity(1 + nonce.as_bytes().len() + encrypted.len());
         output.push(FORMAT_V1);
-        output.extend(nonce.0);
+        output.extend_from_slice(nonce.as_bytes());
         output.extend(encrypted);
         Ok(output)
     } else {
@@ -236,7 +236,7 @@ pub fn symmetric_crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>, ()> {
                 if pk != uuid {
                     let mut keybuf = pk;
                     keybuf.resize(secretbox::KEYBYTES, 0);
-                    let pk_key = secretbox::Key(keybuf.try_into().map_err(|_| ())?);
+                    let pk_key = secretbox::Key::from_bytes(&keybuf).map_err(|_| ())?;
                     return open_secretbox_payload(data, &pk_key);
                 }
             }
@@ -251,17 +251,37 @@ fn open_secretbox_payload(data: &[u8], key: &secretbox::Key) -> Result<Vec<u8>, 
     {
         let mut nonce = [0u8; secretbox::NONCEBYTES];
         nonce.copy_from_slice(&data[1..1 + secretbox::NONCEBYTES]);
-        let nonce = secretbox::Nonce(nonce);
+        let nonce = secretbox::Nonce::from_bytes(nonce);
         if let Ok(decrypted) = secretbox::open(&data[1 + secretbox::NONCEBYTES..], &nonce, key) {
             return Ok(decrypted);
         }
     }
 
-    let legacy_nonce = secretbox::Nonce([0; secretbox::NONCEBYTES]);
-    secretbox::open(data, &legacy_nonce, key)
+    let legacy_nonce = secretbox::Nonce::from_bytes([0; secretbox::NONCEBYTES]);
+    secretbox::open(data, &legacy_nonce, key).map_err(|_| ())
 }
 
+#[cfg(test)]
 mod test {
+    #[test]
+    fn legacy_storage_fixtures() {
+        use super::*;
+
+        // Fixed test key and ciphertexts produced by native libsodium 1.0.18.
+        let key = secretbox::Key::from_bytes(&(0..32).collect::<Vec<u8>>()).unwrap();
+        let expected = b"DeskForge compatibility";
+        for storage in [
+            "007syF+ir9/D+uJBpYRiJZIg5rgyrexc1UOXQRYEg236aNVh2cLpJR",
+            "00AQABAgMEBQYHCAkKCwwNDg8QERITFBUWF+MBg+uJHFJAFt1gwQYw2AQamkskgaXQd94c7FEF/yvjO8cvs+VRRg==",
+        ] {
+            assert!(is_encrypted(storage.as_bytes()));
+            let payload = BASE64.decode(&storage.as_bytes()[VERSION_LEN..]).unwrap();
+            assert_eq!(open_secretbox_payload(&payload, &key).unwrap(), expected);
+            let mut corrupted = payload;
+            *corrupted.last_mut().unwrap() ^= 1;
+            assert!(open_secretbox_payload(&corrupted, &key).is_err());
+        }
+    }
 
     #[test]
     fn test() {
@@ -274,7 +294,7 @@ mod test {
 
         println!("test str");
         let data = "1ü1111";
-        let encrypted = encrypt_str_or_original(data, version, max_len);
+        let encrypted = encrypt_str_or_original(data, version, max_len).unwrap();
         let (decrypted, succ, store) = decrypt_str_or_original(&encrypted, version);
         println!("data: {data}");
         println!("encrypted: {encrypted}");
@@ -287,13 +307,13 @@ mod test {
         assert!(store);
         assert!(!decrypt_str_or_original(&decrypted, version).1);
         assert_eq!(
-            encrypt_str_or_original(&encrypted, version, max_len),
+            encrypt_str_or_original(&encrypted, version, max_len).unwrap(),
             encrypted
         );
 
         println!("test vec");
         let data: Vec<u8> = "1ü1111".as_bytes().to_vec();
-        let encrypted = encrypt_vec_or_original(&data, version, max_len);
+        let encrypted = encrypt_vec_or_original(&data, version, max_len).unwrap();
         let (decrypted, succ, store) = decrypt_vec_or_original(&encrypted, version);
         println!("data: {data:?}");
         println!("encrypted: {encrypted:?}");
@@ -306,7 +326,7 @@ mod test {
         assert!(store);
         assert!(!decrypt_vec_or_original(&decrypted, version).1);
         assert_eq!(
-            encrypt_vec_or_original(&encrypted, version, max_len),
+            encrypt_vec_or_original(&encrypted, version, max_len).unwrap(),
             encrypted
         );
 
@@ -348,9 +368,8 @@ mod test {
 
         // When decoded length reaches MACBYTES, it is treated as encrypted-like
         // and should not trigger repeated store.
-        let exact_mac = vec![0u8; sodiumoxide::crypto::secretbox::MACBYTES];
-        let exact_mac_b64 =
-            sodiumoxide::base64::encode(&exact_mac, sodiumoxide::base64::Variant::Original);
+        let exact_mac = vec![0u8; libsodium_rs::crypto_secretbox::MACBYTES];
+        let exact_mac_b64 = BASE64.encode(&exact_mac);
         let data = format!("00{exact_mac_b64}");
         let (_, succ, store) = decrypt_str_or_original(&data, version);
         assert!(!succ);
@@ -368,7 +387,7 @@ mod test {
                 data.push(rng.gen_range(0..255));
             }
             let start: Instant = Instant::now();
-            let encrypted = encrypt_vec_or_original(&data, version, len);
+            let encrypted = encrypt_vec_or_original(&data, version, len).unwrap();
             assert_ne!(data, decrypted);
             let t1 = start.elapsed();
             let start = Instant::now();
@@ -379,10 +398,10 @@ mod test {
             println!("encrypt:{:?}, decrypt:{:?}", t1, t2);
 
             let start: Instant = Instant::now();
-            let encrypted = base64::encode(&data, base64::Variant::Original);
+            let encrypted = BASE64.encode(&data);
             let t1 = start.elapsed();
             let start = Instant::now();
-            let decrypted = base64::decode(&encrypted, base64::Variant::Original).unwrap();
+            let decrypted = BASE64.decode(&encrypted).unwrap();
             let t2 = start.elapsed();
             assert_eq!(data, decrypted);
             println!("base64, encrypt:{:?}, decrypt:{:?}", t1, t2,);
@@ -397,8 +416,6 @@ mod test {
     #[test]
     fn test_is_encrypted() {
         use super::*;
-        use sodiumoxide::base64::{encode, Variant};
-        use sodiumoxide::crypto::secretbox;
 
         // Empty data should not be considered encrypted
         assert!(!is_encrypted(b""));
@@ -420,16 +437,16 @@ mod test {
 
         // Data with "00" prefix and valid base64 with decoded len == MACBYTES is considered encrypted
         let exact_mac = vec![0u8; secretbox::MACBYTES];
-        let exact_mac_b64 = encode(&exact_mac, Variant::Original);
+        let exact_mac_b64 = BASE64.encode(&exact_mac);
         let exact_mac_candidate = format!("00{exact_mac_b64}");
         assert!(is_encrypted(exact_mac_candidate.as_bytes()));
 
         // Real encrypted data should be detected
         let version = "00";
         let max_len = 128;
-        let encrypted_str = encrypt_str_or_original("1", version, max_len);
+        let encrypted_str = encrypt_str_or_original("1", version, max_len).unwrap();
         assert!(is_encrypted(encrypted_str.as_bytes()));
-        let encrypted_vec = encrypt_vec_or_original(b"1", version, max_len);
+        let encrypted_vec = encrypt_vec_or_original(b"1", version, max_len).unwrap();
         assert!(is_encrypted(&encrypted_vec));
 
         // Original unencrypted data should not be detected as encrypted
@@ -440,21 +457,21 @@ mod test {
     #[test]
     fn test_encrypted_payload_min_len_macbytes() {
         use super::*;
-        use sodiumoxide::base64::{decode, Variant};
-        use sodiumoxide::crypto::secretbox;
 
         let version = "00";
         let max_len = 128;
 
-        let encrypted_str = encrypt_str_or_original("1", version, max_len);
-        let decoded = decode(&encrypted_str.as_bytes()[VERSION_LEN..], Variant::Original).unwrap();
+        let encrypted_str = encrypt_str_or_original("1", version, max_len).unwrap();
+        let decoded = BASE64
+            .decode(&encrypted_str.as_bytes()[VERSION_LEN..])
+            .unwrap();
         assert!(
             decoded.len() >= secretbox::MACBYTES,
             "decoded encrypted payload must be at least MACBYTES"
         );
 
-        let encrypted_vec = encrypt_vec_or_original(b"1", version, max_len);
-        let decoded = decode(&encrypted_vec[VERSION_LEN..], Variant::Original).unwrap();
+        let encrypted_vec = encrypt_vec_or_original(b"1", version, max_len).unwrap();
+        let decoded = BASE64.decode(&encrypted_vec[VERSION_LEN..]).unwrap();
         assert!(
             decoded.len() >= secretbox::MACBYTES,
             "decoded encrypted payload must be at least MACBYTES"
@@ -483,14 +500,13 @@ mod test {
     #[test]
     fn test_decrypt_legacy_zero_nonce_payload() {
         use super::*;
-        use std::convert::TryInto;
 
         let data = b"test password 123";
-        let uuid = crate::get_uuid();
+        let uuid = crate::get_uuid().unwrap();
         let mut keybuf = uuid.clone();
         keybuf.resize(secretbox::KEYBYTES, 0);
-        let key = secretbox::Key(keybuf.try_into().unwrap());
-        let nonce = secretbox::Nonce([0; secretbox::NONCEBYTES]);
+        let key = secretbox::Key::from_bytes(&keybuf).unwrap();
+        let nonce = secretbox::Nonce::from_bytes([0; secretbox::NONCEBYTES]);
         let encrypted = secretbox::seal(data, &nonce, &key);
 
         assert_eq!(symmetric_crypt(&encrypted, false).unwrap(), data);
@@ -499,12 +515,11 @@ mod test {
     #[test]
     fn test_decrypt_legacy_payload_starting_with_v1_marker() {
         use super::*;
-        use std::convert::TryInto;
 
-        let mut keybuf = crate::get_uuid();
+        let mut keybuf = crate::get_uuid().unwrap();
         keybuf.resize(secretbox::KEYBYTES, 0);
-        let key = secretbox::Key(keybuf.try_into().unwrap());
-        let nonce = secretbox::Nonce([0; secretbox::NONCEBYTES]);
+        let key = secretbox::Key::from_bytes(&keybuf).unwrap();
+        let nonce = secretbox::Nonce::from_bytes([0; secretbox::NONCEBYTES]);
 
         for i in 0..=u16::MAX {
             let data = format!("legacy collision payload {i:05}");
@@ -530,17 +545,15 @@ mod test {
     #[test]
     fn test_decrypt_legacy_string_does_not_request_store() {
         use super::*;
-        use sodiumoxide::base64::{encode, Variant};
-        use std::convert::TryInto;
 
         let data = "test password 123";
-        let uuid = crate::get_uuid();
+        let uuid = crate::get_uuid().unwrap();
         let mut keybuf = uuid.clone();
         keybuf.resize(secretbox::KEYBYTES, 0);
-        let key = secretbox::Key(keybuf.try_into().unwrap());
-        let nonce = secretbox::Nonce([0; secretbox::NONCEBYTES]);
+        let key = secretbox::Key::from_bytes(&keybuf).unwrap();
+        let nonce = secretbox::Nonce::from_bytes([0; secretbox::NONCEBYTES]);
         let encrypted = secretbox::seal(data.as_bytes(), &nonce, &key);
-        let encrypted = "00".to_owned() + &encode(encrypted, Variant::Original);
+        let encrypted = "00".to_owned() + &BASE64.encode(encrypted);
 
         let (decrypted, success, store) = decrypt_str_or_original(&encrypted, "00");
 
@@ -552,17 +565,15 @@ mod test {
     #[test]
     fn test_decrypt_legacy_vec_does_not_request_store() {
         use super::*;
-        use sodiumoxide::base64::{encode, Variant};
-        use std::convert::TryInto;
 
         let data = b"test password 123";
-        let uuid = crate::get_uuid();
+        let uuid = crate::get_uuid().unwrap();
         let mut keybuf = uuid.clone();
         keybuf.resize(secretbox::KEYBYTES, 0);
-        let key = secretbox::Key(keybuf.try_into().unwrap());
-        let nonce = secretbox::Nonce([0; secretbox::NONCEBYTES]);
+        let key = secretbox::Key::from_bytes(&keybuf).unwrap();
+        let nonce = secretbox::Nonce::from_bytes([0; secretbox::NONCEBYTES]);
         let encrypted = secretbox::seal(data, &nonce, &key);
-        let encrypted = ("00".to_owned() + &encode(encrypted, Variant::Original)).into_bytes();
+        let encrypted = ("00".to_owned() + &BASE64.encode(encrypted)).into_bytes();
 
         let (decrypted, success, store) = decrypt_vec_or_original(&encrypted, "00");
 
@@ -575,11 +586,10 @@ mod test {
     #[test]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn test_decrypt_with_pk_fallback() {
-        use sodiumoxide::crypto::secretbox;
-        use std::convert::TryInto;
+        use super::*;
 
-        let uuid = crate::get_uuid();
-        let pk = crate::config::Config::get_key_pair().1;
+        let uuid = crate::get_uuid().unwrap();
+        let pk = crate::config::Config::get_key_pair().unwrap().1;
 
         // Ensure uuid != pk, otherwise fallback branch won't be tested
         if uuid == pk {
@@ -588,12 +598,12 @@ mod test {
         }
 
         let data = b"test password 123";
-        let nonce = secretbox::Nonce([0; secretbox::NONCEBYTES]);
+        let nonce = secretbox::Nonce::from_bytes([0; secretbox::NONCEBYTES]);
 
         // Encrypt with pk (simulating machine_uid failure during encryption)
         let mut pk_keybuf = pk;
         pk_keybuf.resize(secretbox::KEYBYTES, 0);
-        let pk_key = secretbox::Key(pk_keybuf.try_into().unwrap());
+        let pk_key = secretbox::Key::from_bytes(&pk_keybuf).unwrap();
         let encrypted = secretbox::seal(data, &nonce, &pk_key);
 
         // Decrypt using symmetric_crypt (should fallback to pk since uuid differs)
@@ -609,12 +619,9 @@ mod test {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn test_decrypt_v1_with_pk_fallback() {
         use super::*;
-        use sodiumoxide::base64::{encode, Variant};
-        use sodiumoxide::crypto::secretbox;
-        use std::convert::TryInto;
 
-        let uuid = crate::get_uuid();
-        let pk = crate::config::Config::get_key_pair().1;
+        let uuid = crate::get_uuid().unwrap();
+        let pk = crate::config::Config::get_key_pair().unwrap().1;
 
         if uuid == pk {
             eprintln!("skip: uuid == pk, fallback branch won't be tested");
@@ -622,21 +629,21 @@ mod test {
         }
 
         let data = b"test password 123";
-        let nonce = secretbox::gen_nonce();
+        let nonce = secretbox::Nonce::generate();
 
         let mut pk_keybuf = pk;
         pk_keybuf.resize(secretbox::KEYBYTES, 0);
-        let pk_key = secretbox::Key(pk_keybuf.try_into().unwrap());
+        let pk_key = secretbox::Key::from_bytes(&pk_keybuf).unwrap();
         let ciphertext = secretbox::seal(data, &nonce, &pk_key);
 
         let mut encrypted = Vec::with_capacity(1 + secretbox::NONCEBYTES + ciphertext.len());
         encrypted.push(FORMAT_V1);
-        encrypted.extend(nonce.0);
+        encrypted.extend_from_slice(nonce.as_bytes());
         encrypted.extend(ciphertext);
 
         assert_eq!(super::symmetric_crypt(&encrypted, false).unwrap(), data);
 
-        let encrypted_str = "00".to_owned() + &encode(&encrypted, Variant::Original);
+        let encrypted_str = "00".to_owned() + &BASE64.encode(&encrypted);
         let (decrypted, success, store) = decrypt_str_or_original(&encrypted_str, "00");
         assert_eq!(decrypted.as_bytes(), data);
         assert!(success);

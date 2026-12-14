@@ -33,6 +33,7 @@
                 drag
                 accept=".csv"
                 :before-upload="parseCsv"
+                :disabled="importing"
             >
               <el-icon class="el-icon--upload">
                 <upload-filled/>
@@ -49,9 +50,9 @@
                 </div>
               </template>
             </el-upload>
-            <el-button @click="showImport=false" type="primary">{{ T('Cancel') }}</el-button>
+            <el-button :disabled="importing" @click="showImport=false" type="primary">{{ T('Cancel') }}</el-button>
             <template #reference>
-              <el-button @click="showImport=true">{{ T('Import') }}</el-button>
+              <el-button :loading="importing" @click="showImport=true">{{ T('Import') }}</el-button>
             </template>
           </el-popover>
         </el-form-item>
@@ -64,8 +65,8 @@
           <div class="device-table-subtitle">{{ T('DeviceListHelp') }}</div>
         </div>
         <div class="device-table-actions">
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
-        <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
           <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
         </div>
       </div>
@@ -251,6 +252,7 @@
   import { T } from '@/utils/i18n'
   import { timeAgo } from '@/utils/time'
   import { jsonToCsv, downBlob, parseCsvRows } from '@/utils/file'
+  import { preparePeerImport, importPeerRows } from './peerCsvImport.mjs'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
@@ -268,6 +270,7 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { createPeerForm } from './peerForm.mjs'
 
   const appStore = useAppStore()
 
@@ -342,39 +345,15 @@
   const formVisible = ref(false)
   const form = ref(null)
   const submitting = ref(false)
-  const formData = reactive({
-    row_id: 0,
-    group_id: null,
-    cpu: '',
-    hostname: '',
-    id: '',
-    memory: '',
-    os: '',
-    username: '',
-    uuid: '',
-    version: '',
-  })
+  const formData = reactive(createPeerForm())
 
   const toEdit = (row) => {
+    Object.assign(formData, createPeerForm(row))
     formVisible.value = true
-    //将row中的数据赋值给formData
-    Object.keys(formData).forEach(key => {
-      formData[key] = row[key]
-    })
   }
   const toAdd = () => {
+    Object.assign(formData, createPeerForm())
     formVisible.value = true
-    //重置formData
-    formData.row_id = 0
-    formData.group_id = null
-    formData.cpu = ''
-    formData.hostname = ''
-    formData.id = ''
-    formData.memory = ''
-    formData.os = ''
-    formData.username = ''
-    formData.uuid = ''
-    formData.version = ''
   }
   const submit = async () => {
     if (submitting.value) return
@@ -458,53 +437,46 @@
   }
 
   const showImport = ref(false)
-  const canKeys = ['id', 'cpu', 'hostname', 'memory', 'os', 'username', 'uuid', 'version', 'group_id']
-  const parseCsv = (file) => {
-    const reader = new FileReader()
-    reader.onload = async (e) => {
-      const data = e.target.result
-      const rows = parseCsvRows(data)
-      if (rows.length < 2) {
+  const importing = ref(false)
+  const parseCsv = async file => {
+    if (importing.value) return false
+    importing.value = true
+    try {
+      const prepared = preparePeerImport(parseCsvRows(await file.text()))
+      if (prepared.empty) {
         ElMessage.warning(T('CsvNoData'))
-        return
+        return false
       }
-      // Strip UTF-8 BOM from first column header
-      rows[0][0] = (rows[0][0] || '').replace(/^\uFEFF/, '')
-      const keys = rows[0]
-      const missing = canKeys.filter(k => k !== 'group_id' && !keys.includes(k))
-      if (missing.length) {
-        ElMessage.error(T('ImportMissingColumns', { param: missing.join(', ') }))
-        return
+      if (prepared.missing.length) {
+        ElMessage.error(T('ImportMissingColumns', { param: prepared.missing.join(', ') }))
+        return false
       }
-      const values = rows.slice(1).map(rowFields => {
-        const obj = {}
-        keys.forEach((k, i) => {
-          if (rowFields[i] !== undefined) obj[k] = rowFields[i]
-        })
-        return obj
-      }).filter(item => item.id)
-      values.forEach(item => {
-        item.group_id = parseInt(item.group_id) || 0
-        Object.keys(item).forEach(key => {
-          if (!canKeys.includes(key)) {
-            delete item[key]
-          }
-        })
+      const { succeeded, unconfirmed } = await importPeerRows(prepared.valid, create)
+      if (succeeded.length) getList()
+      const message = T('PeerImportSummary', {
+        total: prepared.total, ok: succeeded.length,
+        skipped: prepared.skipped.length, failed: unconfirmed.length,
       })
-      const results = await Promise.allSettled(values.map(item => create(item)))
-      const ok = results.filter(r => r.status === 'fulfilled').length
-      const fail = results.filter(r => r.status === 'rejected').length
-      if (fail === 0) {
-        ElMessage.success(T('OperationSuccess'))
-      } else if (ok > 0) {
-        ElMessage.warning(`${T('Import')}: ${ok} ${T('Success')}, ${fail} ${T('Failed')}`)
+      if (succeeded.length === prepared.total && succeeded.length > 0) {
+        ElMessage.success(message)
       } else {
-        ElMessage.error(T('OperationFailed'))
+        const skipped = prepared.skipped.map(row => '#' + row.record)
+        const failed = unconfirmed.map(row => '#' + row.record + ' (' + row.payload.id + ')')
+        const describe = (items) => items.slice(0, 20).join(', ') +
+          (items.length > 20 ? ' (+' + (items.length - 20) + ')' : '')
+        const details = [message]
+        if (skipped.length) details.push(T('PeerImportSkipped', { rows: describe(skipped) }))
+        if (failed.length) details.push(T('PeerImportUnconfirmed', { rows: describe(failed) }))
+        await ElMessageBox.alert(details.join('\n'), T('Import'), {
+          type: succeeded.length ? 'warning' : 'error', confirmButtonText: T('Confirm'),
+        }).catch(() => {})
       }
-      getList()
-
+    } catch {
+      ElMessage.error(T('PeerImportReadFailed'))
+    } finally {
+      importing.value = false
     }
-    reader.readAsText(file)
+    // This is a local parser, not an Element Plus network upload.
     return false
   }
 
@@ -642,7 +614,7 @@
 </script>
 
 <style scoped lang="scss">
-.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .list-query .el-select {
   --el-select-width: 180px;
@@ -662,9 +634,9 @@
 
 .device-table-toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
   margin-bottom: 14px;
 }
 
@@ -703,10 +675,4 @@
   }
 }
 
-@media (max-width: 720px) {
-  .device-table-toolbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-}
 </style>

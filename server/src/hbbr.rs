@@ -1,4 +1,4 @@
-use clap::App;
+use clap::{Arg, Command};
 mod common;
 mod relay_server;
 use flexi_logger::*;
@@ -14,17 +14,7 @@ fn main() -> ResultType<()> {
         .format(opt_format)
         .write_mode(WriteMode::Async)
         .start()?;
-    let args = format!(
-        "-p, --port=[NUMBER(default={RELAY_PORT})] 'Sets the listening port'
-        -k, --key=[KEY] 'Only allow the client with the same key'
-        ",
-    );
-    let matches = App::new("hbbr")
-        .version(version::VERSION)
-        .author("Purslane Ltd. <info@rustdesk.com>")
-        .about("RustDesk Relay Server")
-        .args_from_usage(&args)
-        .get_matches();
+    let matches = command().get_matches();
     if let Ok(v) = ini::Ini::load_from_file(".env") {
         if let Some(section) = v.section(None::<String>) {
             section.iter().for_each(|(k, v)| std::env::set_var(k, v));
@@ -38,10 +28,62 @@ fn main() -> ResultType<()> {
         }
     }
     start(
-        matches.value_of("port").unwrap_or(&port.to_string()),
         matches
-            .value_of("key")
+            .get_one::<String>("port")
+            .map(String::as_str)
+            .unwrap_or(&port.to_string()),
+        matches
+            .get_one::<String>("key")
+            .map(String::as_str)
             .unwrap_or(&std::env::var("KEY").unwrap_or_default()),
     )?;
     Ok(())
+}
+
+fn command() -> Command {
+    Command::new("hbbr")
+        .version(version::VERSION)
+        .author("Purslane Ltd. <info@rustdesk.com>")
+        .about("RustDesk Relay Server")
+        .arg(
+            Arg::new("port")
+                .short('p')
+                .long("port")
+                .value_name("NUMBER")
+                .help("Sets the listening port (default: 21117)"),
+        )
+        .arg(
+            Arg::new("key")
+                .short('k')
+                .long("key")
+                .value_name("KEY")
+                .help("Only allow the client with the same key"),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_preserves_existing_options() {
+        let matches = command()
+            .try_get_matches_from(["hbbr", "-p", "21127", "--key=-"])
+            .unwrap();
+        assert_eq!(
+            matches.get_one::<String>("port").map(String::as_str),
+            Some("21127")
+        );
+        assert_eq!(
+            matches.get_one::<String>("key").map(String::as_str),
+            Some("-")
+        );
+    }
+
+    #[test]
+    fn omitted_options_do_not_override_environment() {
+        let matches = command().try_get_matches_from(["hbbr"]).unwrap();
+        assert!(matches.get_one::<String>("port").is_none());
+        assert!(matches.get_one::<String>("key").is_none());
+    }
 }
