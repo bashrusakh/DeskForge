@@ -3,28 +3,22 @@ name: Build
 on:
   push:
     branches: [main]
-    paths:
-      - "api/**"
-      - "admin-ui/**"
-      - "server/**"
-      - "libs/**"
-      - "go.mod"
-      - "go.work"
-      - "go.work.sum"
-      - "rust-toolchain.toml"
-      - ".node-version"
-      - "docker/**"
-      - ".dockerignore"
-      - "Dockerfile"
-      - "docker-compose.yml"
-      - "docker-compose.yaml"
-      - "compose.yml"
-      - "compose.yaml"
-      - "compose.standalone.yaml"
-      - ".env.example"
-      - "install.sh"
-      - "tests/**"
-      - ".github/workflows/**"
+    paths-ignore:
+      - "README.md"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - "AGENTS.md"
+      - "docs/**/*.md"
+      - "github-build/**/*.md"
+      - "LICENSE"
+      - "NOTICE"
+      - ".gitignore"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/PULL_REQUEST_TEMPLATE.md"
+      - ".github/workflows/triage-backlog.yml"
+      - ".github/workflows/triage-issue.yml"
+      - ".github/workflows/triage-pr.yml"
+      - "renovate.json"
   # Required checks must run even for documentation-only pull requests.
   pull_request:
   workflow_dispatch:
@@ -32,9 +26,10 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded PR runs without cancelling main-branch publication.
+# Cancel superseded PR runs. For main, allow one running and one newest pending
+# run (default concurrency queue); never interrupt an in-flight publication.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'publish-main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -42,40 +37,26 @@ jobs:
     name: Classify CI changes
     runs-on: ubuntu-latest
     outputs:
-      skip_app: ${{ steps.diff.outputs.skip_app }}
+      go: ${{ steps.diff.outputs.go }}
+      rust: ${{ steps.diff.outputs.rust }}
+      ui: ${{ steps.diff.outputs.ui }}
+      installer: ${{ steps.diff.outputs.installer }}
+      amd64: ${{ steps.diff.outputs.amd64 }}
+      arm64: ${{ steps.diff.outputs.arm64 }}
       validate_config: ${{ steps.diff.outputs.validate_config }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Test change classification
+        run: node --test .github/scripts/classify-ci.test.mjs
       - name: Classify changes
         id: diff
-        shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -eu
-          # Unknown history or an empty diff: validate config and run full CI.
-          skip_app=true
-          validate_config=false
-          if [ -z "$BASE_SHA" ] || ! git merge-base --is-ancestor "$BASE_SHA" HEAD 2>/dev/null ||
-             ! git diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-paths" ||
-             [ ! -s "$RUNNER_TEMP/changed-paths" ]; then
-            skip_app=false
-            validate_config=true
-          else
-            while IFS= read -r -d '' path; do
-              case "$path" in
-                renovate.json) validate_config=true ;;
-                .github/workflows/build.yml) validate_config=true; skip_app=false ;;
-                README.md|CHANGELOG.md|CONTRIBUTING.md|AGENTS.md|docs/*.md) ;;
-                *) skip_app=false ;;
-              esac
-            done < "$RUNNER_TEMP/changed-paths"
-          fi
-          echo "skip_app=$skip_app" >> "$GITHUB_OUTPUT"
-          echo "validate_config=$validate_config" >> "$GITHUB_OUTPUT"
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FULL_CI: ${{ github.event_name != 'pull_request' }}
+        run: node .github/scripts/classify-ci.mjs
 
   go:
     needs: changes
@@ -98,6 +79,18 @@ jobs:
           node-version: '26'
           check-latest: true
           package-manager-cache: false
+      - name: Check Go toolchain version consistency
+        working-directory: .
+        run: |
+          set -eu
+          expected=$(awk '$1 == "go" {print $2}' api/go.mod)
+          root=$(awk '$1 == "go" {print $2}' go.mod)
+          workspace=$(awk '$1 == "go" {print $2}' go.work)
+          image=$(sed -n 's/^FROM golang:\([0-9][0-9.]*\)-alpine.* AS go-builder$/\1/p' docker/Dockerfile)
+          if [ -z "$expected" ] || [ "$root" != "$expected" ] || [ "$workspace" != "$expected" ] || [ "$image" != "$expected" ]; then
+            printf 'Go versions differ: api/go.mod=%s go.mod=%s go.work=%s Dockerfile=%s\n' "$expected" "$root" "$workspace" "$image"
+            exit 1
+          fi
       - name: Validate Renovate configuration
         if: ${{ needs.changes.outputs.validate_config == 'true' }}
         working-directory: .
@@ -105,7 +98,7 @@ jobs:
           test -f renovate.json
           npx --yes --package renovate@45.30.1 -- renovate-config-validator --no-global renovate.json
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: ${{ needs.changes.outputs.skip_app != 'true' }}
+        if: ${{ needs.changes.outputs.go == 'true' }}
         with:
           go-version-file: api/go.mod
           cache: true
@@ -113,15 +106,15 @@ jobs:
             api/go.sum
             go.work.sum
       - run: go test ./...
-        if: ${{ needs.changes.outputs.skip_app != 'true' }}
+        if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go vet ./...
-        if: ${{ needs.changes.outputs.skip_app != 'true' }}
+        if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go build -o /tmp/deskforge-apimain ./cmd/apimain.go
-        if: ${{ needs.changes.outputs.skip_app != 'true' }}
+        if: ${{ needs.changes.outputs.go == 'true' }}
 
   installer:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.installer == 'true' }}
     name: Installer checks
     runs-on: ubuntu-24.04
     steps:
@@ -135,7 +128,7 @@ jobs:
 
   admin-ui:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
     name: Admin UI build
     runs-on: ubuntu-24.04
     defaults:
@@ -148,6 +141,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: admin-ui/package-lock.json
       - run: npm ci
       - run: npm run build
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -158,10 +153,11 @@ jobs:
             api/go.sum
             go.work.sum
       - run: node --test tests/*.test.mjs
+      - run: node --test ../tests/webclient-mfa.test.mjs
 
   rust:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
     name: Rust checks
     runs-on: ubuntu-24.04
     env:
@@ -171,6 +167,11 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: server -> target
+          cache-workspace-crates: false
+          cache-bin: false
       - run: cargo fmt --all -- --check
         working-directory: server
       - run: cargo fmt --all -- --check
@@ -204,27 +205,76 @@ jobs:
         working-directory: server
       - run: cargo test --locked
         working-directory: server
+      - run: cargo test --locked --lib --features webrtc
+        working-directory: libs/hbb_common
 
   docker:
     needs: changes
-    if: ${{ !cancelled() && github.event_name != 'push' && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
-    name: Docker build
-    runs-on: ubuntu-24.04
+    # Keep both existing required check names; unneeded platforms use a cheap
+    # status job, while actual builds and source checks run independently.
+    if: ${{ !cancelled() && github.event_name != 'push' }}
+    name: ${{ matrix.check_name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+            check_name: Docker build
+            image: deskforge:ci
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+            check_name: Docker ARM64 build and health
+            image: deskforge:arm64-ci
+    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs[matrix.platform] == 'true' && matrix.runner || 'ubuntu-24.04' }}
     steps:
+      - name: Require successful classification
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD_PLATFORM: ${{ needs.changes.outputs[matrix.platform] }}
+        run: |
+          set -eu
+          test "$CHANGES" = success
+          case "$BUILD_PLATFORM" in true|false) ;; *) exit 1 ;; esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify native runner architecture
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
+      - name: Set Rust build date
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        id: source-date
+        run: |
+          set -eu
+          epoch="$(git log -1 --format=%ct -- server libs/hbb_common docker/Dockerfile)"
+          test -n "$epoch"
+          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
       - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.platform }}
           load: true
-          tags: deskforge:ci
-          cache-from: type=gha,scope=deskforge-amd64
-          cache-to: type=gha,scope=deskforge-amd64,mode=max,ignore-error=true
+          tags: ${{ matrix.image }}
+          build-args: |
+            SOURCE_DATE_EPOCH=0
+            RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
+          # Read shared cache layers; do not make PR checks wait for the full
+          # intermediate-layer upload. Only main exports the registry cache.
+          cache-from: |
+            type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
+            type=gha,scope=deskforge-${{ matrix.platform }}
+      - name: Verify image architecture
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        run: test "$(docker image inspect --format '{{.Architecture}}' '${{ matrix.image }}')" = '${{ matrix.platform }}'
       - name: Validate source Compose overlay
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
         run: |
           set -eu
           cp .env.example .env
@@ -232,45 +282,70 @@ jobs:
           docker compose -f compose.yaml -f docker/compose.source.yaml config --quiet
           test "$(docker compose -f compose.yaml -f docker/compose.source.yaml config --services)" = rustdesk
       - name: Standalone Compose and HTTPS listener smoke test
-        run: bash docker/scripts/ci-smoke-test.sh amd64 deskforge:ci
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          IMAGE: ${{ matrix.image }}
+        run: bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE"
 
-  docker-arm64:
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'push' && (needs.changes.result != 'success' || needs.changes.outputs.skip_app != 'true') }}
-    name: Docker ARM64 build and health
-    runs-on: ubuntu-24.04-arm
+      - name: WebClient MFA browser integration
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
+        uses: ./.github/actions/webclient-browser
+        timeout-minutes: 15
+
+  ci-gate:
+    name: CI gate
+    needs: [changes, go, installer, admin-ui, rust, docker]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Verify native runner and set SOURCE_DATE_EPOCH
-        id: source-date
+      - name: Require all applicable checks
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          GO: ${{ needs.go.result }}
+          INSTALLER: ${{ needs.installer.result }}
+          UI: ${{ needs.admin-ui.result }}
+          RUST: ${{ needs.rust.result }}
+          DOCKER: ${{ needs.docker.result }}
+          RUN_GO: ${{ needs.changes.outputs.go }}
+          RUN_INSTALLER: ${{ needs.changes.outputs.installer }}
+          RUN_UI: ${{ needs.changes.outputs.ui }}
+          RUN_RUST: ${{ needs.changes.outputs.rust }}
+          RUN_AMD64: ${{ needs.changes.outputs.amd64 }}
+          RUN_ARM64: ${{ needs.changes.outputs.arm64 }}
+          EVENT: ${{ github.event_name }}
         run: |
-          test "$(uname -m)" = aarch64
-          echo "epoch=$(git show -s --format=%ct "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/arm64
-          load: true
-          tags: deskforge:arm64-ci
-          build-args: |
-            SOURCE_DATE_EPOCH=${{ steps.source-date.outputs.epoch }}
-          cache-from: type=gha,scope=deskforge-arm64
-          cache-to: type=gha,scope=deskforge-arm64,mode=max,ignore-error=true
-      - name: Verify image architecture
-        run: test "$(docker image inspect --format '{{.Architecture}}' deskforge:arm64-ci)" = arm64
-      - name: Run and wait for container health
-        run: bash docker/scripts/ci-smoke-test.sh arm64 deskforge:arm64-ci
+          set -eu
+          test "$CHANGES" = success
+          for flag in "$RUN_GO" "$RUN_INSTALLER" "$RUN_UI" "$RUN_RUST" "$RUN_AMD64" "$RUN_ARM64"; do
+            case "$flag" in true|false) ;; *) exit 1 ;; esac
+          done
+          # Go always performs the toolchain/configuration checks.
+          test "$GO" = success
+          check_result() {
+            if [ "$1" = true ]; then test "$2" = success; else test "$2" = skipped; fi
+          }
+          check_result "$RUN_INSTALLER" "$INSTALLER"
+          check_result "$RUN_UI" "$UI"
+          check_result "$RUN_RUST" "$RUST"
+          if [ "$EVENT" = push ]; then
+            # The full source suite is required before publication; native images
+            # are then built and tested exactly once on the final main commit.
+            for flag in "$RUN_GO" "$RUN_INSTALLER" "$RUN_UI" "$RUN_RUST" "$RUN_AMD64" "$RUN_ARM64"; do
+              test "$flag" = true
+            done
+            test "$DOCKER" = skipped
+          else
+            # Each platform reports success for an explicit, validated no-op.
+            test "$DOCKER" = success
+          fi
 
   publish-image-platform:
     name: Build and stage GHCR platform image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [go, installer, admin-ui, rust]
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [ci-gate]
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - platform: amd64
@@ -286,11 +361,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Set SOURCE_DATE_EPOCH
-        id: source-date
-        run: echo "epoch=$(git show -s --format=%ct "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
       - name: Verify native runner architecture
         run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
+      - name: Set Rust build date
+        id: source-date
+        run: |
+          set -eu
+          epoch="$(git log -1 --format=%ct -- server libs/hbb_common docker/Dockerfile)"
+          test -n "$epoch"
+          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       - name: Log in to GHCR
@@ -308,9 +387,12 @@ jobs:
           platforms: linux/${{ matrix.platform }}
           outputs: type=image,name=ghcr.io/bashrusakh/deskforge,push-by-digest=true,name-canonical=true,push=true
           build-args: |
-            SOURCE_DATE_EPOCH=${{ steps.source-date.outputs.epoch }}
-          cache-from: type=gha,scope=deskforge-${{ matrix.platform }}
-          cache-to: type=gha,scope=deskforge-${{ matrix.platform }},mode=max,ignore-error=true
+            SOURCE_DATE_EPOCH=0
+            RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
+          cache-from: |
+            type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
+            type=gha,scope=deskforge-${{ matrix.platform }}
+          cache-to: type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }},mode=max,ignore-error=true
       - name: Test staged image by digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -321,6 +403,15 @@ jobs:
           docker pull --platform "linux/$PLATFORM" "$image"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$PLATFORM"
           bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$image"
+      - name: Tag staged AMD64 image for browser tests
+        if: ${{ matrix.platform == 'amd64' }}
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: docker tag "ghcr.io/bashrusakh/deskforge@$DIGEST" deskforge:ci
+      - name: WebClient MFA browser integration
+        if: ${{ matrix.platform == 'amd64' }}
+        uses: ./.github/actions/webclient-browser
+        timeout-minutes: 15
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -328,7 +419,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/digests"
           printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digests/$PLATFORM"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-digest-${{ matrix.platform }}
           path: ${{ runner.temp }}/digests/${{ matrix.platform }}
@@ -338,7 +429,7 @@ jobs:
 
   publish-image:
     name: Promote GHCR multi-platform image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: [publish-image-platform]
     runs-on: ubuntu-24.04
     permissions:
@@ -346,14 +437,13 @@ jobs:
       packages: write
     concurrency:
       group: publish-ghcr-${{ github.ref }}
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Download platform digest artifacts
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: image-digest-*
           path: ${{ runner.temp }}/digests
@@ -412,57 +502,64 @@ jobs:
           JQ
           docker buildx imagetools create --dry-run "$AMD64" "$ARM64" > "$RUNNER_TEMP/candidate.json"
           jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/candidate.json" >/dev/null
-      - name: Confirm no newer image inputs are on main
+      - name: Publish and verify commit-specific manifest
+        id: sha-tag
+        env:
+          AMD64: ${{ steps.refs.outputs.amd64 }}
+          ARM64: ${{ steps.refs.outputs.arm64 }}
         run: |
+          set -eu
+          tag="ghcr.io/bashrusakh/deskforge:sha-${GITHUB_SHA}"
+          docker buildx imagetools create --tag "$tag" "$AMD64" "$ARM64"
+          docker buildx imagetools inspect --format '{{json .Manifest}}' "$tag" > "$RUNNER_TEMP/index-sha.json"
+          jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-sha.json" >/dev/null
+          digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-sha.json")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Check whether latest can advance
+        id: freshness
+        run: |
+          set -eu
           git fetch --no-tags origin main
           main_sha="$(git rev-parse FETCH_HEAD)"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" "$main_sha"; then
             echo "Cannot establish that $GITHUB_SHA is an ancestor of main ($main_sha)"
             exit 1
           fi
-          if [ "$main_sha" != "$GITHUB_SHA" ]; then
-            changed_image_inputs=0
-            while IFS= read -r -d '' path; do
-              case "$path" in
-                api/*|admin-ui/*|server/*|libs/*|docker/*|.github/workflows/*|\
-                go.mod|go.work|go.work.sum|.dockerignore|Dockerfile|\
-                docker-compose.yml|docker-compose.yaml|compose.yml|compose.yaml|\
-                .env.example|install.sh)
-                  changed_image_inputs=1
-                  break
-                  ;;
-              esac
-            done < <(git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha")
-            if [ "$changed_image_inputs" -eq 1 ]; then
-              echo "main advanced with image inputs to $main_sha; refusing stale $GITHUB_SHA"
-              exit 1
-            fi
-            echo "main advanced only outside image inputs; promoting $GITHUB_SHA remains valid"
-          fi
-      - name: Promote verified platform digests
+          git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha" > "$RUNNER_TEMP/newer-paths"
+          changed="$(node .github/scripts/classify-ci.mjs --image-inputs "$RUNNER_TEMP/newer-paths")"
+          case "$changed" in
+            true)
+              echo "Newer image inputs on main; commit-specific tag published, leaving latest unchanged"
+              echo "promote=false" >> "$GITHUB_OUTPUT"
+              ;;
+            false) echo "promote=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - name: Promote verified commit-specific manifest
+        if: ${{ steps.freshness.outputs.promote == 'true' }}
         env:
-          AMD64: ${{ steps.refs.outputs.amd64 }}
-          ARM64: ${{ steps.refs.outputs.arm64 }}
-        run: |
-          docker buildx imagetools create \
-            --tag ghcr.io/bashrusakh/deskforge:latest \
-            --tag "ghcr.io/bashrusakh/deskforge:sha-${GITHUB_SHA}" \
-            "$AMD64" "$ARM64"
-      - name: Verify promoted platform index
+          DIGEST: ${{ steps.sha-tag.outputs.digest }}
         run: |
           set -eu
-          latest_digest=
-          sha_digest=
-          for tag in latest "sha-${GITHUB_SHA}"; do
-            index_file="$RUNNER_TEMP/index-${tag}.json"
-            docker buildx imagetools inspect --format '{{json .Manifest}}' \
-              "ghcr.io/bashrusakh/deskforge:$tag" > "$index_file"
-            jq -e -f "$RUNNER_TEMP/validate-index.jq" "$index_file" >/dev/null
-            index_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$index_file")"
-            if [ "$tag" = latest ]; then
-              latest_digest="$index_digest"
-            else
-              sha_digest="$index_digest"
-            fi
-          done
-          test "$latest_digest" = "$sha_digest"
+          docker buildx imagetools create --tag ghcr.io/bashrusakh/deskforge:latest "ghcr.io/bashrusakh/deskforge@$DIGEST"
+          docker buildx imagetools inspect --format '{{json .Manifest}}' ghcr.io/bashrusakh/deskforge:latest > "$RUNNER_TEMP/index-latest.json"
+          jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-latest.json" >/dev/null
+          latest_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-latest.json")"
+          test "$latest_digest" = "$DIGEST"
+
+  publish-verdict:
+    name: Publication verdict
+    needs: [ci-gate, publish-image-platform, publish-image]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual publication
+        env:
+          CI: ${{ needs.ci-gate.result }}
+          BUILD: ${{ needs.publish-image-platform.result }}
+          PUBLISH: ${{ needs.publish-image.result }}
+        run: |
+          set -eu
+          test "$CI" = success
+          test "$BUILD" = success
+          test "$PUBLISH" = success

@@ -69,12 +69,34 @@ require server-administrator privileges.
 
 The shared server public key does not identify a user or organization.
 
+## Account 2FA
+
+The same account factor is checked before issuing sessions from password and OIDC
+login, regardless of UI/client. Admin login returns `mfa_required` and a short-lived
+`challenge` instead of a token; complete it with `POST /api/admin/login/2fa`.
+Native login uses the existing RustDesk `email_check` / `tfa_check` response and
+`email_code` request with `tfaCode` and opaque `secret`. The native challenge
+includes an empty `access_token` string for the Rust client decoder.
+
+Authenticated setup endpoints are under `/api/admin/user/2fa`;
+`POST /api/admin/user/2fa/recovery` replaces backup codes after recent full login.
+TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.
+Challenges expire after five minutes, and successful time steps/codes cannot be
+reused. Enabling or disabling the factor revokes all API session records; the
+stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication)).
+
 ## CLI
 
 ```bash
 ./apimain reset-admin-pwd <password>   # reset the admin password
+./apimain unlock-2fa <username>         # clear 2FA attempt counter and lockout only
+./apimain reset-2fa <username>          # disable 2FA, clear lockout and revoke API sessions
 ./apimain -h                            # help
 ```
+
+`unlock-2fa` is a local operator command that clears only the account's failed-factor counter and lockout, preserving 2FA enrollment, recovery codes, replay protection, pending challenges and existing API sessions. The user must still pass 2FA when signing in.
+
+`reset-2fa` is a local operator recovery command for any account, including the main administrator. It removes the TOTP secret and recovery codes, clears the replay state and failed-attempt lockout, and revokes existing API sessions. It does not change the password or account role. Re-enroll 2FA after recovery.
 
 ## Layout
 
@@ -165,9 +187,11 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **285** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **287** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
-preset provenance snapshots; 285 validates existing branding fields before migration.
+preset provenance snapshots; 285 validates existing branding fields before migration;
+286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration.
+Sessions issued before migration require a new login to change 2FA settings.
 SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
 coverage is not established by those tests.
 

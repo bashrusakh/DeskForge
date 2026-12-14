@@ -12,6 +12,12 @@ type User struct {
 	IsAdmin  *bool      `json:"is_admin" gorm:"default:0;not null;"`
 	Status   StatusCode `json:"status" gorm:"default:1;not null;"`
 	Remark   string     `json:"remark" gorm:"default:'';not null;"`
+	// Account-wide second factor. Secrets and recovery hashes never enter JSON.
+	MFASecret       string `json:"-" gorm:"type:text"`
+	MFARecovery     string `json:"-" gorm:"type:text"`
+	MFALastStep     int64  `json:"-" gorm:"default:0;not null"`
+	MFAFailures     int    `json:"-" gorm:"default:0;not null"`
+	MFABlockedUntil int64  `json:"-" gorm:"default:0;not null"`
 	TimeModel
 }
 

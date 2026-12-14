@@ -253,9 +253,9 @@ is-core-module@^2.9.0:
   dependencies:
     has "^1.0.3"
 
-libsodium-wrappers@^0.7.16:
+libsodium-wrappers@^0.7.9:
   version "0.7.16"
-  resolved "https://registry.yarnpkg.com/libsodium-wrappers/-/libsodium-wrappers-0.7.16.tgz#abaa065e914562695c6c1d66527c8e72bbbaec15"
+  resolved "https://registry.npmjs.org/libsodium-wrappers/-/libsodium-wrappers-0.7.16.tgz"
   integrity sha512-Gtr/WBx4dKjvRL1pvfwZqu7gO6AfrQ0u9vFL+kXihtHf6NfkROR8pjYWn98MFDI3jN19Ii1ZUfPR9afGiPyfHg==
   dependencies:
     libsodium "^0.7.16"
@@ -285,10 +285,10 @@ path-parse@^1.0.7:
   resolved "https://registry.npmjs.org/path-parse/-/path-parse-1.0.7.tgz"
   integrity sha512-LDJzPVEEEPR+y48z93A0Ed0yXb8pAByGWo/k5YYdYgpY2/2EsOsksJrq7lOHxryrVOn1ejG6oAp8ahvOIQD8sw==
 
-pcm-player@^0.0.11:
-  version "0.0.11"
-  resolved "https://registry.npmjs.org/pcm-player/-/pcm-player-0.0.11.tgz"
-  integrity sha512-+FmX62jiqZa7wDCqSRQ1g3DuU6JNgpymgOLCWhmiE/Lj/M+rOUNqgNwVQX509LdA9dtBtVD3EQQUSp9JqU6upw==
+pcm-player@^0.0.18:
+  version "0.0.18"
+  resolved "https://registry.npmjs.org/pcm-player/-/pcm-player-0.0.18.tgz"
+  integrity sha512-kRamagzBRlcLORBlLxb4UADPwqyGOiGgkzhZsIwtMGS7n6Hlp7h44PaEL8TIybzSkyMcIvvsQjUCuphW+aeDkg==
 
 picocolors@^1.0.0:
   version "1.0.0"
