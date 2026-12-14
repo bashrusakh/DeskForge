@@ -1753,6 +1753,21 @@
   "DeviceGroup": {
     "One": "Device group"
   },
+  "BulkDeleteResult": {
+    "One": "Deletion confirmed for {done} of {total} selected records."
+  },
+  "BulkDeleteUnconfirmed": {
+    "One": "Deletion not confirmed for: {items}. Check the refreshed list and select only remaining records before retrying."
+  },
+  "DeletingUsersWarning": {
+    "One": "Deleting users also removes their saved contacts, address book collections, owned sharing rules, and connected identities. Devices are unlinked; the devices themselves are not deleted."
+  },
+  "DeletingUserGroupsWarning": {
+    "One": "Deleting user groups removes their members' group assignments. User accounts are not deleted."
+  },
+  "DeletingDeviceGroupsWarning": {
+    "One": "Deleting device groups removes their devices' group assignments. Devices are not deleted."
+  },
   "DeletingCollectionsWarning": {
     "One": "Deleting a collection permanently removes its saved devices and sharing rules."
   },
