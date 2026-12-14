@@ -10,11 +10,16 @@ missing files in the chosen directory. Use sudo if needed. The default is
 `/opt/stacks/deskforge/`; override with an absolute `DESKFORGE_INSTALL_DIR`,
 for example `... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
 
-The installer creates missing configuration files, generates a unique JWT for a
-new `.env` (mode `600`), validates Compose, pulls the image and starts the service.
+The installer creates missing configuration files, generates independent unique
+JWT and secret-encryption keys for a fresh `.env` (mode `600`), enables mandatory
+administrator 2FA by default, validates Compose, pulls the image and starts the service.
+To opt out on a fresh install, pass `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false`
+to the installer, or set it to false in `.env` and recreate the container.
 It never rewrites existing Compose or `.env` files or changes their permissions.
 If an existing `.env` has no usable JWT, set `RUSTDESK_API_JWT_KEY` manually
 (for example, generate a key with `openssl rand -hex 32`) before retrying.
+If persistent data exists but `.env` is missing, restore the original configuration
+and keys; the installer refuses to invent replacement keys. Back up both keys.
 Custom Compose environment overrides are managed by the administrator.
 
 Edit configuration and restart with (prefix with `sudo` when the files are root-owned):
@@ -123,19 +128,24 @@ using only the server public key. Ordinary users can enroll voluntarily.
 
 ### Mandatory administrator policy
 
-Set a stable, unique `SECRET_ENCRYPTION_KEY` and configure HTTPS before enabling:
+Fresh installations use `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true` by default
+(opt-out). The installer generates an independent stable `SECRET_ENCRYPTION_KEY`.
+For manual fresh deployment from `.env.example`, generate both blank keys before
+starting. Configure HTTPS before entering credentials or enrolling over a network.
+Existing deployments keep their original `.env`; if the policy is absent, the
+API fallback remains false. Do not copy a fresh template over an existing
+deployment. To enable the policy on an existing deployment, preserve the current
+encryption key (or configure a new one only if no encrypted data depends on one):
 
 ```dotenv
 RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true
 ```
 
-Recreate the API container with the updated environment. The policy defaults to
-false on both fresh installations and upgrades. The installer does not enable
-it automatically, even if an encryption key is configured. When explicitly
-enabled, it is enforced for every administrator, including
+To opt out, set the value to false. Recreate the API container after either
+change. When enabled, it is enforced for every administrator, including
 existing accounts and newly promoted users.
 
-When enforcement is disabled, the API logs a warning on each server startup
+When enforcement is disabled, the API logs a prominent SECURITY WARNING banner on each server startup
 (visible in `docker compose logs rustdesk`). The admin panel displays an
 administrator-only warning while enforcement is off, and separately reports
 whether the signed-in administrator has enabled their own 2FA. A missing
@@ -327,7 +337,9 @@ Compose file, and pre-upgrade data backup if the new deployment migrated the dat
 
 ## Source build
 
-From the repository root, set a unique nonempty `RUSTDESK_API_JWT_KEY` in `.env`. The
+From the repository root, set independent unique nonempty `RUSTDESK_API_JWT_KEY`
+and `SECRET_ENCRYPTION_KEY` in `.env` for fresh deployments (preserve existing
+keys). The
 source overlay uses `deskforge:source`, separate from the published image. Build and
 start commands are in [CONTRIBUTING.md, Dev Commands](../CONTRIBUTING.md#dev-commands).
 

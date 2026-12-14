@@ -597,7 +597,9 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 			global.Config.App.RequireAdminMFA = tc.required
 			logMFAPolicy()
 			got := output.String()
-			if strings.Contains(got, "Administrator 2FA enforcement disabled") != tc.policyWarning ||
+			if strings.Contains(got, "SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.policyWarning ||
+				strings.Contains(got, "ACTION REQUIRED:") != tc.policyWarning ||
+				(strings.Count(got, "============================================================") == 2) != tc.policyWarning ||
 				strings.Contains(got, "SECRET_ENCRYPTION_KEY is not configured") != tc.keyWarning ||
 				strings.Contains(got, "Administrator 2FA enforcement enabled") != tc.required ||
 				strings.Contains(got, "test-secret") {

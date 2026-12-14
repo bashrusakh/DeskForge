@@ -27,7 +27,8 @@ start_container() {
   if [[ "$1" == true ]]; then
     policy_env=(-e RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true)
   fi
-  # The first container has no policy override: prove the fresh default.
+  # No policy override models an existing deployment without the setting.
+  # Fresh installer default is tested separately by install_test.sh.
   docker run --detach --name "$container" \
     "${policy_env[@]}" \
     -p 127.0.0.1:21114:21114 \
@@ -54,7 +55,7 @@ start_container() {
   if [[ "$1" == true ]]; then
     docker logs "$container" 2>&1 | grep -F 'Administrator 2FA enforcement enabled' >/dev/null
   else
-    docker logs "$container" 2>&1 | grep -F 'Administrator 2FA enforcement disabled' >/dev/null
+    docker logs "$container" 2>&1 | grep -F 'SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED' >/dev/null
   fi
 
   # Use the supported local admin password reset command, with the same env as

@@ -116,7 +116,11 @@ func logMFAPolicy() {
 	if global.Config.App.RequireAdminMFA {
 		global.Logger.Info("Administrator 2FA enforcement enabled")
 	} else {
-		global.Logger.Warn("Administrator 2FA enforcement disabled; enable RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true after configuring SECRET_ENCRYPTION_KEY and HTTPS")
+		global.Logger.Warn("============================================================")
+		global.Logger.Warn("SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED")
+		global.Logger.Warn("Administrator accounts without an enrolled factor may sign in without 2FA.")
+		global.Logger.Warn("ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.")
+		global.Logger.Warn("============================================================")
 	}
 	if !utils.HasSecretEncryptionKey() {
 		global.Logger.Warn("SECRET_ENCRYPTION_KEY is not configured; 2FA enrollment and encrypted factor verification are unavailable")
