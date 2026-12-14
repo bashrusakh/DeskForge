@@ -94,7 +94,7 @@
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span>{{ lastSeenLabel(row) || '—' }}</span>
+            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #rowActions="{ row }">
@@ -266,7 +266,7 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     if (listQuery.page === 1) {
