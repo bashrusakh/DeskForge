@@ -3,7 +3,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
     build: {
         manifest: false,
-        rollupOptions: {
+        rolldownOptions: {
             output: {
                 entryFileNames: `[name].js`,
                 chunkFileNames: `[name].js`,
