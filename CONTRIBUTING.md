@@ -108,10 +108,12 @@ classifier uses the actual PR merge commit's first parent and has regression tes
 PR source checks run in parallel. Native Docker AMD64 and ARM64 jobs start
 only after all applicable source checks succeed; failed source checks skip
 both image builds. Native architectures still run in parallel with each other.
-Across PRs, heavy Docker builds have one active job per architecture and a FIFO
-queue of up to 100 pending jobs per architecture. This preserves slots for
-short checks on the shared runner pool; different PRs never supersede one
-another. Workflow-level cancellation still removes obsolete runs of the same
+Across PRs, heavy Docker builds use two stable PR-number lanes per architecture,
+each with one active job and a queue of up to 100 pending jobs. Even PR numbers
+use the original build group and odd numbers use a second group. Lanes are
+independent, not a work-stealing pool, so an idle lane does not drain another
+lane's queue. This preserves slots for short checks; different PRs do not
+supersede one another while queue capacity remains. Workflow-level cancellation still removes obsolete runs of the same
 PR. No-op checks and manual validation bypass the PR Docker queues. Release
 builds use their own latest-wins workflow group. This trades individual PR
 Docker latency for shared CI responsiveness; if a queue fills, GitHub cancels
