@@ -115,8 +115,7 @@ checks on the merged commit, then build and test
 each native image by digest, including AMD64 browser tests, before promoting
 the multi-platform manifest. One
 main run can execute while only the newest pending run is retained; the running
-publication is not cancelled. A weekly scheduled run and manual dispatch run
-full validation without publishing. A tested commit-specific image is published
+publication is not cancelled. Manual dispatch runs full validation without publishing; scheduled CI is disabled. A tested commit-specific image is published
 even if newer code reaches main; latest is updated only when no newer image inputs
 exist. The publication verdict rejects an unexpectedly skipped publish job.
 
