@@ -32,7 +32,7 @@ serde_json = "1.0"
 lazy_static = "1.5"
 confy = { git = "https://github.com/rustdesk-org/confy" }
 dirs-next = "2.0"
-sodiumoxide = "0.2"
+libsodium-rs = "0.3.1"
 regex = "1.11"
 tokio-socks = { git = "https://github.com/rustdesk-org/tokio-socks" }
 chrono = "0.4"

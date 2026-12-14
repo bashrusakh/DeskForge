@@ -22,11 +22,17 @@
 
     <server-health />
 
-    <div v-if="statsLoading || statsError" role="status" class="dashboard-load-state">
-      {{ T(statsLoading ? 'DashboardLoading' : 'FailedToLoad') }}
-      <el-button v-if="statsError" text @click="loadStats">{{ T('Refresh') }}</el-button>
+    <div class="dashboard-snapshot-controls">
+      <strong>{{ T('DashboardOverview') }}</strong>
+      <el-button :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading"
+                 :aria-label="T('Refresh') + ' — ' + T('DashboardOverview')" @click="loadStats">{{ T('Refresh') }}</el-button>
+      <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: statsSnapshot.receivedAt || '—' }) }}</span>
     </div>
-    <section class="overview-grid" :aria-label="T('DashboardOverview')">
+    <div v-if="statsSnapshot.error" role="alert" class="dashboard-load-state">
+      {{ T(statsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
+    </div>
+    <div v-else-if="statsSnapshot.loading" role="status" class="dashboard-load-state">{{ T('DashboardLoading') }}</div>
+    <section class="overview-grid" :aria-label="T('DashboardOverview')" :aria-busy="statsSnapshot.loading">
       <el-card shadow="never" class="overview-card">
         <h2>{{ T('DashboardIdInventory') }}</h2>
         <p>{{ T('DashboardIdInventoryHelp') }}</p>
@@ -84,12 +90,16 @@
               <router-link :to="{ name: 'LoginLog' }">{{ T('DashboardViewHistory') }}</router-link>
             </div>
           </template>
-          <div v-if="logsLoading" role="status">{{ T('DashboardLoading') }}</div>
-          <div v-else-if="logsError" role="status">
-            {{ T('FailedToLoad') }}
-            <el-button text @click="loadLogs">{{ T('Refresh') }}</el-button>
+          <div class="dashboard-snapshot-controls">
+            <el-button :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
+                       :aria-label="T('Refresh') + ' — ' + T('LoginHistory')" @click="loadLogs">{{ T('Refresh') }}</el-button>
+            <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: logsSnapshot.receivedAt || '—' }) }}</span>
           </div>
-          <div v-else-if="recentLogs.length" class="activity-list">
+          <div v-if="logsSnapshot.error" role="alert" class="dashboard-load-state">
+            {{ T(logsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
+          </div>
+          <div v-else-if="logsSnapshot.loading" role="status" class="dashboard-load-state">{{ T('DashboardLoading') }}</div>
+          <div v-if="recentLogs.length" class="activity-list" :aria-busy="logsSnapshot.loading">
             <div v-for="log in recentLogs" :key="log.id" class="activity-item">
               <div class="activity-user">
                 <strong>{{ accountLabel(log) }}</strong>
@@ -98,7 +108,7 @@
               <span class="activity-time">{{ log.created_at || '—' }}</span>
             </div>
           </div>
-          <el-empty v-else :description="T('DashboardNoActivity')" />
+          <el-empty v-else-if="logsSnapshot.receivedAt" :description="T('DashboardNoActivity')" />
         </el-card>
       </el-col>
     </el-row>
@@ -106,7 +116,7 @@
 </template>
 
 <script>
-import { computed, defineComponent, onMounted, ref } from 'vue'
+import { computed, defineComponent, onMounted, reactive, ref } from 'vue'
 import { stats as fetchStats } from '@/api/dashboard'
 import { list as fetchLoginLogs } from '@/api/login_log'
 import { Connection } from '@element-plus/icons-vue'
@@ -114,7 +124,9 @@ import { loadAllUsers } from '@/global'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
+import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
+import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '@/utils/dashboardSnapshots.mjs'
 
 export default defineComponent({
   name: 'Home',
@@ -125,56 +137,27 @@ export default defineComponent({
     const accountLabel = log => allUsers.value?.find(user => user.id === log.user_id)?.username || (log.user_id ? T('DashboardAccountId', { id: log.user_id }) : T('DashboardUnknown'))
     const loginMethod = log => T(({ account: 'DashboardLoginPassword', oauth: 'DashboardLoginFederated' })[log.type] || 'DashboardUnknown')
     const loginClient = log => T(({ webadmin: 'DashboardClientAdmin', webclient: 'ConfigWebClient', app: 'DashboardClientNative', client: 'DashboardClientNative' })[log.client] || 'DashboardUnknown')
-    const stats = ref({})
-    const recentLogs = ref([])
-    const statsLoading = ref(true)
-    const logsLoading = ref(true)
-    const statsError = ref(false)
-    const logsError = ref(false)
+    const statsSnapshot = reactive({ data: {}, loading: false, error: false, receivedAt: null })
+    const logsSnapshot = reactive({ data: [], loading: false, error: false, receivedAt: null })
+    const stats = computed(() => statsSnapshot.data)
+    const recentLogs = computed(() => logsSnapshot.data)
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
 
-    const loadStats = async () => {
-      statsLoading.value = true
-      statsError.value = false
-      stats.value = {}
-      try {
-        const res = await fetchStats()
-        if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid statistics response')
-        stats.value = res.data
-      } catch (e) {
-        console.error('Failed to load dashboard statistics:', e?.message || String(e))
-        statsError.value = true
-      } finally {
-        statsLoading.value = false
-      }
-    }
-
-    const loadLogs = async () => {
-      logsLoading.value = true
-      logsError.value = false
-      recentLogs.value = []
-      try {
-        const res = await fetchLoginLogs({ page: 1, page_size: 10 })
-        if (!Array.isArray(res?.data?.list)) throw new Error('Invalid login history response')
-        recentLogs.value = res.data.list
-      } catch (e) {
-        console.error('Failed to load dashboard login history:', e?.message || String(e))
-        logsError.value = true
-      } finally {
-        logsLoading.value = false
-      }
-    }
+    const loadStats = createSnapshotLoader(statsSnapshot, fetchStats, readDashboardStats)
+    const loadLogs = createSnapshotLoader(logsSnapshot,
+      () => fetchLoginLogs({ page: 1, page_size: 10, sort_by: 'created_at', sort_order: 'desc' }),
+      readDashboardLogs)
 
     const connectNative = () => {
-      const id = quickId.value.trim()
+      const id = normalizeDeviceId(quickId.value)
       if (id) {
         connectByClient(id)
       }
     }
 
     const openWebClient = () => {
-      const id = quickId.value.trim()
+      const id = normalizeDeviceId(quickId.value)
       if (id && webClientEnabled.value) {
         // web client is served by this same Go API → use the origin the user is on,
         // not the configured api-server (which may be loopback). See ConfigJs.
@@ -188,8 +171,7 @@ export default defineComponent({
       stats,
       recentLogs,
       accountLabel, loginMethod, loginClient,
-      statsLoading, statsError, loadStats,
-      logsLoading, logsError, loadLogs,
+      statsSnapshot, logsSnapshot, loadStats, loadLogs,
       quickId,
       webClientEnabled,
       connectNative,
@@ -286,6 +268,8 @@ export default defineComponent({
   }
 
   .dashboard-load-state { margin: 0 0 12px; color: var(--color-muted); }
+  .dashboard-snapshot-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .dashboard-snapshot-time { color: var(--color-muted); font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 
   .overview-grid {
     display: grid;

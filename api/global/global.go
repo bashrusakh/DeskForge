@@ -4,7 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	ut "github.com/go-playground/universal-translator"
 	"github.com/go-playground/validator/v10"
-	"github.com/go-redis/redis/v8"
+	"github.com/redis/go-redis/v9"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/cache"
 	"rustdesk-server/api/lib/jwt"

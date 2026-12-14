@@ -1190,11 +1190,10 @@ export default defineComponent({
       // retain the raw port suffix and path/query/fragment exactly as entered.
       const parts = current.match(/^(https?:\/\/)([^/?#]*)([\s\S]*)$/i)
       if (parts && !parts[2].includes('@')) {
-        // Go's URL.Hostname/Port split at the last colon only if its suffix is
-        // an optional numeric port (including an explicit empty port). This
-        // also covers accepted unbracketed IPv6; colons inside brackets cannot
-        // match because the closing bracket follows them. Keep the raw suffix
-        // rather than serializing a parsed URL and normalizing other components.
+        // For server-valid URLs, a trailing colon and optional digits form
+        // the port suffix (including an explicit empty port). Colons inside
+        // bracketed IPv6 cannot match because the closing bracket follows them.
+        // Keep the raw suffix rather than normalizing other components.
         const port = parts[2].match(/:[0-9]*$/)?.[0] || ''
         return parts[1] + host + port + parts[3]
       }
@@ -1680,7 +1679,7 @@ export default defineComponent({
       if (submitting.value || savingPreset.value || switchingPreset.value) return
       switchingPreset.value = true
       try {
-        await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), { type: 'warning' })
+        await ElMessageBox.confirm(T('Confirm?', { param: `${T('Delete')} — ${preset.name || ''} (#${preset.id})` }), { type: 'warning' })
         if (!lifecycleGuard.mounted) return
         await removePreset({ id: preset.id })
         if (!lifecycleGuard.mounted) return
@@ -1767,7 +1766,7 @@ export default defineComponent({
 
     const deleteBuild = async (row) => {
       try {
-        await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), { type: 'warning' })
+        await ElMessageBox.confirm(T('Confirm?', { param: `${T('Delete')} — #${row.id}` }), { type: 'warning' })
         await remove({ id: row.id })
         ElMessage.success(T('OperationSuccess'))
         loadBuilds()
