@@ -168,3 +168,12 @@ test('latest-wins release concurrency includes explicit main-only manual publish
   }
   assert.ok(workflow.includes('RELEASE: ${{ ' + release + ' }}'));
 });
+
+
+test('PR Docker queues heavy builds per architecture without dropping distinct PRs', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker?.includes("group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && 'build' || github.run_id }}"));
+  assert.ok(docker.includes('cancel-in-progress: false\n      queue: max'));
+  assert.ok(docker.includes('platform: amd64') && docker.includes('platform: arm64'));
+});

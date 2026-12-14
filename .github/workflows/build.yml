@@ -245,6 +245,13 @@ jobs:
             runner: ubuntu-24.04-arm
             check_name: Docker ARM64 build and health
             image: deskforge:arm64-ci
+    # Reserve shared Free-plan capacity for short CI jobs. Each architecture
+    # has one heavy PR build; unlike readiness, distinct PRs must not be dropped.
+    # No-op checks and manual validation must not wait behind unrelated PR builds.
+    concurrency:
+      group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && 'build' || github.run_id }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs[matrix.platform] == 'true' && matrix.runner || 'ubuntu-24.04' }}
     steps:
       - name: Require successful classification
