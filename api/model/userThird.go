@@ -12,7 +12,7 @@ type UserThird struct {
 	// OauthType  	   	string 		`json:"oauth_type" gorm:"not null;"`
 	ThirdType string `json:"third_type" gorm:"default:'';not null;"` //deprecated
 	OauthType string `json:"oauth_type" gorm:"default:'';not null;"`
-	Op        string `json:"op" gorm:"default:'';not null;"`
+	Op        string `json:"op" gorm:"default:'';not null;uniqueIndex:ux_user_third_identity,priority:1"`
 	TimeModel
 }
 

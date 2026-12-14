@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
@@ -51,7 +52,7 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }
 	global.ApiInitValidator()
 
-	call := func(handler func(*gin.Context), body string, current *model.User) int {
+	call := func(handler func(*gin.Context), body string, current *model.User, tokens ...string) int {
 		t.Helper()
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -59,6 +60,9 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 		c.Request.Header.Set("Content-Type", "application/json")
 		if current != nil {
 			c.Set("curUser", current)
+		}
+		if len(tokens) != 0 {
+			c.Set("token", tokens[0])
 		}
 		handler(c)
 		var payload struct {
@@ -99,8 +103,28 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	if sso.Id == 0 || sso.Password != "" {
 		t.Fatal("SSO provisioning created a local credential")
 	}
-	if code := call(ct.ChangeCurPwd, `{"new_password":"first-password"}`, sso); code != 0 {
+	if code := call(ct.ChangeCurPwd, `{"new_password":"first-password"}`, sso); code == 0 {
+		t.Fatal("first password setup accepted a missing session")
+	}
+	now := time.Now()
+	session := &model.UserToken{UserId: sso.Id, Token: "sso-session", ExpiredAt: now.Add(time.Hour).Unix(), AuthenticatedAt: now.Add(-time.Hour).Unix()}
+	if err := db.Create(session).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := call(ct.ChangeCurPwd, `{"new_password":"first-password"}`, sso, session.Token); code == 0 {
+		t.Fatal("first password setup accepted a stale session")
+	}
+	if got := service.AllService.UserService.InfoById(sso.Id); got.Password != "" {
+		t.Fatal("rejected password setup changed the account")
+	}
+	if err := db.Model(session).Update("authenticated_at", now.Unix()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := call(ct.ChangeCurPwd, `{"new_password":"first-password"}`, sso, session.Token); code != 0 {
 		t.Fatalf("first local password setup returned code %d", code)
+	}
+	if got, _ := service.AllService.UserService.InfoByAccessToken(session.Token); got.Id != 0 {
+		t.Fatal("first password setup did not revoke the session")
 	}
 	sso = service.AllService.UserService.InfoById(sso.Id)
 	if ok, _, err := utils.VerifyPassword(sso.Password, "first-password"); err != nil || !ok {

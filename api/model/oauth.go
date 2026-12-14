@@ -87,7 +87,7 @@ func (oa *Oauth) FormatOauthInfo() error {
 }
 
 type OauthUser struct {
-	OpenId        string `json:"open_id" gorm:"not null;index"`
+	OpenId        string `json:"open_id" gorm:"not null;index;uniqueIndex:ux_user_third_identity,priority:2"`
 	Name          string `json:"name"`
 	Username      string `json:"username"`
 	Email         string `json:"email"`

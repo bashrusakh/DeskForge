@@ -45,12 +45,14 @@
         </el-form-item>
       </el-form>
     </page-section>
+    <mfa-settings />
     <changePwdDialog v-model:visible="changePwdVisible"></changePwdDialog>
   </div>
 </template>
 
 <script setup>
   import changePwdDialog from '@/components/changePwdDialog.vue'
+  import MfaSettings from '@/components/MfaSettings.vue'
   import { ref, reactive } from 'vue'
   import { useUserStore } from '@/store/user'
   import { bind, unbind } from '@/api/oauth'

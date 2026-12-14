@@ -53,7 +53,7 @@ definitions:
       type:
         type: string
     type: object
-  api.LoginForm:
+  api.LoginRequest:
     properties:
       autoLogin:
         type: boolean
@@ -62,19 +62,26 @@ definitions:
       id:
         type: string
       password:
+        description: Required for password login only
         maxLength: 32
         minLength: 4
         type: string
+      secret:
+        description: Required for second-factor completion; opaque first-factor challenge
+        type: string
+      tfaCode:
+        description: Required for second-factor completion; authenticator or recovery code
+        type: string
       type:
+        description: account (or omitted) for password login; email_code or tfa_code for second-factor completion
         type: string
       username:
+        description: Required for password login only
         maxLength: 32
         minLength: 2
         type: string
       uuid:
         type: string
-    required:
-    - username
     type: object
   api.LoginRes:
     properties:
@@ -691,26 +698,27 @@ paths:
     post:
       consumes:
       - application/json
+      description: Password login requires username and password (type account or omitted). Second-factor completion uses type email_code or tfa_code, secret and tfaCode; username and password are not required. The first factor can return email_check with tfa_type tfa_check and an opaque secret instead of a session.
       parameters:
-      - description: Login credentials payload
+      - description: Password credentials or second-factor challenge and code
         in: body
         name: body
         required: true
         schema:
-          $ref: '#/definitions/api.LoginForm'
+          $ref: '#/definitions/api.LoginRequest'
       produces:
       - application/json
       responses:
-        "200":
+        '200':
           description: OK
           schema:
             $ref: '#/definitions/api.LoginRes'
-        "500":
+        '500':
           description: Internal Server Error
           schema:
             $ref: '#/definitions/response.ErrorResponse'
       tags:
-      - ""
+      - ''
   /login-options:
     get:
       consumes:
