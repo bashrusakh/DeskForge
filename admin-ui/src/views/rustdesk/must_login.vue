@@ -1,64 +1,9 @@
 <template>
-  <el-card class="simple-card" shadow="never">
-    <template #header>
-      <div class="card-header">
-        <span>MUST_LOGIN</span>
-      </div>
-    </template>
-    <el-form :disabled="!canSend">
-      <el-form-item>
-        <el-switch v-model="form.option" active-value="Y" inactive-value="N"></el-switch>
-      </el-form-item>
-      <el-form-item>
-        <el-button @click="get">{{ T('Refresh') }}</el-button>
-        <el-button @click="save" type="primary">{{ T('Save') }}</el-button>
-      </el-form-item>
-    </el-form>
-  </el-card>
+  <runtime-toggle :can-send="canSend" command="ml" name="MUST_LOGIN"/>
 </template>
+
 <script setup>
+  import RuntimeToggle from './RuntimeToggle.vue'
 
-  import { T } from '@/utils/i18n'
-  import { reactive, watch } from 'vue'
-  import { sendCmd } from '@/api/rustdesk'
-  import { ElMessage } from 'element-plus'
-  import { ID_TARGET } from '@/views/rustdesk/options'
-
-  const props = defineProps({
-    canSend: Boolean,
-  })
-
-  const form = reactive({
-    cmd: 'ml',
-    option: 'N',
-    target: ID_TARGET,
-    value: 0,
-  })
-  const get = async () => {
-    const res = await sendCmd({ cmd: 'ml', target: ID_TARGET }).catch(_ => false)
-    if (res) {
-      if (res.data === 'MUST_LOGIN: true' || res.data === 'MUST_LOGIN: true\n') {
-        form.option = 'Y'
-      } else {
-        form.option = 'N'
-      }
-    }
-  }
-  const save = async () => {
-    const res = await sendCmd(form).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-    }
-  }
-
-  watch(() => props.canSend, (v) => {
-    if (v) {
-      get()
-    }
-  })
+  defineProps({ canSend: Boolean })
 </script>
-
-
-<style scoped lang="scss">
-
-</style>
