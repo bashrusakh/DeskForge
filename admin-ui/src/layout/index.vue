@@ -13,6 +13,7 @@
         </el-header>
 
         <el-main class="app-main">
+          <admin-mfa-warning />
           <router-view v-slot="{ Component }">
             <transition mode="out-in" name="el-fade-in-linear">
               <keep-alive :include="cachedTags">
@@ -33,6 +34,7 @@
   import { useRoute } from 'vue-router'
   import GAside from '@/layout/components/aside.vue'
   import GHeader from '@/layout/components/header.vue'
+  import AdminMfaWarning from '@/components/AdminMfaWarning.vue'
 
   const appStore = useAppStore()
   const tagStore = useTagsStore()

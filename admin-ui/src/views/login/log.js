@@ -6,7 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { batchDelete as admin_batchDelete, list as admin_list, remove as admin_remove } from '@/api/login_log'
 import { batchDelete as my_batchDelete, list as my_list, remove as my_remove } from '@/api/my/login_log'
-import { downBlob, jsonToCsv } from '@/utils/file'
+import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
 
 const apis = {
@@ -75,10 +75,8 @@ export function useRepositories (api_type = 'my') {
     q.page_size = 1000000
     q.page = 1
     const res = await admin_list(q).catch(_ => false)
-    if (res) {
-      const csv = jsonToCsv(res.data.list)
-      downBlob(csv, 'loginLog.csv')
-    }
+    const rows = csvResponseRows(res)
+    if (rows !== null) downloadCsvRows(rows, 'loginLog.csv', res.data.total)
   }
 
   return {

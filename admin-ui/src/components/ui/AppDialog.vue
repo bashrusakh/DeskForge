@@ -13,7 +13,7 @@
       @open="$emit('open')"
       @close="$emit('close')"
   >
-    <div class="app-dialog__body">
+    <div class="app-dialog__body" @submit.prevent>
       <slot></slot>
     </div>
     <template v-if="!hideFooter" #footer>

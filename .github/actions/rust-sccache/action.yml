@@ -1,0 +1,17 @@
+name: Configure optional Rust compiler cache
+description: Expose the runner's cache credentials as an optional BuildKit secret
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+      with:
+        script: |
+          const url = process.env.ACTIONS_RESULTS_URL || '';
+          const token = process.env.ACTIONS_RUNTIME_TOKEN || '';
+          if (!url || !token) {
+            core.warning('GitHub cache credentials unavailable; Rust will compile normally');
+            return;
+          }
+          core.setSecret(token);
+          const mode = context.eventName === 'pull_request' ? 'READ_ONLY' : 'READ_WRITE';
+          core.exportVariable('DESKFORGE_SCCACHE_CONFIG', [url, token, mode, ''].join('\n'));

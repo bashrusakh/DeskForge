@@ -42,6 +42,15 @@ func (uf *UserForm) ToUser() *model.User {
 	return user
 }
 
+// UserUpdateForm distinguishes omitted optional fields from explicit clears.
+// The JSON shape is unchanged for existing callers.
+type UserUpdateForm struct {
+	UserForm
+	Email    *string `json:"email"`
+	Nickname *string `json:"nickname"`
+	Remark   *string `json:"remark"`
+}
+
 // CreateUserForm accepts a local password only when creating an account.
 // Omitting it preserves pre-provisioned SSO accounts and leaves no local credential.
 type CreateUserForm struct {
@@ -105,6 +114,7 @@ type UserTokenBatchDeleteForm struct {
 type MFAVerifyForm struct {
 	Challenge string `json:"challenge"`
 	Code      string `json:"code"`
+	Proof     string `json:"proof,omitempty"`
 }
 
 type MFAEnableForm struct {
