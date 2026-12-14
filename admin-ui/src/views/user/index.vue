@@ -5,17 +5,17 @@
         :subtitle="T('UsersHelp')"
     >
       <template #actions>
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('UserAdd') }}</el-button>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </page-header>
     <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="80px">
+      <el-form inline label-width="80px" @submit.prevent="handlerQuery">
         <el-form-item :label="T('Username')">
           <el-input v-model="listQuery.username"></el-input>
         </el-form-item>
         <el-form-item>
-          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button native-type="submit">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
@@ -145,6 +145,7 @@
     removeApi: apiRemove,
     getList: () => getList(listQuery),
     label: T('User'),
+    warningMessage: T('DeletingUsersWarning'),
   })
 
   const userStore = useUserStore()

@@ -3,7 +3,6 @@ name: PR Merge Readiness
 # Only a trigger shim; the trusted central workflow owns the three status labels.
 # No PR checkout, LLM, extra secret, branch update, or merge.
 on:
-  workflow_dispatch:
   pull_request_target:
     types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, review_requested, review_request_removed, closed]
   pull_request_review:
@@ -11,13 +10,11 @@ on:
   push:
     branches: [main]
   workflow_run:
-    workflows: ["*", "!PR Merge Readiness"]
+    workflows: ["Build"]
     types: [in_progress, completed]
   check_suite:
     types: [completed]
   status:
-  schedule:
-    - cron: "7,22,37,52 * * * *"
 
 permissions:
   contents: read
@@ -28,4 +25,16 @@ permissions:
 
 jobs:
   reconcile:
+    # Native Build reports start/completion itself. Releases on main cannot
+    # change PR checks; the base push already reconciles affected PRs.
+    # An edited PR only needs reconciliation when its target branch changes.
+    # Keep both PR Build events so reruns invalidate old readiness immediately.
+    if: >-
+      ${{
+        (github.event_name != 'check_suite' || github.event.check_suite.app.slug != 'github-actions') &&
+        (github.event_name != 'workflow_run' ||
+          github.event.workflow_run.event == 'pull_request' ||
+          (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch != 'main')) &&
+        (github.event_name != 'pull_request_target' || github.event.action != 'edited' || github.event.changes.base != null)
+      }}
     uses: bashrusakh/.github/.github/workflows/merge-readiness.yml@main

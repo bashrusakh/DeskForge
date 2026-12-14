@@ -1,99 +1,137 @@
 # DeskForge - Unified RustDesk-compatible server + API
 # Multi-stage build: Rust server + Go API + Web Admin + s6-overlay
 
-# Stage 1: Build Rust server (hbbs, hbbr) with musl for Alpine compatibility
-# Rust 1.92 is the local pinned toolchain used for the committed lockfile;
-# its locked transitive dependencies declare MSRVs through Rust 1.88.
-FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2 AS rust-builder
-
-# Map Docker TARGETARCH to the musl Rust target so arm64 builds produce aarch64 binaries
-# (s6-overlay stage already uses this mapping for its own arch selection).
+# Stage 1: Cache Rust dependencies separately from both local crates.
+FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2 AS rust-chef
 ARG TARGETARCH
-# Optional reproducible image timestamp; CI uses a stable value for layer reuse.
-ARG SOURCE_DATE_EPOCH
-
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools sqlite3 perl && rm -rf /var/lib/apt/lists/*
-
-# cc-rs otherwise infers the target-prefixed archiver (aarch64-linux-musl-ar),
-# which is not provided by musl-tools. The host ar can archive ARM object files.
 ENV AR_aarch64_unknown_linux_musl=ar
-
-WORKDIR /build/server
-
-# Copy the manifest and committed lockfile for reproducible dependency resolution.
-COPY server/Cargo.toml ./
-COPY server/Cargo.lock ./
-COPY server/build.rs ./
-COPY libs/hbb_common /build/libs/hbb_common
-
-# Create dummy src files for dependency caching
-RUN mkdir -p src && \
-    echo 'fn main() {}' > src/main.rs && \
-    echo 'fn main() {}' > src/hbbr.rs && \
-    echo 'fn main() {}' > src/utils.rs
-
-# Build dependencies only (musl target matching TARGETARCH)
+# Keep the existing pinned Rust toolchain; cargo-chef is a build-only tool.
+RUN cargo install cargo-chef --version 0.1.73 --locked
 RUN case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported TARGETARCH: ${TARGETARCH}" && exit 1 ;; \
-    esac && \
-    rustup target add ${RUST_TARGET} && \
-    if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi && \
-      cargo build --locked --release --target ${RUST_TARGET}
+    esac && rustup target add "$RUST_TARGET"
+WORKDIR /build/server
 
-# Create dummy SQLite DB for sqlx compile-time query checks
-RUN rm -f /tmp/dummy.db && \
-    sqlite3 /tmp/dummy.db "CREATE TABLE IF NOT EXISTS peer (guid blob primary key not null, id varchar(100) not null, uuid blob not null, pk blob not null, created_at datetime not null default(current_timestamp), user blob, status tinyint, note varchar(300), info text not null);"
+# hbb_common is an external path dependency, not a workspace member. Chef's
+# recipe does not include it. Keep its exact manifest but stub its library and
+# protobuf build script until the real source is copied in the final build.
+COPY libs/hbb_common/Cargo.toml /build/libs/hbb_common/Cargo.toml
+RUN mkdir -p /build/libs/hbb_common/src && \
+    touch /build/libs/hbb_common/src/lib.rs && \
+    printf 'fn main() {}\n' > /build/libs/hbb_common/build.rs
 
-# Copy actual source
+FROM rust-chef AS rust-planner
+COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
+RUN cargo chef prepare --recipe-path recipe.json
 
-# Keep Rust-specific metadata out of the expensive dependency layer. Local builds
-# may still supply SOURCE_DATE_EPOCH directly; without either argument the date is unknown.
+FROM rust-chef AS rust-builder
+ARG SOURCE_DATE_EPOCH
+COPY docker/scripts/rust-sccache.sh /usr/local/bin/rust-sccache.sh
+COPY --from=rust-planner /build/server/recipe.json ./recipe.json
+RUN --mount=type=secret,id=deskforge_sccache \
+    case "${TARGETARCH}" in \
+      amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
+      arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
+      *) exit 1 ;; \
+    esac && \
+    sh /usr/local/bin/rust-sccache.sh "$TARGETARCH" /run/secrets/deskforge_sccache \
+      cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
+
+# Remove skeleton sources, then restore the actual manifests and source.
+# The real build uses the committed lockfile, protobuf and SQLx schema.
+RUN rm -rf src tests /build/libs/hbb_common
+COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
+COPY server/src ./src
+COPY libs/hbb_common /build/libs/hbb_common
+RUN sqlite3 /tmp/dummy.db "CREATE TABLE IF NOT EXISTS peer (guid blob primary key not null, id varchar(100) not null, uuid blob not null, pk blob not null, created_at datetime not null default(current_timestamp), user blob, status tinyint, note varchar(300), info text not null);"
 ARG RUST_BUILD_EPOCH
-# Build the server binaries for the selected musl target (including rustdesk-utils for key generation)
 ENV DATABASE_URL=sqlite:///tmp/dummy.db
 RUN case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
-      *) echo "Unsupported TARGETARCH: ${TARGETARCH}" && exit 1 ;; \
-     esac && \
-     if [ -n "${RUST_BUILD_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH="$RUST_BUILD_EPOCH"; \
-     elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi && \
-     # Copied sources can be older than cached dummy targets: force Cargo to see real source changes.
-     find src -type f -exec touch {} + && \
-     cargo build --locked --release --target ${RUST_TARGET} --bin hbbs --bin hbbr --bin rustdesk-utils && \
-    # Stage the binaries at arch-independent paths so the final stage can COPY them
-    # without re-deriving the musl target. Mirrors what `cargo install` does.
+      *) exit 1 ;; \
+    esac && \
+    if [ -n "${RUST_BUILD_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH="$RUST_BUILD_EPOCH"; \
+    elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi && \
+    # Discard both target and host artifacts of local dummy crates (hbb_common
+    # is also a build-dependency). Third-party dependencies remain cached.
+    for dir in target/release "target/$RUST_TARGET/release"; do \
+      rm -rf "$dir"/.fingerprint/hbb_common-* "$dir"/.fingerprint/hbbs-* \
+        "$dir"/build/hbb_common-* "$dir"/build/hbbs-* \
+        "$dir"/deps/libhbb_common-* "$dir"/deps/hbb_common-* \
+        "$dir"/deps/hbbs-* "$dir"/deps/hbbr-* "$dir"/deps/rustdesk_utils-* \
+        "$dir"/hbbs "$dir"/hbbr "$dir"/rustdesk-utils; \
+    done && \
+    cargo build --locked --release --target "$RUST_TARGET" --bin hbbs --bin hbbr --bin rustdesk-utils && \
     mkdir -p /build/server/release && \
-    cp /build/server/target/${RUST_TARGET}/release/hbbs          /build/server/release/hbbs && \
-    cp /build/server/target/${RUST_TARGET}/release/hbbr          /build/server/release/hbbr && \
-    cp /build/server/target/${RUST_TARGET}/release/rustdesk-utils /build/server/release/rustdesk-utils
+    cp "/build/server/target/$RUST_TARGET/release/hbbs" /build/server/release/hbbs && \
+    cp "/build/server/target/$RUST_TARGET/release/hbbr" /build/server/release/hbbr && \
+    cp "/build/server/target/$RUST_TARGET/release/rustdesk-utils" /build/server/release/rustdesk-utils
 
 # Stage 2: Build Go API
-FROM golang:1.25.14-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 AS go-builder
+FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
 
 ENV GOTOOLCHAIN=local
-
 RUN apk add --no-cache gcc musl-dev
+# Hash the actual toolchain, including the complete installed apk inventory.
+RUN set -eu; \
+    go version > /tmp/go-toolchain; \
+    apk info -v >> /tmp/go-toolchain; \
+    sort /tmp/go-toolchain | sha256sum | cut -d ' ' -f 1 > /go-cache-toolchain; \
+    rm /tmp/go-toolchain
 
+FROM scratch AS go-cache-identity
+COPY --from=go-toolchain /go-cache-toolchain /toolchain
+
+FROM go-toolchain AS go-builder
 WORKDIR /build/api
-
-# Cache dependency downloads independently of API source changes.
 COPY api/go.mod api/go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY api ./
 
-# Build the API binary
-RUN CGO_ENABLED=1 GOOS=linux go build -ldflags "-s -w" -o apimain ./cmd/apimain.go
+# A fresh seed forces this RUN on an empty/invalid mount cache, even if a
+# registry layer is available. Warm runs reuse the seed that populated the cache.
+ARG GO_CACHE_SEED
+ARG GO_CACHE_TOOLCHAIN
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
+    cgo_key="$(cat /go-cache-toolchain)"; \
+    if [ -n "${GO_CACHE_TOOLCHAIN:-}" ]; then test "$GO_CACHE_TOOLCHAIN" = "$cgo_key"; fi; \
+    : "${GO_CACHE_SEED:-}"; \
+    CGO_ENABLED=1 GOOS=linux GOCACHE="/root/.cache/go-build/$cgo_key" \
+      go build -mod=readonly -ldflags "-s -w" -o apimain ./cmd/apimain.go
+
+# Export the populated mounts only when CI needs a new archive. This target is
+# not part of the production image; no compiler cache is shipped to users.
+FROM go-toolchain AS go-cache-collect
+ARG GO_CACHE_SEED
+ARG GO_CACHE_TOOLCHAIN
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
+    cgo_key="$(cat /go-cache-toolchain)"; \
+    test "$GO_CACHE_TOOLCHAIN" = "$cgo_key"; \
+    test -n "$GO_CACHE_SEED"; \
+    mkdir -p /export/go-mod "/export/go-build/$cgo_key"; \
+    cp -a /go/pkg/mod/. /export/go-mod/; \
+    cp -a "/root/.cache/go-build/$cgo_key/." "/export/go-build/$cgo_key/"
+
+FROM scratch AS go-cache-export
+COPY --from=go-cache-collect /export/ /
 
 # Stage 3: Web Admin (Vue 3 + Element Plus) — build from source inside Docker
 FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS admin-ui-builder
 WORKDIR /build/admin-ui
 COPY admin-ui/package*.json ./
 RUN npm ci
-COPY admin-ui/ ./
+COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/jsconfig.json admin-ui/vite.config.js ./
+COPY admin-ui/src ./src
+COPY admin-ui/public ./public
 RUN npm run build
 
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)

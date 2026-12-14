@@ -20,7 +20,7 @@ export function sortableColumn(column, allowed) {
 // A late response may neither overwrite newer rows nor change loading state.
 export function createLatestListLoader(query, state, fetchList, normalize = rows => rows, onLoaded = () => {}) {
   let generation = 0
-  return async () => {
+  const load = async () => {
     const current = ++generation
     const params = { ...query }
     state.loading = true
@@ -47,4 +47,9 @@ export function createLatestListLoader(query, state, fetchList, normalize = rows
       if (current === generation) state.loading = false
     }
   }
+  load.reset = () => {
+    generation++
+    Object.assign(state, { list: [], total: 0, loading: false, error: false })
+  }
+  return load
 }

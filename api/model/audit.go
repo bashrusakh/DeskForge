@@ -1,5 +1,7 @@
 package model
 
+import "time"
+
 const (
 	AuditActionNew   = "new"
 	AuditActionClose = "close"
@@ -23,6 +25,34 @@ type AuditConn struct {
 type AuditConnList struct {
 	AuditConns []*AuditConn `json:"list"`
 	Pagination
+}
+
+// AuditConnHistoryRow adds an unambiguous instant without changing the
+// existing created_at string or the shared AutoTime serialization contract.
+type AuditConnHistoryRow struct {
+	*AuditConn
+	CreatedAtUnix *int64 `json:"created_at_unix,omitempty"`
+}
+
+type AuditConnHistoryList struct {
+	AuditConns []*AuditConnHistoryRow `json:"list"`
+	Pagination
+}
+
+func (l *AuditConnList) History() *AuditConnHistoryList {
+	result := &AuditConnHistoryList{
+		AuditConns: make([]*AuditConnHistoryRow, 0, len(l.AuditConns)),
+		Pagination: l.Pagination,
+	}
+	for _, conn := range l.AuditConns {
+		row := &AuditConnHistoryRow{AuditConn: conn}
+		if created := time.Time(conn.CreatedAt); !created.IsZero() {
+			unix := created.Unix()
+			row.CreatedAtUnix = &unix
+		}
+		result.AuditConns = append(result.AuditConns, row)
+	}
+	return result
 }
 
 type AuditFile struct {
