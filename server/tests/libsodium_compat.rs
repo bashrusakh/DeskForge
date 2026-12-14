@@ -87,6 +87,12 @@ fn legacy_key_exchange_payload_and_split_streams() {
     let key = Encrypt::decode(&key_box, sender_pk.as_bytes(), &receiver_sk).unwrap();
     assert_eq!(key.as_bytes(), (0..32).collect::<Vec<u8>>().as_slice());
     assert!(Encrypt::decode(&key_box, &sender_pk.as_bytes()[..31], &receiver_sk).is_err());
+    for len in [0, 8, key_box.len() - 1] {
+        assert!(Encrypt::decode(&key_box[..len], sender_pk.as_bytes(), &receiver_sk).is_err());
+    }
+    let mut oversized = key_box.clone();
+    oversized.push(0);
+    assert!(Encrypt::decode(&oversized, sender_pk.as_bytes(), &receiver_sk).is_err());
     key_box[0] ^= 1;
     assert!(Encrypt::decode(&key_box, sender_pk.as_bytes(), &receiver_sk).is_err());
 
@@ -120,7 +126,7 @@ fn legacy_key_exchange_payload_and_split_streams() {
 fn password_storage_keeps_legacy_and_current_formats() {
     use hbb_common::password_security::symmetric_crypt;
 
-    let mut key_bytes = hbb_common::get_uuid();
+    let mut key_bytes = hbb_common::get_uuid().unwrap();
     key_bytes.resize(crypto_secretbox::KEYBYTES, 0);
     let key = crypto_secretbox::Key::from_bytes(&key_bytes).unwrap();
     let nonce = crypto_secretbox::Nonce::from_bytes([0; crypto_secretbox::NONCEBYTES]);

@@ -408,6 +408,9 @@ impl Encrypt {
         if their_pk_b.len() != box_::PUBLICKEYBYTES {
             anyhow::bail!("Handshake failed: pk length {}", their_pk_b.len());
         }
+        if symmetric_data.len() != secretbox::KEYBYTES + box_::MACBYTES {
+            anyhow::bail!("Handshake failed: invalid sealed key length");
+        }
         let nonce = box_::Nonce::from_bytes_exact([0u8; box_::NONCEBYTES]);
         let their_pk_b = box_::PublicKey::from_bytes(their_pk_b)?;
         let symmetric_key = box_::open(symmetric_data, &nonce, &their_pk_b, &our_sk_b)

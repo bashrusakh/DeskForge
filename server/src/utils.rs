@@ -24,14 +24,13 @@ fn error_then_help(msg: &str) {
     print_help();
 }
 
-fn gen_keypair() {
-    let (pk, sk) = sign::KeyPair::generate()
-        .expect("failed to generate signing keypair")
-        .into_tuple();
+fn gen_keypair() -> ResultType<()> {
+    let (pk, sk) = sign::KeyPair::generate()?.into_tuple();
     let public_key = base64::encode(pk.as_bytes());
     let secret_key = base64::encode(sk.as_bytes());
     println!("Public Key:  {public_key}");
     println!("Secret Key:  {secret_key}");
+    Ok(())
 }
 
 fn validate_keypair(pk: &str, sk: &str) -> ResultType<()> {
@@ -141,7 +140,7 @@ fn doctor(server_address_unclean: &str) {
     }
 }
 
-fn main() {
+fn main() -> ResultType<()> {
     let args: Vec<_> = env::args().collect();
     if args.len() <= 1 {
         print_help();
@@ -149,7 +148,7 @@ fn main() {
 
     let command = args[1].to_lowercase();
     match command.as_str() {
-        "genkeypair" => gen_keypair(),
+        "genkeypair" => gen_keypair()?,
         "validatekeypair" => {
             if args.len() <= 3 {
                 error_then_help("You must supply both the public and the secret key");
@@ -169,4 +168,5 @@ fn main() {
         }
         _ => print_help(),
     }
+    Ok(())
 }

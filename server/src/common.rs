@@ -122,7 +122,7 @@ fn read_signing_key(mut reader: impl Read) -> std::io::Result<Option<(String, si
     Ok(Some((pk, sk)))
 }
 
-pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
+pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
     let sk_file = "id_ed25519";
     if wait > 0 && !std::path::Path::new(sk_file).exists() {
         std::thread::sleep(std::time::Duration::from_millis(wait));
@@ -131,7 +131,7 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
         if let Ok(key) = read_signing_key(file) {
             if let Some((pk, sk)) = key {
                 log::info!("Private key comes from {}", sk_file);
-                return (pk, Some(sk));
+                return Ok((pk, Some(sk)));
             } else {
                 // don't use log here, since it is async
                 println!("Fatal error: malformed private key in {sk_file}.");
@@ -139,18 +139,16 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
             }
         }
     } else {
-        let gen_func = || {
-            let (tmp, sk) = sign::KeyPair::generate()
-                .expect("failed to generate server signing keypair")
-                .into_tuple();
-            (base64::encode(tmp.as_bytes()), sk)
+        let gen_func = || -> ResultType<(String, sign::SecretKey)> {
+            let (tmp, sk) = sign::KeyPair::generate()?.into_tuple();
+            Ok((base64::encode(tmp.as_bytes()), sk))
         };
-        let (mut pk, mut sk) = gen_func();
+        let (mut pk, mut sk) = gen_func()?;
         for _ in 0..300 {
             if !pk.contains('/') && !pk.contains(':') {
                 break;
             }
-            (pk, sk) = gen_func();
+            (pk, sk) = gen_func()?;
         }
         let pub_file = format!("{sk_file}.pub");
         if let Ok(mut f) = std::fs::File::create(&pub_file) {
@@ -160,12 +158,12 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
                 if f.write_all(s.as_bytes()).is_ok() {
                     log::info!("Private/public key written to {}/{}", sk_file, pub_file);
                     log::debug!("Public key: {}", pk);
-                    return (pk, Some(sk));
+                    return Ok((pk, Some(sk)));
                 }
             }
         }
     }
-    ("".to_owned(), None)
+    Ok(("".to_owned(), None))
 }
 
 #[cfg(unix)]
