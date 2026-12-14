@@ -1601,8 +1601,10 @@ export default defineComponent({
       let prepared
       try {
         if (nextId) prepared = preparePresetDraft(preset, FORM_DEFAULTS, PRESET_FIELDS, SUBMITTED_RECORD_FIELDS)
-      } catch {
-        // The parser error can contain credentials. Never display or log it.
+      } catch (e) {
+        // The parser message can contain credentials; retain only a fixed
+        // class label, never the message, input, or raw exception.
+        console.error('preset custom_json parse error:', e?.name === 'SyntaxError' ? 'SyntaxError' : 'Error')
         ElMessage.error(T('BuilderPresetInvalid'))
         restoreChoice()
         return
@@ -1675,9 +1677,13 @@ export default defineComponent({
     }
 
     const deletePreset = async (preset) => {
+      if (submitting.value || savingPreset.value || switchingPreset.value) return
+      switchingPreset.value = true
       try {
         await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), { type: 'warning' })
+        if (!lifecycleGuard.mounted) return
         await removePreset({ id: preset.id })
+        if (!lifecycleGuard.mounted) return
         if (selectedPresetId.value === preset.id) {
           selectedPresetId.value = null
           presetChoice.value = null
@@ -1690,7 +1696,9 @@ export default defineComponent({
         // Errors are toasted globally by the axios interceptor; log a bounded
         // diagnostic only. The raw AxiosError carries config.headers['api-token']
         // and the request body.
-        if (e !== 'cancel') console.error('Failed to delete custom preset:', e?.message || String(e))
+        if (e !== 'cancel' && e !== 'close') console.error('Failed to delete custom preset:', e?.message || String(e))
+      } finally {
+        switchingPreset.value = false
       }
     }
 

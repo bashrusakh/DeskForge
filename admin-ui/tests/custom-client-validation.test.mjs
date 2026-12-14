@@ -184,12 +184,13 @@ function presetSaveFixture() {
     dirty: ref(false),
     useUnsavedChanges: () => ({ allowLeave: async () => true }),
     onBeforeRouteLeave: () => {},
-    ElMessageBox: { prompt: async (message, title, options) => {
+    ElMessageBox: { confirm: async () => true, prompt: async (message, title, options) => {
       calls.prompts.push({ message, title, options })
       return { value: context.editedName ?? options.inputValue ?? '' }
     } },
     ElMessage: { success: () => {}, error: () => { calls.invalid = (calls.invalid || 0) + 1 } },
     createPreset: async payload => { calls.payloads.push(payload) },
+    removePreset: async () => {},
     loadPresets: async () => { calls.refreshes++ },
     loadPresetIntoForm: preset => { context.api.selectedPresetId.value = preset.id; context.api.presetChoice.value = preset.id },
     resetForm: () => { context.api.selectedPresetId.value = null; context.api.presetChoice.value = null },
@@ -204,9 +205,9 @@ function presetSaveFixture() {
     between('    const isFieldInvalid', '    const resetFormFields') +
     between('    const requestGenerations = Object.create(null)', '    // при silent=true') +
     between('    const presets = ref([])', '    const clearSavedPresetPassword') +
-    between('    const onPresetSelect', '    const deletePreset') + `
+    between('    const onPresetSelect', '    const submitBuild') + `
     lifecycleGuard.mounted = true;
-    globalThis.api = { presets, selectedPresetId, presetChoice, onPresetSelect, saveCurrentAsPreset,
+    globalThis.api = { presets, selectedPresetId, presetChoice, onPresetSelect, saveCurrentAsPreset, deletePreset, switchingPreset,
       form, rules, requiredFieldSet, invalidFields, serverFieldErrors,
       serverFieldError, serverFieldMessage, applyServerFieldErrors,
       snapshotSubmittedFields, isSubmittedSnapshotCurrent, reportCreateBuildFailure,
@@ -1625,4 +1626,27 @@ test('late server defaults do not mark a changed field clean or overwrite a clea
   assert.equal(ctx.form.key, 'new-key')
   assert.equal(ctx.draftBaseline.value.values.key, 'new-key')
   assert.notEqual(ctx.draftBaseline.value.values.company_name, ctx.form.company_name)
+})
+
+
+test('preset deletion prevents concurrent selection or save and releases the lock', async () => {
+  const ctx = presetSaveFixture()
+  ctx.api.selectedPresetId.value = 1
+  ctx.api.presetChoice.value = 1
+  let release
+  ctx.removePreset = () => new Promise(resolve => { release = resolve })
+  const pending = ctx.api.deletePreset(ctx.api.presets.value[0])
+  while (!release) await Promise.resolve()
+  assert.equal(ctx.api.switchingPreset.value, true)
+  ctx.api.presetChoice.value = 2
+  await ctx.api.onPresetSelect(2)
+  await ctx.api.saveCurrentAsPreset()
+  assert.equal(ctx.api.selectedPresetId.value, 1)
+  assert.equal(ctx.api.presetChoice.value, 1)
+  assert.equal(ctx.calls.payloads.length, 0)
+  release({})
+  await pending
+  assert.equal(ctx.api.selectedPresetId.value, null)
+  assert.equal(ctx.api.presetChoice.value, null)
+  assert.equal(ctx.api.switchingPreset.value, false)
 })
