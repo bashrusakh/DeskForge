@@ -6,8 +6,8 @@
     />
     <div class="mb-15" role="status">
       <el-space wrap>
-        <el-tag :type="capabilityType(idStatus)">{{ targetLabel(ID_TARGET) }}: {{ T(idStatus) }}</el-tag>
-        <el-tag :type="capabilityType(relayStatus)">{{ targetLabel(RELAY_TARGET) }}: {{ T(relayStatus) }}</el-tag>
+        <el-tag :type="capabilityType(checkingCapabilities ? 'DashboardLoading' : idStatus)">{{ targetLabel(ID_TARGET) }}: {{ T(checkingCapabilities ? 'DashboardLoading' : idStatus) }}</el-tag>
+        <el-tag :type="capabilityType(checkingCapabilities ? 'DashboardLoading' : relayStatus)">{{ targetLabel(RELAY_TARGET) }}: {{ T(checkingCapabilities ? 'DashboardLoading' : relayStatus) }}</el-tag>
         <el-button :loading="checkingCapabilities" @click="refreshCapabilities">{{ T('CommandCheckAvailability') }}</el-button>
       </el-space>
       <p v-if="canSendIdServerCmd && !canControlMustLogin">{{ T('CommandMustLoginUnsupported') }}</p>
@@ -24,7 +24,7 @@
               {{ T('RuntimeSettingsWarning') }}
             </template>
           </el-alert>
-          <el-space wrap>
+          <el-space wrap :aria-busy="checkingCapabilities">
             <RelayServers :can-send="canSendIdServerCmd"/>
             <alwaysUseRelay :can-send="canSendIdServerCmd"/>
             <mustLogin :can-send="canControlMustLogin&&canSendIdServerCmd"/>
