@@ -1,6 +1,7 @@
 // https://tools.ietf.org/rfc/rfc5128.txt
 // https://blog.csdn.net/bytxl/article/details/44344855
 
+use clap::Arg;
 use flexi_logger::*;
 use hbb_common::{bail, config::RENDEZVOUS_PORT, ResultType};
 use hbbs::{common::*, *};
@@ -13,19 +14,7 @@ fn main() -> ResultType<()> {
         .format(opt_format)
         .write_mode(WriteMode::Async)
         .start()?;
-    let args = format!(
-        "-c --config=[FILE] +takes_value 'Sets a custom config file'
-        -p, --port=[NUMBER(default={RENDEZVOUS_PORT})] 'Sets the listening port'
-        -s, --serial=[NUMBER(default=0)] 'Sets configure update serial number'
-        -R, --rendezvous-servers=[HOSTS] 'Sets rendezvous servers, separated by comma'
-        -u, --software-url=[URL] 'Sets download url of RustDesk software of newest version'
-        -r, --relay-servers=[HOST] 'Sets the default relay servers, separated by comma'
-        -M, --rmem=[NUMBER(default={RMEM})] 'Sets UDP recv buffer size, set system rmem_max first, e.g., sudo sysctl -w net.core.rmem_max=52428800. vi /etc/sysctl.conf, net.core.rmem_max=52428800, sudo sysctl –p'
-        , --mask=[MASK] 'Determine if the connection comes from LAN, e.g. 192.168.0.0/16'
-        -k, --key=[KEY] 'Only allow the client with the same key'
-        , --must-login=[Y|N] 'Only allow the client with login'",
-    );
-    init_args(&args, "hbbs", "RustDesk ID/Rendezvous Server");
+    init_args(args(), "hbbs", "RustDesk ID/Rendezvous Server");
     let port = get_arg_or("port", RENDEZVOUS_PORT.to_string()).parse::<i32>()?;
     if port < 3 {
         bail!("Invalid port");
@@ -35,4 +24,120 @@ fn main() -> ResultType<()> {
     crate::common::check_software_update();
     RendezvousServer::start(port, serial, &get_arg_or("key", "-".to_owned()), rmem)?;
     Ok(())
+}
+
+fn args() -> [Arg; 10] {
+    [
+        Arg::new("config")
+            .short('c')
+            .long("config")
+            .value_name("FILE")
+            .help("Sets a custom config file"),
+        Arg::new("port")
+            .short('p')
+            .long("port")
+            .value_name("NUMBER")
+            .help("Sets the listening port (default: 21116)"),
+        Arg::new("serial")
+            .short('s')
+            .long("serial")
+            .value_name("NUMBER")
+            .help("Sets configure update serial number (default: 0)"),
+        Arg::new("rendezvous-servers")
+            .short('R')
+            .long("rendezvous-servers")
+            .value_name("HOSTS")
+            .help("Sets rendezvous servers, separated by comma"),
+        Arg::new("software-url")
+            .short('u')
+            .long("software-url")
+            .value_name("URL")
+            .help("Sets download url of RustDesk software of newest version"),
+        Arg::new("relay-servers")
+            .short('r')
+            .long("relay-servers")
+            .value_name("HOST")
+            .help("Sets the default relay servers, separated by comma"),
+        Arg::new("rmem")
+            .short('M')
+            .long("rmem")
+            .value_name("NUMBER")
+            .help("Sets UDP recv buffer size (default: 0), set system rmem_max first, e.g., sudo sysctl -w net.core.rmem_max=52428800. vi /etc/sysctl.conf, net.core.rmem_max=52428800, sudo sysctl –p"),
+        Arg::new("mask")
+            .long("mask")
+            .value_name("MASK")
+            .help("Determine if the connection comes from LAN, e.g. 192.168.0.0/16"),
+        Arg::new("key")
+            .short('k')
+            .long("key")
+            .value_name("KEY")
+            .help("Only allow the client with the same key"),
+        Arg::new("must-login")
+            .long("must-login")
+            .value_name("Y|N")
+            .help("Only allow the client with login"),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Command;
+
+    #[test]
+    fn cli_preserves_existing_options() {
+        let matches = Command::new("hbbs")
+            .args(args())
+            .try_get_matches_from([
+                "hbbs",
+                "-c",
+                "custom.ini",
+                "-p",
+                "21126",
+                "-s",
+                "7",
+                "-R",
+                "one,two",
+                "-u",
+                "https://example.com",
+                "-r",
+                "relay",
+                "-M",
+                "4096",
+                "--mask",
+                "192.168.0.0/16",
+                "-k",
+                "-",
+                "--must-login=Y",
+            ])
+            .unwrap();
+        for (name, value) in [
+            ("config", "custom.ini"),
+            ("port", "21126"),
+            ("serial", "7"),
+            ("rendezvous-servers", "one,two"),
+            ("software-url", "https://example.com"),
+            ("relay-servers", "relay"),
+            ("rmem", "4096"),
+            ("mask", "192.168.0.0/16"),
+            ("key", "-"),
+            ("must-login", "Y"),
+        ] {
+            assert_eq!(
+                matches.get_one::<String>(name).map(String::as_str),
+                Some(value)
+            );
+        }
+    }
+
+    #[test]
+    fn omitted_options_do_not_override_environment() {
+        let matches = Command::new("hbbs")
+            .args(args())
+            .try_get_matches_from(["hbbs"])
+            .unwrap();
+        assert!(args().iter().all(|arg| matches
+            .get_one::<String>(arg.get_id().as_str())
+            .is_none()));
+    }
 }
