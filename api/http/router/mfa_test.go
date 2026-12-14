@@ -550,11 +550,52 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	setupPayload, _ := json.Marshal(map[string]string{"challenge": challenge, "proof": enrollment["proof"].(string), "code": confirmation})
-	completion := request(http.MethodPost, "/api/admin/login/2fa", string(setupPayload))
-	completed, _ := completion["data"].(map[string]interface{})
-	recovery, ok := completed["recovery_codes"].([]interface{})
-	if !ok || len(recovery) != 10 || completed["token"] != nil {
-		t.Fatal("required enrollment must return only recovery codes")
+	// Redeem the same enrollment proof concurrently. Both requests enter the
+	// real HTTP handler using separate SQLite connections.
+	enrollmentStart := make(chan struct{})
+	enrollmentResults := make(chan *httptest.ResponseRecorder, 2)
+	var enrollmentReady sync.WaitGroup
+	enrollmentReady.Add(2)
+	for range 2 {
+		go func() {
+			recorder := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/admin/login/2fa", strings.NewReader(string(setupPayload)))
+			req.Header.Set("Content-Type", "application/json")
+			enrollmentReady.Done()
+			<-enrollmentStart
+			r.ServeHTTP(recorder, req)
+			enrollmentResults <- recorder
+		}()
+	}
+	enrollmentReady.Wait()
+	close(enrollmentStart)
+	var recovery []interface{}
+	enrollmentSuccesses := 0
+	for range 2 {
+		recorder := <-enrollmentResults
+		var result map[string]interface{}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+			t.Fatalf("invalid enrollment response: %v", err)
+		}
+		completed, _ := result["data"].(map[string]interface{})
+		if completed["token"] != nil || completed["access_token"] != nil ||
+			result["token"] != nil || result["access_token"] != nil {
+			t.Fatal("required enrollment issued a session")
+		}
+		if result["code"] == float64(0) {
+			codes, ok := completed["recovery_codes"].([]interface{})
+			if !ok || len(codes) != 10 {
+				t.Fatal("successful enrollment did not return ten recovery codes")
+			}
+			recovery = codes
+			enrollmentSuccesses++
+		} else if completed["recovery_codes"] != nil {
+			t.Fatal("failed enrollment returned recovery codes")
+		}
+	}
+	var enrollmentSessions int64
+	if err := db.Model(&model.UserToken{}).Where("user_id = ?", required.Id).Count(&enrollmentSessions).Error; err != nil || enrollmentSuccesses != 1 || enrollmentSessions != 0 {
+		t.Fatalf("concurrent enrollment: successes=%d sessions=%d err=%v", enrollmentSuccesses, enrollmentSessions, err)
 	}
 	if replay := request(http.MethodPost, "/api/admin/login/2fa", string(setupPayload)); replay["code"] == float64(0) {
 		t.Fatal("required enrollment was replayable")

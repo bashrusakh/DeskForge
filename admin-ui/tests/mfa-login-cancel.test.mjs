@@ -98,3 +98,46 @@ test('enrollment completion returns recovery codes without persisting an access 
   assert.match(source, /v-if="mfaRecovery.length"/)
   assert.match(source, /mfaEnrollment.value\?\.proof/)
 })
+
+test('both navigation guards protect pending enrollment and unacknowledged recovery codes', async () => {
+  const ctx = {
+    mfaBusy: { value: false },
+    mfaEnrollment: { value: { proof: 'proof' } },
+    mfaRecovery: { value: [] },
+    mfaChallenge: { value: 'enroll:challenge' },
+    mfaCode: { value: '123456' },
+    loadLoginOptions: async () => {},
+    onBeforeRouteLeave: guard => { ctx.routeGuard = guard },
+  }
+  const guardCode = source.slice(source.indexOf('  const acknowledgeEnrollment = '), source.indexOf("  onMounted(() => window.addEventListener('beforeunload'"))
+  const flow = source.slice(source.indexOf('  const acceptLogin = '), source.indexOf('  const cancelMFA = '))
+  const recovery = Array.from({ length: 10 }, (_, i) => 'recovery-' + i)
+  let resolve, reject
+  ctx.userStore = { verifyMFA: () => new Promise((ok, fail) => { resolve = ok; reject = fail }) }
+  const api = vm.runInNewContext(flow + guardCode + '\n;({ beforeUnload, completeMFA, acknowledgeEnrollment })', ctx)
+  const check = blocked => {
+    let prevented = false
+    const event = { preventDefault: () => { prevented = true } }
+    api.beforeUnload(event)
+    assert.equal(prevented, blocked)
+    assert.equal(ctx.routeGuard(), !blocked)
+  }
+  check(false)
+  const failed = api.completeMFA()
+  check(true)
+  reject(new Error('invalid code'))
+  await failed
+  check(false)
+  ctx.mfaCode.value = '123456'
+  const pending = api.completeMFA()
+  check(true)
+  resolve({ recovery_codes: recovery })
+  await pending
+  check(true)
+  await api.acknowledgeEnrollment()
+  check(false)
+
+  // Ordinary second-factor verification must not block its own success navigation.
+  ctx.mfaBusy.value = true
+  check(false)
+})

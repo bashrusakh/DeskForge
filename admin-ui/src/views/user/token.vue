@@ -5,7 +5,7 @@
         :subtitle="T('ApiSessionsHelp')"
     />
     <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="80px">
+      <el-form inline label-width="80px" @submit.prevent="handlerQuery">
         <el-form-item :label="T('User')">
           <el-select v-model="listQuery.user_id" clearable>
             <el-option
@@ -17,7 +17,8 @@
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button type="primary" native-type="submit">{{ T('Filter') }}</el-button>
+          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
@@ -55,7 +56,7 @@
           <span> {{ row.token || '—' }} </span>
         </template>
         <template #expire="{ row }">
-          <div>{{ sessionExpiry(row.expired_at).date?.toLocaleString() || '—' }}</div>
+          <div>{{ sessionExpiry(row.expired_at, now).date?.toLocaleString() || '—' }}</div>
           <el-tag :type="expiryTagType(row)">{{ T(expiryLabelKey(row)) }}</el-tag>
         </template>
         <template #actions="{ row }">
@@ -81,6 +82,7 @@
   import { useRepositories } from '@/views/user/token.js'
   import { T } from '@/utils/i18n'
   import { sessionExpiry } from '@/utils/sessionExpiry.mjs'
+  import { useReactiveNow } from '@/composables/useReactiveNow'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
@@ -107,12 +109,13 @@
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
+  const now = useReactiveNow()
   const expiryLabelKey = row => ({
     expired: 'SessionExpired',
     current: 'SessionNotExpired',
     unknown: 'SessionExpiryUnknown',
-  })[sessionExpiry(row.expired_at).kind]
-  const expiryTagType = row => sessionExpiry(row.expired_at).kind === 'current' ? 'success' : 'info'
+  })[sessionExpiry(row.expired_at, now.value).kind]
+  const expiryTagType = row => sessionExpiry(row.expired_at, now.value).kind === 'current' ? 'success' : 'info'
 
   const multipleSelection = ref([])
   const handleSelectionChange = (val) => {

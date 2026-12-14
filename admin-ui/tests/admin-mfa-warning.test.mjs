@@ -36,6 +36,8 @@ test('admin warning distinguishes policy, account enrollment and encryption key'
     assert.equal(s.loadError.value, false)
     assert.equal(s.calls.length, 1)
     assert.equal(s.calls[0].url, '/user/2fa')
+    assert.equal(s.calls[0].skipAuthRedirect, true)
+    assert.equal(s.calls[0].skipErrorMessage, true)
   }
   assert.match(source, /v-if="status.required === false"/)
   assert.match(source, /v-if="status.enabled === false"/)
@@ -82,4 +84,20 @@ test('warning strings exist in all supported catalogs', () => {
       assert.ok(catalog[key]?.One?.trim(), lang + ': ' + key)
     }
   }
+})
+
+test('revoked-session status check is informational and retryable', async () => {
+  let revoked = true
+  const s = setup(['*'], () => {
+    if (revoked) throw { code: 403 }
+    return { data: { required: true, enabled: true, configured: true } }
+  })
+  await s.refresh()
+  assert.equal(s.calls[0].skipAuthRedirect, true)
+  assert.equal(s.loadError.value, true)
+  assert.equal(s.showWarning.value, false)
+  revoked = false
+  await s.refresh()
+  assert.equal(s.loadError.value, false)
+  assert.equal(s.showWarning.value, false)
 })

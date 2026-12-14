@@ -307,12 +307,14 @@
     mfaCode.value = ''
     return loadLoginOptions(false)
   }
+  const blocksEnrollmentNavigation = () =>
+    (mfaBusy.value && !!mfaEnrollment.value) || mfaRecovery.value.length > 0
   const beforeUnload = event => {
-    if (!mfaRecovery.value.length) return
+    if (!blocksEnrollmentNavigation()) return
     event.preventDefault()
     event.returnValue = ''
   }
-  onBeforeRouteLeave(() => mfaRecovery.value.length === 0)
+  onBeforeRouteLeave(() => !blocksEnrollmentNavigation())
   onMounted(() => window.addEventListener('beforeunload', beforeUnload))
   onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
