@@ -118,8 +118,10 @@ promotion remains in effect.
 Rust dependency/target cache is keyed by toolchain and manifests via rust-cache;
 workspace crates are not intentionally reused. Admin UI uses the npm download
 cache. Docker reads the existing per-platform registry and Actions layer caches;
-PRs write only their own Actions cache. Cache hits are not a substitute for tests.
-Compare cold and warm runs before estimating performance gains.
+PRs read caches but do not export full intermediate layers; main alone updates
+the registry cache. In #273 the ARM64 cache upload took 253 seconds after the
+image was built. Cache hits are not a substitute for tests. Compare cold and warm
+runs before estimating performance gains.
 
 ## Before Submitting
 

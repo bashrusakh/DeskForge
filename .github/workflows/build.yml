@@ -257,11 +257,11 @@ jobs:
           build-args: |
             SOURCE_DATE_EPOCH=0
             RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
-          # Read the shared cache maintained by main; never publish PR cache to GHCR.
+          # Read shared cache layers; do not make PR checks wait for the full
+          # intermediate-layer upload. Only main exports the registry cache.
           cache-from: |
             type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
             type=gha,scope=deskforge-${{ matrix.platform }}
-          cache-to: type=gha,scope=deskforge-${{ matrix.platform }},mode=max,ignore-error=true
       - name: Verify image architecture
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         run: test "$(docker image inspect --format '{{.Architecture}}' '${{ matrix.image }}')" = '${{ matrix.platform }}'
