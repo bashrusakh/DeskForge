@@ -8,7 +8,7 @@ import { useRepositories as useCollectionRepositories } from '@/views/address_bo
 import { useRepositories as useTagRepositories } from '@/views/tag/index'
 import { simpleData } from '@/api/peer'
 import { createContactDraft, contactDraftFromPeer } from './contactDraft.mjs'
-import { ownerId, collectionId, reloadScopedOptions } from './contactDirectoryScope.mjs'
+import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from './contactDirectoryScope.mjs'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },
@@ -128,15 +128,16 @@ export function useRepositories (api_type = 'my') {
   }
   const submit = async () => {
     if (submitting.value) return
-    if (collectionListResForUpdate.loading || tagListRes.loading || collectionListResForUpdate.error || tagListRes.error) {
-      ElMessage.warning(T('FailedToLoad'))
+    const issue = directoryIssue(collectionListResForUpdate, tagListRes)
+    if (issue) {
+      ElMessage.warning(T(issue))
       return
     }
     if (!formData.id?.trim()) {
       ElMessage.warning(T('ParamRequired', { param: 'ID' }))
       return
     }
-    if (api_type === 'admin' && !formData.user_id) {
+    if (api_type === 'admin' && ownerId(formData.user_id) === null) {
       ElMessage.warning(T('ParamRequired', { param: T('Owner') }))
       return
     }

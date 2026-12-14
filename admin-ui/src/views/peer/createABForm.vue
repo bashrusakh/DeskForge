@@ -71,6 +71,7 @@
   import { batchCreate } from '@/api/address_book'
   import { ElMessage } from 'element-plus'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
 
   const emits = defineEmits(['cancel', 'success'])
   const props = defineProps({
@@ -110,9 +111,16 @@
       ElMessage.error(T('ParamRequired', { param: 'ID' }))
       return
     }
-    if (ABFormData.user_ids.length === 1 && (collectionListResForUpdate.loading || collectionListResForUpdate.error || tagListRes.loading || tagListRes.error || ABFormData.collection_id == null)) {
-      ElMessage.warning(T('FailedToLoad'))
-      return
+    if (ABFormData.user_ids.length === 1) {
+      const issue = directoryIssue(collectionListResForUpdate, tagListRes)
+      if (issue) {
+        ElMessage.warning(T(issue))
+        return
+      }
+      if (collectionId(ABFormData.collection_id) === null) {
+        ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
+        return
+      }
     }
     if (ABFormData.user_ids.length > 1) {
       ABFormData.collection_id = 0

@@ -11,3 +11,9 @@ export const collectionId = value => integerId(value, 0)
 export function reloadScopedOptions(load, eligible) {
   return eligible ? load() : load.reset()
 }
+
+export function directoryIssue(...states) {
+  if (states.some(state => state.error)) return 'FailedToLoad'
+  if (states.some(state => state.loading)) return 'TableLoading'
+  return null
+}

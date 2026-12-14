@@ -246,6 +246,7 @@
   import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
 
   const appStore = useAppStore()
   const listRes = reactive({
@@ -379,7 +380,6 @@
     submit: ABSubmit,
     fromPeer,
   } = useABRepositories('my')
-  onMounted(getCollectionListForUpdate)
   const toAddressBook = (peer) => {
     fromPeer(peer)
     ABFormVisible.value = true
@@ -444,8 +444,13 @@
       return false
     }
 
-    if (collectionListResForUpdate.loading || collectionListResForUpdate.error || tagListRes.loading || tagListRes.error || batchABFormData.value.collection_id == null) {
-      ElMessage.warning(T('FailedToLoad'))
+    const issue = directoryIssue(collectionListResForUpdate, tagListRes)
+    if (issue) {
+      ElMessage.warning(T(issue))
+      return false
+    }
+    if (collectionId(batchABFormData.value.collection_id) === null) {
+      ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
       return false
     }
     const res = await batchCreateFromPeers(batchABFormData.value).catch(_ => false)
