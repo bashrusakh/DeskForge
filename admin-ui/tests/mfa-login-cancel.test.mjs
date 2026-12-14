@@ -13,8 +13,13 @@ test('cancelling MFA leaves single-provider OIDC login available without restart
     mfaBusy: { value: false },
     mfaChallenge: { value: '' },
     mfaCode: { value: '' },
+    mfaEnrollment: { value: null },
+    mfaRecovery: { value: [] },
     options: [],
-    loginOptions: async () => ({ data: { ops: ['oidc'], auto_oidc: true, disable_pwd: true, register: false } }),
+    loginOptions: async () => ({ code: 0, data: { ops: ['oidc'], auto_oidc: true, disable_pwd: true, register: false, need_captcha: false } }),
+    captchaRequired: { value: false },
+    captchaState: { value: 'idle' },
+    invalidateCaptcha: () => {},
     handleOIDCLogin: name => calls.push(name),
     loadCaptcha: () => { throw new Error('unexpected CAPTCHA') },
   }
@@ -60,7 +65,7 @@ test('blocked OIDC exchange preserves the error and disables only automatic retr
     onMounted: callback => { context.mount = callback },
   }
   vm.createContext(context)
-  const mount = source.slice(source.indexOf('  onMounted(async '), source.indexOf('  const register = '))
+  const mount = source.slice(source.indexOf('  onMounted(async '), source.indexOf('  const acknowledgeEnrollment = '))
   vm.runInContext(mount, context)
   await context.mount()
   assert.deepEqual(calls, ['remove', false])
@@ -69,4 +74,70 @@ test('blocked OIDC exchange preserves the error and disables only automatic retr
   context.getCode = () => ''
   await context.mount()
   assert.deepEqual(calls, [true], 'fresh visit retains auto-OIDC')
+})
+
+
+test('enrollment completion returns recovery codes without persisting an access token', async () => {
+  const storeSource = readFileSync(new URL('../src/store/user.js', import.meta.url), 'utf8')
+  const verify = storeSource.slice(storeSource.indexOf('    async verifyMFA ('), storeSource.indexOf('    async info ('))
+  const recovery = Array.from({ length: 10 }, (_, i) => 'recovery-' + i)
+  const calls = []
+  const ctx = {
+    verifyMFA: async data => { calls.push(data); return { data: { recovery_codes: recovery } } },
+    useAppStore: () => assert.fail('enrollment must not load protected config'),
+  }
+  vm.createContext(ctx)
+  vm.runInContext('globalThis.store = {' + verify + '}', ctx)
+  ctx.store.saveUserData = () => assert.fail('enrollment must not create a session')
+  const result = await ctx.store.verifyMFA('enroll:challenge', '123456', 'proof')
+  assert.equal(result.recovery_codes, recovery)
+  assert.equal(calls[0].proof, 'proof')
+  assert.equal(calls[0].challenge, 'enroll:challenge')
+  ctx.verifyMFA = async () => ({ data: { token: 'unexpected-token' } })
+  await assert.rejects(ctx.store.verifyMFA('enroll:challenge', '123456', 'proof'), /Invalid enrollment response/)
+  assert.match(source, /v-if="mfaRecovery.length"/)
+  assert.match(source, /mfaEnrollment.value\?\.proof/)
+})
+
+test('both navigation guards protect pending enrollment and unacknowledged recovery codes', async () => {
+  const ctx = {
+    mfaBusy: { value: false },
+    mfaEnrollment: { value: { proof: 'proof' } },
+    mfaRecovery: { value: [] },
+    mfaChallenge: { value: 'enroll:challenge' },
+    mfaCode: { value: '123456' },
+    loadLoginOptions: async () => {},
+    onBeforeRouteLeave: guard => { ctx.routeGuard = guard },
+  }
+  const guardCode = source.slice(source.indexOf('  const acknowledgeEnrollment = '), source.indexOf("  onMounted(() => window.addEventListener('beforeunload'"))
+  const flow = source.slice(source.indexOf('  const acceptLogin = '), source.indexOf('  const cancelMFA = '))
+  const recovery = Array.from({ length: 10 }, (_, i) => 'recovery-' + i)
+  let resolve, reject
+  ctx.userStore = { verifyMFA: () => new Promise((ok, fail) => { resolve = ok; reject = fail }) }
+  const api = vm.runInNewContext(flow + guardCode + '\n;({ beforeUnload, completeMFA, acknowledgeEnrollment })', ctx)
+  const check = blocked => {
+    let prevented = false
+    const event = { preventDefault: () => { prevented = true } }
+    api.beforeUnload(event)
+    assert.equal(prevented, blocked)
+    assert.equal(ctx.routeGuard(), !blocked)
+  }
+  check(false)
+  const failed = api.completeMFA()
+  check(true)
+  reject(new Error('invalid code'))
+  await failed
+  check(false)
+  ctx.mfaCode.value = '123456'
+  const pending = api.completeMFA()
+  check(true)
+  resolve({ recovery_codes: recovery })
+  await pending
+  check(true)
+  await api.acknowledgeEnrollment()
+  check(false)
+
+  // Ordinary second-factor verification must not block its own success navigation.
+  ctx.mfaBusy.value = true
+  check(false)
 })

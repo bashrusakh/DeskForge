@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +14,9 @@ import (
 
 type Rustdesk struct {
 }
+
+// Keep socket mutation and its persisted state in the same execution order.
+var serverCommandMutation sync.Mutex
 
 type RustdeskCmd struct {
 	Cmd    string `json:"cmd"`
@@ -226,6 +230,8 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 		port = global.Config.Admin.RelayServerPort
 	}
 
+	serverCommandMutation.Lock()
+	defer serverCommandMutation.Unlock()
 	res, err := service.AllService.ServerCmdService.SendCmd(port, rc.Cmd, rc.Option)
 	if err != nil {
 		response.Fail(c, 101, err.Error())
@@ -235,6 +241,8 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 	// рестарта (PersistCmd сам игнорирует read-команды без option).
 	if perr := service.AllService.ServerCmdService.PersistCmd(rc.Target, rc.Cmd, rc.Option); perr != nil {
 		global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr)
+		response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
+		return
 	}
 	response.Success(c, res)
 }
@@ -253,6 +261,8 @@ func ReplayServerCmds() {
 			}
 		}()
 		time.Sleep(3 * time.Second)
+		serverCommandMutation.Lock()
+		defer serverCommandMutation.Unlock()
 		states := service.AllService.ServerCmdService.AllCmdStates()
 		for _, st := range states {
 			port := 0

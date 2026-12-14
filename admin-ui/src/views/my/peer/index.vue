@@ -153,16 +153,20 @@
 
     <app-dialog
         v-model="ABFormVisible"
+        :loading="ABSubmitting"
         :title="T('Create')"
         width="800"
         @confirm="ABSubmit"
     >
-      <el-form class="dialog-form" ref="form" :model="ABFormData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="ABFormData" label-width="120px" :disabled="ABSubmitting" @submit.prevent="ABSubmit">
         <el-form-item :label="T('Name')" required prop="collection_id">
-          <el-select v-model="ABFormData.collection_id" clearable @change="changeCollectionForUpdate">
+          <el-select v-model="ABFormData.collection_id" filterable clearable :value-on-clear="null"
+                     :loading="collectionListResForUpdate.loading" :disabled="collectionListResForUpdate.loading || collectionListResForUpdate.error"
+                     @change="changeCollectionForUpdate">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
+          <directory-feedback :state="collectionListResForUpdate" @retry="getCollectionListForUpdate"/>
         </el-form-item>
         <el-form-item label="ID" prop="id" required>
           <el-input v-model="ABFormData.id"></el-input>
@@ -188,7 +192,8 @@
         </el-form-item>
 
         <el-form-item :label="T('Tags')" prop="tags">
-          <el-select v-model="ABFormData.tags" multiple>
+          <el-select v-model="ABFormData.tags" filterable multiple :loading="tagListRes.loading"
+                     :disabled="tagListRes.loading || tagListRes.error || ABFormData.collection_id == null">
             <el-option
                 v-for="item in tagListRes.list"
                 :key="item.name"
@@ -196,6 +201,7 @@
                 :value="item.name"
             ></el-option>
           </el-select>
+          <directory-feedback :state="tagListRes" @retry="getTagList"/>
         </el-form-item>
       </el-form>
     </app-dialog>
@@ -208,13 +214,17 @@
     >
       <el-form class="dialog-form" ref="form" :model="batchABFormData" label-width="120px">
         <el-form-item :label="T('Name')" required prop="collection_id">
-          <el-select v-model="batchABFormData.collection_id" clearable @change="changeCollectionForBatchCreateAB">
+          <el-select v-model="batchABFormData.collection_id" filterable clearable :value-on-clear="null"
+                     :loading="collectionListResForUpdate.loading" :disabled="collectionListResForUpdate.loading || collectionListResForUpdate.error"
+                     @change="changeCollectionForBatchCreateAB">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
+          <directory-feedback :state="collectionListResForUpdate" @retry="getCollectionListForUpdate"/>
         </el-form-item>
         <el-form-item :label="T('Tags')" prop="tags">
-          <el-select v-model="batchABFormData.tags" multiple>
+          <el-select v-model="batchABFormData.tags" filterable multiple :loading="tagListRes.loading"
+                     :disabled="tagListRes.loading || tagListRes.error || batchABFormData.collection_id == null">
             <el-option
                 v-for="item in tagListRes.list"
                 :key="item.name"
@@ -222,6 +232,7 @@
                 :value="item.name"
             ></el-option>
           </el-select>
+          <directory-feedback :state="tagListRes" @retry="getTagList"/>
         </el-form-item>
       </el-form>
     </app-dialog>
@@ -237,7 +248,7 @@
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
-  import { jsonToCsv, downBlob } from '@/utils/file'
+  import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
   import { useAppStore } from '@/store/app'
@@ -251,6 +262,8 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
 
   const appStore = useAppStore()
   const listRes = reactive({
@@ -354,15 +367,15 @@
     q.page_size = 10000
     q.page = 1
     const res = await list(q).catch(_ => false)
-    if (res) {
-      const data = res.data.list.map(item => {
+    const rows = csvResponseRows(res)
+    if (rows !== null) {
+      const data = rows.map(item => {
         item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
         delete item.user_id
         delete item.user
         return item
       })
-      const csv = jsonToCsv(data)
-      downBlob(csv, 'peers.csv')
+      downloadCsvRows(data, 'peers.csv', res.data.total)
     }
   }
 
@@ -370,14 +383,15 @@
     platformList: ABPlatformList,
     formVisible: ABFormVisible,
     formData: ABFormData,
+    submitting: ABSubmitting,
     collectionListResForUpdate,
     getCollectionListForUpdate,
     tagListRes,
+    getTagList,
     changeCollectionForUpdate,
     submit: ABSubmit,
     fromPeer,
   } = useABRepositories('my')
-  onMounted(getCollectionListForUpdate)
   const toAddressBook = (peer) => {
     fromPeer(peer)
     ABFormVisible.value = true
@@ -417,6 +431,9 @@
 
   const batchABFormVisible = ref(false)
   const toBatchAddToAB = () => {
+    batchABFormData.value = { collection_id: 0, tags: [], peer_ids: [] }
+    getCollectionListForUpdate()
+    changeCollectionForUpdate(0)
     batchABFormVisible.value = true
   }
   const batchABFormData = ref({
@@ -439,6 +456,15 @@
       return false
     }
 
+    const issue = directoryIssue(collectionListResForUpdate, tagListRes)
+    if (issue) {
+      ElMessage.warning(T(issue))
+      return false
+    }
+    if (collectionId(batchABFormData.value.collection_id) === null) {
+      ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
+      return false
+    }
     const res = await batchCreateFromPeers(batchABFormData.value).catch(_ => false)
     if (res) {
       ElMessage.success(T('OperationSuccess'))
