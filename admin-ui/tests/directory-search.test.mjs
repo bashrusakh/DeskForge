@@ -46,3 +46,14 @@ test('invalid page size and changing total are rejected', async () => {
   await assert.rejects(loadDirectoryRows(() => { throw Error('must not fetch') }, 0), /page size/)
   await assert.rejects(loadDirectoryRows(async ({ page }) => ({ code: 0, data: { total: page === 1 ? 2 : 3, list: [{ id: page }] } }), 1), /Invalid directory/)
 })
+
+test('user email filters and group lookup failures are wired to the visible page', () => {
+  const page = readFileSync(new URL('../src/views/user/index.vue', import.meta.url), 'utf8')
+  const repo = readFileSync(new URL('../src/views/user/composables/index.js', import.meta.url), 'utf8')
+  assert.match(page, /v-model="listQuery.email"/)
+  assert.match(page, /<el-form inline label-position="top" @submit.prevent="handlerQuery">/)
+  assert.match(repo, /email: '',/)
+  assert.match(repo, /listRes.groups = await loadDirectoryRows\(groups\)/)
+  assert.match(page, /v-else-if="listRes.groupsError" role="alert"/)
+  assert.match(page, /\?\.name \?\? '#' \+ row.group_id/)
+})

@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
 import { list, remove, changePwd } from '@/api/user'
 import { list as groups } from '@/api/group'
 import { useRouter } from 'vue-router'
@@ -13,12 +14,13 @@ export function useRepositories () {
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
-    groups: [],
+    groups: [], groupsLoading: false, groupsError: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
     username: '',
+    email: '',
     sort_by: 'username', sort_order: 'asc',
   })
 
@@ -36,9 +38,16 @@ export function useRepositories () {
   }
 
   const getGroups = async () => {
-    const res = await groups({ page_size: 9999 }).catch(_ => false)
-    if (res) {
-      listRes.groups = res.data.list
+    if (listRes.groupsLoading) return
+    listRes.groupsLoading = true
+    listRes.groupsError = false
+    try {
+      listRes.groups = await loadDirectoryRows(groups)
+    } catch {
+      listRes.groups = []
+      listRes.groupsError = true
+    } finally {
+      listRes.groupsLoading = false
     }
   }
 

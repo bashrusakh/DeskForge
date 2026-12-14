@@ -24,7 +24,7 @@ func TestDirectoryFiltersBeforePagination(t *testing.T) {
 	if err := db.AutoMigrate(&model.Group{}, &model.DeviceGroup{}, &model.User{}, &model.Peer{}); err != nil { t.Fatal(err) }
 	oldDB, oldService := service.DB, service.AllService
 	service.DB = db
-	service.AllService = &service.Service{GroupService: &service.GroupService{}, PeerService: &service.PeerService{}}
+	service.AllService = &service.Service{GroupService: &service.GroupService{}, PeerService: &service.PeerService{}, UserService: &service.UserService{}}
 	t.Cleanup(func() { service.DB, service.AllService = oldDB, oldService })
 
 	for _, item := range []interface{}{
@@ -34,6 +34,9 @@ func TestDirectoryFiltersBeforePagination(t *testing.T) {
 		&model.Peer{Id:"2", Alias:"office-other", GroupId:3},
 		&model.Peer{Id:"3", Alias:"lab", GroupId:2},
 		&model.Peer{Id:"4", Alias:"office", GroupId:0},
+		&model.User{Username:"alpha", Email:"other@example.test"},
+		&model.User{Username:"beta", Email:"target@example.test"},
+		&model.User{Username:"gamma", Email:"target-other@example.test"},
 	} {
 		if err := db.Create(item).Error; err != nil { t.Fatal(err) }
 	}
@@ -41,6 +44,8 @@ func TestDirectoryFiltersBeforePagination(t *testing.T) {
 	type item struct {
 		Id json.RawMessage `json:"id"`
 		Name string `json:"name"`
+		Username string `json:"username"`
+		Email string `json:"email"`
 		GroupId uint `json:"group_id"`
 		Alias string `json:"alias"`
 	}
@@ -69,4 +74,6 @@ func TestDirectoryFiltersBeforePagination(t *testing.T) {
 	if row := call((&Peer{}).List, "group_id=0", 1)[0]; row.GroupId != 0 { t.Fatalf("wrong ungrouped peer: %+v", row) }
 	call((&Peer{}).List, "alias=office", 3)
 	call((&Peer{}).List, "", 4)
+	if row := call((&User{}).List, "email=target&sort_by=username&sort_order=asc", 2)[0]; row.Username != "beta" || row.Email != "target@example.test" { t.Fatalf("wrong user: %+v", row) }
+	if row := call((&User{}).List, "email=target&username=gamma", 1)[0]; row.Username != "gamma" { t.Fatalf("wrong combined user filter: %+v", row) }
 }
