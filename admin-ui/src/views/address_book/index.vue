@@ -106,11 +106,12 @@
     </page-section>
     <app-dialog
         v-model="formVisible"
+        :loading="submitting"
         :title="!formData.row_id ? T('Create') : T('Update')"
         width="800"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="formData" label-width="120px" :disabled="submitting" @submit.prevent="submit">
         <el-form-item :label="T('Owner')" prop="user_id" required>
           <el-select v-model="formData.user_id" @change="changeUserForUpdate">
             <el-option
@@ -208,6 +209,7 @@
     formVisible,
     platformList,
     formData,
+    submitting,
     toEdit,
     toAdd,
     submit,

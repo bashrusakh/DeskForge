@@ -90,8 +90,10 @@
   const changeUser = async (val) => {
     ABFormData.collection_id = 0
     ABFormData.tags = []
+    ABFormData.user_id = val.length === 1 ? val[0] : null
     if (val.length === 1) {
       changeUserForUpdate(val[0])
+      changeCollectionForUpdate(0)
     }
     if (val.length === 0) {
       collectionListResForUpdate.list = []
