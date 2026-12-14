@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { classify, changedPaths, prChangedPaths, hasImageInputs, releaseCurrent, NON_IMAGE_PATHS } from './classify-ci.mjs';
+
+const cases = [
+  {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
+  {"paths":["renovate.json"],"want":["validate_config"]},
+  {"paths":["api/http/controller/api/login.go"],"want":["go","ui","amd64","arm64"]},
+  {"paths":["api/http/router/mfa_test.go"],"want":["go"]},
+  {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64"]},
+  {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
+  {"paths":["admin-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
+  {"paths":["server/Cargo.lock","libs/hbb_common/src/tcp.rs"],"want":["rust","amd64","arm64"]},
+  {"paths":["tests/install_test.sh","compose.standalone.yaml"],"want":["installer","amd64","arm64"]},
+  {"paths":["tests/webclient_mfa_browser.sh"],"want":["ui","amd64"]},
+  {"paths":["docker/Dockerfile"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":["new-component/file"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":[".github/workflows/build.yml"],"want":["go","rust","ui","installer","amd64","arm64","validate_config"]},
+  {"paths":["admin-ui/src/App.vue","server/src/main.rs"],"want":["rust","ui","amd64","arm64"]},
+  {"paths":["api/foo_test.go","README.md"],"full":true,"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":null,"want":["go","rust","ui","installer","amd64","arm64","validate_config"]},
+  {"paths":[],"want":["go","rust","ui","installer","amd64","arm64","validate_config"]}
+];
+cases.push(
+  { paths: ['api/service/user.go'], want: ['go', 'ui', 'amd64', 'arm64'] },
+  { paths: ['api/go.sum'], want: ['go', 'ui', 'amd64', 'arm64'] },
+  { paths: ['api/http/middleware/rustauth.go'], want: ['go', 'ui', 'amd64', 'arm64'] }
+);
+for (const { paths, full, want } of cases) {
+  test(JSON.stringify({ paths, full }), () => {
+    const flags = classify(paths, full);
+    assert.deepEqual(Object.keys(flags).filter(key => flags[key]).sort(), [...want].sort());
+  });
+}
+
+test('invalid SHA or unavailable history must fail closed', () => {
+  assert.equal(changedPaths('invalid', () => { throw new Error('must not run'); }), null);
+  assert.equal(changedPaths('a'.repeat(40), () => { throw new Error('missing history'); }), null);
+});
+
+test('NUL-separated git paths preserve whitespace and both rename sides', () => {
+  const calls = [];
+  const paths = changedPaths('a'.repeat(40), (command, args) => {
+    calls.push([command, args]);
+    return Buffer.from('api/a_test.go\0server/src/file with space.rs\0');
+  });
+  assert.deepEqual(paths, ['api/a_test.go', 'server/src/file with space.rs']);
+  assert.ok(calls[1][1].includes('--no-renames'));
+  assert.ok(calls[1][1].includes('-z'));
+});
+
+test('metadata policy agrees with GitHub trigger', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const block = workflow.match(/    paths-ignore:\n((?:      - "[^"]+"\n)+)/);
+  assert.ok(block);
+  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), NON_IMAGE_PATHS);
+});
+
+test('metadata changes are not image inputs; unknown paths fail closed', () => {
+  const metadata = ['LICENSE', 'NOTICE', '.gitignore', '.github/ISSUE_TEMPLATE/bug_report.yml',
+    '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/triage-pr.yml', 'docs/a.md', 'docs/nested/a.md'];
+  assert.equal(hasImageInputs(metadata), false);
+  assert.deepEqual(Object.values(classify(metadata)), Object.values(classify(['README.md'])));
+  assert.equal(hasImageInputs([]), false);
+  assert.equal(hasImageInputs(null), true);
+  assert.equal(hasImageInputs(['docs/a.md', 'server/src/main.rs']), true);
+  assert.equal(hasImageInputs(['.github/workflows/build.yml']), true);
+  assert.equal(hasImageInputs(['.github/workflows/triage-new.yml']), true);
+  assert.equal(hasImageInputs(['docs/script.sh']), true);
+});
+
+test('use actual merge parent and validate PR head', () => {
+  const merge = 'a'.repeat(40), base = 'b'.repeat(40), head = 'c'.repeat(40);
+  const calls = [];
+  const run = (command, args) => {
+    calls.push(args);
+    if (args[0] === 'rev-list') return Buffer.from(merge + ' ' + base + ' ' + head);
+    if (args[0] === 'merge-base') return Buffer.alloc(0);
+    return Buffer.from('admin-ui/src/App.vue\0');
+  };
+  assert.deepEqual(prChangedPaths(head, run), ['admin-ui/src/App.vue']);
+  assert.ok(calls[2].includes(base));
+  assert.equal(prChangedPaths('d'.repeat(40), run), null);
+  assert.equal(prChangedPaths(head, () => Buffer.from(merge)), null);
+});
+
+test('publication jobs explicitly handle skipped ancestors and verdict checks both', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  for (const [job, dependency] of [['publish-image-platform', 'ci-gate'], ['publish-image', 'publish-image-platform']]) {
+    const block = workflow.split('\n  ' + job + ':\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+    assert.ok(block);
+    assert.ok(block.includes("!cancelled() && needs." + dependency + ".result == 'success'"));
+  }
+  assert.ok(workflow.includes('needs: [ci-gate, publish-image-platform, publish-image]'));
+  assert.ok(workflow.includes('test "$PUBLISH" = success'));
+});
+
+
+test('PR Docker waits for all applicable source checks and rejects failed or unexpected skips', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker);
+  assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, rust]'));
+  assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main')"));
+  for (const job of ['changes', 'go']) {
+    assert.ok(docker.includes("needs." + job + ".result == 'success'"));
+  }
+  for (const [flag, job] of [['installer', 'installer'], ['ui', 'admin-ui'], ['rust', 'rust']]) {
+    assert.ok(docker.includes("needs.changes.outputs." + flag + " == 'true' && needs." + job + ".result == 'success'"));
+    assert.ok(docker.includes("needs.changes.outputs." + flag + " == 'false' && needs." + job + ".result == 'skipped'"));
+  }
+  assert.ok(docker.includes('fail-fast: false'));
+  assert.ok(docker.includes('platform: amd64') && docker.includes('platform: arm64'));
+});
+
+
+test('release freshness rejects newer image inputs, permits metadata and fails closed', () => {
+  const sha = 'a'.repeat(40), main = 'b'.repeat(40);
+  function git(paths, fail) {
+    return (command, args) => {
+      assert.equal(command, 'git');
+      if (args[0] === fail) throw new Error('git failed');
+      switch (args[0]) {
+        case 'fetch': assert.deepEqual(args, ['fetch', '--no-tags', 'origin', 'main']); break;
+        case 'rev-parse': return Buffer.from(main + '\n');
+        case 'merge-base': assert.deepEqual(args, ['merge-base', '--is-ancestor', sha, main]); break;
+        case 'diff':
+          assert.deepEqual(args, ['diff', '--no-renames', '--name-only', '-z', sha, main]);
+          return Buffer.from(paths.join('\0'));
+        default: throw new Error('unexpected command');
+      }
+      return Buffer.alloc(0);
+    };
+  }
+  assert.equal(releaseCurrent(sha, git([])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md'])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'server/src/main.rs'])), false);
+  assert.equal(releaseCurrent(sha, git(['unknown/new-file'])), false);
+  for (const fail of ['fetch', 'rev-parse', 'merge-base', 'diff']) {
+    assert.throws(() => releaseCurrent(sha, git([], fail)), /git failed/);
+  }
+  assert.throws(() => releaseCurrent('invalid', git([])), /Invalid release SHA/);
+});
+
+test('superseded release skips both native builds and publish, never accepts failed checks', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes("needs.ci-gate.outputs.release-current == 'true'"));
+  assert.equal((workflow.match(/--release-current "\$GITHUB_SHA"/g) || []).length, 2);
+  assert.ok(workflow.includes('test "$CI" = success'));
+  assert.ok(workflow.includes('test "$BUILD" = skipped'));
+  assert.ok(workflow.includes('test "$PUBLISH" = skipped'));
+  assert.ok(workflow.includes('server -> target\n            libs/hbb_common -> target'));
+  assert.ok(!workflow.includes('run: cargo check --locked'));
+});
+
+
+test('latest-wins release concurrency includes explicit main-only manual publish', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const release = "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main'";
+  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + release + ") }}"));
+  assert.ok(workflow.includes("(" + release + ") && 'publish-main' || github.run_id"));
+  assert.ok(workflow.includes('type: boolean\n        default: false'));
+  assert.ok(workflow.includes("inputs.publish && github.ref != 'refs/heads/main'"));
+  for (const job of ['publish-image-platform', 'publish-image', 'publish-verdict']) {
+    const block = workflow.split('\n  ' + job + ':\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+    assert.ok(block?.includes(release));
+  }
+  assert.ok(workflow.includes('RELEASE: ${{ ' + release + ' }}'));
+});
+
+
+test('PR Docker queues heavy builds per architecture without dropping distinct PRs', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker?.includes("group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && 'build' || github.run_id }}"));
+  assert.ok(docker.includes('cancel-in-progress: false\n      queue: max'));
+  assert.ok(docker.includes('platform: amd64') && docker.includes('platform: arm64'));
+});
