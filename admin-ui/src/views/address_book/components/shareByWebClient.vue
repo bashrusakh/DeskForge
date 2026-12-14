@@ -23,7 +23,7 @@
       </el-select>
     </el-form-item>
     <el-form-item v-if="link" :label="T('Link')">
-      <el-input v-model="link" readonly>
+      <el-input ref="shareLinkInput" v-model="link" readonly>
         <template #append>
           <el-button :icon="CopyDocument" :aria-label="T('CommandCopy') + ' — ' + T('Link')" @click="copyLink"/>
         </template>
@@ -59,6 +59,7 @@
   })
   const link = ref('')
   const passwordInput = ref(null)
+  const shareLinkInput = ref(null)
   const passwordError = ref(false)
   const failed = ref(false)
   const loading = ref(false)
@@ -97,6 +98,7 @@
   }
   const submitShare = async () => {
     if (loading.value || link.value) return
+    passwordError.value = false
     if (sharePasswordRequired(formData.password)) {
       passwordError.value = true
       await nextTick()
@@ -119,6 +121,8 @@
       link.value = getV2ShareUrl(token)
       formData.password = ''
       emits('success')
+      await nextTick()
+      if (mounted && current === generation) shareLinkInput.value?.focus()
     } catch {
       if (mounted && current === generation) failed.value = true
     } finally {
