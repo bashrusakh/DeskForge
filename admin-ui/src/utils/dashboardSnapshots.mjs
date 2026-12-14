@@ -1,0 +1,46 @@
+const statsKeys = ['online_ids', 'registered_ids', 'online_peers', 'total_peers', 'total_users', 'total_groups', 'recent_logins', 'total_logins']
+const validCount = n => Number.isSafeInteger(n) && n >= 0
+
+export function readDashboardStats(response) {
+  const data = response?.data
+  if (response?.code !== 0 || !data || typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid statistics response')
+  const result = {}
+  for (const key of statsKeys) {
+    const value = data[key]
+    if (validCount(value)) result[key] = value
+    else if (key === 'online_ids' || key === 'registered_ids') result[key] = null
+    else throw Error('Missing statistics counter: ' + key)
+  }
+  return result
+}
+
+export function readDashboardLogs(response) {
+  const data = response?.data
+  if (response?.code !== 0 || !validCount(data?.total)) throw Error('Invalid login history response')
+  const rows = data.list ?? []
+  if (!Array.isArray(rows) || rows.length !== Math.min(10, data.total) ||
+      rows.some(row => !row || typeof row !== 'object' || !validCount(row.id) || row.id === 0)) throw Error('Invalid login history rows')
+  return rows
+}
+
+// Keep the last successful snapshot on refresh failure, without changing its
+// receipt timestamp. The caller labels it as stale. Never overlap requests.
+export function createSnapshotLoader(state, fetchSnapshot, readSnapshot, now = Date.now) {
+  return async () => {
+    if (state.loading) return false
+    state.loading = true
+    state.error = false
+    try {
+      const data = readSnapshot(await fetchSnapshot())
+      const receivedAt = new Date(now()).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '')
+      state.data = data
+      state.receivedAt = receivedAt
+      return true
+    } catch {
+      state.error = true
+      return false
+    } finally {
+      state.loading = false
+    }
+  }
+}

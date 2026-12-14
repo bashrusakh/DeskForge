@@ -1097,6 +1097,12 @@
     "One": "账户信息"
   }
 ,
+  "DashboardReceivedAt": {
+    "One": "上次接收（浏览器时间，UTC）：{time}"
+  },
+  "DashboardRefreshFailedPrevious": {
+    "One": "刷新失败。显示的是上次快照，而非当前数据。"
+  },
   "DashboardLoading": {
     "One": "加载中…"
   },
