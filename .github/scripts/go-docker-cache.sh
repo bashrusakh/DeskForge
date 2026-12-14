@@ -10,6 +10,18 @@ populated() {
     [[ -n "$(find "$root/go-build/$identity" -type f -name '*-d' -size +0c -print -quit)" ]]
 }
 
+# BuildKit's tar exporter streams the filesystem; GNU tar restores directory
+# permissions after extracting children. Normalize ownership and write access
+# for the runner before actions/cache saves the files or cache-dance reads them.
+unpack() {
+  local archive=$1 dest=$2 identity=$3
+  mkdir "$dest"
+  tar --extract --file "$archive" --directory "$dest" \
+    --no-same-owner --no-same-permissions --delay-directory-restore
+  chmod -R u+rwX "$dest"
+  populated "$dest" "$identity"
+}
+
 case "$1" in
   key)
     platform=$2 identity=$3 deps=$4 run_id=$5 attempt=$6 dockerfile=$7
@@ -25,6 +37,9 @@ case "$1" in
     ;;
   populated)
     populated "$2" "$3"
+    ;;
+  unpack)
+    unpack "$2" "$3" "$4"
     ;;
   plan)
     root=$2 identity=$3 prefix=$4 toolchain_prefix=$5 new_key=$6 matched_key=$7
