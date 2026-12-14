@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classify, changedPaths, prChangedPaths, hasImageInputs, NON_IMAGE_PATHS } from './classify-ci.mjs';
+import { classify, changedPaths, prChangedPaths, hasImageInputs, releaseCurrent, NON_IMAGE_PATHS } from './classify-ci.mjs';
 
 const cases = [
   {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
@@ -112,4 +112,44 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
   }
   assert.ok(docker.includes('fail-fast: false'));
   assert.ok(docker.includes('platform: amd64') && docker.includes('platform: arm64'));
+});
+
+
+test('release freshness rejects newer image inputs, permits metadata and fails closed', () => {
+  const sha = 'a'.repeat(40), main = 'b'.repeat(40);
+  function git(paths, fail) {
+    return (command, args) => {
+      assert.equal(command, 'git');
+      if (args[0] === fail) throw new Error('git failed');
+      switch (args[0]) {
+        case 'fetch': assert.deepEqual(args, ['fetch', '--no-tags', 'origin', 'main']); break;
+        case 'rev-parse': return Buffer.from(main + '\n');
+        case 'merge-base': assert.deepEqual(args, ['merge-base', '--is-ancestor', sha, main]); break;
+        case 'diff':
+          assert.deepEqual(args, ['diff', '--no-renames', '--name-only', '-z', sha, main]);
+          return Buffer.from(paths.join('\0'));
+        default: throw new Error('unexpected command');
+      }
+      return Buffer.alloc(0);
+    };
+  }
+  assert.equal(releaseCurrent(sha, git([])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md'])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'server/src/main.rs'])), false);
+  assert.equal(releaseCurrent(sha, git(['unknown/new-file'])), false);
+  for (const fail of ['fetch', 'rev-parse', 'merge-base', 'diff']) {
+    assert.throws(() => releaseCurrent(sha, git([], fail)), /git failed/);
+  }
+  assert.throws(() => releaseCurrent('invalid', git([])), /Invalid release SHA/);
+});
+
+test('superseded release skips both native builds and publish, never accepts failed checks', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes("needs.ci-gate.outputs.release-current == 'true'"));
+  assert.equal((workflow.match(/--release-current "\$GITHUB_SHA"/g) || []).length, 2);
+  assert.ok(workflow.includes('test "$CI" = success'));
+  assert.ok(workflow.includes('test "$BUILD" = skipped'));
+  assert.ok(workflow.includes('test "$PUBLISH" = skipped'));
+  assert.ok(workflow.includes('server -> target\n            libs/hbb_common -> target'));
+  assert.ok(!workflow.includes('run: cargo check --locked'));
 });

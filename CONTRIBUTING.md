@@ -119,11 +119,16 @@ checks on the merged commit, then build and test
 each native image by digest, including AMD64 browser tests, before promoting
 the multi-platform manifest. One
 main run can execute while only the newest pending run is retained; the running
-publication is not cancelled. Manual dispatch runs full validation without publishing; scheduled CI is disabled. A tested commit-specific image is published
-even if newer code reaches main; latest is updated only when no newer image inputs
-exist. The publication verdict rejects an unexpectedly skipped publish job.
+publication is not cancelled. After source checks, a freshness guard skips both
+native builds if newer image inputs exist on main; metadata-only commits do not
+supersede a release. If a newer commit arrives during the native build, the
+tested SHA manifest can still be published, but latest is rechecked before
+promotion. The publication verdict accepts only the explicit superseded
+no-op or successful publication. Manual dispatch runs full validation without
+publishing; scheduled CI is disabled.
 
-Rust dependency/target cache is keyed by toolchain and manifests via rust-cache;
+Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
+suite). Both server/target and libs/hbb_common/target are cached by rust-cache;
 workspace crates are not intentionally reused. Admin UI uses the npm download
 cache. Docker reads the existing per-platform registry and Actions layer caches;
 PRs read caches but do not export full intermediate layers; main alone updates

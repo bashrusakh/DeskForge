@@ -171,7 +171,9 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: server -> target
+          workspaces: |
+            server -> target
+            libs/hbb_common -> target
           cache-workspace-crates: false
           cache-bin: false
       - run: cargo fmt --all -- --check
@@ -203,8 +205,6 @@ jobs:
                   create index if not exists index_peer_status on peer (status);
                   """
               )
-      - run: cargo check --locked
-        working-directory: server
       - run: cargo test --locked
         working-directory: server
       - run: cargo test --locked --lib --features webrtc
@@ -330,6 +330,8 @@ jobs:
     needs: [changes, go, installer, admin-ui, rust, docker]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
+    outputs:
+      release-current: ${{ steps.release-freshness.outputs.current }}
     steps:
       - name: Require all applicable checks
         env:
@@ -372,9 +374,26 @@ jobs:
             test "$DOCKER" = success
           fi
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name == 'push' }}
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check release freshness before native builds
+        if: ${{ github.event_name == 'push' }}
+        id: release-freshness
+        run: |
+          set -eu
+          current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
+          case "$current" in true|false) ;; *) exit 1 ;; esac
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          if [ "$current" = false ]; then
+            echo "Newer image inputs on main; skipping superseded release before Docker builds."
+          fi
+
   publish-image-platform:
     name: Build and stage GHCR platform image
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: [ci-gate]
     strategy:
       fail-fast: true
@@ -570,20 +589,13 @@ jobs:
         id: freshness
         run: |
           set -eu
-          git fetch --no-tags origin main
-          main_sha="$(git rev-parse FETCH_HEAD)"
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$main_sha"; then
-            echo "Cannot establish that $GITHUB_SHA is an ancestor of main ($main_sha)"
-            exit 1
-          fi
-          git diff --no-renames --name-only -z "$GITHUB_SHA..$main_sha" > "$RUNNER_TEMP/newer-paths"
-          changed="$(node .github/scripts/classify-ci.mjs --image-inputs "$RUNNER_TEMP/newer-paths")"
-          case "$changed" in
-            true)
+          current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
+          case "$current" in
+            false)
               echo "Newer image inputs on main; commit-specific tag published, leaving latest unchanged"
               echo "promote=false" >> "$GITHUB_OUTPUT"
               ;;
-            false) echo "promote=true" >> "$GITHUB_OUTPUT" ;;
+            true) echo "promote=true" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
       - name: Promote verified commit-specific manifest
@@ -607,10 +619,21 @@ jobs:
       - name: Require actual publication
         env:
           CI: ${{ needs.ci-gate.result }}
+          CURRENT: ${{ needs.ci-gate.outputs.release-current }}
           BUILD: ${{ needs.publish-image-platform.result }}
           PUBLISH: ${{ needs.publish-image.result }}
         run: |
           set -eu
           test "$CI" = success
-          test "$BUILD" = success
-          test "$PUBLISH" = success
+          case "$CURRENT" in
+            true)
+              test "$BUILD" = success
+              test "$PUBLISH" = success
+              ;;
+            false)
+              test "$BUILD" = skipped
+              test "$PUBLISH" = skipped
+              echo "Superseded release intentionally skipped."
+              ;;
+            *) exit 1 ;;
+          esac
