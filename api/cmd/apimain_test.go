@@ -12,6 +12,7 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 
+	nested "github.com/antonfisher/nested-logrus-formatter"
 	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -594,9 +595,22 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 			var output bytes.Buffer
 			global.Logger = logrus.New()
 			global.Logger.SetOutput(&output)
+			global.Logger.SetFormatter(&nested.Formatter{
+				TimestampFormat: "[2006-01-02 15:04:05]",
+				NoColors: true,
+				NoFieldsColors: true,
+			})
 			global.Config.App.RequireAdminMFA = tc.required
 			logMFAPolicy()
 			got := output.String()
+			if tc.policyWarning && !strings.Contains(got,
+				"\n============================================================\n"+
+					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\n"+
+					"Administrator accounts without an enrolled factor may sign in without 2FA.\n"+
+					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\n"+
+					"============================================================") {
+				t.Fatal("startup warning banner must have no per-line log prefixes")
+			}
 			if strings.Contains(got, "SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.policyWarning ||
 				strings.Contains(got, "ACTION REQUIRED:") != tc.policyWarning ||
 				(strings.Count(got, "============================================================") == 2) != tc.policyWarning ||
