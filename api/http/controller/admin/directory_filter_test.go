@@ -68,4 +68,5 @@ func TestDirectoryFiltersBeforePagination(t *testing.T) {
 	if row := call((&Peer{}).List, "alias=office&group_id=2", 1)[0]; row.GroupId != 2 || row.Alias != "office" { t.Fatalf("wrong peer: %+v", row) }
 	if row := call((&Peer{}).List, "group_id=0", 1)[0]; row.GroupId != 0 { t.Fatalf("wrong ungrouped peer: %+v", row) }
 	call((&Peer{}).List, "alias=office", 3)
+	call((&Peer{}).List, "", 4)
 }

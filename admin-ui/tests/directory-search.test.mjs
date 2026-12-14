@@ -31,3 +31,18 @@ test('device and group filters are sent through the paginated list query', () =>
     assert.match(src(path), /@submit.prevent="handlerQuery"/)
   }
 })
+
+test('unavailable group directory does not trap an active filter', () => {
+  const peer = readFileSync(new URL('../src/views/peer/index.vue', import.meta.url), 'utf8')
+  const filter = peer.match(/<el-select v-model="listQuery.group_id"[\s\S]*?<\/el-select>/)?.[0]
+  assert.ok(filter)
+  assert.doesNotMatch(filter, /:disabled=/)
+  assert.match(filter, /:value-on-clear="null"/)
+  assert.match(filter, /:label="'#' \+ listQuery.group_id"/)
+  assert.match(peer, /groupListRes.error = true\s+groupListRes.list = \[\]/)
+})
+
+test('invalid page size and changing total are rejected', async () => {
+  await assert.rejects(loadDirectoryRows(() => { throw Error('must not fetch') }, 0), /page size/)
+  await assert.rejects(loadDirectoryRows(async ({ page }) => ({ code: 0, data: { total: page === 1 ? 2 : 3, list: [{ id: page }] } }), 1), /Invalid directory/)
+})

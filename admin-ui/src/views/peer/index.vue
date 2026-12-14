@@ -13,8 +13,10 @@
         </el-form-item>
         <el-form-item :label="T('DeviceGroup')">
           <el-select v-model="listQuery.group_id" filterable clearable :value-on-clear="null"
-                     :loading="groupListRes.loading" :disabled="groupListRes.error || groupListRes.loading">
+                     :loading="groupListRes.loading">
             <el-option :value="0" :label="T('UngroupedDevices')"/>
+            <el-option v-if="listQuery.group_id > 0 && !groupListRes.list.some(group => group.id === listQuery.group_id)"
+                       :value="listQuery.group_id" :label="'#' + listQuery.group_id"/>
             <el-option v-for="group in groupListRes.list" :key="group.id" :value="group.id" :label="group.name"/>
           </el-select>
         </el-form-item>
@@ -160,6 +162,8 @@
         </el-form-item>
         <el-form-item :label="T('Group')" prop="group_id">
           <el-select v-model="formData.group_id" filterable :loading="groupListRes.loading" :disabled="groupListRes.error || groupListRes.loading">
+            <el-option v-if="formData.group_id > 0 && !groupListRes.list.some(group => group.id === formData.group_id)"
+                       :value="formData.group_id" :label="'#' + formData.group_id"/>
             <el-option
                 v-for="item in groupListRes.list"
                 :key="item.id"
@@ -167,6 +171,10 @@
                 :value="item.id"
             ></el-option>
           </el-select>
+          <div v-if="groupListRes.error" role="alert">
+            {{ T('FailedToLoad') }}
+            <el-button text :disabled="submitting" @click="getGroupList">{{ T('Refresh') }}</el-button>
+          </div>
         </el-form-item>
         <el-form-item :label="T('Username')" prop="username">
           <el-input v-model="formData.username"></el-input>
@@ -300,11 +308,14 @@
       groupListRes.total = rows.length
     } catch {
       groupListRes.error = true
+      groupListRes.list = []
+      groupListRes.total = 0
     } finally {
       groupListRes.loading = false
     }
   }
   onMounted(getGroupList)
+  onActivated(getGroupList)
   //
 
   const listRes = reactive({

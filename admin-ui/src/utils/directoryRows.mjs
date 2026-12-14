@@ -1,6 +1,7 @@
 // Fetch a complete, stable directory instead of silently limiting selectors
 // to the first page. Reject changing/invalid results so callers can retry.
 export async function loadDirectoryRows(fetchPage, pageSize = 1000) {
+  if (!Number.isSafeInteger(pageSize) || pageSize <= 0) throw Error('Invalid directory page size')
   const rows = []
   const ids = new Set()
   let expected
