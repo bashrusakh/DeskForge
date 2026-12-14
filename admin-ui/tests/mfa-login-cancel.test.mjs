@@ -16,7 +16,10 @@ test('cancelling MFA leaves single-provider OIDC login available without restart
     mfaEnrollment: { value: null },
     mfaRecovery: { value: [] },
     options: [],
-    loginOptions: async () => ({ data: { ops: ['oidc'], auto_oidc: true, disable_pwd: true, register: false } }),
+    loginOptions: async () => ({ code: 0, data: { ops: ['oidc'], auto_oidc: true, disable_pwd: true, register: false, need_captcha: false } }),
+    captchaRequired: { value: false },
+    captchaState: { value: 'idle' },
+    invalidateCaptcha: () => {},
     handleOIDCLogin: name => calls.push(name),
     loadCaptcha: () => { throw new Error('unexpected CAPTCHA') },
   }
