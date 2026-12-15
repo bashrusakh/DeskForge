@@ -137,6 +137,10 @@ cache exports. To retry, dispatch Build on main with publish=true, not an old
 run's re-run button. Manual dispatch defaults to validation without publication;
 publication is rejected outside main. Scheduled CI is disabled.
 
+Beta images are the manual exception: dispatching Build with `beta=true` from
+any branch publishes `ghcr.io/bashrusakh/deskforge:beta`. Beta is not a required
+check and never moves `latest`, which still advances only from main.
+
 Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
 suite). Both server/target and libs/hbb_common/target are cached by rust-cache;
 workspace crates are not intentionally reused. Admin UI uses the npm download
