@@ -41,7 +41,6 @@
 
 <style lang="scss" scoped>
   .menus {
-    min-height: calc(100vh - var(--sidebar-brand-height));
     border-right: none;
     background: var(--color-sidebar);
     --el-menu-bg-color: var(--color-sidebar);
