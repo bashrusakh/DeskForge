@@ -9,7 +9,7 @@
         <div class="brand-subtitle">ID / Relay / API</div>
       </div>
     </div>
-    <el-scrollbar class="scroll-sidebar" max-height="calc(100vh - var(--sidebar-brand-height))">
+    <el-scrollbar class="scroll-sidebar">
       <menus></menus>
     </el-scrollbar>
   </div>
@@ -35,7 +35,10 @@
 
 <style scoped lang="scss">
 .sidebar-shell {
-  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
   background: var(--color-sidebar);
 }
 
@@ -43,7 +46,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  height: var(--sidebar-brand-height);
+  flex: 0 0 var(--sidebar-brand-height);
   padding: 18px 18px 14px;
   border-bottom: 1px solid var(--color-border);
 }
@@ -92,6 +95,8 @@
 }
 
 .scroll-sidebar {
+  flex: 1 1 0;
+  min-height: 0;
   background: var(--color-sidebar);
 }
 
