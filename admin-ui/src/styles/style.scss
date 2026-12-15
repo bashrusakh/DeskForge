@@ -196,6 +196,9 @@ body {
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   color: var(--color-text);
+}
+
+.el-card:not(.is-never-shadow):not(.is-hover-shadow) {
   box-shadow: var(--shadow-card);
 }
 
