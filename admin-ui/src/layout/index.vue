@@ -76,6 +76,12 @@
 }
 
 .app-left {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   transition: width 0.5s;
   border-right: 1px solid var(--color-border);
   background: var(--color-sidebar);
@@ -105,6 +111,8 @@
 }
 
 :global(.mobile-nav-drawer .el-drawer__body) {
+  min-height: 0;
+  overflow: hidden;
   padding: 0;
   background: var(--color-sidebar);
 }
