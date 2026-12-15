@@ -1,5 +1,6 @@
 <template>
   <el-menu
+           :key="isCollapse"
            ref="menu"
            class="menus"
            :collapse="isCollapse"
@@ -12,7 +13,7 @@
 </template>
 
 <script>
-  import { defineComponent, computed, ref, watch, nextTick, onMounted } from 'vue'
+  import { defineComponent, computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
   import { buildSidebarRoutes } from './sidebarRoutes.mjs'
   import { useRouteStore } from '@/store/router'
   import MenuItem from '@/layout/components/menu/item.vue'
@@ -35,7 +36,8 @@
       const revealVisibleItem = async () => {
         await nextTick()
         const root = menu.value?.$el
-        const wrap = root?.closest('.el-scrollbar__wrap')
+        if (!(root instanceof HTMLElement)) return
+        const wrap = root.closest('.el-scrollbar__wrap')
         if (!wrap?.clientHeight) return
 
         // Reveal the active item, or its visible group in collapsed mode.
@@ -51,24 +53,40 @@
       }
       const revealActive = async () => {
         await nextTick()
+        if (!(menu.value?.$el instanceof HTMLElement)) return
         if (!isCollapse.value) {
           const group = routes.value.find(section => {
             const children = (section.children || []).filter(child => !child.meta?.hide)
             return children.length > 1 && children.some(child => child.name === activeIndex.value)
           })
-          if (group) menu.value?.open(group.name)
+          if (group && [...menu.value.$el.querySelectorAll('[data-menu-group]')].some(el => el.dataset.menuGroup === group.name)) {
+            menu.value.open(group.name)
+          }
         }
         await revealVisibleItem()
       }
       const revealAfterExpansion = event => {
         if (event.propertyName === 'height' &&
+            event.target instanceof Element &&
             event.target.matches('.el-menu--inline') &&
             event.target.querySelector('.el-menu-item.is-active')) {
           revealVisibleItem()
         }
       }
       watch([activeIndex, routes, isCollapse], revealActive, { flush: 'post' })
-      onMounted(revealActive)
+      // Remount the menu when collapse changes, avoiding the library's
+      // internal out-in replacement race. Observe the stable scroll wrapper.
+      let resizeObserver
+      onMounted(() => {
+        const root = menu.value?.$el
+        const wrap = root instanceof HTMLElement && root.closest('.el-scrollbar__wrap')
+        if (wrap) {
+          resizeObserver = new ResizeObserver(revealVisibleItem)
+          resizeObserver.observe(wrap)
+        }
+        revealActive()
+      })
+      onBeforeUnmount(() => resizeObserver?.disconnect())
       return {
         menu,
         revealActive,
