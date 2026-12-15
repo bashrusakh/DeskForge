@@ -996,6 +996,18 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: created_at, close_time",
                         "name": "sort_by",
                         "in": "query"
@@ -1019,7 +1031,7 @@ const docTemplateadmin = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.AuditConnList"
+                                            "$ref": "#/definitions/model.AuditConnHistoryList"
                                         }
                                     }
                                 }
@@ -1160,6 +1172,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Source peer ID filter for audit file records",
                         "name": "from_peer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
                         "in": "query"
                     },
                     {
@@ -2411,6 +2435,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Group name filter",
+                        "name": "name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: name",
                         "name": "sort_by",
                         "in": "query"
@@ -3214,6 +3244,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Group name filter",
+                        "name": "name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: name",
                         "name": "sort_by",
                         "in": "query"
@@ -3551,6 +3587,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "ID",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
                         "in": "query"
                     },
                     {
@@ -4638,6 +4686,12 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Last-online time offset filter",
                         "name": "time_ago",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Heartbeat status: online, offline, unknown",
+                        "name": "presence",
                         "in": "query"
                     },
                     {
@@ -5912,6 +5966,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Heartbeat status: online, offline, unknown",
+                        "name": "presence",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "ID",
                         "name": "id",
                         "in": "query"
@@ -5920,6 +5980,30 @@ const docTemplateadmin = `{
                         "type": "string",
                         "description": "Hostname filter",
                         "name": "hostname",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Alias filter",
+                        "name": "alias",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Device group ID; 0 means ungrouped",
+                        "name": "group_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Projection match state: 0 unreconciled, 1 matched, 2 quarantined",
+                        "name": "match_state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Assignment state: 0 none, 1 unverified legacy assignment (not a permission), 2 verified",
+                        "name": "assignment_state",
                         "in": "query"
                     },
                     {
@@ -6491,6 +6575,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of share records per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
                         "in": "query"
                     },
                     {
@@ -7351,9 +7447,15 @@ const docTemplateadmin = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
+                        "type": "string",
                         "description": "Username filter",
                         "name": "username",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Email filter",
+                        "name": "email",
                         "in": "query"
                     },
                     {
@@ -7477,6 +7579,43 @@ const docTemplateadmin = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/user/status": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Account status update",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.UserStatusForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }
@@ -7907,7 +8046,6 @@ const docTemplateadmin = `{
                     "minLength": 4
                 },
                 "old_password": {
-                    "description": "Required when the current account has a local password.",
                     "type": "string",
                     "minLength": 4
                 }
@@ -7941,7 +8079,6 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "password": {
-                    "description": "Local password; omit for SSO provisioning. Maximum 72 UTF-8 bytes.",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 4
@@ -8593,6 +8730,17 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "admin.UserStatusForm": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "status": {
+                    "$ref": "#/definitions/model.StatusCode"
+                }
+            }
+        },
         "admin.UserTokenBatchDeleteForm": {
             "type": "object",
             "required": [
@@ -8873,13 +9021,13 @@ const docTemplateadmin = `{
                 }
             }
         },
-        "model.AuditConnList": {
+        "model.AuditConnHistoryList": {
             "type": "object",
             "properties": {
                 "list": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.AuditConn"
+                        "$ref": "#/definitions/model.AuditConnHistoryRow"
                     }
                 },
                 "page": {
@@ -8890,6 +9038,53 @@ const docTemplateadmin = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "model.AuditConnHistoryRow": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "close_time": {
+                    "type": "integer"
+                },
+                "conn_id": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_at_unix": {
+                    "type": "integer"
+                },
+                "from_name": {
+                    "type": "string"
+                },
+                "from_peer": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "ip": {
+                    "type": "string"
+                },
+                "peer_id": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "uuid": {
+                    "type": "string"
                 }
             }
         },
@@ -9362,6 +9557,10 @@ const docTemplateadmin = `{
                 "alias": {
                     "type": "string"
                 },
+                "assignment_state": {
+                    "description": "AssignmentState is the assignment classification: none (no assigned\nuser), unverified (legacy login-derived owner, not a permission), or\nverified (administrable; set only by an explicit authoritative\naction). See the PeerAssignmentState values.",
+                    "type": "integer"
+                },
                 "cpu": {
                     "type": "string"
                 },
@@ -9370,6 +9569,10 @@ const docTemplateadmin = `{
                 },
                 "group_id": {
                     "type": "integer"
+                },
+                "guid": {
+                    "description": "Guid is the derived HBBS registration GUID in canonical 32-character\nlower-case hex. It stays NULL until the one-shot projection reconciles\nthe row. A pointer keeps NULL distinct from an empty string: SQLite,\nPostgreSQL and MySQL all allow multiple NULLs under a unique index but\nnot multiple empty strings.",
+                    "type": "string"
                 },
                 "hostname": {
                     "type": "string"
@@ -9383,10 +9586,18 @@ const docTemplateadmin = `{
                 "last_online_time": {
                     "type": "integer"
                 },
+                "match_state": {
+                    "description": "MatchState records the projection's reconciliation result for this row.",
+                    "type": "integer"
+                },
                 "memory": {
                     "type": "string"
                 },
                 "os": {
+                    "type": "string"
+                },
+                "quarantine_reason": {
+                    "description": "QuarantineReason is a short machine-readable reason when MatchState is\nPeerMatchStateQuarantined, and empty otherwise.",
                     "type": "string"
                 },
                 "row_id": {
@@ -9425,6 +9636,12 @@ const docTemplateadmin = `{
                     "type": "integer"
                 },
                 "page_size": {
+                    "type": "integer"
+                },
+                "presence_window_seconds": {
+                    "type": "integer"
+                },
+                "snapshot_at": {
                     "type": "integer"
                 },
                 "total": {
