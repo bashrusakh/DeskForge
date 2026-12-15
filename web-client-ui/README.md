@@ -128,10 +128,6 @@ Applied with the Vue client swap:
   `index.html`, `manifest.json`, `icons/`, `assets/`, `version.json`,
   `favicon.svg`, and the compiled `js/dist/` bundle. The browser MFA harness is
   gone too (login/MFA lives in `src/api/account-login.ts`).
-- `flutter_service_worker.js` stays at its old URL as a self-neutralizing
-  worker: it installs no fetch handler, deletes the `flutter-*` caches and
-  claims open pages. The inline snippet in `index.html` additionally
-  unregisters the legacy `/webclient/` worker and deletes its caches.
 - Docker builds this package in the `web-client-ui-builder` stage and copies
   the output to `/app/resources/web/ui/`.
 - `CONTRIBUTING.md` and `docs/DEPLOYMENT.md` describe the same layout.
