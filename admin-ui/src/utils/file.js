@@ -25,14 +25,6 @@ export function random_filename (filename) {
   return Math.ceil((time.getTime() - time2.getTime()) / 1000) + '_' + random_string(10) + suffix
 }
 
-export function utf8_to_b64 (str) {
-  return window.btoa(unescape(encodeURIComponent(str)))
-}
-
-export function b64_to_utf8 (str) {
-  return decodeURIComponent(escape(window.atob(str)))
-}
-
 export function jsonToCsv (data) {
   let csv = ''
   let keys = Object.keys(data[0])
