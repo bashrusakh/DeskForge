@@ -71,7 +71,7 @@
             { id: 'changePass', label: T('ResetPassword'), run: () => changePass(row) },
             {
               id: 'changeStatus',
-              label: T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock'),
+              label: T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock') + (pendingStatus.has(row.id) ? '…' : ''),
               run: () => changeStatus(row),
               visible: canManage(row),
               disabled: pendingStatus.has(row.id) || confirmingStatus.has(row.id),

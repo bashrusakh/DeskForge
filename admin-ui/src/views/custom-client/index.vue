@@ -650,7 +650,7 @@
             { label: T('PresetTemplate'), minWidth: 140, slot: 'preset' },
             { label: T('BuildStatus'), type: 'status', slot: 'status' },
             { label: T('CreatedAt'), prop: 'created_at', type: 'date', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
-            { label: T('Actions'), type: 'actions', slot: 'actions', width: 200 }
+            { label: T('Actions'), type: 'actions', slot: 'actions' }
           ]"
       >
         <template #preset="{ row }">
@@ -675,8 +675,10 @@
           <el-tag v-else :class="['build-status-tag', `build-status-tag--${statusType(row.status)}`]" :type="statusType(row.status)" size="small">{{ T(statusLabel(row.status)) }}</el-tag>
         </template>
         <template #actions="{ row }">
-          <el-button v-if="row.status === 'done'" type="primary" plain size="small" :disabled="downloadingBuildId !== null && downloadingBuildId !== row.id" :loading="downloadingBuildId === row.id" @click="downloadBuild(row)">{{ T('Download') }}</el-button>
-          <el-button type="danger" size="small" @click="deleteBuild(row)">{{ T('Delete') }}</el-button>
+          <row-actions :actions="[
+            { id: 'download', label: T('Download'), run: () => downloadBuild(row), visible: row.status === 'done', disabled: downloadingBuildId !== null && downloadingBuildId !== row.id, loading: downloadingBuildId === row.id },
+            { id: 'delete', label: T('Delete'), run: () => deleteBuild(row), danger: true }
+          ]" />
         </template>
       </data-table>
       <p class="build-history-status" role="status" aria-live="polite" aria-atomic="true">{{ buildHistoryStatus }}</p>
@@ -747,6 +749,7 @@ import { InfoFilled, Key, Loading, Location } from '@element-plus/icons-vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import RowActions from '@/components/ui/RowActions.vue'
 import ImageAttachField from '@/components/ui/ImageAttachField.vue'
 
 // Версии загружаются с API (GET /admin/custom_build/versions) при монтировании.
@@ -767,7 +770,7 @@ const extractApiError = (error, fallbackKey) => {
 
 export default defineComponent({
   name: 'CustomClientBuilds',
-  components: { PageHeader, PageSection, DataTable, ImageAttachField, InfoFilled, Key, Loading, Location },
+  components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, InfoFilled, Key, Loading, Location },
   setup () {
     const formRef = ref(null)
     const showPermanentPassword = ref(false)
