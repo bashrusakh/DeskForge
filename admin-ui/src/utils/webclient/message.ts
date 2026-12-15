@@ -11,6 +11,84 @@ export const protobufPackage = "hbb";
 
 export const protobufFileName = "message.proto";
 
+export enum Chroma {
+  I420 = 0,
+  I444 = 1,
+  UNRECOGNIZED = -1,
+}
+
+export function chromaFromJSON(object: any): Chroma {
+  switch (object) {
+    case 0:
+    case "I420":
+      return Chroma.I420;
+    case 1:
+    case "I444":
+      return Chroma.I444;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return Chroma.UNRECOGNIZED;
+  }
+}
+
+export function chromaToJSON(object: Chroma): string {
+  switch (object) {
+    case Chroma.I420:
+      return "I420";
+    case Chroma.I444:
+      return "I444";
+    case Chroma.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
+export enum KeyboardMode {
+  Legacy = 0,
+  Map = 1,
+  Translate = 2,
+  Auto = 3,
+  UNRECOGNIZED = -1,
+}
+
+export function keyboardModeFromJSON(object: any): KeyboardMode {
+  switch (object) {
+    case 0:
+    case "Legacy":
+      return KeyboardMode.Legacy;
+    case 1:
+    case "Map":
+      return KeyboardMode.Map;
+    case 2:
+    case "Translate":
+      return KeyboardMode.Translate;
+    case 3:
+    case "Auto":
+      return KeyboardMode.Auto;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return KeyboardMode.UNRECOGNIZED;
+  }
+}
+
+export function keyboardModeToJSON(object: KeyboardMode): string {
+  switch (object) {
+    case KeyboardMode.Legacy:
+      return "Legacy";
+    case KeyboardMode.Map:
+      return "Map";
+    case KeyboardMode.Translate:
+      return "Translate";
+    case KeyboardMode.Auto:
+      return "Auto";
+    case KeyboardMode.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
 export enum ControlKey {
   Unknown = 0,
   Alt = 1,
@@ -91,6 +169,12 @@ export enum ControlKey {
   RShift = 73,
   RControl = 74,
   RAlt = 75,
+  /** VolumeMute - mainly used on mobile devices as controlled side */
+  VolumeMute = 76,
+  VolumeUp = 77,
+  VolumeDown = 78,
+  /** Power - mainly used on mobile devices as controlled side */
+  Power = 79,
   CtrlAltDel = 100,
   LockScreen = 101,
   UNRECOGNIZED = -1,
@@ -326,6 +410,18 @@ export function controlKeyFromJSON(object: any): ControlKey {
     case 75:
     case "RAlt":
       return ControlKey.RAlt;
+    case 76:
+    case "VolumeMute":
+      return ControlKey.VolumeMute;
+    case 77:
+    case "VolumeUp":
+      return ControlKey.VolumeUp;
+    case 78:
+    case "VolumeDown":
+      return ControlKey.VolumeDown;
+    case 79:
+    case "Power":
+      return ControlKey.Power;
     case 100:
     case "CtrlAltDel":
       return ControlKey.CtrlAltDel;
@@ -493,11 +589,82 @@ export function controlKeyToJSON(object: ControlKey): string {
       return "RControl";
     case ControlKey.RAlt:
       return "RAlt";
+    case ControlKey.VolumeMute:
+      return "VolumeMute";
+    case ControlKey.VolumeUp:
+      return "VolumeUp";
+    case ControlKey.VolumeDown:
+      return "VolumeDown";
+    case ControlKey.Power:
+      return "Power";
     case ControlKey.CtrlAltDel:
       return "CtrlAltDel";
     case ControlKey.LockScreen:
       return "LockScreen";
     case ControlKey.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
+export enum ClipboardFormat {
+  Text = 0,
+  Rtf = 1,
+  Html = 2,
+  ImageRgba = 21,
+  ImagePng = 22,
+  ImageSvg = 23,
+  Special = 31,
+  UNRECOGNIZED = -1,
+}
+
+export function clipboardFormatFromJSON(object: any): ClipboardFormat {
+  switch (object) {
+    case 0:
+    case "Text":
+      return ClipboardFormat.Text;
+    case 1:
+    case "Rtf":
+      return ClipboardFormat.Rtf;
+    case 2:
+    case "Html":
+      return ClipboardFormat.Html;
+    case 21:
+    case "ImageRgba":
+      return ClipboardFormat.ImageRgba;
+    case 22:
+    case "ImagePng":
+      return ClipboardFormat.ImagePng;
+    case 23:
+    case "ImageSvg":
+      return ClipboardFormat.ImageSvg;
+    case 31:
+    case "Special":
+      return ClipboardFormat.Special;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return ClipboardFormat.UNRECOGNIZED;
+  }
+}
+
+export function clipboardFormatToJSON(object: ClipboardFormat): string {
+  switch (object) {
+    case ClipboardFormat.Text:
+      return "Text";
+    case ClipboardFormat.Rtf:
+      return "Rtf";
+    case ClipboardFormat.Html:
+      return "Html";
+    case ClipboardFormat.ImageRgba:
+      return "ImageRgba";
+    case ClipboardFormat.ImagePng:
+      return "ImagePng";
+    case ClipboardFormat.ImageSvg:
+      return "ImageSvg";
+    case ClipboardFormat.Special:
+      return "Special";
+    case ClipboardFormat.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
   }
@@ -599,14 +766,14 @@ export function imageQualityToJSON(object: ImageQuality): string {
   }
 }
 
-export interface VP9 {
+export interface EncodedVideoFrame {
   data: Uint8Array;
   key: boolean;
   pts: number;
 }
 
-export interface VP9s {
-  frames: VP9[];
+export interface EncodedVideoFrames {
+  frames: EncodedVideoFrame[];
 }
 
 export interface RGB {
@@ -620,10 +787,14 @@ export interface YUV {
 }
 
 export interface VideoFrame {
-  vp9s?: VP9s | undefined;
+  vp9s?: EncodedVideoFrames | undefined;
   rgb?: RGB | undefined;
   yuv?: YUV | undefined;
-  timestamp: number;
+  h264s?: EncodedVideoFrames | undefined;
+  h265s?: EncodedVideoFrames | undefined;
+  vp8s?: EncodedVideoFrames | undefined;
+  av1s?: EncodedVideoFrames | undefined;
+  display: number;
 }
 
 export interface IdPk {
@@ -638,6 +809,9 @@ export interface DisplayInfo {
   height: number;
   name: string;
   online: boolean;
+  cursor_embedded: boolean;
+  original_resolution: Resolution | undefined;
+  scale: number;
 }
 
 export interface PortForward {
@@ -650,6 +824,14 @@ export interface FileTransfer {
   show_hidden: boolean;
 }
 
+export interface ViewCamera {
+}
+
+export interface OSLogin {
+  username: string;
+  password: string;
+}
+
 export interface LoginRequest {
   username: string;
   password: Uint8Array;
@@ -658,7 +840,18 @@ export interface LoginRequest {
   option: OptionMessage | undefined;
   file_transfer?: FileTransfer | undefined;
   port_forward?: PortForward | undefined;
+  view_camera?: ViewCamera | undefined;
   video_ack_required: boolean;
+  session_id: number;
+  version: string;
+  os_login: OSLogin | undefined;
+  my_platform: string;
+  hwid: Uint8Array;
+}
+
+export interface Auth2FA {
+  code: string;
+  hwid: Uint8Array;
 }
 
 export interface ChatMessage {
@@ -669,6 +862,22 @@ export interface Features {
   privacy_mode: boolean;
 }
 
+export interface CodecAbility {
+  vp8: boolean;
+  vp9: boolean;
+  av1: boolean;
+  h264: boolean;
+  h265: boolean;
+}
+
+export interface SupportedEncoding {
+  h264: boolean;
+  h265: boolean;
+  vp8: boolean;
+  av1: boolean;
+  i444: CodecAbility | undefined;
+}
+
 export interface PeerInfo {
   username: string;
   hostname: string;
@@ -677,13 +886,66 @@ export interface PeerInfo {
   current_display: number;
   sas_enabled: boolean;
   version: string;
-  conn_id: number;
   features: Features | undefined;
+  encoding: SupportedEncoding | undefined;
+  resolutions:
+    | SupportedResolutions
+    | undefined;
+  /**
+   * Use JSON's key-value format which is friendly for peer to handle.
+   * NOTE: Only support one-level dictionaries (for peer to update), and the key is of type string.
+   */
+  platform_additions: string;
+  windows_sessions: WindowsSessions | undefined;
+}
+
+export interface WindowsSession {
+  sid: number;
+  name: string;
 }
 
 export interface LoginResponse {
   error?: string | undefined;
   peer_info?: PeerInfo | undefined;
+  enable_trusted_devices: boolean;
+}
+
+export interface TouchScaleUpdate {
+  /**
+   * The delta scale factor relative to the previous scale.
+   * delta * 1000
+   * 0 means scale end
+   */
+  scale: number;
+}
+
+export interface TouchPanStart {
+  x: number;
+  y: number;
+}
+
+export interface TouchPanUpdate {
+  /** The delta x position relative to the previous position. */
+  x: number;
+  /** The delta y position relative to the previous position. */
+  y: number;
+}
+
+export interface TouchPanEnd {
+  x: number;
+  y: number;
+}
+
+export interface TouchEvent {
+  scale_update?: TouchScaleUpdate | undefined;
+  pan_start?: TouchPanStart | undefined;
+  pan_update?: TouchPanUpdate | undefined;
+  pan_end?: TouchPanEnd | undefined;
+}
+
+export interface PointerDeviceEvent {
+  touch_event?: TouchEvent | undefined;
+  modifiers: ControlKey[];
 }
 
 export interface MouseEvent {
@@ -694,13 +956,26 @@ export interface MouseEvent {
 }
 
 export interface KeyEvent {
+  /** `down` indicates the key's state(down or up). */
   down: boolean;
+  /** `press` indicates a click event(down and up). */
   press: boolean;
-  control_key?: ControlKey | undefined;
+  control_key?:
+    | ControlKey
+    | undefined;
+  /** position key code. win: scancode, linux: key code, macos: key code */
   chr?: number | undefined;
   unicode?: number | undefined;
-  seq?: string | undefined;
+  seq?:
+    | string
+    | undefined;
+  /**
+   * high word. virtual keycode
+   * low word. unicode
+   */
+  win2win_hotkey?: number | undefined;
   modifiers: ControlKey[];
+  mode: KeyboardMode;
 }
 
 export interface CursorData {
@@ -725,6 +1000,15 @@ export interface Hash {
 export interface Clipboard {
   compress: boolean;
   content: Uint8Array;
+  width: number;
+  height: number;
+  format: ClipboardFormat;
+  /** Special format name, only used when format is Special. */
+  special_name: string;
+}
+
+export interface MultiClipboards {
+  clipboards: Clipboard[];
 }
 
 export interface FileEntry {
@@ -746,10 +1030,26 @@ export interface ReadDir {
   include_hidden: boolean;
 }
 
+export interface ReadEmptyDirs {
+  path: string;
+  include_hidden: boolean;
+}
+
+export interface ReadEmptyDirsResponse {
+  path: string;
+  empty_dirs: FileDirectory[];
+}
+
 export interface ReadAllFiles {
   id: number;
   path: string;
   include_hidden: boolean;
+}
+
+export interface FileRename {
+  id: number;
+  path: string;
+  new_name: string;
 }
 
 export interface FileAction {
@@ -762,6 +1062,8 @@ export interface FileAction {
   all_files?: ReadAllFiles | undefined;
   cancel?: FileTransferCancel | undefined;
   send_confirm?: FileTransferSendConfirmRequest | undefined;
+  rename?: FileRename | undefined;
+  read_empty_dirs?: ReadEmptyDirs | undefined;
 }
 
 export interface FileTransferCancel {
@@ -774,6 +1076,7 @@ export interface FileResponse {
   error?: FileTransferError | undefined;
   done?: FileTransferDone | undefined;
   digest?: FileTransferDigest | undefined;
+  empty_dirs?: ReadEmptyDirsResponse | undefined;
 }
 
 export interface FileTransferDigest {
@@ -782,6 +1085,7 @@ export interface FileTransferDigest {
   last_modified: number;
   file_size: number;
   is_upload: boolean;
+  is_identical: boolean;
 }
 
 export interface FileTransferBlock {
@@ -803,6 +1107,40 @@ export interface FileTransferSendRequest {
   path: string;
   include_hidden: boolean;
   file_num: number;
+  file_type: FileTransferSendRequest_FileType;
+}
+
+export enum FileTransferSendRequest_FileType {
+  Generic = 0,
+  Printer = 1,
+  UNRECOGNIZED = -1,
+}
+
+export function fileTransferSendRequest_FileTypeFromJSON(object: any): FileTransferSendRequest_FileType {
+  switch (object) {
+    case 0:
+    case "Generic":
+      return FileTransferSendRequest_FileType.Generic;
+    case 1:
+    case "Printer":
+      return FileTransferSendRequest_FileType.Printer;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return FileTransferSendRequest_FileType.UNRECOGNIZED;
+  }
+}
+
+export function fileTransferSendRequest_FileTypeToJSON(object: FileTransferSendRequest_FileType): string {
+  switch (object) {
+    case FileTransferSendRequest_FileType.Generic:
+      return "Generic";
+    case FileTransferSendRequest_FileType.Printer:
+      return "Printer";
+    case FileTransferSendRequest_FileType.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
 }
 
 export interface FileTransferSendConfirmRequest {
@@ -823,6 +1161,7 @@ export interface FileTransferReceiveRequest {
   path: string;
   files: FileEntry[];
   file_num: number;
+  total_size: number;
 }
 
 export interface FileRemoveDir {
@@ -844,38 +1183,31 @@ export interface FileDirCreate {
 
 /** main logic from freeRDP */
 export interface CliprdrMonitorReady {
-  conn_id: number;
 }
 
 export interface CliprdrFormat {
-  conn_id: number;
   id: number;
   format: string;
 }
 
 export interface CliprdrServerFormatList {
-  conn_id: number;
   formats: CliprdrFormat[];
 }
 
 export interface CliprdrServerFormatListResponse {
-  conn_id: number;
   msg_flags: number;
 }
 
 export interface CliprdrServerFormatDataRequest {
-  conn_id: number;
   requested_format_id: number;
 }
 
 export interface CliprdrServerFormatDataResponse {
-  conn_id: number;
   msg_flags: number;
   format_data: Uint8Array;
 }
 
 export interface CliprdrFileContentsRequest {
-  conn_id: number;
   stream_id: number;
   list_index: number;
   dw_flags: number;
@@ -887,10 +1219,19 @@ export interface CliprdrFileContentsRequest {
 }
 
 export interface CliprdrFileContentsResponse {
-  conn_id: number;
   msg_flags: number;
   stream_id: number;
   requested_data: Uint8Array;
+}
+
+/**
+ * Try empty clipboard in the following case(Windows only):
+ * 1. `A`(Windows) -> `B`, `C`
+ * 2. Copy in `A, file clipboards on `B` and `C` are updated.
+ * 3. Copy in `B`.
+ * `A` should tell `C` to empty the file clipboard.
+ */
+export interface CliprdrTryEmpty {
 }
 
 export interface Cliprdr {
@@ -901,6 +1242,21 @@ export interface Cliprdr {
   format_data_response?: CliprdrServerFormatDataResponse | undefined;
   file_contents_request?: CliprdrFileContentsRequest | undefined;
   file_contents_response?: CliprdrFileContentsResponse | undefined;
+  try_empty?: CliprdrTryEmpty | undefined;
+}
+
+export interface Resolution {
+  width: number;
+  height: number;
+}
+
+export interface DisplayResolution {
+  display: number;
+  resolution: Resolution | undefined;
+}
+
+export interface SupportedResolutions {
+  resolutions: Resolution[];
 }
 
 export interface SwitchDisplay {
@@ -909,6 +1265,28 @@ export interface SwitchDisplay {
   y: number;
   width: number;
   height: number;
+  cursor_embedded: boolean;
+  resolutions:
+    | SupportedResolutions
+    | undefined;
+  /** Do not care about the origin point for now. */
+  original_resolution: Resolution | undefined;
+}
+
+export interface CaptureDisplays {
+  add: number[];
+  sub: number[];
+  set: number[];
+}
+
+export interface ToggleVirtualDisplay {
+  display: number;
+  on: boolean;
+}
+
+export interface TogglePrivacyMode {
+  impl_key: string;
+  on: boolean;
 }
 
 export interface PermissionInfo {
@@ -921,6 +1299,10 @@ export enum PermissionInfo_Permission {
   Clipboard = 2,
   Audio = 3,
   File = 4,
+  Restart = 5,
+  Recording = 6,
+  BlockInput = 7,
+  Camera = 8,
   UNRECOGNIZED = -1,
 }
 
@@ -938,6 +1320,18 @@ export function permissionInfo_PermissionFromJSON(object: any): PermissionInfo_P
     case 4:
     case "File":
       return PermissionInfo_Permission.File;
+    case 5:
+    case "Restart":
+      return PermissionInfo_Permission.Restart;
+    case 6:
+    case "Recording":
+      return PermissionInfo_Permission.Recording;
+    case 7:
+    case "BlockInput":
+      return PermissionInfo_Permission.BlockInput;
+    case 8:
+    case "Camera":
+      return PermissionInfo_Permission.Camera;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -955,7 +1349,83 @@ export function permissionInfo_PermissionToJSON(object: PermissionInfo_Permissio
       return "Audio";
     case PermissionInfo_Permission.File:
       return "File";
+    case PermissionInfo_Permission.Restart:
+      return "Restart";
+    case PermissionInfo_Permission.Recording:
+      return "Recording";
+    case PermissionInfo_Permission.BlockInput:
+      return "BlockInput";
+    case PermissionInfo_Permission.Camera:
+      return "Camera";
     case PermissionInfo_Permission.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
+export interface SupportedDecoding {
+  ability_vp9: number;
+  ability_h264: number;
+  ability_h265: number;
+  prefer: SupportedDecoding_PreferCodec;
+  ability_vp8: number;
+  ability_av1: number;
+  i444: CodecAbility | undefined;
+  prefer_chroma: Chroma;
+}
+
+export enum SupportedDecoding_PreferCodec {
+  Auto = 0,
+  VP9 = 1,
+  H264 = 2,
+  H265 = 3,
+  VP8 = 4,
+  AV1 = 5,
+  UNRECOGNIZED = -1,
+}
+
+export function supportedDecoding_PreferCodecFromJSON(object: any): SupportedDecoding_PreferCodec {
+  switch (object) {
+    case 0:
+    case "Auto":
+      return SupportedDecoding_PreferCodec.Auto;
+    case 1:
+    case "VP9":
+      return SupportedDecoding_PreferCodec.VP9;
+    case 2:
+    case "H264":
+      return SupportedDecoding_PreferCodec.H264;
+    case 3:
+    case "H265":
+      return SupportedDecoding_PreferCodec.H265;
+    case 4:
+    case "VP8":
+      return SupportedDecoding_PreferCodec.VP8;
+    case 5:
+    case "AV1":
+      return SupportedDecoding_PreferCodec.AV1;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return SupportedDecoding_PreferCodec.UNRECOGNIZED;
+  }
+}
+
+export function supportedDecoding_PreferCodecToJSON(object: SupportedDecoding_PreferCodec): string {
+  switch (object) {
+    case SupportedDecoding_PreferCodec.Auto:
+      return "Auto";
+    case SupportedDecoding_PreferCodec.VP9:
+      return "VP9";
+    case SupportedDecoding_PreferCodec.H264:
+      return "H264";
+    case SupportedDecoding_PreferCodec.H265:
+      return "H265";
+    case SupportedDecoding_PreferCodec.VP8:
+      return "VP8";
+    case SupportedDecoding_PreferCodec.AV1:
+      return "AV1";
+    case SupportedDecoding_PreferCodec.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
   }
@@ -971,6 +1441,18 @@ export interface OptionMessage {
   disable_audio: OptionMessage_BoolOption;
   disable_clipboard: OptionMessage_BoolOption;
   enable_file_transfer: OptionMessage_BoolOption;
+  supported_decoding: SupportedDecoding | undefined;
+  custom_fps: number;
+  disable_keyboard: OptionMessage_BoolOption;
+  /**
+   * Position 13 is used for Resolution. Remove later.
+   * Resolution custom_resolution = 13;
+   * BoolOption support_windows_specific_session = 14;
+   * starting from 15 please, do not use removed fields
+   */
+  follow_remote_cursor: OptionMessage_BoolOption;
+  follow_remote_window: OptionMessage_BoolOption;
+  disable_camera: OptionMessage_BoolOption;
 }
 
 export enum OptionMessage_BoolOption {
@@ -1015,6 +1497,8 @@ export function optionMessage_BoolOptionToJSON(object: OptionMessage_BoolOption)
 export interface TestDelay {
   time: number;
   from_client: boolean;
+  last_delay: number;
+  target_bitrate: number;
 }
 
 export interface PublicKey {
@@ -1033,45 +1517,61 @@ export interface AudioFormat {
 
 export interface AudioFrame {
   data: Uint8Array;
-  timestamp: number;
+}
+
+/** Notify peer to show message box. */
+export interface MessageBox {
+  /** Message type. Refer to flutter/lib/common.dart/msgBox(). */
+  msgtype: string;
+  title: string;
+  /** English */
+  text: string;
+  /**
+   * If not empty, msgbox provides a button to following the link.
+   * The link here can't be directly http url.
+   * It must be the key of http url configed in peer side or "rustdesk://*" (jump in app).
+   */
+  link: string;
 }
 
 export interface BackNotification {
   privacy_mode_state?: BackNotification_PrivacyModeState | undefined;
-  block_input_state?: BackNotification_BlockInputState | undefined;
+  block_input_state?:
+    | BackNotification_BlockInputState
+    | undefined;
+  /** Supplementary message, for "PrvOnFailed" and "PrvOffFailed" */
+  details: string;
+  /** The key of the implementation */
+  impl_key: string;
 }
 
 /** no need to consider block input by someone else */
 export enum BackNotification_BlockInputState {
-  X_Placeholder = 0,
-  X_StateUnknown = 1,
-  X_OnSucceeded = 2,
-  X_OnFailed = 3,
-  X_OffSucceeded = 4,
-  X_OffFailed = 5,
+  BlkStateUnknown = 0,
+  BlkOnSucceeded = 2,
+  BlkOnFailed = 3,
+  BlkOffSucceeded = 4,
+  BlkOffFailed = 5,
   UNRECOGNIZED = -1,
 }
 
 export function backNotification_BlockInputStateFromJSON(object: any): BackNotification_BlockInputState {
   switch (object) {
     case 0:
-    case "X_Placeholder":
-      return BackNotification_BlockInputState.X_Placeholder;
-    case 1:
-    case "X_StateUnknown":
-      return BackNotification_BlockInputState.X_StateUnknown;
+    case "BlkStateUnknown":
+      return BackNotification_BlockInputState.BlkStateUnknown;
     case 2:
-    case "X_OnSucceeded":
-      return BackNotification_BlockInputState.X_OnSucceeded;
+    case "BlkOnSucceeded":
+      return BackNotification_BlockInputState.BlkOnSucceeded;
     case 3:
-    case "X_OnFailed":
-      return BackNotification_BlockInputState.X_OnFailed;
+    case "BlkOnFailed":
+      return BackNotification_BlockInputState.BlkOnFailed;
     case 4:
-    case "X_OffSucceeded":
-      return BackNotification_BlockInputState.X_OffSucceeded;
+    case "BlkOffSucceeded":
+      return BackNotification_BlockInputState.BlkOffSucceeded;
     case 5:
-    case "X_OffFailed":
-      return BackNotification_BlockInputState.X_OffFailed;
+    case "BlkOffFailed":
+      return BackNotification_BlockInputState.BlkOffFailed;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -1081,18 +1581,16 @@ export function backNotification_BlockInputStateFromJSON(object: any): BackNotif
 
 export function backNotification_BlockInputStateToJSON(object: BackNotification_BlockInputState): string {
   switch (object) {
-    case BackNotification_BlockInputState.X_Placeholder:
-      return "X_Placeholder";
-    case BackNotification_BlockInputState.X_StateUnknown:
-      return "X_StateUnknown";
-    case BackNotification_BlockInputState.X_OnSucceeded:
-      return "X_OnSucceeded";
-    case BackNotification_BlockInputState.X_OnFailed:
-      return "X_OnFailed";
-    case BackNotification_BlockInputState.X_OffSucceeded:
-      return "X_OffSucceeded";
-    case BackNotification_BlockInputState.X_OffFailed:
-      return "X_OffFailed";
+    case BackNotification_BlockInputState.BlkStateUnknown:
+      return "BlkStateUnknown";
+    case BackNotification_BlockInputState.BlkOnSucceeded:
+      return "BlkOnSucceeded";
+    case BackNotification_BlockInputState.BlkOnFailed:
+      return "BlkOnFailed";
+    case BackNotification_BlockInputState.BlkOffSucceeded:
+      return "BlkOffSucceeded";
+    case BackNotification_BlockInputState.BlkOffFailed:
+      return "BlkOffFailed";
     case BackNotification_BlockInputState.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -1100,68 +1598,64 @@ export function backNotification_BlockInputStateToJSON(object: BackNotification_
 }
 
 export enum BackNotification_PrivacyModeState {
-  Placeholder = 0,
-  StateUnknown = 1,
-  /** OnByOther - Privacy mode on by someone else */
-  OnByOther = 2,
-  /** NotSupported - Privacy mode is not supported on the remote side */
-  NotSupported = 3,
-  /** OnSucceeded - Privacy mode on by self */
-  OnSucceeded = 4,
-  /** OnFailedDenied - Privacy mode on by self, but denied */
-  OnFailedDenied = 5,
-  /** OnFailedPlugin - Some plugins are not found */
-  OnFailedPlugin = 6,
-  /** OnFailed - Privacy mode on by self, but failed */
-  OnFailed = 7,
-  /** OffSucceeded - Privacy mode off by self */
-  OffSucceeded = 8,
-  /** OffByPeer - Ctrl + P */
-  OffByPeer = 9,
-  /** OffFailed - Privacy mode off by self, but failed */
-  OffFailed = 10,
-  OffUnknown = 11,
+  PrvStateUnknown = 0,
+  /** PrvOnByOther - Privacy mode on by someone else */
+  PrvOnByOther = 2,
+  /** PrvNotSupported - Privacy mode is not supported on the remote side */
+  PrvNotSupported = 3,
+  /** PrvOnSucceeded - Privacy mode on by self */
+  PrvOnSucceeded = 4,
+  /** PrvOnFailedDenied - Privacy mode on by self, but denied */
+  PrvOnFailedDenied = 5,
+  /** PrvOnFailedPlugin - Some plugins are not found */
+  PrvOnFailedPlugin = 6,
+  /** PrvOnFailed - Privacy mode on by self, but failed */
+  PrvOnFailed = 7,
+  /** PrvOffSucceeded - Privacy mode off by self */
+  PrvOffSucceeded = 8,
+  /** PrvOffByPeer - Ctrl + P */
+  PrvOffByPeer = 9,
+  /** PrvOffFailed - Privacy mode off by self, but failed */
+  PrvOffFailed = 10,
+  PrvOffUnknown = 11,
   UNRECOGNIZED = -1,
 }
 
 export function backNotification_PrivacyModeStateFromJSON(object: any): BackNotification_PrivacyModeState {
   switch (object) {
     case 0:
-    case "Placeholder":
-      return BackNotification_PrivacyModeState.Placeholder;
-    case 1:
-    case "StateUnknown":
-      return BackNotification_PrivacyModeState.StateUnknown;
+    case "PrvStateUnknown":
+      return BackNotification_PrivacyModeState.PrvStateUnknown;
     case 2:
-    case "OnByOther":
-      return BackNotification_PrivacyModeState.OnByOther;
+    case "PrvOnByOther":
+      return BackNotification_PrivacyModeState.PrvOnByOther;
     case 3:
-    case "NotSupported":
-      return BackNotification_PrivacyModeState.NotSupported;
+    case "PrvNotSupported":
+      return BackNotification_PrivacyModeState.PrvNotSupported;
     case 4:
-    case "OnSucceeded":
-      return BackNotification_PrivacyModeState.OnSucceeded;
+    case "PrvOnSucceeded":
+      return BackNotification_PrivacyModeState.PrvOnSucceeded;
     case 5:
-    case "OnFailedDenied":
-      return BackNotification_PrivacyModeState.OnFailedDenied;
+    case "PrvOnFailedDenied":
+      return BackNotification_PrivacyModeState.PrvOnFailedDenied;
     case 6:
-    case "OnFailedPlugin":
-      return BackNotification_PrivacyModeState.OnFailedPlugin;
+    case "PrvOnFailedPlugin":
+      return BackNotification_PrivacyModeState.PrvOnFailedPlugin;
     case 7:
-    case "OnFailed":
-      return BackNotification_PrivacyModeState.OnFailed;
+    case "PrvOnFailed":
+      return BackNotification_PrivacyModeState.PrvOnFailed;
     case 8:
-    case "OffSucceeded":
-      return BackNotification_PrivacyModeState.OffSucceeded;
+    case "PrvOffSucceeded":
+      return BackNotification_PrivacyModeState.PrvOffSucceeded;
     case 9:
-    case "OffByPeer":
-      return BackNotification_PrivacyModeState.OffByPeer;
+    case "PrvOffByPeer":
+      return BackNotification_PrivacyModeState.PrvOffByPeer;
     case 10:
-    case "OffFailed":
-      return BackNotification_PrivacyModeState.OffFailed;
+    case "PrvOffFailed":
+      return BackNotification_PrivacyModeState.PrvOffFailed;
     case 11:
-    case "OffUnknown":
-      return BackNotification_PrivacyModeState.OffUnknown;
+    case "PrvOffUnknown":
+      return BackNotification_PrivacyModeState.PrvOffUnknown;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -1171,34 +1665,79 @@ export function backNotification_PrivacyModeStateFromJSON(object: any): BackNoti
 
 export function backNotification_PrivacyModeStateToJSON(object: BackNotification_PrivacyModeState): string {
   switch (object) {
-    case BackNotification_PrivacyModeState.Placeholder:
-      return "Placeholder";
-    case BackNotification_PrivacyModeState.StateUnknown:
-      return "StateUnknown";
-    case BackNotification_PrivacyModeState.OnByOther:
-      return "OnByOther";
-    case BackNotification_PrivacyModeState.NotSupported:
-      return "NotSupported";
-    case BackNotification_PrivacyModeState.OnSucceeded:
-      return "OnSucceeded";
-    case BackNotification_PrivacyModeState.OnFailedDenied:
-      return "OnFailedDenied";
-    case BackNotification_PrivacyModeState.OnFailedPlugin:
-      return "OnFailedPlugin";
-    case BackNotification_PrivacyModeState.OnFailed:
-      return "OnFailed";
-    case BackNotification_PrivacyModeState.OffSucceeded:
-      return "OffSucceeded";
-    case BackNotification_PrivacyModeState.OffByPeer:
-      return "OffByPeer";
-    case BackNotification_PrivacyModeState.OffFailed:
-      return "OffFailed";
-    case BackNotification_PrivacyModeState.OffUnknown:
-      return "OffUnknown";
+    case BackNotification_PrivacyModeState.PrvStateUnknown:
+      return "PrvStateUnknown";
+    case BackNotification_PrivacyModeState.PrvOnByOther:
+      return "PrvOnByOther";
+    case BackNotification_PrivacyModeState.PrvNotSupported:
+      return "PrvNotSupported";
+    case BackNotification_PrivacyModeState.PrvOnSucceeded:
+      return "PrvOnSucceeded";
+    case BackNotification_PrivacyModeState.PrvOnFailedDenied:
+      return "PrvOnFailedDenied";
+    case BackNotification_PrivacyModeState.PrvOnFailedPlugin:
+      return "PrvOnFailedPlugin";
+    case BackNotification_PrivacyModeState.PrvOnFailed:
+      return "PrvOnFailed";
+    case BackNotification_PrivacyModeState.PrvOffSucceeded:
+      return "PrvOffSucceeded";
+    case BackNotification_PrivacyModeState.PrvOffByPeer:
+      return "PrvOffByPeer";
+    case BackNotification_PrivacyModeState.PrvOffFailed:
+      return "PrvOffFailed";
+    case BackNotification_PrivacyModeState.PrvOffUnknown:
+      return "PrvOffUnknown";
     case BackNotification_PrivacyModeState.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
   }
+}
+
+export interface ElevationRequestWithLogon {
+  username: string;
+  password: string;
+}
+
+export interface ElevationRequest {
+  direct?: boolean | undefined;
+  logon?: ElevationRequestWithLogon | undefined;
+}
+
+export interface SwitchSidesRequest {
+  uuid: Uint8Array;
+}
+
+export interface SwitchSidesResponse {
+  uuid: Uint8Array;
+  lr: LoginRequest | undefined;
+}
+
+export interface SwitchBack {
+}
+
+export interface PluginRequest {
+  id: string;
+  content: Uint8Array;
+}
+
+export interface PluginFailure {
+  id: string;
+  name: string;
+  msg: string;
+}
+
+export interface WindowsSessions {
+  sessions: WindowsSession[];
+  current_sid: number;
+}
+
+/** Query messages from peer. */
+export interface MessageQuery {
+  /**
+   * The SwitchDisplay message of the target display.
+   * If the target display is not found, the message will be ignored.
+   */
+  switch_display: number;
 }
 
 export interface Misc {
@@ -1211,6 +1750,68 @@ export interface Misc {
   refresh_video?: boolean | undefined;
   video_received?: boolean | undefined;
   back_notification?: BackNotification | undefined;
+  restart_remote_device?: boolean | undefined;
+  uac?: boolean | undefined;
+  foreground_window_elevated?: boolean | undefined;
+  stop_service?: boolean | undefined;
+  elevation_request?: ElevationRequest | undefined;
+  elevation_response?: string | undefined;
+  portable_service_running?: boolean | undefined;
+  switch_sides_request?: SwitchSidesRequest | undefined;
+  switch_back?:
+    | SwitchBack
+    | undefined;
+  /**
+   * Deprecated since 1.2.4, use `change_display_resolution` (36) instead.
+   * But we must keep it for compatibility when peer version < 1.2.4.
+   */
+  change_resolution?: Resolution | undefined;
+  plugin_request?: PluginRequest | undefined;
+  plugin_failure?:
+    | PluginFailure
+    | undefined;
+  /** deprecated */
+  full_speed_fps?: number | undefined;
+  auto_adjust_fps?: number | undefined;
+  client_record_status?: boolean | undefined;
+  capture_displays?: CaptureDisplays | undefined;
+  refresh_video_display?: number | undefined;
+  toggle_virtual_display?: ToggleVirtualDisplay | undefined;
+  toggle_privacy_mode?: TogglePrivacyMode | undefined;
+  supported_encoding?: SupportedEncoding | undefined;
+  selected_sid?: number | undefined;
+  change_display_resolution?: DisplayResolution | undefined;
+  message_query?: MessageQuery | undefined;
+  follow_current_display?: number | undefined;
+}
+
+export interface VoiceCallRequest {
+  req_timestamp: number;
+  /** Indicates whether the request is a connect action or a disconnect action. */
+  is_connect: boolean;
+}
+
+export interface VoiceCallResponse {
+  accepted: boolean;
+  /** Should copy from [VoiceCallRequest::req_timestamp]. */
+  req_timestamp: number;
+  ack_timestamp: number;
+}
+
+export interface ScreenshotRequest {
+  display: number;
+  /**
+   * sid is the session id on the controlling side
+   * It is used to forward the message to the correct remote (session) window.
+   */
+  sid: string;
+}
+
+export interface ScreenshotResponse {
+  sid: string;
+  /** empty if success */
+  msg: string;
+  data: Uint8Array;
 }
 
 export interface Message {
@@ -1232,14 +1833,24 @@ export interface Message {
   file_response?: FileResponse | undefined;
   misc?: Misc | undefined;
   cliprdr?: Cliprdr | undefined;
+  message_box?: MessageBox | undefined;
+  switch_sides_response?: SwitchSidesResponse | undefined;
+  voice_call_request?: VoiceCallRequest | undefined;
+  voice_call_response?: VoiceCallResponse | undefined;
+  peer_info?: PeerInfo | undefined;
+  pointer_device_event?: PointerDeviceEvent | undefined;
+  auth_2fa?: Auth2FA | undefined;
+  multi_clipboards?: MultiClipboards | undefined;
+  screenshot_request?: ScreenshotRequest | undefined;
+  screenshot_response?: ScreenshotResponse | undefined;
 }
 
-function createBaseVP9(): VP9 {
+function createBaseEncodedVideoFrame(): EncodedVideoFrame {
   return { data: new Uint8Array(0), key: false, pts: 0 };
 }
 
-export const VP9: MessageFns<VP9> = {
-  encode(message: VP9, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+export const EncodedVideoFrame: MessageFns<EncodedVideoFrame> = {
+  encode(message: EncodedVideoFrame, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.data.length !== 0) {
       writer.uint32(10).bytes(message.data);
     }
@@ -1252,7 +1863,7 @@ export const VP9: MessageFns<VP9> = {
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): VP9 {
+  decode(input: BinaryReader | Uint8Array, length?: number): EncodedVideoFrame {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
     if (previousRecursionDepth >= 100) {
@@ -1261,7 +1872,7 @@ export const VP9: MessageFns<VP9> = {
     (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
     try {
       const end = length === undefined ? reader.len : reader.pos + length;
-      const message = createBaseVP9();
+      const message = createBaseEncodedVideoFrame();
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
@@ -1301,7 +1912,7 @@ export const VP9: MessageFns<VP9> = {
     }
   },
 
-  fromJSON(object: any): VP9 {
+  fromJSON(object: any): EncodedVideoFrame {
     return {
       data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0),
       key: isSet(object.key) ? globalThis.Boolean(object.key) : false,
@@ -1309,7 +1920,7 @@ export const VP9: MessageFns<VP9> = {
     };
   },
 
-  toJSON(message: VP9): unknown {
+  toJSON(message: EncodedVideoFrame): unknown {
     const obj: any = {};
     if (message.data.length !== 0) {
       obj.data = base64FromBytes(message.data);
@@ -1323,11 +1934,11 @@ export const VP9: MessageFns<VP9> = {
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<VP9>, I>>(base?: I): VP9 {
-    return VP9.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<EncodedVideoFrame>, I>>(base?: I): EncodedVideoFrame {
+    return EncodedVideoFrame.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<VP9>, I>>(object: I): VP9 {
-    const message = createBaseVP9();
+  fromPartial<I extends Exact<DeepPartial<EncodedVideoFrame>, I>>(object: I): EncodedVideoFrame {
+    const message = createBaseEncodedVideoFrame();
     message.data = object.data ?? new Uint8Array(0);
     message.key = object.key ?? false;
     message.pts = object.pts ?? 0;
@@ -1335,19 +1946,19 @@ export const VP9: MessageFns<VP9> = {
   },
 };
 
-function createBaseVP9s(): VP9s {
+function createBaseEncodedVideoFrames(): EncodedVideoFrames {
   return { frames: [] };
 }
 
-export const VP9s: MessageFns<VP9s> = {
-  encode(message: VP9s, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+export const EncodedVideoFrames: MessageFns<EncodedVideoFrames> = {
+  encode(message: EncodedVideoFrames, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     for (const v of message.frames) {
-      VP9.encode(v!, writer.uint32(10).fork()).join();
+      EncodedVideoFrame.encode(v!, writer.uint32(10).fork()).join();
     }
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): VP9s {
+  decode(input: BinaryReader | Uint8Array, length?: number): EncodedVideoFrames {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
     if (previousRecursionDepth >= 100) {
@@ -1356,7 +1967,7 @@ export const VP9s: MessageFns<VP9s> = {
     (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
     try {
       const end = length === undefined ? reader.len : reader.pos + length;
-      const message = createBaseVP9s();
+      const message = createBaseEncodedVideoFrames();
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
@@ -1365,7 +1976,7 @@ export const VP9s: MessageFns<VP9s> = {
               break;
             }
 
-            message.frames.push(VP9.decode(reader, reader.uint32()));
+            message.frames.push(EncodedVideoFrame.decode(reader, reader.uint32()));
             continue;
           }
         }
@@ -1380,24 +1991,28 @@ export const VP9s: MessageFns<VP9s> = {
     }
   },
 
-  fromJSON(object: any): VP9s {
-    return { frames: globalThis.Array.isArray(object?.frames) ? object.frames.map((e: any) => VP9.fromJSON(e)) : [] };
+  fromJSON(object: any): EncodedVideoFrames {
+    return {
+      frames: globalThis.Array.isArray(object?.frames)
+        ? object.frames.map((e: any) => EncodedVideoFrame.fromJSON(e))
+        : [],
+    };
   },
 
-  toJSON(message: VP9s): unknown {
+  toJSON(message: EncodedVideoFrames): unknown {
     const obj: any = {};
     if (message.frames?.length) {
-      obj.frames = message.frames.map((e) => VP9.toJSON(e));
+      obj.frames = message.frames.map((e) => EncodedVideoFrame.toJSON(e));
     }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<VP9s>, I>>(base?: I): VP9s {
-    return VP9s.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<EncodedVideoFrames>, I>>(base?: I): EncodedVideoFrames {
+    return EncodedVideoFrames.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<VP9s>, I>>(object: I): VP9s {
-    const message = createBaseVP9s();
-    message.frames = object.frames?.map((e) => VP9.fromPartial(e)) || [];
+  fromPartial<I extends Exact<DeepPartial<EncodedVideoFrames>, I>>(object: I): EncodedVideoFrames {
+    const message = createBaseEncodedVideoFrames();
+    message.frames = object.frames?.map((e) => EncodedVideoFrame.fromPartial(e)) || [];
     return message;
   },
 };
@@ -1555,13 +2170,22 @@ export const YUV: MessageFns<YUV> = {
 };
 
 function createBaseVideoFrame(): VideoFrame {
-  return { vp9s: undefined, rgb: undefined, yuv: undefined, timestamp: 0 };
+  return {
+    vp9s: undefined,
+    rgb: undefined,
+    yuv: undefined,
+    h264s: undefined,
+    h265s: undefined,
+    vp8s: undefined,
+    av1s: undefined,
+    display: 0,
+  };
 }
 
 export const VideoFrame: MessageFns<VideoFrame> = {
   encode(message: VideoFrame, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.vp9s !== undefined) {
-      VP9s.encode(message.vp9s, writer.uint32(50).fork()).join();
+      EncodedVideoFrames.encode(message.vp9s, writer.uint32(50).fork()).join();
     }
     if (message.rgb !== undefined) {
       RGB.encode(message.rgb, writer.uint32(58).fork()).join();
@@ -1569,8 +2193,20 @@ export const VideoFrame: MessageFns<VideoFrame> = {
     if (message.yuv !== undefined) {
       YUV.encode(message.yuv, writer.uint32(66).fork()).join();
     }
-    if (message.timestamp !== 0) {
-      writer.uint32(72).int64(message.timestamp);
+    if (message.h264s !== undefined) {
+      EncodedVideoFrames.encode(message.h264s, writer.uint32(82).fork()).join();
+    }
+    if (message.h265s !== undefined) {
+      EncodedVideoFrames.encode(message.h265s, writer.uint32(90).fork()).join();
+    }
+    if (message.vp8s !== undefined) {
+      EncodedVideoFrames.encode(message.vp8s, writer.uint32(98).fork()).join();
+    }
+    if (message.av1s !== undefined) {
+      EncodedVideoFrames.encode(message.av1s, writer.uint32(106).fork()).join();
+    }
+    if (message.display !== 0) {
+      writer.uint32(112).int32(message.display);
     }
     return writer;
   },
@@ -1593,7 +2229,7 @@ export const VideoFrame: MessageFns<VideoFrame> = {
               break;
             }
 
-            message.vp9s = VP9s.decode(reader, reader.uint32());
+            message.vp9s = EncodedVideoFrames.decode(reader, reader.uint32());
             continue;
           }
           case 7: {
@@ -1612,12 +2248,44 @@ export const VideoFrame: MessageFns<VideoFrame> = {
             message.yuv = YUV.decode(reader, reader.uint32());
             continue;
           }
-          case 9: {
-            if (tag !== 72) {
+          case 10: {
+            if (tag !== 82) {
               break;
             }
 
-            message.timestamp = longToNumber(reader.int64());
+            message.h264s = EncodedVideoFrames.decode(reader, reader.uint32());
+            continue;
+          }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.h265s = EncodedVideoFrames.decode(reader, reader.uint32());
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.vp8s = EncodedVideoFrames.decode(reader, reader.uint32());
+            continue;
+          }
+          case 13: {
+            if (tag !== 106) {
+              break;
+            }
+
+            message.av1s = EncodedVideoFrames.decode(reader, reader.uint32());
+            continue;
+          }
+          case 14: {
+            if (tag !== 112) {
+              break;
+            }
+
+            message.display = reader.int32();
             continue;
           }
         }
@@ -1634,17 +2302,21 @@ export const VideoFrame: MessageFns<VideoFrame> = {
 
   fromJSON(object: any): VideoFrame {
     return {
-      vp9s: isSet(object.vp9s) ? VP9s.fromJSON(object.vp9s) : undefined,
+      vp9s: isSet(object.vp9s) ? EncodedVideoFrames.fromJSON(object.vp9s) : undefined,
       rgb: isSet(object.rgb) ? RGB.fromJSON(object.rgb) : undefined,
       yuv: isSet(object.yuv) ? YUV.fromJSON(object.yuv) : undefined,
-      timestamp: isSet(object.timestamp) ? globalThis.Number(object.timestamp) : 0,
+      h264s: isSet(object.h264s) ? EncodedVideoFrames.fromJSON(object.h264s) : undefined,
+      h265s: isSet(object.h265s) ? EncodedVideoFrames.fromJSON(object.h265s) : undefined,
+      vp8s: isSet(object.vp8s) ? EncodedVideoFrames.fromJSON(object.vp8s) : undefined,
+      av1s: isSet(object.av1s) ? EncodedVideoFrames.fromJSON(object.av1s) : undefined,
+      display: isSet(object.display) ? globalThis.Number(object.display) : 0,
     };
   },
 
   toJSON(message: VideoFrame): unknown {
     const obj: any = {};
     if (message.vp9s !== undefined) {
-      obj.vp9s = VP9s.toJSON(message.vp9s);
+      obj.vp9s = EncodedVideoFrames.toJSON(message.vp9s);
     }
     if (message.rgb !== undefined) {
       obj.rgb = RGB.toJSON(message.rgb);
@@ -1652,8 +2324,20 @@ export const VideoFrame: MessageFns<VideoFrame> = {
     if (message.yuv !== undefined) {
       obj.yuv = YUV.toJSON(message.yuv);
     }
-    if (message.timestamp !== 0) {
-      obj.timestamp = Math.round(message.timestamp);
+    if (message.h264s !== undefined) {
+      obj.h264s = EncodedVideoFrames.toJSON(message.h264s);
+    }
+    if (message.h265s !== undefined) {
+      obj.h265s = EncodedVideoFrames.toJSON(message.h265s);
+    }
+    if (message.vp8s !== undefined) {
+      obj.vp8s = EncodedVideoFrames.toJSON(message.vp8s);
+    }
+    if (message.av1s !== undefined) {
+      obj.av1s = EncodedVideoFrames.toJSON(message.av1s);
+    }
+    if (message.display !== 0) {
+      obj.display = Math.round(message.display);
     }
     return obj;
   },
@@ -1663,10 +2347,24 @@ export const VideoFrame: MessageFns<VideoFrame> = {
   },
   fromPartial<I extends Exact<DeepPartial<VideoFrame>, I>>(object: I): VideoFrame {
     const message = createBaseVideoFrame();
-    message.vp9s = (object.vp9s !== undefined && object.vp9s !== null) ? VP9s.fromPartial(object.vp9s) : undefined;
+    message.vp9s = (object.vp9s !== undefined && object.vp9s !== null)
+      ? EncodedVideoFrames.fromPartial(object.vp9s)
+      : undefined;
     message.rgb = (object.rgb !== undefined && object.rgb !== null) ? RGB.fromPartial(object.rgb) : undefined;
     message.yuv = (object.yuv !== undefined && object.yuv !== null) ? YUV.fromPartial(object.yuv) : undefined;
-    message.timestamp = object.timestamp ?? 0;
+    message.h264s = (object.h264s !== undefined && object.h264s !== null)
+      ? EncodedVideoFrames.fromPartial(object.h264s)
+      : undefined;
+    message.h265s = (object.h265s !== undefined && object.h265s !== null)
+      ? EncodedVideoFrames.fromPartial(object.h265s)
+      : undefined;
+    message.vp8s = (object.vp8s !== undefined && object.vp8s !== null)
+      ? EncodedVideoFrames.fromPartial(object.vp8s)
+      : undefined;
+    message.av1s = (object.av1s !== undefined && object.av1s !== null)
+      ? EncodedVideoFrames.fromPartial(object.av1s)
+      : undefined;
+    message.display = object.display ?? 0;
     return message;
   },
 };
@@ -1757,7 +2455,17 @@ export const IdPk: MessageFns<IdPk> = {
 };
 
 function createBaseDisplayInfo(): DisplayInfo {
-  return { x: 0, y: 0, width: 0, height: 0, name: "", online: false };
+  return {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    name: "",
+    online: false,
+    cursor_embedded: false,
+    original_resolution: undefined,
+    scale: 0,
+  };
 }
 
 export const DisplayInfo: MessageFns<DisplayInfo> = {
@@ -1779,6 +2487,15 @@ export const DisplayInfo: MessageFns<DisplayInfo> = {
     }
     if (message.online !== false) {
       writer.uint32(48).bool(message.online);
+    }
+    if (message.cursor_embedded !== false) {
+      writer.uint32(56).bool(message.cursor_embedded);
+    }
+    if (message.original_resolution !== undefined) {
+      Resolution.encode(message.original_resolution, writer.uint32(66).fork()).join();
+    }
+    if (message.scale !== 0) {
+      writer.uint32(73).double(message.scale);
     }
     return writer;
   },
@@ -1844,6 +2561,30 @@ export const DisplayInfo: MessageFns<DisplayInfo> = {
             message.online = reader.bool();
             continue;
           }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.cursor_embedded = reader.bool();
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.original_resolution = Resolution.decode(reader, reader.uint32());
+            continue;
+          }
+          case 9: {
+            if (tag !== 73) {
+              break;
+            }
+
+            message.scale = reader.double();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1864,6 +2605,11 @@ export const DisplayInfo: MessageFns<DisplayInfo> = {
       height: isSet(object.height) ? globalThis.Number(object.height) : 0,
       name: isSet(object.name) ? globalThis.String(object.name) : "",
       online: isSet(object.online) ? globalThis.Boolean(object.online) : false,
+      cursor_embedded: isSet(object.cursor_embedded) ? globalThis.Boolean(object.cursor_embedded) : false,
+      original_resolution: isSet(object.original_resolution)
+        ? Resolution.fromJSON(object.original_resolution)
+        : undefined,
+      scale: isSet(object.scale) ? globalThis.Number(object.scale) : 0,
     };
   },
 
@@ -1887,6 +2633,15 @@ export const DisplayInfo: MessageFns<DisplayInfo> = {
     if (message.online !== false) {
       obj.online = message.online;
     }
+    if (message.cursor_embedded !== false) {
+      obj.cursor_embedded = message.cursor_embedded;
+    }
+    if (message.original_resolution !== undefined) {
+      obj.original_resolution = Resolution.toJSON(message.original_resolution);
+    }
+    if (message.scale !== 0) {
+      obj.scale = floatToJson(message.scale);
+    }
     return obj;
   },
 
@@ -1901,6 +2656,11 @@ export const DisplayInfo: MessageFns<DisplayInfo> = {
     message.height = object.height ?? 0;
     message.name = object.name ?? "";
     message.online = object.online ?? false;
+    message.cursor_embedded = object.cursor_embedded ?? false;
+    message.original_resolution = (object.original_resolution !== undefined && object.original_resolution !== null)
+      ? Resolution.fromPartial(object.original_resolution)
+      : undefined;
+    message.scale = object.scale ?? 0;
     return message;
   },
 };
@@ -2075,6 +2835,143 @@ export const FileTransfer: MessageFns<FileTransfer> = {
   },
 };
 
+function createBaseViewCamera(): ViewCamera {
+  return {};
+}
+
+export const ViewCamera: MessageFns<ViewCamera> = {
+  encode(_: ViewCamera, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ViewCamera {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseViewCamera();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(_: any): ViewCamera {
+    return {};
+  },
+
+  toJSON(_: ViewCamera): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ViewCamera>, I>>(base?: I): ViewCamera {
+    return ViewCamera.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ViewCamera>, I>>(_: I): ViewCamera {
+    const message = createBaseViewCamera();
+    return message;
+  },
+};
+
+function createBaseOSLogin(): OSLogin {
+  return { username: "", password: "" };
+}
+
+export const OSLogin: MessageFns<OSLogin> = {
+  encode(message: OSLogin, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.username !== "") {
+      writer.uint32(10).string(message.username);
+    }
+    if (message.password !== "") {
+      writer.uint32(18).string(message.password);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OSLogin {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOSLogin();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.username = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.password = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): OSLogin {
+    return {
+      username: isSet(object.username) ? globalThis.String(object.username) : "",
+      password: isSet(object.password) ? globalThis.String(object.password) : "",
+    };
+  },
+
+  toJSON(message: OSLogin): unknown {
+    const obj: any = {};
+    if (message.username !== "") {
+      obj.username = message.username;
+    }
+    if (message.password !== "") {
+      obj.password = message.password;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<OSLogin>, I>>(base?: I): OSLogin {
+    return OSLogin.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OSLogin>, I>>(object: I): OSLogin {
+    const message = createBaseOSLogin();
+    message.username = object.username ?? "";
+    message.password = object.password ?? "";
+    return message;
+  },
+};
+
 function createBaseLoginRequest(): LoginRequest {
   return {
     username: "",
@@ -2084,7 +2981,13 @@ function createBaseLoginRequest(): LoginRequest {
     option: undefined,
     file_transfer: undefined,
     port_forward: undefined,
+    view_camera: undefined,
     video_ack_required: false,
+    session_id: 0,
+    version: "",
+    os_login: undefined,
+    my_platform: "",
+    hwid: new Uint8Array(0),
   };
 }
 
@@ -2111,8 +3014,26 @@ export const LoginRequest: MessageFns<LoginRequest> = {
     if (message.port_forward !== undefined) {
       PortForward.encode(message.port_forward, writer.uint32(66).fork()).join();
     }
+    if (message.view_camera !== undefined) {
+      ViewCamera.encode(message.view_camera, writer.uint32(122).fork()).join();
+    }
     if (message.video_ack_required !== false) {
       writer.uint32(72).bool(message.video_ack_required);
+    }
+    if (message.session_id !== 0) {
+      writer.uint32(80).uint64(message.session_id);
+    }
+    if (message.version !== "") {
+      writer.uint32(90).string(message.version);
+    }
+    if (message.os_login !== undefined) {
+      OSLogin.encode(message.os_login, writer.uint32(98).fork()).join();
+    }
+    if (message.my_platform !== "") {
+      writer.uint32(106).string(message.my_platform);
+    }
+    if (message.hwid.length !== 0) {
+      writer.uint32(114).bytes(message.hwid);
     }
     return writer;
   },
@@ -2186,12 +3107,60 @@ export const LoginRequest: MessageFns<LoginRequest> = {
             message.port_forward = PortForward.decode(reader, reader.uint32());
             continue;
           }
+          case 15: {
+            if (tag !== 122) {
+              break;
+            }
+
+            message.view_camera = ViewCamera.decode(reader, reader.uint32());
+            continue;
+          }
           case 9: {
             if (tag !== 72) {
               break;
             }
 
             message.video_ack_required = reader.bool();
+            continue;
+          }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.session_id = longToNumber(reader.uint64());
+            continue;
+          }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.version = reader.string();
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.os_login = OSLogin.decode(reader, reader.uint32());
+            continue;
+          }
+          case 13: {
+            if (tag !== 106) {
+              break;
+            }
+
+            message.my_platform = reader.string();
+            continue;
+          }
+          case 14: {
+            if (tag !== 114) {
+              break;
+            }
+
+            message.hwid = reader.bytes();
             continue;
           }
         }
@@ -2215,7 +3184,13 @@ export const LoginRequest: MessageFns<LoginRequest> = {
       option: isSet(object.option) ? OptionMessage.fromJSON(object.option) : undefined,
       file_transfer: isSet(object.file_transfer) ? FileTransfer.fromJSON(object.file_transfer) : undefined,
       port_forward: isSet(object.port_forward) ? PortForward.fromJSON(object.port_forward) : undefined,
+      view_camera: isSet(object.view_camera) ? ViewCamera.fromJSON(object.view_camera) : undefined,
       video_ack_required: isSet(object.video_ack_required) ? globalThis.Boolean(object.video_ack_required) : false,
+      session_id: isSet(object.session_id) ? globalThis.Number(object.session_id) : 0,
+      version: isSet(object.version) ? globalThis.String(object.version) : "",
+      os_login: isSet(object.os_login) ? OSLogin.fromJSON(object.os_login) : undefined,
+      my_platform: isSet(object.my_platform) ? globalThis.String(object.my_platform) : "",
+      hwid: isSet(object.hwid) ? bytesFromBase64(object.hwid) : new Uint8Array(0),
     };
   },
 
@@ -2242,8 +3217,26 @@ export const LoginRequest: MessageFns<LoginRequest> = {
     if (message.port_forward !== undefined) {
       obj.port_forward = PortForward.toJSON(message.port_forward);
     }
+    if (message.view_camera !== undefined) {
+      obj.view_camera = ViewCamera.toJSON(message.view_camera);
+    }
     if (message.video_ack_required !== false) {
       obj.video_ack_required = message.video_ack_required;
+    }
+    if (message.session_id !== 0) {
+      obj.session_id = Math.round(message.session_id);
+    }
+    if (message.version !== "") {
+      obj.version = message.version;
+    }
+    if (message.os_login !== undefined) {
+      obj.os_login = OSLogin.toJSON(message.os_login);
+    }
+    if (message.my_platform !== "") {
+      obj.my_platform = message.my_platform;
+    }
+    if (message.hwid.length !== 0) {
+      obj.hwid = base64FromBytes(message.hwid);
     }
     return obj;
   },
@@ -2266,7 +3259,102 @@ export const LoginRequest: MessageFns<LoginRequest> = {
     message.port_forward = (object.port_forward !== undefined && object.port_forward !== null)
       ? PortForward.fromPartial(object.port_forward)
       : undefined;
+    message.view_camera = (object.view_camera !== undefined && object.view_camera !== null)
+      ? ViewCamera.fromPartial(object.view_camera)
+      : undefined;
     message.video_ack_required = object.video_ack_required ?? false;
+    message.session_id = object.session_id ?? 0;
+    message.version = object.version ?? "";
+    message.os_login = (object.os_login !== undefined && object.os_login !== null)
+      ? OSLogin.fromPartial(object.os_login)
+      : undefined;
+    message.my_platform = object.my_platform ?? "";
+    message.hwid = object.hwid ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseAuth2FA(): Auth2FA {
+  return { code: "", hwid: new Uint8Array(0) };
+}
+
+export const Auth2FA: MessageFns<Auth2FA> = {
+  encode(message: Auth2FA, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.code !== "") {
+      writer.uint32(10).string(message.code);
+    }
+    if (message.hwid.length !== 0) {
+      writer.uint32(18).bytes(message.hwid);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Auth2FA {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAuth2FA();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.code = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.hwid = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): Auth2FA {
+    return {
+      code: isSet(object.code) ? globalThis.String(object.code) : "",
+      hwid: isSet(object.hwid) ? bytesFromBase64(object.hwid) : new Uint8Array(0),
+    };
+  },
+
+  toJSON(message: Auth2FA): unknown {
+    const obj: any = {};
+    if (message.code !== "") {
+      obj.code = message.code;
+    }
+    if (message.hwid.length !== 0) {
+      obj.hwid = base64FromBytes(message.hwid);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<Auth2FA>, I>>(base?: I): Auth2FA {
+    return Auth2FA.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Auth2FA>, I>>(object: I): Auth2FA {
+    const message = createBaseAuth2FA();
+    message.code = object.code ?? "";
+    message.hwid = object.hwid ?? new Uint8Array(0);
     return message;
   },
 };
@@ -2405,6 +3493,274 @@ export const Features: MessageFns<Features> = {
   },
 };
 
+function createBaseCodecAbility(): CodecAbility {
+  return { vp8: false, vp9: false, av1: false, h264: false, h265: false };
+}
+
+export const CodecAbility: MessageFns<CodecAbility> = {
+  encode(message: CodecAbility, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.vp8 !== false) {
+      writer.uint32(8).bool(message.vp8);
+    }
+    if (message.vp9 !== false) {
+      writer.uint32(16).bool(message.vp9);
+    }
+    if (message.av1 !== false) {
+      writer.uint32(24).bool(message.av1);
+    }
+    if (message.h264 !== false) {
+      writer.uint32(32).bool(message.h264);
+    }
+    if (message.h265 !== false) {
+      writer.uint32(40).bool(message.h265);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CodecAbility {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCodecAbility();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.vp8 = reader.bool();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.vp9 = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.av1 = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.h264 = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.h265 = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): CodecAbility {
+    return {
+      vp8: isSet(object.vp8) ? globalThis.Boolean(object.vp8) : false,
+      vp9: isSet(object.vp9) ? globalThis.Boolean(object.vp9) : false,
+      av1: isSet(object.av1) ? globalThis.Boolean(object.av1) : false,
+      h264: isSet(object.h264) ? globalThis.Boolean(object.h264) : false,
+      h265: isSet(object.h265) ? globalThis.Boolean(object.h265) : false,
+    };
+  },
+
+  toJSON(message: CodecAbility): unknown {
+    const obj: any = {};
+    if (message.vp8 !== false) {
+      obj.vp8 = message.vp8;
+    }
+    if (message.vp9 !== false) {
+      obj.vp9 = message.vp9;
+    }
+    if (message.av1 !== false) {
+      obj.av1 = message.av1;
+    }
+    if (message.h264 !== false) {
+      obj.h264 = message.h264;
+    }
+    if (message.h265 !== false) {
+      obj.h265 = message.h265;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CodecAbility>, I>>(base?: I): CodecAbility {
+    return CodecAbility.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CodecAbility>, I>>(object: I): CodecAbility {
+    const message = createBaseCodecAbility();
+    message.vp8 = object.vp8 ?? false;
+    message.vp9 = object.vp9 ?? false;
+    message.av1 = object.av1 ?? false;
+    message.h264 = object.h264 ?? false;
+    message.h265 = object.h265 ?? false;
+    return message;
+  },
+};
+
+function createBaseSupportedEncoding(): SupportedEncoding {
+  return { h264: false, h265: false, vp8: false, av1: false, i444: undefined };
+}
+
+export const SupportedEncoding: MessageFns<SupportedEncoding> = {
+  encode(message: SupportedEncoding, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.h264 !== false) {
+      writer.uint32(8).bool(message.h264);
+    }
+    if (message.h265 !== false) {
+      writer.uint32(16).bool(message.h265);
+    }
+    if (message.vp8 !== false) {
+      writer.uint32(24).bool(message.vp8);
+    }
+    if (message.av1 !== false) {
+      writer.uint32(32).bool(message.av1);
+    }
+    if (message.i444 !== undefined) {
+      CodecAbility.encode(message.i444, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SupportedEncoding {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSupportedEncoding();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.h264 = reader.bool();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.h265 = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.vp8 = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.av1 = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.i444 = CodecAbility.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): SupportedEncoding {
+    return {
+      h264: isSet(object.h264) ? globalThis.Boolean(object.h264) : false,
+      h265: isSet(object.h265) ? globalThis.Boolean(object.h265) : false,
+      vp8: isSet(object.vp8) ? globalThis.Boolean(object.vp8) : false,
+      av1: isSet(object.av1) ? globalThis.Boolean(object.av1) : false,
+      i444: isSet(object.i444) ? CodecAbility.fromJSON(object.i444) : undefined,
+    };
+  },
+
+  toJSON(message: SupportedEncoding): unknown {
+    const obj: any = {};
+    if (message.h264 !== false) {
+      obj.h264 = message.h264;
+    }
+    if (message.h265 !== false) {
+      obj.h265 = message.h265;
+    }
+    if (message.vp8 !== false) {
+      obj.vp8 = message.vp8;
+    }
+    if (message.av1 !== false) {
+      obj.av1 = message.av1;
+    }
+    if (message.i444 !== undefined) {
+      obj.i444 = CodecAbility.toJSON(message.i444);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SupportedEncoding>, I>>(base?: I): SupportedEncoding {
+    return SupportedEncoding.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SupportedEncoding>, I>>(object: I): SupportedEncoding {
+    const message = createBaseSupportedEncoding();
+    message.h264 = object.h264 ?? false;
+    message.h265 = object.h265 ?? false;
+    message.vp8 = object.vp8 ?? false;
+    message.av1 = object.av1 ?? false;
+    message.i444 = (object.i444 !== undefined && object.i444 !== null)
+      ? CodecAbility.fromPartial(object.i444)
+      : undefined;
+    return message;
+  },
+};
+
 function createBasePeerInfo(): PeerInfo {
   return {
     username: "",
@@ -2414,8 +3770,11 @@ function createBasePeerInfo(): PeerInfo {
     current_display: 0,
     sas_enabled: false,
     version: "",
-    conn_id: 0,
     features: undefined,
+    encoding: undefined,
+    resolutions: undefined,
+    platform_additions: "",
+    windows_sessions: undefined,
   };
 }
 
@@ -2442,11 +3801,20 @@ export const PeerInfo: MessageFns<PeerInfo> = {
     if (message.version !== "") {
       writer.uint32(58).string(message.version);
     }
-    if (message.conn_id !== 0) {
-      writer.uint32(64).int32(message.conn_id);
-    }
     if (message.features !== undefined) {
       Features.encode(message.features, writer.uint32(74).fork()).join();
+    }
+    if (message.encoding !== undefined) {
+      SupportedEncoding.encode(message.encoding, writer.uint32(82).fork()).join();
+    }
+    if (message.resolutions !== undefined) {
+      SupportedResolutions.encode(message.resolutions, writer.uint32(90).fork()).join();
+    }
+    if (message.platform_additions !== "") {
+      writer.uint32(98).string(message.platform_additions);
+    }
+    if (message.windows_sessions !== undefined) {
+      WindowsSessions.encode(message.windows_sessions, writer.uint32(106).fork()).join();
     }
     return writer;
   },
@@ -2520,20 +3888,44 @@ export const PeerInfo: MessageFns<PeerInfo> = {
             message.version = reader.string();
             continue;
           }
-          case 8: {
-            if (tag !== 64) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
           case 9: {
             if (tag !== 74) {
               break;
             }
 
             message.features = Features.decode(reader, reader.uint32());
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.encoding = SupportedEncoding.decode(reader, reader.uint32());
+            continue;
+          }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.resolutions = SupportedResolutions.decode(reader, reader.uint32());
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.platform_additions = reader.string();
+            continue;
+          }
+          case 13: {
+            if (tag !== 106) {
+              break;
+            }
+
+            message.windows_sessions = WindowsSessions.decode(reader, reader.uint32());
             continue;
           }
         }
@@ -2559,8 +3951,11 @@ export const PeerInfo: MessageFns<PeerInfo> = {
       current_display: isSet(object.current_display) ? globalThis.Number(object.current_display) : 0,
       sas_enabled: isSet(object.sas_enabled) ? globalThis.Boolean(object.sas_enabled) : false,
       version: isSet(object.version) ? globalThis.String(object.version) : "",
-      conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0,
       features: isSet(object.features) ? Features.fromJSON(object.features) : undefined,
+      encoding: isSet(object.encoding) ? SupportedEncoding.fromJSON(object.encoding) : undefined,
+      resolutions: isSet(object.resolutions) ? SupportedResolutions.fromJSON(object.resolutions) : undefined,
+      platform_additions: isSet(object.platform_additions) ? globalThis.String(object.platform_additions) : "",
+      windows_sessions: isSet(object.windows_sessions) ? WindowsSessions.fromJSON(object.windows_sessions) : undefined,
     };
   },
 
@@ -2587,11 +3982,20 @@ export const PeerInfo: MessageFns<PeerInfo> = {
     if (message.version !== "") {
       obj.version = message.version;
     }
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     if (message.features !== undefined) {
       obj.features = Features.toJSON(message.features);
+    }
+    if (message.encoding !== undefined) {
+      obj.encoding = SupportedEncoding.toJSON(message.encoding);
+    }
+    if (message.resolutions !== undefined) {
+      obj.resolutions = SupportedResolutions.toJSON(message.resolutions);
+    }
+    if (message.platform_additions !== "") {
+      obj.platform_additions = message.platform_additions;
+    }
+    if (message.windows_sessions !== undefined) {
+      obj.windows_sessions = WindowsSessions.toJSON(message.windows_sessions);
     }
     return obj;
   },
@@ -2608,16 +4012,110 @@ export const PeerInfo: MessageFns<PeerInfo> = {
     message.current_display = object.current_display ?? 0;
     message.sas_enabled = object.sas_enabled ?? false;
     message.version = object.version ?? "";
-    message.conn_id = object.conn_id ?? 0;
     message.features = (object.features !== undefined && object.features !== null)
       ? Features.fromPartial(object.features)
+      : undefined;
+    message.encoding = (object.encoding !== undefined && object.encoding !== null)
+      ? SupportedEncoding.fromPartial(object.encoding)
+      : undefined;
+    message.resolutions = (object.resolutions !== undefined && object.resolutions !== null)
+      ? SupportedResolutions.fromPartial(object.resolutions)
+      : undefined;
+    message.platform_additions = object.platform_additions ?? "";
+    message.windows_sessions = (object.windows_sessions !== undefined && object.windows_sessions !== null)
+      ? WindowsSessions.fromPartial(object.windows_sessions)
       : undefined;
     return message;
   },
 };
 
+function createBaseWindowsSession(): WindowsSession {
+  return { sid: 0, name: "" };
+}
+
+export const WindowsSession: MessageFns<WindowsSession> = {
+  encode(message: WindowsSession, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sid !== 0) {
+      writer.uint32(8).uint32(message.sid);
+    }
+    if (message.name !== "") {
+      writer.uint32(18).string(message.name);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WindowsSession {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWindowsSession();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.sid = reader.uint32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): WindowsSession {
+    return {
+      sid: isSet(object.sid) ? globalThis.Number(object.sid) : 0,
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+    };
+  },
+
+  toJSON(message: WindowsSession): unknown {
+    const obj: any = {};
+    if (message.sid !== 0) {
+      obj.sid = Math.round(message.sid);
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<WindowsSession>, I>>(base?: I): WindowsSession {
+    return WindowsSession.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WindowsSession>, I>>(object: I): WindowsSession {
+    const message = createBaseWindowsSession();
+    message.sid = object.sid ?? 0;
+    message.name = object.name ?? "";
+    return message;
+  },
+};
+
 function createBaseLoginResponse(): LoginResponse {
-  return { error: undefined, peer_info: undefined };
+  return { error: undefined, peer_info: undefined, enable_trusted_devices: false };
 }
 
 export const LoginResponse: MessageFns<LoginResponse> = {
@@ -2627,6 +4125,9 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     }
     if (message.peer_info !== undefined) {
       PeerInfo.encode(message.peer_info, writer.uint32(18).fork()).join();
+    }
+    if (message.enable_trusted_devices !== false) {
+      writer.uint32(24).bool(message.enable_trusted_devices);
     }
     return writer;
   },
@@ -2660,6 +4161,14 @@ export const LoginResponse: MessageFns<LoginResponse> = {
             message.peer_info = PeerInfo.decode(reader, reader.uint32());
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.enable_trusted_devices = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2676,6 +4185,9 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     return {
       error: isSet(object.error) ? globalThis.String(object.error) : undefined,
       peer_info: isSet(object.peer_info) ? PeerInfo.fromJSON(object.peer_info) : undefined,
+      enable_trusted_devices: isSet(object.enable_trusted_devices)
+        ? globalThis.Boolean(object.enable_trusted_devices)
+        : false,
     };
   },
 
@@ -2686,6 +4198,9 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     }
     if (message.peer_info !== undefined) {
       obj.peer_info = PeerInfo.toJSON(message.peer_info);
+    }
+    if (message.enable_trusted_devices !== false) {
+      obj.enable_trusted_devices = message.enable_trusted_devices;
     }
     return obj;
   },
@@ -2699,6 +4214,557 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     message.peer_info = (object.peer_info !== undefined && object.peer_info !== null)
       ? PeerInfo.fromPartial(object.peer_info)
       : undefined;
+    message.enable_trusted_devices = object.enable_trusted_devices ?? false;
+    return message;
+  },
+};
+
+function createBaseTouchScaleUpdate(): TouchScaleUpdate {
+  return { scale: 0 };
+}
+
+export const TouchScaleUpdate: MessageFns<TouchScaleUpdate> = {
+  encode(message: TouchScaleUpdate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scale !== 0) {
+      writer.uint32(8).int32(message.scale);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TouchScaleUpdate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTouchScaleUpdate();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.scale = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TouchScaleUpdate {
+    return { scale: isSet(object.scale) ? globalThis.Number(object.scale) : 0 };
+  },
+
+  toJSON(message: TouchScaleUpdate): unknown {
+    const obj: any = {};
+    if (message.scale !== 0) {
+      obj.scale = Math.round(message.scale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TouchScaleUpdate>, I>>(base?: I): TouchScaleUpdate {
+    return TouchScaleUpdate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TouchScaleUpdate>, I>>(object: I): TouchScaleUpdate {
+    const message = createBaseTouchScaleUpdate();
+    message.scale = object.scale ?? 0;
+    return message;
+  },
+};
+
+function createBaseTouchPanStart(): TouchPanStart {
+  return { x: 0, y: 0 };
+}
+
+export const TouchPanStart: MessageFns<TouchPanStart> = {
+  encode(message: TouchPanStart, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.x !== 0) {
+      writer.uint32(8).int32(message.x);
+    }
+    if (message.y !== 0) {
+      writer.uint32(16).int32(message.y);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TouchPanStart {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTouchPanStart();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.x = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.y = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TouchPanStart {
+    return {
+      x: isSet(object.x) ? globalThis.Number(object.x) : 0,
+      y: isSet(object.y) ? globalThis.Number(object.y) : 0,
+    };
+  },
+
+  toJSON(message: TouchPanStart): unknown {
+    const obj: any = {};
+    if (message.x !== 0) {
+      obj.x = Math.round(message.x);
+    }
+    if (message.y !== 0) {
+      obj.y = Math.round(message.y);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TouchPanStart>, I>>(base?: I): TouchPanStart {
+    return TouchPanStart.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TouchPanStart>, I>>(object: I): TouchPanStart {
+    const message = createBaseTouchPanStart();
+    message.x = object.x ?? 0;
+    message.y = object.y ?? 0;
+    return message;
+  },
+};
+
+function createBaseTouchPanUpdate(): TouchPanUpdate {
+  return { x: 0, y: 0 };
+}
+
+export const TouchPanUpdate: MessageFns<TouchPanUpdate> = {
+  encode(message: TouchPanUpdate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.x !== 0) {
+      writer.uint32(8).int32(message.x);
+    }
+    if (message.y !== 0) {
+      writer.uint32(16).int32(message.y);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TouchPanUpdate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTouchPanUpdate();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.x = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.y = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TouchPanUpdate {
+    return {
+      x: isSet(object.x) ? globalThis.Number(object.x) : 0,
+      y: isSet(object.y) ? globalThis.Number(object.y) : 0,
+    };
+  },
+
+  toJSON(message: TouchPanUpdate): unknown {
+    const obj: any = {};
+    if (message.x !== 0) {
+      obj.x = Math.round(message.x);
+    }
+    if (message.y !== 0) {
+      obj.y = Math.round(message.y);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TouchPanUpdate>, I>>(base?: I): TouchPanUpdate {
+    return TouchPanUpdate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TouchPanUpdate>, I>>(object: I): TouchPanUpdate {
+    const message = createBaseTouchPanUpdate();
+    message.x = object.x ?? 0;
+    message.y = object.y ?? 0;
+    return message;
+  },
+};
+
+function createBaseTouchPanEnd(): TouchPanEnd {
+  return { x: 0, y: 0 };
+}
+
+export const TouchPanEnd: MessageFns<TouchPanEnd> = {
+  encode(message: TouchPanEnd, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.x !== 0) {
+      writer.uint32(8).int32(message.x);
+    }
+    if (message.y !== 0) {
+      writer.uint32(16).int32(message.y);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TouchPanEnd {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTouchPanEnd();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.x = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.y = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TouchPanEnd {
+    return {
+      x: isSet(object.x) ? globalThis.Number(object.x) : 0,
+      y: isSet(object.y) ? globalThis.Number(object.y) : 0,
+    };
+  },
+
+  toJSON(message: TouchPanEnd): unknown {
+    const obj: any = {};
+    if (message.x !== 0) {
+      obj.x = Math.round(message.x);
+    }
+    if (message.y !== 0) {
+      obj.y = Math.round(message.y);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TouchPanEnd>, I>>(base?: I): TouchPanEnd {
+    return TouchPanEnd.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TouchPanEnd>, I>>(object: I): TouchPanEnd {
+    const message = createBaseTouchPanEnd();
+    message.x = object.x ?? 0;
+    message.y = object.y ?? 0;
+    return message;
+  },
+};
+
+function createBaseTouchEvent(): TouchEvent {
+  return { scale_update: undefined, pan_start: undefined, pan_update: undefined, pan_end: undefined };
+}
+
+export const TouchEvent: MessageFns<TouchEvent> = {
+  encode(message: TouchEvent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scale_update !== undefined) {
+      TouchScaleUpdate.encode(message.scale_update, writer.uint32(10).fork()).join();
+    }
+    if (message.pan_start !== undefined) {
+      TouchPanStart.encode(message.pan_start, writer.uint32(18).fork()).join();
+    }
+    if (message.pan_update !== undefined) {
+      TouchPanUpdate.encode(message.pan_update, writer.uint32(26).fork()).join();
+    }
+    if (message.pan_end !== undefined) {
+      TouchPanEnd.encode(message.pan_end, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TouchEvent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTouchEvent();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scale_update = TouchScaleUpdate.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.pan_start = TouchPanStart.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.pan_update = TouchPanUpdate.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.pan_end = TouchPanEnd.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TouchEvent {
+    return {
+      scale_update: isSet(object.scale_update) ? TouchScaleUpdate.fromJSON(object.scale_update) : undefined,
+      pan_start: isSet(object.pan_start) ? TouchPanStart.fromJSON(object.pan_start) : undefined,
+      pan_update: isSet(object.pan_update) ? TouchPanUpdate.fromJSON(object.pan_update) : undefined,
+      pan_end: isSet(object.pan_end) ? TouchPanEnd.fromJSON(object.pan_end) : undefined,
+    };
+  },
+
+  toJSON(message: TouchEvent): unknown {
+    const obj: any = {};
+    if (message.scale_update !== undefined) {
+      obj.scale_update = TouchScaleUpdate.toJSON(message.scale_update);
+    }
+    if (message.pan_start !== undefined) {
+      obj.pan_start = TouchPanStart.toJSON(message.pan_start);
+    }
+    if (message.pan_update !== undefined) {
+      obj.pan_update = TouchPanUpdate.toJSON(message.pan_update);
+    }
+    if (message.pan_end !== undefined) {
+      obj.pan_end = TouchPanEnd.toJSON(message.pan_end);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TouchEvent>, I>>(base?: I): TouchEvent {
+    return TouchEvent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TouchEvent>, I>>(object: I): TouchEvent {
+    const message = createBaseTouchEvent();
+    message.scale_update = (object.scale_update !== undefined && object.scale_update !== null)
+      ? TouchScaleUpdate.fromPartial(object.scale_update)
+      : undefined;
+    message.pan_start = (object.pan_start !== undefined && object.pan_start !== null)
+      ? TouchPanStart.fromPartial(object.pan_start)
+      : undefined;
+    message.pan_update = (object.pan_update !== undefined && object.pan_update !== null)
+      ? TouchPanUpdate.fromPartial(object.pan_update)
+      : undefined;
+    message.pan_end = (object.pan_end !== undefined && object.pan_end !== null)
+      ? TouchPanEnd.fromPartial(object.pan_end)
+      : undefined;
+    return message;
+  },
+};
+
+function createBasePointerDeviceEvent(): PointerDeviceEvent {
+  return { touch_event: undefined, modifiers: [] };
+}
+
+export const PointerDeviceEvent: MessageFns<PointerDeviceEvent> = {
+  encode(message: PointerDeviceEvent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.touch_event !== undefined) {
+      TouchEvent.encode(message.touch_event, writer.uint32(10).fork()).join();
+    }
+    if (message.modifiers.length !== 0) {
+      writer.uint32(18).fork();
+      for (const v of message.modifiers) {
+        writer.int32(v);
+      }
+      writer.join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PointerDeviceEvent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePointerDeviceEvent();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.touch_event = TouchEvent.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag === 16) {
+              message.modifiers.push(reader.int32() as any);
+
+              continue;
+            }
+
+            if (tag === 18) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.modifiers.push(reader.int32() as any);
+              }
+
+              continue;
+            }
+
+            break;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PointerDeviceEvent {
+    return {
+      touch_event: isSet(object.touch_event) ? TouchEvent.fromJSON(object.touch_event) : undefined,
+      modifiers: globalThis.Array.isArray(object?.modifiers)
+        ? object.modifiers.map((e: any) => controlKeyFromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: PointerDeviceEvent): unknown {
+    const obj: any = {};
+    if (message.touch_event !== undefined) {
+      obj.touch_event = TouchEvent.toJSON(message.touch_event);
+    }
+    if (message.modifiers?.length) {
+      obj.modifiers = message.modifiers.map((e) => controlKeyToJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PointerDeviceEvent>, I>>(base?: I): PointerDeviceEvent {
+    return PointerDeviceEvent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PointerDeviceEvent>, I>>(object: I): PointerDeviceEvent {
+    const message = createBasePointerDeviceEvent();
+    message.touch_event = (object.touch_event !== undefined && object.touch_event !== null)
+      ? TouchEvent.fromPartial(object.touch_event)
+      : undefined;
+    message.modifiers = object.modifiers?.map((e) => e) || [];
     return message;
   },
 };
@@ -2844,7 +4910,9 @@ function createBaseKeyEvent(): KeyEvent {
     chr: undefined,
     unicode: undefined,
     seq: undefined,
+    win2win_hotkey: undefined,
     modifiers: [],
+    mode: 0,
   };
 }
 
@@ -2868,12 +4936,18 @@ export const KeyEvent: MessageFns<KeyEvent> = {
     if (message.seq !== undefined) {
       writer.uint32(50).string(message.seq);
     }
+    if (message.win2win_hotkey !== undefined) {
+      writer.uint32(56).uint32(message.win2win_hotkey);
+    }
     if (message.modifiers.length !== 0) {
       writer.uint32(66).fork();
       for (const v of message.modifiers) {
         writer.int32(v);
       }
       writer.join();
+    }
+    if (message.mode !== 0) {
+      writer.uint32(72).int32(message.mode);
     }
     return writer;
   },
@@ -2939,6 +5013,14 @@ export const KeyEvent: MessageFns<KeyEvent> = {
             message.seq = reader.string();
             continue;
           }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.win2win_hotkey = reader.uint32();
+            continue;
+          }
           case 8: {
             if (tag === 64) {
               message.modifiers.push(reader.int32() as any);
@@ -2956,6 +5038,14 @@ export const KeyEvent: MessageFns<KeyEvent> = {
             }
 
             break;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.mode = reader.int32() as any;
+            continue;
           }
         }
         if ((tag & 7) === 4 || tag === 0) {
@@ -2977,9 +5067,11 @@ export const KeyEvent: MessageFns<KeyEvent> = {
       chr: isSet(object.chr) ? globalThis.Number(object.chr) : undefined,
       unicode: isSet(object.unicode) ? globalThis.Number(object.unicode) : undefined,
       seq: isSet(object.seq) ? globalThis.String(object.seq) : undefined,
+      win2win_hotkey: isSet(object.win2win_hotkey) ? globalThis.Number(object.win2win_hotkey) : undefined,
       modifiers: globalThis.Array.isArray(object?.modifiers)
         ? object.modifiers.map((e: any) => controlKeyFromJSON(e))
         : [],
+      mode: isSet(object.mode) ? keyboardModeFromJSON(object.mode) : 0,
     };
   },
 
@@ -3003,8 +5095,14 @@ export const KeyEvent: MessageFns<KeyEvent> = {
     if (message.seq !== undefined) {
       obj.seq = message.seq;
     }
+    if (message.win2win_hotkey !== undefined) {
+      obj.win2win_hotkey = Math.round(message.win2win_hotkey);
+    }
     if (message.modifiers?.length) {
       obj.modifiers = message.modifiers.map((e) => controlKeyToJSON(e));
+    }
+    if (message.mode !== 0) {
+      obj.mode = keyboardModeToJSON(message.mode);
     }
     return obj;
   },
@@ -3020,7 +5118,9 @@ export const KeyEvent: MessageFns<KeyEvent> = {
     message.chr = object.chr ?? undefined;
     message.unicode = object.unicode ?? undefined;
     message.seq = object.seq ?? undefined;
+    message.win2win_hotkey = object.win2win_hotkey ?? undefined;
     message.modifiers = object.modifiers?.map((e) => e) || [];
+    message.mode = object.mode ?? 0;
     return message;
   },
 };
@@ -3345,7 +5445,7 @@ export const Hash: MessageFns<Hash> = {
 };
 
 function createBaseClipboard(): Clipboard {
-  return { compress: false, content: new Uint8Array(0) };
+  return { compress: false, content: new Uint8Array(0), width: 0, height: 0, format: 0, special_name: "" };
 }
 
 export const Clipboard: MessageFns<Clipboard> = {
@@ -3355,6 +5455,18 @@ export const Clipboard: MessageFns<Clipboard> = {
     }
     if (message.content.length !== 0) {
       writer.uint32(18).bytes(message.content);
+    }
+    if (message.width !== 0) {
+      writer.uint32(24).int32(message.width);
+    }
+    if (message.height !== 0) {
+      writer.uint32(32).int32(message.height);
+    }
+    if (message.format !== 0) {
+      writer.uint32(40).int32(message.format);
+    }
+    if (message.special_name !== "") {
+      writer.uint32(50).string(message.special_name);
     }
     return writer;
   },
@@ -3388,6 +5500,38 @@ export const Clipboard: MessageFns<Clipboard> = {
             message.content = reader.bytes();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.width = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.height = reader.int32();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.format = reader.int32() as any;
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.special_name = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3404,6 +5548,10 @@ export const Clipboard: MessageFns<Clipboard> = {
     return {
       compress: isSet(object.compress) ? globalThis.Boolean(object.compress) : false,
       content: isSet(object.content) ? bytesFromBase64(object.content) : new Uint8Array(0),
+      width: isSet(object.width) ? globalThis.Number(object.width) : 0,
+      height: isSet(object.height) ? globalThis.Number(object.height) : 0,
+      format: isSet(object.format) ? clipboardFormatFromJSON(object.format) : 0,
+      special_name: isSet(object.special_name) ? globalThis.String(object.special_name) : "",
     };
   },
 
@@ -3415,6 +5563,18 @@ export const Clipboard: MessageFns<Clipboard> = {
     if (message.content.length !== 0) {
       obj.content = base64FromBytes(message.content);
     }
+    if (message.width !== 0) {
+      obj.width = Math.round(message.width);
+    }
+    if (message.height !== 0) {
+      obj.height = Math.round(message.height);
+    }
+    if (message.format !== 0) {
+      obj.format = clipboardFormatToJSON(message.format);
+    }
+    if (message.special_name !== "") {
+      obj.special_name = message.special_name;
+    }
     return obj;
   },
 
@@ -3425,6 +5585,81 @@ export const Clipboard: MessageFns<Clipboard> = {
     const message = createBaseClipboard();
     message.compress = object.compress ?? false;
     message.content = object.content ?? new Uint8Array(0);
+    message.width = object.width ?? 0;
+    message.height = object.height ?? 0;
+    message.format = object.format ?? 0;
+    message.special_name = object.special_name ?? "";
+    return message;
+  },
+};
+
+function createBaseMultiClipboards(): MultiClipboards {
+  return { clipboards: [] };
+}
+
+export const MultiClipboards: MessageFns<MultiClipboards> = {
+  encode(message: MultiClipboards, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.clipboards) {
+      Clipboard.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MultiClipboards {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMultiClipboards();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.clipboards.push(Clipboard.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): MultiClipboards {
+    return {
+      clipboards: globalThis.Array.isArray(object?.clipboards)
+        ? object.clipboards.map((e: any) => Clipboard.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: MultiClipboards): unknown {
+    const obj: any = {};
+    if (message.clipboards?.length) {
+      obj.clipboards = message.clipboards.map((e) => Clipboard.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<MultiClipboards>, I>>(base?: I): MultiClipboards {
+    return MultiClipboards.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MultiClipboards>, I>>(object: I): MultiClipboards {
+    const message = createBaseMultiClipboards();
+    message.clipboards = object.clipboards?.map((e) => Clipboard.fromPartial(e)) || [];
     return message;
   },
 };
@@ -3748,6 +5983,178 @@ export const ReadDir: MessageFns<ReadDir> = {
   },
 };
 
+function createBaseReadEmptyDirs(): ReadEmptyDirs {
+  return { path: "", include_hidden: false };
+}
+
+export const ReadEmptyDirs: MessageFns<ReadEmptyDirs> = {
+  encode(message: ReadEmptyDirs, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.path !== "") {
+      writer.uint32(10).string(message.path);
+    }
+    if (message.include_hidden !== false) {
+      writer.uint32(16).bool(message.include_hidden);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadEmptyDirs {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReadEmptyDirs();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.path = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.include_hidden = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ReadEmptyDirs {
+    return {
+      path: isSet(object.path) ? globalThis.String(object.path) : "",
+      include_hidden: isSet(object.include_hidden) ? globalThis.Boolean(object.include_hidden) : false,
+    };
+  },
+
+  toJSON(message: ReadEmptyDirs): unknown {
+    const obj: any = {};
+    if (message.path !== "") {
+      obj.path = message.path;
+    }
+    if (message.include_hidden !== false) {
+      obj.include_hidden = message.include_hidden;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReadEmptyDirs>, I>>(base?: I): ReadEmptyDirs {
+    return ReadEmptyDirs.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadEmptyDirs>, I>>(object: I): ReadEmptyDirs {
+    const message = createBaseReadEmptyDirs();
+    message.path = object.path ?? "";
+    message.include_hidden = object.include_hidden ?? false;
+    return message;
+  },
+};
+
+function createBaseReadEmptyDirsResponse(): ReadEmptyDirsResponse {
+  return { path: "", empty_dirs: [] };
+}
+
+export const ReadEmptyDirsResponse: MessageFns<ReadEmptyDirsResponse> = {
+  encode(message: ReadEmptyDirsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.path !== "") {
+      writer.uint32(10).string(message.path);
+    }
+    for (const v of message.empty_dirs) {
+      FileDirectory.encode(v!, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadEmptyDirsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReadEmptyDirsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.path = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.empty_dirs.push(FileDirectory.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ReadEmptyDirsResponse {
+    return {
+      path: isSet(object.path) ? globalThis.String(object.path) : "",
+      empty_dirs: globalThis.Array.isArray(object?.empty_dirs)
+        ? object.empty_dirs.map((e: any) => FileDirectory.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ReadEmptyDirsResponse): unknown {
+    const obj: any = {};
+    if (message.path !== "") {
+      obj.path = message.path;
+    }
+    if (message.empty_dirs?.length) {
+      obj.empty_dirs = message.empty_dirs.map((e) => FileDirectory.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReadEmptyDirsResponse>, I>>(base?: I): ReadEmptyDirsResponse {
+    return ReadEmptyDirsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadEmptyDirsResponse>, I>>(object: I): ReadEmptyDirsResponse {
+    const message = createBaseReadEmptyDirsResponse();
+    message.path = object.path ?? "";
+    message.empty_dirs = object.empty_dirs?.map((e) => FileDirectory.fromPartial(e)) || [];
+    return message;
+  },
+};
+
 function createBaseReadAllFiles(): ReadAllFiles {
   return { id: 0, path: "", include_hidden: false };
 }
@@ -3849,6 +6256,107 @@ export const ReadAllFiles: MessageFns<ReadAllFiles> = {
   },
 };
 
+function createBaseFileRename(): FileRename {
+  return { id: 0, path: "", new_name: "" };
+}
+
+export const FileRename: MessageFns<FileRename> = {
+  encode(message: FileRename, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== 0) {
+      writer.uint32(8).int32(message.id);
+    }
+    if (message.path !== "") {
+      writer.uint32(18).string(message.path);
+    }
+    if (message.new_name !== "") {
+      writer.uint32(26).string(message.new_name);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): FileRename {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseFileRename();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.path = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.new_name = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): FileRename {
+    return {
+      id: isSet(object.id) ? globalThis.Number(object.id) : 0,
+      path: isSet(object.path) ? globalThis.String(object.path) : "",
+      new_name: isSet(object.new_name) ? globalThis.String(object.new_name) : "",
+    };
+  },
+
+  toJSON(message: FileRename): unknown {
+    const obj: any = {};
+    if (message.id !== 0) {
+      obj.id = Math.round(message.id);
+    }
+    if (message.path !== "") {
+      obj.path = message.path;
+    }
+    if (message.new_name !== "") {
+      obj.new_name = message.new_name;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<FileRename>, I>>(base?: I): FileRename {
+    return FileRename.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<FileRename>, I>>(object: I): FileRename {
+    const message = createBaseFileRename();
+    message.id = object.id ?? 0;
+    message.path = object.path ?? "";
+    message.new_name = object.new_name ?? "";
+    return message;
+  },
+};
+
 function createBaseFileAction(): FileAction {
   return {
     read_dir: undefined,
@@ -3860,6 +6368,8 @@ function createBaseFileAction(): FileAction {
     all_files: undefined,
     cancel: undefined,
     send_confirm: undefined,
+    rename: undefined,
+    read_empty_dirs: undefined,
   };
 }
 
@@ -3891,6 +6401,12 @@ export const FileAction: MessageFns<FileAction> = {
     }
     if (message.send_confirm !== undefined) {
       FileTransferSendConfirmRequest.encode(message.send_confirm, writer.uint32(74).fork()).join();
+    }
+    if (message.rename !== undefined) {
+      FileRename.encode(message.rename, writer.uint32(82).fork()).join();
+    }
+    if (message.read_empty_dirs !== undefined) {
+      ReadEmptyDirs.encode(message.read_empty_dirs, writer.uint32(90).fork()).join();
     }
     return writer;
   },
@@ -3980,6 +6496,22 @@ export const FileAction: MessageFns<FileAction> = {
             message.send_confirm = FileTransferSendConfirmRequest.decode(reader, reader.uint32());
             continue;
           }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.rename = FileRename.decode(reader, reader.uint32());
+            continue;
+          }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.read_empty_dirs = ReadEmptyDirs.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4005,6 +6537,8 @@ export const FileAction: MessageFns<FileAction> = {
       send_confirm: isSet(object.send_confirm)
         ? FileTransferSendConfirmRequest.fromJSON(object.send_confirm)
         : undefined,
+      rename: isSet(object.rename) ? FileRename.fromJSON(object.rename) : undefined,
+      read_empty_dirs: isSet(object.read_empty_dirs) ? ReadEmptyDirs.fromJSON(object.read_empty_dirs) : undefined,
     };
   },
 
@@ -4036,6 +6570,12 @@ export const FileAction: MessageFns<FileAction> = {
     }
     if (message.send_confirm !== undefined) {
       obj.send_confirm = FileTransferSendConfirmRequest.toJSON(message.send_confirm);
+    }
+    if (message.rename !== undefined) {
+      obj.rename = FileRename.toJSON(message.rename);
+    }
+    if (message.read_empty_dirs !== undefined) {
+      obj.read_empty_dirs = ReadEmptyDirs.toJSON(message.read_empty_dirs);
     }
     return obj;
   },
@@ -4071,6 +6611,12 @@ export const FileAction: MessageFns<FileAction> = {
       : undefined;
     message.send_confirm = (object.send_confirm !== undefined && object.send_confirm !== null)
       ? FileTransferSendConfirmRequest.fromPartial(object.send_confirm)
+      : undefined;
+    message.rename = (object.rename !== undefined && object.rename !== null)
+      ? FileRename.fromPartial(object.rename)
+      : undefined;
+    message.read_empty_dirs = (object.read_empty_dirs !== undefined && object.read_empty_dirs !== null)
+      ? ReadEmptyDirs.fromPartial(object.read_empty_dirs)
       : undefined;
     return message;
   },
@@ -4144,7 +6690,14 @@ export const FileTransferCancel: MessageFns<FileTransferCancel> = {
 };
 
 function createBaseFileResponse(): FileResponse {
-  return { dir: undefined, block: undefined, error: undefined, done: undefined, digest: undefined };
+  return {
+    dir: undefined,
+    block: undefined,
+    error: undefined,
+    done: undefined,
+    digest: undefined,
+    empty_dirs: undefined,
+  };
 }
 
 export const FileResponse: MessageFns<FileResponse> = {
@@ -4163,6 +6716,9 @@ export const FileResponse: MessageFns<FileResponse> = {
     }
     if (message.digest !== undefined) {
       FileTransferDigest.encode(message.digest, writer.uint32(42).fork()).join();
+    }
+    if (message.empty_dirs !== undefined) {
+      ReadEmptyDirsResponse.encode(message.empty_dirs, writer.uint32(50).fork()).join();
     }
     return writer;
   },
@@ -4220,6 +6776,14 @@ export const FileResponse: MessageFns<FileResponse> = {
             message.digest = FileTransferDigest.decode(reader, reader.uint32());
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.empty_dirs = ReadEmptyDirsResponse.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4239,6 +6803,7 @@ export const FileResponse: MessageFns<FileResponse> = {
       error: isSet(object.error) ? FileTransferError.fromJSON(object.error) : undefined,
       done: isSet(object.done) ? FileTransferDone.fromJSON(object.done) : undefined,
       digest: isSet(object.digest) ? FileTransferDigest.fromJSON(object.digest) : undefined,
+      empty_dirs: isSet(object.empty_dirs) ? ReadEmptyDirsResponse.fromJSON(object.empty_dirs) : undefined,
     };
   },
 
@@ -4258,6 +6823,9 @@ export const FileResponse: MessageFns<FileResponse> = {
     }
     if (message.digest !== undefined) {
       obj.digest = FileTransferDigest.toJSON(message.digest);
+    }
+    if (message.empty_dirs !== undefined) {
+      obj.empty_dirs = ReadEmptyDirsResponse.toJSON(message.empty_dirs);
     }
     return obj;
   },
@@ -4280,12 +6848,15 @@ export const FileResponse: MessageFns<FileResponse> = {
     message.digest = (object.digest !== undefined && object.digest !== null)
       ? FileTransferDigest.fromPartial(object.digest)
       : undefined;
+    message.empty_dirs = (object.empty_dirs !== undefined && object.empty_dirs !== null)
+      ? ReadEmptyDirsResponse.fromPartial(object.empty_dirs)
+      : undefined;
     return message;
   },
 };
 
 function createBaseFileTransferDigest(): FileTransferDigest {
-  return { id: 0, file_num: 0, last_modified: 0, file_size: 0, is_upload: false };
+  return { id: 0, file_num: 0, last_modified: 0, file_size: 0, is_upload: false, is_identical: false };
 }
 
 export const FileTransferDigest: MessageFns<FileTransferDigest> = {
@@ -4304,6 +6875,9 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
     }
     if (message.is_upload !== false) {
       writer.uint32(40).bool(message.is_upload);
+    }
+    if (message.is_identical !== false) {
+      writer.uint32(48).bool(message.is_identical);
     }
     return writer;
   },
@@ -4361,6 +6935,14 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
             message.is_upload = reader.bool();
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.is_identical = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4380,6 +6962,7 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
       last_modified: isSet(object.last_modified) ? globalThis.Number(object.last_modified) : 0,
       file_size: isSet(object.file_size) ? globalThis.Number(object.file_size) : 0,
       is_upload: isSet(object.is_upload) ? globalThis.Boolean(object.is_upload) : false,
+      is_identical: isSet(object.is_identical) ? globalThis.Boolean(object.is_identical) : false,
     };
   },
 
@@ -4400,6 +6983,9 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
     if (message.is_upload !== false) {
       obj.is_upload = message.is_upload;
     }
+    if (message.is_identical !== false) {
+      obj.is_identical = message.is_identical;
+    }
     return obj;
   },
 
@@ -4413,6 +6999,7 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
     message.last_modified = object.last_modified ?? 0;
     message.file_size = object.file_size ?? 0;
     message.is_upload = object.is_upload ?? false;
+    message.is_identical = object.is_identical ?? false;
     return message;
   },
 };
@@ -4652,7 +7239,7 @@ export const FileTransferError: MessageFns<FileTransferError> = {
 };
 
 function createBaseFileTransferSendRequest(): FileTransferSendRequest {
-  return { id: 0, path: "", include_hidden: false, file_num: 0 };
+  return { id: 0, path: "", include_hidden: false, file_num: 0, file_type: 0 };
 }
 
 export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
@@ -4668,6 +7255,9 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
     }
     if (message.file_num !== 0) {
       writer.uint32(32).int32(message.file_num);
+    }
+    if (message.file_type !== 0) {
+      writer.uint32(40).int32(message.file_type);
     }
     return writer;
   },
@@ -4717,6 +7307,14 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
             message.file_num = reader.int32();
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.file_type = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4735,6 +7333,7 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
       path: isSet(object.path) ? globalThis.String(object.path) : "",
       include_hidden: isSet(object.include_hidden) ? globalThis.Boolean(object.include_hidden) : false,
       file_num: isSet(object.file_num) ? globalThis.Number(object.file_num) : 0,
+      file_type: isSet(object.file_type) ? fileTransferSendRequest_FileTypeFromJSON(object.file_type) : 0,
     };
   },
 
@@ -4752,6 +7351,9 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
     if (message.file_num !== 0) {
       obj.file_num = Math.round(message.file_num);
     }
+    if (message.file_type !== 0) {
+      obj.file_type = fileTransferSendRequest_FileTypeToJSON(message.file_type);
+    }
     return obj;
   },
 
@@ -4764,6 +7366,7 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
     message.path = object.path ?? "";
     message.include_hidden = object.include_hidden ?? false;
     message.file_num = object.file_num ?? 0;
+    message.file_type = object.file_type ?? 0;
     return message;
   },
 };
@@ -4973,7 +7576,7 @@ export const FileTransferDone: MessageFns<FileTransferDone> = {
 };
 
 function createBaseFileTransferReceiveRequest(): FileTransferReceiveRequest {
-  return { id: 0, path: "", files: [], file_num: 0 };
+  return { id: 0, path: "", files: [], file_num: 0, total_size: 0 };
 }
 
 export const FileTransferReceiveRequest: MessageFns<FileTransferReceiveRequest> = {
@@ -4989,6 +7592,9 @@ export const FileTransferReceiveRequest: MessageFns<FileTransferReceiveRequest> 
     }
     if (message.file_num !== 0) {
       writer.uint32(32).int32(message.file_num);
+    }
+    if (message.total_size !== 0) {
+      writer.uint32(40).uint64(message.total_size);
     }
     return writer;
   },
@@ -5038,6 +7644,14 @@ export const FileTransferReceiveRequest: MessageFns<FileTransferReceiveRequest> 
             message.file_num = reader.int32();
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.total_size = longToNumber(reader.uint64());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5056,6 +7670,7 @@ export const FileTransferReceiveRequest: MessageFns<FileTransferReceiveRequest> 
       path: isSet(object.path) ? globalThis.String(object.path) : "",
       files: globalThis.Array.isArray(object?.files) ? object.files.map((e: any) => FileEntry.fromJSON(e)) : [],
       file_num: isSet(object.file_num) ? globalThis.Number(object.file_num) : 0,
+      total_size: isSet(object.total_size) ? globalThis.Number(object.total_size) : 0,
     };
   },
 
@@ -5073,6 +7688,9 @@ export const FileTransferReceiveRequest: MessageFns<FileTransferReceiveRequest> 
     if (message.file_num !== 0) {
       obj.file_num = Math.round(message.file_num);
     }
+    if (message.total_size !== 0) {
+      obj.total_size = Math.round(message.total_size);
+    }
     return obj;
   },
 
@@ -5085,6 +7703,7 @@ export const FileTransferReceiveRequest: MessageFns<FileTransferReceiveRequest> 
     message.path = object.path ?? "";
     message.files = object.files?.map((e) => FileEntry.fromPartial(e)) || [];
     message.file_num = object.file_num ?? 0;
+    message.total_size = object.total_size ?? 0;
     return message;
   },
 };
@@ -5377,14 +7996,11 @@ export const FileDirCreate: MessageFns<FileDirCreate> = {
 };
 
 function createBaseCliprdrMonitorReady(): CliprdrMonitorReady {
-  return { conn_id: 0 };
+  return {};
 }
 
 export const CliprdrMonitorReady: MessageFns<CliprdrMonitorReady> = {
-  encode(message: CliprdrMonitorReady, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.conn_id !== 0) {
-      writer.uint32(8).int32(message.conn_id);
-    }
+  encode(_: CliprdrMonitorReady, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     return writer;
   },
 
@@ -5401,14 +8017,6 @@ export const CliprdrMonitorReady: MessageFns<CliprdrMonitorReady> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 8) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5421,37 +8029,30 @@ export const CliprdrMonitorReady: MessageFns<CliprdrMonitorReady> = {
     }
   },
 
-  fromJSON(object: any): CliprdrMonitorReady {
-    return { conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0 };
+  fromJSON(_: any): CliprdrMonitorReady {
+    return {};
   },
 
-  toJSON(message: CliprdrMonitorReady): unknown {
+  toJSON(_: CliprdrMonitorReady): unknown {
     const obj: any = {};
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     return obj;
   },
 
   create<I extends Exact<DeepPartial<CliprdrMonitorReady>, I>>(base?: I): CliprdrMonitorReady {
     return CliprdrMonitorReady.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<CliprdrMonitorReady>, I>>(object: I): CliprdrMonitorReady {
+  fromPartial<I extends Exact<DeepPartial<CliprdrMonitorReady>, I>>(_: I): CliprdrMonitorReady {
     const message = createBaseCliprdrMonitorReady();
-    message.conn_id = object.conn_id ?? 0;
     return message;
   },
 };
 
 function createBaseCliprdrFormat(): CliprdrFormat {
-  return { conn_id: 0, id: 0, format: "" };
+  return { id: 0, format: "" };
 }
 
 export const CliprdrFormat: MessageFns<CliprdrFormat> = {
   encode(message: CliprdrFormat, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.conn_id !== 0) {
-      writer.uint32(8).int32(message.conn_id);
-    }
     if (message.id !== 0) {
       writer.uint32(16).int32(message.id);
     }
@@ -5474,14 +8075,6 @@ export const CliprdrFormat: MessageFns<CliprdrFormat> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 8) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
           case 2: {
             if (tag !== 16) {
               break;
@@ -5512,7 +8105,6 @@ export const CliprdrFormat: MessageFns<CliprdrFormat> = {
 
   fromJSON(object: any): CliprdrFormat {
     return {
-      conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0,
       id: isSet(object.id) ? globalThis.Number(object.id) : 0,
       format: isSet(object.format) ? globalThis.String(object.format) : "",
     };
@@ -5520,9 +8112,6 @@ export const CliprdrFormat: MessageFns<CliprdrFormat> = {
 
   toJSON(message: CliprdrFormat): unknown {
     const obj: any = {};
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     if (message.id !== 0) {
       obj.id = Math.round(message.id);
     }
@@ -5537,7 +8126,6 @@ export const CliprdrFormat: MessageFns<CliprdrFormat> = {
   },
   fromPartial<I extends Exact<DeepPartial<CliprdrFormat>, I>>(object: I): CliprdrFormat {
     const message = createBaseCliprdrFormat();
-    message.conn_id = object.conn_id ?? 0;
     message.id = object.id ?? 0;
     message.format = object.format ?? "";
     return message;
@@ -5545,14 +8133,11 @@ export const CliprdrFormat: MessageFns<CliprdrFormat> = {
 };
 
 function createBaseCliprdrServerFormatList(): CliprdrServerFormatList {
-  return { conn_id: 0, formats: [] };
+  return { formats: [] };
 }
 
 export const CliprdrServerFormatList: MessageFns<CliprdrServerFormatList> = {
   encode(message: CliprdrServerFormatList, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.conn_id !== 0) {
-      writer.uint32(8).int32(message.conn_id);
-    }
     for (const v of message.formats) {
       CliprdrFormat.encode(v!, writer.uint32(18).fork()).join();
     }
@@ -5572,14 +8157,6 @@ export const CliprdrServerFormatList: MessageFns<CliprdrServerFormatList> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 8) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
           case 2: {
             if (tag !== 18) {
               break;
@@ -5602,7 +8179,6 @@ export const CliprdrServerFormatList: MessageFns<CliprdrServerFormatList> = {
 
   fromJSON(object: any): CliprdrServerFormatList {
     return {
-      conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0,
       formats: globalThis.Array.isArray(object?.formats)
         ? object.formats.map((e: any) => CliprdrFormat.fromJSON(e))
         : [],
@@ -5611,9 +8187,6 @@ export const CliprdrServerFormatList: MessageFns<CliprdrServerFormatList> = {
 
   toJSON(message: CliprdrServerFormatList): unknown {
     const obj: any = {};
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     if (message.formats?.length) {
       obj.formats = message.formats.map((e) => CliprdrFormat.toJSON(e));
     }
@@ -5625,21 +8198,17 @@ export const CliprdrServerFormatList: MessageFns<CliprdrServerFormatList> = {
   },
   fromPartial<I extends Exact<DeepPartial<CliprdrServerFormatList>, I>>(object: I): CliprdrServerFormatList {
     const message = createBaseCliprdrServerFormatList();
-    message.conn_id = object.conn_id ?? 0;
     message.formats = object.formats?.map((e) => CliprdrFormat.fromPartial(e)) || [];
     return message;
   },
 };
 
 function createBaseCliprdrServerFormatListResponse(): CliprdrServerFormatListResponse {
-  return { conn_id: 0, msg_flags: 0 };
+  return { msg_flags: 0 };
 }
 
 export const CliprdrServerFormatListResponse: MessageFns<CliprdrServerFormatListResponse> = {
   encode(message: CliprdrServerFormatListResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.conn_id !== 0) {
-      writer.uint32(8).int32(message.conn_id);
-    }
     if (message.msg_flags !== 0) {
       writer.uint32(16).int32(message.msg_flags);
     }
@@ -5659,14 +8228,6 @@ export const CliprdrServerFormatListResponse: MessageFns<CliprdrServerFormatList
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 8) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
           case 2: {
             if (tag !== 16) {
               break;
@@ -5688,17 +8249,11 @@ export const CliprdrServerFormatListResponse: MessageFns<CliprdrServerFormatList
   },
 
   fromJSON(object: any): CliprdrServerFormatListResponse {
-    return {
-      conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0,
-      msg_flags: isSet(object.msg_flags) ? globalThis.Number(object.msg_flags) : 0,
-    };
+    return { msg_flags: isSet(object.msg_flags) ? globalThis.Number(object.msg_flags) : 0 };
   },
 
   toJSON(message: CliprdrServerFormatListResponse): unknown {
     const obj: any = {};
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     if (message.msg_flags !== 0) {
       obj.msg_flags = Math.round(message.msg_flags);
     }
@@ -5712,21 +8267,17 @@ export const CliprdrServerFormatListResponse: MessageFns<CliprdrServerFormatList
     object: I,
   ): CliprdrServerFormatListResponse {
     const message = createBaseCliprdrServerFormatListResponse();
-    message.conn_id = object.conn_id ?? 0;
     message.msg_flags = object.msg_flags ?? 0;
     return message;
   },
 };
 
 function createBaseCliprdrServerFormatDataRequest(): CliprdrServerFormatDataRequest {
-  return { conn_id: 0, requested_format_id: 0 };
+  return { requested_format_id: 0 };
 }
 
 export const CliprdrServerFormatDataRequest: MessageFns<CliprdrServerFormatDataRequest> = {
   encode(message: CliprdrServerFormatDataRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.conn_id !== 0) {
-      writer.uint32(8).int32(message.conn_id);
-    }
     if (message.requested_format_id !== 0) {
       writer.uint32(16).int32(message.requested_format_id);
     }
@@ -5746,14 +8297,6 @@ export const CliprdrServerFormatDataRequest: MessageFns<CliprdrServerFormatDataR
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 8) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
           case 2: {
             if (tag !== 16) {
               break;
@@ -5776,16 +8319,12 @@ export const CliprdrServerFormatDataRequest: MessageFns<CliprdrServerFormatDataR
 
   fromJSON(object: any): CliprdrServerFormatDataRequest {
     return {
-      conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0,
       requested_format_id: isSet(object.requested_format_id) ? globalThis.Number(object.requested_format_id) : 0,
     };
   },
 
   toJSON(message: CliprdrServerFormatDataRequest): unknown {
     const obj: any = {};
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     if (message.requested_format_id !== 0) {
       obj.requested_format_id = Math.round(message.requested_format_id);
     }
@@ -5799,21 +8338,17 @@ export const CliprdrServerFormatDataRequest: MessageFns<CliprdrServerFormatDataR
     object: I,
   ): CliprdrServerFormatDataRequest {
     const message = createBaseCliprdrServerFormatDataRequest();
-    message.conn_id = object.conn_id ?? 0;
     message.requested_format_id = object.requested_format_id ?? 0;
     return message;
   },
 };
 
 function createBaseCliprdrServerFormatDataResponse(): CliprdrServerFormatDataResponse {
-  return { conn_id: 0, msg_flags: 0, format_data: new Uint8Array(0) };
+  return { msg_flags: 0, format_data: new Uint8Array(0) };
 }
 
 export const CliprdrServerFormatDataResponse: MessageFns<CliprdrServerFormatDataResponse> = {
   encode(message: CliprdrServerFormatDataResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.conn_id !== 0) {
-      writer.uint32(8).int32(message.conn_id);
-    }
     if (message.msg_flags !== 0) {
       writer.uint32(16).int32(message.msg_flags);
     }
@@ -5836,14 +8371,6 @@ export const CliprdrServerFormatDataResponse: MessageFns<CliprdrServerFormatData
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 8) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
           case 2: {
             if (tag !== 16) {
               break;
@@ -5874,7 +8401,6 @@ export const CliprdrServerFormatDataResponse: MessageFns<CliprdrServerFormatData
 
   fromJSON(object: any): CliprdrServerFormatDataResponse {
     return {
-      conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0,
       msg_flags: isSet(object.msg_flags) ? globalThis.Number(object.msg_flags) : 0,
       format_data: isSet(object.format_data) ? bytesFromBase64(object.format_data) : new Uint8Array(0),
     };
@@ -5882,9 +8408,6 @@ export const CliprdrServerFormatDataResponse: MessageFns<CliprdrServerFormatData
 
   toJSON(message: CliprdrServerFormatDataResponse): unknown {
     const obj: any = {};
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     if (message.msg_flags !== 0) {
       obj.msg_flags = Math.round(message.msg_flags);
     }
@@ -5901,7 +8424,6 @@ export const CliprdrServerFormatDataResponse: MessageFns<CliprdrServerFormatData
     object: I,
   ): CliprdrServerFormatDataResponse {
     const message = createBaseCliprdrServerFormatDataResponse();
-    message.conn_id = object.conn_id ?? 0;
     message.msg_flags = object.msg_flags ?? 0;
     message.format_data = object.format_data ?? new Uint8Array(0);
     return message;
@@ -5910,7 +8432,6 @@ export const CliprdrServerFormatDataResponse: MessageFns<CliprdrServerFormatData
 
 function createBaseCliprdrFileContentsRequest(): CliprdrFileContentsRequest {
   return {
-    conn_id: 0,
     stream_id: 0,
     list_index: 0,
     dw_flags: 0,
@@ -5924,9 +8445,6 @@ function createBaseCliprdrFileContentsRequest(): CliprdrFileContentsRequest {
 
 export const CliprdrFileContentsRequest: MessageFns<CliprdrFileContentsRequest> = {
   encode(message: CliprdrFileContentsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.conn_id !== 0) {
-      writer.uint32(8).int32(message.conn_id);
-    }
     if (message.stream_id !== 0) {
       writer.uint32(16).int32(message.stream_id);
     }
@@ -5967,14 +8485,6 @@ export const CliprdrFileContentsRequest: MessageFns<CliprdrFileContentsRequest> 
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 8) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
           case 2: {
             if (tag !== 16) {
               break;
@@ -6053,7 +8563,6 @@ export const CliprdrFileContentsRequest: MessageFns<CliprdrFileContentsRequest> 
 
   fromJSON(object: any): CliprdrFileContentsRequest {
     return {
-      conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0,
       stream_id: isSet(object.stream_id) ? globalThis.Number(object.stream_id) : 0,
       list_index: isSet(object.list_index) ? globalThis.Number(object.list_index) : 0,
       dw_flags: isSet(object.dw_flags) ? globalThis.Number(object.dw_flags) : 0,
@@ -6067,9 +8576,6 @@ export const CliprdrFileContentsRequest: MessageFns<CliprdrFileContentsRequest> 
 
   toJSON(message: CliprdrFileContentsRequest): unknown {
     const obj: any = {};
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     if (message.stream_id !== 0) {
       obj.stream_id = Math.round(message.stream_id);
     }
@@ -6102,7 +8608,6 @@ export const CliprdrFileContentsRequest: MessageFns<CliprdrFileContentsRequest> 
   },
   fromPartial<I extends Exact<DeepPartial<CliprdrFileContentsRequest>, I>>(object: I): CliprdrFileContentsRequest {
     const message = createBaseCliprdrFileContentsRequest();
-    message.conn_id = object.conn_id ?? 0;
     message.stream_id = object.stream_id ?? 0;
     message.list_index = object.list_index ?? 0;
     message.dw_flags = object.dw_flags ?? 0;
@@ -6116,14 +8621,11 @@ export const CliprdrFileContentsRequest: MessageFns<CliprdrFileContentsRequest> 
 };
 
 function createBaseCliprdrFileContentsResponse(): CliprdrFileContentsResponse {
-  return { conn_id: 0, msg_flags: 0, stream_id: 0, requested_data: new Uint8Array(0) };
+  return { msg_flags: 0, stream_id: 0, requested_data: new Uint8Array(0) };
 }
 
 export const CliprdrFileContentsResponse: MessageFns<CliprdrFileContentsResponse> = {
   encode(message: CliprdrFileContentsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.conn_id !== 0) {
-      writer.uint32(8).int32(message.conn_id);
-    }
     if (message.msg_flags !== 0) {
       writer.uint32(24).int32(message.msg_flags);
     }
@@ -6149,14 +8651,6 @@ export const CliprdrFileContentsResponse: MessageFns<CliprdrFileContentsResponse
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 8) {
-              break;
-            }
-
-            message.conn_id = reader.int32();
-            continue;
-          }
           case 3: {
             if (tag !== 24) {
               break;
@@ -6195,7 +8689,6 @@ export const CliprdrFileContentsResponse: MessageFns<CliprdrFileContentsResponse
 
   fromJSON(object: any): CliprdrFileContentsResponse {
     return {
-      conn_id: isSet(object.conn_id) ? globalThis.Number(object.conn_id) : 0,
       msg_flags: isSet(object.msg_flags) ? globalThis.Number(object.msg_flags) : 0,
       stream_id: isSet(object.stream_id) ? globalThis.Number(object.stream_id) : 0,
       requested_data: isSet(object.requested_data) ? bytesFromBase64(object.requested_data) : new Uint8Array(0),
@@ -6204,9 +8697,6 @@ export const CliprdrFileContentsResponse: MessageFns<CliprdrFileContentsResponse
 
   toJSON(message: CliprdrFileContentsResponse): unknown {
     const obj: any = {};
-    if (message.conn_id !== 0) {
-      obj.conn_id = Math.round(message.conn_id);
-    }
     if (message.msg_flags !== 0) {
       obj.msg_flags = Math.round(message.msg_flags);
     }
@@ -6224,10 +8714,61 @@ export const CliprdrFileContentsResponse: MessageFns<CliprdrFileContentsResponse
   },
   fromPartial<I extends Exact<DeepPartial<CliprdrFileContentsResponse>, I>>(object: I): CliprdrFileContentsResponse {
     const message = createBaseCliprdrFileContentsResponse();
-    message.conn_id = object.conn_id ?? 0;
     message.msg_flags = object.msg_flags ?? 0;
     message.stream_id = object.stream_id ?? 0;
     message.requested_data = object.requested_data ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseCliprdrTryEmpty(): CliprdrTryEmpty {
+  return {};
+}
+
+export const CliprdrTryEmpty: MessageFns<CliprdrTryEmpty> = {
+  encode(_: CliprdrTryEmpty, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CliprdrTryEmpty {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCliprdrTryEmpty();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(_: any): CliprdrTryEmpty {
+    return {};
+  },
+
+  toJSON(_: CliprdrTryEmpty): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CliprdrTryEmpty>, I>>(base?: I): CliprdrTryEmpty {
+    return CliprdrTryEmpty.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CliprdrTryEmpty>, I>>(_: I): CliprdrTryEmpty {
+    const message = createBaseCliprdrTryEmpty();
     return message;
   },
 };
@@ -6241,6 +8782,7 @@ function createBaseCliprdr(): Cliprdr {
     format_data_response: undefined,
     file_contents_request: undefined,
     file_contents_response: undefined,
+    try_empty: undefined,
   };
 }
 
@@ -6266,6 +8808,9 @@ export const Cliprdr: MessageFns<Cliprdr> = {
     }
     if (message.file_contents_response !== undefined) {
       CliprdrFileContentsResponse.encode(message.file_contents_response, writer.uint32(58).fork()).join();
+    }
+    if (message.try_empty !== undefined) {
+      CliprdrTryEmpty.encode(message.try_empty, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -6339,6 +8884,14 @@ export const Cliprdr: MessageFns<Cliprdr> = {
             message.file_contents_response = CliprdrFileContentsResponse.decode(reader, reader.uint32());
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.try_empty = CliprdrTryEmpty.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -6370,6 +8923,7 @@ export const Cliprdr: MessageFns<Cliprdr> = {
       file_contents_response: isSet(object.file_contents_response)
         ? CliprdrFileContentsResponse.fromJSON(object.file_contents_response)
         : undefined,
+      try_empty: isSet(object.try_empty) ? CliprdrTryEmpty.fromJSON(object.try_empty) : undefined,
     };
   },
 
@@ -6395,6 +8949,9 @@ export const Cliprdr: MessageFns<Cliprdr> = {
     }
     if (message.file_contents_response !== undefined) {
       obj.file_contents_response = CliprdrFileContentsResponse.toJSON(message.file_contents_response);
+    }
+    if (message.try_empty !== undefined) {
+      obj.try_empty = CliprdrTryEmpty.toJSON(message.try_empty);
     }
     return obj;
   },
@@ -6427,12 +8984,267 @@ export const Cliprdr: MessageFns<Cliprdr> = {
       (object.file_contents_response !== undefined && object.file_contents_response !== null)
         ? CliprdrFileContentsResponse.fromPartial(object.file_contents_response)
         : undefined;
+    message.try_empty = (object.try_empty !== undefined && object.try_empty !== null)
+      ? CliprdrTryEmpty.fromPartial(object.try_empty)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseResolution(): Resolution {
+  return { width: 0, height: 0 };
+}
+
+export const Resolution: MessageFns<Resolution> = {
+  encode(message: Resolution, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.width !== 0) {
+      writer.uint32(8).int32(message.width);
+    }
+    if (message.height !== 0) {
+      writer.uint32(16).int32(message.height);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Resolution {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseResolution();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.width = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.height = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): Resolution {
+    return {
+      width: isSet(object.width) ? globalThis.Number(object.width) : 0,
+      height: isSet(object.height) ? globalThis.Number(object.height) : 0,
+    };
+  },
+
+  toJSON(message: Resolution): unknown {
+    const obj: any = {};
+    if (message.width !== 0) {
+      obj.width = Math.round(message.width);
+    }
+    if (message.height !== 0) {
+      obj.height = Math.round(message.height);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<Resolution>, I>>(base?: I): Resolution {
+    return Resolution.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Resolution>, I>>(object: I): Resolution {
+    const message = createBaseResolution();
+    message.width = object.width ?? 0;
+    message.height = object.height ?? 0;
+    return message;
+  },
+};
+
+function createBaseDisplayResolution(): DisplayResolution {
+  return { display: 0, resolution: undefined };
+}
+
+export const DisplayResolution: MessageFns<DisplayResolution> = {
+  encode(message: DisplayResolution, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.display !== 0) {
+      writer.uint32(8).int32(message.display);
+    }
+    if (message.resolution !== undefined) {
+      Resolution.encode(message.resolution, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DisplayResolution {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseDisplayResolution();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.display = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.resolution = Resolution.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): DisplayResolution {
+    return {
+      display: isSet(object.display) ? globalThis.Number(object.display) : 0,
+      resolution: isSet(object.resolution) ? Resolution.fromJSON(object.resolution) : undefined,
+    };
+  },
+
+  toJSON(message: DisplayResolution): unknown {
+    const obj: any = {};
+    if (message.display !== 0) {
+      obj.display = Math.round(message.display);
+    }
+    if (message.resolution !== undefined) {
+      obj.resolution = Resolution.toJSON(message.resolution);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DisplayResolution>, I>>(base?: I): DisplayResolution {
+    return DisplayResolution.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DisplayResolution>, I>>(object: I): DisplayResolution {
+    const message = createBaseDisplayResolution();
+    message.display = object.display ?? 0;
+    message.resolution = (object.resolution !== undefined && object.resolution !== null)
+      ? Resolution.fromPartial(object.resolution)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSupportedResolutions(): SupportedResolutions {
+  return { resolutions: [] };
+}
+
+export const SupportedResolutions: MessageFns<SupportedResolutions> = {
+  encode(message: SupportedResolutions, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.resolutions) {
+      Resolution.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SupportedResolutions {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSupportedResolutions();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.resolutions.push(Resolution.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): SupportedResolutions {
+    return {
+      resolutions: globalThis.Array.isArray(object?.resolutions)
+        ? object.resolutions.map((e: any) => Resolution.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: SupportedResolutions): unknown {
+    const obj: any = {};
+    if (message.resolutions?.length) {
+      obj.resolutions = message.resolutions.map((e) => Resolution.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SupportedResolutions>, I>>(base?: I): SupportedResolutions {
+    return SupportedResolutions.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SupportedResolutions>, I>>(object: I): SupportedResolutions {
+    const message = createBaseSupportedResolutions();
+    message.resolutions = object.resolutions?.map((e) => Resolution.fromPartial(e)) || [];
     return message;
   },
 };
 
 function createBaseSwitchDisplay(): SwitchDisplay {
-  return { display: 0, x: 0, y: 0, width: 0, height: 0 };
+  return {
+    display: 0,
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    cursor_embedded: false,
+    resolutions: undefined,
+    original_resolution: undefined,
+  };
 }
 
 export const SwitchDisplay: MessageFns<SwitchDisplay> = {
@@ -6451,6 +9263,15 @@ export const SwitchDisplay: MessageFns<SwitchDisplay> = {
     }
     if (message.height !== 0) {
       writer.uint32(40).int32(message.height);
+    }
+    if (message.cursor_embedded !== false) {
+      writer.uint32(48).bool(message.cursor_embedded);
+    }
+    if (message.resolutions !== undefined) {
+      SupportedResolutions.encode(message.resolutions, writer.uint32(58).fork()).join();
+    }
+    if (message.original_resolution !== undefined) {
+      Resolution.encode(message.original_resolution, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -6508,6 +9329,30 @@ export const SwitchDisplay: MessageFns<SwitchDisplay> = {
             message.height = reader.int32();
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.cursor_embedded = reader.bool();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.resolutions = SupportedResolutions.decode(reader, reader.uint32());
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.original_resolution = Resolution.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -6527,6 +9372,11 @@ export const SwitchDisplay: MessageFns<SwitchDisplay> = {
       y: isSet(object.y) ? globalThis.Number(object.y) : 0,
       width: isSet(object.width) ? globalThis.Number(object.width) : 0,
       height: isSet(object.height) ? globalThis.Number(object.height) : 0,
+      cursor_embedded: isSet(object.cursor_embedded) ? globalThis.Boolean(object.cursor_embedded) : false,
+      resolutions: isSet(object.resolutions) ? SupportedResolutions.fromJSON(object.resolutions) : undefined,
+      original_resolution: isSet(object.original_resolution)
+        ? Resolution.fromJSON(object.original_resolution)
+        : undefined,
     };
   },
 
@@ -6547,6 +9397,15 @@ export const SwitchDisplay: MessageFns<SwitchDisplay> = {
     if (message.height !== 0) {
       obj.height = Math.round(message.height);
     }
+    if (message.cursor_embedded !== false) {
+      obj.cursor_embedded = message.cursor_embedded;
+    }
+    if (message.resolutions !== undefined) {
+      obj.resolutions = SupportedResolutions.toJSON(message.resolutions);
+    }
+    if (message.original_resolution !== undefined) {
+      obj.original_resolution = Resolution.toJSON(message.original_resolution);
+    }
     return obj;
   },
 
@@ -6560,6 +9419,326 @@ export const SwitchDisplay: MessageFns<SwitchDisplay> = {
     message.y = object.y ?? 0;
     message.width = object.width ?? 0;
     message.height = object.height ?? 0;
+    message.cursor_embedded = object.cursor_embedded ?? false;
+    message.resolutions = (object.resolutions !== undefined && object.resolutions !== null)
+      ? SupportedResolutions.fromPartial(object.resolutions)
+      : undefined;
+    message.original_resolution = (object.original_resolution !== undefined && object.original_resolution !== null)
+      ? Resolution.fromPartial(object.original_resolution)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseCaptureDisplays(): CaptureDisplays {
+  return { add: [], sub: [], set: [] };
+}
+
+export const CaptureDisplays: MessageFns<CaptureDisplays> = {
+  encode(message: CaptureDisplays, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.add.length !== 0) {
+      writer.uint32(10).fork();
+      for (const v of message.add) {
+        writer.int32(v);
+      }
+      writer.join();
+    }
+    if (message.sub.length !== 0) {
+      writer.uint32(18).fork();
+      for (const v of message.sub) {
+        writer.int32(v);
+      }
+      writer.join();
+    }
+    if (message.set.length !== 0) {
+      writer.uint32(26).fork();
+      for (const v of message.set) {
+        writer.int32(v);
+      }
+      writer.join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CaptureDisplays {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCaptureDisplays();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag === 8) {
+              message.add.push(reader.int32());
+
+              continue;
+            }
+
+            if (tag === 10) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.add.push(reader.int32());
+              }
+
+              continue;
+            }
+
+            break;
+          }
+          case 2: {
+            if (tag === 16) {
+              message.sub.push(reader.int32());
+
+              continue;
+            }
+
+            if (tag === 18) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.sub.push(reader.int32());
+              }
+
+              continue;
+            }
+
+            break;
+          }
+          case 3: {
+            if (tag === 24) {
+              message.set.push(reader.int32());
+
+              continue;
+            }
+
+            if (tag === 26) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.set.push(reader.int32());
+              }
+
+              continue;
+            }
+
+            break;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): CaptureDisplays {
+    return {
+      add: globalThis.Array.isArray(object?.add) ? object.add.map((e: any) => globalThis.Number(e)) : [],
+      sub: globalThis.Array.isArray(object?.sub) ? object.sub.map((e: any) => globalThis.Number(e)) : [],
+      set: globalThis.Array.isArray(object?.set) ? object.set.map((e: any) => globalThis.Number(e)) : [],
+    };
+  },
+
+  toJSON(message: CaptureDisplays): unknown {
+    const obj: any = {};
+    if (message.add?.length) {
+      obj.add = message.add.map((e) => Math.round(e));
+    }
+    if (message.sub?.length) {
+      obj.sub = message.sub.map((e) => Math.round(e));
+    }
+    if (message.set?.length) {
+      obj.set = message.set.map((e) => Math.round(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CaptureDisplays>, I>>(base?: I): CaptureDisplays {
+    return CaptureDisplays.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CaptureDisplays>, I>>(object: I): CaptureDisplays {
+    const message = createBaseCaptureDisplays();
+    message.add = object.add?.map((e) => e) || [];
+    message.sub = object.sub?.map((e) => e) || [];
+    message.set = object.set?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseToggleVirtualDisplay(): ToggleVirtualDisplay {
+  return { display: 0, on: false };
+}
+
+export const ToggleVirtualDisplay: MessageFns<ToggleVirtualDisplay> = {
+  encode(message: ToggleVirtualDisplay, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.display !== 0) {
+      writer.uint32(8).int32(message.display);
+    }
+    if (message.on !== false) {
+      writer.uint32(16).bool(message.on);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ToggleVirtualDisplay {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseToggleVirtualDisplay();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.display = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.on = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ToggleVirtualDisplay {
+    return {
+      display: isSet(object.display) ? globalThis.Number(object.display) : 0,
+      on: isSet(object.on) ? globalThis.Boolean(object.on) : false,
+    };
+  },
+
+  toJSON(message: ToggleVirtualDisplay): unknown {
+    const obj: any = {};
+    if (message.display !== 0) {
+      obj.display = Math.round(message.display);
+    }
+    if (message.on !== false) {
+      obj.on = message.on;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ToggleVirtualDisplay>, I>>(base?: I): ToggleVirtualDisplay {
+    return ToggleVirtualDisplay.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ToggleVirtualDisplay>, I>>(object: I): ToggleVirtualDisplay {
+    const message = createBaseToggleVirtualDisplay();
+    message.display = object.display ?? 0;
+    message.on = object.on ?? false;
+    return message;
+  },
+};
+
+function createBaseTogglePrivacyMode(): TogglePrivacyMode {
+  return { impl_key: "", on: false };
+}
+
+export const TogglePrivacyMode: MessageFns<TogglePrivacyMode> = {
+  encode(message: TogglePrivacyMode, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.impl_key !== "") {
+      writer.uint32(10).string(message.impl_key);
+    }
+    if (message.on !== false) {
+      writer.uint32(16).bool(message.on);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TogglePrivacyMode {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTogglePrivacyMode();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.impl_key = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.on = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TogglePrivacyMode {
+    return {
+      impl_key: isSet(object.impl_key) ? globalThis.String(object.impl_key) : "",
+      on: isSet(object.on) ? globalThis.Boolean(object.on) : false,
+    };
+  },
+
+  toJSON(message: TogglePrivacyMode): unknown {
+    const obj: any = {};
+    if (message.impl_key !== "") {
+      obj.impl_key = message.impl_key;
+    }
+    if (message.on !== false) {
+      obj.on = message.on;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TogglePrivacyMode>, I>>(base?: I): TogglePrivacyMode {
+    return TogglePrivacyMode.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TogglePrivacyMode>, I>>(object: I): TogglePrivacyMode {
+    const message = createBaseTogglePrivacyMode();
+    message.impl_key = object.impl_key ?? "";
+    message.on = object.on ?? false;
     return message;
   },
 };
@@ -6649,6 +9828,198 @@ export const PermissionInfo: MessageFns<PermissionInfo> = {
   },
 };
 
+function createBaseSupportedDecoding(): SupportedDecoding {
+  return {
+    ability_vp9: 0,
+    ability_h264: 0,
+    ability_h265: 0,
+    prefer: 0,
+    ability_vp8: 0,
+    ability_av1: 0,
+    i444: undefined,
+    prefer_chroma: 0,
+  };
+}
+
+export const SupportedDecoding: MessageFns<SupportedDecoding> = {
+  encode(message: SupportedDecoding, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ability_vp9 !== 0) {
+      writer.uint32(8).int32(message.ability_vp9);
+    }
+    if (message.ability_h264 !== 0) {
+      writer.uint32(16).int32(message.ability_h264);
+    }
+    if (message.ability_h265 !== 0) {
+      writer.uint32(24).int32(message.ability_h265);
+    }
+    if (message.prefer !== 0) {
+      writer.uint32(32).int32(message.prefer);
+    }
+    if (message.ability_vp8 !== 0) {
+      writer.uint32(40).int32(message.ability_vp8);
+    }
+    if (message.ability_av1 !== 0) {
+      writer.uint32(48).int32(message.ability_av1);
+    }
+    if (message.i444 !== undefined) {
+      CodecAbility.encode(message.i444, writer.uint32(58).fork()).join();
+    }
+    if (message.prefer_chroma !== 0) {
+      writer.uint32(64).int32(message.prefer_chroma);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SupportedDecoding {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSupportedDecoding();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.ability_vp9 = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.ability_h264 = reader.int32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.ability_h265 = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.prefer = reader.int32() as any;
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.ability_vp8 = reader.int32();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.ability_av1 = reader.int32();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.i444 = CodecAbility.decode(reader, reader.uint32());
+            continue;
+          }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.prefer_chroma = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): SupportedDecoding {
+    return {
+      ability_vp9: isSet(object.ability_vp9) ? globalThis.Number(object.ability_vp9) : 0,
+      ability_h264: isSet(object.ability_h264) ? globalThis.Number(object.ability_h264) : 0,
+      ability_h265: isSet(object.ability_h265) ? globalThis.Number(object.ability_h265) : 0,
+      prefer: isSet(object.prefer) ? supportedDecoding_PreferCodecFromJSON(object.prefer) : 0,
+      ability_vp8: isSet(object.ability_vp8) ? globalThis.Number(object.ability_vp8) : 0,
+      ability_av1: isSet(object.ability_av1) ? globalThis.Number(object.ability_av1) : 0,
+      i444: isSet(object.i444) ? CodecAbility.fromJSON(object.i444) : undefined,
+      prefer_chroma: isSet(object.prefer_chroma) ? chromaFromJSON(object.prefer_chroma) : 0,
+    };
+  },
+
+  toJSON(message: SupportedDecoding): unknown {
+    const obj: any = {};
+    if (message.ability_vp9 !== 0) {
+      obj.ability_vp9 = Math.round(message.ability_vp9);
+    }
+    if (message.ability_h264 !== 0) {
+      obj.ability_h264 = Math.round(message.ability_h264);
+    }
+    if (message.ability_h265 !== 0) {
+      obj.ability_h265 = Math.round(message.ability_h265);
+    }
+    if (message.prefer !== 0) {
+      obj.prefer = supportedDecoding_PreferCodecToJSON(message.prefer);
+    }
+    if (message.ability_vp8 !== 0) {
+      obj.ability_vp8 = Math.round(message.ability_vp8);
+    }
+    if (message.ability_av1 !== 0) {
+      obj.ability_av1 = Math.round(message.ability_av1);
+    }
+    if (message.i444 !== undefined) {
+      obj.i444 = CodecAbility.toJSON(message.i444);
+    }
+    if (message.prefer_chroma !== 0) {
+      obj.prefer_chroma = chromaToJSON(message.prefer_chroma);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SupportedDecoding>, I>>(base?: I): SupportedDecoding {
+    return SupportedDecoding.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SupportedDecoding>, I>>(object: I): SupportedDecoding {
+    const message = createBaseSupportedDecoding();
+    message.ability_vp9 = object.ability_vp9 ?? 0;
+    message.ability_h264 = object.ability_h264 ?? 0;
+    message.ability_h265 = object.ability_h265 ?? 0;
+    message.prefer = object.prefer ?? 0;
+    message.ability_vp8 = object.ability_vp8 ?? 0;
+    message.ability_av1 = object.ability_av1 ?? 0;
+    message.i444 = (object.i444 !== undefined && object.i444 !== null)
+      ? CodecAbility.fromPartial(object.i444)
+      : undefined;
+    message.prefer_chroma = object.prefer_chroma ?? 0;
+    return message;
+  },
+};
+
 function createBaseOptionMessage(): OptionMessage {
   return {
     image_quality: 0,
@@ -6660,6 +10031,12 @@ function createBaseOptionMessage(): OptionMessage {
     disable_audio: 0,
     disable_clipboard: 0,
     enable_file_transfer: 0,
+    supported_decoding: undefined,
+    custom_fps: 0,
+    disable_keyboard: 0,
+    follow_remote_cursor: 0,
+    follow_remote_window: 0,
+    disable_camera: 0,
   };
 }
 
@@ -6691,6 +10068,24 @@ export const OptionMessage: MessageFns<OptionMessage> = {
     }
     if (message.enable_file_transfer !== 0) {
       writer.uint32(72).int32(message.enable_file_transfer);
+    }
+    if (message.supported_decoding !== undefined) {
+      SupportedDecoding.encode(message.supported_decoding, writer.uint32(82).fork()).join();
+    }
+    if (message.custom_fps !== 0) {
+      writer.uint32(88).int32(message.custom_fps);
+    }
+    if (message.disable_keyboard !== 0) {
+      writer.uint32(96).int32(message.disable_keyboard);
+    }
+    if (message.follow_remote_cursor !== 0) {
+      writer.uint32(120).int32(message.follow_remote_cursor);
+    }
+    if (message.follow_remote_window !== 0) {
+      writer.uint32(128).int32(message.follow_remote_window);
+    }
+    if (message.disable_camera !== 0) {
+      writer.uint32(136).int32(message.disable_camera);
     }
     return writer;
   },
@@ -6780,6 +10175,54 @@ export const OptionMessage: MessageFns<OptionMessage> = {
             message.enable_file_transfer = reader.int32() as any;
             continue;
           }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.supported_decoding = SupportedDecoding.decode(reader, reader.uint32());
+            continue;
+          }
+          case 11: {
+            if (tag !== 88) {
+              break;
+            }
+
+            message.custom_fps = reader.int32();
+            continue;
+          }
+          case 12: {
+            if (tag !== 96) {
+              break;
+            }
+
+            message.disable_keyboard = reader.int32() as any;
+            continue;
+          }
+          case 15: {
+            if (tag !== 120) {
+              break;
+            }
+
+            message.follow_remote_cursor = reader.int32() as any;
+            continue;
+          }
+          case 16: {
+            if (tag !== 128) {
+              break;
+            }
+
+            message.follow_remote_window = reader.int32() as any;
+            continue;
+          }
+          case 17: {
+            if (tag !== 136) {
+              break;
+            }
+
+            message.disable_camera = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -6811,6 +10254,18 @@ export const OptionMessage: MessageFns<OptionMessage> = {
       enable_file_transfer: isSet(object.enable_file_transfer)
         ? optionMessage_BoolOptionFromJSON(object.enable_file_transfer)
         : 0,
+      supported_decoding: isSet(object.supported_decoding)
+        ? SupportedDecoding.fromJSON(object.supported_decoding)
+        : undefined,
+      custom_fps: isSet(object.custom_fps) ? globalThis.Number(object.custom_fps) : 0,
+      disable_keyboard: isSet(object.disable_keyboard) ? optionMessage_BoolOptionFromJSON(object.disable_keyboard) : 0,
+      follow_remote_cursor: isSet(object.follow_remote_cursor)
+        ? optionMessage_BoolOptionFromJSON(object.follow_remote_cursor)
+        : 0,
+      follow_remote_window: isSet(object.follow_remote_window)
+        ? optionMessage_BoolOptionFromJSON(object.follow_remote_window)
+        : 0,
+      disable_camera: isSet(object.disable_camera) ? optionMessage_BoolOptionFromJSON(object.disable_camera) : 0,
     };
   },
 
@@ -6843,6 +10298,24 @@ export const OptionMessage: MessageFns<OptionMessage> = {
     if (message.enable_file_transfer !== 0) {
       obj.enable_file_transfer = optionMessage_BoolOptionToJSON(message.enable_file_transfer);
     }
+    if (message.supported_decoding !== undefined) {
+      obj.supported_decoding = SupportedDecoding.toJSON(message.supported_decoding);
+    }
+    if (message.custom_fps !== 0) {
+      obj.custom_fps = Math.round(message.custom_fps);
+    }
+    if (message.disable_keyboard !== 0) {
+      obj.disable_keyboard = optionMessage_BoolOptionToJSON(message.disable_keyboard);
+    }
+    if (message.follow_remote_cursor !== 0) {
+      obj.follow_remote_cursor = optionMessage_BoolOptionToJSON(message.follow_remote_cursor);
+    }
+    if (message.follow_remote_window !== 0) {
+      obj.follow_remote_window = optionMessage_BoolOptionToJSON(message.follow_remote_window);
+    }
+    if (message.disable_camera !== 0) {
+      obj.disable_camera = optionMessage_BoolOptionToJSON(message.disable_camera);
+    }
     return obj;
   },
 
@@ -6860,12 +10333,20 @@ export const OptionMessage: MessageFns<OptionMessage> = {
     message.disable_audio = object.disable_audio ?? 0;
     message.disable_clipboard = object.disable_clipboard ?? 0;
     message.enable_file_transfer = object.enable_file_transfer ?? 0;
+    message.supported_decoding = (object.supported_decoding !== undefined && object.supported_decoding !== null)
+      ? SupportedDecoding.fromPartial(object.supported_decoding)
+      : undefined;
+    message.custom_fps = object.custom_fps ?? 0;
+    message.disable_keyboard = object.disable_keyboard ?? 0;
+    message.follow_remote_cursor = object.follow_remote_cursor ?? 0;
+    message.follow_remote_window = object.follow_remote_window ?? 0;
+    message.disable_camera = object.disable_camera ?? 0;
     return message;
   },
 };
 
 function createBaseTestDelay(): TestDelay {
-  return { time: 0, from_client: false };
+  return { time: 0, from_client: false, last_delay: 0, target_bitrate: 0 };
 }
 
 export const TestDelay: MessageFns<TestDelay> = {
@@ -6875,6 +10356,12 @@ export const TestDelay: MessageFns<TestDelay> = {
     }
     if (message.from_client !== false) {
       writer.uint32(16).bool(message.from_client);
+    }
+    if (message.last_delay !== 0) {
+      writer.uint32(24).uint32(message.last_delay);
+    }
+    if (message.target_bitrate !== 0) {
+      writer.uint32(32).uint32(message.target_bitrate);
     }
     return writer;
   },
@@ -6908,6 +10395,22 @@ export const TestDelay: MessageFns<TestDelay> = {
             message.from_client = reader.bool();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.last_delay = reader.uint32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.target_bitrate = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -6924,6 +10427,8 @@ export const TestDelay: MessageFns<TestDelay> = {
     return {
       time: isSet(object.time) ? globalThis.Number(object.time) : 0,
       from_client: isSet(object.from_client) ? globalThis.Boolean(object.from_client) : false,
+      last_delay: isSet(object.last_delay) ? globalThis.Number(object.last_delay) : 0,
+      target_bitrate: isSet(object.target_bitrate) ? globalThis.Number(object.target_bitrate) : 0,
     };
   },
 
@@ -6935,6 +10440,12 @@ export const TestDelay: MessageFns<TestDelay> = {
     if (message.from_client !== false) {
       obj.from_client = message.from_client;
     }
+    if (message.last_delay !== 0) {
+      obj.last_delay = Math.round(message.last_delay);
+    }
+    if (message.target_bitrate !== 0) {
+      obj.target_bitrate = Math.round(message.target_bitrate);
+    }
     return obj;
   },
 
@@ -6945,6 +10456,8 @@ export const TestDelay: MessageFns<TestDelay> = {
     const message = createBaseTestDelay();
     message.time = object.time ?? 0;
     message.from_client = object.from_client ?? false;
+    message.last_delay = object.last_delay ?? 0;
+    message.target_bitrate = object.target_bitrate ?? 0;
     return message;
   },
 };
@@ -7187,16 +10700,13 @@ export const AudioFormat: MessageFns<AudioFormat> = {
 };
 
 function createBaseAudioFrame(): AudioFrame {
-  return { data: new Uint8Array(0), timestamp: 0 };
+  return { data: new Uint8Array(0) };
 }
 
 export const AudioFrame: MessageFns<AudioFrame> = {
   encode(message: AudioFrame, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.data.length !== 0) {
       writer.uint32(10).bytes(message.data);
-    }
-    if (message.timestamp !== 0) {
-      writer.uint32(16).int64(message.timestamp);
     }
     return writer;
   },
@@ -7222,12 +10732,104 @@ export const AudioFrame: MessageFns<AudioFrame> = {
             message.data = reader.bytes();
             continue;
           }
-          case 2: {
-            if (tag !== 16) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): AudioFrame {
+    return { data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0) };
+  },
+
+  toJSON(message: AudioFrame): unknown {
+    const obj: any = {};
+    if (message.data.length !== 0) {
+      obj.data = base64FromBytes(message.data);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AudioFrame>, I>>(base?: I): AudioFrame {
+    return AudioFrame.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AudioFrame>, I>>(object: I): AudioFrame {
+    const message = createBaseAudioFrame();
+    message.data = object.data ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseMessageBox(): MessageBox {
+  return { msgtype: "", title: "", text: "", link: "" };
+}
+
+export const MessageBox: MessageFns<MessageBox> = {
+  encode(message: MessageBox, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.msgtype !== "") {
+      writer.uint32(10).string(message.msgtype);
+    }
+    if (message.title !== "") {
+      writer.uint32(18).string(message.title);
+    }
+    if (message.text !== "") {
+      writer.uint32(26).string(message.text);
+    }
+    if (message.link !== "") {
+      writer.uint32(34).string(message.link);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MessageBox {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMessageBox();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
               break;
             }
 
-            message.timestamp = longToNumber(reader.int64());
+            message.msgtype = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.title = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.text = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.link = reader.string();
             continue;
           }
         }
@@ -7242,37 +10844,47 @@ export const AudioFrame: MessageFns<AudioFrame> = {
     }
   },
 
-  fromJSON(object: any): AudioFrame {
+  fromJSON(object: any): MessageBox {
     return {
-      data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0),
-      timestamp: isSet(object.timestamp) ? globalThis.Number(object.timestamp) : 0,
+      msgtype: isSet(object.msgtype) ? globalThis.String(object.msgtype) : "",
+      title: isSet(object.title) ? globalThis.String(object.title) : "",
+      text: isSet(object.text) ? globalThis.String(object.text) : "",
+      link: isSet(object.link) ? globalThis.String(object.link) : "",
     };
   },
 
-  toJSON(message: AudioFrame): unknown {
+  toJSON(message: MessageBox): unknown {
     const obj: any = {};
-    if (message.data.length !== 0) {
-      obj.data = base64FromBytes(message.data);
+    if (message.msgtype !== "") {
+      obj.msgtype = message.msgtype;
     }
-    if (message.timestamp !== 0) {
-      obj.timestamp = Math.round(message.timestamp);
+    if (message.title !== "") {
+      obj.title = message.title;
+    }
+    if (message.text !== "") {
+      obj.text = message.text;
+    }
+    if (message.link !== "") {
+      obj.link = message.link;
     }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<AudioFrame>, I>>(base?: I): AudioFrame {
-    return AudioFrame.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<MessageBox>, I>>(base?: I): MessageBox {
+    return MessageBox.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<AudioFrame>, I>>(object: I): AudioFrame {
-    const message = createBaseAudioFrame();
-    message.data = object.data ?? new Uint8Array(0);
-    message.timestamp = object.timestamp ?? 0;
+  fromPartial<I extends Exact<DeepPartial<MessageBox>, I>>(object: I): MessageBox {
+    const message = createBaseMessageBox();
+    message.msgtype = object.msgtype ?? "";
+    message.title = object.title ?? "";
+    message.text = object.text ?? "";
+    message.link = object.link ?? "";
     return message;
   },
 };
 
 function createBaseBackNotification(): BackNotification {
-  return { privacy_mode_state: undefined, block_input_state: undefined };
+  return { privacy_mode_state: undefined, block_input_state: undefined, details: "", impl_key: "" };
 }
 
 export const BackNotification: MessageFns<BackNotification> = {
@@ -7282,6 +10894,12 @@ export const BackNotification: MessageFns<BackNotification> = {
     }
     if (message.block_input_state !== undefined) {
       writer.uint32(16).int32(message.block_input_state);
+    }
+    if (message.details !== "") {
+      writer.uint32(26).string(message.details);
+    }
+    if (message.impl_key !== "") {
+      writer.uint32(34).string(message.impl_key);
     }
     return writer;
   },
@@ -7315,6 +10933,22 @@ export const BackNotification: MessageFns<BackNotification> = {
             message.block_input_state = reader.int32() as any;
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.details = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.impl_key = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7335,6 +10969,8 @@ export const BackNotification: MessageFns<BackNotification> = {
       block_input_state: isSet(object.block_input_state)
         ? backNotification_BlockInputStateFromJSON(object.block_input_state)
         : undefined,
+      details: isSet(object.details) ? globalThis.String(object.details) : "",
+      impl_key: isSet(object.impl_key) ? globalThis.String(object.impl_key) : "",
     };
   },
 
@@ -7346,6 +10982,12 @@ export const BackNotification: MessageFns<BackNotification> = {
     if (message.block_input_state !== undefined) {
       obj.block_input_state = backNotification_BlockInputStateToJSON(message.block_input_state);
     }
+    if (message.details !== "") {
+      obj.details = message.details;
+    }
+    if (message.impl_key !== "") {
+      obj.impl_key = message.impl_key;
+    }
     return obj;
   },
 
@@ -7356,6 +10998,724 @@ export const BackNotification: MessageFns<BackNotification> = {
     const message = createBaseBackNotification();
     message.privacy_mode_state = object.privacy_mode_state ?? undefined;
     message.block_input_state = object.block_input_state ?? undefined;
+    message.details = object.details ?? "";
+    message.impl_key = object.impl_key ?? "";
+    return message;
+  },
+};
+
+function createBaseElevationRequestWithLogon(): ElevationRequestWithLogon {
+  return { username: "", password: "" };
+}
+
+export const ElevationRequestWithLogon: MessageFns<ElevationRequestWithLogon> = {
+  encode(message: ElevationRequestWithLogon, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.username !== "") {
+      writer.uint32(10).string(message.username);
+    }
+    if (message.password !== "") {
+      writer.uint32(18).string(message.password);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ElevationRequestWithLogon {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseElevationRequestWithLogon();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.username = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.password = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ElevationRequestWithLogon {
+    return {
+      username: isSet(object.username) ? globalThis.String(object.username) : "",
+      password: isSet(object.password) ? globalThis.String(object.password) : "",
+    };
+  },
+
+  toJSON(message: ElevationRequestWithLogon): unknown {
+    const obj: any = {};
+    if (message.username !== "") {
+      obj.username = message.username;
+    }
+    if (message.password !== "") {
+      obj.password = message.password;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ElevationRequestWithLogon>, I>>(base?: I): ElevationRequestWithLogon {
+    return ElevationRequestWithLogon.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ElevationRequestWithLogon>, I>>(object: I): ElevationRequestWithLogon {
+    const message = createBaseElevationRequestWithLogon();
+    message.username = object.username ?? "";
+    message.password = object.password ?? "";
+    return message;
+  },
+};
+
+function createBaseElevationRequest(): ElevationRequest {
+  return { direct: undefined, logon: undefined };
+}
+
+export const ElevationRequest: MessageFns<ElevationRequest> = {
+  encode(message: ElevationRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.direct !== undefined) {
+      writer.uint32(8).bool(message.direct);
+    }
+    if (message.logon !== undefined) {
+      ElevationRequestWithLogon.encode(message.logon, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ElevationRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseElevationRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.direct = reader.bool();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.logon = ElevationRequestWithLogon.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ElevationRequest {
+    return {
+      direct: isSet(object.direct) ? globalThis.Boolean(object.direct) : undefined,
+      logon: isSet(object.logon) ? ElevationRequestWithLogon.fromJSON(object.logon) : undefined,
+    };
+  },
+
+  toJSON(message: ElevationRequest): unknown {
+    const obj: any = {};
+    if (message.direct !== undefined) {
+      obj.direct = message.direct;
+    }
+    if (message.logon !== undefined) {
+      obj.logon = ElevationRequestWithLogon.toJSON(message.logon);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ElevationRequest>, I>>(base?: I): ElevationRequest {
+    return ElevationRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ElevationRequest>, I>>(object: I): ElevationRequest {
+    const message = createBaseElevationRequest();
+    message.direct = object.direct ?? undefined;
+    message.logon = (object.logon !== undefined && object.logon !== null)
+      ? ElevationRequestWithLogon.fromPartial(object.logon)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSwitchSidesRequest(): SwitchSidesRequest {
+  return { uuid: new Uint8Array(0) };
+}
+
+export const SwitchSidesRequest: MessageFns<SwitchSidesRequest> = {
+  encode(message: SwitchSidesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.uuid.length !== 0) {
+      writer.uint32(10).bytes(message.uuid);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SwitchSidesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSwitchSidesRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.uuid = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): SwitchSidesRequest {
+    return { uuid: isSet(object.uuid) ? bytesFromBase64(object.uuid) : new Uint8Array(0) };
+  },
+
+  toJSON(message: SwitchSidesRequest): unknown {
+    const obj: any = {};
+    if (message.uuid.length !== 0) {
+      obj.uuid = base64FromBytes(message.uuid);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SwitchSidesRequest>, I>>(base?: I): SwitchSidesRequest {
+    return SwitchSidesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SwitchSidesRequest>, I>>(object: I): SwitchSidesRequest {
+    const message = createBaseSwitchSidesRequest();
+    message.uuid = object.uuid ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseSwitchSidesResponse(): SwitchSidesResponse {
+  return { uuid: new Uint8Array(0), lr: undefined };
+}
+
+export const SwitchSidesResponse: MessageFns<SwitchSidesResponse> = {
+  encode(message: SwitchSidesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.uuid.length !== 0) {
+      writer.uint32(10).bytes(message.uuid);
+    }
+    if (message.lr !== undefined) {
+      LoginRequest.encode(message.lr, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SwitchSidesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSwitchSidesResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.uuid = reader.bytes();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.lr = LoginRequest.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): SwitchSidesResponse {
+    return {
+      uuid: isSet(object.uuid) ? bytesFromBase64(object.uuid) : new Uint8Array(0),
+      lr: isSet(object.lr) ? LoginRequest.fromJSON(object.lr) : undefined,
+    };
+  },
+
+  toJSON(message: SwitchSidesResponse): unknown {
+    const obj: any = {};
+    if (message.uuid.length !== 0) {
+      obj.uuid = base64FromBytes(message.uuid);
+    }
+    if (message.lr !== undefined) {
+      obj.lr = LoginRequest.toJSON(message.lr);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SwitchSidesResponse>, I>>(base?: I): SwitchSidesResponse {
+    return SwitchSidesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SwitchSidesResponse>, I>>(object: I): SwitchSidesResponse {
+    const message = createBaseSwitchSidesResponse();
+    message.uuid = object.uuid ?? new Uint8Array(0);
+    message.lr = (object.lr !== undefined && object.lr !== null) ? LoginRequest.fromPartial(object.lr) : undefined;
+    return message;
+  },
+};
+
+function createBaseSwitchBack(): SwitchBack {
+  return {};
+}
+
+export const SwitchBack: MessageFns<SwitchBack> = {
+  encode(_: SwitchBack, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SwitchBack {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSwitchBack();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(_: any): SwitchBack {
+    return {};
+  },
+
+  toJSON(_: SwitchBack): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SwitchBack>, I>>(base?: I): SwitchBack {
+    return SwitchBack.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SwitchBack>, I>>(_: I): SwitchBack {
+    const message = createBaseSwitchBack();
+    return message;
+  },
+};
+
+function createBasePluginRequest(): PluginRequest {
+  return { id: "", content: new Uint8Array(0) };
+}
+
+export const PluginRequest: MessageFns<PluginRequest> = {
+  encode(message: PluginRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.content.length !== 0) {
+      writer.uint32(18).bytes(message.content);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PluginRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePluginRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.content = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PluginRequest {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      content: isSet(object.content) ? bytesFromBase64(object.content) : new Uint8Array(0),
+    };
+  },
+
+  toJSON(message: PluginRequest): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.content.length !== 0) {
+      obj.content = base64FromBytes(message.content);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PluginRequest>, I>>(base?: I): PluginRequest {
+    return PluginRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PluginRequest>, I>>(object: I): PluginRequest {
+    const message = createBasePluginRequest();
+    message.id = object.id ?? "";
+    message.content = object.content ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBasePluginFailure(): PluginFailure {
+  return { id: "", name: "", msg: "" };
+}
+
+export const PluginFailure: MessageFns<PluginFailure> = {
+  encode(message: PluginFailure, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.name !== "") {
+      writer.uint32(18).string(message.name);
+    }
+    if (message.msg !== "") {
+      writer.uint32(26).string(message.msg);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PluginFailure {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePluginFailure();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.msg = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PluginFailure {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      msg: isSet(object.msg) ? globalThis.String(object.msg) : "",
+    };
+  },
+
+  toJSON(message: PluginFailure): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.msg !== "") {
+      obj.msg = message.msg;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PluginFailure>, I>>(base?: I): PluginFailure {
+    return PluginFailure.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PluginFailure>, I>>(object: I): PluginFailure {
+    const message = createBasePluginFailure();
+    message.id = object.id ?? "";
+    message.name = object.name ?? "";
+    message.msg = object.msg ?? "";
+    return message;
+  },
+};
+
+function createBaseWindowsSessions(): WindowsSessions {
+  return { sessions: [], current_sid: 0 };
+}
+
+export const WindowsSessions: MessageFns<WindowsSessions> = {
+  encode(message: WindowsSessions, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.sessions) {
+      WindowsSession.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.current_sid !== 0) {
+      writer.uint32(16).uint32(message.current_sid);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WindowsSessions {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWindowsSessions();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.sessions.push(WindowsSession.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.current_sid = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): WindowsSessions {
+    return {
+      sessions: globalThis.Array.isArray(object?.sessions)
+        ? object.sessions.map((e: any) => WindowsSession.fromJSON(e))
+        : [],
+      current_sid: isSet(object.current_sid) ? globalThis.Number(object.current_sid) : 0,
+    };
+  },
+
+  toJSON(message: WindowsSessions): unknown {
+    const obj: any = {};
+    if (message.sessions?.length) {
+      obj.sessions = message.sessions.map((e) => WindowsSession.toJSON(e));
+    }
+    if (message.current_sid !== 0) {
+      obj.current_sid = Math.round(message.current_sid);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<WindowsSessions>, I>>(base?: I): WindowsSessions {
+    return WindowsSessions.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WindowsSessions>, I>>(object: I): WindowsSessions {
+    const message = createBaseWindowsSessions();
+    message.sessions = object.sessions?.map((e) => WindowsSession.fromPartial(e)) || [];
+    message.current_sid = object.current_sid ?? 0;
+    return message;
+  },
+};
+
+function createBaseMessageQuery(): MessageQuery {
+  return { switch_display: 0 };
+}
+
+export const MessageQuery: MessageFns<MessageQuery> = {
+  encode(message: MessageQuery, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.switch_display !== 0) {
+      writer.uint32(8).int32(message.switch_display);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MessageQuery {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMessageQuery();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.switch_display = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): MessageQuery {
+    return { switch_display: isSet(object.switch_display) ? globalThis.Number(object.switch_display) : 0 };
+  },
+
+  toJSON(message: MessageQuery): unknown {
+    const obj: any = {};
+    if (message.switch_display !== 0) {
+      obj.switch_display = Math.round(message.switch_display);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<MessageQuery>, I>>(base?: I): MessageQuery {
+    return MessageQuery.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MessageQuery>, I>>(object: I): MessageQuery {
+    const message = createBaseMessageQuery();
+    message.switch_display = object.switch_display ?? 0;
     return message;
   },
 };
@@ -7371,6 +11731,30 @@ function createBaseMisc(): Misc {
     refresh_video: undefined,
     video_received: undefined,
     back_notification: undefined,
+    restart_remote_device: undefined,
+    uac: undefined,
+    foreground_window_elevated: undefined,
+    stop_service: undefined,
+    elevation_request: undefined,
+    elevation_response: undefined,
+    portable_service_running: undefined,
+    switch_sides_request: undefined,
+    switch_back: undefined,
+    change_resolution: undefined,
+    plugin_request: undefined,
+    plugin_failure: undefined,
+    full_speed_fps: undefined,
+    auto_adjust_fps: undefined,
+    client_record_status: undefined,
+    capture_displays: undefined,
+    refresh_video_display: undefined,
+    toggle_virtual_display: undefined,
+    toggle_privacy_mode: undefined,
+    supported_encoding: undefined,
+    selected_sid: undefined,
+    change_display_resolution: undefined,
+    message_query: undefined,
+    follow_current_display: undefined,
   };
 }
 
@@ -7402,6 +11786,78 @@ export const Misc: MessageFns<Misc> = {
     }
     if (message.back_notification !== undefined) {
       BackNotification.encode(message.back_notification, writer.uint32(106).fork()).join();
+    }
+    if (message.restart_remote_device !== undefined) {
+      writer.uint32(112).bool(message.restart_remote_device);
+    }
+    if (message.uac !== undefined) {
+      writer.uint32(120).bool(message.uac);
+    }
+    if (message.foreground_window_elevated !== undefined) {
+      writer.uint32(128).bool(message.foreground_window_elevated);
+    }
+    if (message.stop_service !== undefined) {
+      writer.uint32(136).bool(message.stop_service);
+    }
+    if (message.elevation_request !== undefined) {
+      ElevationRequest.encode(message.elevation_request, writer.uint32(146).fork()).join();
+    }
+    if (message.elevation_response !== undefined) {
+      writer.uint32(154).string(message.elevation_response);
+    }
+    if (message.portable_service_running !== undefined) {
+      writer.uint32(160).bool(message.portable_service_running);
+    }
+    if (message.switch_sides_request !== undefined) {
+      SwitchSidesRequest.encode(message.switch_sides_request, writer.uint32(170).fork()).join();
+    }
+    if (message.switch_back !== undefined) {
+      SwitchBack.encode(message.switch_back, writer.uint32(178).fork()).join();
+    }
+    if (message.change_resolution !== undefined) {
+      Resolution.encode(message.change_resolution, writer.uint32(194).fork()).join();
+    }
+    if (message.plugin_request !== undefined) {
+      PluginRequest.encode(message.plugin_request, writer.uint32(202).fork()).join();
+    }
+    if (message.plugin_failure !== undefined) {
+      PluginFailure.encode(message.plugin_failure, writer.uint32(210).fork()).join();
+    }
+    if (message.full_speed_fps !== undefined) {
+      writer.uint32(216).uint32(message.full_speed_fps);
+    }
+    if (message.auto_adjust_fps !== undefined) {
+      writer.uint32(224).uint32(message.auto_adjust_fps);
+    }
+    if (message.client_record_status !== undefined) {
+      writer.uint32(232).bool(message.client_record_status);
+    }
+    if (message.capture_displays !== undefined) {
+      CaptureDisplays.encode(message.capture_displays, writer.uint32(242).fork()).join();
+    }
+    if (message.refresh_video_display !== undefined) {
+      writer.uint32(248).int32(message.refresh_video_display);
+    }
+    if (message.toggle_virtual_display !== undefined) {
+      ToggleVirtualDisplay.encode(message.toggle_virtual_display, writer.uint32(258).fork()).join();
+    }
+    if (message.toggle_privacy_mode !== undefined) {
+      TogglePrivacyMode.encode(message.toggle_privacy_mode, writer.uint32(266).fork()).join();
+    }
+    if (message.supported_encoding !== undefined) {
+      SupportedEncoding.encode(message.supported_encoding, writer.uint32(274).fork()).join();
+    }
+    if (message.selected_sid !== undefined) {
+      writer.uint32(280).uint32(message.selected_sid);
+    }
+    if (message.change_display_resolution !== undefined) {
+      DisplayResolution.encode(message.change_display_resolution, writer.uint32(290).fork()).join();
+    }
+    if (message.message_query !== undefined) {
+      MessageQuery.encode(message.message_query, writer.uint32(298).fork()).join();
+    }
+    if (message.follow_current_display !== undefined) {
+      writer.uint32(304).int32(message.follow_current_display);
     }
     return writer;
   },
@@ -7491,6 +11947,198 @@ export const Misc: MessageFns<Misc> = {
             message.back_notification = BackNotification.decode(reader, reader.uint32());
             continue;
           }
+          case 14: {
+            if (tag !== 112) {
+              break;
+            }
+
+            message.restart_remote_device = reader.bool();
+            continue;
+          }
+          case 15: {
+            if (tag !== 120) {
+              break;
+            }
+
+            message.uac = reader.bool();
+            continue;
+          }
+          case 16: {
+            if (tag !== 128) {
+              break;
+            }
+
+            message.foreground_window_elevated = reader.bool();
+            continue;
+          }
+          case 17: {
+            if (tag !== 136) {
+              break;
+            }
+
+            message.stop_service = reader.bool();
+            continue;
+          }
+          case 18: {
+            if (tag !== 146) {
+              break;
+            }
+
+            message.elevation_request = ElevationRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 19: {
+            if (tag !== 154) {
+              break;
+            }
+
+            message.elevation_response = reader.string();
+            continue;
+          }
+          case 20: {
+            if (tag !== 160) {
+              break;
+            }
+
+            message.portable_service_running = reader.bool();
+            continue;
+          }
+          case 21: {
+            if (tag !== 170) {
+              break;
+            }
+
+            message.switch_sides_request = SwitchSidesRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 22: {
+            if (tag !== 178) {
+              break;
+            }
+
+            message.switch_back = SwitchBack.decode(reader, reader.uint32());
+            continue;
+          }
+          case 24: {
+            if (tag !== 194) {
+              break;
+            }
+
+            message.change_resolution = Resolution.decode(reader, reader.uint32());
+            continue;
+          }
+          case 25: {
+            if (tag !== 202) {
+              break;
+            }
+
+            message.plugin_request = PluginRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 26: {
+            if (tag !== 210) {
+              break;
+            }
+
+            message.plugin_failure = PluginFailure.decode(reader, reader.uint32());
+            continue;
+          }
+          case 27: {
+            if (tag !== 216) {
+              break;
+            }
+
+            message.full_speed_fps = reader.uint32();
+            continue;
+          }
+          case 28: {
+            if (tag !== 224) {
+              break;
+            }
+
+            message.auto_adjust_fps = reader.uint32();
+            continue;
+          }
+          case 29: {
+            if (tag !== 232) {
+              break;
+            }
+
+            message.client_record_status = reader.bool();
+            continue;
+          }
+          case 30: {
+            if (tag !== 242) {
+              break;
+            }
+
+            message.capture_displays = CaptureDisplays.decode(reader, reader.uint32());
+            continue;
+          }
+          case 31: {
+            if (tag !== 248) {
+              break;
+            }
+
+            message.refresh_video_display = reader.int32();
+            continue;
+          }
+          case 32: {
+            if (tag !== 258) {
+              break;
+            }
+
+            message.toggle_virtual_display = ToggleVirtualDisplay.decode(reader, reader.uint32());
+            continue;
+          }
+          case 33: {
+            if (tag !== 266) {
+              break;
+            }
+
+            message.toggle_privacy_mode = TogglePrivacyMode.decode(reader, reader.uint32());
+            continue;
+          }
+          case 34: {
+            if (tag !== 274) {
+              break;
+            }
+
+            message.supported_encoding = SupportedEncoding.decode(reader, reader.uint32());
+            continue;
+          }
+          case 35: {
+            if (tag !== 280) {
+              break;
+            }
+
+            message.selected_sid = reader.uint32();
+            continue;
+          }
+          case 36: {
+            if (tag !== 290) {
+              break;
+            }
+
+            message.change_display_resolution = DisplayResolution.decode(reader, reader.uint32());
+            continue;
+          }
+          case 37: {
+            if (tag !== 298) {
+              break;
+            }
+
+            message.message_query = MessageQuery.decode(reader, reader.uint32());
+            continue;
+          }
+          case 38: {
+            if (tag !== 304) {
+              break;
+            }
+
+            message.follow_current_display = reader.int32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7515,6 +12163,54 @@ export const Misc: MessageFns<Misc> = {
       video_received: isSet(object.video_received) ? globalThis.Boolean(object.video_received) : undefined,
       back_notification: isSet(object.back_notification)
         ? BackNotification.fromJSON(object.back_notification)
+        : undefined,
+      restart_remote_device: isSet(object.restart_remote_device)
+        ? globalThis.Boolean(object.restart_remote_device)
+        : undefined,
+      uac: isSet(object.uac) ? globalThis.Boolean(object.uac) : undefined,
+      foreground_window_elevated: isSet(object.foreground_window_elevated)
+        ? globalThis.Boolean(object.foreground_window_elevated)
+        : undefined,
+      stop_service: isSet(object.stop_service) ? globalThis.Boolean(object.stop_service) : undefined,
+      elevation_request: isSet(object.elevation_request)
+        ? ElevationRequest.fromJSON(object.elevation_request)
+        : undefined,
+      elevation_response: isSet(object.elevation_response) ? globalThis.String(object.elevation_response) : undefined,
+      portable_service_running: isSet(object.portable_service_running)
+        ? globalThis.Boolean(object.portable_service_running)
+        : undefined,
+      switch_sides_request: isSet(object.switch_sides_request)
+        ? SwitchSidesRequest.fromJSON(object.switch_sides_request)
+        : undefined,
+      switch_back: isSet(object.switch_back) ? SwitchBack.fromJSON(object.switch_back) : undefined,
+      change_resolution: isSet(object.change_resolution) ? Resolution.fromJSON(object.change_resolution) : undefined,
+      plugin_request: isSet(object.plugin_request) ? PluginRequest.fromJSON(object.plugin_request) : undefined,
+      plugin_failure: isSet(object.plugin_failure) ? PluginFailure.fromJSON(object.plugin_failure) : undefined,
+      full_speed_fps: isSet(object.full_speed_fps) ? globalThis.Number(object.full_speed_fps) : undefined,
+      auto_adjust_fps: isSet(object.auto_adjust_fps) ? globalThis.Number(object.auto_adjust_fps) : undefined,
+      client_record_status: isSet(object.client_record_status)
+        ? globalThis.Boolean(object.client_record_status)
+        : undefined,
+      capture_displays: isSet(object.capture_displays) ? CaptureDisplays.fromJSON(object.capture_displays) : undefined,
+      refresh_video_display: isSet(object.refresh_video_display)
+        ? globalThis.Number(object.refresh_video_display)
+        : undefined,
+      toggle_virtual_display: isSet(object.toggle_virtual_display)
+        ? ToggleVirtualDisplay.fromJSON(object.toggle_virtual_display)
+        : undefined,
+      toggle_privacy_mode: isSet(object.toggle_privacy_mode)
+        ? TogglePrivacyMode.fromJSON(object.toggle_privacy_mode)
+        : undefined,
+      supported_encoding: isSet(object.supported_encoding)
+        ? SupportedEncoding.fromJSON(object.supported_encoding)
+        : undefined,
+      selected_sid: isSet(object.selected_sid) ? globalThis.Number(object.selected_sid) : undefined,
+      change_display_resolution: isSet(object.change_display_resolution)
+        ? DisplayResolution.fromJSON(object.change_display_resolution)
+        : undefined,
+      message_query: isSet(object.message_query) ? MessageQuery.fromJSON(object.message_query) : undefined,
+      follow_current_display: isSet(object.follow_current_display)
+        ? globalThis.Number(object.follow_current_display)
         : undefined,
     };
   },
@@ -7548,6 +12244,78 @@ export const Misc: MessageFns<Misc> = {
     if (message.back_notification !== undefined) {
       obj.back_notification = BackNotification.toJSON(message.back_notification);
     }
+    if (message.restart_remote_device !== undefined) {
+      obj.restart_remote_device = message.restart_remote_device;
+    }
+    if (message.uac !== undefined) {
+      obj.uac = message.uac;
+    }
+    if (message.foreground_window_elevated !== undefined) {
+      obj.foreground_window_elevated = message.foreground_window_elevated;
+    }
+    if (message.stop_service !== undefined) {
+      obj.stop_service = message.stop_service;
+    }
+    if (message.elevation_request !== undefined) {
+      obj.elevation_request = ElevationRequest.toJSON(message.elevation_request);
+    }
+    if (message.elevation_response !== undefined) {
+      obj.elevation_response = message.elevation_response;
+    }
+    if (message.portable_service_running !== undefined) {
+      obj.portable_service_running = message.portable_service_running;
+    }
+    if (message.switch_sides_request !== undefined) {
+      obj.switch_sides_request = SwitchSidesRequest.toJSON(message.switch_sides_request);
+    }
+    if (message.switch_back !== undefined) {
+      obj.switch_back = SwitchBack.toJSON(message.switch_back);
+    }
+    if (message.change_resolution !== undefined) {
+      obj.change_resolution = Resolution.toJSON(message.change_resolution);
+    }
+    if (message.plugin_request !== undefined) {
+      obj.plugin_request = PluginRequest.toJSON(message.plugin_request);
+    }
+    if (message.plugin_failure !== undefined) {
+      obj.plugin_failure = PluginFailure.toJSON(message.plugin_failure);
+    }
+    if (message.full_speed_fps !== undefined) {
+      obj.full_speed_fps = Math.round(message.full_speed_fps);
+    }
+    if (message.auto_adjust_fps !== undefined) {
+      obj.auto_adjust_fps = Math.round(message.auto_adjust_fps);
+    }
+    if (message.client_record_status !== undefined) {
+      obj.client_record_status = message.client_record_status;
+    }
+    if (message.capture_displays !== undefined) {
+      obj.capture_displays = CaptureDisplays.toJSON(message.capture_displays);
+    }
+    if (message.refresh_video_display !== undefined) {
+      obj.refresh_video_display = Math.round(message.refresh_video_display);
+    }
+    if (message.toggle_virtual_display !== undefined) {
+      obj.toggle_virtual_display = ToggleVirtualDisplay.toJSON(message.toggle_virtual_display);
+    }
+    if (message.toggle_privacy_mode !== undefined) {
+      obj.toggle_privacy_mode = TogglePrivacyMode.toJSON(message.toggle_privacy_mode);
+    }
+    if (message.supported_encoding !== undefined) {
+      obj.supported_encoding = SupportedEncoding.toJSON(message.supported_encoding);
+    }
+    if (message.selected_sid !== undefined) {
+      obj.selected_sid = Math.round(message.selected_sid);
+    }
+    if (message.change_display_resolution !== undefined) {
+      obj.change_display_resolution = DisplayResolution.toJSON(message.change_display_resolution);
+    }
+    if (message.message_query !== undefined) {
+      obj.message_query = MessageQuery.toJSON(message.message_query);
+    }
+    if (message.follow_current_display !== undefined) {
+      obj.follow_current_display = Math.round(message.follow_current_display);
+    }
     return obj;
   },
 
@@ -7577,6 +12345,428 @@ export const Misc: MessageFns<Misc> = {
     message.back_notification = (object.back_notification !== undefined && object.back_notification !== null)
       ? BackNotification.fromPartial(object.back_notification)
       : undefined;
+    message.restart_remote_device = object.restart_remote_device ?? undefined;
+    message.uac = object.uac ?? undefined;
+    message.foreground_window_elevated = object.foreground_window_elevated ?? undefined;
+    message.stop_service = object.stop_service ?? undefined;
+    message.elevation_request = (object.elevation_request !== undefined && object.elevation_request !== null)
+      ? ElevationRequest.fromPartial(object.elevation_request)
+      : undefined;
+    message.elevation_response = object.elevation_response ?? undefined;
+    message.portable_service_running = object.portable_service_running ?? undefined;
+    message.switch_sides_request = (object.switch_sides_request !== undefined && object.switch_sides_request !== null)
+      ? SwitchSidesRequest.fromPartial(object.switch_sides_request)
+      : undefined;
+    message.switch_back = (object.switch_back !== undefined && object.switch_back !== null)
+      ? SwitchBack.fromPartial(object.switch_back)
+      : undefined;
+    message.change_resolution = (object.change_resolution !== undefined && object.change_resolution !== null)
+      ? Resolution.fromPartial(object.change_resolution)
+      : undefined;
+    message.plugin_request = (object.plugin_request !== undefined && object.plugin_request !== null)
+      ? PluginRequest.fromPartial(object.plugin_request)
+      : undefined;
+    message.plugin_failure = (object.plugin_failure !== undefined && object.plugin_failure !== null)
+      ? PluginFailure.fromPartial(object.plugin_failure)
+      : undefined;
+    message.full_speed_fps = object.full_speed_fps ?? undefined;
+    message.auto_adjust_fps = object.auto_adjust_fps ?? undefined;
+    message.client_record_status = object.client_record_status ?? undefined;
+    message.capture_displays = (object.capture_displays !== undefined && object.capture_displays !== null)
+      ? CaptureDisplays.fromPartial(object.capture_displays)
+      : undefined;
+    message.refresh_video_display = object.refresh_video_display ?? undefined;
+    message.toggle_virtual_display =
+      (object.toggle_virtual_display !== undefined && object.toggle_virtual_display !== null)
+        ? ToggleVirtualDisplay.fromPartial(object.toggle_virtual_display)
+        : undefined;
+    message.toggle_privacy_mode = (object.toggle_privacy_mode !== undefined && object.toggle_privacy_mode !== null)
+      ? TogglePrivacyMode.fromPartial(object.toggle_privacy_mode)
+      : undefined;
+    message.supported_encoding = (object.supported_encoding !== undefined && object.supported_encoding !== null)
+      ? SupportedEncoding.fromPartial(object.supported_encoding)
+      : undefined;
+    message.selected_sid = object.selected_sid ?? undefined;
+    message.change_display_resolution =
+      (object.change_display_resolution !== undefined && object.change_display_resolution !== null)
+        ? DisplayResolution.fromPartial(object.change_display_resolution)
+        : undefined;
+    message.message_query = (object.message_query !== undefined && object.message_query !== null)
+      ? MessageQuery.fromPartial(object.message_query)
+      : undefined;
+    message.follow_current_display = object.follow_current_display ?? undefined;
+    return message;
+  },
+};
+
+function createBaseVoiceCallRequest(): VoiceCallRequest {
+  return { req_timestamp: 0, is_connect: false };
+}
+
+export const VoiceCallRequest: MessageFns<VoiceCallRequest> = {
+  encode(message: VoiceCallRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.req_timestamp !== 0) {
+      writer.uint32(8).int64(message.req_timestamp);
+    }
+    if (message.is_connect !== false) {
+      writer.uint32(16).bool(message.is_connect);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoiceCallRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseVoiceCallRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.req_timestamp = longToNumber(reader.int64());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.is_connect = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): VoiceCallRequest {
+    return {
+      req_timestamp: isSet(object.req_timestamp) ? globalThis.Number(object.req_timestamp) : 0,
+      is_connect: isSet(object.is_connect) ? globalThis.Boolean(object.is_connect) : false,
+    };
+  },
+
+  toJSON(message: VoiceCallRequest): unknown {
+    const obj: any = {};
+    if (message.req_timestamp !== 0) {
+      obj.req_timestamp = Math.round(message.req_timestamp);
+    }
+    if (message.is_connect !== false) {
+      obj.is_connect = message.is_connect;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<VoiceCallRequest>, I>>(base?: I): VoiceCallRequest {
+    return VoiceCallRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoiceCallRequest>, I>>(object: I): VoiceCallRequest {
+    const message = createBaseVoiceCallRequest();
+    message.req_timestamp = object.req_timestamp ?? 0;
+    message.is_connect = object.is_connect ?? false;
+    return message;
+  },
+};
+
+function createBaseVoiceCallResponse(): VoiceCallResponse {
+  return { accepted: false, req_timestamp: 0, ack_timestamp: 0 };
+}
+
+export const VoiceCallResponse: MessageFns<VoiceCallResponse> = {
+  encode(message: VoiceCallResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.accepted !== false) {
+      writer.uint32(8).bool(message.accepted);
+    }
+    if (message.req_timestamp !== 0) {
+      writer.uint32(16).int64(message.req_timestamp);
+    }
+    if (message.ack_timestamp !== 0) {
+      writer.uint32(24).int64(message.ack_timestamp);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoiceCallResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseVoiceCallResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.accepted = reader.bool();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.req_timestamp = longToNumber(reader.int64());
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.ack_timestamp = longToNumber(reader.int64());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): VoiceCallResponse {
+    return {
+      accepted: isSet(object.accepted) ? globalThis.Boolean(object.accepted) : false,
+      req_timestamp: isSet(object.req_timestamp) ? globalThis.Number(object.req_timestamp) : 0,
+      ack_timestamp: isSet(object.ack_timestamp) ? globalThis.Number(object.ack_timestamp) : 0,
+    };
+  },
+
+  toJSON(message: VoiceCallResponse): unknown {
+    const obj: any = {};
+    if (message.accepted !== false) {
+      obj.accepted = message.accepted;
+    }
+    if (message.req_timestamp !== 0) {
+      obj.req_timestamp = Math.round(message.req_timestamp);
+    }
+    if (message.ack_timestamp !== 0) {
+      obj.ack_timestamp = Math.round(message.ack_timestamp);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<VoiceCallResponse>, I>>(base?: I): VoiceCallResponse {
+    return VoiceCallResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoiceCallResponse>, I>>(object: I): VoiceCallResponse {
+    const message = createBaseVoiceCallResponse();
+    message.accepted = object.accepted ?? false;
+    message.req_timestamp = object.req_timestamp ?? 0;
+    message.ack_timestamp = object.ack_timestamp ?? 0;
+    return message;
+  },
+};
+
+function createBaseScreenshotRequest(): ScreenshotRequest {
+  return { display: 0, sid: "" };
+}
+
+export const ScreenshotRequest: MessageFns<ScreenshotRequest> = {
+  encode(message: ScreenshotRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.display !== 0) {
+      writer.uint32(8).int32(message.display);
+    }
+    if (message.sid !== "") {
+      writer.uint32(18).string(message.sid);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScreenshotRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseScreenshotRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.display = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.sid = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ScreenshotRequest {
+    return {
+      display: isSet(object.display) ? globalThis.Number(object.display) : 0,
+      sid: isSet(object.sid) ? globalThis.String(object.sid) : "",
+    };
+  },
+
+  toJSON(message: ScreenshotRequest): unknown {
+    const obj: any = {};
+    if (message.display !== 0) {
+      obj.display = Math.round(message.display);
+    }
+    if (message.sid !== "") {
+      obj.sid = message.sid;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScreenshotRequest>, I>>(base?: I): ScreenshotRequest {
+    return ScreenshotRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScreenshotRequest>, I>>(object: I): ScreenshotRequest {
+    const message = createBaseScreenshotRequest();
+    message.display = object.display ?? 0;
+    message.sid = object.sid ?? "";
+    return message;
+  },
+};
+
+function createBaseScreenshotResponse(): ScreenshotResponse {
+  return { sid: "", msg: "", data: new Uint8Array(0) };
+}
+
+export const ScreenshotResponse: MessageFns<ScreenshotResponse> = {
+  encode(message: ScreenshotResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sid !== "") {
+      writer.uint32(10).string(message.sid);
+    }
+    if (message.msg !== "") {
+      writer.uint32(18).string(message.msg);
+    }
+    if (message.data.length !== 0) {
+      writer.uint32(26).bytes(message.data);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScreenshotResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseScreenshotResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.sid = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.msg = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.data = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ScreenshotResponse {
+    return {
+      sid: isSet(object.sid) ? globalThis.String(object.sid) : "",
+      msg: isSet(object.msg) ? globalThis.String(object.msg) : "",
+      data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0),
+    };
+  },
+
+  toJSON(message: ScreenshotResponse): unknown {
+    const obj: any = {};
+    if (message.sid !== "") {
+      obj.sid = message.sid;
+    }
+    if (message.msg !== "") {
+      obj.msg = message.msg;
+    }
+    if (message.data.length !== 0) {
+      obj.data = base64FromBytes(message.data);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScreenshotResponse>, I>>(base?: I): ScreenshotResponse {
+    return ScreenshotResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScreenshotResponse>, I>>(object: I): ScreenshotResponse {
+    const message = createBaseScreenshotResponse();
+    message.sid = object.sid ?? "";
+    message.msg = object.msg ?? "";
+    message.data = object.data ?? new Uint8Array(0);
     return message;
   },
 };
@@ -7601,6 +12791,16 @@ function createBaseMessage(): Message {
     file_response: undefined,
     misc: undefined,
     cliprdr: undefined,
+    message_box: undefined,
+    switch_sides_response: undefined,
+    voice_call_request: undefined,
+    voice_call_response: undefined,
+    peer_info: undefined,
+    pointer_device_event: undefined,
+    auth_2fa: undefined,
+    multi_clipboards: undefined,
+    screenshot_request: undefined,
+    screenshot_response: undefined,
   };
 }
 
@@ -7659,6 +12859,36 @@ export const Message: MessageFns<Message> = {
     }
     if (message.cliprdr !== undefined) {
       Cliprdr.encode(message.cliprdr, writer.uint32(162).fork()).join();
+    }
+    if (message.message_box !== undefined) {
+      MessageBox.encode(message.message_box, writer.uint32(170).fork()).join();
+    }
+    if (message.switch_sides_response !== undefined) {
+      SwitchSidesResponse.encode(message.switch_sides_response, writer.uint32(178).fork()).join();
+    }
+    if (message.voice_call_request !== undefined) {
+      VoiceCallRequest.encode(message.voice_call_request, writer.uint32(186).fork()).join();
+    }
+    if (message.voice_call_response !== undefined) {
+      VoiceCallResponse.encode(message.voice_call_response, writer.uint32(194).fork()).join();
+    }
+    if (message.peer_info !== undefined) {
+      PeerInfo.encode(message.peer_info, writer.uint32(202).fork()).join();
+    }
+    if (message.pointer_device_event !== undefined) {
+      PointerDeviceEvent.encode(message.pointer_device_event, writer.uint32(210).fork()).join();
+    }
+    if (message.auth_2fa !== undefined) {
+      Auth2FA.encode(message.auth_2fa, writer.uint32(218).fork()).join();
+    }
+    if (message.multi_clipboards !== undefined) {
+      MultiClipboards.encode(message.multi_clipboards, writer.uint32(226).fork()).join();
+    }
+    if (message.screenshot_request !== undefined) {
+      ScreenshotRequest.encode(message.screenshot_request, writer.uint32(234).fork()).join();
+    }
+    if (message.screenshot_response !== undefined) {
+      ScreenshotResponse.encode(message.screenshot_response, writer.uint32(242).fork()).join();
     }
     return writer;
   },
@@ -7820,6 +13050,86 @@ export const Message: MessageFns<Message> = {
             message.cliprdr = Cliprdr.decode(reader, reader.uint32());
             continue;
           }
+          case 21: {
+            if (tag !== 170) {
+              break;
+            }
+
+            message.message_box = MessageBox.decode(reader, reader.uint32());
+            continue;
+          }
+          case 22: {
+            if (tag !== 178) {
+              break;
+            }
+
+            message.switch_sides_response = SwitchSidesResponse.decode(reader, reader.uint32());
+            continue;
+          }
+          case 23: {
+            if (tag !== 186) {
+              break;
+            }
+
+            message.voice_call_request = VoiceCallRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 24: {
+            if (tag !== 194) {
+              break;
+            }
+
+            message.voice_call_response = VoiceCallResponse.decode(reader, reader.uint32());
+            continue;
+          }
+          case 25: {
+            if (tag !== 202) {
+              break;
+            }
+
+            message.peer_info = PeerInfo.decode(reader, reader.uint32());
+            continue;
+          }
+          case 26: {
+            if (tag !== 210) {
+              break;
+            }
+
+            message.pointer_device_event = PointerDeviceEvent.decode(reader, reader.uint32());
+            continue;
+          }
+          case 27: {
+            if (tag !== 218) {
+              break;
+            }
+
+            message.auth_2fa = Auth2FA.decode(reader, reader.uint32());
+            continue;
+          }
+          case 28: {
+            if (tag !== 226) {
+              break;
+            }
+
+            message.multi_clipboards = MultiClipboards.decode(reader, reader.uint32());
+            continue;
+          }
+          case 29: {
+            if (tag !== 234) {
+              break;
+            }
+
+            message.screenshot_request = ScreenshotRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 30: {
+            if (tag !== 242) {
+              break;
+            }
+
+            message.screenshot_response = ScreenshotResponse.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7852,6 +13162,28 @@ export const Message: MessageFns<Message> = {
       file_response: isSet(object.file_response) ? FileResponse.fromJSON(object.file_response) : undefined,
       misc: isSet(object.misc) ? Misc.fromJSON(object.misc) : undefined,
       cliprdr: isSet(object.cliprdr) ? Cliprdr.fromJSON(object.cliprdr) : undefined,
+      message_box: isSet(object.message_box) ? MessageBox.fromJSON(object.message_box) : undefined,
+      switch_sides_response: isSet(object.switch_sides_response)
+        ? SwitchSidesResponse.fromJSON(object.switch_sides_response)
+        : undefined,
+      voice_call_request: isSet(object.voice_call_request)
+        ? VoiceCallRequest.fromJSON(object.voice_call_request)
+        : undefined,
+      voice_call_response: isSet(object.voice_call_response)
+        ? VoiceCallResponse.fromJSON(object.voice_call_response)
+        : undefined,
+      peer_info: isSet(object.peer_info) ? PeerInfo.fromJSON(object.peer_info) : undefined,
+      pointer_device_event: isSet(object.pointer_device_event)
+        ? PointerDeviceEvent.fromJSON(object.pointer_device_event)
+        : undefined,
+      auth_2fa: isSet(object.auth_2fa) ? Auth2FA.fromJSON(object.auth_2fa) : undefined,
+      multi_clipboards: isSet(object.multi_clipboards) ? MultiClipboards.fromJSON(object.multi_clipboards) : undefined,
+      screenshot_request: isSet(object.screenshot_request)
+        ? ScreenshotRequest.fromJSON(object.screenshot_request)
+        : undefined,
+      screenshot_response: isSet(object.screenshot_response)
+        ? ScreenshotResponse.fromJSON(object.screenshot_response)
+        : undefined,
     };
   },
 
@@ -7911,6 +13243,36 @@ export const Message: MessageFns<Message> = {
     if (message.cliprdr !== undefined) {
       obj.cliprdr = Cliprdr.toJSON(message.cliprdr);
     }
+    if (message.message_box !== undefined) {
+      obj.message_box = MessageBox.toJSON(message.message_box);
+    }
+    if (message.switch_sides_response !== undefined) {
+      obj.switch_sides_response = SwitchSidesResponse.toJSON(message.switch_sides_response);
+    }
+    if (message.voice_call_request !== undefined) {
+      obj.voice_call_request = VoiceCallRequest.toJSON(message.voice_call_request);
+    }
+    if (message.voice_call_response !== undefined) {
+      obj.voice_call_response = VoiceCallResponse.toJSON(message.voice_call_response);
+    }
+    if (message.peer_info !== undefined) {
+      obj.peer_info = PeerInfo.toJSON(message.peer_info);
+    }
+    if (message.pointer_device_event !== undefined) {
+      obj.pointer_device_event = PointerDeviceEvent.toJSON(message.pointer_device_event);
+    }
+    if (message.auth_2fa !== undefined) {
+      obj.auth_2fa = Auth2FA.toJSON(message.auth_2fa);
+    }
+    if (message.multi_clipboards !== undefined) {
+      obj.multi_clipboards = MultiClipboards.toJSON(message.multi_clipboards);
+    }
+    if (message.screenshot_request !== undefined) {
+      obj.screenshot_request = ScreenshotRequest.toJSON(message.screenshot_request);
+    }
+    if (message.screenshot_response !== undefined) {
+      obj.screenshot_response = ScreenshotResponse.toJSON(message.screenshot_response);
+    }
     return obj;
   },
 
@@ -7967,6 +13329,37 @@ export const Message: MessageFns<Message> = {
     message.cliprdr = (object.cliprdr !== undefined && object.cliprdr !== null)
       ? Cliprdr.fromPartial(object.cliprdr)
       : undefined;
+    message.message_box = (object.message_box !== undefined && object.message_box !== null)
+      ? MessageBox.fromPartial(object.message_box)
+      : undefined;
+    message.switch_sides_response =
+      (object.switch_sides_response !== undefined && object.switch_sides_response !== null)
+        ? SwitchSidesResponse.fromPartial(object.switch_sides_response)
+        : undefined;
+    message.voice_call_request = (object.voice_call_request !== undefined && object.voice_call_request !== null)
+      ? VoiceCallRequest.fromPartial(object.voice_call_request)
+      : undefined;
+    message.voice_call_response = (object.voice_call_response !== undefined && object.voice_call_response !== null)
+      ? VoiceCallResponse.fromPartial(object.voice_call_response)
+      : undefined;
+    message.peer_info = (object.peer_info !== undefined && object.peer_info !== null)
+      ? PeerInfo.fromPartial(object.peer_info)
+      : undefined;
+    message.pointer_device_event = (object.pointer_device_event !== undefined && object.pointer_device_event !== null)
+      ? PointerDeviceEvent.fromPartial(object.pointer_device_event)
+      : undefined;
+    message.auth_2fa = (object.auth_2fa !== undefined && object.auth_2fa !== null)
+      ? Auth2FA.fromPartial(object.auth_2fa)
+      : undefined;
+    message.multi_clipboards = (object.multi_clipboards !== undefined && object.multi_clipboards !== null)
+      ? MultiClipboards.fromPartial(object.multi_clipboards)
+      : undefined;
+    message.screenshot_request = (object.screenshot_request !== undefined && object.screenshot_request !== null)
+      ? ScreenshotRequest.fromPartial(object.screenshot_request)
+      : undefined;
+    message.screenshot_response = (object.screenshot_response !== undefined && object.screenshot_response !== null)
+      ? ScreenshotResponse.fromPartial(object.screenshot_response)
+      : undefined;
     return message;
   },
 };
@@ -7994,6 +13387,10 @@ function base64FromBytes(arr: Uint8Array): string {
     });
     return globalThis.btoa(bin.join(""));
   }
+}
+
+function floatToJson(value: number | null | undefined): number | string | null | undefined {
+  return typeof value === "number" && !globalThis.Number.isFinite(value) ? globalThis.String(value) : value;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;
