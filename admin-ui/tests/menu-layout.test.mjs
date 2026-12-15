@@ -41,7 +41,7 @@ test('menu labels expose localized title attributes for expanded and collapsed t
   assert.match(item, /<span :title="T\(parseRoute\(route\)\.meta\?\.title\) \|\| T\(parseRoute\(route\)\.name\)">/)
 })
 
-test('layout transitions sidebar width quickly, isolates main paint and reacts to locale width', () => {
+test('layout transitions sidebar width quickly, isolates sidebar paint and reacts to locale width', () => {
   const layout = src('layout/index.vue')
   assert.match(layout, /:style="\{'--sideBarWidth': sideBarWidth\}"/)
   assert.match(layout, /computed\(\(\) => appStore\.setting\.locale\.sideBarWidth\)/)
@@ -50,10 +50,13 @@ test('layout transitions sidebar width quickly, isolates main paint and reacts t
   assert.ok(duration >= 0.2 && duration <= 0.25, `transition ${duration}`)
   assert.match(left, /transition:\s*width\s+[\d.]+s\s+ease/)
   assert.match(left, /will-change:\s*width/)
+  assert.match(left, /contain:\s*layout\s+style/)
   assert.match(block(layout, '.app-container'), /min-width:\s*0/)
   const main = block(layout, '.app-main')
   assert.match(main, /min-width:\s*0/)
-  assert.match(main, /contain:\s*layout\s+style/)
+  // Main hosts non-appended dialogs: containment here would make it the
+  // containing block of their position: fixed overlay.
+  assert.doesNotMatch(main, /contain:/)
 })
 
 test('sidebar widths are locale-specific and Russian accommodates compact labels', () => {

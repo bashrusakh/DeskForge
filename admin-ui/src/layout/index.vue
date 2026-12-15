@@ -83,6 +83,7 @@
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  contain: layout style;
   transition: width 0.22s ease;
   will-change: width;
   border-right: 1px solid var(--color-border);
@@ -98,7 +99,6 @@
   padding: var(--spacing-page);
   background: transparent;
   min-width: 0;
-  contain: layout style;
 }
 
 @media (max-width: 768px) {
