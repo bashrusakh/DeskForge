@@ -40,10 +40,12 @@ test('typography scale tokens drive header and section typography', () => {
   assert.match(h1, /font-size:\s*var\(--font-size-h1\)/)
   assert.doesNotMatch(h1, /clamp\(/)
   const subtitle = rule(header, 'p')
+  assert.match(subtitle, /max-width:\s*100%/)
   assert.match(subtitle, /color:\s*var\(--color-muted\)/)
   assert.match(subtitle, /font-size:\s*var\(--font-size-secondary\)/)
   assert.match(subtitle, /text-overflow:\s*ellipsis/)
   assert.match(subtitle, /white-space:\s*nowrap/)
+  assert.match(header, /<p v-if="subtitle" :title="subtitle">/)
 
   const section = src('components/ui/PageSection.vue')
   assert.match(rule(section, '.page-section__title'), /font-size:\s*var\(--font-size-section\)/)
@@ -76,6 +78,8 @@ test('light and dark tokens override Element Plus surfaces, inputs and tables', 
     }
     assert.match(scope, /--color-input-bg:/)
     assert.match(scope, /--color-input-border:/)
+    assert.match(scope, /--color-tooltip-bg:/)
+    assert.match(scope, /--color-tooltip-text:/)
     assert.match(scope, /--el-input-bg-color:\s*var\(--color-input-bg\)/)
     assert.match(scope, /--el-input-border-color:\s*var\(--color-input-border\)/)
     assert.match(scope, /--el-border-color:\s*var\(--color-/)
@@ -85,6 +89,11 @@ test('light and dark tokens override Element Plus surfaces, inputs and tables', 
     assert.match(scope, /--el-drawer-bg-color:\s*var\(--color-surface\)/)
     assert.match(scope, /--el-pagination-bg-color:\s*var\(--color-surface\)/)
   }
+  assert.notEqual(value(root, '--color-tooltip-bg'), value(dark, '--color-tooltip-bg'))
+  assert.notEqual(value(root, '--color-tooltip-bg'), value(root, '--color-tooltip-text'))
+  assert.notEqual(value(dark, '--color-tooltip-bg'), value(dark, '--color-tooltip-text'))
+  assert.match(style, /\.el-popper\.is-dark,\s*\.el-popper\.is-dark\.el-tooltip\s*\{[^}]*background:\s*var\(--color-tooltip-bg\)[^}]*color:\s*var\(--color-tooltip-text\)/)
+  assert.match(style, /\.el-popper\.is-dark > \.el-popper__arrow::before,\s*\.el-popper\.is-dark\.el-tooltip > \.el-popper__arrow::before\s*\{[^}]*background:\s*var\(--color-tooltip-bg\)[^}]*border-color:\s*var\(--color-tooltip-bg\)/)
 
   const thead = rule(style, '.el-table thead')
   assert.doesNotMatch(thead, /text-transform:\s*uppercase/)
@@ -105,7 +114,7 @@ test('prose labels use UI type while code, IDs and IPs keep mono', () => {
     ['components/dashboard/ServerHealth.vue', '.bw-footnote'],
     ['layout/components/aside.vue', '.brand-subtitle'],
     ['views/audit/fileList.vue', '.file-info-size'],
-    ['views/index/index.vue', '.panel-kicker'],
+    ['views/index/index.vue', '.quick-actions-label'],
     ['views/login/login.vue', '.visual-kicker'],
     ['views/register/index.vue', '.visual-kicker'],
     ['views/oauth/login.vue', '.card-kicker'],
@@ -148,7 +157,7 @@ test('decorative uppercase is removed from labels and table headers', () => {
     ['views/register/index.vue', 'span'],
     ['views/oauth/login.vue', '.card-kicker'],
     ['views/oauth/bind.vue', '.card-kicker'],
-    ['views/index/index.vue', '.panel-kicker'],
+    ['views/index/index.vue', '.quick-actions-label'],
   ]) {
     assert.doesNotMatch(rule(src(path), selector), /text-transform:\s*uppercase/, `${path} ${selector}`)
   }

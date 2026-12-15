@@ -1,7 +1,10 @@
 <template>
   <el-card class="simple-card" shadow="never">
     <template #header>
-      <div class="card-header"><span>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</span></div>
+      <div class="card-header">
+        <span class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</span>
+        <span class="card-tech">{{ name }}</span>
+      </div>
     </template>
     <p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p>
     <el-form @submit.prevent="save">

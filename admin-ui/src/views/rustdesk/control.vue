@@ -24,14 +24,14 @@
               {{ T('RuntimeSettingsWarning') }}
             </template>
           </el-alert>
-          <el-space wrap :aria-busy="checkingCapabilities">
+          <div class="command-card-grid" :aria-busy="checkingCapabilities">
             <RelayServers :can-send="canSendIdServerCmd"/>
             <alwaysUseRelay :can-send="canSendIdServerCmd"/>
             <mustLogin :can-send="canControlMustLogin&&canSendIdServerCmd"/>
             <usage :can-send="canSendRelayServerCmd"/>
             <blocklist :can-send="canSendRelayServerCmd"/>
             <blacklist :can-send="canSendRelayServerCmd"/>
-          </el-space>
+          </div>
         </page-section>
 
 
@@ -374,10 +374,13 @@
 </script>
 
 <style scoped lang="scss">
-.simple-card {
-  min-width: 300px;
-  margin: 10px;
-  min-height: 300px;
+.command-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 16px;
+  align-items: stretch;
+  min-width: 0;
 }
 
 .server-command-tabs {

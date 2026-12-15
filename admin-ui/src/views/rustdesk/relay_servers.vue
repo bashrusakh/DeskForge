@@ -2,7 +2,8 @@
   <el-card class="simple-card" shadow="never">
     <template #header>
       <div class="card-header">
-        <span>{{ T('CommandRelayServers') }}</span>
+        <span class="card-title">{{ T('CommandRelayServers') }}</span>
+        <span class="card-tech">RELAY_SERVERS</span>
       </div>
     </template>
     <p>{{ T('CommandRelayServersHelp') }}</p>
