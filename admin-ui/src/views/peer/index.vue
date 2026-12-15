@@ -646,7 +646,7 @@
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
-    return [statusCol, ...dynamicCols, { label: T('Actions'), type: 'actions', slot: 'rowActions', fixed: appStore.setting.isMobile ? false : 'right' }].map(deviceColumnWidth)
+    return [statusCol, ...dynamicCols, { label: T('Actions'), type: 'actions', slot: 'rowActions' }].map(deviceColumnWidth)
   })
   watch(() => visibleColumns.value.filter(c => c.visible).map(c => c.name).join('|'), () => {
     if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })

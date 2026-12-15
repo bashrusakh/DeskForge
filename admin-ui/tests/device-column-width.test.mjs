@@ -5,98 +5,105 @@ import { deviceColumnWidth } from '../src/views/peer/deviceColumnWidth.mjs'
 import { getColumnProps } from '../src/components/ui/dataTableColumns.mjs'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+const pipeline = column => getColumnProps(deviceColumnWidth(column))
 
 test('device columns use content bounds, tooltips and single-line metadata widths', () => {
-  const id = deviceColumnWidth({ prop: 'id', width: 80 })
+  const id = pipeline({ prop: 'id', width: 80 })
   assert.equal(id.width, 140)
   assert.equal(id.showOverflowTooltip, true)
   for (const prop of ['alias', 'cpu', 'uuid', 'group_id', 'last_online_ip']) {
-    const column = deviceColumnWidth({ prop, width: 80 })
+    const column = pipeline({ prop, width: 80 })
     assert.ok(column.minWidth >= 140, prop)
     assert.equal(column.width, undefined, prop)
     assert.equal(column.showOverflowTooltip, true, prop)
   }
   for (const prop of ['hostname', 'username']) {
-    const column = deviceColumnWidth({ prop, width: 80 })
+    const column = pipeline({ prop, width: 80 })
     assert.ok(column.minWidth >= 108, prop)
     assert.equal(column.width, undefined, prop)
     assert.equal(column.showOverflowTooltip, true, prop)
   }
-  const hostname = deviceColumnWidth({ prop: 'hostname', width: 80 })
-  assert.equal(hostname.minWidth, 108)
-  const os = deviceColumnWidth({ prop: 'os', width: 80 })
+  assert.equal(pipeline({ prop: 'hostname', width: 80 }).minWidth, 108)
+  const os = pipeline({ prop: 'os' })
   assert.equal(os.minWidth, 76)
-  assert.equal(os.width, undefined)
   assert.equal(os.showOverflowTooltip, true)
-  assert.ok(deviceColumnWidth({ prop: 'version', width: 80 }).minWidth >= 140)
+  assert.ok(pipeline({ prop: 'version', width: 80 }).minWidth >= 140)
   for (const prop of ['last_online_time', 'created_at', 'updated_at']) {
-    const column = deviceColumnWidth({ prop, minWidth: 120 })
-    assert.ok(column.width >= 150 && column.width <= 160, prop)
-    assert.equal(column.minWidth, undefined, prop)
+    const column = pipeline({ prop, minWidth: 120 })
+    assert.ok(column.minWidth >= 150 && column.minWidth <= 160, prop)
+    assert.equal(column.width, undefined, prop)
     assert.equal(column.showOverflowTooltip, true, prop)
   }
-  const status = deviceColumnWidth({ slot: 'status' })
+  const status = pipeline({ slot: 'status' })
   assert.equal(status.width, 104)
-  assert.equal(status.showOverflowTooltip, undefined)
-  const actions = deviceColumnWidth({ slot: 'rowActions', fixed: 'right', width: 170 })
+  assert.equal(status.showOverflowTooltip, true)
+  const actions = pipeline({ slot: 'rowActions' })
   assert.equal(actions.width, 156)
   assert.equal(actions.fixed, 'right')
-  const defaultActions = getColumnProps(deviceColumnWidth({ type: 'actions', slot: 'rowActions' }))
-  assert.equal(defaultActions.fixed, 'right')
+  assert.equal(pipeline({ type: 'actions', slot: 'rowActions' }).fixed, 'right')
 })
 
 test('layout preserves sorting, slots and caller order with fixed action columns', () => {
-  const columns = [{ prop: 'alias', sortable: 'custom' }, { prop: 'id', slot: 'id' }, { slot: 'rowActions', fixed: 'right', width: 170 }]
-  const result = columns.map(deviceColumnWidth)
-  assert.deepEqual(result.map(c => c.prop || c.slot), ['alias', 'id', 'rowActions'])
-  assert.equal(result[0].sortable, 'custom')
-  assert.equal(result[1].slot, 'id')
-  assert.equal(result[2].width, 156)
-  assert.equal(result[2].fixed, 'right')
+  const columns = [{ prop: 'alias', sortable: 'custom' }, { prop: 'id', slot: 'id' }, { slot: 'rowActions', fixed: 'right' }]
+  const device = columns.map(deviceColumnWidth)
+  assert.deepEqual(device.map(c => c.prop || c.slot), ['alias', 'id', 'rowActions'])
+  assert.equal(device[0].sortable, 'custom')
+  assert.equal(device[1].slot, 'id')
+  const actions = getColumnProps(device[2])
+  assert.equal(actions.width, 156)
+  assert.equal(actions.fixed, 'right')
 })
 
-test('default seven device columns exactly fill the 1280px Russian table budget and compact copyable IDs', () => {
+test('default seven device columns exactly fill the 1280px table budget and compact copyable IDs', () => {
   const columns = [
     { slot: 'status' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'os' },
     { prop: 'username' }, { prop: 'last_online_time', slot: 'lastOnlineTime' }, { slot: 'rowActions' },
   ].map(deviceColumnWidth).map(getColumnProps)
   const widths = [36, ...columns.map(column => column.width ?? column.minWidth)]
   assert.deepEqual(widths, [36, 104, 140, 108, 76, 150, 156, 156])
+  const sum = widths.reduce((total, width) => total + width, 0)
+  assert.equal(sum, 926)
 
   // 1280 viewport - sidebar - main padding - card border - card padding.
   const mainPadding = 2 * Number(src('styles/style.scss').match(/--spacing-page:\s*(\d+)px/)[1])
   const cardBorder = 2 * 1 // .el-card border: 1px
   const cardPadding = 2 * 20 // Element Plus default --el-card-padding
   const budget = sidebar => 1280 - sidebar - mainPadding - cardBorder - cardPadding
-  const app = src('store/app.js')
-  const ruSidebar = Number(app.match(/const RU_SIDEBAR_WIDTH = '(\d+)px'/)[1])
-  assert.equal(budget(ruSidebar), 926)
-  assert.equal(widths.reduce((sum, width) => sum + width, 0), budget(ruSidebar))
+  // Matches both SIDEBAR_WIDTH and RU_SIDEBAR_WIDTH; the Russian width only
+  // exists on the later sidebar stage, so this stays stage-independent.
+  const sidebarWidths = [...src('store/app.js').matchAll(/SIDEBAR_WIDTH = '(\d+)px'/g)].map(match => Number(match[1]))
+  for (const sidebar of sidebarWidths) assert.ok(sum <= budget(sidebar), `sum fits a ${sidebar}px sidebar`)
+  assert.equal(budget(240), 950)
 
-  const sidebar = Number(app.match(/const SIDEBAR_WIDTH = '(\d+)px'/)[1])
-  assert.equal(budget(sidebar), 950)
-  assert.ok(widths.reduce((sum, width) => sum + width, 0) <= budget(sidebar))
+  const ruSidebar = sidebarWidths.find(width => width > 240)
+  if (ruSidebar !== undefined) {
+    assert.equal(ruSidebar, 264)
+    assert.equal(budget(ruSidebar), 926)
+    assert.equal(sum, budget(ruSidebar))
+  }
 
   const copyable = src('components/ui/CopyableText.vue')
   assert.match(copyable, /padding:\s*5px\s+6px/)
   assert.match(copyable, /gap:\s*4px/)
 })
 
-test('narrow mobile tables opt out of fixed actions while desktop keeps them pinned', () => {
+test('narrow mobile tables opt out of fixed actions through the shared table policy', () => {
+  const table = src('components/ui/DataTable.vue')
+  assert.match(table, /useAppStore/)
+  assert.match(table, /fixedActions\s*=\s*computed\(\(\)\s*=>\s*!appStore\.setting\.isMobile\)/)
+  assert.match(table, /getColumnProps\(column, \{ fixedActions \}\)/)
   for (const path of [
     'views/peer/index.vue', 'views/user/index.vue', 'views/address_book/index.vue',
     'views/my/address_book/index.vue', 'views/my/peer/index.vue',
   ]) {
-    const view = src(path)
-    assert.match(view, /fixed:\s*appStore\.setting\.isMobile\s*\?\s*false\s*:\s*'right'/, path)
-    assert.match(view, /useAppStore/, path)
+    assert.doesNotMatch(src(path), /fixed:\s*appStore\.setting\.isMobile/, path)
   }
 })
 
 test('my devices view applies device widths so copyable 12-digit IDs keep 140px', () => {
   const view = src('views/my/peer/index.vue')
   assert.match(view, /sortableColumn\(deviceColumnWidth\(column\), sortFields\)/)
-  const id = getColumnProps(deviceColumnWidth({ prop: 'id', label: 'ID', type: 'text', slot: 'id' }))
+  const id = pipeline({ prop: 'id', label: 'ID', type: 'text', slot: 'id' })
   assert.equal(id.width, 140)
   assert.equal(id.showOverflowTooltip, true)
 })

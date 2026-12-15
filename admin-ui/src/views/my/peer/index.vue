@@ -83,7 +83,7 @@
             { prop: 'alias', label: T('Alias'), type: 'text' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
-            { label: T('Actions'), type: 'actions', slot: 'rowActions', fixed: appStore.setting.isMobile ? false : 'right' }
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(deviceColumnWidth(column), sortFields))"
       >
         <template #status="{ row }">

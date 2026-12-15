@@ -65,7 +65,7 @@
             { prop: 'tags', label: T('Tags'), type: 'tag' },
             { prop: 'alias', label: T('Alias'), type: 'text' },
             { prop: 'peer.version', label: T('Version'), type: 'text' },
-            { label: T('Actions'), type: 'actions', slot: 'rowActions', fixed: appStore.setting.isMobile ? false : 'right' }
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #id="{ row }">
