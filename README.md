@@ -58,3 +58,5 @@ that the component inventory is complete or that the distribution is fully sover
 Based on [rustdesk-server](https://github.com/rustdesk/rustdesk-server) (AGPL-3.0),
 [rustdesk-api](https://github.com/lejianwen/rustdesk-api), and
 [rustdesk-api-web](https://github.com/lejianwen/rustdesk-api-web) (MIT).
+
+<!-- Temporary CI gate policy test: documentation-only change; do not merge. -->
