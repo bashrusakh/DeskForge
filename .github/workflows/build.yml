@@ -20,11 +20,7 @@ on:
       - "!.github/workflows/triage-issue.yml"
       - "!.github/workflows/triage-pr.yml"
       - "!renovate.json"
-      - "!api/**/*_test.go"
-      - "!admin-ui/tests/**"
-      - "!tests/**"
       - "!.github/workflows/merge-readiness.yml"
-      - "api/resources/**/*_test.go"
   # Required checks must run even for documentation-only pull requests.
   pull_request:
   workflow_dispatch:
@@ -462,7 +458,7 @@ jobs:
           case "$current" in true|false) ;; *) exit 1 ;; esac
           echo "current=$current" >> "$GITHUB_OUTPUT"
           if [ "$current" = false ]; then
-            echo "Newer image inputs on main; skipping superseded release before Docker builds."
+            echo "Newer release inputs on main; skipping superseded release before Docker builds."
           fi
 
   publish-image-platform:
