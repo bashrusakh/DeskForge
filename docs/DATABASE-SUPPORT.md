@@ -4,7 +4,7 @@ Supported datastores of the Go API (`api/`, GORM) and how they were verified.
 The Rust ID/relay server keeps its own SQLite database (`db_v2.sqlite3`, sqlx,
 `server/src/peer.rs`) and is not part of this matrix.
 
-Verification date: 2026-12-15 · branch `chore/arch-optimization` (HEAD `42facae`)
+Verification date: 2026-12-15 · branch `chore/arch-optimization` (HEAD `fda794a`; verified at `42facae`)
 Environment: Linux amd64, Go 1.27.5 (`GOTOOLCHAIN=go1.27.5`), Docker 29.10.1.
 Drivers: `api/go.mod` at `42facae`. The runtime matrix below was exercised at
 `d51ae2c` with the previous driver set; PG/MySQL migration + login smoke and the

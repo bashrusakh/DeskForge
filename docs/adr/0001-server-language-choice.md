@@ -65,7 +65,8 @@ These were obtained without changing the language split:
   `go.mod`/`go.work`/`go.work.sum`; the `api` module builds standalone.
 - **npm lockfile:** `admin-ui/package-lock.json` `packages` entries went
   265 → 187 (`29fec83`) → 182 (`f09b2be`, clipboard package replaced by the
-  native API) → 176 (`cbacd9f`) → 190 (`1f627a8`, HEAD; dependency update).
+  native API) → 176 (`cbacd9f`) → 190 (`1f627a8`, dependency update) →
+  177 (`fda794a`, HEAD; dead webclient modules removed).
 - **Dummy DB gone:** `de09a83` converted the four compile-time sqlx macros
   to runtime queries and `dd6bf40` removed the dummy-DB/`DATABASE_URL`
   build steps from CI and the Dockerfile; Rust check/test no longer need a
@@ -107,7 +108,7 @@ they should be replaced by PoC measurements before any decision.
 
 Keep **Option A (Rust + Go)** now. The measured optimization work on this
 branch shows the split's costs shrinking (lockfile 539 → 488 packages, root
-Go workspace removed, npm lock 265 → 190, dummy-DB build steps removed)
+Go workspace removed, npm lock 265 → 177, dummy-DB build steps removed)
 without accepting protocol risk, and neither single-language option has a
 cost profile that justifies a rewrite of the working, client-compatible core.
 
