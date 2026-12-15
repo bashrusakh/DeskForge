@@ -123,6 +123,14 @@ test('migrated list pages use one card with embedded filter bar and footer pagin
   }
 })
 
+test('list footer counts are guarded while loading or errored', () => {
+  for (const path of ['views/user/token.vue', 'views/oauth/index.vue', 'views/address_book/rule.vue']) {
+    const countLine = src(path).split('\n').find(line => line.includes('list-footer__count')) || ''
+    assert.match(countLine, /listRes\.loading \|\| listRes\.error \? '—' : T\('RecordCount'/, path)
+    assert.match(countLine, /count: listRes\.total/, path)
+  }
+})
+
 test('share rules embedded list uses one titled card with footer pagination', () => {
   const text = src('views/address_book/rule.vue')
   assert.equal((text.match(/<page-section\b/g) || []).length, 1)
