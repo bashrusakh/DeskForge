@@ -1,0 +1,101 @@
+name: Temporary sccache write diagnosis
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    if: ${{ github.head_ref == 'test/sccache-write-diagnosis' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read cache usage and count existing sccache entries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/bashrusakh/DeskForge/actions/cache/usage --jq '{active_caches_size_in_bytes,active_caches_count}' || true
+          gh api 'repos/bashrusakh/DeskForge/actions/caches?key=sccache%2F&per_page=1' --jq '{total_count}' || true
+      - name: Create small control cache
+        run: mkdir -p "$RUNNER_TEMP/sccache-control"; printf 'cache-write-control\n' > "$RUNNER_TEMP/sccache-control/probe"
+      - name: Control GitHub cache save
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/sccache-control
+          key: sccache-diagnosis-control-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Control GitHub cache restore
+        id: control
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/sccache-control
+          key: sccache-diagnosis-control-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Report control result
+        env:
+          HIT: ${{ steps.control.outputs.cache-hit }}
+        run: printf 'CONTROL_CACHE_HIT=%s\n' "$HIT"
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
+        id: builder
+      - name: Get scoped cache credentials without logging them
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            const url = process.env.ACTIONS_RESULTS_URL;
+            const token = process.env.ACTIONS_RUNTIME_TOKEN;
+            if (!url || !token) throw new Error('Missing cache credentials');
+            core.setSecret(token);
+            core.exportVariable('DIAG_CACHE_CONFIG', [url, token, 'READ_WRITE', ''].join('\n'));
+      - name: Probe actual Docker backend with two fresh daemons
+        env:
+          BUILDER: ${{ steps.builder.outputs.name }}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/Dockerfile" <<'DOCKER'
+          FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2
+          ARG PROBE_NAMESPACE
+          ARG PROBE_PHASE
+          ARG PROBE_SKIP
+          COPY docker/scripts/rust-sccache.sh /tmp/original.sh
+          RUN --mount=type=secret,id=diag \
+              set -eu; \
+              asset=sccache-v0.21.0-x86_64-unknown-linux-musl; \
+              curl -fsSL --retry 2 "https://github.com/mozilla/sccache/releases/download/v0.21.0/$asset.tar.gz" -o /tmp/sccache.tar.gz; \
+              printf '%s  %s\n' 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80 /tmp/sccache.tar.gz | sha256sum -c -; \
+              tar -xzf /tmp/sccache.tar.gz -C /tmp "$asset/sccache"; \
+              cp "/tmp/$asset/sccache" /usr/local/bin/sccache; \
+              rm -rf /tmp/sccache.tar.gz "/tmp/$asset"; \
+              mkdir -p /tmp/probe; cd /tmp/probe; \
+              printf 'int probe(void) { return 314; }\n' > probe.c; \
+              printf 'pub fn probe() -> u32 { 314 }\n' > probe.rs; \
+              { IFS= read -r url && IFS= read -r token && IFS= read -r mode; } < /run/secrets/diag; \
+              export SCCACHE_DIR=/tmp/diag-cache SCCACHE_ERROR_LOG=/tmp/diag.log SCCACHE_LOG=debug SCCACHE_IGNORE_SERVER_IO_ERROR=1; \
+              export SCCACHE_SKIP_CACHE_CHECK="$PROBE_SKIP"; \
+              echo "DIAG_PHASE=$PROBE_PHASE SKIP_CHECK=$PROBE_SKIP"; \
+              status=0; \
+              ACTIONS_RESULTS_URL="$url" ACTIONS_RUNTIME_TOKEN="$token" SCCACHE_GHA_VERSION="$PROBE_NAMESPACE" SCCACHE_GHA_RW_MODE="$mode" \
+                sccache --start-server >/tmp/start.log 2>&1 || status=$?; \
+              echo "DIAG_START_STATUS=$status"; \
+              if [ "$status" = 0 ]; then \
+                sccache "$(command -v cc)" -c probe.c -o probe.o || true; \
+                sccache "$(command -v rustc)" --crate-name probe --crate-type lib --emit=link -C opt-level=2 probe.rs -o libprobe.rlib || true; \
+                sccache --show-stats; sccache --stop-server || true; \
+              fi; \
+              echo "DIAG_SANITIZED_ERRORS"; \
+              grep -Eio 'storage write check failed|storage check result: (ReadOnly|ReadWrite)|storage is read-only|Cache write error|cache storage failed to read|PermissionDenied|RateLimited|AlreadyExists|NotFound|Unsupported|Unexpected|Unauthenticated|ResourceExhausted|InvalidArgument|FailedPrecondition|HTTP[/0-9. ]+ (400|401|403|404|409|429|500|502|503)|status[^0-9]{0,10}(400|401|403|404|409|429|500|502|503)|cache write denied|cache quota|storage quota|billing|certificate verify failed|certificate error|connection refused|timed out|CreateCacheEntry|FinalizeCacheEntryUpload|GetCacheEntryDownloadURL|upload cache|ReadOnly|ReadWrite' /tmp/start.log /tmp/diag.log 2>/dev/null | sort | uniq -c || true; \
+              rm -rf /tmp/diag-cache /tmp/diag.log /tmp/start.log /tmp/probe
+          DOCKER
+          for skip in false true; do
+            for phase in write read; do
+              # Isolated cache namespace; never write into the production namespace.
+              docker buildx build --builder "$BUILDER" --platform linux/amd64 \
+                --file "$tmp/Dockerfile" --progress plain --output type=cacheonly \
+                --build-arg "PROBE_NAMESPACE=deskforge-diagnosis-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$skip" \
+                --build-arg "PROBE_PHASE=$phase" --build-arg "PROBE_SKIP=$skip" \
+                --secret id=diag,env=DIAG_CACHE_CONFIG .
+            done
+          done
