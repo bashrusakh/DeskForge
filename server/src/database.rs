@@ -130,7 +130,7 @@ impl Database {
              from peer where id = ?",
         )
         .bind(id)
-        .fetch_optional(self.pool.get().await?.deref_mut())
+        .fetch_optional(&mut *self.pool.acquire().await?)
         .await?;
         Ok(row.map(peer_record))
     }
@@ -143,7 +143,7 @@ impl Database {
              from peer where guid = ?",
         )
         .bind(guid)
-        .fetch_optional(self.pool.get().await?.deref_mut())
+        .fetch_optional(&mut *self.pool.acquire().await?)
         .await?;
         Ok(row.map(peer_record))
     }
@@ -157,7 +157,7 @@ impl Database {
         )
         .bind(limit as i64)
         .bind(offset as i64)
-        .fetch_all(self.pool.get().await?.deref_mut())
+        .fetch_all(&mut *self.pool.acquire().await?)
         .await?;
         Ok(rows.into_iter().map(peer_record).collect())
     }

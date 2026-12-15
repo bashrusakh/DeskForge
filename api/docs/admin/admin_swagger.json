@@ -5920,7 +5920,7 @@
                     },
                     {
                         "type": "integer",
-                        "description": "Projection match state: 0 unreconciled, 1 matched, 2 quarantined",
+                        "description": "Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone (HBBS no longer has the registration)",
                         "name": "match_state",
                         "in": "query"
                     },
@@ -9507,7 +9507,7 @@
                     "type": "integer"
                 },
                 "guid": {
-                    "description": "Guid is the derived HBBS registration GUID in canonical 32-character\nlower-case hex. It stays NULL until the one-shot projection reconciles\nthe row. A pointer keeps NULL distinct from an empty string: SQLite,\nPostgreSQL and MySQL all allow multiple NULLs under a unique index but\nnot multiple empty strings.",
+                    "description": "Guid is the derived HBBS registration GUID in canonical 32-character\nlower-case hex. It stays NULL until the projection reconciles the row.\nA pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL\nand MySQL all allow multiple NULLs under a unique index but not multiple\nempty strings.",
                     "type": "string"
                 },
                 "hostname": {
@@ -9523,7 +9523,7 @@
                     "type": "integer"
                 },
                 "match_state": {
-                    "description": "MatchState records the projection's reconciliation result for this row.",
+                    "description": "MatchState records the projection's reconciliation result for this row:\nunreconciled, matched, quarantined, or registration_gone. See the\nPeerMatchState values.",
                     "type": "integer"
                 },
                 "memory": {

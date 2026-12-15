@@ -64,6 +64,12 @@ func (is *ServerCmdService) PersistCommand(command ServerCommand) error {
 	return is.persistCmd(command.Target(), command.Cmd(), command.Option())
 }
 
+// PersistCmd records a command from its wire parts without grammar validation.
+// Only the legacy (non-managed) admin path uses it.
+func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
+	return is.persistCmd(target, cmd, option)
+}
+
 // persistCmd сохраняет применённую set-команду для последующего реаплея на старте.
 // Пустой option — это read-команда (h/u/get-варианты), её не
 // храним. Семантика:
@@ -797,6 +803,18 @@ type serverCommandDial func(network, address string, timeout time.Duration) (net
 // sent, its outcome may be unknown; never replay it.
 func (is *ServerCmdService) SendCmd(port int, command ServerCommand) (string, error) {
 	return sendValidatedServerCommand(port, command, net.DialTimeout)
+}
+
+// SendRaw sends one command line without grammar validation. Only the legacy
+// (non-managed) admin path uses it: a manually launched API server keeps the
+// historical passthrough for commands the current grammar rejects. The line is
+// still bounded and must remain a single control line.
+func (is *ServerCmdService) SendRaw(port int, cmd, option string) (string, error) {
+	line := strings.TrimSpace(strings.TrimSpace(cmd) + " " + option)
+	if line == "" || len(line) > maxServerCommandLineBytes || strings.ContainsAny(line, "\r\n\x00") {
+		return "", ErrInvalidServerCommand
+	}
+	return sendServerCommand(port, line, net.DialTimeout)
 }
 
 func sendValidatedServerCommand(

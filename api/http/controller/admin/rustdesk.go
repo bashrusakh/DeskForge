@@ -24,11 +24,10 @@ var serverCommandMutation sync.Mutex
 // preserve the production service call and replay timing.
 var (
 	sendServerCommand = func(port int, target, cmd, option string) (string, error) {
-		command, err := service.ParseServerCommand(target, cmd, option)
-		if err != nil {
-			return "", err
+		if command, err := service.ParseServerCommand(target, cmd, option); err == nil {
+			return service.AllService.ServerCmdService.SendCmd(port, command)
 		}
-		return service.AllService.ServerCmdService.SendCmd(port, command)
+		return service.AllService.ServerCmdService.SendRaw(port, cmd, option)
 	}
 	replayServerCmdsDelay = 3 * time.Second
 )
@@ -245,12 +244,6 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 		port = global.Config.Admin.RelayServerPort
 	}
 
-	command, err := service.ParseServerCommand(rc.Target, rc.Cmd, rc.Option)
-	if err != nil {
-		response.Fail(c, 101, err.Error())
-		return
-	}
-
 	serverCommandMutation.Lock()
 	defer serverCommandMutation.Unlock()
 	svc := service.AllService.ServerCmdService
@@ -268,15 +261,25 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 			return
 		}
 	}
-	if managed && mutation {
-		if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
+	if managed {
+		if mutation {
+			if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
+				response.Fail(c, 101, err.Error())
+				return
+			}
+		}
+		// The typed grammar is the merged send contract: validate before any
+		// persistence so a rejected command is never recorded.
+		if _, err := service.ParseServerCommand(rc.Target, rc.Cmd, rc.Option); err != nil {
 			response.Fail(c, 101, err.Error())
 			return
 		}
-		if err := svc.PersistCommand(command); err != nil {
-			global.Logger.Warn(fmt.Sprintf("PersistCommand(%s %s): %v", rc.Target, rc.Cmd, err))
-			response.Fail(c, 101, "Policy persistence failed; command was not sent")
-			return
+		if mutation {
+			if err := svc.PersistCmd(rc.Target, cmd, option); err != nil {
+				global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, cmd, err))
+				response.Fail(c, 101, "Policy persistence failed; command was not sent")
+				return
+			}
 		}
 	}
 	res, err := sendServerCommand(port, rc.Target, rc.Cmd, rc.Option)
@@ -290,17 +293,12 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 	}
 	if !managed {
 		// Legacy manually launched API servers retain the old replay mechanism.
-		persistCommand := command
+		persistCmd, persistOption := rc.Cmd, rc.Option
 		if mutation && (cmd == "rs" || cmd == "relay-servers") {
-			parsed, err := service.ParseServerCommand(rc.Target, cmd, option)
-			if err != nil {
-				response.Fail(c, 101, err.Error())
-				return
-			}
-			persistCommand = parsed
+			persistCmd, persistOption = cmd, option
 		}
-		if perr := svc.PersistCommand(persistCommand); perr != nil {
-			global.Logger.Warn(fmt.Sprintf("PersistCommand(%s %s): %v", rc.Target, rc.Cmd, perr))
+		if perr := svc.PersistCmd(rc.Target, persistCmd, persistOption); perr != nil {
+			global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr))
 			response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
 			return
 		}
@@ -340,7 +338,6 @@ func ReplayServerCmds() {
 			}
 			if _, err := sendServerCommand(port, st.Target, st.Cmd, st.Option); err != nil {
 				global.Logger.Warn(fmt.Sprintf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err))
-			}
 			}
 		}
 	}()

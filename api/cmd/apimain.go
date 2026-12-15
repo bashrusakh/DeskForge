@@ -657,7 +657,7 @@ func preflightPeerProjection(db *gorm.DB, version uint) error {
 			err, version,
 		)
 	}
-	global.Logger.Info("peer GUID projection: ", report.Log)
+	global.Logger.Info("peer GUID projection", "log", report.Log)
 	return nil
 }
 
@@ -693,15 +693,15 @@ func syncPeerProjectionOnce() {
 	defer peerProjectionSyncLock.Unlock()
 	report, err := service.SyncPeerProjection(global.DB, peerProjectionSource())
 	if err != nil {
-		global.Logger.Error("peer projection sync: ", err)
+		global.Logger.Error("peer projection sync", "error", err)
 		return
 	}
 	// A steady state tick writes nothing; keep it out of the info log.
 	if report.Created+report.Updated+report.Gone > 0 {
-		global.Logger.Info("peer projection sync: ", report.Log)
+		global.Logger.Info("peer projection sync", "log", report.Log)
 		return
 	}
-	global.Logger.Debug("peer projection sync: ", report.Log)
+	global.Logger.Debug("peer projection sync", "log", report.Log)
 }
 
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {

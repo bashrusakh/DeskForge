@@ -306,7 +306,7 @@ impl RendezvousServer {
                 match cmd {
                     "relay-servers" | "rs" => {}
                     "always-use-relay" | "aur" | "must-login" | "ml" => {
-                        rs.check_cmd(&format!("{cmd} {arg}")).await;
+                        rs.check_cmd(format!("{cmd} {arg}").as_bytes()).await;
                     }
                     _ => bail!("invalid ID server startup policy"),
                 }
