@@ -39,11 +39,11 @@
       </div>
       <div v-else-if="statsSnapshot.loading" role="status" class="dashboard-load-state">{{ T('DashboardLoading') }}</div>
       <div class="kpi-grid">
-        <div class="kpi-tile">
+        <div class="kpi-tile" :title="T('DashboardIdInventoryHelp')">
           <strong class="kpi-value">{{ stats.online_ids ?? '—' }} / {{ stats.registered_ids ?? '—' }}</strong>
           <span class="kpi-label">{{ T('HBBSOnlineIDs') }} / {{ T('HBBSRegisteredIDs') }}</span>
         </div>
-        <div class="kpi-tile">
+        <div class="kpi-tile" :title="T('DashboardApiInventoryHelp')">
           <strong class="kpi-value">{{ stats.online_peers ?? '—' }} / {{ stats.total_peers ?? '—' }}</strong>
           <span class="kpi-label">{{ T('APIOnlineDevices') }} / {{ T('APIDevices') }}</span>
         </div>

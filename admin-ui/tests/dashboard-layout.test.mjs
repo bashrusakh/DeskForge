@@ -29,7 +29,10 @@ test('dashboard uses a compact quick-connect card without duplicate header conte
   }
   assert.equal(count(dashboard, /<el-button\b[^>]*\btext\b[^>]*\bsize="small"/g), 4)
   assert.equal(count(dashboard, /T\('AllDevices'\)/g), 1)
-  assert.doesNotMatch(dashboard, /overview-grid|overview-card|DashboardIdInventory|DashboardAccountActivity|linear-gradient/)
+  assert.doesNotMatch(dashboard, /overview-grid|overview-card|DashboardAccountActivity|linear-gradient/)
+  assert.doesNotMatch(dashboard, /T\('DashboardIdInventory'\)/)
+  assert.match(dashboard, /class="kpi-tile" :title="T\('DashboardIdInventoryHelp'\)"/)
+  assert.match(dashboard, /class="kpi-tile" :title="T\('DashboardApiInventoryHelp'\)"/)
   const style = dashboard.slice(dashboard.indexOf('<style'))
   assert.doesNotMatch(style, /::after|quick-connect-panel/)
   assert.match(rule(style, '.quick-connect-card'), /--el-card-padding:/)
