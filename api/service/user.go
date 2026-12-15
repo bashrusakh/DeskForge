@@ -1,19 +1,20 @@
-﻿package service
+package service
 
 import (
 	crand "crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/rand"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"rustdesk-server/api/model"
-	"rustdesk-server/api/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 type UserService struct {
@@ -26,14 +27,14 @@ func (us *UserService) InfoById(id uint) *model.User {
 	return u
 }
 
-// InfoByUsername 
+// InfoByUsername
 func (us *UserService) InfoByUsername(un string) *model.User {
 	u := &model.User{}
 	DB.Where("username = ?", un).First(u)
 	return u
 }
 
-// InfoByEmail 
+// InfoByEmail
 func (us *UserService) InfoByEmail(email string) *model.User {
 	u := &model.User{}
 	DB.Where("email = ?", email).First(u)
@@ -47,7 +48,7 @@ func (us *UserService) InfoByOpenid(openid string) *model.User {
 	return u
 }
 
-// InfoByUsernamePassword 
+// InfoByUsernamePassword
 func (us *UserService) InfoByUsernamePassword(username, password string) *model.User {
 	if Config.Ldap.Enable {
 		u, err := AllService.LdapService.Authenticate(username, password)
@@ -108,7 +109,7 @@ func (us *UserService) GenerateToken(u *model.User) string {
 	return hex.EncodeToString(b)
 }
 
-// Login 
+// Login
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
 	// Legacy callers (e.g. registration) must never bypass an enabled factor.
 	token, challenge, err := us.BeginLogin(u, llog)
@@ -118,7 +119,7 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 	return token
 }
 
-// CurUser 
+// CurUser
 func (us *UserService) CurUser(c *gin.Context) *model.User {
 	user, _ := c.Get("curUser")
 	u, ok := user.(*model.User)
@@ -177,12 +178,12 @@ func (us *UserService) ListIdAndNameByGroupId(groupId uint) (res []*model.User) 
 	return res
 }
 
-// CheckUserEnable 
+// CheckUserEnable
 func (us *UserService) CheckUserEnable(u *model.User) bool {
 	return u.Status == model.COMMON_STATUS_ENABLE
 }
 
-// Create 
+// Create
 func (us *UserService) Create(u *model.User) error {
 	// The initial username should be formatted, and the username should be unique
 	if us.IsUsernameExists(u.Username) {
@@ -202,27 +203,10 @@ func (us *UserService) Create(u *model.User) error {
 	return res
 }
 
-// GetUuidByToken tokenuseruuid
-func (us *UserService) GetUuidByToken(u *model.User, token string) string {
-	ut := &model.UserToken{}
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).First(ut).Error
-	if err != nil {
-		return ""
-	}
-	return ut.DeviceUuid
-}
-
-// Logout  -> token, uuid
+// Logout revokes only the presented token of this user. It never touches a
+// peer row: device ownership is not derived from a session.
 func (us *UserService) Logout(u *model.User, token string) error {
-	uuid := us.GetUuidByToken(u, token)
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
-	if err != nil {
-		return err
-	}
-	if uuid != "" {
-		AllService.PeerService.UuidUnbindUserId(uuid, u.Id)
-	}
-	return nil
+	return DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
 }
 
 // Delete oauth
@@ -237,6 +221,42 @@ func (us *UserService) Delete(u *model.User) error {
 		}
 		if err := us.checkAdminTransition(current, counts, false, current.Status); err != nil {
 			return err
+		}
+		// A verified assignment is authoritative: never clear it silently.
+		// Reassignment is a later administrative stage, so an account with a
+		// verified assignment stays undeletable until then.
+		var verifiedAssignments int64
+		if err := tx.Model(&model.Peer{}).
+			Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+			Count(&verifiedAssignments).Error; err != nil {
+			return err
+		}
+		if verifiedAssignments == 0 {
+			// Clear only the owner, and never a verified assignment: the count
+			// above is a snapshot, so an unconditional update could clear a
+			// verified assignment created concurrently. Assignment state is
+			// preserved for cleared rows: an unverified legacy row stays
+			// unverified (fail-closed) and a none row stays none.
+			if err := tx.Model(&model.Peer{}).
+				Where("user_id = ? AND assignment_state <> ?", current.Id, model.PeerAssignmentStateVerified).
+				Update("user_id", 0).Error; err != nil {
+				return err
+			}
+			// Re-check with a locking read: it is a current read on every
+			// supported engine, unlike a plain count that on MySQL's
+			// repeatable-read snapshot could miss a concurrently committed
+			// assignment. If a verified assignment appeared after the count,
+			// fail closed and roll back the whole deletion.
+			var remaining []model.Peer
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+				Find(&remaining).Error; err != nil {
+				return err
+			}
+			verifiedAssignments = int64(len(remaining))
+		}
+		if verifiedAssignments > 0 {
+			return fmt.Errorf("account still has %d verified device assignment(s); reassign the device(s) before deleting the account", verifiedAssignments)
 		}
 		if err := tx.Delete(current).Error; err != nil {
 			return err
@@ -257,14 +277,10 @@ func (us *UserService) Delete(u *model.User) error {
 	}); err != nil {
 		return err
 	}
-	// Preserve existing best-effort peer unlink after a successful commit.
-	if err := AllService.PeerService.EraseUserId(u.Id); err != nil {
-		Logger.Warn("User deleted successfully, but failed to unlink peer.")
-	}
 	return nil
 }
 
-// Update 
+// Update
 // UpdateProfile обновляет поля профиля, которые пользователь правит сам
 // (nickname, email). Явный Select — чтобы очистка nickname сохранялась
 // (Updates(struct) пропускает zero-value).
@@ -357,28 +373,7 @@ func (us *UserService) FlushToken(u *model.User) error {
 	return DB.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
 }
 
-// FlushTokenByUuid token
-func (us *UserService) FlushTokenByUuid(uuid string) error {
-	return DB.Where("device_uuid = ?", uuid).Delete(&model.UserToken{}).Error
-}
-
-// FlushTokenByUuids token
-func (us *UserService) FlushTokenByUuids(uuids []string) error {
-	return us.FlushTokenByUuidsTx(DB, uuids)
-}
-
-// FlushTokenByUuidsTx deletes all user tokens bound to the given device uuids
-// using the supplied *gorm.DB (typically a transaction), so peer deletion and
-// token cleanup commit atomically. Single source of truth for device_uuid -> token
-// removal (was previously duplicated inline in PeerService).
-func (us *UserService) FlushTokenByUuidsTx(tx *gorm.DB, uuids []string) error {
-	if len(uuids) == 0 {
-		return nil
-	}
-	return tx.Where("device_uuid in (?)", uuids).Delete(&model.UserToken{}).Error
-}
-
-// UpdatePassword 
+// UpdatePassword
 func (us *UserService) UpdatePassword(u *model.User, password string) error {
 	var err error
 	u.Password, err = utils.EncryptPassword(password)
@@ -424,7 +419,7 @@ func (us *UserService) ChangeCurrentPassword(u *model.User, token, password stri
 	})
 }
 
-// IsAdmin 
+// IsAdmin
 func (us *UserService) IsAdmin(u *model.User) bool {
 	return u != nil && u.IsAdmin != nil && *u.IsAdmin
 }
@@ -499,7 +494,7 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 	return u
 }
 
-// RegisterByOauth 
+// RegisterByOauth
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
 	Lock.Lock("registerByOauth")
 	defer Lock.UnLock("registerByOauth")
@@ -566,7 +561,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	return nil, user
 }
 
-// GenerateUsernameByOauth 
+// GenerateUsernameByOauth
 func (us *UserService) GenerateUsernameByOauth(name string) string {
 	for us.IsUsernameExists(name) {
 		name += strconv.Itoa(rand.Intn(10)) // Append a random digit (0-9)
@@ -590,13 +585,6 @@ func (us *UserService) UserThirdInfo(userId uint, op string) *model.UserThird {
 	ut := &model.UserThird{}
 	DB.Where("user_id = ? and op = ?", userId, op).First(ut)
 	return ut
-}
-
-// FindLatestUserIdFromLoginLogByUuid uuididid
-func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId string) uint {
-	llog := &model.LoginLog{}
-	DB.Where("uuid = ? and device_id = ?", uuid, deviceId).Order("id desc").First(llog)
-	return llog.UserId
 }
 
 // IsPasswordEmptyById idпјЊ

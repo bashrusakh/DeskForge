@@ -47,6 +47,63 @@ func mfaTestAccount(t *testing.T) (*UserService, *model.User) {
 	return us, u
 }
 
+func TestLoginDoesNotBindPeerOwnership(t *testing.T) {
+	for _, withMFA := range []bool{false, true} {
+		name := "password"
+		if withMFA {
+			name = "mfa"
+		}
+		t.Run(name, func(t *testing.T) {
+			us, u := mfaTestAccount(t)
+			if err := DB.AutoMigrate(&model.Peer{}); err != nil {
+				t.Fatal(err)
+			}
+			AllService.PeerService = &PeerService{}
+			peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(80)}
+			mustCreatePeer(t, DB, peer)
+
+			var secret string
+			if withMFA {
+				key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: u.Username})
+				if err != nil {
+					t.Fatal(err)
+				}
+				secret = key.Secret()
+				encrypted, err := utils.EncryptSecret(secret)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := DB.Model(u).Update("mfa_secret", encrypted).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{
+				Client: model.LoginLogClientApp, DeviceId: peer.Id, Uuid: peer.Uuid,
+			})
+			if withMFA {
+				if err != nil || token != nil || challenge == "" {
+					t.Fatalf("MFA first factor = %v, %v, %q", token, err, challenge)
+				}
+				code, err := totp.GenerateCode(secret, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, token, err = us.FinishLogin(challenge, code); err != nil || token == nil {
+					t.Fatalf("MFA login = %v, %v", token, err)
+				}
+			} else if err != nil || token == nil || challenge != "" {
+				t.Fatalf("password login = %v, %v, %q", token, err, challenge)
+			}
+
+			saved := loadPeer(t, DB, peer.RowId)
+			if saved.UserId != 0 || saved.AssignmentState != model.PeerAssignmentStateNone {
+				t.Fatalf("login bound peer ownership: %+v", saved)
+			}
+		})
+	}
+}
+
 func TestAccountMFAEnrollmentLoginRecovery(t *testing.T) {
 	us, u := mfaTestAccount(t)
 	login := func(client string) (*model.UserToken, string, error) {
@@ -245,7 +302,7 @@ func TestMFASessionFreshnessAndRecoveryReplacement(t *testing.T) {
 		}
 	}
 	if err := DB.Model(token).Updates(map[string]interface{}{
-		"authenticated_at": now, "created_at": time.Now().Add(-8*time.Hour),
+		"authenticated_at": now, "created_at": time.Now().Add(-8 * time.Hour),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -294,11 +351,11 @@ func TestMFASessionFreshnessAndRecoveryReplacement(t *testing.T) {
 
 type legacyMFASession struct {
 	model.IdModel
-	UserId uint
+	UserId     uint
 	DeviceUuid string
-	DeviceId string
-	Token string
-	ExpiredAt int64
+	DeviceId   string
+	Token      string
+	ExpiredAt  int64
 	model.TimeModel
 }
 
@@ -527,7 +584,7 @@ func TestMFALockoutEscalatesAndResets(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	for _, delay := range []time.Duration{5*time.Minute, 15*time.Minute, time.Hour, 6*time.Hour, 24*time.Hour, 24*time.Hour} {
+	for _, delay := range []time.Duration{5 * time.Minute, 15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour, 24 * time.Hour} {
 		for i := 0; i < 5; i++ {
 			if err := DB.First(u, u.Id).Error; err != nil {
 				t.Fatal(err)

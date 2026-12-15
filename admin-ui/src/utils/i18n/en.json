@@ -1942,6 +1942,18 @@
   "MyDevicesHelp": {
     "One": "Review and connect to your devices."
   },
+  "RevokeSessions": {
+    "One": "Revoke sessions"
+  },
+  "RevokeSelectedSessions": {
+    "One": "Revoke selected sessions"
+  },
+  "RevokeDeviceSessionsConfirm": {
+    "One": "Revoke your sessions for this device? The device itself is not removed."
+  },
+  "RevokeDeviceSessionsBatchConfirm": {
+    "One": "Revoke your sessions for the selected devices? The devices themselves are not removed."
+  },
   "MySharedSessionsHelp": {
     "One": "Review and revoke your web-client sharing links."
   },
