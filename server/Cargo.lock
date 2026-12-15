@@ -1539,7 +1539,7 @@ dependencies = [
  "flexi_logger 0.22.6",
  "hbb_common",
  "headers",
- "http 1.5.0",
+ "http 1.6.0",
  "ipnetwork",
  "jsonwebtoken",
  "lazy_static",
@@ -1641,9 +1641,9 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.5.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",
@@ -4413,7 +4413,7 @@ checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
 dependencies = [
  "bytes",
  "data-encoding",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "log",
  "native-tls",
@@ -4524,7 +4524,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
 dependencies = [
  "base64 0.23.1",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "log",
 ]
