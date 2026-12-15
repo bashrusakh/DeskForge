@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// Keep the GitHub push paths-ignore list in sync (checked by tests). These
-// exact patterns are shared by PR classification and latest freshness checks.
-export const NON_IMAGE_PATHS = [
+// Keep GitHub push filters and release freshness aligned (tested).
+// Test changes can repair a failed release, so they are release inputs even
+// when they do not change the production image.
+export const METADATA_PATHS = [
   "README.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
@@ -24,7 +25,9 @@ export const NON_IMAGE_PATHS = [
 
 // Supported glob subset: literal characters, **/ (zero or more directories),
 // ** (any suffix). The policy contains no other wildcard syntax.
-const ignoredPaths = NON_IMAGE_PATHS.map(pattern => {
+export const NON_RELEASE_PATHS = [...METADATA_PATHS, ".github/workflows/merge-readiness.yml"];
+
+const pathMatchers = patterns => patterns.map(pattern => {
   const regex = pattern.split(/(\*\*\/|\*\*|\*)/).map(part => {
     if (part === '**/') return '(?:.*/)?';
     if (part === '**') return '.*';
@@ -34,12 +37,17 @@ const ignoredPaths = NON_IMAGE_PATHS.map(pattern => {
   return new RegExp('^' + regex + '$', 's');
 });
 
-export function hasImageInputs(paths) {
-  return paths === null || paths.some(path => !ignoredPaths.some(regex => regex.test(path)));
+const metadataPaths = pathMatchers(METADATA_PATHS);
+const releaseExcludedPaths = pathMatchers(NON_RELEASE_PATHS);
+const matches = (patterns, path) => patterns.some(regex => regex.test(path));
+const isMetadata = path => matches(metadataPaths, path);
+
+export function hasReleaseInputs(paths) {
+  return paths === null || paths.some(path => !matches(releaseExcludedPaths, path));
 }
 
-// Fetch the current base and reject unknown history. Metadata-only commits
-// do not trigger a replacement release, so they must not suppress this one.
+// Fetch current main; a newer release-relevant change supersedes this release.
+// Metadata-only commits do not start a replacement and must not suppress it.
 export function releaseCurrent(sha, run = execFileSync) {
   if (!/^[0-9a-f]{40}$/.test(sha || '')) throw new Error('Invalid release SHA');
   run('git', ['fetch', '--no-tags', 'origin', 'main'], { stdio: ['ignore', 'ignore', 'inherit'] });
@@ -48,7 +56,7 @@ export function releaseCurrent(sha, run = execFileSync) {
   run('git', ['merge-base', '--is-ancestor', sha, main], { stdio: 'ignore' });
   const paths = run('git', ['diff', '--no-renames', '--name-only', '-z', sha, main],
     { maxBuffer: 16 * 1024 * 1024 }).toString('utf8').split('\0').filter(Boolean);
-  return !hasImageInputs(paths);
+  return !hasReleaseInputs(paths);
 }
 
 export function classify(paths, forceFull = false) {
@@ -59,7 +67,7 @@ export function classify(paths, forceFull = false) {
   if (paths === null || paths.length === 0) { full(); enable("validate_config"); return flags; }
   for (const path of paths) {
     if (path === "renovate.json") { enable("validate_config"); continue; }
-    if (!hasImageInputs([path])) continue;
+    if (isMetadata(path)) continue;
     if (path.startsWith(".github/")) { full(); enable("validate_config"); continue; }
     // A Go test file is not part of the production Go binary or runtime resources.
     if (/^api\/.+_test\.go$/.test(path) && !path.startsWith("api/resources/")) {
@@ -83,6 +91,12 @@ export function classify(paths, forceFull = false) {
       // npm dependencies/config can select architecture-specific native build tools.
       enable("ui", "amd64", "arm64"); continue;
     }
+    if (path.startsWith("web-client-ui/tests/")) { enable("ui"); continue; }
+    if (path.startsWith("web-client-ui/src/")) { enable("ui", "amd64"); continue; }
+    if (path.startsWith("web-client-ui/")) {
+      // npm dependencies/config can select architecture-specific native build tools.
+      enable("ui", "amd64", "arm64"); continue;
+    }
     if (path === "install.sh" || path === ".env.example" ||
         /^(?:docker-compose|compose)(?:\.[^/]+)?\.ya?ml$/.test(path) ||
         path === "tests/install_test.sh") {
@@ -96,6 +110,8 @@ export function classify(paths, forceFull = false) {
     if (path.startsWith("tests/webclient") && !path.endsWith("_test.go")) {
       enable("ui", "amd64"); continue;
     }
+    // Node-only unit test for the shared web client sources, run by the web-client-ui job.
+    if (path === "tests/webcodecs.test.mjs") { enable("ui"); continue; }
     // Dockerfiles, base image pins, CI scripts, new files and unclassified inputs
     // are intentionally conservative. Never treat an unknown path as docs-only.
     full();
@@ -142,7 +158,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(releaseCurrent(process.argv[3]));
   } else if (process.argv[2] === '--image-inputs') {
     const paths = readFileSync(process.argv[3], 'utf8').split('\0').filter(Boolean);
-    console.log(hasImageInputs(paths));
+    console.log(hasReleaseInputs(paths));
   } else {
     const flags = classify(prChangedPaths(process.env.PR_HEAD_SHA), process.env.FULL_CI === 'true');
     const lane = dockerLane(process.env.PR_NUMBER, process.env.FULL_CI !== 'true');

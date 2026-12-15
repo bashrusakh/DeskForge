@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="data:," />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DeskForge Web Client</title>
+    <script src="/webclient-config/index.js"></script>
+    <script src="/webclient/ogvjs-1.8.6/ogv.js"></script>
+    <script src="/webclient/yuv-canvas-1.2.6.js"></script>
+    <script>
+      // Media/worker files (ogv.js, yuv.js, libopus.js, ...) ship at the web
+      // root next to this page in both layouts: /webclient/ui/ today and
+      // /webclient/ after the Phase 4 swap. The core resolves worker/media URLs
+      // against this value, falling back to document.baseURI when it is absent,
+      // so the dev proxy and both deployments keep working unchanged.
+      window.__DESKFORGE_WEB_ROOT__ = '/webclient/'
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

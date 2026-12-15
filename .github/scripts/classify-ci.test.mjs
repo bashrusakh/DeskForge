@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classify, changedPaths, prChangedPaths, hasImageInputs, releaseCurrent, dockerLane, NON_IMAGE_PATHS } from './classify-ci.mjs';
+import { classify, changedPaths, prChangedPaths, hasReleaseInputs, releaseCurrent, dockerLane, NON_RELEASE_PATHS } from './classify-ci.mjs';
 
 const cases = [
   {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
@@ -11,9 +11,13 @@ const cases = [
   {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64"]},
   {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
   {"paths":["admin-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
+  {"paths":["web-client-ui/src/App.vue"],"want":["ui","amd64"]},
+  {"paths":["web-client-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
+  {"paths":["web-client-ui/tests/session-store.test.mjs"],"want":["ui"]},
   {"paths":["server/Cargo.lock","libs/hbb_common/src/tcp.rs"],"want":["rust","amd64","arm64"]},
   {"paths":["tests/install_test.sh","compose.standalone.yaml"],"want":["installer","amd64","arm64"]},
-  {"paths":["tests/webclient_mfa_browser.sh"],"want":["ui","amd64"]},
+  {"paths":["tests/webclient-core.test.mjs"],"want":["ui","amd64"]},
+  {"paths":["tests/webcodecs.test.mjs"],"want":["ui"]},
   {"paths":["tests/admin_ui_browser.py"],"want":["ui"]},
   {"paths":["tests/admin_ui_browser.sh"],"want":["ui"]},
   {"paths":["docker/Dockerfile"],"want":["go","rust","ui","installer","amd64","arm64"]},
@@ -54,22 +58,31 @@ test('NUL-separated git paths preserve whitespace and both rename sides', () => 
 
 test('metadata policy agrees with GitHub trigger', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
-  const block = workflow.match(/    paths-ignore:\n((?:      - "[^"]+"\n)+)/);
+  const block = workflow.match(/    paths:\n((?:      - "[^"]+"\n)+)/);
   assert.ok(block);
-  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), NON_IMAGE_PATHS);
+  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), ['**', ...NON_RELEASE_PATHS.map(path => '!' + path)]);
 });
 
-test('metadata changes are not image inputs; unknown paths fail closed', () => {
+test('metadata changes are not release inputs; unknown paths fail closed', () => {
   const metadata = ['LICENSE', 'NOTICE', '.gitignore', '.github/ISSUE_TEMPLATE/bug_report.yml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/triage-pr.yml', 'docs/a.md', 'docs/nested/a.md'];
-  assert.equal(hasImageInputs(metadata), false);
+  assert.equal(hasReleaseInputs(metadata), false);
   assert.deepEqual(Object.values(classify(metadata)), Object.values(classify(['README.md'])));
-  assert.equal(hasImageInputs([]), false);
-  assert.equal(hasImageInputs(null), true);
-  assert.equal(hasImageInputs(['docs/a.md', 'server/src/main.rs']), true);
-  assert.equal(hasImageInputs(['.github/workflows/build.yml']), true);
-  assert.equal(hasImageInputs(['.github/workflows/triage-new.yml']), true);
-  assert.equal(hasImageInputs(['docs/script.sh']), true);
+  assert.equal(hasReleaseInputs([]), false);
+  assert.equal(hasReleaseInputs(null), true);
+  assert.equal(hasReleaseInputs(['docs/a.md', 'server/src/main.rs']), true);
+  assert.equal(hasReleaseInputs(['.github/workflows/build.yml']), true);
+  assert.equal(hasReleaseInputs(['.github/workflows/triage-new.yml']), true);
+  assert.equal(hasReleaseInputs(['docs/script.sh']), true);
+  assert.equal(hasReleaseInputs(['.github/workflows/merge-readiness.yml']), false);
+  for (const path of ['api/foo_test.go', 'api/http/a_test.go', 'admin-ui/tests/example.test.mjs',
+    'tests/install_test.sh', 'tests/admin_ui_browser.py', 'tests/admin_ui_browser.sh']) {
+    assert.equal(hasReleaseInputs([path]), true, path);
+  }
+  assert.equal(hasReleaseInputs(['api/resources/web/example_test.go']), true);
+  assert.equal(classify(['api/foo_test.go']).go, true);
+  assert.equal(classify(['admin-ui/tests/example.test.mjs']).ui, true);
+  assert.equal(classify(['tests/install_test.sh']).installer, true);
 });
 
 test('use actual merge parent and validate PR head', () => {
@@ -103,7 +116,7 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
   assert.ok(docker);
-  assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, rust]'));
+  assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, web-client-ui, rust]'));
   assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main')"));
   for (const job of ['changes', 'go']) {
     assert.ok(docker.includes("needs." + job + ".result == 'success'"));
@@ -117,7 +130,7 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
 });
 
 
-test('release freshness rejects newer image inputs, permits metadata and fails closed', () => {
+test('release freshness rejects newer release inputs, permits metadata and fails closed', () => {
   const sha = 'a'.repeat(40), main = 'b'.repeat(40);
   function git(paths, fail) {
     return (command, args) => {
@@ -136,7 +149,11 @@ test('release freshness rejects newer image inputs, permits metadata and fails c
     };
   }
   assert.equal(releaseCurrent(sha, git([])), true);
-  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md'])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md', '.github/workflows/merge-readiness.yml'])), true);
+  // A test-only fix must start a replacement release, even if the image is unchanged.
+  for (const path of ['api/foo_test.go', 'admin-ui/tests/example.test.mjs', 'tests/admin_ui_browser.py']) {
+    assert.equal(releaseCurrent(sha, git([path])), false, path);
+  }
   assert.equal(releaseCurrent(sha, git(['README.md', 'server/src/main.rs'])), false);
   assert.equal(releaseCurrent(sha, git(['unknown/new-file'])), false);
   for (const fail of ['fetch', 'rev-parse', 'merge-base', 'diff']) {
@@ -225,4 +242,42 @@ test('Go CI cache is isolated from UI and saved only after full checks', () => {
   assert.ok(go.indexOf('go build -o') < go.indexOf('Validate populated Go CI cache'));
   assert.ok(go.indexOf('Validate populated Go CI cache') < go.indexOf('Save populated Go CI cache'));
   assert.ok(!ui.includes('go-ci-cache.sh'));
+});
+
+test('native PR and release builds share the same action and smoke contract', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const publish = workflow.split('\n  publish-image-platform:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker?.includes('uses: ./.github/actions/native-image'));
+  assert.ok(docker.includes("publish: 'false'"));
+  assert.ok(publish?.includes('uses: ./.github/actions/native-image'));
+  assert.ok(publish.includes("publish: 'true'"));
+  assert.ok(action.includes("load: ${{ inputs.publish == 'false' }}"));
+  assert.ok(action.includes('push-by-digest=true,name-canonical=true,push=true'));
+  assert.ok(action.includes('docker/scripts/ci-smoke-test.sh'));
+  assert.ok(!action.includes('type=gha'));
+  assert.ok(action.indexOf('Test exact native image') < action.indexOf('Save populated Go Docker caches'));
+});
+
+test('native action uses an explicit sccache input, not workflow-only vars', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
+  assert.ok(!action.includes('vars.'));
+  assert.ok(action.includes("if: ${{ inputs.sccache == 'true' }}"));
+  assert.equal((workflow.match(/sccache: /g) || []).length, 2);
+  assert.ok(workflow.includes("vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"));
+});
+
+test('SQLx uses generated offline metadata and validates against the canonical schema', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
+  const data = JSON.parse(readFileSync(new URL('../../server/sqlx-data.json', import.meta.url), 'utf8'));
+  assert.equal(data.db, 'SQLite');
+  assert.ok(Object.keys(data).length > 1);
+  assert.ok(workflow.includes('cargo sqlx prepare --check -- --all-targets --locked'));
+  assert.ok(workflow.includes("SQLX_OFFLINE: 'true'"));
+  assert.ok(docker.includes('ENV SQLX_OFFLINE=true'));
+  assert.ok(!docker.includes('DATABASE_URL=sqlite:///tmp/dummy.db'));
+  assert.ok(!workflow.includes('SQLX_DATA_BEGIN'));
 });

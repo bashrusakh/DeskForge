@@ -2,6 +2,21 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-15
+
+- Replaced the legacy Flutter/Dart web client (prebuilt `main.dart.js` 1.1.10)
+  with DeskForge's own Vue 3 + TypeScript web client (`web-client-ui`), served
+  at `/webclient/ui/` with `/webclient/` redirecting there. Removed the Dart
+  bundle, Flutter assets, old JS bridge and their dependencies; the retired
+  Flutter service worker was removed.
+- Added multi-codec WebCodecs video (AV1/VP9/H.264/HEVC/VP8 probe) with
+  `supported_decoding` advertisement and OGV VP9 fallback, a typed
+  `SessionSink` core seam, and clipboard/chat/worker repairs.
+- Re-vendored the browser protobuf schema from RustDesk `hbb_common` `6e556f7`
+  with a documented wire-compatibility audit; both generated trees were
+  regenerated via `ts_proto.py`.
+- Added a Docker builder stage and CI job for `web-client-ui`.
+
 ## 2026-12-14
 
 - Removed obsolete local client builders and legacy API Docker/Debian/systemd

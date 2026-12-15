@@ -3,22 +3,24 @@ name: Build
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "README.md"
-      - "CHANGELOG.md"
-      - "CONTRIBUTING.md"
-      - "AGENTS.md"
-      - "docs/**/*.md"
-      - "github-build/**/*.md"
-      - "LICENSE"
-      - "NOTICE"
-      - ".gitignore"
-      - ".github/ISSUE_TEMPLATE/**"
-      - ".github/PULL_REQUEST_TEMPLATE.md"
-      - ".github/workflows/triage-backlog.yml"
-      - ".github/workflows/triage-issue.yml"
-      - ".github/workflows/triage-pr.yml"
-      - "renovate.json"
+    paths:
+      - "**"
+      - "!README.md"
+      - "!CHANGELOG.md"
+      - "!CONTRIBUTING.md"
+      - "!AGENTS.md"
+      - "!docs/**/*.md"
+      - "!github-build/**/*.md"
+      - "!LICENSE"
+      - "!NOTICE"
+      - "!.gitignore"
+      - "!.github/ISSUE_TEMPLATE/**"
+      - "!.github/PULL_REQUEST_TEMPLATE.md"
+      - "!.github/workflows/triage-backlog.yml"
+      - "!.github/workflows/triage-issue.yml"
+      - "!.github/workflows/triage-pr.yml"
+      - "!renovate.json"
+      - "!.github/workflows/merge-readiness.yml"
   # Required checks must run even for documentation-only pull requests.
   pull_request:
   workflow_dispatch:
@@ -38,6 +40,7 @@ concurrency:
 
 jobs:
   release-wait:
+    timeout-minutes: 5
     name: Automatic release debounce
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
@@ -50,6 +53,7 @@ jobs:
       - run: echo "Automatic release debounce completed"
 
   changes:
+    timeout-minutes: 10
     name: Classify CI changes
     needs: release-wait
     if: >-
@@ -74,9 +78,14 @@ jobs:
       - name: Reject publication outside main
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main' }}
         run: exit 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: Test change classification
         run: |
           node --test .github/scripts/classify-ci.test.mjs
+          node --test .github/scripts/check-yarn-lock.test.mjs
           bash .github/scripts/go-docker-cache.test.sh
           bash .github/scripts/go-ci-cache.test.sh
           sh .github/scripts/rust-sccache.test.sh
@@ -89,10 +98,11 @@ jobs:
         run: node .github/scripts/classify-ci.mjs
 
   go:
+    timeout-minutes: 30
     needs: changes
     if: ${{ !cancelled() }}
     name: Go checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: api
@@ -103,11 +113,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ needs.changes.outputs.validate_config == 'true' }}
         with:
-          node-version: '26'
-          check-latest: true
+          node-version-file: .node-version
           package-manager-cache: false
       - name: Check Go toolchain version consistency
         working-directory: .
@@ -121,13 +130,23 @@ jobs:
             printf 'Go versions differ: api/go.mod=%s go.mod=%s go.work=%s Dockerfile=%s\n' "$expected" "$root" "$workspace" "$image"
             exit 1
           fi
+      - name: Check Node.js toolchain version consistency
+        working-directory: .
+        run: |
+          set -eu
+          expected=$(cat .node-version)
+          image=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.* AS admin-ui-builder$/\1/p' docker/Dockerfile)
+          if [ -z "$expected" ] || [ "$image" != "$expected" ]; then
+            printf 'Node.js versions differ: .node-version=%s Dockerfile=%s\n' "$expected" "$image"
+            exit 1
+          fi
       - name: Validate Renovate configuration
         if: ${{ needs.changes.outputs.validate_config == 'true' }}
         working-directory: .
         run: |
           test -f renovate.json
           npx --yes --package renovate@45.30.1 -- renovate-config-validator --no-global renovate.json
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ needs.changes.outputs.go == 'true' }}
         with:
           go-version-file: api/go.mod
@@ -182,7 +201,7 @@ jobs:
           set -euo pipefail
           bash ../.github/scripts/go-ci-cache.sh finalize "$MOD" "$BUILD" ../.ci-go-cache/manifest "$NEEDS_SAVE" "$OLD_MODULES" >> "$GITHUB_OUTPUT"
       - name: Save populated Go CI cache
-        if: ${{ needs.changes.outputs.go == 'true' && steps.go-ci-final.outputs.save == 'true' }}
+        if: ${{ github.ref == 'refs/heads/main' && needs.changes.outputs.go == 'true' && steps.go-ci-final.outputs.save == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
@@ -193,10 +212,11 @@ jobs:
           key: ${{ steps.go-ci-cache.outputs.key }}
 
   installer:
+    timeout-minutes: 10
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.installer == 'true' }}
     name: Installer checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -207,10 +227,11 @@ jobs:
           sudo sh tests/install_test.sh
 
   admin-ui:
+    timeout-minutes: 25
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
     name: Admin UI build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: admin-ui
@@ -218,7 +239,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -236,26 +257,63 @@ jobs:
           cp "$RUNNER_TEMP/yarn.lock" yarn.lock
           python3 ts_proto.py
           git diff --exit-code
+      - name: Check yarn.lock platform coverage
+        # npm ci prunes yarn.lock to this platform's optional dependencies, so
+        # a pruned lock committed to the repository would stay unnoticed above.
+        working-directory: .
+        run: node .github/scripts/check-yarn-lock.mjs api/resources/web/js
       - run: npm run build
+      - name: Cache browser smoke test pip packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-${{ runner.arch }}-admin-ui-pip-${{ hashFiles('tests/admin_ui_browser.sh') }}
       - name: Admin UI browser smoke test
         working-directory: .
         timeout-minutes: 10
         run: bash tests/admin_ui_browser.sh
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod
           # UI helpers must not publish incomplete Go checks caches.
           cache: false
       - run: node --test tests/*.test.mjs
-      - run: node --test ../tests/webclient-mfa.test.mjs
+
+  web-client-ui:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
+    name: Web Client UI build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web-client-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            web-client-ui/package-lock.json
+            api/resources/web/js/package-lock.json
+      - run: npm ci
+      - name: Install shared web client dependencies
+        working-directory: api/resources/web/js
+        run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: node --test ../tests/webcodecs.test.mjs
+      - run: node --test ../tests/webclient-core.test.mjs
 
   rust:
+    timeout-minutes: 45
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
     name: Rust checks
-    runs-on: ubuntu-24.04
-    env:
-      DATABASE_URL: sqlite:///tmp/deskforge-sqlx.sqlite3
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -268,42 +326,40 @@ jobs:
             libs/hbb_common -> target
           cache-workspace-crates: false
           cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all -- --check
         working-directory: server
       - run: cargo fmt --all -- --check
         working-directory: libs/hbb_common
       - name: Prepare SQLx SQLite schema
+        run: python3 -c 'import sqlite3; from pathlib import Path; sqlite3.connect("/tmp/deskforge-sqlx.sqlite3").executescript(Path("server/schema.sql").read_text())'
+      - name: Cache SQLx CLI
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/deskforge-sqlx/bin
+          key: ${{ runner.os }}-${{ runner.arch }}-sqlx-cli-0.6.3-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Check SQLx offline metadata against schema
+        working-directory: server
+        env:
+          DATABASE_URL: sqlite:///tmp/deskforge-sqlx.sqlite3
         run: |
-          python3 - <<'PY'
-          import sqlite3
-
-          with sqlite3.connect("/tmp/deskforge-sqlx.sqlite3") as connection:
-              connection.executescript(
-                  """
-                  create table if not exists peer (
-                      guid blob primary key not null,
-                      id varchar(100) not null,
-                      uuid blob not null,
-                      pk blob not null,
-                      created_at datetime not null default(current_timestamp),
-                      user blob,
-                      status tinyint,
-                      note varchar(300),
-                      info text not null
-                  ) without rowid;
-                  create unique index if not exists index_peer_id on peer (id);
-                  create index if not exists index_peer_user on peer (user);
-                  create index if not exists index_peer_created_at on peer (created_at);
-                  create index if not exists index_peer_status on peer (status);
-                  """
-              )
+          set -eu
+          cli="$HOME/.local/deskforge-sqlx"
+          if [ ! -x "$cli/bin/cargo-sqlx" ]; then
+            cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features sqlite,rustls --root "$cli"
+          fi
+          export PATH="$cli/bin:$PATH"
+          cargo sqlx prepare --check -- --all-targets --locked
       - run: cargo test --locked
         working-directory: server
+        env:
+          SQLX_OFFLINE: 'true'
       - run: cargo test --locked --lib --features webrtc
         working-directory: libs/hbb_common
 
   docker:
-    needs: [changes, go, installer, admin-ui, rust]
+    timeout-minutes: 60
+    needs: [changes, go, installer, admin-ui, web-client-ui, rust]
     # Run both native image jobs only after all applicable source checks pass.
     # Explicitly accept skipped checks only for unselected components.
     if: >-
@@ -313,6 +369,8 @@ jobs:
            (needs.changes.outputs.installer == 'false' && needs.installer.result == 'skipped')) &&
           ((needs.changes.outputs.ui == 'true' && needs.admin-ui.result == 'success') ||
            (needs.changes.outputs.ui == 'false' && needs.admin-ui.result == 'skipped')) &&
+          ((needs.changes.outputs.ui == 'true' && needs.web-client-ui.result == 'success') ||
+           (needs.changes.outputs.ui == 'false' && needs.web-client-ui.result == 'skipped')) &&
           ((needs.changes.outputs.rust == 'true' && needs.rust.result == 'success') ||
            (needs.changes.outputs.rust == 'false' && needs.rust.result == 'skipped')) &&
           contains(fromJSON('["true","false"]'), needs.changes.outputs.amd64) &&
@@ -353,88 +411,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify native runner architecture
+      - name: Build and test native image
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
-        run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
-      - name: Set Rust build date
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
-        id: source-date
-        run: |
-          set -eu
-          epoch="$(git log -1 --format=%ct -- server libs/hbb_common docker/Dockerfile)"
-          test -n "$epoch"
-          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-        id: buildx
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
-      - name: Prepare Go Docker caches
-        id: go-cache
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
-        uses: ./.github/actions/go-docker-cache
+        uses: ./.github/actions/native-image
         with:
-          builder: ${{ steps.buildx.outputs.name }}
           platform: ${{ matrix.platform }}
-      # Set repository Actions variable DESKFORGE_SCCACHE=0 to bypass this cache.
-      - name: Configure optional Rust compiler cache
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        continue-on-error: true
-        uses: ./.github/actions/rust-sccache
-      - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
-        env:
-          DESKFORGE_SCCACHE_CONFIG: ${{ env.DESKFORGE_SCCACHE_CONFIG }}
-        with:
-          secret-envs: deskforge_sccache=DESKFORGE_SCCACHE_CONFIG
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/${{ matrix.platform }}
-          load: true
-          tags: ${{ matrix.image }}
-          build-args: |
-            SOURCE_DATE_EPOCH=0
-            RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
-            GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
-            GO_CACHE_SEED=${{ steps.go-cache.outputs.seed }}
-          # Read shared cache layers; do not make PR checks wait for the full
-          # intermediate-layer upload. Only main exports the registry cache.
-          cache-from: |
-            type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
-            type=gha,scope=deskforge-${{ matrix.platform }}
-      - name: Verify image architecture
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
-        run: test "$(docker image inspect --format '{{.Architecture}}' '${{ matrix.image }}')" = '${{ matrix.platform }}'
-      - name: Validate source Compose overlay
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' && matrix.platform == 'amd64' }}
-        run: |
-          set -eu
-          cp .env.example .env
-          trap 'rm -f .env' EXIT
-          docker compose -f compose.yaml -f docker/compose.source.yaml config --quiet
-          test "$(docker compose -f compose.yaml -f docker/compose.source.yaml config --services)" = rustdesk
-      - name: Standalone Compose and HTTPS listener smoke test
-        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
-        env:
-          PLATFORM: ${{ matrix.platform }}
-          IMAGE: ${{ matrix.image }}
-        run: bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE"
-
-      # WebClient browser integration disabled pending #149; test sources retained.
-      - name: Save populated Go Docker caches
-        if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
-        continue-on-error: true
-        uses: ./.github/actions/go-docker-cache-save
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          platform: ${{ matrix.platform }}
-          toolchain: ${{ steps.go-cache.outputs.toolchain }}
-          key: ${{ steps.go-cache.outputs.key }}
-          prefix: ${{ steps.go-cache.outputs.prefix }}
+          image: ${{ matrix.image }}
+          publish: 'false'
+          sccache: ${{ vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
 
   ci-gate:
+    timeout-minutes: 5
     name: CI gate
-    needs: [changes, go, installer, admin-ui, rust, docker]
+    needs: [changes, go, installer, admin-ui, web-client-ui, rust, docker]
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       release-current: ${{ steps.release-freshness.outputs.current }}
     steps:
@@ -444,6 +435,7 @@ jobs:
           GO: ${{ needs.go.result }}
           INSTALLER: ${{ needs.installer.result }}
           UI: ${{ needs.admin-ui.result }}
+          WEBCLIENT_UI: ${{ needs.web-client-ui.result }}
           RUST: ${{ needs.rust.result }}
           DOCKER: ${{ needs.docker.result }}
           RUN_GO: ${{ needs.changes.outputs.go }}
@@ -466,6 +458,7 @@ jobs:
           }
           check_result "$RUN_INSTALLER" "$INSTALLER"
           check_result "$RUN_UI" "$UI"
+          check_result "$RUN_UI" "$WEBCLIENT_UI"
           check_result "$RUN_RUST" "$RUST"
           if [ "$RELEASE" = true ]; then
             # The full source suite is required before publication; native images
@@ -484,6 +477,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: Check release freshness before native builds
         if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
         id: release-freshness
@@ -493,10 +491,11 @@ jobs:
           case "$current" in true|false) ;; *) exit 1 ;; esac
           echo "current=$current" >> "$GITHUB_OUTPUT"
           if [ "$current" = false ]; then
-            echo "Newer image inputs on main; skipping superseded release before Docker builds."
+            echo "Newer release inputs on main; skipping superseded release before Docker builds."
           fi
 
   publish-image-platform:
+    timeout-minutes: 60
     name: Build and stage GHCR platform image
     if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     needs: [ci-gate]
@@ -512,81 +511,26 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify native runner architecture
-        run: test "$(uname -m)" = "${{ matrix.platform == 'arm64' && 'aarch64' || 'x86_64' }}"
-      - name: Set Rust build date
-        id: source-date
-        run: |
-          set -eu
-          epoch="$(git log -1 --format=%ct -- server libs/hbb_common docker/Dockerfile)"
-          test -n "$epoch"
-          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
-      - name: Set up Docker Buildx
-        id: buildx
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       - name: Log in to GHCR
-        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Prepare Go Docker caches
-        id: go-cache
-        uses: ./.github/actions/go-docker-cache
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          platform: ${{ matrix.platform }}
-      # Set repository Actions variable DESKFORGE_SCCACHE=0 to bypass this cache.
-      - name: Configure optional Rust compiler cache
-        if: ${{ vars.DESKFORGE_SCCACHE != '0' }}
-        continue-on-error: true
-        uses: ./.github/actions/rust-sccache
-      - name: Build and stage by digest
+      - name: Build, stage and test native image
         id: build
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
-        env:
-          DESKFORGE_SCCACHE_CONFIG: ${{ env.DESKFORGE_SCCACHE_CONFIG }}
+        uses: ./.github/actions/native-image
         with:
-          secret-envs: deskforge_sccache=DESKFORGE_SCCACHE_CONFIG
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/${{ matrix.platform }}
-          outputs: type=image,name=ghcr.io/bashrusakh/deskforge,push-by-digest=true,name-canonical=true,push=true
-          build-args: |
-            SOURCE_DATE_EPOCH=0
-            RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
-            GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
-            GO_CACHE_SEED=${{ steps.go-cache.outputs.seed }}
-          cache-from: |
-            type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }}
-            type=gha,scope=deskforge-${{ matrix.platform }}
-          cache-to: type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ matrix.platform }},mode=max,ignore-error=true
-      - name: Test staged image by digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          set -eu
-          image="ghcr.io/bashrusakh/deskforge@$DIGEST"
-          docker pull --platform "linux/$PLATFORM" "$image"
-          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$PLATFORM"
-          bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$image"
-      # WebClient browser integration disabled pending #149; test sources retained.
-      - name: Save populated Go Docker caches
-        if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
-        continue-on-error: true
-        uses: ./.github/actions/go-docker-cache-save
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
           platform: ${{ matrix.platform }}
-          toolchain: ${{ steps.go-cache.outputs.toolchain }}
-          key: ${{ steps.go-cache.outputs.key }}
-          prefix: ${{ steps.go-cache.outputs.prefix }}
+          image: ghcr.io/bashrusakh/deskforge
+          publish: 'true'
+          sccache: ${{ vars.DESKFORGE_SCCACHE != '0' }}
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -603,10 +547,11 @@ jobs:
           overwrite: true
 
   publish-image:
+    timeout-minutes: 10
     name: Promote GHCR multi-platform image
     if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     needs: [publish-image-platform]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
@@ -617,6 +562,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: Download platform digest artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -637,9 +586,9 @@ jobs:
           echo "amd64=ghcr.io/bashrusakh/deskforge@$amd64" >> "$GITHUB_OUTPUT"
           echo "arm64=ghcr.io/bashrusakh/deskforge@$arm64" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -716,10 +665,11 @@ jobs:
           test "$latest_digest" = "$DIGEST"
 
   publish-verdict:
+    timeout-minutes: 5
     name: Publication verdict
     needs: [ci-gate, publish-image-platform, publish-image]
     if: ${{ !cancelled() && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Require actual publication
         env:

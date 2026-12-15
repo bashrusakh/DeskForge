@@ -1,26 +1,14 @@
 #!/bin/sh
 # Optional compiler-result cache for cargo-chef's dependency layer only.
-# Without CI credentials, this is exactly the ordinary Cargo build.
+# Local disk backend, bounded independently for each native architecture.
 set -eu
 
 arch=$1
-config=$2
+enabled=$2
 shift 2
-if [ ! -s "$config" ]; then
+if [ "$enabled" != true ]; then
     exec "$@"
 fi
-if ! {
-    IFS= read -r url &&
-    IFS= read -r token &&
-    IFS= read -r mode
-} < "$config" || [ -z "$url" ] || [ -z "$token" ]; then
-    echo "sccache: invalid cache configuration; compiling normally" >&2
-    exec "$@"
-fi
-case "$mode" in
-    READ_ONLY|READ_WRITE) ;;
-    *) exec "$@" ;;
-esac
 
 version=0.21.0
 case "$arch" in
@@ -49,13 +37,11 @@ if ! (
     exit
 fi
 
-# Only the cache daemon needs the runtime credentials. Neither the binary
-# nor its temporary local cache should survive this Docker RUN.
-export SCCACHE_DIR="$tmp/cache"
+# Cache data lives only in the BuildKit mount; the binary is temporary.
+export SCCACHE_DIR=/var/cache/sccache
+export SCCACHE_CACHE_SIZE=1G
 export SCCACHE_IGNORE_SERVER_IO_ERROR=1
-if ACTIONS_RESULTS_URL="$url" ACTIONS_RUNTIME_TOKEN="$token" \
-    SCCACHE_GHA_VERSION="deskforge-docker-$arch-v1" SCCACHE_GHA_RW_MODE="$mode" \
-    SCCACHE_CACHE_READ_TIMEOUT_SECS=10 "$bin" --start-server; then
+if "$bin" --start-server; then
     status=0
     RUSTC_WRAPPER="$bin" CARGO_INCREMENTAL=0 "$@" || status=$?
     "$bin" --show-stats || true
