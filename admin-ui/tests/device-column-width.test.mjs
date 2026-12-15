@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import { deviceColumnWidth } from '../src/views/peer/deviceColumnWidth.mjs'
 import { getColumnProps } from '../src/components/ui/dataTableColumns.mjs'
 
+const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+
 test('device columns use content bounds, tooltips and single-line metadata widths', () => {
   const id = deviceColumnWidth({ prop: 'id', width: 80 })
   assert.equal(id.width, 140)
@@ -53,18 +55,48 @@ test('layout preserves sorting, slots and caller order with fixed action columns
   assert.equal(result[2].fixed, 'right')
 })
 
-test('default seven device columns fit the 1280px Russian table budget and compact copyable IDs', () => {
+test('default seven device columns exactly fill the 1280px Russian table budget and compact copyable IDs', () => {
   const columns = [
     { slot: 'status' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'os' },
     { prop: 'username' }, { prop: 'last_online_time', slot: 'lastOnlineTime' }, { slot: 'rowActions' },
   ].map(deviceColumnWidth).map(getColumnProps)
-  assert.equal(columns[0].width, 104)
-  assert.equal(columns[2].minWidth, 108)
-  assert.equal(columns[3].minWidth, 76)
-  const selectionWidth = 36
-  const total = selectionWidth + columns.reduce((sum, column) => sum + (column.width ?? column.minWidth), 0)
-  assert.ok(total <= 926, `default device columns need ${total}px`)
-  const copyable = readFileSync(new URL('../src/components/ui/CopyableText.vue', import.meta.url), 'utf8')
+  const widths = [36, ...columns.map(column => column.width ?? column.minWidth)]
+  assert.deepEqual(widths, [36, 104, 140, 108, 76, 150, 156, 156])
+
+  // 1280 viewport - sidebar - main padding - card border - card padding.
+  const mainPadding = 2 * Number(src('styles/style.scss').match(/--spacing-page:\s*(\d+)px/)[1])
+  const cardBorder = 2 * 1 // .el-card border: 1px
+  const cardPadding = 2 * 20 // Element Plus default --el-card-padding
+  const budget = sidebar => 1280 - sidebar - mainPadding - cardBorder - cardPadding
+  const app = src('store/app.js')
+  const ruSidebar = Number(app.match(/const RU_SIDEBAR_WIDTH = '(\d+)px'/)[1])
+  assert.equal(budget(ruSidebar), 926)
+  assert.equal(widths.reduce((sum, width) => sum + width, 0), budget(ruSidebar))
+
+  const sidebar = Number(app.match(/const SIDEBAR_WIDTH = '(\d+)px'/)[1])
+  assert.equal(budget(sidebar), 950)
+  assert.ok(widths.reduce((sum, width) => sum + width, 0) <= budget(sidebar))
+
+  const copyable = src('components/ui/CopyableText.vue')
   assert.match(copyable, /padding:\s*5px\s+6px/)
   assert.match(copyable, /gap:\s*4px/)
+})
+
+test('narrow mobile tables opt out of fixed actions while desktop keeps them pinned', () => {
+  for (const path of [
+    'views/peer/index.vue', 'views/user/index.vue', 'views/address_book/index.vue',
+    'views/my/address_book/index.vue', 'views/my/peer/index.vue',
+  ]) {
+    const view = src(path)
+    assert.match(view, /fixed:\s*appStore\.setting\.isMobile\s*\?\s*false\s*:\s*'right'/, path)
+    assert.match(view, /useAppStore/, path)
+  }
+})
+
+test('my devices view applies device widths so copyable 12-digit IDs keep 140px', () => {
+  const view = src('views/my/peer/index.vue')
+  assert.match(view, /sortableColumn\(deviceColumnWidth\(column\), sortFields\)/)
+  const id = getColumnProps(deviceColumnWidth({ prop: 'id', label: 'ID', type: 'text', slot: 'id' }))
+  assert.equal(id.width, 140)
+  assert.equal(id.showOverflowTooltip, true)
 })
