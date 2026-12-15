@@ -47,7 +47,8 @@ RUN rm -rf src tests /build/libs/hbb_common
 COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
 COPY libs/hbb_common /build/libs/hbb_common
-RUN sqlite3 /tmp/dummy.db "CREATE TABLE IF NOT EXISTS peer (guid blob primary key not null, id varchar(100) not null, uuid blob not null, pk blob not null, created_at datetime not null default(current_timestamp), user blob, status tinyint, note varchar(300), info text not null);"
+COPY server/schema.sql ./schema.sql
+RUN sqlite3 /tmp/dummy.db < schema.sql
 ARG RUST_BUILD_EPOCH
 ENV DATABASE_URL=sqlite:///tmp/dummy.db
 RUN case "${TARGETARCH}" in \

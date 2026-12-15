@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 // Keep the GitHub push paths-ignore list in sync (checked by tests). These
 // exact patterns are shared by PR classification and latest freshness checks.
-export const NON_IMAGE_PATHS = [
+export const METADATA_PATHS = [
   "README.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
@@ -24,7 +24,15 @@ export const NON_IMAGE_PATHS = [
 
 // Supported glob subset: literal characters, **/ (zero or more directories),
 // ** (any suffix). The policy contains no other wildcard syntax.
-const ignoredPaths = NON_IMAGE_PATHS.map(pattern => {
+export const CI_ONLY_PATHS = [
+  "api/**/*_test.go",
+  "admin-ui/tests/**",
+  "tests/**",
+  ".github/workflows/merge-readiness.yml"
+];
+export const NON_IMAGE_PATHS = [...METADATA_PATHS, ...CI_ONLY_PATHS];
+
+const pathMatchers = patterns => patterns.map(pattern => {
   const regex = pattern.split(/(\*\*\/|\*\*|\*)/).map(part => {
     if (part === '**/') return '(?:.*/)?';
     if (part === '**') return '.*';
@@ -34,8 +42,14 @@ const ignoredPaths = NON_IMAGE_PATHS.map(pattern => {
   return new RegExp('^' + regex + '$', 's');
 });
 
+const metadataPaths = pathMatchers(METADATA_PATHS);
+const ciOnlyPaths = pathMatchers(CI_ONLY_PATHS);
+const matches = (patterns, path) => patterns.some(regex => regex.test(path));
+const isMetadata = path => matches(metadataPaths, path);
+
 export function hasImageInputs(paths) {
-  return paths === null || paths.some(path => !ignoredPaths.some(regex => regex.test(path)));
+  return paths === null || paths.some(path => !isMetadata(path) &&
+    (!matches(ciOnlyPaths, path) || (path.startsWith('api/resources/') && path.endsWith('_test.go'))));
 }
 
 // Fetch the current base and reject unknown history. Metadata-only commits
@@ -59,7 +73,7 @@ export function classify(paths, forceFull = false) {
   if (paths === null || paths.length === 0) { full(); enable("validate_config"); return flags; }
   for (const path of paths) {
     if (path === "renovate.json") { enable("validate_config"); continue; }
-    if (!hasImageInputs([path])) continue;
+    if (isMetadata(path)) continue;
     if (path.startsWith(".github/")) { full(); enable("validate_config"); continue; }
     // A Go test file is not part of the production Go binary or runtime resources.
     if (/^api\/.+_test\.go$/.test(path) && !path.startsWith("api/resources/")) {

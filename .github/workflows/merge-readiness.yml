@@ -12,9 +12,6 @@ on:
   workflow_run:
     workflows: ["Build"]
     types: [in_progress, completed]
-  check_suite:
-    types: [completed]
-  status:
 
 permissions:
   contents: read
@@ -25,13 +22,13 @@ permissions:
 
 jobs:
   reconcile:
+    # All required checks are native Build jobs; external check/status triggers are unnecessary.
     # Native Build reports start/completion itself. Releases on main cannot
     # change PR checks; the base push already reconciles affected PRs.
     # An edited PR only needs reconciliation when its target branch changes.
     # Keep both PR Build events so reruns invalidate old readiness immediately.
     if: >-
       ${{
-        (github.event_name != 'check_suite' || github.event.check_suite.app.slug != 'github-actions') &&
         (github.event_name != 'workflow_run' ||
           github.event.workflow_run.event == 'pull_request' ||
           (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch != 'main')) &&

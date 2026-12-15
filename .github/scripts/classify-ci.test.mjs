@@ -54,9 +54,9 @@ test('NUL-separated git paths preserve whitespace and both rename sides', () => 
 
 test('metadata policy agrees with GitHub trigger', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
-  const block = workflow.match(/    paths-ignore:\n((?:      - "[^"]+"\n)+)/);
+  const block = workflow.match(/    paths:\n((?:      - "[^"]+"\n)+)/);
   assert.ok(block);
-  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), NON_IMAGE_PATHS);
+  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), ['**', ...NON_IMAGE_PATHS.map(path => '!' + path), 'api/resources/**/*_test.go']);
 });
 
 test('metadata changes are not image inputs; unknown paths fail closed', () => {
@@ -70,6 +70,11 @@ test('metadata changes are not image inputs; unknown paths fail closed', () => {
   assert.equal(hasImageInputs(['.github/workflows/build.yml']), true);
   assert.equal(hasImageInputs(['.github/workflows/triage-new.yml']), true);
   assert.equal(hasImageInputs(['docs/script.sh']), true);
+  assert.equal(hasImageInputs(['api/foo_test.go', 'api/http/a_test.go', 'admin-ui/tests/example.test.mjs', 'tests/install_test.sh', '.github/workflows/merge-readiness.yml']), false);
+  assert.equal(hasImageInputs(['api/resources/web/example_test.go']), true);
+  assert.equal(classify(['api/foo_test.go']).go, true);
+  assert.equal(classify(['admin-ui/tests/example.test.mjs']).ui, true);
+  assert.equal(classify(['tests/install_test.sh']).installer, true);
 });
 
 test('use actual merge parent and validate PR head', () => {
@@ -136,7 +141,7 @@ test('release freshness rejects newer image inputs, permits metadata and fails c
     };
   }
   assert.equal(releaseCurrent(sha, git([])), true);
-  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md'])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md', 'api/foo_test.go'])), true);
   assert.equal(releaseCurrent(sha, git(['README.md', 'server/src/main.rs'])), false);
   assert.equal(releaseCurrent(sha, git(['unknown/new-file'])), false);
   for (const fail of ['fetch', 'rev-parse', 'merge-base', 'diff']) {
