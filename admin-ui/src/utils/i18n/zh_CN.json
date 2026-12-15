@@ -1735,6 +1735,18 @@
   "MyDevicesHelp": {
     "One": "查看并连接自己的设备."
   },
+  "RevokeSessions": {
+    "One": "撤销会话"
+  },
+  "RevokeSelectedSessions": {
+    "One": "撤销所选会话"
+  },
+  "RevokeDeviceSessionsConfirm": {
+    "One": "撤销您在该设备上的会话？设备本身不会被删除。"
+  },
+  "RevokeDeviceSessionsBatchConfirm": {
+    "One": "撤销您在所选设备上的会话？设备本身不会被删除。"
+  },
   "MySharedSessionsHelp": {
     "One": "查看和撤销自己的网页客户端共享链接."
   },

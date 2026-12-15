@@ -223,27 +223,10 @@ func (us *UserService) Create(u *model.User) error {
 	return res
 }
 
-// GetUuidByToken tokenuseruuid
-func (us *UserService) GetUuidByToken(u *model.User, token string) string {
-	ut := &model.UserToken{}
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).First(ut).Error
-	if err != nil {
-		return ""
-	}
-	return ut.DeviceUuid
-}
-
-// Logout  -> token, uuid
+// Logout revokes only the presented token of this user. It never touches a
+// peer row: device ownership is not derived from a session.
 func (us *UserService) Logout(u *model.User, token string) error {
-	uuid := us.GetUuidByToken(u, token)
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
-	if err != nil {
-		return err
-	}
-	if uuid != "" {
-		AllService.PeerService.UuidUnbindUserId(uuid, u.Id)
-	}
-	return nil
+	return DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
 }
 
 // Delete oauth
@@ -258,6 +241,42 @@ func (us *UserService) Delete(u *model.User) error {
 		}
 		if err := us.checkAdminTransition(current, counts, false, current.Status); err != nil {
 			return err
+		}
+		// A verified assignment is authoritative: never clear it silently.
+		// Reassignment is a later administrative stage, so an account with a
+		// verified assignment stays undeletable until then.
+		var verifiedAssignments int64
+		if err := tx.Model(&model.Peer{}).
+			Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+			Count(&verifiedAssignments).Error; err != nil {
+			return err
+		}
+		if verifiedAssignments == 0 {
+			// Clear only the owner, and never a verified assignment: the count
+			// above is a snapshot, so an unconditional update could clear a
+			// verified assignment created concurrently. Assignment state is
+			// preserved for cleared rows: an unverified legacy row stays
+			// unverified (fail-closed) and a none row stays none.
+			if err := tx.Model(&model.Peer{}).
+				Where("user_id = ? AND assignment_state <> ?", current.Id, model.PeerAssignmentStateVerified).
+				Update("user_id", 0).Error; err != nil {
+				return err
+			}
+			// Re-check with a locking read: it is a current read on every
+			// supported engine, unlike a plain count that on MySQL's
+			// repeatable-read snapshot could miss a concurrently committed
+			// assignment. If a verified assignment appeared after the count,
+			// fail closed and roll back the whole deletion.
+			var remaining []model.Peer
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+				Find(&remaining).Error; err != nil {
+				return err
+			}
+			verifiedAssignments = int64(len(remaining))
+		}
+		if verifiedAssignments > 0 {
+			return fmt.Errorf("account still has %d verified device assignment(s); reassign the device(s) before deleting the account", verifiedAssignments)
 		}
 		if err := tx.Delete(current).Error; err != nil {
 			return err
@@ -277,10 +296,6 @@ func (us *UserService) Delete(u *model.User) error {
 		return tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error
 	}); err != nil {
 		return err
-	}
-	// Preserve existing best-effort peer unlink after a successful commit.
-	if err := AllService.PeerService.EraseUserId(u.Id); err != nil {
-		Logger.Warn("User deleted successfully, but failed to unlink peer.")
 	}
 	return nil
 }
@@ -371,6 +386,11 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 		}
 		return tx.Model(current).Update("status", status).Error
 	})
+}
+
+// FlushToken token
+func (us *UserService) FlushToken(u *model.User) error {
+	return DB.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
 }
 
 // FlushTokenByUuid token
@@ -607,6 +627,29 @@ func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId 
 	llog := &model.LoginLog{}
 	DB.Where("uuid = ? and device_id = ?", uuid, deviceId).Order("id desc").First(llog)
 	return llog.UserId
+}
+
+// IsPasswordEmptyById idпјЊ
+func (us *UserService) IsPasswordEmptyById(id uint) bool {
+	u := &model.User{}
+	if DB.Where("id = ?", id).First(u).Error != nil {
+		return false
+	}
+	return u.Password == ""
+}
+
+// IsPasswordEmptyByUsername idпјЊ
+func (us *UserService) IsPasswordEmptyByUsername(username string) bool {
+	u := &model.User{}
+	if DB.Where("username = ?", username).First(u).Error != nil {
+		return false
+	}
+	return u.Password == ""
+}
+
+// IsPasswordEmptyByUser пјЊ
+func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
+	return us.IsPasswordEmptyById(u.Id)
 }
 
 // Register , nil

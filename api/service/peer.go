@@ -1,10 +1,10 @@
-﻿package service
+package service
 
 import (
 	"errors"
 
-	"rustdesk-server/api/model"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
 )
 
 type PeerService struct {
@@ -40,54 +40,10 @@ func (ps *PeerService) FindById(id string) *model.Peer {
 	DB.Where("id = ?", id).First(p)
 	return p
 }
-func (ps *PeerService) FindByUuid(uuid string) *model.Peer {
-	p := &model.Peer{}
-	DB.Where("uuid = ?", uuid).First(p)
-	return p
-}
 func (ps *PeerService) InfoByRowId(id uint) *model.Peer {
 	p := &model.Peer{}
 	DB.Where("row_id = ?", id).First(p)
 	return p
-}
-
-// FindByUserIdAndUuid iduuidpeer
-func (ps *PeerService) FindByUserIdAndUuid(uuid string, userId uint) *model.Peer {
-	p := &model.Peer{}
-	DB.Where("uuid = ? and user_id = ?", uuid, userId).First(p)
-	return p
-}
-
-// UuidBindUserId id
-func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint) {
-	peer := ps.FindByUuid(uuid)
-
-	if peer.RowId > 0 {
-		peer.UserId = userId
-		ps.Update(peer)
-	} else {
-
-		/*if deviceId != "" {
-			DB.Create(&model.Peer{
-				Id:     deviceId,
-				Uuid:   uuid,
-				UserId: userId,
-			})
-		}*/
-	}
-}
-
-// UuidUnbindUserId id, 
-func (ps *PeerService) UuidUnbindUserId(uuid string, userId uint) {
-	peer := ps.FindByUserIdAndUuid(uuid, userId)
-	if peer.RowId > 0 {
-		DB.Model(peer).Update("user_id", 0)
-	}
-}
-
-// EraseUserId id, 
-func (ps *PeerService) EraseUserId(userId uint) error {
-	return DB.Model(&model.Peer{}).Where("user_id = ?", userId).Update("user_id", 0).Error
 }
 
 // ListByUserIds id
@@ -132,98 +88,77 @@ func (ps *PeerService) Create(u *model.Peer) error {
 	return res
 }
 
-// Delete , token
+// Delete removes only the API projection row. A device UUID is not an account
+// identity, so this never revokes sessions; registration and device lifecycle
+// belong to a later stage.
 func (ps *PeerService) Delete(u *model.Peer) error {
-	uuid := u.Uuid
-	err := DB.Delete(u).Error
-	if err != nil {
-		return err
-	}
-	// token
-	return AllService.UserService.FlushTokenByUuid(uuid)
+	return DB.Delete(u).Error
 }
 
-// GetUuidListByIDs idsuuid
-func (ps *PeerService) GetUuidListByIDs(ids []uint) ([]string, error) {
-	var uuids []string
-	err := DB.Model(&model.Peer{}).
-		Where("row_id in (?)", ids).
-		Pluck("uuid", &uuids).Error
-	var newUuids []string
-	for _, uuid := range uuids {
-		if uuid != "" {
-			newUuids = append(newUuids, uuid)
-		}
-	}
-	return newUuids, err
-}
-
-// BatchDelete , token
+// BatchDelete removes only the API projection rows; see Delete.
 func (ps *PeerService) BatchDelete(ids []uint) error {
-	uuids, err := ps.GetUuidListByIDs(ids)
-	if err != nil {
-		return err
+	if len(ids) == 0 {
+		return nil
 	}
-	err = DB.Where("row_id in (?)", ids).Delete(&model.Peer{}).Error
-	if err != nil {
-		return err
-	}
-	// token
-	return AllService.UserService.FlushTokenByUuids(uuids)
+	return DB.Where("row_id in (?)", ids).Delete(&model.Peer{}).Error
 }
 
-// DeleteWithOwner  peer owned by user, with token flush in the same tx
-func (ps *PeerService) DeleteWithOwner(rowId uint, userId uint) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var peer model.Peer
-		if err := tx.Where("row_id = ? AND user_id = ?", rowId, userId).First(&peer).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil // idempotent: already gone or not owned
-			}
+// RevokeUserDeviceSessions revokes only userId's sessions associated with the
+// device row. The peer row itself is read, never changed.
+func (ps *PeerService) RevokeUserDeviceSessions(rowId uint, userId uint) (int64, error) {
+	return ps.RevokeUserDeviceSessionsBatch([]uint{rowId}, userId)
+}
+
+// RevokeUserDeviceSessionsBatch aggregates the caller's sessions for every
+// requested device row and deletes exactly those token IDs in one transaction.
+// Unknown rows revoke nothing. Matching compares UUID representations by bytes
+// (normalizePeerUuid), so base64 and legacy hex device values agree.
+func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, userId uint) (int64, error) {
+	if len(rowIds) == 0 || userId == 0 {
+		return 0, nil
+	}
+	var revoked int64
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var peers []model.Peer
+		if err := tx.Select("row_id", "uuid").Where("row_id in (?)", rowIds).Find(&peers).Error; err != nil {
 			return err
 		}
-		if err := tx.Delete(&peer).Error; err != nil {
+		wanted := make(map[string]struct{}, len(peers))
+		for _, peer := range peers {
+			normalized, err := normalizePeerUuid(peer.Uuid)
+			if err != nil || normalized == "" {
+				continue
+			}
+			wanted[normalized] = struct{}{}
+		}
+		if len(wanted) == 0 {
+			return nil
+		}
+		var tokens []model.UserToken
+		if err := tx.Select("id", "device_uuid").Where("user_id = ?", userId).Find(&tokens).Error; err != nil {
 			return err
 		}
-		if peer.Uuid != "" {
-			if err := AllService.UserService.FlushTokenByUuidsTx(tx, []string{peer.Uuid}); err != nil {
-				return err
+		var ids []uint
+		for _, token := range tokens {
+			normalized, err := normalizePeerUuid(token.DeviceUuid)
+			if err != nil || normalized == "" {
+				continue
+			}
+			if _, ok := wanted[normalized]; ok {
+				ids = append(ids, token.Id)
 			}
 		}
-		return nil
+		if len(ids) == 0 {
+			return nil
+		}
+		res := tx.Where("user_id = ? AND id in (?)", userId, ids).Delete(&model.UserToken{})
+		revoked = res.RowsAffected
+		return res.Error
 	})
+	return revoked, err
 }
 
-// BatchDeleteByOwner  peers owned by user, with token flush in the same tx
-func (ps *PeerService) BatchDeleteByOwner(rowIds []uint, userId uint) error {
-	if len(rowIds) == 0 {
-		return nil
-	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var uuids []string
-		if err := tx.Model(&model.Peer{}).
-			Where("row_id in (?) AND user_id = ?", rowIds, userId).
-			Pluck("uuid", &uuids).Error; err != nil {
-			return err
-		}
-		result := tx.Where("row_id in (?) AND user_id = ?", rowIds, userId).Delete(&model.Peer{})
-		if result.Error != nil {
-			return result.Error
-		}
-		var nonEmpty []string
-		for _, uuid := range uuids {
-			if uuid != "" {
-				nonEmpty = append(nonEmpty, uuid)
-			}
-		}
-		if err := AllService.UserService.FlushTokenByUuidsTx(tx, nonEmpty); err != nil {
-			return err
-		}
-		return nil
-	})
-}
-
-// Update 
+// Update
 func (ps *PeerService) Update(u *model.Peer) error {
 	return DB.Model(u).Updates(u).Error
 }

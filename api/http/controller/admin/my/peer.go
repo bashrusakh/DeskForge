@@ -1,22 +1,22 @@
-﻿package my
+package my
 
 import (
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"gorm.io/gorm"
 	"time"
 )
 
 type Peer struct {
 }
 
-// List 
-// @Tags 
-// @Summary 
-// @Description 
+// List
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for the personal peer list"
@@ -80,13 +80,14 @@ func (ct *Peer) List(c *gin.Context) {
 	response.Success(c, res)
 }
 
-// Delete
+// Delete revokes the caller's own sessions for one device row. It never
+// deletes the device or touches another user's sessions.
 // @Tags
 // @Summary
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.PeerForm true "Personal peer deletion form payload"
+// @Param body body admin.PeerForm true "Personal device session revocation payload"
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
 // @Router /admin/my/peer/delete [post]
@@ -106,21 +107,22 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	err := service.AllService.PeerService.DeleteWithOwner(f.RowId, u.Id)
+	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessions(f.RowId, u.Id)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
-	response.Success(c, nil)
+	response.Success(c, gin.H{"revoked": revoked})
 }
 
-// BatchDelete
+// BatchDelete revokes the caller's own sessions for every requested device
+// row and aggregates the count. Unknown rows revoke nothing.
 // @Tags
 // @Summary
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.PeerBatchDeleteForm true "Personal peer ID batch deletion payload"
+// @Param body body admin.PeerBatchDeleteForm true "Personal device session revocation payload"
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
 // @Router /admin/my/peer/batchDelete [post]
@@ -140,10 +142,10 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	err := service.AllService.PeerService.BatchDeleteByOwner(f.RowIds, u.Id)
+	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessionsBatch(f.RowIds, u.Id)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
-	response.Success(c, nil)
+	response.Success(c, gin.H{"revoked": revoked})
 }

@@ -23,6 +23,9 @@
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }}
           </el-button>
+          <el-button type="danger" :disabled="disabled" @click="toBatchRevoke">
+            {{ T('RevokeSelectedSessions') }} ({{ selected.length }})
+          </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
             {{ T('DeleteSelected') }}
           </el-button>
@@ -76,7 +79,7 @@
             { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toAddressBook', label: T('AddToAddressBook'), run: () => toAddressBook(row) },
             { id: 'toView', label: T('View'), run: () => toView(row) },
-            { id: 'del', label: T('Delete'), run: () => del(row), danger: true }
+            { id: 'revoke', label: T('RevokeSessions'), run: () => revoke(row), danger: true }
           ]" />
         </template>
       </data-table>
@@ -284,8 +287,8 @@
       getList()
     }
   }*/
-  const del = async (row) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
+  const revoke = async (row) => {
+    const cf = await ElMessageBox.confirm(T('RevokeDeviceSessionsConfirm'), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
       type: 'warning',
@@ -426,13 +429,14 @@
       getList()
     }
   }*/
-  const { confirmAndRemove: batchRemovePeers } = useBatchRemove({
+  const { confirmAndRemove: batchRevokePeers } = useBatchRemove({
     batchApi: batchRemove,
     buildPayload: (rows) => ({ row_ids: rows.map(i => i.row_id) }),
     getList,
+    message: () => T('RevokeDeviceSessionsBatchConfirm'),
     selectionRef: multipleSelection,
   })
-  const toBatchDelete = () => batchRemovePeers(multipleSelection.value)
+  const toBatchRevoke = () => batchRevokePeers(multipleSelection.value)
 
   const batchABFormVisible = ref(false)
   const toBatchAddToAB = () => {
