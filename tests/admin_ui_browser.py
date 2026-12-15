@@ -11,6 +11,7 @@ The static dist directory is served under /admin/ by admin_ui_browser.sh.
 """
 import os
 import re
+import time
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
@@ -185,15 +186,23 @@ def verify_navigation_modes(page):
             const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
             return a.height > 0 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
         }""")
-        metrics = drawer.evaluate("""el => {
-            const body = el.querySelector('.el-drawer__body')
-            const wrap = el.querySelector('.scroll-sidebar')
-            return { outer: body.scrollHeight - body.clientHeight,
-                     menu: wrap.scrollHeight - wrap.clientHeight,
-                     height: wrap.clientHeight }
-        }""")
-        require(metrics["outer"] <= 1 and metrics["height"] > 0 and metrics["menu"] > 0,
-                f"mobile drawer has outer scroll or missing menu: {metrics}")
+        # The active submenu expands with a max-height transition (and may be
+        # remounted while it settles), so a single frame can still show a
+        # clipped menu. Judge the settled geometry with the same predicate.
+        deadline = time.monotonic() + 5
+        while True:
+            metrics = drawer.evaluate("""el => {
+                const body = el.querySelector('.el-drawer__body')
+                const wrap = el.querySelector('.scroll-sidebar')
+                return { outer: body.scrollHeight - body.clientHeight,
+                         menu: wrap.scrollHeight - wrap.clientHeight,
+                         height: wrap.clientHeight }
+            }""")
+            if metrics["outer"] <= 1 and metrics["height"] > 0 and metrics["menu"] > 0:
+                break
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"mobile drawer has outer scroll or missing menu: {metrics}")
+            page.wait_for_timeout(50)
         # Close using Escape and return to normal desktop state.
         page.keyboard.press("Escape")
         expect(drawer).not_to_be_visible()
