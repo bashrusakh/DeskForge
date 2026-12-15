@@ -172,7 +172,9 @@ publication is rejected outside main. Scheduled CI is disabled.
 
 Beta images are the manual exception: dispatching Build with `beta=true` from
 any branch publishes `ghcr.io/bashrusakh/deskforge:beta`. Beta is not a required
-check and never moves `latest`, which still advances only from main.
+check and never moves `latest`, which still advances only from main. Concurrent
+beta dispatches from different branches queue their promotion, so the shared
+tag is not overwritten between promotion and digest verification.
 
 Host Go checks use an independent `go-ci-v1` cache for module downloads and
 compiler artifacts, with actual toolchain/runner image identity, workspace

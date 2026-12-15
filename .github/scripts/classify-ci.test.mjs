@@ -191,6 +191,21 @@ test('latest-wins release concurrency includes explicit main-only manual publish
 });
 
 
+test('beta tag promotion is serialized across branches without serializing native builds', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const publish = workflow.split('\n  publish-image:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const platform = workflow.split('\n  publish-image-platform:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(publish);
+  assert.ok(platform);
+  // Every branch publishes the shared beta tag, so promotion and its digest verification must not interleave.
+  assert.ok(publish.includes("group: ${{ inputs.beta && 'publish-ghcr-beta' || format('publish-ghcr-{0}', github.ref) }}"));
+  assert.ok(!publish.includes('cancel-in-progress'));
+  // Native platform builds stay parallel: no shared beta concurrency on the build job.
+  assert.ok(!platform.includes('publish-ghcr-beta'));
+  assert.ok(!/^[ \t]+concurrency:/m.test(platform));
+});
+
+
 test('PR Docker queues heavy builds per architecture without dropping distinct PRs', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];

@@ -544,7 +544,7 @@ jobs:
       contents: read
       packages: write
     concurrency:
-      group: publish-ghcr-${{ github.ref }}
+      group: ${{ inputs.beta && 'publish-ghcr-beta' || format('publish-ghcr-{0}', github.ref) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
