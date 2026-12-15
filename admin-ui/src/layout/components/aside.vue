@@ -1,5 +1,5 @@
 <template>
-  <div class="sidebar-shell" :class="{ 'is-collapsed': setting.sideIsCollapse }">
+  <div class="sidebar-shell" :class="{ 'is-collapsed': setting.sideIsCollapse && !setting.isMobile }">
     <div class="sidebar-brand">
       <div class="brand-mark">
         <el-icon aria-hidden="true"><el-icon-connection /></el-icon>
@@ -10,13 +10,13 @@
       </div>
     </div>
     <el-scrollbar class="scroll-sidebar">
-      <menus></menus>
+      <menus ref="menu" />
     </el-scrollbar>
   </div>
 </template>
 <script>
   import Menus from '@/layout/components/menu/index.vue'
-  import { defineComponent, computed } from 'vue'
+  import { defineComponent, computed, ref } from 'vue'
   import { useAppStore } from '@/store/app'
 
   export default defineComponent({
@@ -26,8 +26,13 @@
       const appStore = useAppStore()
       const setting = computed(() => appStore.setting)
 
+      const menu = ref(null)
+      const revealActive = () => menu.value?.revealActive()
+
       return {
         setting,
+        menu,
+        revealActive,
       }
     },
   })
@@ -102,5 +107,6 @@
 
 .scroll-sidebar :deep(.el-scrollbar__wrap) {
   overflow-x: hidden;
+  overscroll-behavior-y: contain;
 }
 </style>
