@@ -1,5 +1,5 @@
 <template>
-  <div ref="menuHost" @transitionend="revealAfterExpansion">
+  <div ref="menuHost">
     <el-menu
              :key="isCollapse"
              ref="menu"
@@ -14,7 +14,7 @@
 </template>
 
 <script>
-  import { defineComponent, computed, ref, watch, nextTick, onMounted } from 'vue'
+  import { defineComponent, computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
   import { buildSidebarRoutes } from './sidebarRoutes.mjs'
   import { useRouteStore } from '@/store/router'
   import MenuItem from '@/layout/components/menu/item.vue'
@@ -69,22 +69,24 @@
         await nextTick()
         revealVisibleItem()
       }
-      const revealAfterExpansion = event => {
-        if (event.propertyName === 'height' &&
-            event.target instanceof Element &&
-            event.target.matches('.el-menu--inline') &&
-            event.target.querySelector('.el-menu-item.is-active')) {
-          revealVisibleItem()
-        }
-      }
       watch([activeIndex, routes, isCollapse], revealActive, { flush: 'post' })
-      onMounted(revealActive)
+
+      let contentObserver
+      onMounted(() => {
+        // Submenu expansion animates max-height, so the active item keeps
+        // moving after the reveal triggered by open(); a transitionend guard
+        // is unreliable. Observe the menu content box itself and re-reveal
+        // whenever its layout changes (expansion, fonts, locale, permissions).
+        contentObserver = new ResizeObserver(() => revealVisibleItem())
+        contentObserver.observe(menuHost.value)
+        revealActive()
+      })
+      onBeforeUnmount(() => contentObserver?.disconnect())
       return {
         menu,
         menuHost,
         revealActive,
         revealVisibleItem,
-        revealAfterExpansion,
         routes,
         activeIndex,
         isCollapse,
