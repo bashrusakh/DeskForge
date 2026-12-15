@@ -66,9 +66,23 @@ docker compose -f compose.yaml -f docker/compose.source.yaml up --no-build --pul
 Rust (from repository root):
 
 ```bash
-(cd server && cargo build --release && cargo clippy && cargo test)
+(cd server && SQLX_OFFLINE=true cargo build --release && \
+  SQLX_OFFLINE=true cargo clippy && SQLX_OFFLINE=true cargo test)
 (cd libs/hbb_common && cargo test)
 ```
+
+Rust SQLx 0.6 uses committed `server/sqlx-data.json` for offline builds. When
+changing checked queries or `server/schema.sql`, regenerate the metadata with:
+
+```bash
+cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features sqlite,rustls
+(cd server && db=$(mktemp /tmp/deskforge-sqlx.XXXXXX) && \
+  trap 'rm -f "$db"' EXIT && sqlite3 "$db" < schema.sql && \
+  DATABASE_URL="sqlite://$db" cargo sqlx prepare -- --all-targets --locked)
+```
+
+Commit the generated JSON. CI verifies it against the canonical schema with
+`cargo sqlx prepare --check`, then runs Rust tests in offline mode.
 
 Go (from repository root):
 
@@ -97,8 +111,8 @@ Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 Pull requests classify changed paths and run the applicable Go, Rust, Admin UI,
 installer and native Docker checks in parallel. Unknown paths or unavailable
 history select full CI. Documentation-only changes do not build application
-images. Known repository metadata is excluded by the same tested policy as
-the push trigger and latest freshness check. Browser assets use AMD64 integration
+images. Known repository metadata and selected test-only paths are excluded from
+automatic release triggers and latest freshness checks; PRs still validate test changes. Browser assets use AMD64 integration
 checks; Go/Rust native changes,
 npm build-tool changes and Docker/Compose changes retain both architectures.
 Test-only Go changes run Go checks. Go and Rust source suites do not trigger
@@ -124,16 +138,18 @@ the classification and each applicable job, including explicit platform no-ops.
 After this workflow is merged and validated, use CI gate as the required status
 check. Do not remove the existing requirements before the new gate is available.
 
-Automatic main pushes (except known metadata/Renovate-only changes) first
+Automatic main pushes (except known metadata and test-only changes) first
 pass the release-debounce environment. Configure its **Wait timer to 3 minutes**
 in repository Settings > Environments; the timer is repository configuration,
 not YAML. No secrets, reviewers or custom protection rules are needed.
 The wait does not allocate a runner; `deployment: false` avoids deployment
 records. If the environment has not been configured, there is no actual delay.
-PR checks and manual dispatch bypass this gate. A newer release cancels the
+PR checks and manual dispatch bypass this gate. Node.js is pinned by
+`.node-version` and the matching Docker image; Renovate maintains the latest
+compatible release. A newer release cancels the
 previous waiting/running release through the existing concurrency group.
 Main releases retain full source checks on the merged commit, then build and test
-each native image by digest, including AMD64 browser tests, before promoting
+each native image by digest with the same smoke contract, before promoting
 the multi-platform manifest. Latest wins: a newer release run cancels the
 previous running/pending release, including compilation and publication steps.
 The previous tested latest remains available until a verified multi-platform
@@ -156,7 +172,7 @@ re-uploading. This cache is separate from the Alpine Docker caches.
 Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
 suite). Both server/target and libs/hbb_common/target are cached by rust-cache;
 workspace crates are not intentionally reused. Admin UI uses the npm download
-cache. Docker reads the existing per-platform registry and Actions layer caches;
+cache. Docker reads the existing per-platform registry layer cache;
 PRs read caches but do not export full intermediate layers; main alone updates
 the registry cache. In #273 the ARM64 cache upload took 253 seconds after the
 image was built. Rust Docker dependencies use a cargo-chef recipe plus the external hbb_common
