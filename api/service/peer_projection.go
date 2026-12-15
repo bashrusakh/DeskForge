@@ -14,9 +14,9 @@ import (
 )
 
 // RegistrationSource supplies the complete HBBS registration snapshot used by
-// the one-shot peer GUID projection. A partial snapshot would make the
-// uniqueness decisions unsound, so an implementation must fail rather than
-// return a truncated list.
+// the one-shot peer GUID projection and the ongoing projection sync. A partial
+// snapshot would make the uniqueness decisions unsound, so an implementation
+// must fail rather than return a truncated list.
 type RegistrationSource interface {
 	ListRegistrations() ([]PeerRegistration, error)
 }
@@ -29,10 +29,68 @@ type ServerCmdRegistrationSource struct {
 
 // ListRegistrations reads every HBBS registration in bounded pages.
 func (s ServerCmdRegistrationSource) ListRegistrations() ([]PeerRegistration, error) {
+	return collectPeerRegistrations(s.listRegistrationPage)
+}
+
+// listRegistrationPage exposes the underlying page function to
+// collectRegistrationSnapshot.
+func (s ServerCmdRegistrationSource) listRegistrationPage(offset, limit int) (*PeerRegistrationPage, error) {
 	if s.Cmd == nil {
 		return nil, errors.New("peer registration source: server command service is not configured")
 	}
-	return collectPeerRegistrations(s.Cmd.PeerListPage)
+	return s.Cmd.PeerListPage(offset, limit)
+}
+
+// registrationPageSource is optionally implemented by a RegistrationSource
+// that can page directly. SyncPeerProjection collects through it so the shared
+// complete-snapshot rules (total stability, non-advancing pages) apply to
+// every pageable source instead of only to ServerCmdRegistrationSource.
+type registrationPageSource interface {
+	listRegistrationPage(offset, limit int) (*PeerRegistrationPage, error)
+}
+
+// RegistrationLookup is implemented by a RegistrationSource that can confirm a
+// single registration by GUID with a point read. SyncPeerProjection requires it
+// before marking any row registration_gone: HBBS paging is not a snapshot, so a
+// shifted window can omit a live registration and absence from the collected
+// list alone is not proof. A source without it fails the sync before writes.
+type RegistrationLookup interface {
+	GetRegistration(guid string) (*PeerRegistration, error)
+}
+
+// GetRegistration reads one HBBS registration by its canonical GUID.
+func (s ServerCmdRegistrationSource) GetRegistration(guid string) (*PeerRegistration, error) {
+	if s.Cmd == nil {
+		return nil, errors.New("peer registration source: server command service is not configured")
+	}
+	return s.Cmd.PeerGetByGuid(guid)
+}
+
+// collectRegistrationSnapshot returns the complete registration snapshot for
+// source. A pageable source goes through collectPeerRegistrations; any other
+// source must honor the RegistrationSource completeness contract.
+func collectRegistrationSnapshot(source RegistrationSource) ([]PeerRegistration, error) {
+	if pager, ok := source.(registrationPageSource); ok {
+		return collectPeerRegistrations(pager.listRegistrationPage)
+	}
+	return source.ListRegistrations()
+}
+
+// validatePeerRegistrations rejects a snapshot that cannot be applied
+// unambiguously: every GUID must be canonical lower-case hex and must appear
+// once. It returns the GUID set for callers that need membership checks.
+func validatePeerRegistrations(registrations []PeerRegistration) (map[string]struct{}, error) {
+	guids := make(map[string]struct{}, len(registrations))
+	for _, registration := range registrations {
+		if len(registration.Guid) != peerGuidHexChars || !isLowerHex(registration.Guid) {
+			return nil, errors.New("peer projection: HBBS returned a registration with a non-canonical GUID")
+		}
+		if _, duplicate := guids[registration.Guid]; duplicate {
+			return nil, errors.New("peer projection: HBBS returned duplicate GUID registrations")
+		}
+		guids[registration.Guid] = struct{}{}
+	}
+	return guids, nil
 }
 
 const (
@@ -87,20 +145,15 @@ func MigratePeerProjection(db *gorm.DB, source RegistrationSource) (PeerProjecti
 	if source == nil {
 		return report, errors.New("peer projection: no registration source")
 	}
-	registrations, err := source.ListRegistrations()
+	registrations, err := collectRegistrationSnapshot(source)
 	if err != nil {
 		return report, fmt.Errorf("list HBBS registrations: %w", err)
 	}
+	if _, err := validatePeerRegistrations(registrations); err != nil {
+		return report, err
+	}
 	registrationsById := make(map[string][]PeerRegistration, len(registrations))
-	registrationGuids := make(map[string]struct{}, len(registrations))
 	for _, registration := range registrations {
-		if len(registration.Guid) != peerGuidHexChars || !isLowerHex(registration.Guid) {
-			return report, errors.New("peer projection: HBBS returned a registration with a non-canonical GUID")
-		}
-		if _, duplicate := registrationGuids[registration.Guid]; duplicate {
-			return report, errors.New("peer projection: HBBS returned duplicate GUID registrations")
-		}
-		registrationGuids[registration.Guid] = struct{}{}
 		registrationsById[registration.Id] = append(registrationsById[registration.Id], registration)
 	}
 
@@ -136,7 +189,7 @@ func MigratePeerProjection(db *gorm.DB, source RegistrationSource) (PeerProjecti
 		return forEachPeerProjectionBatch(tx, func(rows []model.Peer) error {
 			for _, row := range rows {
 				disposition := classifyPeerProjection(row, idCounts, uuidCounts, registrationsById)
-				assignmentState := peerAssignmentState(row.UserId)
+				assignmentState := peerAssignmentState(row)
 				updates := map[string]any{
 					"guid":              nil,
 					"match_state":       model.PeerMatchStateQuarantined,
@@ -224,12 +277,17 @@ func classifyPeerProjection(
 	return peerProjectionDisposition{guid: &guid}
 }
 
-// peerAssignmentState maps the retained legacy owner to the assignment state.
-// A login-derived owner is unverified, not a permission; a row without an
-// owner is "none", not verified. Nothing in this one-shot projection sets
+// peerAssignmentState maps a row to the assignment state the one-shot
+// projection may write. A verified assignment is authoritative and is never
+// downgraded. Otherwise the retained legacy owner is mapped: a login-derived
+// owner is unverified, not a permission, and a row without an owner is
+// "none", not verified. Nothing in this one-shot projection sets
 // PeerAssignmentStateVerified: only an explicit authoritative action may.
-func peerAssignmentState(userId uint) int {
-	if userId > 0 {
+func peerAssignmentState(row model.Peer) int {
+	if row.AssignmentState == model.PeerAssignmentStateVerified {
+		return model.PeerAssignmentStateVerified
+	}
+	if row.UserId > 0 {
 		return model.PeerAssignmentStateUnverified
 	}
 	return model.PeerAssignmentStateNone
@@ -237,12 +295,16 @@ func peerAssignmentState(userId uint) int {
 
 // forEachPeerProjectionBatch streams peers ordered by row_id in bounded
 // batches. The callback must not change row_id; projection writes do not, so
-// the cursor stays stable.
+// the cursor stays stable. The selected columns are the ones the projection
+// and the ongoing sync classify and preserve.
 func forEachPeerProjectionBatch(db *gorm.DB, visit func([]model.Peer) error) error {
 	lastRowId := uint(0)
 	for {
 		var rows []model.Peer
-		if err := db.Select("row_id", "id", "uuid", "user_id").
+		if err := db.Select(
+			"row_id", "id", "uuid", "user_id", "guid",
+			"match_state", "quarantine_reason", "assignment_state",
+		).
 			Where("row_id > ?", lastRowId).
 			Order("row_id ASC").
 			Limit(peerProjectionBatchSize).
@@ -264,6 +326,18 @@ var (
 	errPeerUuidAmbiguous   = errors.New("uuid decodes differently in different encodings")
 )
 
+// Stored UUID representation contract:
+//
+//   - HBBS speaks canonical lower-case hex on its loopback command boundary;
+//     hex is a wire form, not the stored API form.
+//   - Peer.Uuid and UserToken.device_uuid store the client JSON form:
+//     standard padded base64 of the UUID bytes, exactly what /api/sysinfo and
+//     the login request send. Writers of Peer.Uuid must keep that form.
+//   - normalizePeerUuid compares representations by bytes. It also accepts
+//     legacy hex rows (and URL-safe/raw base64) for matching, but a sync leaves
+//     a stored value untouched when its bytes already agree with HBBS and
+//     otherwise rewrites it as standard padded base64, never as hex.
+//
 // normalizePeerUuid converts a stored API UUID to canonical lower-case hex of
 // its bytes. Hex is tried first because a 32-character legacy hex UUID is also
 // syntactically valid base64, and legacy rows are hex. Otherwise standard and
@@ -296,6 +370,26 @@ func normalizePeerUuid(raw string) (string, error) {
 		}
 	}
 	return "", errPeerUuidAmbiguous
+}
+
+// peerUuidStorageRepresentation converts a normalized UUID (canonical hex) to
+// the representation stored in API rows: standard padded base64 of the UUID
+// bytes, the client JSON form documented on normalizePeerUuid.
+func peerUuidStorageRepresentation(normalized string) string {
+	raw, err := hex.DecodeString(normalized)
+	if err != nil {
+		// normalizePeerUuid only returns canonical hex or the empty string.
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(raw)
+}
+
+// peerUuidBytesEqual reports whether a stored UUID denotes the same bytes as
+// the normalized HBBS UUID. An undecodable stored value is not equal, so the
+// sync repairs it to the client representation.
+func peerUuidBytesEqual(stored, normalized string) bool {
+	storedNormalized, err := normalizePeerUuid(stored)
+	return err == nil && storedNormalized == normalized
 }
 
 // collectPeerRegistrations pages one registration source to completion. A page

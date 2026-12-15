@@ -42,6 +42,18 @@ func (f fakeRegistrationSource) ListRegistrations() ([]PeerRegistration, error) 
 	return f.registrations, f.err
 }
 
+// GetRegistration answers the point read from the same registration list: a
+// listed GUID is present, anything else is absent.
+func (f fakeRegistrationSource) GetRegistration(guid string) (*PeerRegistration, error) {
+	for _, registration := range f.registrations {
+		if registration.Guid == guid {
+			found := registration
+			return &found, nil
+		}
+	}
+	return nil, ErrPeerNotFound
+}
+
 // projectionUuidBytes returns a distinct 16-byte value per seed.
 func projectionUuidBytes(seed byte) []byte {
 	b := make([]byte, 16)
@@ -250,6 +262,38 @@ func TestMigratePeerProjectionDispositions(t *testing.T) {
 			t.Fatalf("source fields changed: %+v", got)
 		}
 	})
+}
+
+func TestMigratePeerProjectionPreservesVerifiedAssignment(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	verifiedWithoutOwner := &model.Peer{
+		Id: "100", Uuid: projectionBase64Uuid(70),
+		AssignmentState: model.PeerAssignmentStateVerified,
+	}
+	verifiedWithOwner := &model.Peer{
+		Id: "200", Uuid: projectionBase64Uuid(71), UserId: 5,
+		AssignmentState: model.PeerAssignmentStateVerified,
+	}
+	legacyOwner := &model.Peer{
+		Id: "300", Uuid: projectionBase64Uuid(72), UserId: 6,
+	}
+	for _, peer := range []*model.Peer{verifiedWithoutOwner, verifiedWithOwner, legacyOwner} {
+		mustCreatePeer(t, db, peer)
+	}
+	source := fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x71), Id: "100", Uuid: projectionHexUuid(70)},
+		{Guid: projectionGuid(0x72), Id: "200", Uuid: projectionHexUuid(71)},
+		{Guid: projectionGuid(0x73), Id: "300", Uuid: projectionHexUuid(72)},
+	}}
+	if _, err := MigratePeerProjection(db, source); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	// A verified assignment is authoritative and survives the one-shot run,
+	// with or without a retained owner. A legacy owner without one is still
+	// only unverified.
+	assertPeerProjection(t, loadPeer(t, db, verifiedWithoutOwner.RowId), projectionGuid(0x71), model.PeerMatchStateMatched, "", model.PeerAssignmentStateVerified)
+	assertPeerProjection(t, loadPeer(t, db, verifiedWithOwner.RowId), projectionGuid(0x72), model.PeerMatchStateMatched, "", model.PeerAssignmentStateVerified)
+	assertPeerProjection(t, loadPeer(t, db, legacyOwner.RowId), projectionGuid(0x73), model.PeerMatchStateMatched, "", model.PeerAssignmentStateUnverified)
 }
 
 func TestMigratePeerProjectionIdempotent(t *testing.T) {

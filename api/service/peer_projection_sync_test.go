@@ -1,0 +1,673 @@
+package service
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"rustdesk-server/api/model"
+)
+
+// pagingRegistrationSource exercises the pageable-source path:
+// ListRegistrations must not be used when the source can page directly.
+type pagingRegistrationSource struct {
+	page func(offset, limit int) (*PeerRegistrationPage, error)
+}
+
+func (p pagingRegistrationSource) ListRegistrations() ([]PeerRegistration, error) {
+	return nil, errors.New("ListRegistrations must not be called for a pageable source")
+}
+
+func (p pagingRegistrationSource) listRegistrationPage(offset, limit int) (*PeerRegistrationPage, error) {
+	return p.page(offset, limit)
+}
+
+// confirmingRegistrationSource controls the point read independently of the
+// paged snapshot, which is what a shifted HBBS window (or an unreachable HBBS)
+// looks like.
+type confirmingRegistrationSource struct {
+	registrations []PeerRegistration
+	get           func(guid string) (*PeerRegistration, error)
+}
+
+func (c confirmingRegistrationSource) ListRegistrations() ([]PeerRegistration, error) {
+	return c.registrations, nil
+}
+
+func (c confirmingRegistrationSource) GetRegistration(guid string) (*PeerRegistration, error) {
+	return c.get(guid)
+}
+
+func guidPtr(guid string) *string {
+	return &guid
+}
+
+func runPeerSync(t *testing.T, db *gorm.DB, source RegistrationSource) PeerSyncReport {
+	t.Helper()
+	report, err := SyncPeerProjection(db, source)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	return report
+}
+
+func countPeers(t *testing.T, db *gorm.DB) int64 {
+	t.Helper()
+	var count int64
+	if err := db.Model(&model.Peer{}).Count(&count).Error; err != nil {
+		t.Fatalf("count peers: %v", err)
+	}
+	return count
+}
+
+// countPeerWrites registers statement counters and returns a reader for them.
+// It proves a run performed no INSERT/UPDATE at all, which row comparison
+// alone cannot (UpdateColumns never changes timestamps).
+func countPeerWrites(t *testing.T, db *gorm.DB) func() (creates, updates int) {
+	t.Helper()
+	var creates, updates int
+	if err := db.Callback().Create().Before("gorm:create").Register("test:count_creates", func(tx *gorm.DB) {
+		creates++
+	}); err != nil {
+		t.Fatalf("register create counter: %v", err)
+	}
+	if err := db.Callback().Update().Before("gorm:update").Register("test:count_updates", func(tx *gorm.DB) {
+		updates++
+	}); err != nil {
+		t.Fatalf("register update counter: %v", err)
+	}
+	return func() (int, int) { return creates, updates }
+}
+
+func TestSyncPeerProjectionCreatesMatchedRow(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	source := fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x51), Id: "100", Uuid: projectionHexUuid(51)},
+	}}
+	report := runPeerSync(t, db, source)
+	if report.Registrations != 1 || report.Created != 1 ||
+		report.Updated != 0 || report.Gone != 0 || report.Unchanged != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+	var rows []model.Peer
+	if err := db.Find(&rows).Error; err != nil {
+		t.Fatalf("load peers: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	got := rows[0]
+	assertPeerProjection(t, got, projectionGuid(0x51), model.PeerMatchStateMatched, "", model.PeerAssignmentStateNone)
+	if got.Id != "100" || got.Uuid != projectionBase64Uuid(51) {
+		t.Fatalf("identity = %q/%q, want base64 stored representation", got.Id, got.Uuid)
+	}
+	if got.UserId != 0 || got.GroupId != 0 || got.Alias != "" || got.Hostname != "" ||
+		got.Username != "" || got.Cpu != "" || got.Os != "" || got.Memory != "" ||
+		got.Version != "" || got.LastOnlineTime != 0 || got.LastOnlineIp != "" {
+		t.Fatalf("inserted row carries inventory: %+v", got)
+	}
+}
+
+func TestSyncPeerProjectionFollowsGuid(t *testing.T) {
+	t.Run("id change", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		peer := &model.Peer{
+			Id: "100", Uuid: projectionHexUuid(52),
+			Guid: guidPtr(projectionGuid(0x52)), MatchState: model.PeerMatchStateMatched,
+		}
+		mustCreatePeer(t, db, peer)
+		report := runPeerSync(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+			{Guid: projectionGuid(0x52), Id: "200", Uuid: projectionHexUuid(52)},
+		}})
+		if report.Updated != 1 || report.Created != 0 || report.Gone != 0 || report.Unchanged != 0 {
+			t.Fatalf("report = %+v", report)
+		}
+		if got := loadPeer(t, db, peer.RowId); got.Id != "200" {
+			t.Fatalf("id = %q, want the HBBS id 200", got.Id)
+		}
+		if count := countPeers(t, db); count != 1 {
+			t.Fatalf("peer count = %d, want the same row updated in place", count)
+		}
+	})
+
+	t.Run("uuid representation", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			stored     string
+			registered string
+			want       string
+			wantUpdate int
+		}{
+			{
+				name:       "equal bytes base64 untouched",
+				stored:     projectionBase64Uuid(53),
+				registered: projectionHexUuid(53),
+				want:       projectionBase64Uuid(53),
+			},
+			{
+				name:       "equal bytes legacy hex untouched",
+				stored:     projectionHexUuid(53),
+				registered: strings.ToUpper(projectionHexUuid(53)),
+				want:       projectionHexUuid(53),
+			},
+			{
+				name:       "changed bytes written as base64",
+				stored:     projectionBase64Uuid(53),
+				registered: projectionHexUuid(73),
+				want:       projectionBase64Uuid(73),
+				wantUpdate: 1,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				db := newPeerProjectionDB(t)
+				peer := &model.Peer{
+					Id: "100", Uuid: tc.stored,
+					Guid: guidPtr(projectionGuid(0x53)), MatchState: model.PeerMatchStateMatched,
+				}
+				mustCreatePeer(t, db, peer)
+				report := runPeerSync(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+					{Guid: projectionGuid(0x53), Id: "100", Uuid: tc.registered},
+				}})
+				if report.Updated != tc.wantUpdate || report.Unchanged != 1-tc.wantUpdate {
+					t.Fatalf("report = %+v", report)
+				}
+				if got := loadPeer(t, db, peer.RowId); got.Uuid != tc.want {
+					t.Fatalf("uuid = %q, want %q", got.Uuid, tc.want)
+				}
+			})
+		}
+	})
+}
+
+func TestSyncPeerProjectionPreservesManagedFields(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	peer := &model.Peer{
+		Id: "100", Uuid: projectionBase64Uuid(54),
+		Guid: guidPtr(projectionGuid(0x54)), MatchState: model.PeerMatchStateMatched,
+		QuarantineReason: PeerQuarantineReasonUnregistered,
+		AssignmentState:  model.PeerAssignmentStateVerified,
+		UserId:           7, GroupId: 3, Alias: "alias", Hostname: "host", Username: "user",
+		Cpu: "cpu", Os: "os", Memory: "mem", Version: "1.0",
+		LastOnlineTime: 1234, LastOnlineIp: "192.0.2.1",
+	}
+	mustCreatePeer(t, db, peer)
+	before := loadPeer(t, db, peer.RowId)
+
+	runPeerSync(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x54), Id: "100", Uuid: projectionHexUuid(54)},
+	}})
+
+	got := loadPeer(t, db, peer.RowId)
+	assertPeerProjection(t, got, projectionGuid(0x54), model.PeerMatchStateMatched, "", model.PeerAssignmentStateVerified)
+	if got.UserId != 7 || got.GroupId != 3 || got.Alias != "alias" || got.Hostname != "host" ||
+		got.Username != "user" || got.Cpu != "cpu" || got.Os != "os" || got.Memory != "mem" ||
+		got.Version != "1.0" || got.LastOnlineTime != 1234 || got.LastOnlineIp != "192.0.2.1" {
+		t.Fatalf("managed fields changed: %+v", got)
+	}
+	if !time.Time(got.UpdatedAt).Equal(time.Time(before.UpdatedAt)) {
+		t.Fatalf("updated_at changed from %v to %v", before.UpdatedAt, got.UpdatedAt)
+	}
+	if got.Uuid != peer.Uuid {
+		t.Fatalf("uuid = %q, want the stored client representation %q kept", got.Uuid, peer.Uuid)
+	}
+}
+
+func TestSyncPeerProjectionRegistrationGone(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	peer := &model.Peer{
+		Id: "100", Uuid: projectionHexUuid(55),
+		Guid: guidPtr(projectionGuid(0x55)), MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateVerified,
+		UserId:          3, GroupId: 2, Alias: "alias", Hostname: "host", LastOnlineTime: 99,
+	}
+	mustCreatePeer(t, db, peer)
+
+	report := runPeerSync(t, db, fakeRegistrationSource{})
+	if report.Gone != 1 || report.Unchanged != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+	gone := loadPeer(t, db, peer.RowId)
+	if gone.MatchState != model.PeerMatchStateRegistrationGone {
+		t.Fatalf("match state = %d, want registration_gone", gone.MatchState)
+	}
+	if gone.Guid == nil || *gone.Guid != projectionGuid(0x55) {
+		t.Fatalf("guid = %v, want the registration GUID kept", gone.Guid)
+	}
+	if gone.Id != "100" || gone.Uuid != projectionHexUuid(55) || gone.UserId != 3 ||
+		gone.GroupId != 2 || gone.Alias != "alias" || gone.Hostname != "host" ||
+		gone.LastOnlineTime != 99 || gone.AssignmentState != model.PeerAssignmentStateVerified {
+		t.Fatalf("metadata changed when marking gone: %+v", gone)
+	}
+
+	// The same GUID in a later complete snapshot reverses the state.
+	report = runPeerSync(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x55), Id: "100", Uuid: projectionHexUuid(55)},
+	}})
+	if report.Updated != 1 || report.Gone != 0 || report.Created != 0 {
+		t.Fatalf("restore report = %+v", report)
+	}
+	restored := loadPeer(t, db, peer.RowId)
+	if restored.MatchState != model.PeerMatchStateMatched {
+		t.Fatalf("match state = %d, want matched after re-appearance", restored.MatchState)
+	}
+	if restored.AssignmentState != model.PeerAssignmentStateVerified || restored.UserId != 3 {
+		t.Fatalf("restore changed management fields: %+v", restored)
+	}
+}
+
+func TestSyncPeerProjectionConfirmsAbsenceBeforeMarkingGone(t *testing.T) {
+	t.Run("shifted snapshot keeps a live registration", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		peer := &model.Peer{
+			Id: "stale", Uuid: projectionBase64Uuid(80),
+			Guid: guidPtr(projectionGuid(0x80)), MatchState: model.PeerMatchStateMatched,
+		}
+		mustCreatePeer(t, db, peer)
+		// The snapshot's window shifted and contains another registration,
+		// not this one.
+		source := confirmingRegistrationSource{
+			registrations: []PeerRegistration{
+				{Guid: projectionGuid(0x8a), Id: "200", Uuid: projectionHexUuid(90)},
+			},
+			get: func(guid string) (*PeerRegistration, error) {
+				if guid != projectionGuid(0x80) {
+					t.Fatalf("point read for %q, want %q", guid, projectionGuid(0x80))
+				}
+				return &PeerRegistration{Guid: guid, Id: "100", Uuid: projectionHexUuid(80)}, nil
+			},
+		}
+		report := runPeerSync(t, db, source)
+		if report.Gone != 0 || report.Created != 1 || report.Updated != 1 {
+			t.Fatalf("report = %+v", report)
+		}
+		got := loadPeer(t, db, peer.RowId)
+		if got.MatchState != model.PeerMatchStateMatched {
+			t.Fatalf("live registration marked gone from a shifted window: %+v", got)
+		}
+		if got.Id != "100" {
+			t.Fatalf("id = %q, want the point-read identity applied", got.Id)
+		}
+	})
+
+	t.Run("empty snapshot does not mass mark", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		rows := []*model.Peer{
+			{Id: "100", Uuid: projectionBase64Uuid(81), Guid: guidPtr(projectionGuid(0x81)), MatchState: model.PeerMatchStateMatched},
+			{Id: "200", Uuid: projectionBase64Uuid(82), Guid: guidPtr(projectionGuid(0x82)), MatchState: model.PeerMatchStateMatched},
+		}
+		for _, row := range rows {
+			mustCreatePeer(t, db, row)
+		}
+		// Every GUID omitted from the empty snapshot is still registered.
+		source := confirmingRegistrationSource{
+			get: func(guid string) (*PeerRegistration, error) {
+				return &PeerRegistration{Guid: guid, Id: "100", Uuid: ""}, nil
+			},
+		}
+		report := runPeerSync(t, db, source)
+		if report.Gone != 0 {
+			t.Fatalf("report = %+v", report)
+		}
+		for _, row := range rows {
+			if got := loadPeer(t, db, row.RowId); got.MatchState != model.PeerMatchStateMatched {
+				t.Fatalf("row %d marked gone: %+v", row.RowId, got)
+			}
+		}
+	})
+
+	t.Run("true absence marks gone", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		peer := &model.Peer{
+			Id: "100", Uuid: projectionBase64Uuid(83),
+			Guid: guidPtr(projectionGuid(0x83)), MatchState: model.PeerMatchStateMatched,
+		}
+		mustCreatePeer(t, db, peer)
+		report := runPeerSync(t, db, confirmingRegistrationSource{
+			get: func(guid string) (*PeerRegistration, error) { return nil, ErrPeerNotFound },
+		})
+		if report.Gone != 1 {
+			t.Fatalf("report = %+v", report)
+		}
+		if got := loadPeer(t, db, peer.RowId); got.MatchState != model.PeerMatchStateRegistrationGone {
+			t.Fatalf("match state = %d, want registration_gone", got.MatchState)
+		}
+	})
+
+	t.Run("point read error marks nothing", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		rows := []*model.Peer{
+			{Id: "100", Uuid: projectionBase64Uuid(84), Guid: guidPtr(projectionGuid(0x84)), MatchState: model.PeerMatchStateMatched},
+			{Id: "200", Uuid: projectionBase64Uuid(85), Guid: guidPtr(projectionGuid(0x85)), MatchState: model.PeerMatchStateMatched},
+		}
+		for _, row := range rows {
+			mustCreatePeer(t, db, row)
+		}
+		writes := countPeerWrites(t, db)
+		reads := 0
+		_, err := SyncPeerProjection(db, confirmingRegistrationSource{
+			get: func(guid string) (*PeerRegistration, error) {
+				reads++
+				if reads == 1 {
+					return nil, ErrPeerNotFound
+				}
+				return nil, errors.New("hbbs unreachable")
+			},
+		})
+		if err == nil {
+			t.Fatal("sync succeeded despite a point-read failure")
+		}
+		if creates, updates := writes(); creates != 0 || updates != 0 {
+			t.Fatalf("failed confirmation wrote %d inserts and %d updates", creates, updates)
+		}
+		for _, row := range rows {
+			if got := loadPeer(t, db, row.RowId); got.MatchState != model.PeerMatchStateMatched {
+				t.Fatalf("row %d not left matched: %+v", row.RowId, got)
+			}
+		}
+	})
+
+	t.Run("no point read for snapshot GUIDs", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		peer := &model.Peer{
+			Id: "100", Uuid: projectionBase64Uuid(86),
+			Guid: guidPtr(projectionGuid(0x86)), MatchState: model.PeerMatchStateMatched,
+		}
+		mustCreatePeer(t, db, peer)
+		runPeerSync(t, db, confirmingRegistrationSource{
+			registrations: []PeerRegistration{{Guid: projectionGuid(0x86), Id: "100", Uuid: projectionHexUuid(86)}},
+			get: func(guid string) (*PeerRegistration, error) {
+				t.Fatalf("point read for %q, want none for a snapshot GUID", guid)
+				return nil, ErrPeerNotFound
+			},
+		})
+	})
+}
+
+func TestSyncPeerProjectionRequiresPointLookup(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	writes := countPeerWrites(t, db)
+	_, err := SyncPeerProjection(db, pagingRegistrationSource{page: func(offset, limit int) (*PeerRegistrationPage, error) {
+		return &PeerRegistrationPage{Total: 0, Offset: offset, Limit: limit, Items: []PeerRegistration{}}, nil
+	}})
+	if err == nil || !strings.Contains(err.Error(), "cannot confirm") {
+		t.Fatalf("error = %v, want a missing point-read capability diagnostic", err)
+	}
+	if creates, updates := writes(); creates != 0 || updates != 0 {
+		t.Fatalf("source without point read wrote %d inserts and %d updates", creates, updates)
+	}
+}
+
+func TestSyncPeerProjectionBatchesLargeSnapshot(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 250 // more than one write batch
+	registrations := make([]PeerRegistration, 0, total)
+	for i := 0; i < total; i++ {
+		registrations = append(registrations, PeerRegistration{
+			Guid: fmt.Sprintf("%032x", i+1),
+			Id:   fmt.Sprintf("id-%d", i),
+			Uuid: projectionHexUuid(byte(i)),
+		})
+	}
+	report := runPeerSync(t, db, fakeRegistrationSource{registrations: registrations})
+	if report.Created != total {
+		t.Fatalf("created = %d, want %d", report.Created, total)
+	}
+	if count := countPeers(t, db); count != total {
+		t.Fatalf("peer count = %d, want %d", count, total)
+	}
+	second := runPeerSync(t, db, fakeRegistrationSource{registrations: registrations})
+	if second.Created != 0 || second.Updated != 0 || second.Gone != 0 || second.Unchanged != total {
+		t.Fatalf("second report = %+v", second)
+	}
+	// The gone pass is batched too: every registration disappears at HBBS.
+	gone := runPeerSync(t, db, fakeRegistrationSource{})
+	if gone.Gone != total {
+		t.Fatalf("gone = %d, want %d", gone.Gone, total)
+	}
+}
+
+func TestSyncPeerProjectionIncompleteSnapshotWritesNothing(t *testing.T) {
+	t.Run("source failure", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		peer := &model.Peer{
+			Id: "100", Uuid: projectionHexUuid(56),
+			Guid: guidPtr(projectionGuid(0x56)), MatchState: model.PeerMatchStateMatched,
+		}
+		mustCreatePeer(t, db, peer)
+		writes := countPeerWrites(t, db)
+
+		report, err := SyncPeerProjection(db, fakeRegistrationSource{err: errors.New("hbbs unreachable")})
+		if err == nil {
+			t.Fatal("sync succeeded with an unreachable source")
+		}
+		if report != (PeerSyncReport{}) {
+			t.Fatalf("failed run reported results: %+v", report)
+		}
+		if creates, updates := writes(); creates != 0 || updates != 0 {
+			t.Fatalf("failed run wrote %d inserts and %d updates", creates, updates)
+		}
+		got := loadPeer(t, db, peer.RowId)
+		if got.MatchState != model.PeerMatchStateMatched || got.Id != "100" {
+			t.Fatalf("row changed after a failed source read: %+v", got)
+		}
+	})
+
+	t.Run("total change while paging", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		first := &model.Peer{
+			Id: "old", Uuid: projectionHexUuid(57),
+			Guid: guidPtr(projectionGuid(0x57)), MatchState: model.PeerMatchStateMatched,
+		}
+		absent := &model.Peer{
+			Id: "absent", Uuid: projectionHexUuid(58),
+			Guid: guidPtr(projectionGuid(0x58)), MatchState: model.PeerMatchStateMatched,
+		}
+		mustCreatePeer(t, db, first)
+		mustCreatePeer(t, db, absent)
+		writes := countPeerWrites(t, db)
+
+		source := pagingRegistrationSource{page: func(offset, limit int) (*PeerRegistrationPage, error) {
+			if offset == 0 {
+				// A first page that would update "old" if applied eagerly.
+				return &PeerRegistrationPage{Total: 2, Offset: offset, Limit: limit, Items: []PeerRegistration{
+					{Guid: projectionGuid(0x57), Id: "new", Uuid: projectionHexUuid(57)},
+				}}, nil
+			}
+			// HBBS is not snapshot: the total moved between pages.
+			return &PeerRegistrationPage{Total: 3, Offset: offset, Limit: limit, Items: []PeerRegistration{
+				{Guid: projectionGuid(0x59), Id: "third", Uuid: projectionHexUuid(59)},
+			}}, nil
+		}}
+		_, err := SyncPeerProjection(db, source)
+		if !errors.Is(err, ErrPeerResponseMalformed) || !strings.Contains(err.Error(), "total changed") {
+			t.Fatalf("error = %v, want a retryable total-change diagnostic", err)
+		}
+		if creates, updates := writes(); creates != 0 || updates != 0 {
+			t.Fatalf("incomplete snapshot wrote %d inserts and %d updates", creates, updates)
+		}
+		if got := loadPeer(t, db, first.RowId); got.Id != "old" || got.MatchState != model.PeerMatchStateMatched {
+			t.Fatalf("row applied from a partial snapshot: %+v", got)
+		}
+		if got := loadPeer(t, db, absent.RowId); got.MatchState != model.PeerMatchStateMatched {
+			t.Fatalf("row marked gone from a partial snapshot: %+v", got)
+		}
+	})
+}
+
+func TestSyncPeerProjectionLeavesQuarantinedRows(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	peer := &model.Peer{
+		Id: "100", Uuid: projectionBase64Uuid(59),
+		MatchState: model.PeerMatchStateQuarantined, QuarantineReason: PeerQuarantineReasonUnregistered,
+		UserId: 1, AssignmentState: model.PeerAssignmentStateUnverified,
+	}
+	mustCreatePeer(t, db, peer)
+	report := runPeerSync(t, db, fakeRegistrationSource{})
+	if report.Gone != 0 || report.Unchanged != 0 || report.Updated != 0 {
+		t.Fatalf("quarantined row counted: %+v", report)
+	}
+	got := loadPeer(t, db, peer.RowId)
+	if got.Guid != nil || got.MatchState != model.PeerMatchStateQuarantined ||
+		got.QuarantineReason != PeerQuarantineReasonUnregistered ||
+		got.AssignmentState != model.PeerAssignmentStateUnverified {
+		t.Fatalf("quarantined row changed: %+v", got)
+	}
+}
+
+func TestSyncPeerProjectionRejectsDuplicateGuid(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	peer := &model.Peer{
+		Id: "100", Uuid: projectionHexUuid(60),
+		Guid: guidPtr(projectionGuid(0x60)), MatchState: model.PeerMatchStateMatched,
+	}
+	mustCreatePeer(t, db, peer)
+	writes := countPeerWrites(t, db)
+	_, err := SyncPeerProjection(db, fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x60), Id: "1", Uuid: projectionHexUuid(61)},
+		{Guid: projectionGuid(0x60), Id: "2", Uuid: projectionHexUuid(62)},
+	}})
+	if err == nil {
+		t.Fatal("duplicate GUID snapshot accepted")
+	}
+	if creates, updates := writes(); creates != 0 || updates != 0 {
+		t.Fatalf("duplicate GUID snapshot wrote %d inserts and %d updates", creates, updates)
+	}
+	got := loadPeer(t, db, peer.RowId)
+	if got.Id != "100" || got.Uuid != projectionHexUuid(60) || got.MatchState != model.PeerMatchStateMatched {
+		t.Fatalf("row changed after a rejected snapshot: %+v", got)
+	}
+	if count := countPeers(t, db); count != 1 {
+		t.Fatalf("peer count = %d, want 1", count)
+	}
+}
+
+func TestSyncPeerProjectionIdempotent(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	existing := &model.Peer{
+		Id: "old", Uuid: projectionHexUuid(63),
+		Guid: guidPtr(projectionGuid(0x63)), MatchState: model.PeerMatchStateMatched,
+	}
+	vanished := &model.Peer{
+		Id: "vanished", Uuid: projectionHexUuid(64),
+		Guid: guidPtr(projectionGuid(0x64)), MatchState: model.PeerMatchStateMatched,
+	}
+	mustCreatePeer(t, db, existing)
+	mustCreatePeer(t, db, vanished)
+	source := fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x63), Id: "new", Uuid: projectionHexUuid(63)},
+		{Guid: projectionGuid(0x65), Id: "created", Uuid: projectionHexUuid(65)},
+	}}
+
+	first := runPeerSync(t, db, source)
+	if first.Created != 1 || first.Updated != 1 || first.Gone != 1 || first.Unchanged != 0 {
+		t.Fatalf("first report = %+v", first)
+	}
+
+	writes := countPeerWrites(t, db)
+	second := runPeerSync(t, db, source)
+	if creates, updates := writes(); creates != 0 || updates != 0 {
+		t.Fatalf("second run wrote %d inserts and %d updates", creates, updates)
+	}
+	if second.Registrations != 2 || second.Created != 0 || second.Updated != 0 ||
+		second.Gone != 0 || second.Unchanged != 3 {
+		t.Fatalf("second report = %+v, want only unchanged", second)
+	}
+}
+
+func TestSyncPeerProjectionRetriesConcurrentInsert(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	registration := PeerRegistration{Guid: projectionGuid(0x6b), Id: "100", Uuid: projectionHexUuid(71)}
+	// Simulate a concurrent writer that inserts the same unique GUID after
+	// this sync's lookup missed it but before its own insert: the first
+	// create must fail and the update must be retried.
+	fired := false
+	if err := db.Callback().Query().After("gorm:query").Register("test:simulate_concurrent_insert", func(tx *gorm.DB) {
+		if fired || !strings.Contains(tx.Statement.SQL.String(), "WHERE guid = ") {
+			return
+		}
+		fired = true
+		if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context,
+			"INSERT INTO peers (id, uuid, guid, match_state, assignment_state) VALUES (?, ?, ?, ?, ?)",
+			"concurrent", projectionHexUuid(71), registration.Guid,
+			model.PeerMatchStateMatched, model.PeerAssignmentStateNone,
+		); err != nil {
+			t.Errorf("simulate concurrent insert: %v", err)
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	report := runPeerSync(t, db, fakeRegistrationSource{registrations: []PeerRegistration{registration}})
+	if report.Created != 0 || report.Updated != 1 || report.Gone != 0 {
+		t.Fatalf("report = %+v, want the existing concurrent row updated", report)
+	}
+	if count := countPeers(t, db); count != 1 {
+		t.Fatalf("peer count = %d, want the single concurrent row", count)
+	}
+	var row model.Peer
+	if err := db.First(&row).Error; err != nil {
+		t.Fatalf("load peer: %v", err)
+	}
+	assertPeerProjection(t, row, registration.Guid, model.PeerMatchStateMatched, "", model.PeerAssignmentStateNone)
+	if row.Id != "100" || row.Uuid != projectionHexUuid(71) {
+		t.Fatalf("retried update did not apply HBBS identity: %+v", row)
+	}
+}
+
+func TestServerCmdRegistrationSourceRequiresService(t *testing.T) {
+	source := ServerCmdRegistrationSource{}
+	if _, err := source.ListRegistrations(); err == nil {
+		t.Fatal("ListRegistrations accepted a missing server command service")
+	}
+	if _, err := source.listRegistrationPage(0, peerRegistrationPageSize); err == nil {
+		t.Fatal("listRegistrationPage accepted a missing server command service")
+	}
+	if _, err := source.GetRegistration(projectionGuid(1)); err == nil {
+		t.Fatal("GetRegistration accepted a missing server command service")
+	}
+}
+
+func TestSyncPeerProjectionReport(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	rows := []*model.Peer{
+		{Id: "1", Uuid: projectionHexUuid(66), Guid: guidPtr(projectionGuid(0x66)), MatchState: model.PeerMatchStateMatched},
+		{Id: "2", Uuid: projectionBase64Uuid(67), Guid: guidPtr(projectionGuid(0x67)), MatchState: model.PeerMatchStateMatched},
+		{Id: "3", Uuid: projectionHexUuid(68), Guid: guidPtr(projectionGuid(0x68)), MatchState: model.PeerMatchStateMatched},
+		{Id: "9", Uuid: projectionBase64Uuid(69), MatchState: model.PeerMatchStateQuarantined, QuarantineReason: PeerQuarantineReasonUnregistered},
+	}
+	for _, row := range rows {
+		mustCreatePeer(t, db, row)
+	}
+	source := fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x66), Id: "1", Uuid: projectionHexUuid(66)},
+		{Guid: projectionGuid(0x67), Id: "2", Uuid: projectionHexUuid(67)},
+		{Guid: projectionGuid(0x6a), Id: "4", Uuid: projectionHexUuid(70)},
+	}}
+	report := runPeerSync(t, db, source)
+	// Rows 0x66 and 0x67 already carry the right bytes (hex and base64), so
+	// neither is rewritten; 0x68 is confirmed absent and 0x6a is inserted.
+	if report.Registrations != 3 || report.Created != 1 || report.Updated != 0 ||
+		report.Gone != 1 || report.Unchanged != 2 {
+		t.Fatalf("report = %+v", report)
+	}
+	for _, fragment := range []string{
+		"registrations=3", "created=1", "updated=0", "gone=1", "unchanged=2",
+	} {
+		if !strings.Contains(report.Log, fragment) {
+			t.Fatalf("log %q missing %q", report.Log, fragment)
+		}
+	}
+	for _, value := range []string{
+		projectionGuid(0x66), projectionGuid(0x67), projectionGuid(0x68), projectionGuid(0x6a),
+		projectionHexUuid(66), projectionBase64Uuid(67), projectionHexUuid(70),
+	} {
+		if strings.Contains(report.Log, value) {
+			t.Fatalf("log leaks a registration value: %q", report.Log)
+		}
+	}
+}
