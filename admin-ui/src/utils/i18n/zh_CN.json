@@ -356,6 +356,9 @@
   "UpdatedAt": {
     "One": "更新时间"
   },
+  "Cpu": {
+    "One": "CPU"
+  },
   "Memory": {
     "One": "内存"
   },
@@ -592,6 +595,12 @@
   },
   "FromPeer": {
     "One": "来源设备"
+  },
+  "PeerId": {
+    "One": "设备 ID"
+  },
+  "FromPeerId": {
+    "One": "来源设备 ID"
   },
   "FromName": {
     "One": "来源名称"
@@ -1805,6 +1814,9 @@
   "Theme": {
     "One": "主题"
   },
+  "ThemeAuto": {
+    "One": "自动"
+  },
   "Light": {
     "One": "浅色"
   },
@@ -2183,13 +2195,190 @@
   "ABBatchUnknownResult": {
     "One": "服务器未返回批量操作结果。重试前请刷新地址簿。"
   },
-  "Cpu": {
-    "One": "CPU"
+  "ServerCommands": {
+    "One": "服务端命令"
   },
-  "PeerId": {
-    "One": "设备 ID"
+  "UserGroups": {
+    "One": "用户组"
   },
-  "FromPeerId": {
-    "One": "来源设备 ID"
+  "AddressBookCollections": {
+    "One": "集合"
+  },
+  "SSOProviders": {
+    "One": "SSO 提供商"
+  },
+  "APITokens": {
+    "One": "API 令牌"
+  },
+  "OauthProviders": {
+    "One": "OAuth 提供商"
+  },
+  "UserTokens": {
+    "One": "用户令牌"
+  },
+  "LoginLogs": {
+    "One": "登录日志"
+  },
+  "ConnectionLogs": {
+    "One": "连接日志"
+  },
+  "FileTransferLogs": {
+    "One": "文件传输日志"
+  },
+  "ShareRecords": {
+    "One": "分享记录"
+  },
+  "CustomClient": {
+    "One": "自定义客户端"
+  },
+  "CustomClientBuilds": {
+    "One": "构建"
+  },
+  "ServerConfig": {
+    "One": "服务器配置"
+  },
+  "MyAddressBooks": {
+    "One": "我的地址簿"
+  },
+  "MyAddressBookCollection": {
+    "One": "我的集合"
+  },
+  "MyShareRecords": {
+    "One": "我的分享记录"
+  },
+  "MyLoginLogs": {
+    "One": "我的登录日志"
+  },
+  "TotalPeers": {
+    "One": "设备总数"
+  },
+  "OnlinePeers": {
+    "One": "在线设备"
+  },
+  "ViewAll": {
+    "One": "查看全部"
+  },
+  "NoData": {
+    "One": "暂无最近活动"
+  },
+  "ExeName": {
+    "One": "EXE 名称"
+  },
+  "DisableInstallation": {
+    "One": "禁用安装"
+  },
+  "DisableSettings": {
+    "One": "禁用设置"
+  },
+  "Nightly": {
+    "One": "nightly（最新）"
+  },
+  "Pending": {
+    "One": "等待中"
+  },
+  "Building": {
+    "One": "构建中"
+  },
+  "Done": {
+    "One": "已完成"
+  },
+  "OauthLogin": {
+    "One": "OAuth 登录"
+  },
+  "OauthBind": {
+    "One": "OAuth 绑定"
+  },
+  "DangerZone": {
+    "One": "危险区域"
+  },
+  "DangerousActions": {
+    "One": "危险操作"
+  },
+  "FilterActive": {
+    "One": "筛选生效"
+  },
+  "FiltersActive": {
+    "One": "多项筛选生效"
+  },
+  "ShowFilters": {
+    "One": "显示筛选"
+  },
+  "HideFilters": {
+    "One": "隐藏筛选"
+  },
+  "ClearFilters": {
+    "One": "清除筛选"
+  },
+  "ID": {
+    "One": "ID"
+  },
+  "Op": {
+    "One": "提供商"
+  },
+  "Bind": {
+    "One": "绑定"
+  },
+  "X": {
+    "One": "X"
+  },
+  "DashboardHome": {
+    "One": "仪表盘"
+  },
+  "AdminDevices": {
+    "One": "设备"
+  },
+  "AdminUsers": {
+    "One": "用户"
+  },
+  "UserList": {
+    "One": "用户"
+  },
+  "AdminGroups": {
+    "One": "组"
+  },
+  "UserGroup": {
+    "One": "群组"
+  },
+  "AdminAddressBook": {
+    "One": "地址簿"
+  },
+  "UserAddressBookName": {
+    "One": "集合"
+  },
+  "UserTag": {
+    "One": "标签管理"
+  },
+  "AdminSecurity": {
+    "One": "安全"
+  },
+  "AdminMonitoring": {
+    "One": "监控"
+  },
+  "AuditConn": {
+    "One": "连接历史"
+  },
+  "AuditFile": {
+    "One": "文件传输历史"
+  },
+  "AdminCustomClient": {
+    "One": "客户端构建器"
+  },
+  "AdminServer": {
+    "One": "服务器"
+  },
+  "MyInfo": {
+    "One": "账户信息"
+  },
+  "MyAddressBookList": {
+    "One": "我的联系人"
+  },
+  "MyTagList": {
+    "One": "我的标签"
+  },
+  "MyShareRecordList": {
+    "One": "我的共享会话"
+  },
+  "MyLoginLog": {
+    "One": "我的登录记录"
   }
 }

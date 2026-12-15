@@ -4,13 +4,7 @@ export function buildSidebarRoutes(routes) {
   const roots = new Map(routes.filter(route => route.name).map(route => [route.name, route]))
   const visible = route => !route.meta?.hide
   const childrenOf = name => (roots.get(name)?.children || []).filter(visible)
-  const personal = new Map(childrenOf('MyProfile').map(route => [route.name, route]))
-  const usedPersonal = new Set(['MyInfo', 'MyLoginLog'])
-  const take = name => {
-    usedPersonal.add(name)
-    return personal.get(name)
-  }
-  const relabel = (route, title) => route && ({ ...route, meta: { ...route.meta, title } })
+  const accountRoutes = new Set(['MyInfo', 'MyLoginLog'])
   const find = (root, name) => childrenOf(root).find(route => route.name === name)
   const remaining = (root, names) => childrenOf(root).filter(route => !names.includes(route.name))
 
@@ -21,28 +15,22 @@ export function buildSidebarRoutes(routes) {
 
   const devices = section('MenuDevices', 'Devices', 'Monitor', [
     find('AdminDevices', 'Peer'),
-    take('MyPeer'),
     ...remaining('AdminDevices', ['Peer']),
   ])
   const users = section('MenuUsersAndGroups', 'UsersAndGroups', 'User', [
     ...childrenOf('AdminUsers'), ...childrenOf('AdminGroups'),
   ])
   const addressBook = section('MenuAddressBook', 'AddressBook', 'Notebook', [
-    relabel(find('AdminAddressBook', 'UserAddressBookName'), 'AllCollections'),
-    take('MyAddressBookCollection'),
-    relabel(find('AdminAddressBook', 'UserAddressBook'), 'AllContacts'),
-    take('MyAddressBookList'),
-    relabel(find('AdminAddressBook', 'UserTag'), 'AllTags'),
-    take('MyTagList'),
+    find('AdminAddressBook', 'UserAddressBookName'),
+    find('AdminAddressBook', 'UserAddressBook'),
+    find('AdminAddressBook', 'UserTag'),
     ...remaining('AdminAddressBook', ['UserAddressBookName', 'UserAddressBook', 'UserTag']),
   ])
   const monitoring = section('MenuMonitoring', 'Monitoring', 'DataAnalysis', [
-    ...childrenOf('AdminMonitoring').map(route =>
-      route.name === 'ShareRecord' ? relabel(route, 'AllSharedSessions') : route),
-    take('MyShareRecordList'),
+    ...childrenOf('AdminMonitoring'),
   ])
-  const extraPersonal = section('MenuPersonalResources', 'PersonalResources', 'Folder',
-    [...personal.values()].filter(route => !usedPersonal.has(route.name)))
+  const personalResources = section('MenuPersonalResources', 'PersonalResources', 'Folder',
+    childrenOf('MyProfile').filter(route => !accountRoutes.has(route.name)))
   const handled = new Set(['Dashboard', 'AdminDevices', 'AdminUsers', 'AdminGroups', 'AdminAddressBook',
     'AdminSecurity', 'AdminMonitoring', 'AdminCustomClient', 'AdminServer', 'MyProfile'])
 
@@ -55,7 +43,7 @@ export function buildSidebarRoutes(routes) {
     monitoring,
     roots.get('AdminCustomClient'),
     roots.get('AdminServer'),
-    extraPersonal,
+    personalResources,
     ...routes.filter(route => visible(route) && !handled.has(route.name)),
   ].filter(Boolean)
 }
