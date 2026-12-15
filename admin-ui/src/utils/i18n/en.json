@@ -2289,5 +2289,8 @@
   },
   "ABBatchUnknownResult": {
     "One": "The server did not report batch results. Refresh the address book before retrying."
+  },
+  "Cpu": {
+    "One": "CPU"
   }
 }

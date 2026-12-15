@@ -41,12 +41,12 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { label: T('Owner'), align: 'center', slot: 'owner' },
-            { label: T('Token'), align: 'center', slot: 'token' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'expired_at', label: T('ExpireTime'), align: 'center', slot: 'expire' },
-            { label: T('Actions'), width: 160, slot: 'actions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
+            { label: T('Token'), type: 'text', slot: 'token' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'expired_at', label: T('ExpireTime'), type: 'date', slot: 'expire' },
+            { label: T('Actions'), type: 'actions', slot: 'actions' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">

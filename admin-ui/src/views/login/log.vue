@@ -36,15 +36,15 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { label: T('Owner'), align: 'center', width: 120, slot: 'owner' },
-            { prop: 'client', label: T('LoginClient'), align: 'center', width: 120 },
-            { label: T('Peer'), align: 'center', slot: 'peer' },
-            { prop: 'uuid', label: 'uuid', align: 'center' },
-            { prop: 'ip', label: 'IP', align: 'center', width: 150 },
-            { prop: 'type', label: T('LoginMethod'), align: 'center', width: 100 },
-            { prop: 'platform', label: T('LoginPlatform'), align: 'center', width: 120, showOverflowTooltip: true },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
+            { prop: 'client', label: T('LoginClient'), type: 'text' },
+            { label: T('Peer'), type: 'text', slot: 'peer' },
+            { prop: 'uuid', label: 'uuid', type: 'text' },
+            { prop: 'ip', label: 'IP', type: 'text' },
+            { prop: 'type', label: T('LoginMethod'), type: 'text' },
+            { prop: 'platform', label: T('LoginPlatform'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">

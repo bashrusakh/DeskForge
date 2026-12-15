@@ -644,14 +644,14 @@
           @sort-change="changeBuildSort"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', width: 60, align: 'center' },
-            { label: T('Platform'), prop: 'platform', width: 120, align: 'center' },
-            { label: T('Version'), prop: 'version', width: 100, align: 'center' },
-            { label: T('AppName'), prop: 'app_name', minWidth: 140 },
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Platform'), prop: 'platform', type: 'text' },
+            { label: T('Version'), prop: 'version', type: 'text' },
+            { label: T('AppName'), prop: 'app_name', type: 'text' },
             { label: T('PresetTemplate'), minWidth: 140, slot: 'preset' },
-            { label: T('BuildStatus'), width: 120, align: 'center', slot: 'status' },
-            { label: T('CreatedAt'), prop: 'created_at', width: 160, align: 'center', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
-            { label: T('Actions'), width: 200, align: 'center', slot: 'actions' }
+            { label: T('BuildStatus'), type: 'status', slot: 'status' },
+            { label: T('CreatedAt'), prop: 'created_at', type: 'date', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
+            { label: T('Actions'), type: 'actions', slot: 'actions', width: 200 }
           ]"
       >
         <template #preset="{ row }">

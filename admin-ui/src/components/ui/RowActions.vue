@@ -5,15 +5,18 @@
                @click="invokeRowAction(actions, action.id)">
       {{ action.label }}
     </el-button>
-    <el-dropdown v-if="groups.overflow.length" trigger="click" @command="id => invokeRowAction(actions, id)">
-      <el-button link :aria-label="T('Actions')">
+    <el-dropdown v-if="groups.overflow.length" trigger="click"
+                 popper-class="row-actions-menu"
+                 @command="id => invokeRowAction(actions, id)">
+      <el-button link class="row-actions__trigger" :aria-label="T('Actions')" :title="T('Actions')">
         <el-icon><MoreFilled /></el-icon>
       </el-button>
       <template #dropdown>
         <el-dropdown-menu>
           <el-dropdown-item v-for="action in groups.overflow" :key="action.id"
                             :command="action.id" :disabled="action.disabled"
-                            :divided="action.danger">
+                            :divided="action.divided === true || (action.danger === true && action.id !== groups.overflow[0]?.id)"
+                            :class="{ 'row-actions__item--danger': action.danger }">
             {{ action.label }}
           </el-dropdown-item>
         </el-dropdown-menu>
@@ -33,6 +36,24 @@ const groups = computed(() => partitionRowActions(props.actions))
 </script>
 
 <style scoped>
-.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.row-actions :deep(.el-button) {
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
 .row-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.row-actions__trigger { flex: 0 0 auto; padding: 2px; }
+.row-actions :deep(.el-button.row-actions__trigger) { padding: 2px; }
+.row-actions__trigger :deep(.el-icon) { font-size: 16px; }
 </style>

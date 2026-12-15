@@ -22,11 +22,11 @@
           selectable
           row-key="id"
           :columns="[
-            { label: T('RuleRecipient'), align: 'left', slot: 'shareTo' },
-            { label: T('RuleRecipientType'), align: 'left', slot: 'type' },
-            { label: T('RulePermission'), align: 'left', slot: 'rule' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
+            { label: T('RuleRecipient'), type: 'text', slot: 'shareTo' },
+            { label: T('RuleRecipientType'), type: 'text', slot: 'type' },
+            { label: T('RulePermission'), type: 'text', slot: 'rule' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
       >

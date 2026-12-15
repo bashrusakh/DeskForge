@@ -64,15 +64,15 @@
           selectable
           row-key="row_id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 200, slot: 'id' },
-            { label: T('Owner'), align: 'center', width: 200, slot: 'owner' },
-            { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
-            { prop: 'username', label: T('Username'), align: 'left', width: 150 },
-            { prop: 'hostname', label: T('Hostname'), align: 'left', width: 150 },
-            { prop: 'tags', label: T('Tags'), align: 'left' },
-            { prop: 'alias', label: T('Alias'), align: 'left', width: 150 },
-            { prop: 'peer.version', label: T('Version'), align: 'left', width: 100 },
-            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
+            { label: T('AddressBook'), type: 'text', slot: 'collection' },
+            { prop: 'username', label: T('Username'), type: 'text' },
+            { prop: 'hostname', label: T('Hostname'), type: 'text' },
+            { prop: 'tags', label: T('Tags'), type: 'tag' },
+            { prop: 'alias', label: T('Alias'), type: 'text' },
+            { prop: 'peer.version', label: T('Version'), type: 'text' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -290,13 +290,13 @@
 .device-id-cell {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 8px;
 }
 
 .colors {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 
   .colorbox {

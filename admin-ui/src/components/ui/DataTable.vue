@@ -79,6 +79,7 @@
 import { computed } from 'vue'
 import EmptyState from './EmptyState.vue'
 import { T } from '@/utils/i18n'
+import { getColumnProps } from './dataTableColumns.mjs'
 
 const props = defineProps({
   data: {
@@ -130,7 +131,7 @@ const props = defineProps({
   },
   selectionWidth: {
     type: [String, Number],
-    default: 44,
+    default: 36,
   },
   selectionFixed: {
     type: [Boolean, String],
@@ -187,11 +188,6 @@ const tableProps = computed(() => ({
   maxHeight: props.maxHeight || undefined,
 }))
 
-const getColumnProps = (column) => {
-  const { slot, ...columnProps } = column
-  return columnProps
-}
-
 const getCell = (row, prop) => {
   if (!prop) {
     return ''
@@ -227,17 +223,72 @@ const getCell = (row, prop) => {
 }
 
 :deep(.data-table__table .el-table__cell) {
-  padding: 10px 0;
   font-size: 13px;
 }
 
-:deep(.data-table__table .el-table th.el-table__cell) {
-  padding: 10px 0;
+:deep(.data-table__table th.el-table__cell) {
+  padding: 8px 0;
   font-size: 12px;
+  vertical-align: middle;
 }
 
-:deep(.data-table__table.data-table__table--compact .el-table__cell) {
-  padding: 8px 0;
+:deep(.data-table__table .el-table__body td.el-table__cell) {
+  height: var(--table-row-height, 44px);
+  padding: 0;
+  vertical-align: middle;
+}
+
+:deep(.data-table__table.data-table__table--compact .el-table__body td.el-table__cell) {
+  height: calc(var(--table-row-height, 44px) - 8px);
+}
+
+:deep(.data-table__table th.el-table__cell > .cell),
+:deep(.data-table__table .el-table__body td.el-table__cell > .cell) {
+  padding: 0 12px;
+  text-align: inherit;
+}
+
+:deep(.data-table__table th.el-table__cell.el-table-column--selection > .cell),
+:deep(.data-table__table .el-table__body td.el-table__cell.el-table-column--selection > .cell) {
+  padding: 0 8px;
+}
+
+:deep(.data-table__table th.el-table__cell > .cell) {
+  display: block;
+  max-height: 32px;
+  overflow: hidden;
+  line-height: 16px;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+:deep(.data-table__table .el-table__body td.el-table__cell > .cell) {
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+:deep(.data-table__table .el-table__body td.data-table__cell--wrap > .cell),
+:deep(.data-table__table .el-table__body td.data-table__cell--wrap > .cell.el-tooltip) {
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+:deep(.data-table__table th.el-table__cell .caret-wrapper) {
+  vertical-align: middle;
+}
+
+:deep(.data-table__table .el-table__body td.el-table__cell .el-tag),
+:deep(.data-table__table .el-table__body td.el-table__cell .el-button) {
+  vertical-align: middle;
 }
 
 :deep(.table-actions .el-button) {

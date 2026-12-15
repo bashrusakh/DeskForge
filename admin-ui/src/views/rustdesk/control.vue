@@ -51,21 +51,23 @@
               :loading="listRes.loading"
               row-key="commandKey"
               :columns="[
-                { prop: 'cmd', label: T('CommandName'), align: 'left' },
-                { prop: 'alias', label: T('Alias'), align: 'left' },
-                { prop: 'option', label: T('CommandArguments'), align: 'left' },
-                { label: T('CommandTarget'), align: 'left', slot: 'target' },
-                { prop: 'explain', label: T('CommandDescription'), align: 'left' },
-                { label: T('Actions'), align: 'left', slot: 'actions' }
+                { prop: 'cmd', label: T('CommandName'), type: 'text' },
+                { prop: 'alias', label: T('Alias'), type: 'text' },
+                { prop: 'option', label: T('CommandArguments'), type: 'text' },
+                { label: T('CommandTarget'), type: 'text', slot: 'target' },
+                { prop: 'explain', label: T('CommandDescription'), type: 'text' },
+                { label: T('Actions'), type: 'actions', slot: 'actions' }
               ]"
           >
             <template #target="{ row }">
               {{ targetLabel(row.target) }}
             </template>
             <template #actions="{ row }">
-              <el-button link type="primary" :disabled="!canSendCmd(row.target)" @click="showCmd(row)">{{ T('Send') }}</el-button>
-              <el-button v-if="row.id" link type="primary" @click="toUpdate(row)">{{ T('Edit') }}</el-button>
-              <el-button v-if="row.id" link type="danger" @click="del(row)">{{ T('Delete') }}</el-button>
+              <row-actions :actions="[
+                { id: 'send', label: T('Send'), run: () => showCmd(row), disabled: !canSendCmd(row.target) },
+                { id: 'edit', label: T('Edit'), run: () => toUpdate(row), visible: !!row.id },
+                { id: 'delete', label: T('Delete'), run: () => del(row), visible: !!row.id, danger: true }
+              ]" />
             </template>
           </data-table>
 
@@ -169,6 +171,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import DangerZone from '@/components/ui/DangerZone.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const activeName = ref('Simple')

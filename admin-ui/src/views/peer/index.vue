@@ -312,7 +312,7 @@
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
   import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
-  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings } from './columnSettings.mjs'
+  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings } from './columnSettings.mjs'
   import { createPeerForm } from './peerForm.mjs'
 
   const appStore = useAppStore()
@@ -620,48 +620,33 @@
   // 批量添加到地址簿 end
 
   const columnSettingVisible = ref(false)
-  const allColumns = ref([
-    { name: 'id', visible: true, label: 'Id' },
-    { name: 'cpu', visible: true, label: 'Cpu' },
-    { name: 'hostname', visible: true, label: 'Hostname' },
-    { name: 'memory', visible: true, label: 'Memory' },
-    { name: 'os', visible: true, label: 'Os' },
-    { name: 'last_online_time', visible: true, label: 'LastOnlineTime' },
-    { name: 'last_online_ip', visible: true, label: 'LastOnlineIp' },
-    { name: 'username', visible: true, label: 'Username' },
-    { name: 'group_id', visible: true, label: 'Group' },
-    { name: 'uuid', visible: true, label: 'Uuid' },
-    { name: 'version', visible: true, label: 'Version' },
-    { name: 'alias', visible: true, label: 'Alias' },
-    { name: 'created_at', visible: true, label: 'CreatedAt' },
-    { name: 'updated_at', visible: true, label: 'UpdatedAt' },
-  ])
+  const allColumns = ref(cloneColumnSettings(defaultPeerColumnSettings))
   const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
   const columnDraft = ref([])
 
   const columnProps = {
-    id: { prop: 'id', label: 'ID', align: 'left', width: 160, slot: 'id' },
-    cpu: { prop: 'cpu', label: 'CPU', align: 'left', width: 100, showOverflowTooltip: true },
-    hostname: { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
-    memory: { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
-    os: { prop: 'os', label: T('Os'), align: 'left', width: 120, showOverflowTooltip: true },
-    last_online_time: { prop: 'last_online_time', label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
-    last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'left', minWidth: 120 },
-    username: { prop: 'username', label: T('Username'), align: 'left', width: 120 },
-    group_id: { prop: 'group_id', label: T('Group'), align: 'center', width: 120, slot: 'group' },
-    uuid: { prop: 'uuid', label: T('Uuid'), align: 'left', width: 120, showOverflowTooltip: true },
-    version: { prop: 'version', label: T('Version'), align: 'left', width: 80 },
-    alias: { prop: 'alias', label: T('Alias'), align: 'left', width: 80 },
-    created_at: { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 150 },
-    updated_at: { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 },
+    id: { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
+    cpu: { prop: 'cpu', label: 'CPU', type: 'text' },
+    hostname: { prop: 'hostname', label: T('Hostname'), type: 'text' },
+    memory: { prop: 'memory', label: T('Memory'), type: 'size' },
+    os: { prop: 'os', label: T('Os'), type: 'text' },
+    last_online_time: { prop: 'last_online_time', label: T('LastOnlineTime'), type: 'date', slot: 'lastOnlineTime' },
+    last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
+    username: { prop: 'username', label: T('Username'), type: 'text' },
+    group_id: { prop: 'group_id', label: T('Group'), type: 'tag', slot: 'group' },
+    uuid: { prop: 'uuid', label: T('Uuid'), type: 'text' },
+    version: { prop: 'version', label: T('Version'), type: 'text' },
+    alias: { prop: 'alias', label: T('Alias'), type: 'text' },
+    created_at: { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+    updated_at: { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
   }
 
   const tableColumns = computed(() => {
-    const statusCol = { label: T('Status'), align: 'left', width: 120, slot: 'status' }
+    const statusCol = { label: T('Status'), type: 'status', slot: 'status' }
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
-    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }].map(deviceColumnWidth)
+    return [statusCol, ...dynamicCols, { label: T('Actions'), type: 'actions', slot: 'rowActions' }].map(deviceColumnWidth)
   })
   watch(() => visibleColumns.value.filter(c => c.visible).map(c => c.name).join('|'), () => {
     if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })
@@ -739,7 +724,7 @@
 
 .last_oline_time {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 }
 
