@@ -150,7 +150,7 @@ jobs:
         run: |
           test -f renovate.json
           npx --yes --package renovate@45.30.1 -- renovate-config-validator --no-global renovate.json
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ needs.changes.outputs.go == 'true' }}
         with:
           go-version-file: api/go.mod
@@ -276,7 +276,7 @@ jobs:
         working-directory: .
         timeout-minutes: 10
         run: bash tests/admin_ui_browser.sh
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod
           # UI helpers must not publish incomplete Go checks caches.
