@@ -22,6 +22,9 @@
 //! - `IP-list`: `IP` entries joined by `|`.
 //! - `index`: decimal digits, value at most [`MAX_INDEX`].
 //! - `peer-id`: 1..=[`MAX_PEER_ID_BYTES`] characters from `A-Z a-z 0-9 . _ -`.
+//! - `guid`: exactly [`PEER_GUID_CHARS`] hexadecimal characters (16 bytes).
+//! - `offset`: decimal digits, value at most [`MAX_PEER_LIST_OFFSET`].
+//! - `limit`: decimal digits, value 1..=[`MAX_PEER_LIST_LIMIT`].
 //! - `host-list`: comma-separated entries, each 1..=[`MAX_HOST_BYTES`]
 //!   characters from `A-Z a-z 0-9 . _ : - [ ]`.
 //! - `rate`: non-negative decimal (digits, optionally `.` and digits), at most
@@ -34,6 +37,8 @@
 //! ```text
 //! h
 //! peer-counts
+//! peer-get id <peer-id> | peer-get guid <guid>
+//! peer-list <offset> <limit>
 //! relay-servers | rs                     [host-list]
 //! ip-blocker | ib                        [selector] ["-"]
 //! ip-changes | ic                        [selector] ["-"]
@@ -75,6 +80,12 @@ pub const MAX_PEER_ID_BYTES: usize = 128;
 pub const MAX_HOST_BYTES: usize = 253;
 /// Largest accepted list/offset index.
 pub const MAX_INDEX: u32 = 10_000_000;
+/// Length of a textual GUID: 16 bytes as hexadecimal.
+pub const PEER_GUID_CHARS: usize = 32;
+/// Largest accepted `peer-list` offset.
+pub const MAX_PEER_LIST_OFFSET: u32 = 1_000_000_000;
+/// Largest accepted `peer-list` limit; keeps one page small.
+pub const MAX_PEER_LIST_LIMIT: u32 = 100;
 /// Largest accepted rate or threshold in Mb/s.
 pub const MAX_RATE: f64 = 1_000_000.0;
 /// Largest accepted duration in seconds.
@@ -99,6 +110,7 @@ pub enum ParseError {
     InvalidArgument,
     InvalidIp,
     InvalidPeerId,
+    InvalidGuid,
     InvalidNumber,
     InvalidYesNo,
     InvalidHostList,
@@ -233,6 +245,57 @@ pub fn parse_peer_id(value: &str) -> Result<&str, ParseError> {
     Ok(value)
 }
 
+/// Parse a 16-byte GUID from exactly [`PEER_GUID_CHARS`] hexadecimal
+/// characters. Upper- and lower-case digits are accepted; responses always
+/// render the GUID in lower case.
+pub fn parse_peer_guid(value: &str) -> Result<[u8; 16], ParseError> {
+    let bytes = value.as_bytes();
+    if bytes.len() != PEER_GUID_CHARS {
+        return Err(ParseError::InvalidGuid);
+    }
+    let mut guid = [0u8; 16];
+    for (i, byte) in guid.iter_mut().enumerate() {
+        let high = hex_digit(bytes[2 * i]).ok_or(ParseError::InvalidGuid)?;
+        let low = hex_digit(bytes[2 * i + 1]).ok_or(ParseError::InvalidGuid)?;
+        *byte = (high << 4) | low;
+    }
+    Ok(guid)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Parse a `peer-list` offset: decimal digits at most [`MAX_PEER_LIST_OFFSET`].
+pub fn parse_peer_list_offset(value: &str) -> Result<u32, ParseError> {
+    let offset = parse_u32_digits(value)?;
+    if offset > MAX_PEER_LIST_OFFSET {
+        return Err(ParseError::InvalidNumber);
+    }
+    Ok(offset)
+}
+
+/// Parse a `peer-list` limit: decimal digits 1..=[`MAX_PEER_LIST_LIMIT`].
+pub fn parse_peer_list_limit(value: &str) -> Result<u32, ParseError> {
+    let limit = parse_u32_digits(value)?;
+    if limit == 0 || limit > MAX_PEER_LIST_LIMIT {
+        return Err(ParseError::InvalidNumber);
+    }
+    Ok(limit)
+}
+
+fn parse_u32_digits(value: &str) -> Result<u32, ParseError> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ParseError::InvalidNumber);
+    }
+    value.parse().map_err(|_| ParseError::InvalidNumber)
+}
+
 /// Parse a comma-separated host list with a safe character set.
 pub fn parse_host_list(value: &str) -> Result<&str, ParseError> {
     for host in value.split(',') {
@@ -276,6 +339,24 @@ pub enum IdCommand<'a> {
     TestGeo(IpAddr, Option<IpAddr>),
     MustLogin(Option<bool>),
     PeerCounts,
+    PeerGet(PeerGetCommand<'a>),
+    PeerList(PeerListCommand),
+}
+
+/// Parsed `peer-get` selector and value.
+#[derive(Debug, PartialEq)]
+pub enum PeerGetCommand<'a> {
+    /// Look up one registration by peer id.
+    Id(&'a str),
+    /// Look up one registration by its 16-byte GUID.
+    Guid([u8; 16]),
+}
+
+/// Parsed `peer-list` paging window.
+#[derive(Debug, PartialEq)]
+pub struct PeerListCommand {
+    pub offset: u32,
+    pub limit: u32,
 }
 
 /// Parsed `ip-blocker`/`ib` command.
@@ -307,6 +388,22 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
         "peer-counts" => {
             line.expect_args(0, 0)?;
             IdCommand::PeerCounts
+        }
+        "peer-get" => {
+            let args = line.expect_args(2, 2)?;
+            let command = match args[0] {
+                "id" => PeerGetCommand::Id(parse_peer_id(args[1])?),
+                "guid" => PeerGetCommand::Guid(parse_peer_guid(args[1])?),
+                _ => return Err(ParseError::InvalidArgument),
+            };
+            IdCommand::PeerGet(command)
+        }
+        "peer-list" => {
+            let args = line.expect_args(2, 2)?;
+            IdCommand::PeerList(PeerListCommand {
+                offset: parse_peer_list_offset(args[0])?,
+                limit: parse_peer_list_limit(args[1])?,
+            })
         }
         "relay-servers" | "rs" => match line.expect_args(0, 1)?.first() {
             None => IdCommand::RelayServers(None),
@@ -677,6 +774,57 @@ mod tests {
     }
 
     #[test]
+    fn validates_peer_guids() {
+        assert_eq!(
+            parse_peer_guid("0123456789abcdef0123456789abcdef").unwrap(),
+            [
+                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+                0xcd, 0xef
+            ]
+        );
+        assert!(parse_peer_guid("0123456789ABCDEF0123456789ABCDEF").is_ok());
+        let non_hex = "0".repeat(30) + "\u{e9}"; // 32 bytes, not hexadecimal
+        for value in [
+            "",
+            "0123456789abcdef0123456789abcde",
+            "0123456789abcdef0123456789abcdef0",
+            "0123456789abcdef0123456789abcdeg",
+            "0123456789abcdef 123456789abcdef",
+            non_hex.as_str(),
+        ] {
+            assert_eq!(
+                parse_peer_guid(value).unwrap_err(),
+                ParseError::InvalidGuid,
+                "{value:?} accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_peer_list_windows() {
+        for value in ["0", "10", "1000000000"] {
+            assert!(parse_peer_list_offset(value).is_ok(), "{value:?} rejected");
+        }
+        for value in ["", "-1", "+1", "1.5", "1000000001", "99999999999999999999"] {
+            assert_eq!(
+                parse_peer_list_offset(value).unwrap_err(),
+                ParseError::InvalidNumber,
+                "{value:?} accepted"
+            );
+        }
+        for value in ["1", "50", "100"] {
+            assert!(parse_peer_list_limit(value).is_ok(), "{value:?} rejected");
+        }
+        for value in ["", "0", "101", "-1", "1.5", "99999999999999999999"] {
+            assert_eq!(
+                parse_peer_list_limit(value).unwrap_err(),
+                ParseError::InvalidNumber,
+                "{value:?} accepted"
+            );
+        }
+    }
+
+    #[test]
     fn validates_host_lists() {
         for value in [
             "example.com",
@@ -768,6 +916,31 @@ mod tests {
             parse_id_command("peer-counts").unwrap(),
             IdCommand::PeerCounts
         );
+        assert_eq!(
+            parse_id_command("peer-get id 123456789").unwrap(),
+            IdCommand::PeerGet(PeerGetCommand::Id("123456789"))
+        );
+        assert_eq!(
+            parse_id_command("peer-get guid 0123456789abcdef0123456789abcdef").unwrap(),
+            IdCommand::PeerGet(PeerGetCommand::Guid([
+                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+                0xcd, 0xef,
+            ]))
+        );
+        assert_eq!(
+            parse_id_command("peer-list 10 50").unwrap(),
+            IdCommand::PeerList(PeerListCommand {
+                offset: 10,
+                limit: 50
+            })
+        );
+        assert_eq!(
+            parse_id_command("peer-list 1000000000 100").unwrap(),
+            IdCommand::PeerList(PeerListCommand {
+                offset: 1_000_000_000,
+                limit: 100
+            })
+        );
     }
 
     #[test]
@@ -776,6 +949,30 @@ mod tests {
             "",
             "h x",
             "peer-counts x",
+            "peer-get",
+            "peer-get id",
+            "peer-get guid",
+            "peer-get id 123456789 extra",
+            "peer-get foo 123456789",
+            "peer-get ID 123456789",
+            "peer-get id 123/456",
+            "peer-get id 123456789;drop",
+            "peer-get id 123456789' OR '1'='1",
+            "peer-get guid 0123456789abcdef0123456789abcde",
+            "peer-get guid 0123456789abcdef0123456789abcdef0",
+            "peer-get guid 0123456789abcdef0123456789abcdeg",
+            "peer-get guid 0123456789abcdef 0123456789abcdef",
+            "peer-list",
+            "peer-list 0",
+            "peer-list 0 0",
+            "peer-list 0 101",
+            "peer-list -1 10",
+            "peer-list +1 10",
+            "peer-list 1.5 10",
+            "peer-list 1000000001 10",
+            "peer-list 0 10 extra",
+            "peer-list 0 10;drop",
+            "peer-list 0 10' OR '1'='1",
             "rs a b",
             "rs a,,b",
             "ib -",
@@ -797,6 +994,11 @@ mod tests {
         ] {
             assert!(parse_id_command(line).is_err(), "{line:?} accepted");
         }
+        let long_id = format!("peer-get id {}", "a".repeat(MAX_PEER_ID_BYTES + 1));
+        assert_eq!(
+            parse_id_command(&long_id).unwrap_err(),
+            ParseError::InvalidPeerId
+        );
     }
 
     #[test]

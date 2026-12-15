@@ -1,6 +1,8 @@
 ﻿package service
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"time"
 
@@ -222,15 +225,20 @@ const (
 //	IP-list   IP entries joined by "|"
 //	index     decimal digits, at most 10000000
 //	peer-id   1..128 characters from A-Z a-z 0-9 . _ -
+//	guid      exactly 32 hexadecimal characters (16 bytes)
+//	offset    decimal digits, at most 1000000000
+//	limit     decimal digits, 1..100
 //	host-list comma-separated entries, each 1..253 characters from
 //	          A-Z a-z 0-9 . _ : - [ ]
 //	rate      non-negative decimal, at most 16 characters and 1000000 Mb/s
 //	seconds   decimal digits, at most 1000000
 //	Y/N       Y or N, case-insensitive
 //
-// hbbs (ID server): h | peer-counts | relay-servers|rs [host-list] |
-// ip-blocker|ib [index|IP] [-] | ip-changes|ic [index|peer-id] [-] |
-// always-use-relay|aur [Y|N] | must-login|ml [Y|N] | test-geo|tg IP [IP]
+// hbbs (ID server): h | peer-counts | peer-get id <peer-id> |
+// peer-get guid <guid> | peer-list <offset> <limit> |
+// relay-servers|rs [host-list] | ip-blocker|ib [index|IP] [-] |
+// ip-changes|ic [index|peer-id] [-] | always-use-relay|aur [Y|N] |
+// must-login|ml [Y|N] | test-geo|tg IP [IP]
 //
 // hbbr (relay server): h | usage|u | blacklist-add|ba [IP-list] |
 // blacklist-remove|br [all|IP-list] | blacklist|b [IP] |
@@ -244,6 +252,8 @@ const (
 	maxServerPeerIDBytes      = 128
 	maxServerHostBytes        = 253
 	maxServerIndex            = 10_000_000
+	maxServerPeerListOffset   = 1_000_000_000
+	maxServerPeerListLimit    = 100
 	maxServerRate             = 1_000_000.0
 	maxServerSeconds          = 1_000_000
 	maxServerIPBytes          = 64
@@ -261,6 +271,9 @@ var (
 	ErrInvalidServerCommandArgument = errors.New("invalid server command argument")
 	// ErrServerCommandTooLong rejects lines the daemons would truncate.
 	ErrServerCommandTooLong = errors.New("server command line too long")
+	// ErrServerCommandResponseTooLarge rejects responses over the transport
+	// limit so callers can tell an oversized answer from a dial/read failure.
+	ErrServerCommandResponseTooLarge = errors.New("server command response too large")
 )
 
 // ServerCommand is a validated, single-line command for one local hbbs/hbbr
@@ -298,6 +311,25 @@ func (c ServerCommand) validate() error {
 // PeerCountsCommand reports registered and online ID counts.
 func PeerCountsCommand() ServerCommand {
 	return ServerCommand{target: model.ServerCmdTargetIdServer, name: "peer-counts"}
+}
+
+// PeerGetByIdCommand reads one HBBS registration by peer id.
+func PeerGetByIdCommand(id string) (ServerCommand, error) {
+	return ParseServerCommand(model.ServerCmdTargetIdServer, "peer-get", "id "+id)
+}
+
+// PeerGetByGuidCommand reads one HBBS registration by its 16-byte GUID in hex.
+func PeerGetByGuidCommand(hex string) (ServerCommand, error) {
+	return ParseServerCommand(model.ServerCmdTargetIdServer, "peer-get", "guid "+hex)
+}
+
+// PeerListCommand reads one bounded page of HBBS registrations ordered by GUID.
+func PeerListCommand(offset, limit int) (ServerCommand, error) {
+	return ParseServerCommand(
+		model.ServerCmdTargetIdServer,
+		"peer-list",
+		strconv.Itoa(offset)+" "+strconv.Itoa(limit),
+	)
 }
 
 // IdHelpCommand lists the hbbs control commands.
@@ -417,6 +449,9 @@ type commandRule struct {
 	minArgs int
 	maxArgs int
 	rules   []argumentRule
+	// checkArgs runs after the per-argument rules when an argument is only
+	// valid in combination with an earlier one.
+	checkArgs func([]string) error
 }
 
 func (r commandRule) validate(command, option string) error {
@@ -448,6 +483,11 @@ func (r commandRule) validate(command, option string) error {
 			return fmt.Errorf("%w: %s: %s", ErrInvalidServerCommandArgument, command, err)
 		}
 	}
+	if r.checkArgs != nil {
+		if err := r.checkArgs(args); err != nil {
+			return fmt.Errorf("%w: %s: %s", ErrInvalidServerCommandArgument, command, err)
+		}
+	}
 	return nil
 }
 
@@ -459,8 +499,19 @@ func serverCommandRules(target string) map[string]commandRule {
 }
 
 var idServerCommandRules = map[string]commandRule{
-	"h":                {maxArgs: 0},
-	"peer-counts":      {maxArgs: 0},
+	"h":           {maxArgs: 0},
+	"peer-counts": {maxArgs: 0},
+	"peer-get": {
+		minArgs:   2,
+		maxArgs:   2,
+		rules:     []argumentRule{ruleServerPeerGetSelector, ruleServerPeerGetValue},
+		checkArgs: checkServerPeerGetArgs,
+	},
+	"peer-list": {
+		minArgs: 2,
+		maxArgs: 2,
+		rules:   []argumentRule{ruleServerPeerListOffset, ruleServerPeerListLimit},
+	},
 	"relay-servers":    {maxArgs: 1, rules: []argumentRule{ruleServerHostList}},
 	"rs":               {maxArgs: 1, rules: []argumentRule{ruleServerHostList}},
 	"ip-blocker":       {maxArgs: 2, rules: []argumentRule{ruleServerIndexOrIP, ruleServerDash}},
@@ -593,6 +644,70 @@ func ruleServerIndexOrPeerID(arg string) error {
 	return ruleServerPeerID(arg)
 }
 
+func ruleServerPeerGetSelector(arg string) error {
+	if arg != "id" && arg != "guid" {
+		return fmt.Errorf("expected id or guid, got %q", arg)
+	}
+	return nil
+}
+
+// ruleServerPeerGetValue accepts either value shape; checkServerPeerGetArgs
+// enforces the shape selected by the first argument.
+func ruleServerPeerGetValue(arg string) error {
+	if ruleServerPeerID(arg) == nil {
+		return nil
+	}
+	return ruleServerPeerGuid(arg)
+}
+
+func checkServerPeerGetArgs(args []string) error {
+	if args[0] == "guid" {
+		return ruleServerPeerGuid(args[1])
+	}
+	return ruleServerPeerID(args[1])
+}
+
+func ruleServerPeerGuid(arg string) error {
+	if len(arg) != peerGuidHexChars || !isHexString(arg) {
+		return fmt.Errorf("invalid peer guid %q", arg)
+	}
+	return nil
+}
+
+func ruleServerPeerListOffset(arg string) error {
+	if !isASCIIDigits(arg) {
+		return fmt.Errorf("invalid peer list offset %q", arg)
+	}
+	value, err := strconv.ParseUint(arg, 10, 32)
+	if err != nil || value > maxServerPeerListOffset {
+		return fmt.Errorf("invalid peer list offset %q", arg)
+	}
+	return nil
+}
+
+func ruleServerPeerListLimit(arg string) error {
+	if !isASCIIDigits(arg) {
+		return fmt.Errorf("invalid peer list limit %q", arg)
+	}
+	value, err := strconv.ParseUint(arg, 10, 32)
+	if err != nil || value == 0 || value > maxServerPeerListLimit {
+		return fmt.Errorf("invalid peer list limit %q", arg)
+	}
+	return nil
+}
+
+// isHexString accepts upper- and lower-case hexadecimal digits.
+func isHexString(value string) bool {
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func ruleServerDash(arg string) error {
 	if arg != "-" {
 		return fmt.Errorf("expected %q, got %q", "-", arg)
@@ -715,9 +830,237 @@ func exchangeServerCommand(conn net.Conn, cmd string, timeout time.Duration) (st
 		return "", fmt.Errorf("read incomplete server command response (outcome unknown): %w", err)
 	}
 	if len(resp) > maxCommandResponseSize {
-		return "", fmt.Errorf("server command response exceeds %d bytes (outcome unknown)", maxCommandResponseSize)
+		return "", fmt.Errorf("%w: exceeds %d bytes (outcome unknown)", ErrServerCommandResponseTooLarge, maxCommandResponseSize)
 	}
 	return string(resp), nil
+}
+
+// PeerRegistration is the non-secret HBBS registration projection. Guid is
+// 32 lower-case hex characters; Uuid is lower-case hex and may be empty.
+// Status is 0 for enabled and 1 for disabled, Online uses the same freshness
+// predicate as admission, and CreatedAt is unix seconds (0 when unavailable).
+type PeerRegistration struct {
+	Guid      string `json:"guid"`
+	Id        string `json:"id"`
+	Uuid      string `json:"uuid"`
+	Status    int    `json:"status"`
+	Online    bool   `json:"online"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// PeerRegistrationPage is one bounded page ordered by GUID. Online is the
+// total number of online registrations, not the count within Items.
+type PeerRegistrationPage struct {
+	Total  int                `json:"total"`
+	Online int                `json:"online"`
+	Offset int                `json:"offset"`
+	Limit  int                `json:"limit"`
+	Items  []PeerRegistration `json:"items"`
+}
+
+const (
+	peerGuidHexChars    = 32
+	maxPeerUuidHexBytes = 128
+)
+
+var (
+	// ErrPeerNotFound means HBBS has no registration for the requested id/GUID.
+	ErrPeerNotFound = errors.New("peer registration not found")
+	// ErrPeerCommandFailed means HBBS answered with an explicit server error.
+	ErrPeerCommandFailed = errors.New("peer command failed")
+	// ErrPeerResponseMalformed means the answer was not a complete, valid
+	// registration payload. It is never treated as an empty result.
+	ErrPeerResponseMalformed = errors.New("malformed peer response")
+)
+
+// idServerCommandPort is the loopback control port of the local hbbs.
+func idServerCommandPort() int {
+	return global.Config.Admin.IdServerPort - 1
+}
+
+// PeerGetById reads one registration by peer id.
+func (is *ServerCmdService) PeerGetById(id string) (*PeerRegistration, error) {
+	command, err := PeerGetByIdCommand(id)
+	if err != nil {
+		return nil, err
+	}
+	return is.peerGet(command)
+}
+
+// PeerGetByGuid reads one registration by its 16-byte GUID in hex.
+func (is *ServerCmdService) PeerGetByGuid(hex string) (*PeerRegistration, error) {
+	command, err := PeerGetByGuidCommand(hex)
+	if err != nil {
+		return nil, err
+	}
+	return is.peerGet(command)
+}
+
+func (is *ServerCmdService) peerGet(command ServerCommand) (*PeerRegistration, error) {
+	raw, err := is.SendCmd(idServerCommandPort(), command)
+	if err != nil {
+		return nil, peerCommandError(err)
+	}
+	return parsePeerGetResponse(raw)
+}
+
+// PeerListPage reads one page of registrations ordered by GUID.
+func (is *ServerCmdService) PeerListPage(offset, limit int) (*PeerRegistrationPage, error) {
+	command, err := PeerListCommand(offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := is.SendCmd(idServerCommandPort(), command)
+	if err != nil {
+		return nil, peerCommandError(err)
+	}
+	return parsePeerListResponse(raw, offset, limit)
+}
+
+// peerCommandError classifies an oversized answer as a response problem; a
+// dial, write, read or timeout error stays a transport error.
+func peerCommandError(err error) error {
+	if errors.Is(err, ErrServerCommandResponseTooLarge) {
+		return fmt.Errorf("%w: %v", ErrPeerResponseMalformed, err)
+	}
+	return err
+}
+
+func parsePeerGetResponse(raw string) (*PeerRegistration, error) {
+	trimmed := strings.TrimSpace(raw)
+	switch trimmed {
+	case "NOT_FOUND":
+		return nil, ErrPeerNotFound
+	case "SERVER_ERROR":
+		return nil, fmt.Errorf("%w: server returned SERVER_ERROR", ErrPeerCommandFailed)
+	case "":
+		return nil, fmt.Errorf("%w: empty response", ErrPeerResponseMalformed)
+	}
+	registration, err := decodePeerRegistration([]byte(trimmed))
+	if err != nil {
+		return nil, err
+	}
+	return &registration, nil
+}
+
+func parsePeerListResponse(raw string, offset, limit int) (*PeerRegistrationPage, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "SERVER_ERROR" {
+		return nil, fmt.Errorf("%w: server returned SERVER_ERROR", ErrPeerCommandFailed)
+	}
+	if trimmed == "" {
+		return nil, fmt.Errorf("%w: empty response", ErrPeerResponseMalformed)
+	}
+	var wire peerRegistrationPageWire
+	if err := decodePeerJSON([]byte(trimmed), &wire); err != nil {
+		return nil, err
+	}
+	if wire.Total == nil || wire.Online == nil || wire.Offset == nil || wire.Limit == nil || wire.Items == nil {
+		return nil, fmt.Errorf("%w: missing page field", ErrPeerResponseMalformed)
+	}
+	if *wire.Total < 0 || *wire.Online < 0 {
+		return nil, fmt.Errorf("%w: negative count", ErrPeerResponseMalformed)
+	}
+	if *wire.Offset != offset || *wire.Limit != limit {
+		return nil, fmt.Errorf(
+			"%w: paging window %d/%d, want %d/%d",
+			ErrPeerResponseMalformed, *wire.Offset, *wire.Limit, offset, limit,
+		)
+	}
+	if len(wire.Items) > limit {
+		return nil, fmt.Errorf(
+			"%w: %d items exceed limit %d",
+			ErrPeerResponseMalformed, len(wire.Items), limit,
+		)
+	}
+	items := make([]PeerRegistration, 0, len(wire.Items))
+	for _, rawItem := range wire.Items {
+		item, err := decodePeerRegistration(rawItem)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return &PeerRegistrationPage{
+		Total:  *wire.Total,
+		Online: *wire.Online,
+		Offset: *wire.Offset,
+		Limit:  *wire.Limit,
+		Items:  items,
+	}, nil
+}
+
+type peerRegistrationWire struct {
+	Guid      *string `json:"guid"`
+	Id        *string `json:"id"`
+	Uuid      *string `json:"uuid"`
+	Status    *int    `json:"status"`
+	Online    *bool   `json:"online"`
+	CreatedAt *int64  `json:"created_at"`
+}
+
+type peerRegistrationPageWire struct {
+	Total  *int              `json:"total"`
+	Online *int              `json:"online"`
+	Offset *int              `json:"offset"`
+	Limit  *int              `json:"limit"`
+	Items  []json.RawMessage `json:"items"`
+}
+
+func decodePeerRegistration(data []byte) (PeerRegistration, error) {
+	var wire peerRegistrationWire
+	if err := decodePeerJSON(data, &wire); err != nil {
+		return PeerRegistration{}, err
+	}
+	if wire.Guid == nil || wire.Id == nil || wire.Uuid == nil ||
+		wire.Status == nil || wire.Online == nil || wire.CreatedAt == nil {
+		return PeerRegistration{}, fmt.Errorf("%w: missing registration field", ErrPeerResponseMalformed)
+	}
+	registration := PeerRegistration{
+		Guid:      *wire.Guid,
+		Id:        *wire.Id,
+		Uuid:      *wire.Uuid,
+		Status:    *wire.Status,
+		Online:    *wire.Online,
+		CreatedAt: *wire.CreatedAt,
+	}
+	if err := registration.validate(); err != nil {
+		return PeerRegistration{}, err
+	}
+	return registration, nil
+}
+
+func (p PeerRegistration) validate() error {
+	if len(p.Guid) != peerGuidHexChars || !isLowerHex(p.Guid) {
+		return fmt.Errorf("%w: invalid guid %q", ErrPeerResponseMalformed, p.Guid)
+	}
+	if err := ruleServerPeerID(p.Id); err != nil {
+		return fmt.Errorf("%w: id: %v", ErrPeerResponseMalformed, err)
+	}
+	if len(p.Uuid) > maxPeerUuidHexBytes || len(p.Uuid)%2 != 0 || !isLowerHex(p.Uuid) {
+		return fmt.Errorf("%w: invalid uuid %q", ErrPeerResponseMalformed, p.Uuid)
+	}
+	if p.Status != 0 && p.Status != 1 {
+		return fmt.Errorf("%w: invalid status %d", ErrPeerResponseMalformed, p.Status)
+	}
+	if p.CreatedAt < 0 {
+		return fmt.Errorf("%w: invalid created_at %d", ErrPeerResponseMalformed, p.CreatedAt)
+	}
+	return nil
+}
+
+// decodePeerJSON decodes exactly one JSON value, rejecting unknown, missing
+// and trailing fields through the caller's pointer-field checks.
+func decodePeerJSON(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("%w: %v", ErrPeerResponseMalformed, err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("%w: trailing data", ErrPeerResponseMalformed)
+	}
+	return nil
 }
 
 func (is *ServerCmdService) Update(f *model.ServerCmd) error {

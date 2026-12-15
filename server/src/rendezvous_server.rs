@@ -1,5 +1,8 @@
-use crate::command_line::{parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand};
+use crate::command_line::{
+    parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand, PeerGetCommand,
+};
 use crate::common::*;
+use crate::database::PeerRecord;
 use crate::peer::*;
 use hbb_common::bytes::BufMut;
 use hbb_common::{
@@ -1259,6 +1262,21 @@ impl RendezvousServer {
                     Err(err) => log::error!("peer-counts: {}", err),
                 }
             }
+            IdCommand::PeerGet(command) => {
+                res = match command {
+                    PeerGetCommand::Id(id) => self.peer_get_by_id(id).await,
+                    PeerGetCommand::Guid(guid) => self.peer_get_by_guid(&guid).await,
+                }
+            }
+            IdCommand::PeerList(command) => {
+                res = match self.peer_list_page(command.offset, command.limit).await {
+                    Ok(page) => page,
+                    Err(err) => {
+                        log::error!("peer-list: {}", err);
+                        "SERVER_ERROR".to_owned()
+                    }
+                }
+            }
             IdCommand::MustLogin(Some(value)) => {
                 MUST_LOGIN.store(value, Ordering::SeqCst);
             }
@@ -1267,6 +1285,59 @@ impl RendezvousServer {
             }
         }
         res
+    }
+
+    async fn peer_get_by_id(&self, id: &str) -> String {
+        self.peer_get(self.pm.db.get_peer_record(id).await).await
+    }
+
+    async fn peer_get_by_guid(&self, guid: &[u8]) -> String {
+        self.peer_get(self.pm.db.get_peer_record_by_guid(guid).await)
+            .await
+    }
+
+    async fn peer_get(&self, result: ResultType<Option<PeerRecord>>) -> String {
+        match result {
+            Ok(Some(record)) => {
+                let online = self
+                    .pm
+                    .is_peer_online(&record.id, REG_TIMEOUT as u128)
+                    .await;
+                match serde_json::to_string(&peer_registration_json(&record, online)) {
+                    Ok(json) => json,
+                    Err(err) => {
+                        log::error!("peer-get: {}", err);
+                        "SERVER_ERROR".to_owned()
+                    }
+                }
+            }
+            Ok(None) => "NOT_FOUND".to_owned(),
+            Err(err) => {
+                log::error!("peer-get: {}", err);
+                "SERVER_ERROR".to_owned()
+            }
+        }
+    }
+
+    async fn peer_list_page(&self, offset: u32, limit: u32) -> ResultType<String> {
+        let total = self.pm.db.count_peers().await?;
+        let online = self.pm.online_count(REG_TIMEOUT as u128).await;
+        let records = self.pm.db.list_peer_records(offset, limit).await?;
+        let mut items = Vec::with_capacity(records.len());
+        for record in records {
+            let is_online = self
+                .pm
+                .is_peer_online(&record.id, REG_TIMEOUT as u128)
+                .await;
+            items.push(peer_registration_json(&record, is_online));
+        }
+        Ok(serde_json::to_string(&PeerRegistrationPageJson {
+            total,
+            online,
+            offset,
+            limit,
+            items,
+        })?)
     }
 
     async fn handle_listener2(&self, stream: TcpStream, addr: SocketAddr) {
@@ -1479,6 +1550,66 @@ impl RendezvousServer {
     }
 }
 
+/// One `peer-get`/`peer-list` registration item. `status`: 0 = enabled,
+/// 1 = disabled.
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationJson {
+    guid: String,
+    id: String,
+    uuid: String,
+    status: i64,
+    online: bool,
+    created_at: i64,
+}
+
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationPageJson {
+    total: i64,
+    online: usize,
+    offset: u32,
+    limit: u32,
+    items: Vec<PeerRegistrationJson>,
+}
+
+/// Longest peer id echoed in a registration item. Registration itself does
+/// not enforce the command grammar's limit, so cap the field to keep one page
+/// bounded.
+const MAX_RESPONSE_PEER_ID_BYTES: usize = crate::command_line::MAX_PEER_ID_BYTES;
+/// Longest uuid (in bytes) echoed in a registration item.
+const MAX_RESPONSE_UUID_BYTES: usize = 64;
+
+/// Wire status: 0 = enabled, 1 = disabled. HBBS stores an optional marker in
+/// `peer.status`; NULL or zero means enabled, any other value is disabled.
+fn peer_status(status: Option<i64>) -> i64 {
+    match status {
+        None | Some(0) => 0,
+        _ => 1,
+    }
+}
+
+fn peer_registration_json(record: &PeerRecord, online: bool) -> PeerRegistrationJson {
+    let uuid = &record.uuid[..record.uuid.len().min(MAX_RESPONSE_UUID_BYTES)];
+    PeerRegistrationJson {
+        guid: bin2hex(&record.guid),
+        id: truncate_utf8(&record.id, MAX_RESPONSE_PEER_ID_BYTES).to_owned(),
+        uuid: bin2hex(uuid),
+        status: peer_status(record.status),
+        online,
+        created_at: record.created_at,
+    }
+}
+
+fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
 async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     let mut futs = Vec::new();
     let rs = Arc::new(Mutex::new(Vec::new()));
@@ -1575,4 +1706,55 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
     let s = listen_any(port as _).await?;
     log::debug!("listen on tcp {:?}", s.local_addr());
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_status_maps_markers_to_wire_values() {
+        assert_eq!(peer_status(None), 0);
+        assert_eq!(peer_status(Some(0)), 0);
+        assert_eq!(peer_status(Some(1)), 1);
+        assert_eq!(peer_status(Some(2)), 1);
+    }
+
+    #[test]
+    fn peer_registration_json_is_bounded_and_omits_secrets() {
+        let record = PeerRecord {
+            guid: vec![0xab; 16],
+            id: "123456789".to_owned(),
+            uuid: vec![0x01, 0xfe],
+            status: None,
+            created_at: 42,
+        };
+        let value = serde_json::to_value(peer_registration_json(&record, true)).unwrap();
+        assert_eq!(value["guid"], "abababababababababababababababab");
+        assert_eq!(value["id"], "123456789");
+        assert_eq!(value["uuid"], "01fe");
+        assert_eq!(value["status"], 0);
+        assert_eq!(value["online"], true);
+        assert_eq!(value["created_at"], 42);
+        for secret in ["pk", "user", "note", "info"] {
+            assert!(value.get(secret).is_none(), "{secret} leaked");
+        }
+
+        let long = PeerRecord {
+            id: "a".repeat(MAX_RESPONSE_PEER_ID_BYTES + 10),
+            uuid: vec![0xff; MAX_RESPONSE_UUID_BYTES + 10],
+            ..Default::default()
+        };
+        let value = serde_json::to_value(peer_registration_json(&long, false)).unwrap();
+        assert_eq!(
+            value["id"].as_str().unwrap().len(),
+            MAX_RESPONSE_PEER_ID_BYTES
+        );
+        assert_eq!(
+            value["uuid"].as_str().unwrap().len(),
+            MAX_RESPONSE_UUID_BYTES * 2
+        );
+        assert_eq!(value["guid"], "");
+        assert_eq!(value["created_at"], 0);
+    }
 }

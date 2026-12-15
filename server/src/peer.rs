@@ -181,6 +181,17 @@ impl PeerMap {
         count
     }
 
+    /// Whether the in-memory registration for `id` satisfies the same
+    /// freshness predicate used for admission. Cached offline peers and
+    /// unregistered placeholders are not online.
+    pub(crate) async fn is_peer_online(&self, id: &str, timeout_ms: u128) -> bool {
+        let peer = self.map.read().await.get(id).cloned();
+        match peer {
+            Some(peer) => is_online(&*peer.read().await, timeout_ms),
+            None => false,
+        }
+    }
+
     #[inline]
     pub(crate) async fn get_in_memory(&self, id: &str) -> Option<LockPeer> {
         self.map.read().await.get(id).cloned()
@@ -220,6 +231,7 @@ mod tests {
         let peer = pm.get_or("123456789").await;
         assert_eq!(pm.db.count_peers().await.unwrap(), 0);
         assert_eq!(pm.online_count(30_000).await, 0);
+        assert!(!pm.is_peer_online("123456789", 30_000).await);
         assert_eq!(
             pm.update_pk(
                 "123456789".to_owned(),
@@ -234,9 +246,12 @@ mod tests {
         );
         assert_eq!(pm.db.count_peers().await.unwrap(), 1);
         assert_eq!(pm.online_count(30_000).await, 1);
+        assert!(pm.is_peer_online("123456789", 30_000).await);
+        assert!(!pm.is_peer_online("unknown", 30_000).await);
         peer.write().await.last_reg_time = Instant::now() - Duration::from_secs(31);
         assert_eq!(pm.db.count_peers().await.unwrap(), 1);
         assert_eq!(pm.online_count(30_000).await, 0);
+        assert!(!pm.is_peer_online("123456789", 30_000).await);
         drop(pm);
         let _ = std::fs::remove_file(path);
     }
