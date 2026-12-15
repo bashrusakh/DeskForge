@@ -1,15 +1,16 @@
 <template>
-  <el-menu
-           :key="isCollapse"
-           ref="menu"
-           class="menus"
-           :collapse="isCollapse"
-           :default-active="activeIndex"
-           @transitionend="revealAfterExpansion"
-           router
-  >
-    <menu-item v-for="(route,index) in routes" :key="route.name" :route="route"></menu-item>
-  </el-menu>
+  <div ref="menuHost" @transitionend="revealAfterExpansion">
+    <el-menu
+             :key="isCollapse"
+             ref="menu"
+             class="menus"
+             :collapse="isCollapse"
+             :default-active="activeIndex"
+             router
+    >
+      <menu-item v-for="route in routes" :key="route.name" :route="route" />
+    </el-menu>
+  </div>
 </template>
 
 <script>
@@ -33,37 +34,40 @@
       const isCollapse = computed(() => app.setting.sideIsCollapse && !app.setting.isMobile)
       const activeIndex = computed(() => route.meta?.activeMenu || route.name)
       const menu = ref(null)
-      const revealVisibleItem = async () => {
-        await nextTick()
-        const root = menu.value?.$el
-        if (!(root instanceof HTMLElement)) return
-        const wrap = root.closest('.el-scrollbar__wrap')
+      const menuHost = ref(null)
+      const activeGroup = computed(() => routes.value.find(section => {
+        const children = (section.children || []).filter(child => !child.meta?.hide)
+        return children.length > 1 && children.some(child => child.name === activeIndex.value)
+      }))
+      const groupElement = () => [...(menuHost.value?.querySelectorAll('[data-menu-group]') || [])]
+        .find(el => el.dataset.menuGroup === activeGroup.value?.name)
+
+      const revealVisibleItem = () => {
+        const host = menuHost.value
+        const wrap = host?.closest('.el-scrollbar__wrap')
         if (!wrap?.clientHeight) return
 
-        // Reveal the active item, or its visible group in collapsed mode.
-        // Adjust only the menu scroll position, never the document.
-        const items = [...root.querySelectorAll('.el-menu-item.is-active')]
-        const groups = [...root.querySelectorAll('.el-sub-menu.is-active > .el-sub-menu__title')].reverse()
-        const active = [...items, ...groups].find(el => el.getClientRects().length)
-        if (!active) return
+        // The native host survives Element Plus's keyed menu replacements.
+        // Match the current route, not a possibly stale .is-active marker.
+        const item = [...host.querySelectorAll('[data-menu-route]')]
+          .find(el => el.dataset.menuRoute === activeIndex.value && el.getClientRects().length)
+        const active = item || groupElement()?.querySelector('.el-sub-menu__title')
+        if (!active?.getClientRects().length) return
+
         const bounds = wrap.getBoundingClientRect()
-        const item = active.getBoundingClientRect()
-        if (item.top < bounds.top) wrap.scrollTop -= Math.ceil(bounds.top - item.top)
-        else if (item.bottom > bounds.bottom) wrap.scrollTop += Math.ceil(item.bottom - bounds.bottom)
+        const rect = active.getBoundingClientRect()
+        if (rect.top < bounds.top) wrap.scrollTop -= Math.ceil(bounds.top - rect.top)
+        else if (rect.bottom > bounds.bottom) wrap.scrollTop += Math.ceil(rect.bottom - bounds.bottom)
       }
       const revealActive = async () => {
         await nextTick()
-        if (!(menu.value?.$el instanceof HTMLElement)) return
-        if (!isCollapse.value) {
-          const group = routes.value.find(section => {
-            const children = (section.children || []).filter(child => !child.meta?.hide)
-            return children.length > 1 && children.some(child => child.name === activeIndex.value)
-          })
-          if (group && [...menu.value.$el.querySelectorAll('[data-menu-group]')].some(el => el.dataset.menuGroup === group.name)) {
-            menu.value.open(group.name)
-          }
+        // A keyed remount finishes before this post-render reveal; never
+        // open a submenu which has not mounted in the current menu.
+        if (!isCollapse.value && activeGroup.value && groupElement()) {
+          menu.value?.open(activeGroup.value.name)
         }
-        await revealVisibleItem()
+        await nextTick()
+        revealVisibleItem()
       }
       const revealAfterExpansion = event => {
         if (event.propertyName === 'height' &&
@@ -74,33 +78,21 @@
         }
       }
       watch([activeIndex, routes, isCollapse], revealActive, { flush: 'post' })
-      // Remount the menu when collapse changes, avoiding the library's
-      // internal out-in replacement race. Observe the stable scroll wrapper.
       let resizeObserver
-      let resizeFrame
-      const onResize = () => {
-        cancelAnimationFrame(resizeFrame)
-        resizeFrame = requestAnimationFrame(revealVisibleItem)
-      }
       onMounted(() => {
-        const root = menu.value?.$el
-        const wrap = root instanceof HTMLElement && root.closest('.el-scrollbar__wrap')
+        // Observe the actual available menu space, even across route changes
+        // and internal menu transitions. ResizeObserver runs after layout.
+        const wrap = menuHost.value?.closest('.el-scrollbar__wrap')
         if (wrap) {
-          resizeObserver = new ResizeObserver(onResize)
+          resizeObserver = new ResizeObserver(revealVisibleItem)
           resizeObserver.observe(wrap)
         }
-        // Also respond to viewport changes after the browser has laid out
-        // the sticky sidebar; the scrollbar wrapper may be replaced by Vue.
-        window.addEventListener('resize', onResize)
         revealActive()
       })
-      onBeforeUnmount(() => {
-        resizeObserver?.disconnect()
-        window.removeEventListener('resize', onResize)
-        cancelAnimationFrame(resizeFrame)
-      })
+      onBeforeUnmount(() => resizeObserver?.disconnect())
       return {
         menu,
+        menuHost,
         revealActive,
         revealAfterExpansion,
         routes,
