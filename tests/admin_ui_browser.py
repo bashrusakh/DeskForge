@@ -3,7 +3,8 @@
 Catches the blank-white-screen regression from issue #282 (Pinia 4 removed
 the single-object defineStore({ id }) form, so store creation crashed before
 mount): the app must mount, redirect to the hash login route and render the
-login form without any pageerror. No live Go API is required; the app handles
+login form without any pageerror. The sidebar suite uses a mocked authenticated API session on loopback.
+No live Go API is required; the app handles
 the pre-login config requests failing before the form is shown.
 
 The static dist directory is served under /admin/ by admin_ui_browser.sh.
@@ -11,7 +12,7 @@ The static dist directory is served under /admin/ by admin_ui_browser.sh.
 import os
 import re
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 
 BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
@@ -20,6 +21,232 @@ BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
+
+
+def verify_sidebar_scroll(page):
+    # Exercise the actual authenticated layout, independent of dashboard data.
+    # Temporary spacers guarantee overflow in both areas and are removed after.
+    original_viewport = page.viewport_size
+    try:
+        for width, height in [(1920, 1080), (3440, 1440), (1280, 720)]:
+            page.set_viewport_size({"width": width, "height": height})
+            expect(page.locator(".app-left")).to_be_visible()
+            if height == 1440:
+                require(page.locator(".app-left .scroll-sidebar").evaluate(
+                    "el => el.scrollHeight <= el.clientHeight + 1"),
+                    "short menu unexpectedly scrolls in tall viewport")
+            metrics = page.evaluate("""async () => {
+                const sidebar = document.querySelector('.app-left')
+                const menu = sidebar.querySelector('.menus')
+                const wrap = sidebar.querySelector('.scroll-sidebar')
+                const main = document.querySelector('.app-main')
+                const pageSpacer = document.createElement('div')
+                const menuSpacer = document.createElement('li')
+                pageSpacer.style.height = '200vh'
+                menuSpacer.style.height = '200vh'
+                main.append(pageSpacer)
+                menu.append(menuSpacer)
+                const settle = () => new Promise(resolve =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                try {
+                    window.scrollTo(0, 0)
+                    wrap.scrollTop = 0
+                    await settle()
+                    window.scrollTo(0, 500)
+                    await settle()
+                    const pageScroll = window.scrollY
+                    const rect = sidebar.getBoundingClientRect()
+                    const menuBefore = wrap.scrollTop
+                    wrap.scrollTop = 300
+                    await settle()
+                    return {
+                        pageScroll, top: rect.top, bottom: rect.bottom,
+                        viewport: window.innerHeight, menuBefore,
+                        menuAfter: wrap.scrollTop, pageAfter: window.scrollY,
+                        outerScroll: sidebar.scrollTop,
+                        outerOverflow: sidebar.scrollHeight - sidebar.clientHeight
+                    }
+                } finally {
+                    pageSpacer.remove()
+                    menuSpacer.remove()
+                    wrap.scrollTop = 0
+                    window.scrollTo(0, 0)
+                }
+            }""")
+            require(metrics["pageScroll"] >= 400, f"page did not scroll: {metrics}")
+            require(abs(metrics["top"]) <= 1 and
+                    abs(metrics["bottom"] - metrics["viewport"]) <= 1,
+                    f"sidebar left the viewport at {width}x{height}: {metrics}")
+            require(metrics["menuBefore"] == 0 and metrics["menuAfter"] > 0 and
+                    metrics["pageAfter"] == metrics["pageScroll"],
+                    f"menu and page scrolling are coupled: {metrics}")
+            require(metrics["outerScroll"] == 0 and metrics["outerOverflow"] <= 1,
+                    f"unexpected outer sidebar scroll: {metrics}")
+    finally:
+        if original_viewport:
+            page.set_viewport_size(original_viewport)
+
+
+
+def verify_navigation_modes(page):
+    original_viewport = page.viewport_size
+    toggle = page.locator(".sidebar-toggle")
+    try:
+        # A short CSS viewport also exercises the space constraints of zoom.
+        page.set_viewport_size({"width": 1280, "height": 400})
+        page.evaluate("location.hash = '#/admin/server/config'")
+        page.wait_for_function("""() => {
+            const wrap = document.querySelector('.app-left .scroll-sidebar')
+            const active = wrap?.querySelector('.el-menu-item.is-active[data-menu-route="ServerConfig"]')
+            if (!active || active.dataset.menuRoute !== "ServerConfig" ||
+                !active.getClientRects().length) return false
+            const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
+            return a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+        }""")
+        page.set_viewport_size({"width": 1280, "height": 320})
+        try:
+            page.wait_for_function("""() => {
+                const wrap = document.querySelector('.app-left .scroll-sidebar')
+                const active = wrap?.querySelector('[data-menu-route="ServerConfig"].is-active')
+                if (!active) return false
+                const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
+                return a.height > 0 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+            }""")
+        except PlaywrightTimeoutError as error:
+            geometry = page.evaluate("""() => {
+                const wrap = document.querySelector('.app-left .scroll-sidebar')
+                const active = wrap?.querySelector('[data-menu-route="ServerConfig"].is-active')
+                const rect = el => el?.getBoundingClientRect().toJSON()
+                return { viewport: innerHeight, sidebar: rect(document.querySelector('.app-left')),
+                         wrap: rect(wrap), item: rect(active), scroll: wrap?.scrollTop,
+                         scrollHeight: wrap?.scrollHeight, clientHeight: wrap?.clientHeight }
+            }""")
+            raise AssertionError(f"active route not visible after resize: {geometry}") from error
+        # Menu-wheel at the boundary must not scroll the page.
+        page.evaluate("""() => {
+            const spacer = document.createElement('div')
+            spacer.id = 'sidebar-test-page-spacer'
+            spacer.style.height = '200vh'
+            document.querySelector('.app-main').append(spacer)
+            window.scrollTo(0, 0)
+            const wrap = document.querySelector('.app-left .scroll-sidebar')
+            wrap.scrollTop = wrap.scrollHeight
+        }""")
+        wrap = page.locator(".app-left .scroll-sidebar")
+        require(wrap.evaluate("(el) => el.scrollHeight > el.clientHeight"),
+                "short viewport did not overflow menu")
+        require(wrap.evaluate("(el) => getComputedStyle(el).overscrollBehaviorY") == "contain",
+                "menu scroll chaining not contained")
+        box = wrap.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.evaluate("""() => {
+            window.__sidebarWheel = new Promise(resolve =>
+                document.addEventListener("wheel", () =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                    { once: true, capture: true }));
+        }""")
+        page.mouse.wheel(0, 600)
+        page.evaluate("window.__sidebarWheel")
+        # Synchronize with the wheel event and subsequent animation frames.
+        page.evaluate("""() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)))""")
+        require(page.evaluate("window.scrollY") == 0, "menu wheel scrolled document")
+        page.evaluate("document.querySelector('#sidebar-test-page-spacer')?.remove()")
+
+        page.set_viewport_size({"width": 1280, "height": 720})
+        toggle.click()
+        expect(page.locator(".app-left .menus")).to_have_class(
+            re.compile(r"el-menu--collapse"))
+        group = page.locator(".app-left .el-sub-menu__title").first
+        group.hover()
+        popup = page.locator(".el-menu--popup:visible").first
+        expect(popup).to_be_visible()
+        bounds = popup.bounding_box()
+        require(bounds is not None and bounds["x"] >= 0 and
+                bounds["x"] + bounds["width"] <= 1281,
+                "collapsed submenu outside viewport")
+        require(popup.evaluate("""el => {
+            const r = el.getBoundingClientRect()
+            return el.contains(document.elementFromPoint(r.left + r.width / 2,
+                                                        r.top + r.height / 2))
+        }"""), "collapsed submenu is clipped or covered")
+        # Switching to mobile must not carry the desktop collapsed state.
+        page.set_viewport_size({"width": 390, "height": 500})
+        expect(page.locator(".app-left")).not_to_be_visible()
+        toggle.click()
+        drawer = page.locator(".mobile-nav-drawer")
+        expect(drawer).to_be_visible()
+        expect(drawer.locator(".menus")).not_to_have_class(
+            re.compile(r"el-menu--collapse"))
+        page.wait_for_function("""() => {
+            const wrap = document.querySelector('.mobile-nav-drawer .scroll-sidebar')
+            const active = wrap?.querySelector('.el-menu-item.is-active[data-menu-route="ServerConfig"]')
+            if (!active || active.dataset.menuRoute !== "ServerConfig") return false
+            const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
+            return a.height > 0 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+        }""")
+        metrics = drawer.evaluate("""el => {
+            const body = el.querySelector('.el-drawer__body')
+            const wrap = el.querySelector('.scroll-sidebar')
+            return { outer: body.scrollHeight - body.clientHeight,
+                     menu: wrap.scrollHeight - wrap.clientHeight,
+                     height: wrap.clientHeight }
+        }""")
+        require(metrics["outer"] <= 1 and metrics["height"] > 0 and metrics["menu"] > 0,
+                f"mobile drawer has outer scroll or missing menu: {metrics}")
+        # Close using Escape and return to normal desktop state.
+        page.keyboard.press("Escape")
+        expect(drawer).not_to_be_visible()
+        page.set_viewport_size({"width": 1280, "height": 720})
+        expect(page.locator(".app-left")).to_be_visible()
+        toggle.click()
+        expect(page.locator(".app-left .menus")).not_to_have_class(
+            re.compile(r"el-menu--collapse"))
+        page.evaluate("location.hash = '#/dashboard'")
+    finally:
+        page.evaluate("document.querySelector('#sidebar-test-page-spacer')?.remove()")
+        if original_viewport:
+            page.set_viewport_size(original_viewport)
+
+
+def mock_sidebar_api(route):
+    # All requests are intercepted in this isolated browser context only.
+    path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+    fixtures = {
+        "user/current": {"id": 1, "username": "sidebar-test", "token": "sidebar-test-token",
+                         "route_names": ["*"], "role": "admin"},
+        "config/admin": {"title": "DeskForge"},
+        "config/app": {"web_client": 0},
+        "config/server": {},
+        "config/all": {},
+        "user/2fa": {"enabled": True, "required": True, "configured": True},
+        "dashboard/stats": dict.fromkeys(("online_ids", "registered_ids", "online_peers",
+                                         "total_peers", "total_users", "total_groups",
+                                         "recent_logins", "total_logins"), 0),
+        "dashboard/health": {"active_connections": 0, "usage": []},
+        "login_log/list": {"list": [], "total": 0},
+        "user/list": {"list": [], "total": 0},
+    }
+    if path not in fixtures:
+        route.fulfill(status=404, json={"code": 404, "message": "Unexpected test API"})
+        return
+    route.fulfill(json={"code": 0, "data": fixtures[path]})
+
+
+def verify_authenticated_sidebar(browser):
+    with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
+        context.set_default_timeout(20000)
+        context.route("**/api/admin/**", mock_sidebar_api)
+        context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/dashboard", wait_until="domcontentloaded")
+        expect(page.locator(".app-left [data-menu-route='DashboardHome']")).to_be_visible()
+        verify_sidebar_scroll(page)
+        verify_navigation_modes(page)
+        require(not pageerrors, f"pageerror during sidebar scenarios: {pageerrors}")
+    print("PASS authenticated sidebar layout, independent scrolling and navigation modes", flush=True)
 
 
 def main():
@@ -71,6 +298,8 @@ def main():
             # Give late module/import errors a chance to surface.
             page.wait_for_timeout(500)
             require(not pageerrors, f"pageerror during /admin/ load: {pageerrors}")
+
+        verify_authenticated_sidebar(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)
 
