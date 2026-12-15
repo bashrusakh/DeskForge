@@ -23,9 +23,9 @@ serde = "1.0"
 serde_json = "1.0"
 lazy_static = "1.4"
 clap = "4"
-rust-ini = "0.18"
-base64 = "0.13"
-sqlx = { version = "0.6", default-features = false, features = [ "runtime-tokio-rustls", "sqlite", "chrono", "json" ] }
+rust-ini = "0.21"
+base64 = "0.22"
+sqlx = { version = "0.8", default-features = false, features = [ "runtime-tokio", "sqlite", "chrono", "json" ] }
 async-trait = "0.1"
 async-speed-limit = { git = "https://github.com/open-trade/async-speed-limit" }
 uuid = { version = "1.0", features = ["v4"] }
@@ -36,10 +36,10 @@ libsodium-rs = "0.3.1"
 # Same git rev as hbb_common's tokio-tungstenite (its set_config patch); keep in lockstep.
 tokio-tungstenite = { git = "https://github.com/rustdesk-org/tokio-tungstenite", rev = "c241b11b03de4881faf1ecd2fe6e867c92f3013b", version = "0.29" }
 tungstenite = "0.29"
-flexi_logger = { version = "0.22", features = ["async", "use_chrono_for_offset", "dont_minimize_extra_stacks"] }
-ipnetwork = "0.20"
-local-ip-address = "0.5.1"
-dns-lookup = "1.0.8"
+flexi_logger = { version = "0.32", features = ["async", "dont_minimize_extra_stacks"] }
+ipnetwork = "0.21"
+local-ip-address = "0.6"
+dns-lookup = "4"
 openssl = { version = "0.10", features = ["vendored"] }
 
 [build-dependencies]

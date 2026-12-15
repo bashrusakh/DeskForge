@@ -32,8 +32,7 @@ impl Database {
             .unwrap_or(1);
         let n = u32::try_from(n).unwrap_or(u32::MAX).max(1);
         log::debug!("MAX_DATABASE_CONNECTIONS={}", n);
-        let mut opt = SqliteConnectOptions::from_str(url)?;
-        opt.log_statements(log::LevelFilter::Debug);
+        let opt = SqliteConnectOptions::from_str(url)?.log_statements(log::LevelFilter::Debug);
         let pool = SqlitePoolOptions::new()
             .max_connections(n)
             .connect_with(opt)

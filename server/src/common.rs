@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use clap::{parser::ValueSource, Arg, Command};
 use hbb_common::{
     allow_err,
@@ -112,13 +113,13 @@ pub fn now() -> u64 {
 fn read_signing_key(mut reader: impl Read) -> std::io::Result<Option<(String, sign::SecretKey)>> {
     let mut contents = String::new();
     reader.read_to_string(&mut contents)?;
-    let Ok(bytes) = base64::decode(contents.trim()) else {
+    let Ok(bytes) = STANDARD.decode(contents.trim()) else {
         return Ok(None);
     };
     let Ok(sk) = sign::SecretKey::from_bytes(&bytes) else {
         return Ok(None);
     };
-    let pk = base64::encode(&sk.as_bytes()[sign::SECRETKEYBYTES / 2..]);
+    let pk = STANDARD.encode(&sk.as_bytes()[sign::SECRETKEYBYTES / 2..]);
     Ok(Some((pk, sk)))
 }
 
@@ -141,7 +142,7 @@ pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
     } else {
         let gen_func = || -> ResultType<(String, sign::SecretKey)> {
             let (tmp, sk) = sign::KeyPair::generate()?.into_tuple();
-            Ok((base64::encode(tmp.as_bytes()), sk))
+            Ok((STANDARD.encode(tmp.as_bytes()), sk))
         };
         let (mut pk, mut sk) = gen_func()?;
         for _ in 0..300 {
@@ -154,7 +155,7 @@ pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
         if let Ok(mut f) = std::fs::File::create(&pub_file) {
             f.write_all(pk.as_bytes()).ok();
             if let Ok(mut f) = std::fs::File::create(sk_file) {
-                let s = base64::encode(sk.as_bytes());
+                let s = STANDARD.encode(sk.as_bytes());
                 if f.write_all(s.as_bytes()).is_ok() {
                     log::info!("Private/public key written to {}/{}", sk_file, pub_file);
                     log::debug!("Public key: {}", pk);
@@ -215,7 +216,7 @@ mod signing_key_tests {
         let (pk, sk) = read_signing_key(file).unwrap().unwrap();
         assert_eq!(pk, "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=");
         let signed = sign::sign(b"DeskForge compatibility", &sk).unwrap();
-        let public_key = sign::PublicKey::from_bytes(&base64::decode(pk).unwrap()).unwrap();
+        let public_key = sign::PublicKey::from_bytes(&STANDARD.decode(pk).unwrap()).unwrap();
         assert_eq!(
             sign::verify(&signed, &public_key).as_deref(),
             Some(b"DeskForge compatibility".as_slice())
