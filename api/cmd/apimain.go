@@ -25,6 +25,11 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 296 adds Peer.LastSysinfoAt, the unix seconds of the last accepted
+// /api/sysinfo inventory report. It is a column addition only with no data
+// transform; AutoMigrate adds the column with its zero default. The 295 peer
+// projection below stays gated on crossing 295, so an install already at 295
+// is never rerun by this bump.
 // 295 derives the peer GUID projection from HBBS registrations and records
 // each row's match/assignment state. The projection preflight runs after
 // AutoMigrate and before the version row is written, only on the upgrade that
@@ -83,7 +88,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 295
+	DatabaseVersion                         = 296
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289

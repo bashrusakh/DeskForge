@@ -66,6 +66,15 @@ func (s ServerCmdRegistrationSource) GetRegistration(guid string) (*PeerRegistra
 	return s.Cmd.PeerGetByGuid(guid)
 }
 
+// GetRegistrationById reads one HBBS registration by peer id for the pre-login
+// device claim resolver.
+func (s ServerCmdRegistrationSource) GetRegistrationById(id string) (*PeerRegistration, error) {
+	if s.Cmd == nil {
+		return nil, errors.New("peer registration source: server command service is not configured")
+	}
+	return s.Cmd.PeerGetById(id)
+}
+
 // collectRegistrationSnapshot returns the complete registration snapshot for
 // source. A pageable source goes through collectPeerRegistrations; any other
 // source must honor the RegistrationSource completeness contract.

@@ -293,6 +293,8 @@ non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
+Schema 296 adds `peers.last_sysinfo_at`, the unix seconds of the last accepted `/api/sysinfo` inventory report; it is a column addition only with no data transform, and the 295 projection below is not rerun by it.
+
 Schema 295 derives the peer GUID projection from HBBS registrations and records each row's match/assignment state; it runs once, only on the upgrade that crosses 295, after AutoMigrate and before the version row is recorded, requires HBBS to be reachable when peer rows exist, and never automatically merges or deletes ambiguous rows. HBBS paging is not a snapshot: the reported total is compared across pages and a change aborts the migration retryably, but a concurrent delete+insert with an unchanged total can still shift a window; affected rows are only quarantined, never falsely matched. `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment (not a permission), 2 = verified (only an explicit authoritative action sets it). Unverified assignments are not permissions: ACL must also require a matched registration (`guid` non-NULL, `match_state` matched) before considering any assignment state, so a quarantined row is denied regardless. The admin peer list accepts `match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL activation review is a later gated stage. After startup the projection is synchronized from HBBS every 10 seconds, so the
 catalog projection may lag HBBS by up to one interval. The sync stores `uuid` in
 the client JSON representation (standard padded base64 of the UUID bytes, the
@@ -341,6 +343,11 @@ Schema 291 adds the durable completion marker for the one-time credential migrat
 Resolve duplicate preset owner/name rows and OAuth identities before migration;
 stored branding fields must pass validation. SQLite migration tests exist;
 equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
+
+The unauthenticated `/api/sysinfo` and `/api/heartbeat` bodies are limited to
+64 KiB. `/api/sysinfo` inventory is rejected, never truncated, when `hostname`,
+`username` or `os` exceeds 255 bytes, `cpu` or `memory` 128, or `version` 64, or
+when a value contains a NUL/control character.
 
 User setup: [Client Builder](../github-build/README.md).
 
