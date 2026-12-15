@@ -50,6 +50,10 @@ def verify_sidebar_scroll(page):
         for width, height in [(1920, 1080), (3440, 1440), (1280, 720)]:
             page.set_viewport_size({"width": width, "height": height})
             expect(page.locator(".app-left")).to_be_visible()
+            if height == 1440:
+                require(page.locator(".app-left .el-scrollbar__wrap").evaluate(
+                    "el => el.scrollHeight <= el.clientHeight + 1"),
+                    "short menu unexpectedly scrolls in tall viewport")
             metrics = page.evaluate("""async () => {
                 const sidebar = document.querySelector('.app-left')
                 const menu = sidebar.querySelector('.menus')
@@ -113,7 +117,8 @@ def verify_navigation_modes(page):
         page.wait_for_function("""() => {
             const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
             const active = wrap?.querySelector('.el-menu-item.is-active')
-            if (!active || !active.getClientRects().length) return false
+            if (!active || active.textContent.trim() !== "Server Config" ||
+                !active.getClientRects().length) return false
             const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
             return a.top >= b.top - 1 && a.bottom <= b.bottom + 1
         }""")
@@ -152,6 +157,11 @@ def verify_navigation_modes(page):
         require(bounds is not None and bounds["x"] >= 0 and
                 bounds["x"] + bounds["width"] <= 1281,
                 "collapsed submenu outside viewport")
+        require(popup.evaluate("""el => {
+            const r = el.getBoundingClientRect()
+            return el.contains(document.elementFromPoint(r.left + r.width / 2,
+                                                        r.top + r.height / 2))
+        }"""), "collapsed submenu is clipped or covered")
         # Switching to mobile must not carry the desktop collapsed state.
         page.set_viewport_size({"width": 390, "height": 500})
         expect(page.locator(".app-left")).not_to_be_visible()
@@ -160,6 +170,13 @@ def verify_navigation_modes(page):
         expect(drawer).to_be_visible()
         expect(drawer.locator(".menus")).not_to_have_class(
             re.compile(r"el-menu--collapse"))
+        page.wait_for_function("""() => {
+            const wrap = document.querySelector('.mobile-nav-drawer .el-scrollbar__wrap')
+            const active = wrap?.querySelector('.el-menu-item.is-active')
+            if (!active || active.textContent.trim() !== "Server Config") return false
+            const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
+            return a.height > 0 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+        }""")
         metrics = drawer.evaluate("""el => {
             const body = el.querySelector('.el-drawer__body')
             const wrap = el.querySelector('.el-scrollbar__wrap')
@@ -167,7 +184,7 @@ def verify_navigation_modes(page):
                      menu: wrap.scrollHeight - wrap.clientHeight,
                      height: wrap.clientHeight }
         }""")
-        require(metrics["outer"] <= 1 and metrics["height"] > 0,
+        require(metrics["outer"] <= 1 and metrics["height"] > 0 and metrics["menu"] > 0,
                 f"mobile drawer has outer scroll or missing menu: {metrics}")
         # Close using Escape and return to normal desktop state.
         page.keyboard.press("Escape")
