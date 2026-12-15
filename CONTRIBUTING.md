@@ -104,8 +104,10 @@ Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 Pull requests classify changed paths and run the applicable Go, Rust, Admin UI,
 installer and native Docker checks in parallel. Unknown paths or unavailable
 history select full CI. Documentation-only changes do not build application
-images. Known repository metadata and selected test-only paths are excluded from
-automatic release triggers and latest freshness checks; PRs still validate test changes. Browser assets use AMD64 integration
+images. Known repository metadata and the readiness caller are excluded from
+automatic release triggers and latest freshness checks. Test-only changes remain
+release inputs because they can repair a failed publication; PRs still select
+only applicable checks. Browser assets use AMD64 integration
 checks; Go/Rust native changes,
 npm build-tool changes and Docker/Compose changes retain both architectures.
 Test-only Go changes run Go checks. Go and Rust source suites do not trigger
@@ -126,12 +128,11 @@ builds use their own latest-wins workflow group. This trades individual PR
 Docker latency for shared CI responsiveness; if a queue fills, GitHub cancels
 additional arrivals and those PR checks need a fresh run.
 
-The existing required check names are preserved during rollout. CI gate verifies
-the classification and each applicable job, including explicit platform no-ops.
-After this workflow is merged and validated, use CI gate as the required status
-check. Do not remove the existing requirements before the new gate is available.
+CI gate is the only required status check. It verifies classification and each
+applicable job, including explicit platform no-ops. Individual job names remain
+available for diagnostics.
 
-Automatic main pushes (except known metadata and test-only changes) first
+Automatic main pushes (except known metadata and the readiness caller) first
 pass the release-debounce environment. Configure its **Wait timer to 3 minutes**
 in repository Settings > Environments; the timer is repository configuration,
 not YAML. No secrets, reviewers or custom protection rules are needed.
@@ -142,7 +143,7 @@ PR checks and manual dispatch bypass this gate. Node.js is pinned by
 compatible release. A newer release cancels the
 previous waiting/running release through the existing concurrency group.
 Main releases retain full source checks on the merged commit, then build and test
-each native image by digest with the same smoke contract, before promoting
+each native image by digest in both reverse-proxy and standalone modes before promoting
 the multi-platform manifest. Latest wins: a newer release run cancels the
 previous running/pending release, including compilation and publication steps.
 The previous tested latest remains available until a verified multi-platform
@@ -190,7 +191,8 @@ is needed in CI.
 Docker excludes Go unit tests, Admin UI tests and known non-build files from
 its context. Vite copies its explicit config, public assets and source.
 Cache hits are not a substitute for tests. Compare cold and warm
-runs before estimating performance gains.
+runs before estimating performance gains. The SQLx CLI is cached independently
+from the Rust build; the first run in a cache scope may install it.
 
 ## Before Submitting
 
