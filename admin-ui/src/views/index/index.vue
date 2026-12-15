@@ -226,11 +226,10 @@ export default defineComponent({
     gap: 8px;
     margin-bottom: 10px;
     color: var(--color-muted);
-    font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--font-size-secondary);
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    line-height: var(--line-height-secondary);
+    letter-spacing: 0.01em;
   }
 
   h1 {
@@ -261,7 +260,7 @@ export default defineComponent({
 
       :deep(.el-input__wrapper) {
         min-height: 42px;
-        background: var(--color-bg);
+        background: var(--color-input-bg);
         font-family: var(--font-mono);
       }
     }

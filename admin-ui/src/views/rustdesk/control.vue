@@ -385,8 +385,8 @@
 :deep(.command-result textarea) {
   min-height: 260px !important;
   border-color: transparent;
-  background: #0b1020;
-  color: #d1e7ff;
+  background: var(--color-code-bg);
+  color: var(--color-text);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;
@@ -401,7 +401,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 14px;
-  background: var(--bg-tertiary);
+  background: var(--color-surface);
 }
 
 .command-result-toolbar {
@@ -410,10 +410,9 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border-secondary);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  color: var(--color-muted);
   font-size: 12px;
 }
 

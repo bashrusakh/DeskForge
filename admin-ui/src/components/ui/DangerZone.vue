@@ -46,11 +46,9 @@
 
 .danger-zone__eyebrow {
   color: var(--color-danger);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--font-size-secondary);
+  font-weight: 600;
+  line-height: var(--line-height-secondary);
 }
 
 .danger-zone__title {
@@ -64,8 +62,8 @@
   max-width: 760px;
   margin-top: 6px;
   color: var(--color-muted);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
 }
 
 @media (max-width: 720px) {

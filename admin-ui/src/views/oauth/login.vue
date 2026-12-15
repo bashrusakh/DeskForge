@@ -9,7 +9,7 @@
           <div class="impt">{{ oauthInfo.device_name }}</div>
         </el-form-item>
         <el-form-item label="ID">
-          <div class="impt">{{ oauthInfo.id }}</div>
+          <div class="impt impt--mono">{{ oauthInfo.id }}</div>
         </el-form-item>
         <el-form-item label-width="0">
           <el-button style="width: 100%" v-if="!resStatus" type="success" size="large" @click="toConfirm">{{ T('ConfirmOauth') }}</el-button>
@@ -100,11 +100,10 @@
       gap: 8px;
       margin-bottom: 10px;
       color: var(--color-muted);
-      font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
+      font-size: var(--font-size-secondary);
+      font-weight: 600;
+      line-height: var(--line-height-secondary);
+      letter-spacing: 0.01em;
     }
 
     h2 {
@@ -126,9 +125,12 @@
 
     .impt {
       color: var(--color-text);
-      font-family: var(--font-mono);
       font-weight: bold;
       font-size: 20px;
+    }
+
+    .impt--mono {
+      font-family: var(--font-mono);
     }
   }
 }

@@ -106,10 +106,9 @@
   align-items: center;
   gap: 8px;
   color: var(--color-muted);
-  font-size: 12px;
+  font-size: var(--font-size-secondary);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  line-height: var(--line-height-secondary);
   white-space: nowrap;
 }
 

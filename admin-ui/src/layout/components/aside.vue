@@ -91,7 +91,6 @@
 .brand-subtitle {
   margin-top: 4px;
   color: var(--color-muted);
-  font-family: var(--font-mono);
   font-size: 11px;
 }
 
