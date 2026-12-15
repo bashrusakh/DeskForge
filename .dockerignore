@@ -22,3 +22,6 @@ admin-ui/README.md
 api/build.sh
 api/build.bat
 api/resources/web/ui/
+
+.ci-sccache/
+.ci-sccache-scratch/
