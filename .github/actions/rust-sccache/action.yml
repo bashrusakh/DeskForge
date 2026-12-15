@@ -1,17 +1,47 @@
-name: Configure optional Rust compiler cache
-description: Expose the runner's cache credentials as an optional BuildKit secret
+name: Restore bounded local Rust compiler cache
+description: Restore one architecture-specific sccache archive into BuildKit
+inputs:
+  builder:
+    description: Native Buildx builder
+    required: true
+  platform:
+    description: Native architecture
+    required: true
+outputs:
+  key:
+    description: Cache archive identity
+    value: ${{ steps.key.outputs.key }}
+  hit:
+    description: Exact cache identity restored
+    value: ${{ steps.restore.outputs.cache-hit }}
 runs:
   using: composite
   steps:
-    - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+    - name: Identify Rust dependency cache
+      id: key
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        set -euo pipefail
+        case "$PLATFORM" in amd64|arm64) ;; *) exit 1 ;; esac
+        identity=$({ awk '/^# Remove skeleton sources/{exit} {print}' docker/Dockerfile; sha256sum docker/scripts/rust-sccache.sh server/Cargo.toml server/Cargo.lock libs/hbb_common/Cargo.toml rust-toolchain.toml; } | sha256sum | cut -d' ' -f1)
+        echo "key=sccache-local-v1-$PLATFORM-$identity" >> "$GITHUB_OUTPUT"
+    - name: Restore local sccache archive
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
-        script: |
-          const url = process.env.ACTIONS_RESULTS_URL || '';
-          const token = process.env.ACTIONS_RUNTIME_TOKEN || '';
-          if (!url || !token) {
-            core.warning('GitHub cache credentials unavailable; Rust will compile normally');
-            return;
+        path: .ci-sccache
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: sccache-local-v1-${{ inputs.platform }}-
+    - name: Inject restored archive into BuildKit
+      if: ${{ steps.restore.outputs.cache-matched-key != '' }}
+      uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723
+      with:
+        builder: ${{ inputs.builder }}
+        scratch-dir: .ci-sccache-scratch
+        cache-map: |
+          {
+            ".ci-sccache": "/var/cache/sccache"
           }
-          core.setSecret(token);
-          const mode = context.eventName === 'pull_request' ? 'READ_ONLY' : 'READ_WRITE';
-          core.exportVariable('DESKFORGE_SCCACHE_CONFIG', [url, token, mode, ''].join('\n'));
+        skip-extraction: true

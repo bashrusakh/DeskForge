@@ -9,7 +9,6 @@ mkdir mock
 export PATH="$tmp/mock:$PATH"
 export TRACE="$tmp/trace"
 export MOCK_SERVER="$tmp/mock/sccache"
-printf '%s\n' https://example.invalid fake-cache-token READ_ONLY > config
 
 cat > mock/curl <<'EOF'
 #!/bin/sh
@@ -30,10 +29,9 @@ cat > mock/sccache <<'EOF'
 #!/bin/sh
 case "$1" in
     --start-server)
-        test "$ACTIONS_RESULTS_URL" = https://example.invalid &&
-        test "$ACTIONS_RUNTIME_TOKEN" = fake-cache-token &&
-        test "$SCCACHE_GHA_RW_MODE" = READ_ONLY &&
-        test "$SCCACHE_GHA_VERSION" = deskforge-docker-amd64-v1 &&
+        test "$SCCACHE_DIR" = /var/cache/sccache &&
+        test "$SCCACHE_CACHE_SIZE" = 1G &&
+        test -z "${ACTIONS_RUNTIME_TOKEN:-}" &&
         test "${START_FAIL:-0}" = 0 ;;
     --show-stats|--stop-server) exit 0 ;;
     *) exit 99 ;;
@@ -65,14 +63,14 @@ check() {
     "$@"
     test "$(cat "$TRACE")" = "$expected"
 }
-check direct sh "$helper" amd64 missing compile
-check direct sh "$helper" amd64 /dev/null compile
-check direct env DOWNLOAD_FAIL=1 sh "$helper" amd64 config compile
-check direct env CHECKSUM_FAIL=1 sh "$helper" amd64 config compile
-check direct env START_FAIL=1 sh "$helper" amd64 config compile
-check cached sh "$helper" amd64 config compile
-check "$(printf 'cached\ndirect')" env WRAPPER_FAIL=1 sh "$helper" amd64 config compile
+check direct sh "$helper" amd64 false compile
+check direct sh "$helper" unsupported true compile
+check direct env DOWNLOAD_FAIL=1 sh "$helper" amd64 true compile
+check direct env CHECKSUM_FAIL=1 sh "$helper" amd64 true compile
+check direct env START_FAIL=1 sh "$helper" amd64 true compile
+check cached sh "$helper" amd64 true compile
+check "$(printf 'cached\ndirect')" env WRAPPER_FAIL=1 sh "$helper" amd64 true compile
 status=0
-env WRAPPER_FAIL=1 COMPILE_STATUS=7 sh "$helper" amd64 config compile || status=$?
+env WRAPPER_FAIL=1 COMPILE_STATUS=7 sh "$helper" amd64 true compile || status=$?
 test "$status" = 7
 echo "Rust sccache fallback tests passed"
