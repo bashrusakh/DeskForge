@@ -9530,6 +9530,9 @@ const docTemplateadmin = `{
                 "last_online_time": {
                     "type": "integer"
                 },
+                "last_sysinfo_at": {
+                    "type": "integer"
+                },
                 "match_state": {
                     "description": "MatchState records the projection's reconciliation result for this row:\nunreconciled, matched, quarantined, or registration_gone. See the\nPeerMatchState values.",
                     "type": "integer"
