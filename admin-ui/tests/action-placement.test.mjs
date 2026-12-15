@@ -32,7 +32,7 @@ test('bulk actions precede the variable-width count in DOM and layout', () => {
   assert.ok(text.indexOf('class="actions-toolbar__buttons"') < text.indexOf('class="actions-toolbar__count"'))
   assert.match(style(text, '.actions-toolbar'), /justify-content:\s*flex-start/)
   assert.match(style(text, '.actions-toolbar__buttons'), /flex-wrap:\s*wrap/)
-  assert.match(text, /aria-live="polite"/)
+  assert.match(text, /class="actions-toolbar__live"[^>]*aria-live="polite"/)
 })
 
 test('action groups can shrink and wrap in a narrow workspace', () => {

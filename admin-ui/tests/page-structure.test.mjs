@@ -77,6 +77,48 @@ test('ActionsToolbar only renders with a selection and stays frameless', () => {
   assert.match(css, /background:\s*transparent/)
 })
 
+test('ActionsToolbar keeps the live region outside the selection v-if', () => {
+  const text = src('components/ui/ActionsToolbar.vue')
+  const template = text.slice(0, text.indexOf('</template>'))
+  const toolbar = template.indexOf('<div v-if="selected.length" class="actions-toolbar">')
+  assert.ok(toolbar >= 0, 'toolbar keeps its selection v-if')
+  const toolbarEnd = template.indexOf('</div>', template.indexOf('class="actions-toolbar__count"'))
+  const live = template.indexOf('<span class="actions-toolbar__live"')
+  assert.ok(toolbarEnd >= 0, 'toolbar closes after the count')
+  assert.ok(live > toolbarEnd, 'live region must be a sibling rendered after the v-if toolbar')
+  const liveTag = template.match(/<span class="actions-toolbar__live"[^>]*>/)?.[0] || ''
+  assert.doesNotMatch(liveTag, /v-if|v-show/)
+  assert.match(liveTag, /role="status"/)
+  assert.match(liveTag, /aria-live="polite"/)
+  assert.match(liveTag, /aria-atomic="true"/)
+  assert.match(template, /\{\{ liveMessage \}\}/)
+  const countTag = template.match(/<span class="actions-toolbar__count"[^>]*>/)?.[0] || ''
+  assert.doesNotMatch(countTag, /aria-live/)
+  const css = style(text, '.actions-toolbar__live')
+  for (const rule of [
+    /position:\s*absolute/,
+    /width:\s*1px/,
+    /height:\s*1px/,
+    /padding:\s*0/,
+    /margin:\s*-1px/,
+    /overflow:\s*hidden/,
+    /clip:\s*rect\(0 0 0 0\)/,
+    /white-space:\s*nowrap/,
+    /border:\s*0/,
+  ]) {
+    assert.match(css, rule)
+  }
+  const script = text.slice(text.indexOf('<script setup>'), text.indexOf('</script>'))
+  assert.match(script, /const liveMessage = computed/)
+  assert.match(script, /props\.selected\.length/)
+  assert.match(script, /T\('Selected'\)/)
+  assert.match(script, /T\('NoRowsSelected'\)/)
+  for (const lang of ['en', 'ru', 'zh_CN']) {
+    const catalog = JSON.parse(src('utils/i18n/' + lang + '.json'))
+    assert.ok(typeof catalog.NoRowsSelected?.One === 'string' && catalog.NoRowsSelected.One.trim(), `${lang} NoRowsSelected`)
+  }
+})
+
 test('PageSection exposes a separated footer slot', () => {
   const text = src('components/ui/PageSection.vue')
   assert.match(text, /<div v-if="\$slots\.footer" class="page-section__footer">[\s\S]*?<slot name="footer"><\/slot>/)
