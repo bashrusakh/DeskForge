@@ -4,6 +4,7 @@
            class="menus"
            :collapse="isCollapse"
            :default-active="activeIndex"
+           @transitionend="revealAfterExpansion"
            router
   >
     <menu-item v-for="(route,index) in routes" :key="route.name" :route="route"></menu-item>
@@ -31,7 +32,7 @@
       const isCollapse = computed(() => app.setting.sideIsCollapse && !app.setting.isMobile)
       const activeIndex = computed(() => route.meta?.activeMenu || route.name)
       const menu = ref(null)
-      const revealActive = async () => {
+      const revealVisibleItem = async () => {
         await nextTick()
         const root = menu.value?.$el
         const wrap = root?.closest('.el-scrollbar__wrap')
@@ -48,11 +49,30 @@
         if (item.top < bounds.top) wrap.scrollTop += item.top - bounds.top
         else if (item.bottom > bounds.bottom) wrap.scrollTop += item.bottom - bounds.bottom
       }
+      const revealActive = async () => {
+        await nextTick()
+        if (!isCollapse.value) {
+          const group = routes.value.find(section => {
+            const children = (section.children || []).filter(child => !child.meta?.hide)
+            return children.length > 1 && children.some(child => child.name === activeIndex.value)
+          })
+          if (group) menu.value?.open(group.name)
+        }
+        await revealVisibleItem()
+      }
+      const revealAfterExpansion = event => {
+        if (event.propertyName === 'height' &&
+            event.target.matches('.el-menu--inline') &&
+            event.target.querySelector('.el-menu-item.is-active')) {
+          revealVisibleItem()
+        }
+      }
       watch([activeIndex, routes, isCollapse], revealActive, { flush: 'post' })
       onMounted(revealActive)
       return {
         menu,
         revealActive,
+        revealAfterExpansion,
         routes,
         activeIndex,
         isCollapse,
