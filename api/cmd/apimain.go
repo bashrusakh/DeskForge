@@ -24,6 +24,14 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 295 derives the peer GUID projection from HBBS registrations and records
+// each row's match/assignment state. The projection preflight runs after
+// AutoMigrate and before the version row is written, only on the upgrade that
+// crosses 295, so an unreachable or malformed HBBS answer leaves the install
+// below 295 and the migration is retried on the next start while a later
+// schema bump never reruns it. A fresh install with an empty peer table skips
+// the projection entirely.
+//
 // 293 widens protocol-bound credentials for authenticated encryption at rest.
 // 292 drops the unused Builder workflow_filename configuration column.
 // 291 adds durable completion tracking for the one-time legacy credential
@@ -74,16 +82,23 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 294
+	DatabaseVersion                         = 295
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
 	builderWorkflowFilenameRemovalVersion   = 292
+	peerProjectionMigrationVersion          = 295
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
 
 var errInvalidCustomBrandingFields = errors.New("non-string custom branding field values")
+
+// peerProjectionSource returns the HBBS registration source used by the
+// one-shot GUID projection. Tests replace it with a fake.
+var peerProjectionSource = func() service.RegistrationSource {
+	return service.ServerCmdRegistrationSource{Cmd: &service.ServerCmdService{}}
+}
 
 // @title API
 // @version 1.0
@@ -601,6 +616,49 @@ func preflightCustomBuildBrandingFieldRows(db *gorm.DB, tableName string, tableM
 	return nil
 }
 
+// preflightPeerProjection derives the peer GUID projection exactly once, on
+// the upgrade that crosses version 288. It compares the last recorded Version
+// row with the target so a later schema bump (for example 288 -> 289) never
+// clears and rewrites GUIDs, recomputes assignment state, or re-acquires the
+// HBBS dependency. It skips a fresh install whose peer table is empty, and
+// fails closed (so the version is not recorded and the migration is retried)
+// when HBBS is unreachable or a page is malformed. It never blocks on rows
+// alone: an unreadable HBBS answer is an operational retry, not a data verdict.
+func preflightPeerProjection(db *gorm.DB, version uint) error {
+	if version < peerProjectionMigrationVersion {
+		return nil
+	}
+	if db.Migrator().HasTable(&model.Version{}) {
+		var recorded model.Version
+		err := db.Last(&recorded).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("peer GUID projection: read recorded version: %w", err)
+		}
+		if err == nil && recorded.Version >= peerProjectionMigrationVersion {
+			return nil
+		}
+	}
+	if !db.Migrator().HasTable(&model.Peer{}) {
+		return nil
+	}
+	var count int64
+	if err := db.Model(&model.Peer{}).Count(&count).Error; err != nil {
+		return fmt.Errorf("peer GUID projection: count peers: %w", err)
+	}
+	if count == 0 {
+		return nil
+	}
+	report, err := service.MigratePeerProjection(db, peerProjectionSource())
+	if err != nil {
+		return fmt.Errorf(
+			"peer GUID projection: %w (database version %d not recorded; retry after HBBS is reachable)",
+			err, version,
+		)
+	}
+	global.Logger.Info("peer GUID projection: ", report.Log)
+	return nil
+}
+
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	if version < customPresetUniqueIndexMigrationVersion ||
 		!db.Migrator().HasTable(&model.CustomPreset{}) ||
@@ -629,7 +687,7 @@ func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 func Migrate(version uint) error {
 	global.Logger.Info(fmt.Sprint("Migrating....", version))
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
-		return db.AutoMigrate(
+		if err := db.AutoMigrate(
 			&model.Version{},
 			&model.DataMigration{},
 			&model.User{},
@@ -655,7 +713,10 @@ func Migrate(version uint) error {
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},
 			&model.ProductSetting{},
-		)
+		); err != nil {
+			return err
+		}
+		return preflightPeerProjection(db, version)
 	})
 	if err != nil {
 		global.Logger.Error("migrate err :=>", "error", err)

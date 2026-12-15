@@ -16,8 +16,60 @@ type Peer struct {
 	LastOnlineIp   string `json:"last_online_ip"  gorm:"default:'';not null;"`
 	GroupId        uint   `json:"group_id"  gorm:"default:0;not null;index"`
 	Alias          string `json:"alias" gorm:"default:'';not null;index"`
+
+	// Guid is the derived HBBS registration GUID in canonical 32-character
+	// lower-case hex. It stays NULL until the one-shot projection reconciles
+	// the row. A pointer keeps NULL distinct from an empty string: SQLite,
+	// PostgreSQL and MySQL all allow multiple NULLs under a unique index but
+	// not multiple empty strings.
+	Guid *string `json:"guid,omitempty" gorm:"default:null;uniqueIndex"`
+	// MatchState records the projection's reconciliation result for this row.
+	MatchState int `json:"match_state" gorm:"default:0;not null;index"`
+	// QuarantineReason is a short machine-readable reason when MatchState is
+	// PeerMatchStateQuarantined, and empty otherwise.
+	QuarantineReason string `json:"quarantine_reason" gorm:"size:64;default:'';not null"`
+	// AssignmentState is the assignment classification: none (no assigned
+	// user), unverified (legacy login-derived owner, not a permission), or
+	// verified (administrable; set only by an explicit authoritative
+	// action). See the PeerAssignmentState values.
+	AssignmentState int `json:"assignment_state" gorm:"default:0;not null"`
+
 	TimeModel
 }
+
+// Peer match states for the derived HBBS GUID projection.
+const (
+	// PeerMatchStateUnreconciled is a legacy row the projection has not
+	// reconciled yet (also the zero value of a new row).
+	PeerMatchStateUnreconciled = 0
+	// PeerMatchStateMatched means Guid identifies exactly one unambiguous
+	// HBBS registration.
+	PeerMatchStateMatched = 1
+	// PeerMatchStateQuarantined means the row could not be matched
+	// unambiguously. QuarantineReason says why and Guid stays NULL.
+	PeerMatchStateQuarantined = 2
+)
+
+// Peer assignment states. UserId is retained for compatibility, but a legacy
+// login-derived owner is not proof that the device is assigned to that user.
+//
+// ACL and authorization checks must also require a matched registration
+// (Guid non-NULL and MatchState == PeerMatchStateMatched) before considering
+// any assignment state, so a quarantined row is denied regardless of the
+// state stored here. PeerAssignmentStateUnverified is neither a permission
+// nor "unassigned": ACL must deny it and must never fall through to the
+// global default policy for an unassigned device.
+const (
+	// PeerAssignmentStateNone means no user is assigned to the row.
+	PeerAssignmentStateNone = 0
+	// PeerAssignmentStateUnverified is a migrated legacy assignment
+	// (user_id > 0 at migration time). It is not a permission.
+	PeerAssignmentStateUnverified = 1
+	// PeerAssignmentStateVerified is an administrable assignment. Only an
+	// explicit authoritative action may set it; the one-shot GUID
+	// projection never does.
+	PeerAssignmentStateVerified = 2
+)
 
 // PeerPresenceWindowSeconds matches the device directory's existing
 // 60-second last-seen threshold, not the dashboard's five-minute metric.

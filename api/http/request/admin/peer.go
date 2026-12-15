@@ -52,15 +52,17 @@ func (f *PeerForm) ToPeer() *model.Peer {
 type PeerQuery struct {
 	PageQuery
 	SortQuery
-	TimeAgo  int    `json:"time_ago" form:"time_ago"`
-	Presence string `form:"presence" binding:"omitempty,oneof=online offline unknown"`
-	Id       string `json:"id" form:"id"`
-	Hostname string `json:"hostname" form:"hostname"`
-	Uuids    string `json:"uuids" form:"uuids"`
-	Ip       string `json:"ip" form:"ip"`
-	Username string `json:"username" form:"username"`
-	Alias    string `json:"alias" form:"alias"`
-	GroupId  *uint  `json:"group_id" form:"group_id"`
+	TimeAgo         int    `json:"time_ago" form:"time_ago"`
+	Presence        string `form:"presence" binding:"omitempty,oneof=online offline unknown"`
+	Id              string `json:"id" form:"id"`
+	Hostname        string `json:"hostname" form:"hostname"`
+	Uuids           string `json:"uuids" form:"uuids"`
+	Ip              string `json:"ip" form:"ip"`
+	Username        string `json:"username" form:"username"`
+	Alias           string `json:"alias" form:"alias"`
+	GroupId         *uint  `json:"group_id" form:"group_id"`
+	MatchState      *int   `json:"match_state" form:"match_state"`
+	AssignmentState *int   `json:"assignment_state" form:"assignment_state"`
 }
 
 // ApplyPresence uses the same server instant as the list snapshot. A
