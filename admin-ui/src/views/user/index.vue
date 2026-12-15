@@ -11,7 +11,7 @@
     </page-header>
     <page-section>
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
-      <actions-toolbar :selected="selectedRows">
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || selected.some(row => !canManage(row))" @click="removeSelected">
             {{ T('DeleteSelected') }} ({{ selected.length }})
@@ -19,10 +19,12 @@
           <span v-if="selected.some(row => userStore.id > 0 && row.id === userStore.id)" class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
         </template>
       </actions-toolbar>
-      <div v-if="listRes.groupsLoading" role="status">{{ T('Group') }}: {{ T('TableLoading') }}</div>
-      <div v-else-if="listRes.groupsError" role="alert">
-        {{ T('Group') }}: {{ T('FailedToLoad') }}
-        <el-button text @click="getGroups">{{ T('Refresh') }}</el-button>
+      <div class="group-directory-status">
+        <div v-if="listRes.groupsLoading" role="status">{{ T('Group') }}: {{ T('TableLoading') }}</div>
+        <div v-else-if="listRes.groupsError" role="alert">
+          {{ T('Group') }}: {{ T('FailedToLoad') }}
+          <el-button text @click="getGroups">{{ T('Refresh') }}</el-button>
+        </div>
       </div>
       <div v-if="listRes.error" role="alert">
         {{ T('FailedToLoad') }}
@@ -186,6 +188,8 @@
 </script>
 
 <style scoped lang="scss">
+.group-directory-status { min-height: 1.5em; color: var(--color-muted); font-size: 13px; line-height: 1.5; }
+
 .account-action-hint {
   color: var(--color-muted);
   font-size: 12px;

@@ -5,7 +5,7 @@
         <el-button @click="getList">{{ T('Refresh') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
-      <actions-toolbar :selected="selectedRows">
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})

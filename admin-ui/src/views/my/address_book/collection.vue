@@ -11,7 +11,7 @@
     </page-header>
     <page-section>
       <el-tag type="danger" effect="light" style="margin-bottom: 10px">{{ T('MyAddressBookTips') }}</el-tag>
-      <actions-toolbar :selected="selectedRows">
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || selected.some(row => row.id === 0)" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})

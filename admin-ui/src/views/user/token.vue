@@ -7,10 +7,10 @@
     <page-section>
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
         <template #actions>
-          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+          <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
         </template>
       </filter-bar>
-      <actions-toolbar :selected="multipleSelection">
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
             {{ T('RevokeSession') }} ({{ selected.length }})
@@ -65,6 +65,7 @@
 </template>
 
 <script setup>
+  import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, ref, watch } from 'vue'
   import { loadAllUsers } from '@/global'
   import { useRepositories } from '@/views/user/token.js'

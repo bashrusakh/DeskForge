@@ -1,6 +1,7 @@
 <template>
   <div class="data-table">
-    <div class="data-table__scroller">
+    <span v-if="loading" class="visually-hidden" role="status">{{ T('TableLoading') }}</span>
+    <div class="data-table__scroller" :inert="loading">
       <el-table
           v-bind="tableProps"
           :class="['data-table__table', tableClass, density === 'compact' ? 'data-table__table--compact' : '']"
@@ -76,11 +77,12 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, provide } from 'vue'
 import EmptyState from './EmptyState.vue'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { getColumnProps } from './dataTableColumns.mjs'
+import { tableActionBusyKey } from './rowActions.mjs'
 
 const props = defineProps({
   data: {
@@ -180,6 +182,9 @@ const emit = defineEmits([
   'retry',
 ])
 
+// The dropdown menu may be teleported outside the inert table DOM.
+provide(tableActionBusyKey, computed(() => props.loading || props.error))
+
 const appStore = useAppStore()
 const tableSize = computed(() => props.density === 'compact' ? 'small' : 'default')
 const fixedActions = computed(() => !appStore.setting.isMobile)
@@ -219,6 +224,10 @@ const getCell = (row, prop) => {
 .data-table__empty {
   width: 100%;
   padding: 24px;
+  min-height: 268px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 :deep(.data-table__empty .empty-state) {

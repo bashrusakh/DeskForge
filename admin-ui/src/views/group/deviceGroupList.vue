@@ -11,7 +11,7 @@
     </page-header>
     <page-section>
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
-      <actions-toolbar :selected="selectedRows">
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})

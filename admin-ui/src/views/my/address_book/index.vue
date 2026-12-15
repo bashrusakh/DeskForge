@@ -14,7 +14,7 @@
           <directory-feedback :state="collectionListRes" @retry="getCollectionList"/>
         </template>
       </filter-bar>
-      <actions-toolbar :selected="multipleSelection">
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="showBatchEditTags">
             {{ T('BatchEditTags') }} ({{ selected.length }})

@@ -108,3 +108,79 @@ test('failed list refresh is recoverable and late failure cannot clear successfu
   assert.equal(state.loading, false)
   assert.deepEqual(state.list, [{ id: 2 }])
 })
+
+test('same-query refresh keeps the accepted rows and count until a new result settles', async () => {
+  const state = { list: [], total: 0 }
+  const query = { page: 1, page_size: 10, user_id: 7, sort_by: 'name', sort_order: 'asc' }
+  const pending = []
+  const load = createLatestListLoader(query, state, () => new Promise(resolve => pending.push(resolve)))
+  const first = load()
+  pending[0]({ code: 0, data: { list: [{ id: 1 }], total: 12 } })
+  await first
+  const rows = state.list
+  const refresh = load()
+  assert.equal(state.loading, true)
+  assert.equal(state.refreshing, true)
+  assert.equal(state.list, rows)
+  assert.equal(state.total, 12)
+  pending[1]({ code: 0, data: { list: [{ id: 2 }], total: 10 } })
+  await refresh
+  assert.deepEqual(state.list, [{ id: 2 }])
+  assert.equal(state.total, 10)
+  assert.equal(state.refreshing, false)
+  assert.equal(state.loading, false)
+})
+
+test('changed query and scope never retain prior rows; reset and late requests cannot restore them', async () => {
+  const state = { list: [], total: 0 }
+  const query = { page: 1, page_size: 10, user_id: 7, sort_order: 'asc' }
+  const pending = []
+  const load = createLatestListLoader(query, state, () => new Promise(resolve => pending.push(resolve)))
+  const ok = id => ({ code: 0, data: { list: [{ id }], total: 1 } })
+  const first = load()
+  pending[0](ok(7))
+  await first
+  const refresh = load()
+  assert.equal(state.refreshing, true)
+  query.user_id = 8
+  const changed = load()
+  assert.deepEqual(state.list, [])
+  assert.equal(state.refreshing, false)
+  pending[1](ok(70))
+  await refresh
+  assert.deepEqual(state.list, [])
+  assert.equal(state.loading, true)
+  pending[2](ok(8))
+  await changed
+  assert.deepEqual(state.list, [{ id: 8 }])
+  const retry = load()
+  assert.equal(state.refreshing, true)
+  load.reset()
+  pending[3](ok(80))
+  await retry
+  assert.deepEqual(state.list, [])
+  assert.equal(state.loading, false)
+  assert.equal(state.refreshing, false)
+})
+
+test('an unsuccessful same-query refresh clears outdated rows, and retry recovers', async () => {
+  const state = { list: [], total: 0 }
+  let response = { code: 0, data: { list: [{ id: 1 }], total: 1 } }
+  const load = createLatestListLoader({}, state, async () => response)
+  await load()
+  response = { code: 500, data: null }
+  const failed = load()
+  assert.equal(state.refreshing, true)
+  assert.deepEqual(state.list, [{ id: 1 }])
+  await failed
+  assert.equal(state.error, true)
+  assert.deepEqual(state.list, [])
+  assert.equal(state.total, 0)
+  response = { code: 0, data: { list: [], total: 0 } }
+  await load()
+  assert.equal(state.error, false)
+  const refreshEmpty = load()
+  assert.equal(state.refreshing, true, 'an accepted empty result is still a snapshot')
+  await refreshEmpty
+  assert.equal(state.refreshing, false)
+})

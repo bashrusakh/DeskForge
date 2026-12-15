@@ -11,14 +11,14 @@
     <page-section>
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
         <template #actions>
-          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+          <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
         </template>
       </filter-bar>
-      <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+      <div v-if="!listRes.error" class="peer-snapshot">
+        {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel || '—' }) }}
+        <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
       </div>
-      <actions-toolbar :selected="multipleSelection">
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }} ({{ selected.length }})
@@ -214,6 +214,7 @@
 </template>
 
 <script setup>
+  import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { list, remove, batchRemove } from '@/api/my/peer'
   import { ElMessage, ElMessageBox } from 'element-plus'

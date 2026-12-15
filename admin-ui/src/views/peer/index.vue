@@ -16,7 +16,7 @@
     <page-section>
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
         <template #actions>
-          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+          <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
           <el-popover :visible="showImport" placement="bottom" :width="600">
             <el-upload
                 class="upload-demo"
@@ -51,11 +51,11 @@
         {{ T('DeviceGroup') }}: {{ T('FailedToLoad') }}
         <el-button text @click="getGroupList">{{ T('Refresh') }}</el-button>
       </div>
-      <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+      <div v-if="!listRes.error" class="peer-snapshot">
+        {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel || '—' }) }}
+        <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
       </div>
-      <actions-toolbar :selected="multipleSelection">
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }} ({{ selected.length }})
@@ -255,7 +255,7 @@
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
   import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
-  import { ArrowUp, ArrowDown, Setting } from '@element-plus/icons-vue'
+  import { ArrowUp, ArrowDown, Setting, Refresh } from '@element-plus/icons-vue'
   import { batchCreateFromPeers } from '@/api/address_book'
   import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
   import createABForm from '@/views/peer/createABForm.vue'
