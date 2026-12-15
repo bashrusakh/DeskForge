@@ -3,24 +3,32 @@
     <div class="actions-toolbar__buttons">
       <slot :selected="selected" :disabled="!selected.length"></slot>
     </div>
-    <span class="actions-toolbar__count" aria-live="polite">
+    <span class="actions-toolbar__count">
       <el-icon><Check /></el-icon>
       <strong>{{ selected.length }}</strong>
       <span class="actions-toolbar__count-label">{{ T('Selected') }}</span>
     </span>
   </div>
+  <span class="actions-toolbar__live" role="status" aria-live="polite" aria-atomic="true">{{ liveMessage }}</span>
 </template>
 
 <script setup>
+  import { computed } from 'vue'
   import { Check } from '@element-plus/icons-vue'
   import { T } from '@/utils/i18n'
 
-  defineProps({
+  const props = defineProps({
     selected: {
       type: Array,
       default: () => [],
     },
   })
+
+  const liveMessage = computed(() =>
+    props.selected.length
+      ? `${props.selected.length} ${T('Selected')}`
+      : T('NoRowsSelected')
+  )
 </script>
 
 <style scoped lang="scss">
@@ -65,5 +73,17 @@
 
 .actions-toolbar__buttons :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+.actions-toolbar__live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 </style>
