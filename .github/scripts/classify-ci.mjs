@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// Keep the GitHub push path filters in sync with this release policy (tested).
-// Metadata is excluded from PR checks; CI-only paths remain checked on PRs.
+// Keep GitHub push filters and release freshness aligned (tested).
+// Test changes can repair a failed release, so they are release inputs even
+// when they do not change the production image.
 export const METADATA_PATHS = [
   "README.md",
   "CHANGELOG.md",
@@ -24,13 +25,7 @@ export const METADATA_PATHS = [
 
 // Supported glob subset: literal characters, **/ (zero or more directories),
 // ** (any suffix). The policy contains no other wildcard syntax.
-export const CI_ONLY_PATHS = [
-  "api/**/*_test.go",
-  "admin-ui/tests/**",
-  "tests/**",
-  ".github/workflows/merge-readiness.yml"
-];
-export const NON_IMAGE_PATHS = [...METADATA_PATHS, ...CI_ONLY_PATHS];
+export const NON_RELEASE_PATHS = [...METADATA_PATHS, ".github/workflows/merge-readiness.yml"];
 
 const pathMatchers = patterns => patterns.map(pattern => {
   const regex = pattern.split(/(\*\*\/|\*\*|\*)/).map(part => {
@@ -43,17 +38,16 @@ const pathMatchers = patterns => patterns.map(pattern => {
 });
 
 const metadataPaths = pathMatchers(METADATA_PATHS);
-const ciOnlyPaths = pathMatchers(CI_ONLY_PATHS);
+const releaseExcludedPaths = pathMatchers(NON_RELEASE_PATHS);
 const matches = (patterns, path) => patterns.some(regex => regex.test(path));
 const isMetadata = path => matches(metadataPaths, path);
 
-export function hasImageInputs(paths) {
-  return paths === null || paths.some(path => !isMetadata(path) &&
-    (!matches(ciOnlyPaths, path) || (path.startsWith('api/resources/') && path.endsWith('_test.go'))));
+export function hasReleaseInputs(paths) {
+  return paths === null || paths.some(path => !matches(releaseExcludedPaths, path));
 }
 
-// Fetch the current base and reject unknown history. Non-image-only commits
-// do not trigger a replacement release, so they must not suppress this one.
+// Fetch current main; a newer release-relevant change supersedes this release.
+// Metadata-only commits do not start a replacement and must not suppress it.
 export function releaseCurrent(sha, run = execFileSync) {
   if (!/^[0-9a-f]{40}$/.test(sha || '')) throw new Error('Invalid release SHA');
   run('git', ['fetch', '--no-tags', 'origin', 'main'], { stdio: ['ignore', 'ignore', 'inherit'] });
@@ -62,7 +56,7 @@ export function releaseCurrent(sha, run = execFileSync) {
   run('git', ['merge-base', '--is-ancestor', sha, main], { stdio: 'ignore' });
   const paths = run('git', ['diff', '--no-renames', '--name-only', '-z', sha, main],
     { maxBuffer: 16 * 1024 * 1024 }).toString('utf8').split('\0').filter(Boolean);
-  return !hasImageInputs(paths);
+  return !hasReleaseInputs(paths);
 }
 
 export function classify(paths, forceFull = false) {
@@ -156,7 +150,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(releaseCurrent(process.argv[3]));
   } else if (process.argv[2] === '--image-inputs') {
     const paths = readFileSync(process.argv[3], 'utf8').split('\0').filter(Boolean);
-    console.log(hasImageInputs(paths));
+    console.log(hasReleaseInputs(paths));
   } else {
     const flags = classify(prChangedPaths(process.env.PR_HEAD_SHA), process.env.FULL_CI === 'true');
     const lane = dockerLane(process.env.PR_NUMBER, process.env.FULL_CI !== 'true');

@@ -171,29 +171,44 @@ def verify_navigation_modes(page):
                                                         r.top + r.height / 2))
         }"""), "collapsed submenu is clipped or covered")
         # Switching to mobile must not carry the desktop collapsed state.
-        page.set_viewport_size({"width": 390, "height": 500})
+        # Use a short mobile viewport so real menu content must overflow.
+        page.set_viewport_size({"width": 390, "height": 320})
         expect(page.locator(".app-left")).not_to_be_visible()
         toggle.click()
         drawer = page.locator(".mobile-nav-drawer")
         expect(drawer).to_be_visible()
         expect(drawer.locator(".menus")).not_to_have_class(
             re.compile(r"el-menu--collapse"))
-        page.wait_for_function("""() => {
-            const wrap = document.querySelector('.mobile-nav-drawer .scroll-sidebar')
-            const active = wrap?.querySelector('.el-menu-item.is-active[data-menu-route="ServerConfig"]')
-            if (!active || active.dataset.menuRoute !== "ServerConfig") return false
-            const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
-            return a.height > 0 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
-        }""")
-        metrics = drawer.evaluate("""el => {
-            const body = el.querySelector('.el-drawer__body')
-            const wrap = el.querySelector('.scroll-sidebar')
-            return { outer: body.scrollHeight - body.clientHeight,
-                     menu: wrap.scrollHeight - wrap.clientHeight,
-                     height: wrap.clientHeight }
-        }""")
-        require(metrics["outer"] <= 1 and metrics["height"] > 0 and metrics["menu"] > 0,
-                f"mobile drawer has outer scroll or missing menu: {metrics}")
+        # The active item can appear before the submenu expansion finishes.
+        # Wait for the final semantic contract, not just initial visibility.
+        try:
+            page.wait_for_function("""() => {
+                const drawer = document.querySelector('.mobile-nav-drawer')
+                const body = drawer?.querySelector('.el-drawer__body')
+                const wrap = drawer?.querySelector('.scroll-sidebar')
+                const menu = wrap?.querySelector('.menus')
+                const active = wrap?.querySelector('.el-menu-item.is-active[data-menu-route="ServerConfig"]')
+                if (!body || !menu || !active) return false
+                if (menu.getAnimations({subtree: true}).some(animation =>
+                    animation.playState === 'running' &&
+                    Number.isFinite(animation.effect?.getComputedTiming().endTime))) return false
+                const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
+                return a.height > 0 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1 &&
+                    body.scrollHeight - body.clientHeight <= 1 &&
+                    wrap.clientHeight > 0 && wrap.scrollHeight > wrap.clientHeight
+            }""")
+        except PlaywrightTimeoutError as error:
+            metrics = drawer.evaluate("""el => {
+                const body = el.querySelector('.el-drawer__body')
+                const wrap = el.querySelector('.scroll-sidebar')
+                const active = wrap?.querySelector('.el-menu-item.is-active[data-menu-route="ServerConfig"]')
+                return { outer: body?.scrollHeight - body?.clientHeight,
+                         menu: wrap?.scrollHeight - wrap?.clientHeight,
+                         height: wrap?.clientHeight,
+                         active: active?.getBoundingClientRect().toJSON(),
+                         bounds: wrap?.getBoundingClientRect().toJSON() }
+            }""")
+            raise AssertionError(f"mobile drawer scroll contract not satisfied: {metrics}") from error
         # Close using Escape and return to normal desktop state.
         page.keyboard.press("Escape")
         expect(drawer).not_to_be_visible()

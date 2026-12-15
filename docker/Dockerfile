@@ -4,7 +4,7 @@
 # Stage 1: Cache Rust dependencies separately from both local crates.
 FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2 AS rust-chef
 ARG TARGETARCH
-RUN apt-get update && apt-get install -y --no-install-recommends musl-tools sqlite3 perl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar
 # Keep the existing pinned Rust toolchain; cargo-chef is a build-only tool.
 RUN cargo install cargo-chef --version 0.1.73 --locked

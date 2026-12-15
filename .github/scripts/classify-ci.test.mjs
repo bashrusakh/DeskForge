@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classify, changedPaths, prChangedPaths, hasImageInputs, releaseCurrent, dockerLane, NON_IMAGE_PATHS } from './classify-ci.mjs';
+import { classify, changedPaths, prChangedPaths, hasReleaseInputs, releaseCurrent, dockerLane, NON_RELEASE_PATHS } from './classify-ci.mjs';
 
 const cases = [
   {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
@@ -56,22 +56,26 @@ test('metadata policy agrees with GitHub trigger', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const block = workflow.match(/    paths:\n((?:      - "[^"]+"\n)+)/);
   assert.ok(block);
-  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), ['**', ...NON_IMAGE_PATHS.map(path => '!' + path), 'api/resources/**/*_test.go']);
+  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), ['**', ...NON_RELEASE_PATHS.map(path => '!' + path)]);
 });
 
-test('metadata changes are not image inputs; unknown paths fail closed', () => {
+test('metadata changes are not release inputs; unknown paths fail closed', () => {
   const metadata = ['LICENSE', 'NOTICE', '.gitignore', '.github/ISSUE_TEMPLATE/bug_report.yml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/triage-pr.yml', 'docs/a.md', 'docs/nested/a.md'];
-  assert.equal(hasImageInputs(metadata), false);
+  assert.equal(hasReleaseInputs(metadata), false);
   assert.deepEqual(Object.values(classify(metadata)), Object.values(classify(['README.md'])));
-  assert.equal(hasImageInputs([]), false);
-  assert.equal(hasImageInputs(null), true);
-  assert.equal(hasImageInputs(['docs/a.md', 'server/src/main.rs']), true);
-  assert.equal(hasImageInputs(['.github/workflows/build.yml']), true);
-  assert.equal(hasImageInputs(['.github/workflows/triage-new.yml']), true);
-  assert.equal(hasImageInputs(['docs/script.sh']), true);
-  assert.equal(hasImageInputs(['api/foo_test.go', 'api/http/a_test.go', 'admin-ui/tests/example.test.mjs', 'tests/install_test.sh', '.github/workflows/merge-readiness.yml']), false);
-  assert.equal(hasImageInputs(['api/resources/web/example_test.go']), true);
+  assert.equal(hasReleaseInputs([]), false);
+  assert.equal(hasReleaseInputs(null), true);
+  assert.equal(hasReleaseInputs(['docs/a.md', 'server/src/main.rs']), true);
+  assert.equal(hasReleaseInputs(['.github/workflows/build.yml']), true);
+  assert.equal(hasReleaseInputs(['.github/workflows/triage-new.yml']), true);
+  assert.equal(hasReleaseInputs(['docs/script.sh']), true);
+  assert.equal(hasReleaseInputs(['.github/workflows/merge-readiness.yml']), false);
+  for (const path of ['api/foo_test.go', 'api/http/a_test.go', 'admin-ui/tests/example.test.mjs',
+    'tests/install_test.sh', 'tests/admin_ui_browser.py', 'tests/admin_ui_browser.sh']) {
+    assert.equal(hasReleaseInputs([path]), true, path);
+  }
+  assert.equal(hasReleaseInputs(['api/resources/web/example_test.go']), true);
   assert.equal(classify(['api/foo_test.go']).go, true);
   assert.equal(classify(['admin-ui/tests/example.test.mjs']).ui, true);
   assert.equal(classify(['tests/install_test.sh']).installer, true);
@@ -122,7 +126,7 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
 });
 
 
-test('release freshness rejects newer image inputs, permits metadata and fails closed', () => {
+test('release freshness rejects newer release inputs, permits metadata and fails closed', () => {
   const sha = 'a'.repeat(40), main = 'b'.repeat(40);
   function git(paths, fail) {
     return (command, args) => {
@@ -141,7 +145,11 @@ test('release freshness rejects newer image inputs, permits metadata and fails c
     };
   }
   assert.equal(releaseCurrent(sha, git([])), true);
-  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md', 'api/foo_test.go'])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md', '.github/workflows/merge-readiness.yml'])), true);
+  // A test-only fix must start a replacement release, even if the image is unchanged.
+  for (const path of ['api/foo_test.go', 'admin-ui/tests/example.test.mjs', 'tests/admin_ui_browser.py']) {
+    assert.equal(releaseCurrent(sha, git([path])), false, path);
+  }
   assert.equal(releaseCurrent(sha, git(['README.md', 'server/src/main.rs'])), false);
   assert.equal(releaseCurrent(sha, git(['unknown/new-file'])), false);
   for (const fail of ['fetch', 'rev-parse', 'merge-base', 'diff']) {
