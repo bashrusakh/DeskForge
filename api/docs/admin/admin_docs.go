@@ -4517,7 +4517,7 @@ const docTemplateadmin = `{
                 ],
                 "parameters": [
                     {
-                        "description": "Personal peer ID batch deletion payload",
+                        "description": "Personal device session revocation payload",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -4560,7 +4560,7 @@ const docTemplateadmin = `{
                 ],
                 "parameters": [
                     {
-                        "description": "Personal peer deletion form payload",
+                        "description": "Personal device session revocation payload",
                         "name": "body",
                         "in": "body",
                         "required": true,
