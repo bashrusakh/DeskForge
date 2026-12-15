@@ -225,6 +225,11 @@ jobs:
           cache-dependency-path: admin-ui/package-lock.json
       - run: npm ci
       - run: npm run build
+      - name: Cache browser smoke test pip packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-${{ runner.arch }}-admin-ui-pip-${{ hashFiles('tests/admin_ui_browser.sh') }}
       - name: Admin UI browser smoke test
         working-directory: .
         timeout-minutes: 10
