@@ -8,14 +8,21 @@ const trans = {
   'zh-CN': zhCN,
   'ru': ru,
 }
-export function T (key, params, num = 0) {
+export function T (key, params, num) {
   const appStore = useAppStore()
   const lang = appStore.setting.lang
   const tran = trans[lang]?.[key]
   if (!tran) {
     return key
   }
-  const msg = num > 1 ? (tran.Other ? tran.Other : tran.One) : tran.One
+  // Only entries with explicit cardinal forms use Russian plural rules.
+  // Calls without a count and legacy two-form labels keep their old semantics.
+  let msg = num > 1 ? (tran.Other || tran.One) : tran.One
+  if (lang === 'ru' && Number.isFinite(num) && tran.Few && tran.Many) {
+    const category = new Intl.PluralRules('ru').select(num)
+    const form = category[0].toUpperCase() + category.slice(1)
+    msg = tran[form] || msg
+  }
   // Guard: missing translation form (e.g. no .One in a locale) — don't crash callers.
   if (typeof msg !== 'string') {
     return key

@@ -481,35 +481,51 @@
   },
   "MinutesAgo": {
     "One": "{param} минуту назад",
-    "Other": "{param} минут назад"
+    "Few": "{param} минуты назад",
+    "Many": "{param} минут назад",
+    "Other": "{param} минуты назад"
   },
   "HoursAgo": {
     "One": "{param} час назад",
-    "Other": "{param} часов назад"
+    "Few": "{param} часа назад",
+    "Many": "{param} часов назад",
+    "Other": "{param} часа назад"
   },
   "DaysAgo": {
     "One": "{param} день назад",
-    "Other": "{param} дней назад"
+    "Few": "{param} дня назад",
+    "Many": "{param} дней назад",
+    "Other": "{param} дня назад"
   },
   "MonthsAgo": {
     "One": "{param} месяц назад",
-    "Other": "{param} месяцев назад"
+    "Few": "{param} месяца назад",
+    "Many": "{param} месяцев назад",
+    "Other": "{param} месяца назад"
   },
   "YearsAgo": {
     "One": "{param} год назад",
-    "Other": "{param} лет назад"
+    "Few": "{param} года назад",
+    "Many": "{param} лет назад",
+    "Other": "{param} года назад"
   },
   "MinutesLess": {
     "One": "Менее {param} минуты",
-    "Other": "Менее {param} минут"
+    "Few": "Менее {param} минут",
+    "Many": "Менее {param} минут",
+    "Other": "Менее {param} минуты"
   },
   "HoursLess": {
     "One": "Менее {param} часа",
-    "Other": "Менее {param} часов"
+    "Few": "Менее {param} часов",
+    "Many": "Менее {param} часов",
+    "Other": "Менее {param} часа"
   },
   "DaysLess": {
     "One": "Менее {param} дня",
-    "Other": "Менее {param} дней"
+    "Few": "Менее {param} дней",
+    "Many": "Менее {param} дней",
+    "Other": "Менее {param} дня"
   },
   "Export": {
     "One": "Экспорт"
@@ -549,22 +565,32 @@
   },
   "Minutes": {
     "One": "{param} минута",
+    "Few": "{param} минуты",
+    "Many": "{param} минут",
     "Other": "{param} минуты"
   },
   "Hours": {
     "One": "{param} час",
+    "Few": "{param} часа",
+    "Many": "{param} часов",
     "Other": "{param} часа"
   },
   "Days": {
     "One": "{param} день",
+    "Few": "{param} дня",
+    "Many": "{param} дней",
     "Other": "{param} дня"
   },
   "Weeks": {
     "One": "{param} неделя",
+    "Few": "{param} недели",
+    "Many": "{param} недель",
     "Other": "{param} недели"
   },
   "Months": {
     "One": "{param} месяц",
+    "Few": "{param} месяца",
+    "Many": "{param} месяцев",
     "Other": "{param} месяца"
   },
   "Forever": {
