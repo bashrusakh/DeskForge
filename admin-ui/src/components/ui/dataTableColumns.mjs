@@ -2,7 +2,7 @@ export const COLUMN_TYPES = ['text', 'status', 'tag', 'date', 'number', 'size', 
 const BUILTIN_TYPES = new Set(['selection', 'index', 'expand'])
 const DATE_KEYS = new Set(['created_at', 'updated_at', 'last_online_time', 'expires_at', 'expired_at', 'close_time'])
 const ID_KEYS = new Set(['id', 'peer_id', 'from_peer'])
-const TOOLTIP_TYPES = new Set(['text', 'status', 'tag', 'date'])
+const TOOLTIP_TYPES = new Set(['text', 'status', 'tag', 'date', 'size'])
 
 const normalizeKey = key => String(key || '')
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
