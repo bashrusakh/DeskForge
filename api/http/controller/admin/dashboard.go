@@ -51,7 +51,7 @@ func (ct *Dashboard) Stats(c *gin.Context) {
 
 	// HBBS registrations are independent of API inventory and user login.
 	var registeredIDs, onlineIDs *int64
-	if raw, err := service.AllService.ServerCmdService.SendCmd(global.Config.Admin.IdServerPort-1, "peer-counts", ""); err == nil {
+	if raw, err := service.AllService.ServerCmdService.SendCmd(global.Config.Admin.IdServerPort-1, service.PeerCountsCommand()); err == nil {
 		registeredIDs, onlineIDs = parsePeerCounts(raw)
 	}
 
@@ -163,11 +163,11 @@ func (ct *Dashboard) Health(c *gin.Context) {
 		usageRaw, totalBWRaw, singleBWRaw, limitRaw string
 	)
 
-	run := func(port int, cmd string, ok *bool, out *string) {
+	run := func(port int, command service.ServerCommand, ok *bool, out *string) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res, err := svc.SendCmd(port, cmd, "")
+			res, err := svc.SendCmd(port, command)
 			if ok != nil {
 				*ok = err == nil
 			}
@@ -177,12 +177,12 @@ func (ct *Dashboard) Health(c *gin.Context) {
 		}()
 	}
 
-	run(idPort, "h", &idOnline, nil)
-	run(relayPort, "h", &relayOnline, nil)
-	run(relayPort, "u", &usageOK, &usageRaw)
-	run(relayPort, "total-bandwidth", nil, &totalBWRaw)
-	run(relayPort, "single-bandwidth", nil, &singleBWRaw)
-	run(relayPort, "limit-speed", nil, &limitRaw)
+	run(idPort, service.IdHelpCommand(), &idOnline, nil)
+	run(relayPort, service.RelayHelpCommand(), &relayOnline, nil)
+	run(relayPort, service.RelayUsageCommand(), &usageOK, &usageRaw)
+	run(relayPort, service.RelayTotalBandwidthCommand(), nil, &totalBWRaw)
+	run(relayPort, service.RelaySingleBandwidthCommand(), nil, &singleBWRaw)
+	run(relayPort, service.RelayLimitSpeedCommand(), nil, &limitRaw)
 
 	wg.Wait()
 

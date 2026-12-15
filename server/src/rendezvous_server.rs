@@ -1,3 +1,4 @@
+use crate::command_line::{parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand};
 use crate::common::*;
 use crate::peer::*;
 use hbb_common::bytes::BufMut;
@@ -1128,13 +1129,15 @@ impl RendezvousServer {
         self.relay_servers[i].clone()
     }
 
-    async fn check_cmd(&self, cmd: &str) -> String {
+    async fn check_cmd(&self, cmd: &[u8]) -> String {
         use std::fmt::Write as _;
 
-        let mut res = "".to_owned();
-        let mut fds = cmd.trim().split(' ');
-        match fds.next() {
-            Some("h") => {
+        let Ok(command) = parse_id_command_bytes(cmd) else {
+            return String::new();
+        };
+        let mut res = String::new();
+        match command {
+            IdCommand::Help => {
                 res = format!(
                     "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                     "relay-servers(rs) <separated by ,>",
@@ -1147,26 +1150,46 @@ impl RendezvousServer {
                     "peer-counts",
                 )
             }
-            Some("relay-servers" | "rs") => {
-                if let Some(rs) = fds.next() {
-                    self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
-                } else {
-                    for ip in self.relay_servers.iter() {
-                        let _ = writeln!(res, "{ip}");
-                    }
+            IdCommand::RelayServers(Some(rs)) => {
+                self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
+            }
+            IdCommand::RelayServers(None) => {
+                for ip in self.relay_servers.iter() {
+                    let _ = writeln!(res, "{ip}");
                 }
             }
-            Some("ip-blocker" | "ib") => {
+            IdCommand::IpBlocker(command) => {
                 let mut lock = IP_BLOCKER.lock().await;
                 lock.retain(|&_, (a, b)| {
                     a.1.elapsed().as_secs() <= IP_BLOCK_DUR
                         || b.1.elapsed().as_secs() <= DAY_SECONDS
                 });
                 res = format!("{}\n", lock.len());
-                let ip = fds.next();
-                let mut start = ip.map(|x| x.parse::<i32>().unwrap_or(-1)).unwrap_or(-1);
-                if start < 0 {
-                    if let Some(ip) = ip {
+                match command {
+                    IpBlockerCommand::List(start) => {
+                        let mut it = lock.iter();
+                        for i in 0..(start + 10) {
+                            let x = it.next();
+                            if x.is_none() {
+                                break;
+                            }
+                            if i < start {
+                                continue;
+                            }
+                            if let Some((ip, (a, b))) = x {
+                                let _ = writeln!(
+                                    res,
+                                    "{}: {}/{}s {}/{}s",
+                                    ip,
+                                    a.0,
+                                    a.1.elapsed().as_secs(),
+                                    b.0.len(),
+                                    b.1.elapsed().as_secs()
+                                );
+                            }
+                        }
+                    }
+                    IpBlockerCommand::Ip(ip, remove) => {
                         if let Some((a, b)) = lock.get(ip) {
                             let _ = writeln!(
                                 res,
@@ -1177,100 +1200,57 @@ impl RendezvousServer {
                                 b.1.elapsed().as_secs()
                             );
                         }
-                        if fds.next() == Some("-") {
+                        if remove {
                             lock.remove(ip);
-                        }
-                    } else {
-                        start = 0;
-                    }
-                }
-                if start >= 0 {
-                    let mut it = lock.iter();
-                    for i in 0..(start + 10) {
-                        let x = it.next();
-                        if x.is_none() {
-                            break;
-                        }
-                        if i < start {
-                            continue;
-                        }
-                        if let Some((ip, (a, b))) = x {
-                            let _ = writeln!(
-                                res,
-                                "{}: {}/{}s {}/{}s",
-                                ip,
-                                a.0,
-                                a.1.elapsed().as_secs(),
-                                b.0.len(),
-                                b.1.elapsed().as_secs()
-                            );
                         }
                     }
                 }
             }
-            Some("ip-changes" | "ic") => {
+            IdCommand::IpChanges(command) => {
                 let mut lock = IP_CHANGES.lock().await;
                 lock.retain(|&_, v| v.0.elapsed().as_secs() < IP_CHANGE_DUR_X2 && v.1.len() > 1);
                 res = format!("{}\n", lock.len());
-                let id = fds.next();
-                let mut start = id.map(|x| x.parse::<i32>().unwrap_or(-1)).unwrap_or(-1);
-                if !(0..=10_000_000).contains(&start) {
-                    if let Some(id) = id {
+                match command {
+                    IpChangesCommand::List(start) => {
+                        let mut it = lock.iter();
+                        for i in 0..(start + 10) {
+                            let x = it.next();
+                            if x.is_none() {
+                                break;
+                            }
+                            if i < start {
+                                continue;
+                            }
+                            if let Some((id, (tm, ips))) = x {
+                                let _ =
+                                    writeln!(res, "{}: {}s {:?}", id, tm.elapsed().as_secs(), ips,);
+                            }
+                        }
+                    }
+                    IpChangesCommand::Peer(id, remove) => {
                         if let Some((tm, ips)) = lock.get(id) {
                             let _ = writeln!(res, "{}s {:?}", tm.elapsed().as_secs(), ips);
                         }
-                        if fds.next() == Some("-") {
+                        if remove {
                             lock.remove(id);
                         }
-                    } else {
-                        start = 0;
-                    }
-                }
-                if start >= 0 {
-                    let mut it = lock.iter();
-                    for i in 0..(start + 10) {
-                        let x = it.next();
-                        if x.is_none() {
-                            break;
-                        }
-                        if i < start {
-                            continue;
-                        }
-                        if let Some((id, (tm, ips))) = x {
-                            let _ = writeln!(res, "{}: {}s {:?}", id, tm.elapsed().as_secs(), ips,);
-                        }
                     }
                 }
             }
-            Some("always-use-relay" | "aur") => {
-                if let Some(rs) = fds.next() {
-                    if rs.to_uppercase() == "Y" {
-                        ALWAYS_USE_RELAY.store(true, Ordering::SeqCst);
-                    } else {
-                        ALWAYS_USE_RELAY.store(false, Ordering::SeqCst);
-                    }
-                } else {
-                    let _ = writeln!(
-                        res,
-                        "ALWAYS_USE_RELAY: {:?}",
-                        ALWAYS_USE_RELAY.load(Ordering::SeqCst)
-                    );
-                }
+            IdCommand::AlwaysUseRelay(Some(value)) => {
+                ALWAYS_USE_RELAY.store(value, Ordering::SeqCst);
             }
-            Some("test-geo" | "tg") => {
-                if let Some(rs) = fds.next() {
-                    if let Ok(a) = rs.parse::<IpAddr>() {
-                        if let Some(rs) = fds.next() {
-                            if let Ok(b) = rs.parse::<IpAddr>() {
-                                res = format!("{:?}", self.get_relay_server(a, b));
-                            }
-                        } else {
-                            res = format!("{:?}", self.get_relay_server(a, a));
-                        }
-                    }
-                }
+            IdCommand::AlwaysUseRelay(None) => {
+                let _ = writeln!(
+                    res,
+                    "ALWAYS_USE_RELAY: {:?}",
+                    ALWAYS_USE_RELAY.load(Ordering::SeqCst)
+                );
             }
-            Some("peer-counts") => {
+            IdCommand::TestGeo(a, b) => {
+                res = format!("{:?}", self.get_relay_server(a, b.unwrap_or(a)));
+            }
+            IdCommand::PeerCounts => {
                 let online = self.pm.online_count(REG_TIMEOUT as u128).await;
                 match self.pm.db.count_peers().await {
                     Ok(registered) => {
@@ -1279,18 +1259,12 @@ impl RendezvousServer {
                     Err(err) => log::error!("peer-counts: {}", err),
                 }
             }
-            Some("must-login" | "ml") => {
-                if let Some(rs) = fds.next() {
-                    if rs.to_uppercase() == "Y" {
-                        MUST_LOGIN.store(true, Ordering::SeqCst);
-                    } else {
-                        MUST_LOGIN.store(false, Ordering::SeqCst);
-                    }
-                } else {
-                    let _ = writeln!(res, "MUST_LOGIN: {:?}", MUST_LOGIN.load(Ordering::SeqCst));
-                }
+            IdCommand::MustLogin(Some(value)) => {
+                MUST_LOGIN.store(value, Ordering::SeqCst);
             }
-            _ => {}
+            IdCommand::MustLogin(None) => {
+                let _ = writeln!(res, "MUST_LOGIN: {:?}", MUST_LOGIN.load(Ordering::SeqCst));
+            }
         }
         res
     }
@@ -1303,11 +1277,9 @@ impl RendezvousServer {
                 let mut stream = stream;
                 let mut buffer = [0; 1024];
                 if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
-                    if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
-                        let res = rs.check_cmd(data).await;
-                        if let Err(e) = stream.write_all(res.as_bytes()).await {
-                            log::warn!("Failed to write ID server command response: {}", e);
-                        }
+                    let res = rs.check_cmd(&buffer[..n]).await;
+                    if let Err(e) = stream.write_all(res.as_bytes()).await {
+                        log::warn!("Failed to write ID server command response: {}", e);
                     }
                 }
             });

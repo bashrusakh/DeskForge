@@ -230,17 +230,23 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 		port = global.Config.Admin.RelayServerPort
 	}
 
+	command, err := service.ParseServerCommand(rc.Target, rc.Cmd, rc.Option)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+
 	serverCommandMutation.Lock()
 	defer serverCommandMutation.Unlock()
-	res, err := service.AllService.ServerCmdService.SendCmd(port, rc.Cmd, rc.Option)
+	res, err := service.AllService.ServerCmdService.SendCmd(port, command)
 	if err != nil {
 		response.Fail(c, 101, err.Error())
 		return
 	}
 	// Запоминаем применённую set-команду, чтобы восстановить её после
-	// рестарта (PersistCmd сам игнорирует read-команды без option).
-	if perr := service.AllService.ServerCmdService.PersistCmd(rc.Target, rc.Cmd, rc.Option); perr != nil {
-		global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr)
+	// рестарта (PersistCommand сам игнорирует read-команды без option).
+	if perr := service.AllService.ServerCmdService.PersistCommand(command); perr != nil {
+		global.Logger.Warnf("PersistCommand(%s %s): %v", rc.Target, rc.Cmd, perr)
 		response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
 		return
 	}
@@ -274,7 +280,12 @@ func ReplayServerCmds() {
 			default:
 				continue
 			}
-			if _, err := service.AllService.ServerCmdService.SendCmd(port, st.Cmd, st.Option); err != nil {
+			command, err := service.ParseServerCommand(st.Target, st.Cmd, st.Option)
+			if err != nil {
+				global.Logger.Warnf("ReplayServerCmds: skipping %s %s: %v", st.Target, st.Cmd, err)
+				continue
+			}
+			if _, err := service.AllService.ServerCmdService.SendCmd(port, command); err != nil {
 				global.Logger.Warnf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err)
 			}
 		}

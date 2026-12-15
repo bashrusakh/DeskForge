@@ -1,3 +1,4 @@
+use crate::command_line::{parse_relay_command_bytes, RelayCommand};
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
 use hbb_common::{
@@ -210,13 +211,15 @@ fn check_params() {
     )
 }
 
-async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
+async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
     use std::fmt::Write;
 
-    let mut res = "".to_owned();
-    let mut fds = cmd.trim().split(' ');
-    match fds.next() {
-        Some("h") => {
+    let Ok(command) = parse_relay_command_bytes(cmd) else {
+        return String::new();
+    };
+    let mut res = String::new();
+    match command {
+        RelayCommand::Help => {
             res = format!(
                 "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                 "blacklist-add(ba) <ip>",
@@ -233,113 +236,106 @@ async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
                 "usage(u)"
             )
         }
-        Some("blacklist-add" | "ba") => {
-            if let Some(ip) = fds.next() {
-                set_insert(BLACKLIST_FILE, &BLACKLIST, ip).await;
+        RelayCommand::BlacklistAdd(arg) => {
+            if let Some(ips) = arg {
+                set_insert(BLACKLIST_FILE, &BLACKLIST, ips).await;
             }
         }
-        Some("blacklist-remove" | "br") => {
-            if let Some(ip) = fds.next() {
-                set_remove(BLACKLIST_FILE, &BLACKLIST, ip).await;
+        RelayCommand::BlacklistRemove(arg) => {
+            if let Some(ips) = arg {
+                set_remove(BLACKLIST_FILE, &BLACKLIST, ips).await;
             }
         }
-        Some("blacklist" | "b") => {
-            if let Some(ip) = fds.next() {
-                res = format!("{}\n", BLACKLIST.read().await.get(ip).is_some());
-            } else {
+        RelayCommand::Blacklist(arg) => match arg {
+            Some(ip) => res = format!("{}\n", BLACKLIST.read().await.get(ip).is_some()),
+            None => {
                 for ip in BLACKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
                 }
             }
-        }
-        Some("blocklist-add" | "Ba") => {
-            if let Some(ip) = fds.next() {
-                set_insert(BLOCKLIST_FILE, &BLOCKLIST, ip).await;
+        },
+        RelayCommand::BlocklistAdd(arg) => {
+            if let Some(ips) = arg {
+                set_insert(BLOCKLIST_FILE, &BLOCKLIST, ips).await;
             }
         }
-        Some("blocklist-remove" | "Br") => {
-            if let Some(ip) = fds.next() {
-                set_remove(BLOCKLIST_FILE, &BLOCKLIST, ip).await;
+        RelayCommand::BlocklistRemove(arg) => {
+            if let Some(ips) = arg {
+                set_remove(BLOCKLIST_FILE, &BLOCKLIST, ips).await;
             }
         }
-        Some("blocklist" | "B") => {
-            if let Some(ip) = fds.next() {
-                res = format!("{}\n", BLOCKLIST.read().await.get(ip).is_some());
-            } else {
+        RelayCommand::Blocklist(arg) => match arg {
+            Some(ip) => res = format!("{}\n", BLOCKLIST.read().await.get(ip).is_some()),
+            None => {
                 for ip in BLOCKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
                 }
             }
-        }
-        Some("downgrade-threshold" | "dt") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<f64>() {
-                    if v > 0. {
-                        DOWNGRADE_THRESHOLD_100.store((v * 100.) as _, Ordering::SeqCst);
-                    }
+        },
+        RelayCommand::DowngradeThreshold(arg) => match arg {
+            Some(v) => {
+                if v > 0. {
+                    DOWNGRADE_THRESHOLD_100.store((v * 100.) as _, Ordering::SeqCst);
                 }
-            } else {
+            }
+            None => {
                 res = format!(
                     "{}\n",
                     DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64 / 100.
                 );
             }
-        }
-        Some("downgrade-start-check" | "t") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<usize>() {
-                    if v > 0 {
-                        DOWNGRADE_START_CHECK.store(v * 1000, Ordering::SeqCst);
-                    }
+        },
+        RelayCommand::DowngradeStartCheck(arg) => match arg {
+            Some(v) => {
+                if v > 0 {
+                    DOWNGRADE_START_CHECK.store(v as usize * 1000, Ordering::SeqCst);
                 }
-            } else {
+            }
+            None => {
                 res = format!("{}s\n", DOWNGRADE_START_CHECK.load(Ordering::SeqCst) / 1000);
             }
-        }
-        Some("limit-speed" | "ls") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<f64>() {
-                    if v > 0. {
-                        LIMIT_SPEED.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
-                    }
+        },
+        RelayCommand::LimitSpeed(arg) => match arg {
+            Some(v) => {
+                if v > 0. {
+                    LIMIT_SPEED.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
                 }
-            } else {
+            }
+            None => {
                 res = format!(
                     "{}Mb/s\n",
                     LIMIT_SPEED.load(Ordering::SeqCst) as f64 / 1024. / 1024.
                 );
             }
-        }
-        Some("total-bandwidth" | "tb") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<f64>() {
-                    if v > 0. {
-                        TOTAL_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
-                        limiter.set_speed_limit(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
-                    }
+        },
+        RelayCommand::TotalBandwidth(arg) => match arg {
+            Some(v) => {
+                if v > 0. {
+                    TOTAL_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
+                    limiter.set_speed_limit(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
                 }
-            } else {
+            }
+            None => {
                 res = format!(
                     "{}Mb/s\n",
                     TOTAL_BANDWIDTH.load(Ordering::SeqCst) as f64 / 1024. / 1024.
                 );
             }
-        }
-        Some("single-bandwidth" | "sb") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<f64>() {
-                    if v > 0. {
-                        SINGLE_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
-                    }
+        },
+        RelayCommand::SingleBandwidth(arg) => match arg {
+            Some(v) => {
+                if v > 0. {
+                    SINGLE_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
                 }
-            } else {
+            }
+            None => {
                 res = format!(
                     "{}Mb/s\n",
                     SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64 / 1024. / 1024.
                 );
             }
-        }
-        Some("usage" | "u") => {
+        },
+        RelayCommand::Usage => {
             let mut tmp: Vec<(String, Usage)> = USAGE
                 .read()
                 .await
@@ -363,7 +359,6 @@ async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
                 );
             }
         }
-        _ => {}
     }
     res
 }
@@ -415,11 +410,9 @@ async fn handle_connection(
             let mut stream = stream;
             let mut buffer = [0; 1024];
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
-                if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
-                    let res = check_cmd(data, limiter).await;
-                    if let Err(e) = stream.write_all(res.as_bytes()).await {
-                        log::warn!("Failed to write relay command response: {}", e);
-                    }
+                let res = check_cmd(&buffer[..n], limiter).await;
+                if let Err(e) = stream.write_all(res.as_bytes()).await {
+                    log::warn!("Failed to write relay command response: {}", e);
                 }
             }
         });
