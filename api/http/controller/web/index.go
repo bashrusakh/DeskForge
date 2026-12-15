@@ -45,22 +45,10 @@ func resolveApiServer(c *gin.Context, configured string) string {
 func (i *Index) ConfigJs(c *gin.Context) {
 	apiServer := resolveApiServer(c, global.Config.Rustdesk.ApiServer)
 	idServer := global.Config.Rustdesk.IdServer
-	magicQueryonline := global.Config.Rustdesk.WebclientMagicQueryonline
 	tmp := fmt.Sprintf(`localStorage.setItem('api-server', '%v');
 localStorage.setItem('rendezvous-server', '%v');
-const ws2_prefix = 'wc-';
-localStorage.setItem(ws2_prefix+'api-server', '%v');
-
-window.webclient_magic_queryonline = %d;
-window.ws_host = '%v';
 window.deskforgeWsProxy = %t;
-`, apiServer, idServer, apiServer, magicQueryonline, global.Config.Rustdesk.WsHost, config.WebsocketProxyEnabled())
-	//	tmp := `
-	//localStorage.setItem('api-server', "` + apiServer + `")
-	//const ws2_prefix = 'wc-'
-	//localStorage.setItem(ws2_prefix+'api-server', "` + apiServer + `")
-	//
-	//window.webclient_magic_queryonline = ` + magicQueryonline + ``
+`, apiServer, idServer, config.WebsocketProxyEnabled())
 
 	c.Header("Cache-Control", "no-store")
 	c.Header("Content-Type", "application/javascript")

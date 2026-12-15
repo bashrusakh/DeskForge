@@ -6,8 +6,8 @@
 // decode-queue backpressure policy. The session, worker plumbing and
 // canvas sink of that project are NOT copied: its VideoPipeline draws
 // VideoFrames on an OffscreenCanvas inside a worker-resident session,
-// whereas DeskForge's existing sink (globals.draw -> YUVCanvas / yuv.js
-// worker -> onRgba) consumes YUV420 plane objects on the main thread.
+// whereas DeskForge's sink (YUVCanvas WebGL, or the yuv.js worker's RGBA
+// output) consumes YUV420 plane objects on the main thread.
 // This module therefore runs decoders (one per codec, lazily created)
 // in a Blob-URL inline worker (Vite-emitted worker assets would land
 // under dist/assets/ with root-absolute paths that break under the
@@ -102,8 +102,8 @@ export function buildSupportedDecoding(probed, deadCodecs) {
 }
 
 // Shape plane buffers (as posted by the decode worker) into the exact
-// YUV frame object globals.draw/YUVCanvas/yuv.js consume from the OGV
-// decoder: {y|u|v: {bytes, stride}, format: {...}}.
+// YUV frame object the frame sink (YUVCanvas / yuv.js) consumes from the
+// OGV decoder: {y|u|v: {bytes, stride}, format: {...}}.
 export function yuvFrameFromPlanes(p) {
   const asBytes = (v) => (v instanceof Uint8Array ? v : new Uint8Array(v));
   return {

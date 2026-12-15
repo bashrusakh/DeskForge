@@ -31,7 +31,6 @@ export async function loadVp9(callback) {
   window.OGVLoader.loadClass(
     isSIMD ? "OGVDecoderVideoVP9SIMDW" : "OGVDecoderVideoVP9W",
     (videoCodecClass) => {
-      window.videoCodecClass = videoCodecClass;
       videoCodecClass({ videoFormat: {} }).then((decoder) => {
         decoder.init(() => {
           callback(decoder);

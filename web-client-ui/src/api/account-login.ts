@@ -4,8 +4,8 @@
 // never logged or persisted.
 
 // API origin discovery shared by the session facade, account login and the
-// hash bootstrap. The Dart page receives it through ConfigJs as the
-// localStorage "api-server" option (see ljw.js); empty means same origin.
+// hash bootstrap. ConfigJs stores it as the localStorage "api-server"
+// option; empty means same origin.
 export function apiBase(): string {
   try {
     return localStorage.getItem('api-server') || ''
@@ -198,7 +198,7 @@ function defaultRefreshServerConf(token: string, apiBase: string): void {
   // Imported lazily so the login module (and its node tests) do not pull the
   // core bundle; the alias resolves normally in Vite.
   void import('@core/server-conf')
-    .then(({ fetchServerConf }) => fetchServerConf(token, apiBase, { reloadOnNewPeers: false }))
+    .then(({ fetchServerConf }) => fetchServerConf(token, apiBase))
     .catch(() => {})
 }
 

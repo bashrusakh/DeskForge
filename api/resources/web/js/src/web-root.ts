@@ -1,10 +1,9 @@
 // Base URL for the web client's static assets (decode/audio workers and the
 // wasm they load next to their own script).
 //
-// The legacy Dart page is served with <base href="/webclient/">, so
-// document.baseURI already points at the web root. The Vue shell is served
-// from /webclient/ui/ without a <base> element; its index.html sets
-// window.__DESKFORGE_WEB_ROOT__ to the web root before the bundle loads.
+// The Vue shell is served from /webclient/ui/ without a <base> element; its
+// index.html sets window.__DESKFORGE_WEB_ROOT__ to the web root before the
+// bundle loads.
 
 declare global {
   interface Window {

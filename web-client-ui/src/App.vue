@@ -89,7 +89,7 @@ onMounted(async () => {
   }
   const token = accessToken()
   if (result.kind !== 'guest' && token) {
-    fetchServerConf(token, apiBase(), { reloadOnNewPeers: false })
+    fetchServerConf(token, apiBase())
   }
 })
 </script>

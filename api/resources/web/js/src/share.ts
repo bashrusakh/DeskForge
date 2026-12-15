@@ -1,4 +1,4 @@
-// Share-token exchange used by the Dart page bootstrap (ljw.js).
+// Share-token exchange used by the web client's share-link bootstrap.
 import { PeerEntry, base64ToDecimalString, getPeers, savePeers } from "./peers-store";
 
 // Peer credentials produced by a successful share-token exchange. The same
