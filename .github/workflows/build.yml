@@ -102,7 +102,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() }}
     name: Go checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: api
@@ -216,7 +216,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.installer == 'true' }}
     name: Installer checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -231,7 +231,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
     name: Admin UI build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: admin-ui
@@ -285,7 +285,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
     name: Rust checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -394,7 +394,7 @@ jobs:
     name: CI gate
     needs: [changes, go, installer, admin-ui, rust, docker]
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       release-current: ${{ steps.release-freshness.outputs.current }}
     steps:
@@ -517,7 +517,7 @@ jobs:
     name: Promote GHCR multi-platform image
     if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
     needs: [publish-image-platform]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
@@ -635,7 +635,7 @@ jobs:
     name: Publication verdict
     needs: [ci-gate, publish-image-platform, publish-image]
     if: ${{ !cancelled() && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Require actual publication
         env:
