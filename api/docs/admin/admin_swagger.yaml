@@ -1132,10 +1132,10 @@ definitions:
       guid:
         description: |-
           Guid is the derived HBBS registration GUID in canonical 32-character
-          lower-case hex. It stays NULL until the one-shot projection reconciles
-          the row. A pointer keeps NULL distinct from an empty string: SQLite,
-          PostgreSQL and MySQL all allow multiple NULLs under a unique index but
-          not multiple empty strings.
+          lower-case hex. It stays NULL until the projection reconciles the row.
+          A pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL
+          and MySQL all allow multiple NULLs under a unique index but not multiple
+          empty strings.
         type: string
       hostname:
         type: string
@@ -1146,8 +1146,10 @@ definitions:
       last_online_time:
         type: integer
       match_state:
-        description: MatchState records the projection's reconciliation result for
-          this row.
+        description: |-
+          MatchState records the projection's reconciliation result for this row:
+          unreconciled, matched, quarantined, or registration_gone. See the
+          PeerMatchState values.
         type: integer
       memory:
         type: string
@@ -5242,7 +5244,8 @@ paths:
         in: query
         name: group_id
         type: integer
-      - description: 'Projection match state: 0 unreconciled, 1 matched, 2 quarantined'
+      - description: 'Projection match state: 0 unreconciled, 1 matched, 2 quarantined,
+          3 registration_gone (HBBS no longer has the registration)'
         in: query
         name: match_state
         type: integer
