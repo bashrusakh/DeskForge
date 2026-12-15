@@ -883,7 +883,13 @@ func TestGithubSafeErrorMessageExplainsRulesetBypassPermission(t *testing.T) {
 }
 
 func TestGithubRESTSuccessPathsUseExpectedStatusBeforeDecode(t *testing.T) {
-	publicKey := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	// Valid X25519 public key: sealed-box encryption rejects low-order points.
+	publicKey := base64.StdEncoding.EncodeToString([]byte{
+		0xc3, 0x7b, 0x65, 0xb1, 0x20, 0x61, 0xcc, 0x33,
+		0x9a, 0x2a, 0x58, 0x6a, 0x94, 0x80, 0xcb, 0x74,
+		0xf6, 0xf9, 0x81, 0x63, 0xe5, 0x59, 0x7e, 0xf5,
+		0x49, 0xef, 0x1e, 0x7c, 0x3c, 0x42, 0x0a, 0x11,
+	})
 	artifactPayload := serviceArtifactZip(t, "zip-bytes")
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
