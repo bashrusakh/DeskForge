@@ -7,7 +7,7 @@
       </el-icon>
     </button>
     <div class="header-title">
-      <div class="title">{{ T(route.meta?.title) || setting.title }}</div>
+      <div class="title">{{ headerContext ? T(headerContext) : setting.title }}</div>
     </div>
   </div>
   <div class="header-right">
@@ -23,7 +23,9 @@
   import HeaderMenu from '@/layout/components/menu/index.vue'
   import Setting from '@/layout/components/setting/index.vue'
   import { useAppStore } from '@/store/app'
+  import { useRouteStore } from '@/store/router'
   import GTags from '@/layout/components/tags/index.vue'
+  import { findSidebarContext } from '@/layout/components/menu/sidebarRoutes.mjs'
   import { useRoute } from 'vue-router'
   import { T } from '@/utils/i18n'
 
@@ -35,14 +37,18 @@
     watch: {},
     setup (props) {
       const appStore = useAppStore()
+      const routeStore = useRouteStore()
       const route = useRoute()
       const setting = computed(() => appStore.setting)
+      const headerContext = computed(() =>
+        findSidebarContext(routeStore.routes, route.meta?.activeMenu || route.name))
       const toggleNavigation = () => {
         appStore.toggleNavigation()
       }
       return {
         setting,
         route,
+        headerContext,
         toggleNavigation,
         T,
       }
@@ -84,10 +90,10 @@
   min-width: 0;
 
   .title {
-    color: var(--color-text);
-    font-size: 20px;
-    font-weight: 700;
-    line-height: 1.2;
+    color: var(--color-muted);
+    font-size: var(--font-size-secondary);
+    font-weight: 600;
+    line-height: var(--line-height-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -115,10 +121,6 @@
 @media (max-width: 720px) {
   .sidebar-toggle {
     margin-right: 8px;
-  }
-
-  .header-title .title {
-    font-size: 16px;
   }
 
   .header-right {

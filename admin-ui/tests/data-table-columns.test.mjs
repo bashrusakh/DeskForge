@@ -73,6 +73,17 @@ test('column sizing enforces content minimums and defaults without dropping wide
   assert.equal(getColumnProps({ slot: 'rowActions' }).showOverflowTooltip, undefined)
 })
 
+test('audit history and token expiry columns reserve room for full localized timestamps', () => {
+  const auditConn = src('views/audit/connList.vue')
+  assert.match(auditConn, /prop: 'created_at'[^\n]*type: 'date'[^\n]*minWidth: 330/)
+  assert.match(auditConn, /prop: 'close_time'[^\n]*type: 'date'[^\n]*minWidth: 190/)
+  const auditFile = src('views/audit/fileList.vue')
+  assert.match(auditFile, /prop: 'created_at'[^\n]*type: 'date'[^\n]*minWidth: 330/)
+  assert.match(auditFile, /type: 'index'[^\n]*width: 120/)
+  const token = src('views/user/token.vue')
+  assert.match(token, /prop: 'expired_at'[^\n]*minWidth: 200/)
+})
+
 test('table styles keep single-line cells, aligned header/body padding and uniform rows', () => {
   const table = src('components/ui/DataTable.vue')
   const style = src('styles/style.scss')

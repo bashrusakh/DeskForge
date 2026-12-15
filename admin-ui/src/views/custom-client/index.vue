@@ -3,7 +3,6 @@
     <page-header
         :title="T('BuilderPageTitle')"
         :subtitle="T('BuilderPageHelp')"
-        :eyebrow="T('ClientBuilder')"
         pulse="warning"
     />
     <page-section class="mb-20" :title="T('NewBuild')" :subtitle="T('BuilderNewBuildHelp')">
@@ -681,12 +680,14 @@
         </template>
       </data-table>
       <p class="build-history-status" role="status" aria-live="polite" aria-atomic="true">{{ buildHistoryStatus }}</p>
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="pageSize"
-                      v-model:current-page="page"
-                      :total="total" />
+      <template #footer>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="pageSize"
+                       v-model:current-page="page"
+                       :total="total" />
+      </template>
     </page-section>
 
     <el-dialog
@@ -2164,7 +2165,6 @@ export default defineComponent({
 
   :deep(.el-pagination) {
     justify-content: flex-end;
-    margin-top: 16px;
   }
 }
 

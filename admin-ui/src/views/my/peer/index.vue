@@ -8,39 +8,12 @@
         <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="150px">
-        <el-form-item label="ID">
-          <el-input v-model="listQuery.id" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('Hostname')">
-          <el-input v-model="listQuery.hostname" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('Status')" label-width="auto">
-          <el-select v-model="listQuery.presence" clearable :value-on-clear="null">
-            <el-option value="online" :label="T('DeviceOnline')"/>
-            <el-option value="offline" :label="T('DeviceOffline')"/>
-            <el-option value="unknown" :label="T('DashboardUnknown')"/>
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="T('LastOnlineTime')">
-          <el-select v-model="listQuery.time_ago" clearable>
-            <el-option
-                v-for="item in timeFilters"
-                :key="item.value"
-                :label="item.text"
-                :value="item.value"
-                :disabled="item.value === 0"
-            ></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
+        <template #actions>
           <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('MyDevices')" :subtitle="T('RecordCount', { count: listRes.total })">
+        </template>
+      </filter-bar>
       <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
         {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
         <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
@@ -107,15 +80,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -257,6 +231,7 @@
   import { batchCreateFromPeers } from '@/api/my/address_book'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
@@ -362,6 +337,33 @@
     { text: T('DaysAgo', { param: 1 }, 1), value: 86400 },
     { text: T('MonthsAgo', { param: 1 }, 1), value: 2592000 },
     // { text: T('YearsAgo', { param: 1 }, 1), value: 31536000 },
+  ])
+
+  const filterFields = computed(() => [
+    { key: 'id', label: T('Id'), component: 'el-input' },
+    { key: 'hostname', label: T('Hostname'), component: 'el-input' },
+    {
+      key: 'presence',
+      label: T('Status'),
+      component: 'el-select',
+      props: { valueOnClear: null },
+      options: [
+        { value: 'online', label: T('DeviceOnline') },
+        { value: 'offline', label: T('DeviceOffline') },
+        { value: 'unknown', label: T('DashboardUnknown') },
+      ],
+    },
+    {
+      key: 'time_ago',
+      label: T('LastOnlineTime'),
+      component: 'el-select',
+      advanced: true,
+      options: timeFilters.value.map(item => ({
+        value: item.value,
+        label: item.text,
+        disabled: item.value === 0,
+      })),
+    },
   ])
 
   const toExport = async () => {
@@ -478,16 +480,6 @@
 
 <style scoped lang="scss">
 .peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
-.list-query .el-select {
-  --el-select-width: 180px;
-}
-
-.workspace-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
 
 .last_oline_time {
   display: flex;

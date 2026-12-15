@@ -1268,6 +1268,9 @@
   "ConfigEndpointsHelp": {
     "One": "连接地址和公钥。"
   },
+  "ConfigEndpointsTitle": {
+    "One": "连接端点"
+  },
   "ConfigPublicKey": {
     "One": "公钥"
   },
@@ -1495,6 +1498,15 @@
   },
   "Filters": {
     "One": "筛选条件"
+  },
+  "MoreFilters": {
+    "One": "更多筛选"
+  },
+  "FewerFilters": {
+    "One": "收起筛选"
+  },
+  "Dashboard": {
+    "One": "仪表盘"
   },
   "RecordCount": {
     "One": "记录数：{count}"
@@ -2061,7 +2073,7 @@
     "One": "使用中继连接而非直连。"
   },
   "ProfileSettings": {
-    "One": "我的账户"
+    "One": "个人资料设置"
   },
   "ProfileDetails": {
     "One": "账户信息"
@@ -2173,5 +2185,11 @@
   },
   "Cpu": {
     "One": "CPU"
+  },
+  "PeerId": {
+    "One": "设备 ID"
+  },
+  "FromPeerId": {
+    "One": "来源设备 ID"
   }
 }

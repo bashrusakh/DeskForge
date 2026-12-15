@@ -10,6 +10,9 @@
       </div>
     </div>
     <slot></slot>
+    <div v-if="$slots.footer" class="page-section__footer">
+      <slot name="footer"></slot>
+    </div>
   </el-card>
 </template>
 
@@ -57,6 +60,23 @@
   display: flex;
   flex: 0 0 auto;
   gap: 8px;
+}
+
+.page-section__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+}
+
+.page-section__footer :deep(.el-pagination) {
+  max-width: 100%;
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 
 @media (max-width: 720px) {

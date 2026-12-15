@@ -1,12 +1,10 @@
 <template>
   <div class="share-rules-page">
-    <page-section class="list-query" :title="T('ShareRules')" :subtitle="props.collection.name || T('Name')">
+    <page-section :title="T('ShareRules')" :subtitle="props.collection.name || T('Name')">
       <template #actions>
         <el-button @click="getList">{{ T('Refresh') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
-    </page-section>
-    <page-section class="list-body" :title="T('ShareRules')" :subtitle="listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total })">
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="bulkDel">
@@ -50,15 +48,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -176,12 +175,3 @@
   })
 
 </script>
-
-<style scoped lang="scss">
-.share-rules-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-</style>

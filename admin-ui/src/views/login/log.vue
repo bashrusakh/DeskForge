@@ -4,17 +4,16 @@
         :title="T('LoginHistory')"
         :subtitle="T('LoginHistoryHelp')"
     />
-    <filter-bar
-        :title="T('Filters')"
-        :fields="filterFields"
-        :filters="listQuery"
-        @filter="handlerQuery"
-    >
-      <template #actions>
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
-      </template>
-    </filter-bar>
-    <page-section class="list-body" :title="T('LoginHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
+    <page-section>
+      <filter-bar
+          :fields="filterFields"
+          :filters="listQuery"
+          @filter="handlerQuery"
+      >
+        <template #actions>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
+        </template>
+      </filter-bar>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
@@ -54,15 +53,16 @@
           {{ row.device_id ? row.device_id : row.peer?.id }}
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
   </div>
 </template>
@@ -117,11 +117,11 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     }
   }
 
-  const filterFields = [
+  const filterFields = computed(() => [
     historyRangeField(T),
     {
       key: 'user_id',
-      label: 'User',
+      label: T('User'),
       component: 'el-select',
       clearable: true,
       get options() {
@@ -131,14 +131,9 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
         }))
       }
     },
-  ]
+  ])
 
 </script>
 
 <style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 160px;
-}
-
-
 </style>

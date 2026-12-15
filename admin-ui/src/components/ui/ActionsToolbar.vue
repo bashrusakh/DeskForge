@@ -1,17 +1,12 @@
 <template>
-  <div class="actions-toolbar" :class="{ 'actions-toolbar--active': selected.length }">
+  <div v-if="selected.length" class="actions-toolbar">
     <div class="actions-toolbar__buttons">
       <slot :selected="selected" :disabled="!selected.length"></slot>
     </div>
     <span class="actions-toolbar__count" aria-live="polite">
-      <template v-if="selected.length">
-        <el-icon><Check /></el-icon>
-        <strong>{{ selected.length }}</strong>
-        <span class="actions-toolbar__count-label">{{ T('Selected') }}</span>
-      </template>
-      <template v-else>
-        <span class="actions-toolbar__hint">{{ T('SelectRowsToAction') }}</span>
-      </template>
+      <el-icon><Check /></el-icon>
+      <strong>{{ selected.length }}</strong>
+      <span class="actions-toolbar__count-label">{{ T('Selected') }}</span>
     </span>
   </div>
 </template>
@@ -35,17 +30,11 @@
   justify-content: flex-start;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 0;
   margin-bottom: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.actions-toolbar--active {
-  border-color: color-mix(in srgb, var(--color-primary, #409eff) 45%, var(--color-border));
-  background: color-mix(in srgb, var(--color-primary, #409eff) 6%, var(--color-surface));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .actions-toolbar__count {
@@ -63,10 +52,6 @@
 
 .actions-toolbar__count-label {
   margin-left: 2px;
-}
-
-.actions-toolbar__hint {
-  font-style: normal;
 }
 
 .actions-toolbar__buttons {

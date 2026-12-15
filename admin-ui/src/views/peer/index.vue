@@ -1,51 +1,21 @@
 <template>
   <div class="devices-page">
-    <el-card class="list-query device-filter-card" shadow="hover">
-      <el-form inline label-position="top" @submit.prevent="handlerQuery">
-        <el-form-item label="ID">
-          <el-input v-model="listQuery.id" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('Hostname')">
-          <el-input v-model="listQuery.hostname" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('Alias')">
-          <el-input v-model="listQuery.alias" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('DeviceGroup')">
-          <el-select v-model="listQuery.group_id" filterable clearable :value-on-clear="null"
-                     :loading="groupListRes.loading">
-            <el-option :value="0" :label="T('UngroupedDevices')"/>
-            <el-option v-if="listQuery.group_id > 0 && !groupListRes.list.some(group => group.id === listQuery.group_id)"
-                       :value="listQuery.group_id" :label="'#' + listQuery.group_id"/>
-            <el-option v-for="group in groupListRes.list" :key="group.id" :value="group.id" :label="group.name"/>
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="T('Status')" label-width="auto">
-          <el-select v-model="listQuery.presence" clearable :value-on-clear="null">
-            <el-option value="online" :label="T('DeviceOnline')"/>
-            <el-option value="offline" :label="T('DeviceOffline')"/>
-            <el-option value="unknown" :label="T('DashboardUnknown')"/>
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="T('DeviceLastOnline')">
-          <el-select v-model="listQuery.time_ago" clearable>
-            <el-option
-                v-for="item in timeFilters"
-                :key="item.value"
-                :label="item.text"
-                :value="item.value"
-                :disabled="item.value === 0"
-            ></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="T('Username')">
-          <el-input v-model="listQuery.username" clearable/>
-        </el-form-item>
-        <el-form-item label="IP">
-          <el-input v-model="listQuery.ip" clearable/>
-        </el-form-item>
-        <el-form-item>
-          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
+    <page-header
+        class="device-table-toolbar"
+        :title="T('AllDevices')"
+        :subtitle="T('DeviceListHelp')"
+    >
+      <template #actions>
+        <div class="device-table-actions">
+          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
+          <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
+        </div>
+      </template>
+    </page-header>
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
+        <template #actions>
           <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
           <el-popover :visible="showImport" placement="bottom" :width="600">
             <el-upload
@@ -75,24 +45,11 @@
               <el-button :loading="importing" @click="showImport=true">{{ T('Import') }}</el-button>
             </template>
           </el-popover>
-        </el-form-item>
-      </el-form>
+        </template>
+      </filter-bar>
       <div v-if="groupListRes.error" role="alert">
         {{ T('DeviceGroup') }}: {{ T('FailedToLoad') }}
         <el-button text @click="getGroupList">{{ T('Refresh') }}</el-button>
-      </div>
-    </el-card>
-    <el-card class="list-body device-table-card" shadow="hover">
-      <div class="device-table-toolbar">
-        <div>
-          <div class="device-table-title">{{ T('AllDevices') }}</div>
-          <div class="device-table-subtitle">{{ T('DeviceListHelp') }}</div>
-        </div>
-        <div class="device-table-actions">
-          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
-          <el-button @click="toExport">{{ T('Export') }}</el-button>
-          <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
-        </div>
       </div>
       <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
         {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
@@ -149,15 +106,16 @@
           ]" />
         </template>
       </data-table>
-    </el-card>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -303,7 +261,9 @@
   import createABForm from '@/views/peer/createABForm.vue'
   import { UploadFilled } from '@element-plus/icons-vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
+  import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
@@ -433,6 +393,56 @@
     { text: T('DaysAgo', { param: 1 }, 1), value: 86400 },
     { text: T('MonthsAgo', { param: 1 }, 1), value: 2592000 },
     // { text: T('YearsAgo', { param: 1 }, 1), value: 31536000 },
+  ])
+
+  const filterFields = computed(() => [
+    { key: 'id', label: T('Id'), component: 'el-input' },
+    { key: 'hostname', label: T('Hostname'), component: 'el-input' },
+    { key: 'alias', label: T('Alias'), component: 'el-input' },
+    {
+      key: 'group_id',
+      label: T('DeviceGroup'),
+      component: 'el-select',
+      props: {
+        filterable: true,
+        valueOnClear: null,
+        loading: groupListRes.loading,
+      },
+      get options() {
+        const options = [{ value: 0, label: T('UngroupedDevices') }]
+        if (listQuery.group_id > 0 && !groupListRes.list.some(group => group.id === listQuery.group_id)) {
+          options.push({ value: listQuery.group_id, label: '#' + listQuery.group_id })
+        }
+        for (const group of groupListRes.list) {
+          options.push({ value: group.id, label: group.name })
+        }
+        return options
+      },
+    },
+    {
+      key: 'presence',
+      label: T('Status'),
+      component: 'el-select',
+      props: { valueOnClear: null },
+      options: [
+        { value: 'online', label: T('DeviceOnline') },
+        { value: 'offline', label: T('DeviceOffline') },
+        { value: 'unknown', label: T('DashboardUnknown') },
+      ],
+    },
+    { key: 'username', label: T('Username'), component: 'el-input' },
+    {
+      key: 'time_ago',
+      label: T('DeviceLastOnline'),
+      component: 'el-select',
+      advanced: true,
+      options: timeFilters.value.map(item => ({
+        value: item.value,
+        label: item.text,
+        disabled: item.value === 0,
+      })),
+    },
+    { key: 'ip', label: T('Ip'), component: 'el-input', advanced: true },
   ])
 
   const toExport = async () => {
@@ -686,21 +696,6 @@
 .peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.list-query .el-select {
-  --el-select-width: 180px;
-}
-
-.devices-page {
-  .device-filter-card,
-  .device-table-card {
-    border-radius: var(--radius-lg);
-  }
-
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
 
 .device-table-toolbar {
   display: flex;
@@ -708,18 +703,6 @@
   flex-direction: column;
   gap: 12px;
   margin-bottom: 14px;
-}
-
-.device-table-title {
-  color: var(--color-text);
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.device-table-subtitle {
-  margin-top: 4px;
-  color: var(--color-muted);
-  font-size: 13px;
 }
 
 .last_oline_time {
