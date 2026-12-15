@@ -74,7 +74,7 @@ shifting any existing wire number.
 
 ## Generation
 
-Generator: ts-proto 2.25.0 (locked in both packages' lockfiles) via Buf
+Generator: ts-proto 2.25.0 (locked only in `api/resources/web/js`'s npm and yarn lockfiles) via Buf
 (`@bufbuild/buf`, devDependency of `api/resources/web/js`), using the
 locally installed `protoc-gen-ts_proto` plugin — no remote BSR plugin.
 
