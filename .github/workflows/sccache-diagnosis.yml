@@ -60,6 +60,7 @@ jobs:
           ARG PROBE_NAMESPACE
           ARG PROBE_PHASE
           ARG PROBE_SKIP
+          ARG PROBE_V2
           COPY docker/scripts/rust-sccache.sh /tmp/original.sh
           RUN --mount=type=secret,id=diag \
               set -eu; \
@@ -75,27 +76,29 @@ jobs:
               { IFS= read -r url && IFS= read -r token && IFS= read -r mode; } < /run/secrets/diag; \
               export SCCACHE_DIR=/tmp/diag-cache SCCACHE_ERROR_LOG=/tmp/diag.log SCCACHE_LOG=debug SCCACHE_IGNORE_SERVER_IO_ERROR=1; \
               export SCCACHE_SKIP_CACHE_CHECK="$PROBE_SKIP"; \
-              echo "DIAG_PHASE=$PROBE_PHASE SKIP_CHECK=$PROBE_SKIP"; \
+              echo "DIAG_PHASE=$PROBE_PHASE SKIP_CHECK=$PROBE_SKIP API_V2=$PROBE_V2"; \
+              if [ "$PROBE_V2" = true ]; then export ACTIONS_CACHE_SERVICE_V2=1; else unset ACTIONS_CACHE_SERVICE_V2; fi; \
               status=0; \
               ACTIONS_RESULTS_URL="$url" ACTIONS_RUNTIME_TOKEN="$token" SCCACHE_GHA_VERSION="$PROBE_NAMESPACE" SCCACHE_GHA_RW_MODE="$mode" \
                 sccache --start-server >/tmp/start.log 2>&1 || status=$?; \
               echo "DIAG_START_STATUS=$status"; \
               if [ "$status" = 0 ]; then \
                 sccache "$(command -v cc)" -c probe.c -o probe.o || true; \
-                sccache "$(command -v rustc)" --crate-name probe --crate-type lib --emit=link -C opt-level=2 probe.rs -o libprobe.rlib || true; \
+                sccache "$(rustup which rustc)" --crate-name probe --crate-type lib --emit=link -C opt-level=2 probe.rs --out-dir /tmp/probe; \
                 sccache --show-stats; sccache --stop-server || true; \
               fi; \
               echo "DIAG_SANITIZED_ERRORS"; \
               grep -Eio 'storage write check failed|storage check result: (ReadOnly|ReadWrite)|storage is read-only|Cache write error|cache storage failed to read|PermissionDenied|RateLimited|AlreadyExists|NotFound|Unsupported|Unexpected|Unauthenticated|ResourceExhausted|InvalidArgument|FailedPrecondition|HTTP[/0-9. ]+ (400|401|403|404|409|429|500|502|503)|status[^0-9]{0,10}(400|401|403|404|409|429|500|502|503)|cache write denied|cache quota|storage quota|billing|certificate verify failed|certificate error|connection refused|timed out|CreateCacheEntry|FinalizeCacheEntryUpload|GetCacheEntryDownloadURL|upload cache|ReadOnly|ReadWrite' /tmp/start.log /tmp/diag.log 2>/dev/null | sort | uniq -c || true; \
               rm -rf /tmp/diag-cache /tmp/diag.log /tmp/start.log /tmp/probe
           DOCKER
-          for skip in false true; do
+          for v2 in false true; do
+            skip=false
             for phase in write read; do
               # Isolated cache namespace; never write into the production namespace.
               docker buildx build --builder "$BUILDER" --platform linux/amd64 \
                 --file "$tmp/Dockerfile" --progress plain --output type=cacheonly \
-                --build-arg "PROBE_NAMESPACE=deskforge-diagnosis-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$skip" \
-                --build-arg "PROBE_PHASE=$phase" --build-arg "PROBE_SKIP=$skip" \
+                --build-arg "PROBE_NAMESPACE=deskforge-diagnosis-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$v2" \
+                --build-arg "PROBE_PHASE=$phase" --build-arg "PROBE_SKIP=$skip" --build-arg "PROBE_V2=$v2" \
                 --secret id=diag,env=DIAG_CACHE_CONFIG .
             done
           done
