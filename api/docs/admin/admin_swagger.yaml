@@ -4398,7 +4398,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Personal peer ID batch deletion payload
+      - description: Personal device session revocation payload
         in: body
         name: body
         required: true
@@ -4424,7 +4424,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Personal peer deletion form payload
+      - description: Personal device session revocation payload
         in: body
         name: body
         required: true
