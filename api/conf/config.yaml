@@ -24,7 +24,7 @@ gin:
   api-addr: "0.0.0.0:21114"
   mode: "release" # release, debug, or test
   resources-path: 'resources'  # embedded/static resource directory
-  trust-proxy: ""
+  trust-proxy: "" # comma-separated trusted proxy IPs/CIDRs; empty trusts nobody (forwarding headers ignored)
 gorm:
   type: "sqlite"
   max-idle-conns: 10

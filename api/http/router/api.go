@@ -1,14 +1,14 @@
-﻿package router
+package router
 
 import (
 	"github.com/gin-gonic/gin"
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
+	"net/http"
 	_ "rustdesk-server/api/docs/api"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
-	swaggerFiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
-	"net/http"
 )
 
 func ApiInit(g *gin.Engine) {
@@ -18,18 +18,19 @@ func ApiInit(g *gin.Engine) {
 	if global.Config.App.ShowSwagger == 1 {
 		g.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("api")))
 	}
-	//  HTML 
+	//  HTML
 	g.LoadHTMLGlob("resources/templates/*")
 
 	frg := g.Group("/api")
 	preAuthWrite := middleware.PreAuthWriteLimiter()
+	heartbeat := middleware.HeartbeatLimiter()
 
 	{
 		i := &api.Index{}
 		frg.GET("/", i.Index)
 		frg.GET("/version", i.Version)
 
-		frg.POST("/heartbeat", i.Heartbeat)
+		frg.POST("/heartbeat", heartbeat, i.Heartbeat)
 	}
 
 	{

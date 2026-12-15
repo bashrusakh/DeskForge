@@ -1,26 +1,239 @@
-﻿package service
+package service
 
 import (
 	"errors"
+	"strings"
 
-	"rustdesk-server/api/model"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
 )
 
 type PeerService struct {
 }
 
+// ErrPeerIdentityConflict means the supplied (id, uuid) pair cannot claim,
+// update, or migrate an existing peer binding without violating continuity.
+var ErrPeerIdentityConflict = errors.New("peer identity conflict")
+
 // FindById id
 func (ps *PeerService) FindById(id string) *model.Peer {
-	p := &model.Peer{}
-	DB.Where("id = ?", id).First(p)
+	p, err := ps.FindByIdChecked(id)
+	if err != nil {
+		return &model.Peer{}
+	}
 	return p
 }
+
+// FindByIdChecked distinguishes a missing peer (gorm.ErrRecordNotFound)
+// from a database failure.
+func (ps *PeerService) FindByIdChecked(id string) (*model.Peer, error) {
+	p := &model.Peer{}
+	if err := DB.Where("id = ?", id).First(p).Error; err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 func (ps *PeerService) FindByUuid(uuid string) *model.Peer {
-	p := &model.Peer{}
-	DB.Where("uuid = ?", uuid).First(p)
+	p, err := ps.FindByUuidChecked(uuid)
+	if err != nil {
+		return &model.Peer{}
+	}
 	return p
 }
+
+// FindByUuidChecked distinguishes a missing peer (gorm.ErrRecordNotFound)
+// from a database failure.
+func (ps *PeerService) FindByUuidChecked(uuid string) (*model.Peer, error) {
+	p := &model.Peer{}
+	if err := DB.Where("uuid = ?", uuid).First(p).Error; err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func isPeerUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint") ||
+		strings.Contains(msg, "duplicate entry") ||
+		strings.Contains(msg, "duplicate key value")
+}
+
+func findPeerTx(tx *gorm.DB, column, value string) (*model.Peer, error) {
+	p := &model.Peer{}
+	err := tx.Where(column+" = ?", value).First(p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func peerConditionalUpdate(tx *gorm.DB, where string, args []any, fields *model.Peer) (bool, error) {
+	fields.RowId = 0
+	res := tx.Model(&model.Peer{}).Where(where, args...).Updates(fields)
+	if res.Error != nil {
+		if isPeerUniqueViolation(res.Error) {
+			return false, ErrPeerIdentityConflict
+		}
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// ClaimPeerSysInfo atomically applies an unauthenticated sysinfo report.
+// Updates are conditional on the stored uuid (or on it still being empty
+// for a legacy first claim); a report whose uuid is held by a peer under a
+// different id migrates that peer row to the supplied id, preserving its
+// identity and owner, and re-points audit rows carrying the same
+// (peer_id, uuid) pair. ErrPeerIdentityConflict rejects the report; other
+// errors are database failures. Either way nothing is written on failure.
+func (ps *PeerService) ClaimPeerSysInfo(incoming *model.Peer, candidateUserID uint) error {
+	if incoming == nil || incoming.Id == "" || incoming.Uuid == "" {
+		return ErrPeerIdentityConflict
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		byID, err := findPeerTx(tx, "id", incoming.Id)
+		if err != nil {
+			return err
+		}
+		if byID != nil {
+			return claimExistingPeerTx(tx, byID, incoming, candidateUserID)
+		}
+		holder, err := findPeerTx(tx, "uuid", incoming.Uuid)
+		if err != nil {
+			return err
+		}
+		if holder != nil {
+			return migratePeerIDTx(tx, holder, incoming)
+		}
+		created := *incoming
+		created.RowId = 0
+		created.UserId = candidateUserID
+		if err := tx.Create(&created).Error; err != nil {
+			if isPeerUniqueViolation(err) {
+				return ErrPeerIdentityConflict
+			}
+			return err
+		}
+		incoming.RowId = created.RowId
+		return nil
+	})
+}
+
+func claimExistingPeerTx(tx *gorm.DB, existing, incoming *model.Peer, candidateUserID uint) error {
+	fields := *incoming
+	fields.UserId = existing.UserId
+	if fields.UserId == 0 {
+		fields.UserId = candidateUserID
+	}
+	if existing.Uuid != "" {
+		if existing.Uuid != incoming.Uuid {
+			return ErrPeerIdentityConflict
+		}
+		applied, err := peerConditionalUpdate(tx, "row_id = ? AND uuid = ?",
+			[]any{existing.RowId, incoming.Uuid}, &fields)
+		if err != nil {
+			return err
+		}
+		if !applied {
+			return ErrPeerIdentityConflict
+		}
+		return nil
+	}
+	holder, err := findPeerTx(tx, "uuid", incoming.Uuid)
+	if err != nil {
+		return err
+	}
+	if holder != nil && holder.RowId != existing.RowId {
+		return ErrPeerIdentityConflict
+	}
+	applied, err := peerConditionalUpdate(tx, "row_id = ? AND uuid = ''",
+		[]any{existing.RowId}, &fields)
+	if err != nil {
+		return err
+	}
+	if !applied {
+		return ErrPeerIdentityConflict
+	}
+	return nil
+}
+
+func migratePeerIDTx(tx *gorm.DB, holder, incoming *model.Peer) error {
+	fields := *incoming
+	fields.UserId = holder.UserId
+	applied, err := peerConditionalUpdate(tx, "row_id = ? AND uuid = ? AND id = ?",
+		[]any{holder.RowId, holder.Uuid, holder.Id}, &fields)
+	if err != nil {
+		return err
+	}
+	if !applied {
+		return ErrPeerIdentityConflict
+	}
+	if err := tx.Model(&model.AuditConn{}).
+		Where("peer_id = ? AND uuid = ?", holder.Id, holder.Uuid).
+		Update("peer_id", incoming.Id).Error; err != nil {
+		return err
+	}
+	return tx.Model(&model.AuditFile{}).
+		Where("peer_id = ? AND uuid = ?", holder.Id, holder.Uuid).
+		Update("peer_id", incoming.Id).Error
+}
+
+// TouchPeerHeartbeat conditionally stamps last-online for the peer matching
+// (id, uuid), claiming a legacy empty uuid once. The 30-second throttle is
+// part of the conditional update, so concurrent heartbeats cannot regress
+// or overwrite the binding. Missing or mismatched peers are a silent no-op.
+func (ps *PeerService) TouchPeerHeartbeat(id, uuid, ip string, now int64) error {
+	if id == "" || uuid == "" {
+		return ErrPeerIdentityConflict
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		peer, err := findPeerTx(tx, "id", id)
+		if err != nil {
+			return err
+		}
+		if peer == nil {
+			return nil
+		}
+		changes := map[string]any{
+			"last_online_time": now,
+			"last_online_ip":   ip,
+		}
+		query := tx.Model(&model.Peer{}).
+			Where("row_id = ? AND last_online_time <= ?", peer.RowId, now-30)
+		if peer.Uuid != "" {
+			if peer.Uuid != uuid {
+				return nil
+			}
+			query = query.Where("uuid = ?", uuid)
+		} else {
+			holder, err := findPeerTx(tx, "uuid", uuid)
+			if err != nil {
+				return err
+			}
+			if holder != nil && holder.RowId != peer.RowId {
+				return nil
+			}
+			query = query.Where("uuid = ''")
+			changes["uuid"] = uuid
+		}
+		res := query.Updates(changes)
+		if res.Error != nil {
+			if isPeerUniqueViolation(res.Error) {
+				return ErrPeerIdentityConflict
+			}
+			return res.Error
+		}
+		return nil
+	})
+}
+
 func (ps *PeerService) InfoByRowId(id uint) *model.Peer {
 	p := &model.Peer{}
 	DB.Where("row_id = ?", id).First(p)
@@ -53,7 +266,7 @@ func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint)
 	}
 }
 
-// UuidUnbindUserId id, 
+// UuidUnbindUserId id,
 func (ps *PeerService) UuidUnbindUserId(uuid string, userId uint) {
 	peer := ps.FindByUserIdAndUuid(uuid, userId)
 	if peer.RowId > 0 {
@@ -61,7 +274,7 @@ func (ps *PeerService) UuidUnbindUserId(uuid string, userId uint) {
 	}
 }
 
-// EraseUserId id, 
+// EraseUserId id,
 func (ps *PeerService) EraseUserId(userId uint) error {
 	return DB.Model(&model.Peer{}).Where("user_id = ?", userId).Update("user_id", 0).Error
 }
@@ -114,7 +327,7 @@ func (ps *PeerService) ListFilterByUserId(page, pageSize uint, where func(tx *go
 	return ps.List(page, pageSize, userWhere)
 }
 
-// Create 
+// Create
 func (ps *PeerService) Create(u *model.Peer) error {
 	res := DB.Create(u).Error
 	return res
@@ -211,7 +424,7 @@ func (ps *PeerService) BatchDeleteByOwner(rowIds []uint, userId uint) error {
 	})
 }
 
-// Update 
+// Update
 func (ps *PeerService) Update(u *model.Peer) error {
 	return DB.Model(u).Updates(u).Error
 }

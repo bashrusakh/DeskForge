@@ -16,6 +16,15 @@ import (
 const (
 	defaultPreAuthWriteLimit  = 300
 	defaultPreAuthWriteWindow = time.Minute
+	// Hard bound on tracked IPs: after expiring stale windows a new IP is
+	// denied at the cap, so the map never grows past it.
+	defaultPreAuthMaxTrackedIPs = 4096
+	// Heartbeat is a separate budget: stock clients tick roughly every 3s
+	// while active (~20/min per device), so 1200/min/IP covers about 60
+	// active devices behind a single NAT address while still bounding
+	// floods, and heartbeat traffic cannot starve sysinfo/audit.
+	defaultHeartbeatLimit  = 1200
+	defaultHeartbeatWindow = time.Minute
 )
 
 type preAuthWindow struct {
@@ -24,11 +33,15 @@ type preAuthWindow struct {
 }
 
 type preAuthLimiter struct {
-	mu     sync.Mutex
-	limit  int
-	window time.Duration
-	hits   map[string]*preAuthWindow
-	now    func() time.Time
+	mu           sync.Mutex
+	limit        int
+	window       time.Duration
+	maxTracked   int
+	scanInterval time.Duration
+	lastScan     time.Time
+	scanCount    int
+	hits         map[string]*preAuthWindow
+	now          func() time.Time
 }
 
 func newPreAuthLimiter(limit int, window time.Duration) *preAuthLimiter {
@@ -38,11 +51,22 @@ func newPreAuthLimiter(limit int, window time.Duration) *preAuthLimiter {
 	if window <= 0 {
 		window = defaultPreAuthWriteWindow
 	}
-	return &preAuthLimiter{limit: limit, window: window, hits: make(map[string]*preAuthWindow), now: time.Now}
+	return &preAuthLimiter{
+		limit:        limit,
+		window:       window,
+		maxTracked:   defaultPreAuthMaxTrackedIPs,
+		scanInterval: window / 10,
+		hits:         make(map[string]*preAuthWindow),
+		now:          time.Now,
+	}
 }
 
 func PreAuthWriteLimiter() gin.HandlerFunc {
 	return newPreAuthLimiter(defaultPreAuthWriteLimit, defaultPreAuthWriteWindow).handler()
+}
+
+func HeartbeatLimiter() gin.HandlerFunc {
+	return newPreAuthLimiter(defaultHeartbeatLimit, defaultHeartbeatWindow).handler()
 }
 
 func (l *preAuthLimiter) allow(ip string) bool {
@@ -56,11 +80,24 @@ func (l *preAuthLimiter) allow(ip string) bool {
 		window.count++
 		return true
 	}
-	if len(l.hits) >= 4096 {
+	if _, exists := l.hits[ip]; !exists && len(l.hits) >= l.maxTracked {
+		// At the cap: expire stale windows with one bounded scan (at
+		// most maxTracked entries), throttled to once per scanInterval
+		// so a distinct-IP flood cannot force repeated scans under the
+		// mutex. While throttled, new IPs are denied immediately; the
+		// hard cap holds either way. Tracked IPs never reach this path.
+		if !l.lastScan.IsZero() && now.Sub(l.lastScan) < l.scanInterval {
+			return false
+		}
+		l.lastScan = now
+		l.scanCount++
 		for key, window := range l.hits {
 			if now.Sub(window.start) >= l.window {
 				delete(l.hits, key)
 			}
+		}
+		if len(l.hits) >= l.maxTracked {
+			return false
 		}
 	}
 	l.hits[ip] = &preAuthWindow{start: now, count: 1}

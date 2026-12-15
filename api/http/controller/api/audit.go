@@ -1,33 +1,62 @@
-﻿package api
+package api
 
 import (
+	"errors"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
+	"github.com/sirupsen/logrus"
+	"gorm.io/gorm"
+	"rustdesk-server/api/global"
 	request "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"time"
 )
 
 type Audit struct {
 }
 
+func logAuditDrop(peerID, reason string) {
+	if global.Logger != nil {
+		global.Logger.WithField("peer_id", peerID).Warn(reason)
+	}
+}
+
+// logAuditWriteError records a dropped audit write caused by a database
+// error: peer id and the error only, never the supplied uuid or payload.
+func logAuditWriteError(peerID, reason string, err error) {
+	if global.Logger != nil {
+		global.Logger.WithFields(logrus.Fields{"peer_id": peerID, "error": err.Error()}).Warn(reason)
+	}
+}
+
 // auditPeerAuthorized requires an existing peer whose stored uuid equals the
 // supplied uuid. Audit writes are fire-and-forget, so callers drop
-// unauthorized writes silently behind the usual success response.
+// unauthorized writes silently behind the usual success response. Drops are
+// logged with the peer id only (no payload): in steady state the client
+// posts sysinfo before audit events, so a drop here means an unknown peer,
+// a uuid mismatch, or a lookup failure (fail closed). Events racing ahead
+// of first sysinfo registration during client startup are the residual
+// loss window; they are deliberately not buffered.
 func auditPeerAuthorized(peerID, uuid string) bool {
 	if !validPeerIdentity(peerID, uuid) {
+		logAuditDrop(peerID, "dropping audit write: invalid peer identity")
 		return false
 	}
-	peer := service.AllService.PeerService.FindById(peerID)
-	return peer != nil && peer.RowId != 0 && peerUUIDMatches(peer.Uuid, uuid)
+	peer, err := service.AllService.PeerService.FindByIdChecked(peerID)
+	if err != nil || peer == nil || !peerUUIDMatches(peer.Uuid, uuid) {
+		logAuditDrop(peerID, "dropping audit write: peer identity check failed")
+		return false
+	}
+	return true
 }
 
 // AuditConn
-// @Tags 
-// @Summary 
-// @Description 
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body request.AuditConnForm true "Audit connection form payload"
@@ -50,16 +79,31 @@ func (a *Audit) AuditConn(c *gin.Context) {
 	fmt.Println(ttt)*/
 	ac := af.ToAuditConn()
 	if af.Action == model.AuditActionNew {
-		service.AllService.AuditService.CreateAuditConn(ac)
+		if err := service.AllService.AuditService.CreateAuditConn(ac); err != nil {
+			logAuditWriteError(af.Id, "audit conn create failed", err)
+		}
 	} else if af.Action == model.AuditActionClose {
-		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId)
-		if ex.Id != 0 {
+		// Scope by the stored row's uuid as well as the peer gate above.
+		ex, err := service.AllService.AuditService.InfoByPeerIdConnIdAndUuid(af.Id, af.ConnId, af.Uuid)
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			logAuditDrop(af.Id, "dropping audit conn close: no stored audit row matches peer and conn")
+		case err != nil:
+			logAuditWriteError(af.Id, "dropping audit conn close: stored audit lookup failed", err)
+		case ex.Id != 0:
 			ex.CloseTime = time.Now().Unix()
-			service.AllService.AuditService.UpdateAuditConn(ex)
+			if err := service.AllService.AuditService.UpdateAuditConn(ex); err != nil {
+				logAuditWriteError(af.Id, "audit conn close update failed", err)
+			}
 		}
 	} else if af.Action == "" {
-		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId)
-		if ex.Id != 0 {
+		ex, err := service.AllService.AuditService.InfoByPeerIdConnIdAndUuid(af.Id, af.ConnId, af.Uuid)
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			logAuditDrop(af.Id, "dropping audit conn update: no stored audit row matches peer and conn")
+		case err != nil:
+			logAuditWriteError(af.Id, "dropping audit conn update: stored audit lookup failed", err)
+		case ex.Id != 0:
 			up := &model.AuditConn{
 				IdModel:   model.IdModel{Id: ex.Id},
 				FromPeer:  ac.FromPeer,
@@ -67,16 +111,18 @@ func (a *Audit) AuditConn(c *gin.Context) {
 				SessionId: ac.SessionId,
 				Type:      ac.Type,
 			}
-			service.AllService.AuditService.UpdateAuditConn(up)
+			if err := service.AllService.AuditService.UpdateAuditConn(up); err != nil {
+				logAuditWriteError(af.Id, "audit conn update failed", err)
+			}
 		}
 	}
 	response.Success(c, "")
 }
 
 // AuditFile
-// @Tags 
-// @Summary 
-// @Description 
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body request.AuditFileForm true "Audit file form payload"
@@ -98,6 +144,8 @@ func (a *Audit) AuditFile(c *gin.Context) {
 	//c.ShouldBindBodyWith(ttt, binding.JSON)
 	//fmt.Println(ttt)
 	af := aff.ToAuditFile()
-	service.AllService.AuditService.CreateAuditFile(af)
+	if err := service.AllService.AuditService.CreateAuditFile(af); err != nil {
+		logAuditWriteError(aff.Id, "audit file create failed", err)
+	}
 	response.Success(c, "")
 }

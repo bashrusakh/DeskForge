@@ -198,10 +198,10 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **287** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **288** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
 preset provenance snapshots; 285 validates existing branding fields before migration;
-286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration.
+286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration. Migration 288 adds unique indexes on non-empty peer `id` and `uuid` (empty values remain exempt, so legacy rows with an empty uuid are unaffected); duplicate existing non-empty peer ids/uuids must be resolved explicitly before migration. The peer index uses a `CASE` expression mapped to `NULL` for empty values, which requires MySQL 8.0.13+ for its functional index part.
 Sessions issued before migration require a new login to change 2FA settings.
 SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
 coverage is not established by those tests.

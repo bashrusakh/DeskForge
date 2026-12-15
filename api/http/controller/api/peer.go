@@ -1,6 +1,7 @@
-﻿package api
+package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -29,19 +30,14 @@ func peerUUIDMatches(stored, supplied string) bool {
 	return stored != "" && supplied != "" && stored == supplied
 }
 
-func uuidBoundToOtherPeer(uuid string, rowID uint) bool {
-	holder := service.AllService.PeerService.FindByUuid(uuid)
-	return holder != nil && holder.RowId != 0 && holder.RowId != rowID
-}
-
 func rejectPeerIdentity(c *gin.Context) {
 	response.Error(c, response.TranslateMsg(c, "ParamsError")+": invalid peer identity")
 }
 
 // SysInfo
 // @Tags System
-// @Summary 
-// @Description 
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body requstform.PeerForm true "Peer request form payload"
@@ -59,62 +55,32 @@ func (p *Peer) SysInfo(c *gin.Context) {
 		rejectPeerIdentity(c)
 		return
 	}
-	fpe := f.ToPeer()
-	pe := service.AllService.PeerService.FindById(f.Id)
-	if pe.RowId == 0 {
-		// First-seen binding: a uuid already held by another peer id must
-		// not be claimed by a new peer.
-		if uuidBoundToOtherPeer(f.Uuid, 0) {
-			rejectPeerIdentity(c)
-			return
-		}
-		pe = f.ToPeer()
-		pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id)
-		err = service.AllService.PeerService.Create(pe)
-		if err != nil {
-			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
-			return
-		}
-	} else {
-		// Updates require claim continuity: the supplied uuid must equal
-		// the stored one. A legacy peer with no stored uuid may be claimed
-		// once by the first supplied uuid not bound to another peer.
-		if pe.Uuid != "" && pe.Uuid != f.Uuid {
-			rejectPeerIdentity(c)
-			return
-		}
-		if pe.Uuid == "" && uuidBoundToOtherPeer(f.Uuid, pe.RowId) {
-			rejectPeerIdentity(c)
-			return
-		}
-		if pe.UserId == 0 {
-			uuidForUser := pe.Uuid
-			if uuidForUser == "" {
-				uuidForUser = f.Uuid
-			}
-			pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(uuidForUser, pe.Id)
-		}
-		fpe.RowId = pe.RowId
-		fpe.UserId = pe.UserId
-		if pe.Uuid != "" {
-			fpe.Uuid = pe.Uuid
-		}
-		err = service.AllService.PeerService.Update(fpe)
-		if err != nil {
-			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
-			return
-		}
+	// The service owns the atomic claim: create, continuity-checked
+	// update, legacy first claim, and device-id migration (same uuid
+	// under a new id) all resolve inside one transaction. A same-id
+	// report carrying a brand-new uuid is rejected there: it cannot be
+	// distinguished from a takeover attempt, so recovery is an
+	// administrator deleting the stale peer row before re-registering.
+	candidateUserID := service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(f.Uuid, f.Id)
+	err = service.AllService.PeerService.ClaimPeerSysInfo(f.ToPeer(), candidateUserID)
+	if errors.Is(err, service.ErrPeerIdentityConflict) {
+		rejectPeerIdentity(c)
+		return
 	}
-	//SYSINFO_UPDATED 
-	//ID_NOT_FOUND 
+	if err != nil {
+		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
+	}
+	//SYSINFO_UPDATED
+	//ID_NOT_FOUND
 
 	c.String(http.StatusOK, "SYSINFO_UPDATED")
 }
 
 // SysInfoVer
 // @Tags System
-// @Summary 
-// @Description 
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Success 200 {string} string ""

@@ -111,6 +111,9 @@ When switching an existing deployment, stop it first and use the same Compose
 project name. Use `docker compose -f compose.standalone.yaml` for subsequent logs,
 updates and restarts. Leave `DESKFORGE_DOMAIN` unset for external TLS termination;
 configure public API addresses and trusted proxy settings for your reverse proxy.
+When no trusted proxy is configured (`RUSTDESK_API_GIN_TRUST_PROXY` unset), the API
+trusts nobody: forwarding headers are ignored, so client-IP-based limits and stamps
+use the direct peer address.
 For a single-node deployment behind Traefik or another TLS reverse proxy, set
 `DESKFORGE_WS_PROXY=1` in `.env`, recreate the container, and forward the entire
 host (including `/ws/id` and `/ws/relay` with WebSocket upgrades) to HTTP 21114.

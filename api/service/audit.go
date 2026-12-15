@@ -1,8 +1,8 @@
-﻿package service
+package service
 
 import (
-	"rustdesk-server/api/model"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
 )
 
 type AuditService struct {
@@ -31,7 +31,7 @@ func (as *AuditService) AuditConnListChecked(page, pageSize uint, where func(tx 
 	return res, nil
 }
 
-// Create 
+// Create
 func (as *AuditService) CreateAuditConn(u *model.AuditConn) error {
 	res := DB.Create(u).Error
 	return res
@@ -40,7 +40,7 @@ func (as *AuditService) DeleteAuditConn(u *model.AuditConn) error {
 	return DB.Delete(u).Error
 }
 
-// Update 
+// Update
 func (as *AuditService) UpdateAuditConn(u *model.AuditConn) error {
 	return DB.Model(u).Updates(u).Error
 }
@@ -50,6 +50,17 @@ func (as *AuditService) InfoByPeerIdAndConnId(peerId string, connId int64) (res 
 	res = &model.AuditConn{}
 	DB.Where("peer_id = ? and conn_id = ?", peerId, connId).First(res)
 	return
+}
+
+// InfoByPeerIdConnIdAndUuid scopes a stored audit row by the uuid recorded
+// on it, so conn update/close writes cannot touch rows bound to another
+// uuid. A missing row reports gorm.ErrRecordNotFound.
+func (as *AuditService) InfoByPeerIdConnIdAndUuid(peerId string, connId int64, uuid string) (*model.AuditConn, error) {
+	res := &model.AuditConn{}
+	if err := DB.Where("peer_id = ? AND conn_id = ? AND uuid = ?", peerId, connId, uuid).First(res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // ConnInfoById
@@ -98,7 +109,7 @@ func (as *AuditService) DeleteAuditFile(u *model.AuditFile) error {
 	return DB.Delete(u).Error
 }
 
-// Update 
+// Update
 func (as *AuditService) UpdateAuditFile(u *model.AuditFile) error {
 	return DB.Model(u).Updates(u).Error
 }

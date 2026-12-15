@@ -27,6 +27,8 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 288 adds expression unique indexes on non-empty peer id/uuid after a
+// fail-closed duplicate preflight (empty values stay exempt, like NULLs).
 // 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
 // 286 adds account MFA state, login challenges and an absolute login timestamp.
 // DatabaseVersion bumped to 285 so the branding preflight below actually runs
@@ -70,12 +72,17 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 287
+	DatabaseVersion                         = 288
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
+	peerIdentityUniqueMigrationVersion      = 288
+	peerIDUniqueIndex                       = "ux_peers_id_nonempty"
+	peerUUIDUniqueIndex                     = "ux_peers_uuid_nonempty"
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
+
+var errDuplicatePeerIdentity = errors.New("duplicate peer id/uuid rows")
 
 var errInvalidCustomBrandingFields = errors.New("non-string custom branding field values")
 
@@ -409,6 +416,9 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	if err := preflightCustomBuildBrandingFields(db, version); err != nil {
 		return fmt.Errorf("custom branding fields preflight: %w", err)
 	}
+	if err := preflightPeerIdentityUniqueIndexes(db, version); err != nil {
+		return fmt.Errorf("peer identity unique index preflight: %w", err)
+	}
 	if version >= 287 && db.Migrator().HasTable(&model.UserThird{}) && db.Migrator().HasColumn(&model.UserThird{}, "op") {
 		var duplicates []struct{ Count int64 }
 		if err := db.Model(&model.UserThird{}).Select("COUNT(*) AS count").
@@ -516,6 +526,60 @@ func preflightCustomBuildBrandingFieldRows(db *gorm.DB, tableName string, tableM
 	return nil
 }
 
+// preflightPeerIdentityUniqueIndexes fails closed when existing peer rows
+// already share a non-empty id or uuid, before the 288 expression unique
+// indexes are created. Empty values are exempt (many legacy rows carry an
+// empty uuid); conflicting rows must be resolved by the operator, never
+// silently merged or deleted.
+func preflightPeerIdentityUniqueIndexes(db *gorm.DB, version uint) error {
+	if version < peerIdentityUniqueMigrationVersion || !db.Migrator().HasTable(&model.Peer{}) {
+		return nil
+	}
+	for _, column := range []string{"id", "uuid"} {
+		var duplicates []struct {
+			Count int64 `gorm:"column:count"`
+		}
+		if err := db.Model(&model.Peer{}).
+			Select("COUNT(*) AS count").
+			Where(column+" <> ''").
+			Group(column).
+			Having("COUNT(*) > ?", 1).
+			Limit(1).
+			Find(&duplicates).Error; err != nil {
+			return fmt.Errorf("query duplicate peer %s groups: %w", column, err)
+		}
+		if len(duplicates) != 0 {
+			return fmt.Errorf("%w: duplicate non-empty peer %s values", errDuplicatePeerIdentity, column)
+		}
+	}
+	return nil
+}
+
+// ensurePeerIdentityUniqueIndexes creates unique indexes over non-empty
+// peer id/uuid on every supported engine. The CASE expression maps the
+// empty string to NULL, and unique indexes permit multiple NULLs, so
+// legacy empty values coexist while real identities cannot repeat.
+// MySQL requires 8.0.13+ for functional index parts.
+func ensurePeerIdentityUniqueIndexes(db *gorm.DB) error {
+	if !db.Migrator().HasTable(&model.Peer{}) {
+		return nil
+	}
+	for _, spec := range []struct{ name, column string }{
+		{peerIDUniqueIndex, "id"},
+		{peerUUIDUniqueIndex, "uuid"},
+	} {
+		if db.Migrator().HasIndex(&model.Peer{}, spec.name) {
+			continue
+		}
+		sql := fmt.Sprintf("CREATE UNIQUE INDEX %s ON peers ((CASE WHEN %s = '' THEN NULL ELSE %s END))",
+			spec.name, spec.column, spec.column)
+		if err := db.Exec(sql).Error; err != nil {
+			return fmt.Errorf("create peer identity unique index %s: %w", spec.name, err)
+		}
+	}
+	return nil
+}
+
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	if version < customPresetUniqueIndexMigrationVersion ||
 		!db.Migrator().HasTable(&model.CustomPreset{}) ||
@@ -544,7 +608,7 @@ func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 func Migrate(version uint) error {
 	global.Logger.Info("Migrating....", version)
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
-		return db.AutoMigrate(
+		if err := db.AutoMigrate(
 			&model.Version{},
 			&model.User{},
 			&model.UserToken{},
@@ -568,7 +632,10 @@ func Migrate(version uint) error {
 			&model.GithubBuildConfig{},
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},
-		)
+		); err != nil {
+			return err
+		}
+		return ensurePeerIdentityUniqueIndexes(db)
 	})
 	if err != nil {
 		global.Logger.Error("migrate err :=>", err)

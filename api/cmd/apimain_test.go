@@ -353,6 +353,81 @@ func TestMigrateSchemaAndRecordVersionRejectsDuplicateCustomPresetNamesBeforeAut
 	}
 }
 
+func TestMigrateSchemaAndRecordVersionRejectsDuplicatePeerIdentities(t *testing.T) {
+	cases := []struct {
+		name  string
+		seed  []model.Peer
+		valid bool
+	}{
+		{"duplicate-uuid", []model.Peer{{Id: "1001", Uuid: "dup"}, {Id: "1002", Uuid: "dup"}}, false},
+		{"duplicate-id", []model.Peer{{Id: "1001", Uuid: "a"}, {Id: "1001", Uuid: "b"}}, false},
+		{"many-empty-uuids", []model.Peer{{Id: "1001"}, {Id: "1002"}, {Id: "1003"}}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil {
+				t.Fatalf("open sqlite: %v", err)
+			}
+			if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
+				t.Fatalf("create legacy tables: %v", err)
+			}
+			for _, peer := range tc.seed {
+				if err := db.Create(&peer).Error; err != nil {
+					t.Fatalf("seed peer: %v", err)
+				}
+			}
+			migrateCalled := false
+			err = migrateSchemaAndRecordVersion(db, DatabaseVersion, func(db *gorm.DB) error {
+				migrateCalled = true
+				if err := db.AutoMigrate(&model.Peer{}); err != nil {
+					return err
+				}
+				return ensurePeerIdentityUniqueIndexes(db)
+			})
+			if tc.valid {
+				if err != nil {
+					t.Fatalf("migrateSchemaAndRecordVersion() error = %v, want accepted", err)
+				}
+				if !db.Migrator().HasIndex(&model.Peer{}, peerIDUniqueIndex) ||
+					!db.Migrator().HasIndex(&model.Peer{}, peerUUIDUniqueIndex) {
+					t.Fatal("peer identity unique indexes missing after migration")
+				}
+				if err := db.Create(&model.Peer{Id: "2001", Uuid: ""}).Error; err != nil {
+					t.Fatalf("second empty-uuid peer rejected: %v", err)
+				}
+				if err := db.Create(&model.Peer{Id: "2002", Uuid: "u1"}).Error; err != nil {
+					t.Fatalf("seed unique uuid peer: %v", err)
+				}
+				if err := db.Create(&model.Peer{Id: "2003", Uuid: "u1"}).Error; err == nil {
+					t.Fatal("duplicate non-empty peer uuid insert succeeded after migration")
+				}
+				if err := db.Create(&model.Peer{Id: "1001", Uuid: "fresh"}).Error; err == nil {
+					t.Fatal("duplicate non-empty peer id insert succeeded after migration")
+				}
+				// Idempotent re-creation is a no-op.
+				if err := ensurePeerIdentityUniqueIndexes(db); err != nil {
+					t.Fatalf("ensurePeerIdentityUniqueIndexes second run: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, errDuplicatePeerIdentity) {
+				t.Fatalf("migrateSchemaAndRecordVersion() error = %v, want duplicate peer identity error", err)
+			}
+			if migrateCalled {
+				t.Fatal("AutoMigrate ran after peer duplicate preflight failure")
+			}
+			var count int64
+			if err := db.Model(&model.Version{}).Count(&count).Error; err != nil {
+				t.Fatalf("count database versions: %v", err)
+			}
+			if count != 0 {
+				t.Fatalf("database version count = %d, want 0 after duplicate preflight failure", count)
+			}
+		})
+	}
+}
+
 // preUpgradeTipVersion is the DatabaseVersion that `main` carried before this
 // change (283->284 added the branding preflight). An install already at this
 // version is exactly the population the preflight must now reach, so the
@@ -579,11 +654,11 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 		global.Logger, global.Config.App.RequireAdminMFA = oldLogger, oldPolicy
 	})
 	for _, tc := range []struct {
-		name string
-		required bool
-		key string
+		name          string
+		required      bool
+		key           string
 		policyWarning bool
-		keyWarning bool
+		keyWarning    bool
 	}{
 		{"fresh default", false, "", true, true},
 		{"optional with key", false, "test-secret", true, false},
@@ -597,8 +672,8 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 			global.Logger.SetOutput(&output)
 			global.Logger.SetFormatter(&nested.Formatter{
 				TimestampFormat: "[2006-01-02 15:04:05]",
-				NoColors: true,
-				NoFieldsColors: true,
+				NoColors:        true,
+				NoFieldsColors:  true,
 			})
 			global.Config.App.RequireAdminMFA = tc.required
 			logMFAPolicy()

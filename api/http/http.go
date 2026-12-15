@@ -1,33 +1,40 @@
-﻿package http
+package http
 
 import (
 	"github.com/gin-gonic/gin"
-	"rustdesk-server/api/global"
-	"rustdesk-server/api/http/middleware"
-	"rustdesk-server/api/http/router"
 	"github.com/sirupsen/logrus"
 	"net/http"
 	"os"
+	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/http/router"
 	"strings"
 )
+
+// configureTrustedProxies trusts nobody unless a proxy is explicitly
+// configured: Gin's default trusts all proxies, which would let clients
+// spoof ClientIP() (and every limiter/stamp keyed on it) with forwarding
+// headers. Direct TLS (DESKFORGE_DOMAIN) never trusts forwarding headers.
+func configureTrustedProxies(g *gin.Engine) error {
+	if os.Getenv("DESKFORGE_DOMAIN") != "" {
+		return g.SetTrustedProxies(nil)
+	}
+	if trustProxy := strings.TrimSpace(global.Config.Gin.TrustProxy); trustProxy != "" {
+		parts := strings.Split(trustProxy, ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return g.SetTrustedProxies(parts)
+	}
+	return g.SetTrustedProxies(nil)
+}
 
 func ApiInit() {
 	gin.SetMode(global.Config.Gin.Mode)
 	g := gin.New()
 
-	//[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.
-	//Please check https://pkg.go.dev/github.com/gin-gonic/gin#readme-don-t-trust-all-proxies for details.
-	if os.Getenv("DESKFORGE_DOMAIN") != "" {
-		// Direct TLS: do not trust client-supplied forwarding headers.
-		if err := g.SetTrustedProxies(nil); err != nil {
-			panic(err)
-		}
-	} else if global.Config.Gin.TrustProxy != "" {
-		pro := strings.Split(global.Config.Gin.TrustProxy, ",")
-		err := g.SetTrustedProxies(pro)
-		if err != nil {
-			panic(err)
-		}
+	if err := configureTrustedProxies(g); err != nil {
+		panic(err)
 	}
 
 	if global.Config.Gin.Mode == gin.ReleaseMode {
