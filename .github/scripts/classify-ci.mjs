@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// Keep the GitHub push paths-ignore list in sync (checked by tests). These
-// exact patterns are shared by PR classification and latest freshness checks.
+// Keep the GitHub push path filters in sync with this release policy (tested).
+// Metadata is excluded from PR checks; CI-only paths remain checked on PRs.
 export const METADATA_PATHS = [
   "README.md",
   "CHANGELOG.md",
@@ -52,7 +52,7 @@ export function hasImageInputs(paths) {
     (!matches(ciOnlyPaths, path) || (path.startsWith('api/resources/') && path.endsWith('_test.go'))));
 }
 
-// Fetch the current base and reject unknown history. Metadata-only commits
+// Fetch the current base and reject unknown history. Non-image-only commits
 // do not trigger a replacement release, so they must not suppress this one.
 export function releaseCurrent(sha, run = execFileSync) {
   if (!/^[0-9a-f]{40}$/.test(sha || '')) throw new Error('Invalid release SHA');

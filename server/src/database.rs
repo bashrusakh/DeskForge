@@ -70,8 +70,8 @@ impl Database {
 
     async fn create_tables(&self) -> ResultType<()> {
         sqlx::query_file!("schema.sql")
-        .execute(self.pool.get().await?.deref_mut())
-        .await?;
+            .execute(self.pool.get().await?.deref_mut())
+            .await?;
         Ok(())
     }
 

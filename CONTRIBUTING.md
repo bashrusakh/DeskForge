@@ -132,7 +132,9 @@ in repository Settings > Environments; the timer is repository configuration,
 not YAML. No secrets, reviewers or custom protection rules are needed.
 The wait does not allocate a runner; `deployment: false` avoids deployment
 records. If the environment has not been configured, there is no actual delay.
-PR checks and manual dispatch bypass this gate. A newer release cancels the
+PR checks and manual dispatch bypass this gate. Node.js is pinned by
+`.node-version` and the matching Docker image; Renovate maintains the latest
+compatible release. A newer release cancels the
 previous waiting/running release through the existing concurrency group.
 Main releases retain full source checks on the merged commit, then build and test
 each native image by digest with the same smoke contract, before promoting

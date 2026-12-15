@@ -231,3 +231,19 @@ test('Go CI cache is isolated from UI and saved only after full checks', () => {
   assert.ok(go.indexOf('Validate populated Go CI cache') < go.indexOf('Save populated Go CI cache'));
   assert.ok(!ui.includes('go-ci-cache.sh'));
 });
+
+test('native PR and release builds share the same action and smoke contract', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const publish = workflow.split('\n  publish-image-platform:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker?.includes('uses: ./.github/actions/native-image'));
+  assert.ok(docker.includes("publish: 'false'"));
+  assert.ok(publish?.includes('uses: ./.github/actions/native-image'));
+  assert.ok(publish.includes("publish: 'true'"));
+  assert.ok(action.includes("load: ${{ inputs.publish == 'false' }}"));
+  assert.ok(action.includes('push-by-digest=true,name-canonical=true,push=true'));
+  assert.ok(action.includes('docker/scripts/ci-smoke-test.sh'));
+  assert.ok(!action.includes('type=gha'));
+  assert.ok(action.indexOf('Test exact native image') < action.indexOf('Save populated Go Docker caches'));
+});
