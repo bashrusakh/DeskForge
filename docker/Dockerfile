@@ -69,15 +69,10 @@ RUN case "${TARGETARCH}" in \
     esac && \
     if [ -n "${RUST_BUILD_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH="$RUST_BUILD_EPOCH"; \
     elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi && \
-    # Discard both target and host artifacts of local dummy crates (hbb_common
-    # is also a build-dependency). Third-party dependencies remain cached.
-    for dir in target/release "target/$RUST_TARGET/release"; do \
-      rm -rf "$dir"/.fingerprint/hbb_common-* "$dir"/.fingerprint/hbbs-* \
-        "$dir"/build/hbb_common-* "$dir"/build/hbbs-* \
-        "$dir"/deps/libhbb_common-* "$dir"/deps/hbb_common-* \
-        "$dir"/deps/hbbs-* "$dir"/deps/hbbr-* "$dir"/deps/rustdesk_utils-* \
-        "$dir"/hbbs "$dir"/hbbr "$dir"/rustdesk-utils; \
-    done && \
+    # Clean local skeleton packages using Cargo, including host build-dependencies.
+    # Keep third-party dependency artifacts without relying on Cargo's internal layout.
+    cargo clean --release --locked -p hbb_common -p hbbs && \
+    cargo clean --release --locked --target "$RUST_TARGET" -p hbb_common -p hbbs && \
     cargo build --locked --release --target "$RUST_TARGET" --bin hbbs --bin hbbr --bin rustdesk-utils && \
     mkdir -p /build/server/release && \
     cp "/build/server/target/$RUST_TARGET/release/hbbs" /build/server/release/hbbs && \
