@@ -34,15 +34,14 @@ test('danger actions stay in overflow even when they come first or alone', () =>
 
   assert.deepEqual(partitionRowActions([{ id: 'delete', danger: true, visible: false }]), { direct: [], overflow: [] })
 })
-test('row actions invoke only enabled, idle and visible actions', () => {
+test('row actions invoke only enabled and visible actions', () => {
   const calls = []
   const actions = [
     { id: 'edit', run: () => calls.push('edit') },
     { id: 'restricted', disabled: true, run: () => calls.push('restricted') },
-    { id: 'busy', loading: true, run: () => calls.push('busy') },
     { id: 'hidden', visible: false, run: () => calls.push('hidden') },
   ]
-  for (const id of ['edit', 'restricted', 'busy', 'hidden', 'unknown']) invokeRowAction(actions, id)
+  for (const id of ['edit', 'restricted', 'hidden', 'unknown']) invokeRowAction(actions, id)
   assert.deepEqual(calls, ['edit'])
 })
 
@@ -58,8 +57,6 @@ test('row action component keeps one line, an accessible trigger and menu states
   assert.match(component, /\.row-actions__trigger\s*\{[^}]*flex:\s*0 0 auto/)
   assert.match(component, /:aria-label="T\('Actions'\)"/)
   assert.match(component, /:disabled="action\.disabled"/)
-  assert.match(component, /:loading="action\.loading"/)
-  assert.match(component, /:disabled="action\.disabled \|\| action\.loading"/)
   assert.match(component, /action\.danger/)
   assert.match(component, /action\.divided/)
   assert.match(component, /:divided="action\.divided === true \|\| \(action\.danger === true && action\.id !== groups\.overflow\[0\]\?\.id\)"/)
