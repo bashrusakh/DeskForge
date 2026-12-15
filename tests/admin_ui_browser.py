@@ -12,7 +12,7 @@ The static dist directory is served under /admin/ by admin_ui_browser.sh.
 import os
 import re
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 
 BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
@@ -104,13 +104,24 @@ def verify_navigation_modes(page):
             return a.top >= b.top - 1 && a.bottom <= b.bottom + 1
         }""")
         page.set_viewport_size({"width": 1280, "height": 320})
-        page.wait_for_function("""() => {
-            const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
-            const active = wrap?.querySelector('[data-menu-route="ServerConfig"].is-active')
-            if (!active) return false
-            const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
-            return a.height > 0 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
-        }""")
+        try:
+            page.wait_for_function("""() => {
+                const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
+                const active = wrap?.querySelector('[data-menu-route="ServerConfig"].is-active')
+                if (!active) return false
+                const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
+                return a.height > 0 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+            }""")
+        except PlaywrightTimeoutError as error:
+            geometry = page.evaluate("""() => {
+                const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
+                const active = wrap?.querySelector('[data-menu-route="ServerConfig"].is-active')
+                const rect = el => el?.getBoundingClientRect().toJSON()
+                return { viewport: innerHeight, sidebar: rect(document.querySelector('.app-left')),
+                         wrap: rect(wrap), item: rect(active), scroll: wrap?.scrollTop,
+                         scrollHeight: wrap?.scrollHeight, clientHeight: wrap?.clientHeight }
+            }""")
+            raise AssertionError(f"active route not visible after resize: {geometry}") from error
         # Menu-wheel at the boundary must not scroll the page.
         page.evaluate("""() => {
             const spacer = document.createElement('div')
