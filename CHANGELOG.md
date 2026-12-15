@@ -8,7 +8,7 @@ Notable project changes, not release notes. The complete earlier history remains
   with DeskForge's own Vue 3 + TypeScript web client (`web-client-ui`), served
   at `/webclient/ui/` with `/webclient/` redirecting there. Removed the Dart
   bundle, Flutter assets, old JS bridge and their dependencies; the retired
-  service worker is neutralized.
+  Flutter service worker was removed.
 - Added multi-codec WebCodecs video (AV1/VP9/H.264/HEVC/VP8 probe) with
   `supported_decoding` advertisement and OGV VP9 fallback, a typed
   `SessionSink` core seam, and clipboard/chat/worker repairs.
