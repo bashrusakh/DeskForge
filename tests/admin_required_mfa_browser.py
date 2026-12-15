@@ -1,4 +1,5 @@
 """Real admin UI enrollment against a disposable, mandatory-policy CI server."""
+import re
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -101,6 +102,88 @@ def verify_sidebar_scroll(page):
             page.set_viewport_size(original_viewport)
 
 
+
+def verify_navigation_modes(page):
+    original_viewport = page.viewport_size
+    toggle = page.locator(".sidebar-toggle")
+    try:
+        # A short CSS viewport also exercises the space constraints of zoom.
+        page.set_viewport_size({"width": 1280, "height": 400})
+        page.evaluate("location.hash = '#/admin/server/config'")
+        page.wait_for_function("""() => {
+            const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
+            const active = wrap?.querySelector('.el-menu-item.is-active')
+            if (!active || !active.getClientRects().length) return false
+            const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
+            return a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+        }""")
+        # Menu-wheel at the boundary must not scroll the page.
+        page.evaluate("""() => {
+            const spacer = document.createElement('div')
+            spacer.id = 'sidebar-test-page-spacer'
+            spacer.style.height = '200vh'
+            document.querySelector('.app-main').append(spacer)
+            window.scrollTo(0, 0)
+            const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
+            wrap.scrollTop = wrap.scrollHeight
+        }""")
+        wrap = page.locator(".app-left .el-scrollbar__wrap")
+        require(wrap.evaluate("(el) => el.scrollHeight > el.clientHeight"),
+                "short viewport did not overflow menu")
+        require(wrap.evaluate("(el) => getComputedStyle(el).overscrollBehaviorY") == "contain",
+                "menu scroll chaining not contained")
+        box = wrap.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.wheel(0, 600)
+        # Wheel scrolling is asynchronous in Chromium.
+        page.wait_for_timeout(200)
+        require(page.evaluate("window.scrollY") == 0, "menu wheel scrolled document")
+        page.evaluate("document.querySelector('#sidebar-test-page-spacer')?.remove()")
+
+        page.set_viewport_size({"width": 1280, "height": 720})
+        toggle.click()
+        expect(page.locator(".app-left .menus")).to_have_class(
+            re.compile(r"el-menu--collapse"))
+        group = page.locator(".app-left .el-sub-menu__title").first
+        group.hover()
+        popup = page.locator(".el-menu--popup:visible").first
+        expect(popup).to_be_visible()
+        bounds = popup.bounding_box()
+        require(bounds is not None and bounds["x"] >= 0 and
+                bounds["x"] + bounds["width"] <= 1281,
+                "collapsed submenu outside viewport")
+        # Switching to mobile must not carry the desktop collapsed state.
+        page.set_viewport_size({"width": 390, "height": 500})
+        expect(page.locator(".app-left")).not_to_be_visible()
+        toggle.click()
+        drawer = page.locator(".mobile-nav-drawer")
+        expect(drawer).to_be_visible()
+        expect(drawer.locator(".menus")).not_to_have_class(
+            re.compile(r"el-menu--collapse"))
+        metrics = drawer.evaluate("""el => {
+            const body = el.querySelector('.el-drawer__body')
+            const wrap = el.querySelector('.el-scrollbar__wrap')
+            return { outer: body.scrollHeight - body.clientHeight,
+                     menu: wrap.scrollHeight - wrap.clientHeight,
+                     height: wrap.clientHeight }
+        }""")
+        require(metrics["outer"] <= 1 and metrics["height"] > 0,
+                f"mobile drawer has outer scroll or missing menu: {metrics}")
+        # Close using Escape and return to normal desktop state.
+        page.keyboard.press("Escape")
+        expect(drawer).not_to_be_visible()
+        page.set_viewport_size({"width": 1280, "height": 720})
+        expect(page.locator(".app-left")).to_be_visible()
+        toggle.click()
+        expect(page.locator(".app-left .menus")).not_to_have_class(
+            re.compile(r"el-menu--collapse"))
+        page.evaluate("location.hash = '#/dashboard'")
+    finally:
+        page.evaluate("document.querySelector('#sidebar-test-page-spacer')?.remove()")
+        if original_viewport:
+            page.set_viewport_size(original_viewport)
+
+
 def main():
     with sync_playwright() as playwright, playwright.chromium.launch(
         args=["--ignore-certificate-errors-spki-list=" + CERT_SPKI]
@@ -176,6 +259,7 @@ def main():
                                    arg=token)
             page.wait_for_function("location.hash.startsWith('#/dashboard')")
             verify_sidebar_scroll(page)
+            verify_navigation_modes(page)
             headers = {"api-token": token}
             status = envelope(context.request.get(BASE + "/api/admin/user/2fa", headers=headers),
                               "required MFA status")
