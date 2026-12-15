@@ -83,6 +83,8 @@ func (ct *Peer) Create(c *gin.Context) {
 // @Param hostname query string false "Hostname filter"
 // @Param alias query string false "Alias filter"
 // @Param group_id query int false "Device group ID; 0 means ungrouped"
+// @Param match_state query int false "Projection match state: 0 unreconciled, 1 matched, 2 quarantined"
+// @Param assignment_state query int false "Assignment state: 0 none, 1 unverified legacy assignment (not a permission), 2 verified"
 // @Param uuids query string false "uuids "
 // @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
@@ -132,6 +134,12 @@ func (ct *Peer) List(c *gin.Context) {
 		}
 		if query.GroupId != nil {
 			tx.Where("group_id = ?", *query.GroupId)
+		}
+		if query.MatchState != nil {
+			tx.Where("match_state = ?", *query.MatchState)
+		}
+		if query.AssignmentState != nil {
+			tx.Where("assignment_state = ?", *query.AssignmentState)
 		}
 		tx.Clauses(order)
 	})

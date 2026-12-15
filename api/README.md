@@ -198,7 +198,21 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **287** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **288** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+288 derives the peer GUID projection from HBBS registrations and records each row's
+match/assignment state; it runs once, only on the upgrade that crosses 288, after
+AutoMigrate and before the version row is recorded, requires HBBS to be reachable when
+peer rows exist, and never automatically merges or deletes ambiguous rows. HBBS paging
+is not a snapshot: the reported total is compared across pages and a change aborts the
+migration retryably, but a concurrent delete+insert with an unchanged total can still
+shift a window; affected rows are only quarantined, never falsely matched.
+`assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment
+(not a permission), 2 = verified (only an explicit authoritative action sets it).
+Unverified assignments are not permissions: ACL must also require a matched
+registration (`guid` non-NULL, `match_state` matched) before considering any assignment
+state, so a quarantined row is denied regardless. The admin peer list accepts
+`match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL
+activation review is a later gated stage. Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
 preset provenance snapshots; 285 validates existing branding fields before migration;
 286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration.
