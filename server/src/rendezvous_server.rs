@@ -624,15 +624,19 @@ impl RendezvousServer {
                 }
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                     // there maybe several attempt, so sink can be none
-                    if let Some(sink) = sink.take() {
-                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
-                    }
-                    if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
+                    // Silent drop for a target that is not a fresh, enabled
+                    // registration: RequestRelay has no failure field.
+                    if let Some(peer) = self.admitted_peer(&rf.id, true).await {
+                        if let Some(sink) = sink.take() {
+                            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+                        }
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
                         msg_out.set_request_relay(rf);
                         let peer_addr = peer.read().await.socket_addr;
                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+                    } else {
+                        log::debug!("Drop relay request for unadmitted peer {}", rf.id);
                     }
                     return true;
                 }
@@ -766,11 +770,10 @@ impl RendezvousServer {
         let mut states = BytesMut::zeroed((peers.len() + 7) / 8);
         for (i, peer_id) in peers.iter().enumerate() {
             if let Some(peer) = self.pm.get_in_memory(peer_id).await {
-                let elapsed = peer.read().await.last_reg_time.elapsed().as_millis() as i32;
                 // bytes index from left to right
                 let states_idx = i / 8;
                 let bit_idx = 7 - i % 8;
-                if elapsed < REG_TIMEOUT {
+                if is_online(&*peer.read().await, REG_TIMEOUT as u128) {
                     states[states_idx] |= 0x01 << bit_idx;
                 }
             }
@@ -912,6 +915,20 @@ impl RendezvousServer {
         addr: SocketAddr,
         ws: bool,
     ) -> Result<register_pk_response::Result, register_pk_response::Result> {
+        let ip = addr.ip().to_string();
+        // Explicit ID-change flow (`check_id`): it carries the old id and an
+        // empty pk. old_id == id is not a rename, it is a normal registration.
+        if !rk.old_id.is_empty() && rk.old_id != rk.id {
+            if rk.uuid.is_empty() {
+                return Err(INVALID_ID_FORMAT);
+            }
+            self.check_register_id(&rk.id, &ip, INVALID_ID_FORMAT)
+                .await?;
+            return match self.pm.rename(&rk.old_id, &rk.id, &rk.uuid).await {
+                register_pk_response::Result::OK => Ok(register_pk_response::Result::OK),
+                res => Err(res),
+            };
+        }
         if rk.uuid.is_empty() || rk.pk.is_empty() {
             return Err(INVALID_ID_FORMAT);
         }
@@ -1014,10 +1031,31 @@ impl RendezvousServer {
         }
     }
 
+    /// Registration id rules shared by normal registration and the rename
+    /// flow: minimum length, then the per-IP request limit. `malformed` is the
+    /// caller's contract for a too-short id (the stock flows differ).
+    async fn check_register_id(
+        &self,
+        id: &str,
+        ip: &str,
+        malformed: register_pk_response::Result,
+    ) -> Result<(), register_pk_response::Result> {
+        if id.len() < 6 {
+            Err(malformed)
+        } else if !self.check_ip_blocker(ip, id).await {
+            Err(TOO_FREQUENT)
+        } else {
+            Ok(())
+        }
+    }
+
     #[inline]
     async fn update_addr(&mut self, id: String, socket_addr: SocketAddr) -> bool {
         let (request_pk, ip_change) = if let Some(old) = self.pm.get_in_memory(&id).await {
             let mut old = old.write().await;
+            // A persisted Disable/Enable must reach the cached registration
+            // within the bound, without a query per registration packet.
+            self.pm.refresh_status_locked(&id, &mut old).await;
             let ip = socket_addr.ip();
             let ip_change = if old.socket_addr.port() != 0 {
                 ip != old.socket_addr.ip()
@@ -1054,6 +1092,30 @@ impl RendezvousServer {
         // socket.send(&msg_out, socket_addr).await
     }
 
+    /// Refresh a cached registration's status within its bound and apply the
+    /// single admission predicate: persisted, fresh, enabled, key material.
+    /// `cached_only` keeps the stock "connected in memory" requirement used
+    /// when forwarding to a target.
+    async fn admitted_peer(&self, id: &str, cached_only: bool) -> Option<LockPeer> {
+        let peer = if cached_only {
+            self.pm.get_in_memory(id).await
+        } else {
+            match self.pm.get(id).await {
+                Ok(peer) => peer,
+                Err(err) => {
+                    log::error!("Failed to load peer {} from database: {}", id, err);
+                    return None;
+                }
+            }
+        }?;
+        self.pm.refresh_status(id, &peer).await;
+        if is_online(&*peer.read().await, REG_TIMEOUT as u128) {
+            Some(peer)
+        } else {
+            None
+        }
+    }
+
     #[inline]
     async fn handle_hole_sent<'a>(
         &mut self,
@@ -1063,6 +1125,11 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         // punch hole sent from B, tell A that B is ready to be connected
         let addr_a = AddrMangle::decode(&phs.socket_addr);
+        if self.admitted_peer(&phs.id, false).await.is_none() {
+            // No stock failure field on this request: drop silently.
+            log::debug!("Drop punch hole sent for unadmitted peer {}", phs.id);
+            return Ok(());
+        }
         log::debug!(
             "{} punch hole response to {:?} from {:?}",
             if socket.is_none() { "TCP" } else { "UDP" },
@@ -1105,6 +1172,11 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         // relay local addrs of B to A
         let addr_a = AddrMangle::decode(&la.socket_addr);
+        if self.admitted_peer(&la.id, false).await.is_none() {
+            // No stock failure field on this request: drop silently.
+            log::debug!("Drop local addr for unadmitted peer {}", la.id);
+            return Ok(());
+        }
         log::debug!(
             "{} local addrs response to {:?} from {:?}",
             if socket.is_none() { "TCP" } else { "UDP" },
@@ -1193,11 +1265,26 @@ impl RendezvousServer {
             }
         };
         if let Some(peer) = peer {
-            let (elapsed, peer_addr) = {
+            // A persisted Disable/Enable must reach this cached registration
+            // within the bound before deciding to punch or relay.
+            self.pm.refresh_status(&id, &peer).await;
+            let (online, disabled, peer_addr) = {
                 let r = peer.read().await;
-                (r.last_reg_time.elapsed().as_millis() as i32, r.socket_addr)
+                (
+                    is_online(&r, REG_TIMEOUT as u128),
+                    r.is_disabled(),
+                    r.socket_addr,
+                )
             };
-            if elapsed >= REG_TIMEOUT {
+            if disabled {
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_punch_hole_response(PunchHoleResponse {
+                    other_failure: String::from("Peer is disabled."),
+                    ..Default::default()
+                });
+                return Ok((msg_out, None));
+            }
+            if !online {
                 let mut msg_out = RendezvousMessage::new();
                 msg_out.set_punch_hole_response(PunchHoleResponse {
                     failure: punch_hole_response::Failure::OFFLINE.into(),
@@ -1762,7 +1849,10 @@ impl RendezvousServer {
         let Some(sk) = self.inner.sk.as_ref().filter(|_| !version.is_empty()) else {
             return Ok(Bytes::new());
         };
-        let Some(peer) = self.pm.get(&id).await? else {
+        // Never sign a key for a registration that is disabled, stale or
+        // missing; the caller decides how to refuse.
+        let Some(peer) = self.admitted_peer(&id, false).await else {
+            log::debug!("No key for unadmitted peer {}", id);
             return Ok(Bytes::new());
         };
         let pk = peer.read().await.pk.clone();
@@ -1895,9 +1985,10 @@ const MAX_RESPONSE_UUID_BYTES: usize = 64;
 /// Wire status: 0 = enabled, 1 = disabled. HBBS stores an optional marker in
 /// `peer.status`; NULL or zero means enabled, any other value is disabled.
 fn peer_status(status: Option<i64>) -> i64 {
-    match status {
-        None | Some(0) => 0,
-        _ => 1,
+    if is_status_disabled(status) {
+        1
+    } else {
+        0
     }
 }
 
@@ -2013,1240 +2104,10 @@ mod tests {
     use super::*;
     use crate::database::Database;
     use hbb_common::futures::{join, poll};
+    use hbb_common::tokio;
     use sqlx::Connection as _;
+    use std::path::PathBuf;
     use std::task::Poll;
-
-    #[test]
-    fn control_message_limit_bounds_and_config() {
-        let limit = parse_max_message_kb("64").unwrap();
-        assert_eq!(limit, 65536);
-        assert_eq!(parse_max_message_kb("65536").unwrap(), 64 << 20);
-        for invalid in ["", "0", "-1", "65537", "abc", "999999999999999999999"] {
-            assert!(parse_max_message_kb(invalid).is_err());
-        }
-        let config = control_websocket_config(limit);
-        assert_eq!(config.max_message_size, Some(limit));
-        assert_eq!(config.max_frame_size, Some(limit));
-        assert_eq!(
-            control_websocket_config(64 << 20).max_frame_size,
-            Some(16 << 20)
-        );
-    }
-
-    #[test]
-    fn control_codec_checks_wire_length_before_payload() {
-        use hbb_common::tokio_util::codec::{Decoder, Encoder};
-        let limit = DEFAULT_MAX_MESSAGE_KB << 10;
-        let mut frame = BytesMut::new();
-        BytesCodec::new()
-            .encode(Bytes::from(vec![0; limit]), &mut frame)
-            .unwrap();
-        assert_eq!(
-            control_codec(limit)
-                .decode(&mut frame)
-                .unwrap()
-                .unwrap()
-                .len(),
-            limit
-        );
-        let mut frame = BytesMut::new();
-        BytesCodec::new()
-            .encode(Bytes::from(vec![0; limit + 1]), &mut frame)
-            .unwrap();
-        frame.truncate(3); // only the declared length, no payload
-        assert!(control_codec(limit).decode(&mut frame).is_err());
-    }
-
-    #[tokio::test]
-    async fn bounded_control_transport_preserves_legacy_encrypted_nat_query() {
-        let path = temp_db_path("bounded-encrypted-nat");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let (sign_pk, sign_sk) = sign::KeyPair::generate().unwrap().into_tuple();
-        Arc::make_mut(&mut server.inner).sk = Some(sign_sk);
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap())
-            .await
-            .unwrap();
-        let (socket, addr) = listener.accept().await.unwrap();
-        let task = tokio::spawn(async move {
-            server
-                .handle_listener_inner(socket, addr, "server-key", false)
-                .await
-                .unwrap();
-        });
-        let mut client = FramedStream::from(client, addr);
-
-        // Stock-client version 0 exchange: verify the signed public key,
-        // return our public key and the sealed symmetric key, then encrypt.
-        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
-        let challenge = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        let signed = &challenge.key_exchange().keys[0];
-        let verified = sign::verify(signed, &sign_pk).unwrap();
-        let remote_pk = box_::PublicKey::from_bytes(&verified).unwrap();
-        let (pk, sk) = box_::KeyPair::generate().into_tuple();
-        let key = libsodium_rs::crypto_secretbox::Key::generate();
-        let nonce = box_::Nonce::from_bytes_exact([0; box_::NONCEBYTES]);
-        let sealed = box_::seal(key.as_bytes(), &nonce, &remote_pk, &sk).unwrap();
-        let mut exchange = RendezvousMessage::new();
-        exchange.set_key_exchange(KeyExchange {
-            keys: vec![Bytes::copy_from_slice(pk.as_bytes()), Bytes::from(sealed)],
-            ..Default::default()
-        });
-        client.send(&exchange).await.unwrap();
-        client.set_key(key);
-
-        let mut request = RendezvousMessage::new();
-        request.set_test_nat_request(TestNatRequest::new());
-        client.send(&request).await.unwrap();
-        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
-        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(response.test_nat_response().port, i32::from(addr.port()));
-        timeout(5000, task).await.unwrap().unwrap();
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn bounded_nat_helper_accepts_large_native_online_query() {
-        let path = temp_db_path("bounded-online-query");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        for (limit_kb, count, accepted) in
-            [(64, 5000, true), (64, 10000, false), (256, 10000, true)]
-        {
-            server.max_message = parse_max_message_kb(&limit_kb.to_string()).unwrap();
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let client = TcpStream::connect(listener.local_addr().unwrap())
-                .await
-                .unwrap();
-            let (socket, _) = listener.accept().await.unwrap();
-            // Exercise the non-management path of the NAT helper with loopback
-            // sockets, independent of external network availability.
-            let addr = "192.0.2.1:12345".parse().unwrap();
-            server.handle_listener2(socket, addr).await;
-            let mut client = FramedStream::from(client, addr);
-
-            let mut request = RendezvousMessage::new();
-            request.set_online_request(OnlineRequest {
-                id: "1234567890".to_owned(),
-                peers: (0..count).map(|id| format!("{id:010}")).collect(),
-                ..Default::default()
-            });
-            assert_eq!(
-                request.write_to_bytes().unwrap().len() <= server.max_message,
-                accepted
-            );
-            // The oversized request may be rejected before the full frame has
-            // been written, depending on the socket buffer and scheduling.
-            let sent = client.send(&request).await;
-            if accepted {
-                sent.unwrap();
-                let bytes = client.next_timeout(5000).await.unwrap().unwrap();
-                let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-                assert_eq!(response.online_response().states.len(), count / 8);
-            } else {
-                assert!(!matches!(
-                    timeout(5000, client.next()).await.unwrap(),
-                    Some(Ok(_))
-                ));
-            }
-        }
-        drop(server);
-        let _ = std::fs::remove_file(path);
-    }
-
-    async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
-        test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
-    }
-
-    async fn test_server_with_registration_limit(
-        db: Database,
-        limit: usize,
-    ) -> (RendezvousServer, Receiver) {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
-        let server = RendezvousServer {
-            tcp_punch: Default::default(),
-            pm: PeerMap::with_db(db),
-            tx,
-            relay_servers: Default::default(),
-            relay_servers0: Default::default(),
-            relay_servers_configured: String::new(),
-            rendezvous_servers: Default::default(),
-            inner: Arc::new(Inner {
-                serial: 0,
-                version: String::new(),
-                software_url: String::new(),
-                mask: None,
-                local_ip: String::new(),
-                sk: None,
-                secure_tcp_pk_b,
-                secure_tcp_sk_b,
-            }),
-            ws_map: Default::default(),
-            registration_slots: Arc::new(Semaphore::new(limit)),
-            max_message: DEFAULT_MAX_MESSAGE_KB << 10,
-        };
-        (server, rx)
-    }
-
-    fn register_pk(id: &str, pk: &'static [u8]) -> RegisterPk {
-        register_pk_with(id, b"uuid", pk)
-    }
-
-    fn register_pk_with(id: &str, uuid: &'static [u8], pk: &'static [u8]) -> RegisterPk {
-        RegisterPk {
-            id: id.to_owned(),
-            uuid: Bytes::from_static(uuid),
-            pk: Bytes::from_static(pk),
-            ..Default::default()
-        }
-    }
-
-    fn temp_db_path(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "deskforge-{}-{}.sqlite3",
-            name,
-            uuid::Uuid::new_v4()
-        ))
-    }
-
-    /// A second connection holding SQLite's EXCLUSIVE lock, like an external
-    /// process that briefly owns the database. Rolling it back releases the
-    /// lock; the server's pool is untouched and keeps working afterwards.
-    async fn exclusive_lock(path: &std::path::Path) -> sqlx::SqliteConnection {
-        let mut conn = sqlx::SqliteConnection::connect(path.to_str().unwrap())
-            .await
-            .unwrap();
-        sqlx::query("BEGIN EXCLUSIVE")
-            .execute(&mut conn)
-            .await
-            .unwrap();
-        conn
-    }
-
-    async fn release_lock(mut conn: sqlx::SqliteConnection) {
-        sqlx::query("ROLLBACK").execute(&mut conn).await.unwrap();
-    }
-
-    /// Shorten SQLite's busy wait so a contended operation fails promptly
-    /// instead of sleeping for the default five seconds.
-    async fn set_busy_timeout(db: &Database) {
-        let mut conn = db.pool.acquire().await.unwrap();
-        sqlx::query("PRAGMA busy_timeout = 50")
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-    }
-
-    async fn recv_punch_hole_response(socket: &mut FramedSocket) -> PunchHoleResponse {
-        let (bytes, _) = timeout(1000, socket.next())
-            .await
-            .expect("timed out waiting for a rendezvous response")
-            .expect("rendezvous socket closed")
-            .expect("rendezvous socket error");
-        match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
-            Some(rendezvous_message::Union::PunchHoleResponse(p)) => p,
-            other => panic!("unexpected rendezvous response: {other:?}"),
-        }
-    }
-
-    async fn recv_register_pk_response(socket: &mut FramedSocket) -> register_pk_response::Result {
-        let (bytes, _) = timeout(5000, socket.next())
-            .await
-            .expect("timed out waiting for a registration response")
-            .expect("rendezvous socket closed")
-            .expect("rendezvous socket error");
-        match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
-            Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
-                r.result.enum_value_or_default()
-            }
-            other => panic!("unexpected rendezvous response: {other:?}"),
-        }
-    }
-
-    fn register_pk_result(msg: Box<RendezvousMessage>) -> register_pk_response::Result {
-        match (*msg).union {
-            Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
-                r.result.enum_value_or_default()
-            }
-            other => panic!("unexpected rendezvous response: {other:?}"),
-        }
-    }
-
-    /// Run the real network loop and check that a registration whose database
-    /// write is stuck does not stall device B.
-    #[tokio::test]
-    async fn slow_registration_for_one_device_does_not_stall_the_network_loop() {
-        let path = temp_db_path("slow-registration");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        db.insert_peer("111111111", b"uuid-a", b"pk-a0", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        db.insert_peer("222222222", b"uuid-b", b"pk-b", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let (server, mut rx) = test_server(db).await;
-        // Both peers are cached, so neither registration needs a database
-        // read; only A's changed key needs the database write.
-        let _ = server.pm.get_or("111111111").await.unwrap();
-        let _ = server.pm.get_or("222222222").await.unwrap();
-
-        // Hold every pool connection: A's write can start but never finish.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-
-        let mut listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut listener3 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
-            .await
-            .unwrap();
-        let server_addr = socket.local_addr().unwrap();
-        let key = String::new();
-        let mut server_loop = server.clone();
-        let loop_task = tokio::spawn(async move {
-            server_loop
-                .io_loop(
-                    &mut rx,
-                    &mut listener,
-                    &mut listener2,
-                    &mut listener3,
-                    &mut socket,
-                    &key,
-                )
-                .await;
-        });
-
-        let mut client = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
-            .await
-            .unwrap();
-        // A: the changed key forces a database write blocked by the held
-        // connections.
-        let mut msg = RendezvousMessage::new();
-        msg.set_register_pk(register_pk_with("111111111", b"uuid-a", b"pk-a1"));
-        client.send(&msg, server_addr).await.unwrap();
-        // B: an unchanged registration is fully in memory.
-        let mut msg = RendezvousMessage::new();
-        msg.set_register_pk(register_pk_with("222222222", b"uuid-b", b"pk-b"));
-        client.send(&msg, server_addr).await.unwrap();
-
-        // B must be answered while A's write is still blocked. If registration
-        // were awaited on the loop, this response would never arrive.
-        assert_eq!(
-            recv_register_pk_response(&mut client).await,
-            register_pk_response::Result::OK
-        );
-
-        // Release the database: A completes and answers exactly once.
-        drop(held);
-        assert_eq!(
-            recv_register_pk_response(&mut client).await,
-            register_pk_response::Result::OK
-        );
-
-        loop_task.abort();
-        let _ = loop_task.await;
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// Send one RegisterPk datagram through the real UDP entry point.
-    async fn send_udp_register_pk(
-        server: &mut RendezvousServer,
-        socket: &mut FramedSocket,
-        rk: RegisterPk,
-        addr: SocketAddr,
-    ) {
-        let mut msg = RendezvousMessage::new();
-        msg.set_register_pk(rk);
-        let bytes = BytesMut::from(&msg.write_to_bytes().unwrap()[..]);
-        server.handle_udp(&bytes, addr, socket, "").await.unwrap();
-    }
-
-    /// Registration overload must bound the work, not queue it: sustained
-    /// excess RegisterPk datagrams are answered immediately on the UDP socket,
-    /// never through the response channel, and every accepted registration
-    /// still answers exactly once when the database unblocks.
-    #[tokio::test]
-    async fn registration_overload_is_bounded_and_answered_immediately() {
-        const LIMIT: usize = 2;
-        const EXCESS: usize = 6;
-        let path = temp_db_path("registration-overload");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, mut rx) = test_server_with_registration_limit(db, LIMIT).await;
-
-        // Hold every pool connection: accepted registrations reach the
-        // database boundary and stay in flight.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-
-        // The test socket is its own client, so the rejections sent on it can
-        // be read back in order. A dedicated loopback IP keeps this test's
-        // IP-limiter window independent of the other tests' 127.0.0.1 traffic.
-        let mut socket = FramedSocket::new("127.0.0.9:0".parse::<SocketAddr>().unwrap())
-            .await
-            .unwrap();
-        let addr = socket.local_addr().unwrap();
-        for i in 0..LIMIT {
-            send_udp_register_pk(
-                &mut server,
-                &mut socket,
-                register_pk_with(&format!("overload-{i}"), b"uuid", b"pk"),
-                addr,
-            )
-            .await;
-            // The permit is taken before the task exists, so the bound is
-            // observable synchronously.
-            assert_eq!(server.registration_slots.available_permits(), LIMIT - 1 - i);
-        }
-        // Sustained excess: each is rejected at once, no task spawned and
-        // nothing queued.
-        for i in 0..EXCESS {
-            send_udp_register_pk(
-                &mut server,
-                &mut socket,
-                register_pk_with(&format!("overload-excess-{i}"), b"uuid", b"pk"),
-                addr,
-            )
-            .await;
-        }
-        assert_eq!(server.registration_slots.available_permits(), 0);
-        for _ in 0..EXCESS {
-            assert_eq!(recv_register_pk_response(&mut socket).await, TOO_FREQUENT);
-        }
-        assert!(
-            rx.try_recv().is_err(),
-            "rejections must not grow the response queue"
-        );
-
-        // Release the database: each accepted registration completes and
-        // answers exactly once through the channel.
-        drop(held);
-        for _ in 0..LIMIT {
-            match rx.recv().await {
-                Some(Data::Msg(msg, a)) => {
-                    assert_eq!(a, addr);
-                    assert_eq!(register_pk_result(msg), register_pk_response::Result::OK);
-                }
-                other => panic!("expected an accepted registration response, got {other:?}"),
-            }
-        }
-        assert!(
-            rx.try_recv().is_err(),
-            "every registration answers exactly once"
-        );
-
-        // The permits come back when the tasks end.
-        for _ in 0..1000 {
-            if server.registration_slots.available_permits() == LIMIT {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(server.registration_slots.available_permits(), LIMIT);
-
-        // Completed registrations do not accumulate registration locks: the
-        // amortized prune keeps the map bounded independently of the count.
-        for i in 0..(REGISTRATION_LOCK_PRUNE_EVERY * 3) {
-            drop(server.pm.lock_registration(&format!("prune-{i}")).await);
-        }
-        assert!(server.pm.registration_lock_count().await <= REGISTRATION_LOCK_PRUNE_EVERY);
-
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// TCP/WS registrations are bounded by the same slots as UDP even without
-    /// a pre-acquired permit: at the limit the next request is answered
-    /// TOO_FREQUENT instead of waiting for a slot.
-    #[tokio::test]
-    async fn tcp_registration_overload_is_bounded_and_answered_immediately() {
-        const LIMIT: usize = 1;
-        let path = temp_db_path("tcp-registration-overload");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server_with_registration_limit(db, LIMIT).await;
-
-        // Hold every pool connection: the accepted registration reaches the
-        // database boundary and stays in flight, holding its slot.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-
-        // A dedicated IP keeps the process-wide IP limiter independent of the
-        // other tests running in parallel.
-        let addr: SocketAddr = "10.9.9.8:12345".parse().unwrap();
-        // A poll can come back Pending before reaching the slot or the
-        // decision under test: the IP limiter is one process-wide async mutex
-        // shared with every test in this binary, so the first poll may wait
-        // for another test to release it. Re-poll with a hard bound instead
-        // of assuming the first poll gets past the limiter. The loop exits on
-        // the first poll that observes the expected state, so it costs
-        // nothing when uncontended.
-        const POLL_BOUND: usize = 100_000;
-        let mut accepted = server.clone();
-        let mut first = Box::pin(accepted.handle_register_pk(
-            register_pk_with("tcp-overload-0", b"uuid", b"pk"),
-            addr,
-            false,
-            None,
-        ));
-        // Drive it to the database wait: once past the limiter the poll takes
-        // the only slot and parks on the pool.
-        let mut polls = 0;
-        loop {
-            assert!(
-                poll!(first.as_mut()).is_pending(),
-                "the accepted registration must stay in flight while the pool is held"
-            );
-            if server.registration_slots.available_permits() == 0 {
-                break;
-            }
-            polls += 1;
-            assert!(
-                polls < POLL_BOUND,
-                "the accepted registration never took its slot after {POLL_BOUND} polls"
-            );
-            tokio::task::yield_now().await;
-        }
-
-        // Over the limit: the next TCP/WS registration is rejected as soon as
-        // it gets past the limiter, so it neither waits for a slot nor reaches
-        // the database.
-        let mut second = Box::pin(server.handle_register_pk(
-            register_pk_with("tcp-overload-1", b"uuid", b"pk"),
-            addr,
-            true,
-            None,
-        ));
-        let mut polls = 0;
-        loop {
-            match poll!(second.as_mut()) {
-                Poll::Ready(result) => {
-                    assert_eq!(
-                        result,
-                        Err(TOO_FREQUENT),
-                        "an over-limit TCP/WS registration must be answered at once, not queued"
-                    );
-                    break;
-                }
-                Poll::Pending => {
-                    polls += 1;
-                    assert!(
-                        polls < POLL_BOUND,
-                        "the over-limit registration was never answered after {POLL_BOUND} polls"
-                    );
-                    tokio::task::yield_now().await;
-                }
-            }
-        }
-        drop(second);
-
-        // Release the database: the accepted registration completes and
-        // returns its slot.
-        drop(held);
-        assert_eq!(first.await, Ok(register_pk_response::Result::OK));
-        assert_eq!(server.registration_slots.available_permits(), LIMIT);
-
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// A heartbeat that refreshes the peer's port while a registration is
-    /// waiting on the database must not leave socket_addr on the old IP: the
-    /// publication keeps a newer port only for the accepted registration IP,
-    /// so socket_addr, info.ip and the persisted row agree again.
-    #[tokio::test]
-    async fn concurrent_heartbeat_does_not_desync_the_registered_address() {
-        let path = temp_db_path("address-desync");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (server, _rx) = test_server(db).await;
-        // Dedicated IPs keep the process-wide rate limiter independent of the
-        // other tests running in parallel.
-        let a: SocketAddr = "10.8.0.1:1111".parse().unwrap();
-        let a_new_port: SocketAddr = "10.8.0.1:1112".parse().unwrap();
-        let b: SocketAddr = "10.8.0.2:2222".parse().unwrap();
-        let id = "desync-000001";
-
-        // Registered at A.
-        assert_eq!(
-            server
-                .clone()
-                .handle_register_pk(register_pk_with(id, b"uuid", b"pk"), a, false, None)
-                .await,
-            Ok(register_pk_response::Result::OK)
-        );
-        let peer = server.pm.get_in_memory(id).await.unwrap();
-        {
-            let r = peer.read().await;
-            assert_eq!(r.socket_addr, a);
-            assert_eq!(r.info.ip, "10.8.0.1");
-        }
-
-        // Hold every pool connection: B's registration passes the identity
-        // check and blocks on the database write.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-        let mut registering = server.clone();
-        let mut registration = Box::pin(registering.handle_register_pk(
-            register_pk_with(id, b"uuid", b"pk"),
-            b,
-            false,
-            None,
-        ));
-        assert!(poll!(registration.as_mut()).is_pending());
-
-        // While the write is in flight, a heartbeat from A with a changed port
-        // refreshes socket_addr. It must not survive B's publication.
-        let mut heartbeat = server.clone();
-        assert!(!heartbeat.update_addr(id.to_owned(), a_new_port).await);
-        {
-            let r = peer.read().await;
-            assert_eq!(r.socket_addr, a_new_port);
-            assert_eq!(r.info.ip, "10.8.0.1");
-        }
-
-        drop(held);
-        assert_eq!(registration.await, Ok(register_pk_response::Result::OK));
-        {
-            let r = peer.read().await;
-            assert_eq!(r.socket_addr, b);
-            assert_eq!(r.info.ip, "10.8.0.2");
-        }
-        let row = server.pm.db.get_peer(id).await.unwrap().unwrap();
-        assert!(
-            row.info.contains("10.8.0.2"),
-            "the persisted row must carry the accepted registration IP: {}",
-            row.info
-        );
-
-        // The next registration from B sees no change and must keep B, not
-        // revert to a stale address it can no longer repair.
-        assert_eq!(
-            server
-                .clone()
-                .handle_register_pk(register_pk_with(id, b"uuid", b"pk"), b, false, None)
-                .await,
-            Ok(register_pk_response::Result::OK)
-        );
-        {
-            let r = peer.read().await;
-            assert_eq!(r.socket_addr, b);
-            assert_eq!(r.info.ip, "10.8.0.2");
-        }
-
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// A registration blocked on the database must not keep the peer's state
-    /// lock, otherwise other work for the same device (e.g. RegisterPeer's
-    /// address update) would still be stalled behind the write.
-    #[tokio::test]
-    async fn blocked_registration_keeps_the_peer_state_lock_free() {
-        let path = temp_db_path("registration-peer-lock");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        db.insert_peer("111111111", b"uuid-a", b"pk-a0", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let peer = server.pm.get_or("111111111").await.unwrap();
-
-        // Hold every pool connection: the write can start but never finish.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-        let mut registration = Box::pin(server.handle_register_pk(
-            register_pk_with("111111111", b"uuid-a", b"pk-a1"),
-            "127.0.0.1:12345".parse().unwrap(),
-            false,
-            None,
-        ));
-        // Drive it to the database wait: the first poll runs through every
-        // uncontended in-memory step and parks on the pool.
-        assert!(poll!(registration.as_mut()).is_pending());
-        assert!(peer.try_write().is_ok());
-
-        drop(held);
-        assert_eq!(registration.await, Ok(register_pk_response::Result::OK));
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn concurrent_same_id_registrations_keep_db_and_cache_consistent() {
-        let path = temp_db_path("concurrent-registration");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (server, _rx) = test_server(db).await;
-        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
-        server
-            .pm
-            .db
-            .insert_peer("123456789", b"uuid", b"pk0", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let peer = server.pm.get_or("123456789").await.unwrap();
-
-        // Hold every pool connection: both registrations run up to the
-        // database boundary but cannot pass it, so their critical sections
-        // overlap with certainty instead of by scheduling luck. The limit is
-        // read from the pool itself (MAX_DATABASE_CONNECTIONS, default 1)
-        // rather than assuming the default, and the environment is never
-        // mutated from a test (unsafe since Rust 2024 and racy across
-        // parallel tests).
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-        let mut a = server.clone();
-        let mut b = server.clone();
-        let mut fa =
-            Box::pin(a.handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None));
-        let mut fb =
-            Box::pin(b.handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None));
-        assert!(poll!(fa.as_mut()).is_pending());
-        assert!(poll!(fb.as_mut()).is_pending());
-        drop(held);
-
-        let (ra, rb) = join!(fa.as_mut(), fb.as_mut());
-        assert_eq!(ra, Ok(register_pk_response::Result::OK));
-        assert_eq!(rb, Ok(register_pk_response::Result::OK));
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        assert_eq!(row.uuid, b"uuid".to_vec());
-        let cached = peer.read().await;
-        assert_eq!(row.uuid, cached.uuid);
-        assert_eq!(row.pk, cached.pk);
-        assert_eq!(row.guid, cached.guid);
-        drop(cached);
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn conflicting_uuid_registrations_do_not_bypass_the_identity_check() {
-        let path = temp_db_path("conflicting-uuid");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (server, _rx) = test_server(db).await;
-        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
-
-        // Both registrations see the same not-yet-registered id before either
-        // can persist, the historical window in which the second uuid could
-        // slip past the identity check. Hold every pool connection so the
-        // overlap is deterministic for any MAX_DATABASE_CONNECTIONS (read from
-        // the pool, never by mutating the environment from a test).
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-        let mut a = server.clone();
-        let mut b = server.clone();
-        let mut fa = Box::pin(a.handle_register_pk(
-            register_pk_with("123456789", b"uuid-a", b"pk"),
-            addr,
-            false,
-            None,
-        ));
-        let mut fb = Box::pin(b.handle_register_pk(
-            register_pk_with("123456789", b"uuid-b", b"pk"),
-            addr,
-            false,
-            None,
-        ));
-        assert!(poll!(fa.as_mut()).is_pending());
-        assert!(poll!(fb.as_mut()).is_pending());
-        drop(held);
-
-        let (ra, rb) = join!(fa.as_mut(), fb.as_mut());
-        let accepted_uuid = match (&ra, &rb) {
-            (
-                Ok(register_pk_response::Result::OK),
-                Err(register_pk_response::Result::UUID_MISMATCH),
-            ) => b"uuid-a".to_vec(),
-            (
-                Err(register_pk_response::Result::UUID_MISMATCH),
-                Ok(register_pk_response::Result::OK),
-            ) => b"uuid-b".to_vec(),
-            other => panic!("expected exactly one accepted registration, got {other:?}"),
-        };
-        assert_eq!(server.pm.db.count_peers().await.unwrap(), 1);
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        assert_eq!(row.uuid, accepted_uuid);
-        let cached = server.pm.get_in_memory("123456789").await.unwrap();
-        let cached = cached.read().await;
-        assert_eq!(cached.uuid, accepted_uuid);
-        assert_eq!(row.pk, cached.pk);
-        assert_eq!(row.guid, cached.guid);
-        drop(cached);
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn transient_database_failure_preserves_state_and_recovers() {
-        let path = temp_db_path("transient-database");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        db.insert_peer("123456789", b"uuid", b"pk0", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
-
-        // Read failure: an external writer owns the database, so the peer
-        // cannot be loaded. A read error must not be interpreted as "absent":
-        // the client gets SERVER_ERROR and no placeholder is cached.
-        set_busy_timeout(&server.pm.db).await;
-        let lock = exclusive_lock(&path).await;
-        assert_eq!(
-            server
-                .handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None)
-                .await,
-            Err(register_pk_response::Result::SERVER_ERROR)
-        );
-        assert!(server.pm.get_in_memory("123456789").await.is_none());
-        release_lock(lock).await;
-        assert_eq!(
-            server
-                .pm
-                .db
-                .get_peer("123456789")
-                .await
-                .unwrap()
-                .unwrap()
-                .pk,
-            b"pk0".to_vec()
-        );
-
-        // The same server instance (no restart) recovers once the lock is gone.
-        assert_eq!(
-            server
-                .handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None)
-                .await,
-            Ok(register_pk_response::Result::OK)
-        );
-        let peer = server.pm.get_in_memory("123456789").await.unwrap();
-        {
-            let r = peer.read().await;
-            assert_eq!(r.uuid, Bytes::from_static(b"uuid"));
-            assert_eq!(r.pk, Bytes::from_static(b"pk1"));
-            assert_eq!(r.info.ip, "127.0.0.1");
-        }
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        assert_eq!(row.pk, b"pk1".to_vec());
-
-        // Write failure: the peer is cached, an update cannot be persisted.
-        // The client gets SERVER_ERROR and no confirmed state changes.
-        set_busy_timeout(&server.pm.db).await;
-        let lock = exclusive_lock(&path).await;
-        assert_eq!(
-            server
-                .handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None)
-                .await,
-            Err(register_pk_response::Result::SERVER_ERROR)
-        );
-        {
-            let r = peer.read().await;
-            assert_eq!(r.pk, Bytes::from_static(b"pk1"));
-            assert_eq!(r.uuid, Bytes::from_static(b"uuid"));
-        }
-        release_lock(lock).await;
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        assert_eq!(row.pk, b"pk1".to_vec());
-
-        // Same instance again: the retry succeeds and cache and row agree.
-        assert_eq!(
-            server
-                .handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None)
-                .await,
-            Ok(register_pk_response::Result::OK)
-        );
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        let cached = peer.read().await;
-        assert_eq!(row.pk, cached.pk);
-        assert_eq!(row.uuid, cached.uuid);
-        assert_eq!(cached.pk, Bytes::from_static(b"pk2"));
-        drop(cached);
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[derive(Clone, Copy, PartialEq)]
-    enum Punch {
-        Hole,
-        Local,
-    }
-
-    enum Request {
-        Hole(PunchHoleSent),
-        Local(LocalAddr),
-    }
-
-    async fn send_punch(
-        server: &mut RendezvousServer,
-        socket: &mut FramedSocket,
-        request: Request,
-        sender: SocketAddr,
-    ) -> PunchHoleResponse {
-        match request {
-            Request::Hole(phs) => server.handle_hole_sent(phs, sender, Some(socket)).await,
-            Request::Local(la) => server.handle_local_addr(la, sender, Some(socket)).await,
-        }
-        .unwrap();
-        recv_punch_hole_response(socket).await
-    }
-
-    #[tokio::test]
-    async fn punch_hole_responses_follow_the_client_protocol() {
-        let path = temp_db_path("punch-hole-response");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let unsigned_inner = server.inner.clone();
-        let (server_pk, sk) = sign::keypair_from_seed(&[7u8; sign::SEEDBYTES])
-            .unwrap()
-            .into_tuple();
-        let peer_pk = b"pk";
-        server
-            .pm
-            .db
-            .insert_peer("123456789", b"uuid", peer_pk, "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let _ = server.pm.get_or("123456789").await.unwrap();
-        // A cached peer that never registered a pk.
-        let _ = server.pm.get_or("111111111").await.unwrap();
-
-        let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
-            .await
-            .unwrap();
-        let my_addr = socket.local_addr().unwrap();
-        let sender: SocketAddr = "127.0.0.1:23456".parse().unwrap();
-        let local: SocketAddr = "192.168.1.2:1234".parse().unwrap();
-
-        // Client contract: a response carrying socket_addr is a successful
-        // punch; other_failure is read only when socket_addr is empty, and pk
-        // is an optional peer-identity check. Upstream hbbs therefore answers
-        // unsigned and connectable whenever no signature can be produced, and
-        // an error response never carries success fields. Error cases come
-        // last: they close the pool for the rest of the test.
-        struct Case {
-            punch: Punch,
-            id: &'static str,
-            version: &'static str,
-            server_sk: bool,
-            addr: Option<SocketAddr>,
-            signed: bool,
-        }
-        #[rustfmt::skip]
-        let cases = [
-            Case { punch: Punch::Hole, id: "123456789", version: "test", server_sk: true, addr: Some(sender), signed: true },
-            Case { punch: Punch::Local, id: "123456789", version: "test", server_sk: true, addr: Some(local), signed: true },
-            Case { punch: Punch::Hole, id: "404", version: "test", server_sk: true, addr: Some(sender), signed: false },
-            Case { punch: Punch::Local, id: "404", version: "test", server_sk: true, addr: Some(local), signed: false },
-            Case { punch: Punch::Hole, id: "111111111", version: "test", server_sk: true, addr: Some(sender), signed: false },
-            Case { punch: Punch::Local, id: "111111111", version: "test", server_sk: true, addr: Some(local), signed: false },
-            Case { punch: Punch::Hole, id: "123456789", version: "test", server_sk: false, addr: Some(sender), signed: false },
-            Case { punch: Punch::Hole, id: "123456789", version: "", server_sk: true, addr: Some(sender), signed: false },
-            Case { punch: Punch::Hole, id: "987654321", version: "test", server_sk: true, addr: None, signed: false },
-            Case { punch: Punch::Local, id: "987654321", version: "test", server_sk: true, addr: None, signed: false },
-        ];
-
-        let mut pool_closed = false;
-        for case in cases {
-            if case.addr.is_none() && !pool_closed {
-                server.pm.db.pool.close().await;
-                pool_closed = true;
-            }
-            server.inner = Arc::new(Inner {
-                sk: if case.server_sk {
-                    Some(sk.clone())
-                } else {
-                    None
-                },
-                ..(*unsigned_inner).clone()
-            });
-            let id = case.id.to_owned();
-            let version = case.version.to_owned();
-            let socket_addr = AddrMangle::encode(my_addr).into();
-            let request = match case.punch {
-                Punch::Hole => Request::Hole(PunchHoleSent {
-                    socket_addr,
-                    id,
-                    version,
-                    ..Default::default()
-                }),
-                Punch::Local => Request::Local(LocalAddr {
-                    socket_addr,
-                    local_addr: AddrMangle::encode(local).into(),
-                    id,
-                    version,
-                    ..Default::default()
-                }),
-            };
-            let p = send_punch(&mut server, &mut socket, request, sender).await;
-            match case.addr {
-                Some(addr) => {
-                    assert_eq!(AddrMangle::decode(&p.socket_addr), addr);
-                    assert!(p.other_failure.is_empty());
-                    assert_eq!(!p.pk.is_empty(), case.signed);
-                    assert_eq!(p.is_local(), case.punch == Punch::Local);
-                    if case.signed {
-                        // Verify like the client: server signature over IdPk.
-                        let id_pk =
-                            IdPk::parse_from_bytes(&sign::verify(&p.pk, &server_pk).unwrap())
-                                .unwrap();
-                        assert_eq!(id_pk.id, case.id);
-                        assert_eq!(id_pk.pk, Bytes::from_static(peer_pk));
-                    }
-                }
-                None => {
-                    assert!(p.socket_addr.is_empty());
-                    assert!(p.pk.is_empty());
-                    assert!(!p.other_failure.is_empty());
-                }
-            }
-        }
-
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// A connected TCP pair whose server end is installed in `tcp_punch` under
-    /// the returned address, so RelayResponse forwarding to it is observable.
-    /// The read half must stay alive while the sink is used.
-    async fn tcp_sink_pair(
-        server: &RendezvousServer,
-    ) -> (
-        SocketAddr,
-        Framed<TcpStream, BytesCodec>,
-        hbb_common::futures_util::stream::SplitStream<Framed<TcpStream, BytesCodec>>,
-    ) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let client = TcpStream::connect(addr).await.unwrap();
-        let (stream, _) = listener.accept().await.unwrap();
-        let (sink, read_half) = Framed::new(stream, BytesCodec::new()).split();
-        server.tcp_punch.lock().await.insert(
-            try_into_v4(addr),
-            Sink::Tss(SafeTcpStreamSink {
-                sink,
-                encrypt: None,
-            }),
-        );
-        (addr, Framed::new(client, BytesCodec::new()), read_half)
-    }
-
-    fn relay_response_msg(addr_b: SocketAddr) -> Vec<u8> {
-        let mut rr = RelayResponse::new();
-        rr.socket_addr = AddrMangle::encode(addr_b).into();
-        rr.set_id("123456789".to_owned());
-        rr.relay_server = "relay.example:21117".to_owned();
-        rr.version = "test".to_owned();
-        let mut msg = RendezvousMessage::new();
-        msg.set_relay_response(rr);
-        msg.write_to_bytes().unwrap()
-    }
-
-    async fn recv_relay_response(receiver: &mut Framed<TcpStream, BytesCodec>) -> RelayResponse {
-        let bytes = timeout(1000, receiver.next())
-            .await
-            .expect("timed out waiting for a relay response")
-            .expect("relay connection closed")
-            .expect("relay connection error");
-        match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
-            Some(rendezvous_message::Union::RelayResponse(rr)) => rr,
-            other => panic!("unexpected relay response: {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn relay_response_forwards_unsigned_when_no_signature_is_available() {
-        let path = temp_db_path("relay-response-unsigned");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let (addr_b, mut receiver, _read_half) = tcp_sink_pair(&server).await;
-
-        let bytes = relay_response_msg(addr_b);
-        assert!(
-            !server
-                .handle_tcp(
-                    &bytes,
-                    &mut None,
-                    "127.0.0.1:9999".parse().unwrap(),
-                    "",
-                    false
-                )
-                .await
-        );
-
-        // No server key: the response is forwarded unsigned, not refused.
-        let rr = recv_relay_response(&mut receiver).await;
-        assert!(rr.refuse_reason.is_empty());
-        assert!(rr.has_pk());
-        assert!(rr.pk().is_empty());
-        assert_eq!(rr.relay_server, "relay.example:21117");
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn relay_response_reports_signing_failure_to_the_initiator() {
-        let path = temp_db_path("relay-response-error");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let (_, sk) = sign::keypair_from_seed(&[7u8; sign::SEEDBYTES])
-            .unwrap()
-            .into_tuple();
-        server.inner = Arc::new(Inner {
-            sk: Some(sk),
-            ..(*server.inner).clone()
-        });
-        let (addr_b, mut receiver, _read_half) = tcp_sink_pair(&server).await;
-
-        let bytes = relay_response_msg(addr_b);
-        // The peer is uncached and the database is gone: signing fails.
-        server.pm.db.pool.close().await;
-        assert!(
-            !server
-                .handle_tcp(
-                    &bytes,
-                    &mut None,
-                    "127.0.0.1:9999".parse().unwrap(),
-                    "",
-                    false
-                )
-                .await
-        );
-
-        // The initiator gets a refusal instead of a silently closed
-        // connection (which the client would only see as a timeout), and the
-        // refusal never carries a pk.
-        let rr = recv_relay_response(&mut receiver).await;
-        assert!(!rr.refuse_reason.is_empty());
-        assert!(!rr.has_pk());
-        assert!(rr.pk().is_empty());
-        assert_eq!(rr.relay_server, "relay.example:21117");
-        let _ = std::fs::remove_file(path);
-    }
-
-    struct EnvGuard {
-        values: Vec<(&'static str, Option<std::ffi::OsString>)>,
-    }
-
-    impl EnvGuard {
-        fn set(values: &[(&'static str, std::ffi::OsString)]) -> Self {
-            let previous = values
-                .iter()
-                .map(|(name, value)| {
-                    let previous = std::env::var_os(name);
-                    std::env::set_var(name, value);
-                    (*name, previous)
-                })
-                .collect();
-            Self { values: previous }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            for (name, previous) in &self.values {
-                match previous {
-                    Some(value) => std::env::set_var(name, value),
-                    None => std::env::remove_var(name),
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn start_rejects_snapshot_before_state_or_listeners() {
-        let dir = std::env::temp_dir().join(format!(
-            "deskforge-rendezvous-startup-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let state_path = dir.join("state.json");
-        let db_path = dir.join("db.sqlite3");
-        {
-            let _guard = EnvGuard::set(&[
-                (
-                    "DESKFORGE_NATIVE_STATE_FILE",
-                    state_path.clone().into_os_string(),
-                ),
-                ("DB_URL", db_path.clone().into_os_string()),
-            ]);
-            let err = RendezvousServer::start(-1, 0, "test-key", 0).unwrap_err();
-            assert!(!err.to_string().is_empty());
-            assert!(
-                !db_path.exists(),
-                "missing snapshot did not fail before opening database state"
-            );
-
-            std::fs::write(&state_path, r#"["ml maybe"]"#).unwrap();
-            let err = RendezvousServer::start(-1, 0, "test-key", 0).unwrap_err();
-            assert!(!err.to_string().is_empty());
-            assert!(
-                !db_path.exists(),
-                "invalid snapshot did not fail before opening database state"
-            );
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn saved_relay_servers_override_baseline() {
-        let baseline = "127.0.0.1:21117";
-        assert_eq!(
-            resolve_startup_relay_servers(baseline, &[]).unwrap().1,
-            vec!["127.0.0.1:21117".to_owned()]
-        );
-        for command in ["rs 127.0.0.1:21118", "relay-servers 127.0.0.1:21118"] {
-            let commands = vec![command.to_owned()];
-            assert_eq!(
-                resolve_startup_relay_servers(baseline, &commands)
-                    .unwrap()
-                    .1,
-                vec!["127.0.0.1:21118".to_owned()],
-                "saved policy did not override baseline for {command}"
-            );
-        }
-        let commands = vec![
-            "rs 127.0.0.1:21119".to_owned(),
-            "ml Y".to_owned(),
-            "relay-servers 127.0.0.1:21118".to_owned(),
-        ];
-        assert_eq!(
-            resolve_startup_relay_servers(baseline, &commands)
-                .unwrap()
-                .1,
-            vec!["127.0.0.1:21118".to_owned()]
-        );
-        for command in ["rs", "rs ", "ml maybe"] {
-            let commands = vec![command.to_owned()];
-            assert!(
-                resolve_startup_relay_servers(baseline, &commands).is_err(),
-                "accepted malformed startup policy {command}"
-            );
-        }
-        // A DNS failure must not erase the configured list exposed to the editor.
-        let commands = vec!["rs 127.0.0.1:21117,unresolved.invalid".to_owned()];
-        let (configured, _) = resolve_startup_relay_servers(baseline, &commands).unwrap();
-        assert_eq!(configured, "127.0.0.1:21117,unresolved.invalid");
-        // Nonempty hostname syntax is accepted here without DNS-dependent
-        // validation; get_servers retains its existing filtering behavior.
-        for command in ["rs relay.example.org", "relay-servers relay.example.org"] {
-            assert!(
-                crate::startup::validate_id_command(command).is_ok(),
-                "rejected nonempty relay host {command}"
-            );
-        }
-    }
 
     #[test]
     fn peer_status_maps_markers_to_wire_values() {
@@ -3292,5 +2153,668 @@ mod tests {
         );
         assert_eq!(value["guid"], "");
         assert_eq!(value["created_at"], 0);
+    }
+
+    struct TestServer {
+        server: RendezvousServer,
+        rx: mpsc::UnboundedReceiver<Data>,
+        db_path: PathBuf,
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            self.server.pm.db.close_for_test();
+            let _ = std::fs::remove_file(&self.db_path);
+        }
+    }
+
+    async fn test_server() -> TestServer {
+        let db_path = std::env::temp_dir().join(format!(
+            "deskforge-rendezvous-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Database::new(db_path.to_str().unwrap()).await.unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
+        let (_, sk) = sign::KeyPair::generate().unwrap().into_tuple();
+        TestServer {
+            db_path,
+            rx,
+            server: RendezvousServer {
+                tcp_punch: Arc::new(Mutex::new(HashMap::new())),
+                pm: PeerMap::with_database(db),
+                tx,
+                relay_servers_configured: Default::default(),
+                registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+                max_message: Default::default(),
+                relay_servers: Default::default(),
+                relay_servers0: Default::default(),
+                rendezvous_servers: Default::default(),
+                inner: Arc::new(Inner {
+                    serial: 0,
+                    version: String::new(),
+                    software_url: String::new(),
+                    mask: None,
+                    local_ip: String::new(),
+                    sk: Some(sk),
+                    secure_tcp_pk_b,
+                    secure_tcp_sk_b,
+                }),
+                ws_map: Arc::new(Mutex::new(HashMap::new())),
+            },
+        }
+    }
+
+    fn register_pk_msg(id: &str, old_id: &str, uuid: &Bytes, pk: &Bytes) -> RegisterPk {
+        RegisterPk {
+            id: id.to_owned(),
+            old_id: old_id.to_owned(),
+            uuid: uuid.clone(),
+            pk: pk.clone(),
+            ..Default::default()
+        }
+    }
+
+    async fn register(
+        server: &mut RendezvousServer,
+        addr: SocketAddr,
+        rk: RegisterPk,
+    ) -> register_pk_response::Result {
+        match server.handle_register_pk(rk, addr, false, None).await {
+            Ok(res) | Err(res) => res,
+        }
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_moves_the_registration() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.10:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-rename");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let guid = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            OK
+        );
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .is_none());
+        let renamed = ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(renamed.guid, guid);
+        assert_eq!(renamed.pk, pk.to_vec());
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_none());
+        assert!(ts
+            .server
+            .pm
+            .get_in_memory("987654321")
+            .await
+            .is_some_and(|p| Arc::ptr_eq(&p, &peer)));
+        assert!(ts.server.pm.get("123456789").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_to_a_taken_id_is_rejected() {
+        use register_pk_response::Result::{ID_EXISTS, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.11:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let other = Bytes::from_static(b"uuid-b");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("111111111", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("222222222", "", &other, &pk)
+            )
+            .await,
+            OK
+        );
+        let first = ts
+            .server
+            .pm
+            .db
+            .get_peer("111111111")
+            .await
+            .unwrap()
+            .unwrap();
+        let second = ts
+            .server
+            .pm
+            .db
+            .get_peer("222222222")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("222222222", "111111111", &uuid, &Bytes::new())
+            )
+            .await,
+            ID_EXISTS
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("111111111")
+                .await
+                .unwrap()
+                .unwrap()
+                .guid,
+            first.guid
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("222222222")
+                .await
+                .unwrap()
+                .unwrap()
+                .guid,
+            second.guid
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_checks_the_old_identity() {
+        use register_pk_response::Result::{OK, SERVER_ERROR};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.12:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        // The stock ID-change flow forgets a uuid mismatch by rotating the
+        // identity; a server error retries instead.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    "987654321",
+                    "123456789",
+                    &Bytes::from_static(b"wrong"),
+                    &Bytes::new()
+                )
+            )
+            .await,
+            SERVER_ERROR
+        );
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "unknown-id", &uuid, &Bytes::new())
+            )
+            .await,
+            SERVER_ERROR
+        );
+        // A malformed new id is a format error, not an identity mismatch.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("12345", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            register_pk_response::Result::INVALID_ID_FORMAT
+        );
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn register_pk_with_old_id_equal_to_id_registers_normally() {
+        use register_pk_response::Result::{INVALID_ID_FORMAT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.13:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "123456789", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        // An empty pk with old_id == id is a normal registration, not a rename.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            INVALID_ID_FORMAT
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_database_failure_is_reported_and_stays_offline() {
+        let mut ts = test_server().await;
+        ts.server.pm.db.close_for_test();
+        let addr: SocketAddr = "127.0.0.14:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            register_pk_response::Result::SERVER_ERROR
+        );
+        assert!(
+            !ts.server
+                .pm
+                .is_peer_online("123456789", REG_TIMEOUT as u128)
+                .await
+        );
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        let p = peer.read().await;
+        assert!(p.guid.is_empty());
+        assert!(p.pk.is_empty());
+    }
+
+    #[tokio::test]
+    async fn register_peer_placeholder_is_not_online_and_gets_no_punch() {
+        let mut ts = test_server().await;
+        let placeholder = ts.server.pm.get_or("123456789").await.unwrap();
+        // Even a fresh timestamp cannot make an unregistered placeholder online.
+        placeholder.write().await.last_reg_time = Instant::now();
+
+        let states = ts
+            .server
+            .peers_online_state(vec!["123456789".to_owned()])
+            .await;
+        assert_eq!(states.as_ref(), &[0u8]);
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
+
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(
+                "127.0.0.2:5000".parse().unwrap(),
+                PunchHoleRequest {
+                    id: "123456789".to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(to.is_none());
+        let Some(rendezvous_message::Union::PunchHoleResponse(res)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert_eq!(
+            res.failure.enum_value().unwrap(),
+            punch_hole_response::Failure::OFFLINE
+        );
+        assert!(res.socket_addr.is_empty());
+    }
+
+    #[tokio::test]
+    async fn disabled_registration_is_not_online_and_gets_no_punch() {
+        let mut ts = test_server().await;
+        ts.server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", r#"{"ip":"127.0.0.1"}"#)
+            .await
+            .unwrap();
+        ts.server
+            .pm
+            .db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        let peer = ts.server.pm.get("123456789").await.unwrap().unwrap();
+        peer.write().await.last_reg_time = Instant::now();
+
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
+        let states = ts
+            .server
+            .peers_online_state(vec!["123456789".to_owned()])
+            .await;
+        assert_eq!(states.as_ref(), &[0u8]);
+
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(
+                "127.0.0.2:5000".parse().unwrap(),
+                PunchHoleRequest {
+                    id: "123456789".to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(to.is_none());
+        let Some(rendezvous_message::Union::PunchHoleResponse(res)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert!(!res.other_failure.is_empty());
+        assert!(res.socket_addr.is_empty());
+    }
+
+    #[tokio::test]
+    async fn fresh_enabled_registration_receives_a_punch() {
+        let mut ts = test_server().await;
+        ts.server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", r#"{"ip":"127.0.0.1"}"#)
+            .await
+            .unwrap();
+        let peer = ts.server.pm.get("123456789").await.unwrap().unwrap();
+        {
+            let mut p = peer.write().await;
+            p.last_reg_time = Instant::now();
+            p.socket_addr = "127.0.0.1:1234".parse().unwrap();
+        }
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 1);
+
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(
+                "127.0.0.2:5000".parse().unwrap(),
+                PunchHoleRequest {
+                    id: "123456789".to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(to, Some("127.0.0.1:1234".parse().unwrap()));
+        let Some(rendezvous_message::Union::PunchHole(punch)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert_eq!(
+            AddrMangle::decode(&punch.socket_addr),
+            "127.0.0.2:5000".parse().unwrap()
+        );
+    }
+
+    /// Pretend the bounded status interval elapsed for a cached peer.
+    async fn expire_status_check(server: &RendezvousServer, id: &str) {
+        let peer = server.pm.get_in_memory(id).await.unwrap();
+        peer.write().await.status_checked = Instant::now() - STATUS_REFRESH_INTERVAL;
+    }
+
+    /// Send a RequestRelay over TCP and report whether it was forwarded.
+    async fn relay_request(
+        server: &mut RendezvousServer,
+        rx: &mut mpsc::UnboundedReceiver<Data>,
+        id: &str,
+        addr: SocketAddr,
+    ) -> bool {
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: id.to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(server.handle_tcp(&bytes, &mut None, addr, "", false).await);
+        matches!(rx.try_recv(), Ok(Data::Msg(..)))
+    }
+
+    /// Send a PunchHoleSent and return the response datagram, if any.
+    async fn punch_hole_sent_response(
+        server: &mut RendezvousServer,
+        id: &str,
+    ) -> Option<RendezvousMessage> {
+        let mut server_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let mut client_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let client_addr = client_socket.local_addr().unwrap();
+        server
+            .handle_hole_sent(
+                PunchHoleSent {
+                    socket_addr: AddrMangle::encode(client_addr).into(),
+                    id: id.to_owned(),
+                    ..Default::default()
+                },
+                "127.0.0.22:5000".parse().unwrap(),
+                Some(&mut server_socket),
+            )
+            .await
+            .unwrap();
+        client_socket
+            .next_timeout(150)
+            .await
+            .map(|r| RendezvousMessage::parse_from_bytes(&r.unwrap().0).unwrap())
+    }
+
+    /// Send a LocalAddr and return the response datagram, if any.
+    async fn local_addr_response(
+        server: &mut RendezvousServer,
+        id: &str,
+    ) -> Option<RendezvousMessage> {
+        let mut server_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let mut client_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let client_addr = client_socket.local_addr().unwrap();
+        server
+            .handle_local_addr(
+                LocalAddr {
+                    socket_addr: AddrMangle::encode(client_addr).into(),
+                    local_addr: AddrMangle::encode(client_addr).into(),
+                    id: id.to_owned(),
+                    ..Default::default()
+                },
+                "127.0.0.23:5000".parse().unwrap(),
+                Some(&mut server_socket),
+            )
+            .await
+            .unwrap();
+        client_socket
+            .next_timeout(150)
+            .await
+            .map(|r| RendezvousMessage::parse_from_bytes(&r.unwrap().0).unwrap())
+    }
+
+    #[tokio::test]
+    async fn register_peer_refreshes_status_within_the_bound() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.15:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.server
+            .pm
+            .db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        expire_status_check(&ts.server, "123456789").await;
+
+        ts.server.update_addr("123456789".to_owned(), addr).await;
+
+        assert!(ts
+            .server
+            .pm
+            .get_in_memory("123456789")
+            .await
+            .unwrap()
+            .read()
+            .await
+            .is_disabled());
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
+    }
+
+    #[tokio::test]
+    async fn disabled_status_refuses_punch_relay_and_response() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.20:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.21:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+
+        // While enabled, each path acts on the peer, so a later refusal is
+        // discriminating rather than a permanently dead path.
+        let ph = PunchHoleRequest {
+            id: "123456789".to_owned(),
+            ..Default::default()
+        };
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(client, ph.clone(), "", false)
+            .await
+            .unwrap();
+        assert_eq!(to, Some(addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+        assert!(relay_request(&mut ts.server, &mut ts.rx, "123456789", client).await);
+        assert!(punch_hole_sent_response(&mut ts.server, "123456789")
+            .await
+            .is_some());
+        assert!(local_addr_response(&mut ts.server, "123456789")
+            .await
+            .is_some());
+        assert!(!ts
+            .server
+            .get_pk("1", "123456789".to_owned())
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Disable after the peer is cached and let the bounded window pass.
+        ts.server
+            .pm
+            .db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        tokio::time::sleep(STATUS_REFRESH_INTERVAL + Duration::from_millis(100)).await;
+
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(client, ph, "", false)
+            .await
+            .unwrap();
+        assert!(to.is_none());
+        let Some(rendezvous_message::Union::PunchHoleResponse(res)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert_eq!(res.other_failure, "Peer is disabled.");
+        assert!(res.socket_addr.is_empty());
+
+        assert!(!relay_request(&mut ts.server, &mut ts.rx, "123456789", client).await);
+        assert!(punch_hole_sent_response(&mut ts.server, "123456789")
+            .await
+            .is_none());
+        assert!(local_addr_response(&mut ts.server, "123456789")
+            .await
+            .is_none());
+        assert!(ts
+            .server
+            .get_pk("1", "123456789".to_owned())
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

@@ -1,7 +1,7 @@
-use hbb_common::{bail, log, ResultType};
+use hbb_common::{anyhow, bail, log, ResultType};
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-    ConnectOptions, Row, SqlitePool,
+    ConnectOptions, Error as SqlxError, Row, SqlitePool,
 };
 use std::str::FromStr;
 
@@ -45,6 +45,53 @@ fn peer_record(row: PeerRecordRow) -> PeerRecord {
         status: row.3,
         created_at: row.4,
     }
+}
+
+/// Outcome of inserting one registration row.
+pub enum InsertPeerOutcome {
+    /// The row was inserted under this GUID.
+    Inserted(Vec<u8>),
+    /// The unique `peer.id` index already holds a registration for the id.
+    IdExists,
+}
+
+/// Outcome of renaming one registration row.
+pub enum RenamePeerOutcome {
+    /// The GUID row now carries the new id.
+    Renamed,
+    /// No row matches the GUID and the id the caller believed current.
+    NotFound,
+    /// Another registration already owns the new id.
+    IdExists,
+}
+
+/// Outcome of updating one registration's key material.
+pub enum UpdatePkOutcome {
+    /// The row matched `guid` + `id` and was updated; carries the persisted
+    /// `status` marker read back from the same row.
+    Updated(Option<i64>),
+    /// No row matched the GUID and the id the caller believed current.
+    NotFound,
+}
+
+/// Whether `err` is a SQLite unique-constraint violation.
+fn is_unique_violation(err: &SqlxError) -> bool {
+    match err {
+        SqlxError::Database(db) => matches!(
+            db.code().as_deref(),
+            // SQLITE_CONSTRAINT_PRIMARYKEY / SQLITE_CONSTRAINT_UNIQUE
+            Some("1555") | Some("2067")
+        ),
+        _ => false,
+    }
+}
+
+/// Whether a failed write hit the unique `peer.id` index (or another unique
+/// constraint, which for this table means the same caller-visible outcome).
+pub(crate) fn is_unique_violation_err(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<SqlxError>()
+        .map(is_unique_violation)
+        .unwrap_or(false)
 }
 
 impl Database {
@@ -168,34 +215,101 @@ impl Database {
         uuid: &[u8],
         pk: &[u8],
         info: &str,
-    ) -> ResultType<Vec<u8>> {
+    ) -> ResultType<InsertPeerOutcome> {
         let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
         let mut conn = self.pool.acquire().await?;
-        sqlx::query("insert into peer(guid, id, uuid, pk, info) values(?, ?, ?, ?, ?)")
+        match sqlx::query("insert into peer(guid, id, uuid, pk, info) values(?, ?, ?, ?, ?)")
             .bind(&guid)
             .bind(id)
             .bind(uuid)
             .bind(pk)
             .bind(info)
             .execute(&mut *conn)
-            .await?;
-        Ok(guid)
+            .await
+        {
+            Ok(_) => Ok(InsertPeerOutcome::Inserted(guid)),
+            Err(err) if is_unique_violation(&err) => Ok(InsertPeerOutcome::IdExists),
+            Err(err) => Err(err.into()),
+        }
     }
 
     pub async fn update_pk(
         &self,
-        guid: &Vec<u8>,
+        guid: &[u8],
         id: &str,
         pk: &[u8],
         info: &str,
-    ) -> ResultType<()> {
+    ) -> ResultType<UpdatePkOutcome> {
         let mut conn = self.pool.acquire().await?;
-        sqlx::query("update peer set id=?, pk=?, info=? where guid=?")
+        let done = sqlx::query("update peer set id=?, pk=?, info=? where guid=? and id=?")
             .bind(id)
             .bind(pk)
             .bind(info)
             .bind(guid)
+            .bind(id)
             .execute(&mut *conn)
+            .await?;
+        if done.rows_affected() == 0 {
+            return Ok(UpdatePkOutcome::NotFound);
+        }
+        let status = sqlx::query_scalar::<_, Option<i64>>("select status from peer where guid=?")
+            .bind(guid)
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
+        Ok(UpdatePkOutcome::Updated(status))
+    }
+
+    /// Rename one registration, keeping its GUID. `old_id` is the id the
+    /// caller believes is current, so a stale request cannot rename a row
+    /// that already moved. The unique `peer.id` index decides conflicts.
+    pub async fn rename_peer(
+        &self,
+        guid: &[u8],
+        old_id: &str,
+        id: &str,
+    ) -> ResultType<RenamePeerOutcome> {
+        let result = sqlx::query("update peer set id=? where guid=? and id=?")
+            .bind(id)
+            .bind(guid)
+            .bind(old_id)
+            .execute(&mut *self.pool.acquire().await?)
+            .await;
+        match result {
+            Ok(done) if done.rows_affected() > 0 => Ok(RenamePeerOutcome::Renamed),
+            Ok(_) => Ok(RenamePeerOutcome::NotFound),
+            Err(err) if is_unique_violation(&err) => Ok(RenamePeerOutcome::IdExists),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Close the connection pool so later writes fail. Test-only.
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&self) {
+        self.pool.close();
+    }
+
+    /// Overwrite one registration's `status` marker. Test-only.
+    #[cfg(test)]
+    pub(crate) async fn set_peer_status_for_test(
+        &self,
+        id: &str,
+        status: Option<i64>,
+    ) -> ResultType<()> {
+        sqlx::query("update peer set status=? where id=?")
+            .bind(status)
+            .bind(id)
+            .execute(&mut *self.pool.acquire().await?)
+            .await?;
+        Ok(())
+    }
+
+    /// Delete one registration row. Test-only.
+    #[cfg(test)]
+    pub(crate) async fn delete_peer_for_test(&self, id: &str) -> ResultType<()> {
+        sqlx::query("delete from peer where id=?")
+            .bind(id)
+            .execute(&mut *self.pool.acquire().await?)
             .await?;
         Ok(())
     }
@@ -220,10 +334,14 @@ mod tests {
         let _ = std::fs::remove_file(path);
         let db = super::Database::new(path).await.unwrap();
         assert_eq!(db.count_peers().await.unwrap(), 0);
-        let guid = db
+        let guid = match db
             .insert_peer("peer-1", &[1, 2, 3], &[4, 5], "info-1")
             .await
-            .unwrap();
+            .unwrap()
+        {
+            super::InsertPeerOutcome::Inserted(guid) => guid,
+            _ => panic!("expected a fresh insert"),
+        };
         assert_eq!(guid.len(), 16);
         let peer = db.get_peer("peer-1").await.unwrap().unwrap();
         assert_eq!(peer.guid, guid);
