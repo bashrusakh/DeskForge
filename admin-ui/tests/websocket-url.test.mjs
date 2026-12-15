@@ -11,20 +11,6 @@ const bundle = readFileSync(new URL('js/dist/index.js', web), 'utf8')
 const source = readFileSync(new URL('js/src/connection.ts', web), 'utf8')
 const worker = readFileSync(new URL('flutter_service_worker.js', web), 'utf8')
 
-// Manifest entries that were already stale on the branch base: the Flutter
-// service worker is a build artifact regenerated only by a full web build, and
-// these files changed afterwards without one. Each pair pins the audited
-// manifest hash and the file hash at that baseline, so further drift in either
-// fails the test instead of being silently ignored. Regenerate the manifest and
-// prune an entry once the web build is next produced.
-const KNOWN_STALE = {
-  'assets/NOTICES': { manifest: '5550015e65deb04cb66d6d6a7719a454', file: '7b68ec67708c0f4f74502224f68bdd93' },
-  'js/src/connection.ts': { manifest: '41227113806d32ddc469005c0b4b9185', file: 'a73fef7329bc3c0a14ee430c7aa4b151' },
-  'js/src/main.ts': { manifest: '8b48889fa8ee4e464a8e5580c386e494', file: 'b0f2bfbc183c87e47c5ed802a54fbfa6' },
-  'js/src/vite-env.d.ts': { manifest: 'db266f67270495e5478804f291146e99', file: '4c531b6361cf97c34ebbca5c258ecc96' },
-  'js/vite.config.js': { manifest: '42132f5fd99e75b4025408f9050436ec', file: 'c305f98a84c4bb0a7b1f6f423f86a27f' },
-}
-
 test('served bundle selects both same-origin WSS routes and preserves legacy direct ports', () => {
   // Exercise the actual checked-in bundle's URL helper, without loading Flutter/DOM.
   // Minified names change on every rebuild, so anchor on the helper's stable
@@ -70,35 +56,29 @@ test('served bundle selects both same-origin WSS routes and preserves legacy dir
   assert.match(source, /location\.host \+ "\/ws\/"/)
 })
 
-test('service worker manifest matches the updated served assets', () => {
-  for (const [name, path] of [['js/dist/index.js', 'js/dist/index.js'], ['index.html', 'index.html'], ['/', 'index.html']]) {
-    const hash = createHash('md5').update(readFileSync(new URL(path, web))).digest('hex')
-    assert.ok(worker.includes(JSON.stringify(name) + ': "' + hash + '"'), name)
-  }
-
-  // Audit every manifest entry backed by a tracked file, not just the entries
-  // hardcoded above: any served file that changed without regenerating the
-  // worker must fail here (js/yarn.lock was exactly that case).
+test('service worker manifest contains exactly the tracked browser resources with current hashes', () => {
   const entries = new Map(
     [...worker.matchAll(/^\s*"([^"]+)": "([0-9a-f]{32})",?$/gm)].map(([, name, hash]) => [name, hash]),
   )
-  assert.ok(entries.size > 1000, `parsed only ${entries.size} manifest entries`)
   const repo = fileURLToPath(new URL('../../', import.meta.url))
   const tracked = execFileSync('git', ['ls-files', '-z', '--', 'api/resources/web'], { cwd: repo, encoding: 'utf8' })
     .split('\0').filter(Boolean).map((path) => path.replace(/^api\/resources\/web\//, ''))
-  let audited = 0
-  for (const name of tracked) {
-    const manifestHash = entries.get(name)
-    if (manifestHash === undefined) continue
-    const fileHash = createHash('md5').update(readFileSync(new URL(name, web))).digest('hex')
-    const known = KNOWN_STALE[name]
-    if (known) {
-      assert.equal(manifestHash, known.manifest, `${name}: known-stale manifest hash changed; regenerate the worker and prune the allowlist`)
-      assert.equal(fileHash, known.file, `${name}: file changed since the known-stale audit; regenerate the manifest instead of extending the allowlist`)
-      continue
-    }
-    assert.equal(manifestHash, fileHash, `${name}: flutter_service_worker.js hash is stale`)
-    audited++
+
+  // The legacy web directory also contains build inputs. Only the compiled
+  // JS distribution belongs in the browser cache; dependency updates must
+  // not require rehashing source files, lockfiles or node_modules.
+  const excluded = new Set([
+    '.gitignore', '.last_build_id', 'flutter_service_worker.js',
+    'yarn.lock', 'web_deps.tar.gz', 'start-server.bat',
+  ])
+  const runtime = tracked.filter((name) =>
+    !excluded.has(name) && (!name.startsWith('js/') || name.startsWith('js/dist/')),
+  )
+  assert.deepEqual([...entries.keys()].sort(), [...runtime, '/'].sort())
+
+  for (const name of [...runtime, '/']) {
+    const file = name === '/' ? 'index.html' : name
+    const hash = createHash('md5').update(readFileSync(new URL(file, web))).digest('hex')
+    assert.equal(entries.get(name), hash, `${name}: flutter_service_worker.js hash is stale`)
   }
-  assert.ok(audited > 100, `audited only ${audited} manifest entries`)
 })
