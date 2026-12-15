@@ -106,7 +106,7 @@ func setupServerCmdTest(t *testing.T, idPort, relayPort int) (*gorm.DB, *sql.DB)
 	return db, sqlDB
 }
 
-func stubSendServerCommand(t *testing.T, fn func(port int, cmd, option string) (string, error)) {
+func stubSendServerCommand(t *testing.T, fn func(port int, target, cmd, option string) (string, error)) {
 	t.Helper()
 	previous := sendServerCommand
 	sendServerCommand = fn
@@ -184,7 +184,7 @@ func TestSendCmdManagedValidationRefusal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, _ := setupServerCmdTest(t, 21116, 21117)
 			sendCalls := 0
-			stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+			stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 				sendCalls++
 				return "ok", nil
 			})
@@ -211,7 +211,7 @@ func TestSendCmdManagedPersistFailureDoesNotSend(t *testing.T) {
 		t.Fatalf("close sqlite: %v", err)
 	}
 	sendCalls := 0
-	stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+	stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 		sendCalls++
 		return "ok", nil
 	})
@@ -238,7 +238,7 @@ func TestSendCmdManagedDeliveryErrorKeepsPersistedPolicy(t *testing.T) {
 	var rowsAtSend int64
 	var rowsErr error
 	var sent sentServerCommand
-	stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+	stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 		sendCalls++
 		sent = sentServerCommand{port: port, cmd: cmd, option: option}
 		rowsErr = db.Model(&model.ServerCmdState{}).
@@ -280,7 +280,7 @@ func TestSendCmdManagedSuccessReturnsResult(t *testing.T) {
 
 	var rowsAtSend int64
 	var rowsErr error
-	stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+	stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 		rowsErr = db.Model(&model.ServerCmdState{}).
 			Where("target = ? AND cmd = ? AND option = ?", model.ServerCmdTargetIdServer, "ml", "Y").
 			Count(&rowsAtSend).Error
@@ -334,7 +334,7 @@ func TestSendCmdManagedRelayListRemovalWhenRelayUnavailable(t *testing.T) {
 			sendCalls := 0
 			var rowsAtSend int64
 			var rowsErr error
-			stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+			stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 				sendCalls++
 				rowsErr = db.Model(&model.ServerCmdState{}).
 					Where("target = ?", model.ServerCmdTargetRelayServer).
@@ -387,7 +387,7 @@ func TestSendCmdLegacyBehavior(t *testing.T) {
 				var rowsAtSend int64
 				var rowsErr error
 				var sent []sentServerCommand
-				stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+				stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 					sent = append(sent, sentServerCommand{port: port, cmd: cmd, option: option})
 					rowsErr = db.Model(&model.ServerCmdState{}).Count(&rowsAtSend).Error
 					return "pong", nil
@@ -426,7 +426,7 @@ func TestSendCmdLegacyBehavior(t *testing.T) {
 				db, _ := setupServerCmdTest(t, 21116, 21117)
 				const rawError = "connect to server command port: refused"
 				sendCalls := 0
-				stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+				stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 					sendCalls++
 					return "", errors.New(rawError)
 				})
@@ -454,7 +454,7 @@ func TestSendCmdLegacyBehavior(t *testing.T) {
 					t.Fatalf("close sqlite: %v", err)
 				}
 				sendCalls := 0
-				stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+				stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 					sendCalls++
 					return "pong", nil
 				})
@@ -497,7 +497,7 @@ func TestReplayServerCmdsLegacy(t *testing.T) {
 	t.Cleanup(func() { replayServerCmdsDelay = previousDelay })
 
 	sentCh := make(chan sentServerCommand, len(seeded)+1)
-	stubSendServerCommand(t, func(port int, cmd, option string) (string, error) {
+	stubSendServerCommand(t, func(port int, target, cmd, option string) (string, error) {
 		sentCh <- sentServerCommand{port: port, cmd: cmd, option: option}
 		return "ok", nil
 	})
