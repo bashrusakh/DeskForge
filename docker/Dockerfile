@@ -23,6 +23,17 @@ RUN mkdir -p /build/libs/hbb_common/src && \
     touch /build/libs/hbb_common/src/lib.rs && \
     printf 'fn main() {}\n' > /build/libs/hbb_common/build.rs
 
+# Export the local compiler cache from the active builder, outside image layers.
+FROM rust-chef AS sccache-collect
+ARG SCCACHE_EXPORT_ID
+RUN --mount=type=cache,target=/var/cache/sccache \
+    test -n "$SCCACHE_EXPORT_ID" && \
+    test -n "$(find /var/cache/sccache -type f -size +0c -print -quit)" && \
+    tar -cf /sccache.tar -C /var/cache/sccache .
+
+FROM scratch AS sccache-export
+COPY --from=sccache-collect /sccache.tar /sccache.tar
+
 FROM rust-chef AS rust-planner
 COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
@@ -30,15 +41,16 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM rust-chef AS rust-builder
 ARG SOURCE_DATE_EPOCH
+ARG SCCACHE_ENABLED=false
 COPY docker/scripts/rust-sccache.sh /usr/local/bin/rust-sccache.sh
 COPY --from=rust-planner /build/server/recipe.json ./recipe.json
-RUN --mount=type=secret,id=deskforge_sccache \
+RUN --mount=type=cache,target=/var/cache/sccache \
     case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) exit 1 ;; \
     esac && \
-    sh /usr/local/bin/rust-sccache.sh "$TARGETARCH" /run/secrets/deskforge_sccache \
+    sh /usr/local/bin/rust-sccache.sh "$TARGETARCH" "$SCCACHE_ENABLED" \
       cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
 
 # Remove skeleton sources, then restore the actual manifests and source.

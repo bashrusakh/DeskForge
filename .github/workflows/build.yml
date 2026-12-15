@@ -203,7 +203,7 @@ jobs:
           set -euo pipefail
           bash ../.github/scripts/go-ci-cache.sh finalize "$MOD" "$BUILD" ../.ci-go-cache/manifest "$NEEDS_SAVE" "$OLD_MODULES" >> "$GITHUB_OUTPUT"
       - name: Save populated Go CI cache
-        if: ${{ needs.changes.outputs.go == 'true' && steps.go-ci-final.outputs.save == 'true' }}
+        if: ${{ github.ref == 'refs/heads/main' && needs.changes.outputs.go == 'true' && steps.go-ci-final.outputs.save == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
@@ -328,6 +328,7 @@ jobs:
             libs/hbb_common -> target
           cache-workspace-crates: false
           cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all -- --check
         working-directory: server
       - run: cargo fmt --all -- --check
@@ -497,6 +498,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
