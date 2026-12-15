@@ -28,6 +28,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { ref, reactive, nextTick } from 'vue'
 import axios from 'axios'
+import { preparePresetDraft } from '../src/views/custom-client/builderDraft.mjs'
 
 // Canary secrets. These values appear nowhere else in the repository: if one of
 // them shows up in a console log, an axios error object reached the console.
@@ -263,7 +264,9 @@ const customClientSlices = {
   loadConfig: between(customClientSource,
     '    const loadConfig = async () => {', '\n    onMounted(async () => {'),
   loadPresetIntoForm: between(customClientSource,
-    '    const loadPresetIntoForm = async (preset) => {', '\n    const onPresetSelect = (id) => {'),
+    '    const loadPresetIntoForm = (preset, prepared) => {', '\n    const onPresetSelect = async (id) => {'),
+  onPresetSelect: between(customClientSource,
+    '    const onPresetSelect = async (id) => {', '\n    const savingPreset = ref(false)'),
 }
 
 function customClientFixture (apis) {
@@ -273,7 +276,8 @@ function customClientFixture (apis) {
     console, calls,
     T: value => value,
     onUnmounted: () => {},
-    ElMessage: { success: () => {} },
+    errors: [],
+    ElMessage: { success: () => {}, error: key => context.errors.push(key) },
     ElMessageBox: { confirm: async () => true },
     list: apis.list,
     listPresets: apis.listPresets,
@@ -288,7 +292,17 @@ function customClientFixture (apis) {
     loading: ref(false),
     presets: ref([]),
     selectedPresetId: ref(null),
+    presetChoice: ref(null),
+    switchingPreset: ref(false),
+    submitting: ref(false),
+    savingPreset: ref(false),
     presetSelectRef: ref(null),
+    preparePresetDraft,
+    FORM_DEFAULTS: {},
+    SUBMITTED_RECORD_FIELDS: [],
+    confirmDraftReplacement: async () => true,
+    markDraftClean: () => {},
+    resetForm: () => {},
     serverConfigDefaults: reactive({ key: '' }),
     publicApiServerMissing: ref(false),
     page: ref(1),
@@ -309,15 +323,9 @@ function customClientFixture (apis) {
   }
   vm.createContext(context)
   vm.runInContext(
-    customClientSlices.lifecycleGuard +
-    customClientSlices.loadBuilds +
-    customClientSlices.loadPresets +
-    customClientSlices.deletePreset +
-    customClientSlices.deleteBuild +
-    customClientSlices.loadConfig +
-    customClientSlices.loadPresetIntoForm + `
+    Object.values(customClientSlices).join('\n') + `
     lifecycleGuard.mounted = true;
-    globalThis.api = { lifecycleGuard, loadBuilds, loadPresets, deletePreset, deleteBuild, loadConfig, loadPresetIntoForm };
+    globalThis.api = { lifecycleGuard, loadBuilds, loadPresets, deletePreset, deleteBuild, loadConfig, onPresetSelect };
   `, context)
   return context
 }
@@ -344,20 +352,20 @@ function serverHealthFixture (fetchHealth) {
 // src/views/index/index.vue — the dashboard stats / login-log load.
 const dashboardSource = readSource('../src/views/index/index.vue')
 const dashboardSlice = between(dashboardSource,
-  '    const loadStats = async () => {', '\n    const connectNative = () => {')
+  '    const loadStats = createSnapshotLoader(', '\n    const connectNative = () => {')
+const dashboardSnapshotsSource = readSource('../src/utils/dashboardSnapshots.mjs')
 
 function dashboardFixture (fetchStats, fetchLoginLogs) {
   const { calls, console } = makeConsole()
   const context = {
     ref, console, calls, T: value => value,
     fetchStats, fetchLoginLogs,
-    stats: ref({}),
-    recentLogs: ref([]),
-    statsLoading: ref(true), logsLoading: ref(true),
-    statsError: ref(false), logsError: ref(false),
+    statsSnapshot: reactive({ data: {}, loading: false, error: false, receivedAt: null }),
+    logsSnapshot: reactive({ data: [], loading: false, error: false, receivedAt: null }),
   }
   vm.createContext(context)
-  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
+  vm.runInContext(dashboardSnapshotsSource.replace(/^export /gm, '') + '\n' +
+    dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
   return context
 }
 
@@ -481,7 +489,15 @@ test('a malformed preset custom_json never logs the secret or any fragment of it
   })
   // The unquoted value makes V8 quote an excerpt of it in the SyntaxError.
   const malformed = `{"permanent_password":${PRESET_SECRET_CANARY}}`
-  await ctx.api.loadPresetIntoForm({ id: 1, custom_json: malformed })
+  ctx.selectedPresetId.value = 2
+  ctx.presetChoice.value = 1
+  ctx.form.key = 'existing draft'
+  ctx.presets.value = [{ id: 1, custom_json: malformed }, { id: 2, custom_json: '{}' }]
+  await ctx.api.onPresetSelect(1)
+  assert.deepEqual(ctx.errors, ['BuilderPresetInvalid'])
+  assert.equal(ctx.selectedPresetId.value, 2)
+  assert.equal(ctx.presetChoice.value, 2)
+  assert.equal(ctx.form.key, 'existing draft')
 
   const rendered = serializedLogs(ctx.calls)
   assert.equal(rendered.includes(PRESET_SECRET_CANARY), false,
@@ -501,7 +517,7 @@ test('a malformed preset custom_json never logs the secret or any fragment of it
         `console.${method} must not receive a raw error object`)
     }
   }
-  assertNoRawErrorArgument(customClientSlices.loadPresetIntoForm, 'preset custom_json parse')
+  assertNoRawErrorArgument(customClientSlices.onPresetSelect, 'preset custom_json parse')
 })
 
 test('a malformed preset custom_json is diagnosed without the input-derived message', async () => {
@@ -516,7 +532,15 @@ test('a malformed preset custom_json is diagnosed without the input-derived mess
     fetchConfig: async () => ({}),
   })
   const malformed = `{"permanent_password":${PRESET_SECRET_CANARY}}`
-  await ctx.api.loadPresetIntoForm({ id: 1, custom_json: malformed })
+  ctx.selectedPresetId.value = 2
+  ctx.presetChoice.value = 1
+  ctx.form.key = 'existing draft'
+  ctx.presets.value = [{ id: 1, custom_json: malformed }, { id: 2, custom_json: '{}' }]
+  await ctx.api.onPresetSelect(1)
+  assert.deepEqual(ctx.errors, ['BuilderPresetInvalid'])
+  assert.equal(ctx.selectedPresetId.value, 2)
+  assert.equal(ctx.presetChoice.value, 2)
+  assert.equal(ctx.form.key, 'existing draft')
 
   const rendered = serializedLogs(ctx.calls)
   assert.equal(rendered.includes('Unexpected token'), false,
@@ -645,23 +669,26 @@ test('the dashboard load failure does not log the raw axios error', async () => 
     async () => ({}),
   )
   await ctx.api.loadStats()
-  assert.equal(ctx.statsError.value, true)
-  assert.equal(ctx.statsLoading.value, false)
+  assert.equal(ctx.statsSnapshot.error, true)
+  assert.equal(ctx.statsSnapshot.loading, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/stats')
-  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/stats')
-  assertNoRawErrorArgument(dashboardSlice, 'dashboard/stats')
+  assert.ok(serializedLogs(ctx.calls).includes('Dashboard snapshot refresh failed'))
+  assertNoRawErrorArgument(dashboardSnapshotsSource, 'dashboard/stats')
 })
 
 test('dashboard history failure is independent and does not log secrets', async () => {
-  const ctx = dashboardFixture(async () => ({ data: { total_users: 0 } }), async () => { throw axiosErrorWithSecrets() })
+  const ctx = dashboardFixture(async () => ({ code: 0, data: {
+    online_ids: null, registered_ids: null, online_peers: 0, total_peers: 0,
+    total_users: 0, total_groups: 0, recent_logins: 0, total_logins: 0,
+  } }), async () => { throw axiosErrorWithSecrets() })
   await Promise.all([ctx.api.loadStats(), ctx.api.loadLogs()])
-  assert.equal(ctx.stats.value.total_users, 0)
-  assert.equal(ctx.statsError.value, false)
-  assert.equal(ctx.logsError.value, true)
-  assert.equal(ctx.logsLoading.value, false)
+  assert.equal(ctx.statsSnapshot.data.total_users, 0)
+  assert.equal(ctx.statsSnapshot.error, false)
+  assert.equal(ctx.logsSnapshot.error, true)
+  assert.equal(ctx.logsSnapshot.loading, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/login_log')
-  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/login_log')
-  assertNoRawErrorArgument(dashboardSlice, 'dashboard/login_log')
+  assert.ok(serializedLogs(ctx.calls).includes('Dashboard snapshot refresh failed'))
+  assertNoRawErrorArgument(dashboardSnapshotsSource, 'dashboard/login_log')
 })
 
 test('the server-config load failure does not log the raw axios error', async () => {

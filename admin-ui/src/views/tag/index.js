@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { T } from '@/utils/i18n'
 import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
+import { loadOwnerCollections, changeCollectionOwner } from './ownerCollectionScope.mjs'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },
@@ -110,8 +111,12 @@ export function useRepositories (api_type = 'my') {
     formData.color = row.color
     formData.user_id = row.user_id
     formData.collection_id = row.collection_id
-    collectionListQuery.user_id = row.user_id
-    getCollectionList()
+    currentColor.value = row.color
+    if (api_type === 'admin') {
+      loadOwnerCollections(collectionListQueryForUpdate, getCollectionListForUpdate, row.user_id)
+    } else {
+      getCollectionListForUpdate()
+    }
   }
   const toAdd = () => {
     formVisible.value = true
@@ -120,10 +125,12 @@ export function useRepositories (api_type = 'my') {
     formData.color = ''
     formData.user_id = null
     formData.collection_id = null
+    currentColor.value = ''
+    if (api_type === 'admin') loadOwnerCollections(collectionListQueryForUpdate, getCollectionListForUpdate, null)
   }
   const submit = async () => {
     if (!formData.color) {
-      ElMessage.error('请选择颜色')
+      ElMessage.error(T('ParamRequired', { param: T('Color') }))
       return
     }
     const api = formData.id ? apis[api_type].update : apis[api_type].create
@@ -146,15 +153,8 @@ export function useRepositories (api_type = 'my') {
     getList: getCollectionList,
   } = useCollectionRepositories(api_type)
   collectionListQuery.page_size = 9999
-  const changeUser = async (val) => {
-    formData.collection_id = 0
-    if (!val) {
-      collectionListRes.list = []
-    } else {
-      collectionListQuery.user_id = val
-      getCollectionList()
-    }
-  }
+  const changeUser = val => changeCollectionOwner(listQuery, collectionListQuery, getCollectionList, val, null)
+  const initFilterCollections = () => loadOwnerCollections(collectionListQuery, getCollectionList, listQuery.user_id)
 
   const {
     listRes: collectionListResForUpdate,
@@ -163,15 +163,7 @@ export function useRepositories (api_type = 'my') {
   } = useCollectionRepositories(api_type)
   collectionListQueryForUpdate.page_size = 9999
   //create or update form collection
-  const changeUserForUpdate = async (val) => {
-    listQuery.collection_id = null
-    if (!val) {
-      collectionListResForUpdate.list = []
-    } else {
-      collectionListQueryForUpdate.user_id = val
-      getCollectionListForUpdate()
-    }
-  }
+  const changeUserForUpdate = val => changeCollectionOwner(formData, collectionListQueryForUpdate, getCollectionListForUpdate, val, 0)
   return {
     listRes,
     listQuery,
@@ -188,6 +180,7 @@ export function useRepositories (api_type = 'my') {
 
     collectionListRes,
     changeUser,
+    initFilterCollections,
     getCollectionList,
 
     collectionListResForUpdate,

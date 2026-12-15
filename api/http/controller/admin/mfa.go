@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
@@ -15,14 +17,17 @@ type MFA struct{}
 // Status manages the authenticated account's second factor.
 // @Tags Auth
 // @Summary Get account two-factor status
-// @Description Returns whether the current account has enrolled and whether the secret encryption key is configured.
+// @Description Returns enrollment, encryption-key availability and whether server policy requires 2FA for the account.
 // @Produce json
 // @Success 200 {object} response.Response{data=adResp.MFAStatusPayload}
 // @Security token
 // @Router /admin/user/2fa [get]
 func (m *MFA) Status(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
-	response.Success(c, adResp.MFAStatusPayload{Enabled: u.MFASecret != "", Configured: utils.HasSecretEncryptionKey()})
+	response.Success(c, adResp.MFAStatusPayload{
+		Enabled: u.MFASecret != "", Configured: utils.HasSecretEncryptionKey(),
+		Required: service.AllService.UserService.AdminMFARequired(u),
+	})
 }
 
 // Setup manages the authenticated account's second factor.
@@ -75,7 +80,7 @@ func (m *MFA) Enable(c *gin.Context) {
 // Disable manages the authenticated account's second factor.
 // @Tags Auth
 // @Summary Disable account two-factor authentication
-// @Description Requires a recent full login. Clears the factor and revokes API sessions.
+// @Description Requires a recent full login; forbidden when administrator policy requires the factor. Clears the factor and revokes API sessions.
 // @Produce json
 // @Success 200 {object} response.Response
 // @Security token
@@ -83,6 +88,10 @@ func (m *MFA) Enable(c *gin.Context) {
 func (m *MFA) Disable(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	if err := service.AllService.UserService.DisableMFA(u.Id, c.GetString("token")); err != nil {
+		if errors.Is(err, service.ErrMFARequiredByPolicy) {
+			response.Fail(c, 101, err.Error())
+			return
+		}
 		response.Fail(c, 101, "Sign in again before changing two-factor authentication")
 		return
 	}

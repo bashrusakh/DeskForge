@@ -91,7 +91,11 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.Use
 		return nil, nil, ""
 	}
 
-	ut, challenge, err := service.AllService.UserService.BeginLoginWithInheritedAuth(u, &model.LoginLog{
+	beginLogin := service.AllService.UserService.BeginLoginWithInheritedAuth
+	if adminResponse {
+		beginLogin = service.AllService.UserService.BeginAdminLogin
+	}
+	ut, challenge, err := beginLogin(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   v.DeviceType,
 		DeviceId: v.Id,
@@ -102,6 +106,14 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.Use
 	}, v.InheritedAuthenticatedAt, v.SourceSessionID)
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFAEnrollmentRequired) || errors.Is(err, service.ErrMFAEnrollmentUnavailable) {
+			if adminResponse {
+				response.Fail(c, http.StatusLocked, err.Error())
+			} else {
+				response.Error(c, err.Error())
+			}
+			return nil, nil, ""
+		}
 		if errors.Is(err, service.ErrMFABlocked) {
 			message := response.TranslateMsg(c, "MFATemporarilyBlocked")
 			if adminResponse {

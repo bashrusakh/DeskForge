@@ -30,13 +30,16 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM rust-chef AS rust-builder
 ARG SOURCE_DATE_EPOCH
+COPY docker/scripts/rust-sccache.sh /usr/local/bin/rust-sccache.sh
 COPY --from=rust-planner /build/server/recipe.json ./recipe.json
-RUN case "${TARGETARCH}" in \
+RUN --mount=type=secret,id=deskforge_sccache \
+    case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) exit 1 ;; \
     esac && \
-    cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
+    sh /usr/local/bin/rust-sccache.sh "$TARGETARCH" /run/secrets/deskforge_sccache \
+      cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
 
 # Remove skeleton sources, then restore the actual manifests and source.
 # The real build uses the committed lockfile and protobuf.

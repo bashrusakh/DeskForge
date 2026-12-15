@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classify, changedPaths, prChangedPaths, hasImageInputs, releaseCurrent, NON_IMAGE_PATHS } from './classify-ci.mjs';
+import { classify, changedPaths, prChangedPaths, hasImageInputs, releaseCurrent, dockerLane, NON_IMAGE_PATHS } from './classify-ci.mjs';
 
 const cases = [
   {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
@@ -14,6 +14,8 @@ const cases = [
   {"paths":["server/Cargo.lock","libs/hbb_common/src/tcp.rs"],"want":["rust","amd64","arm64"]},
   {"paths":["tests/install_test.sh","compose.standalone.yaml"],"want":["installer","amd64","arm64"]},
   {"paths":["tests/webclient_mfa_browser.sh"],"want":["ui","amd64"]},
+  {"paths":["tests/admin_ui_browser.py"],"want":["ui"]},
+  {"paths":["tests/admin_ui_browser.sh"],"want":["ui"]},
   {"paths":["docker/Dockerfile"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["new-component/file"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":[".github/workflows/build.yml"],"want":["go","rust","ui","installer","amd64","arm64","validate_config"]},
@@ -175,7 +177,54 @@ test('latest-wins release concurrency includes explicit main-only manual publish
 test('PR Docker queues heavy builds per architecture without dropping distinct PRs', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
-  assert.ok(docker?.includes("group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && 'build' || github.run_id }}"));
+  assert.ok(docker?.includes("group: pr-docker-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && needs.changes.outputs[matrix.platform] == 'true' && needs.changes.outputs.docker-lane || github.run_id }}"));
   assert.ok(docker.includes('cancel-in-progress: false\n      queue: max'));
   assert.ok(docker.includes('platform: amd64') && docker.includes('platform: arm64'));
+});
+
+
+test('PR Docker lanes are stable, bounded, and preserve the original even-number lane', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes(`contains(fromJSON('["build","build-1"]'), needs.changes.outputs.docker-lane)`));
+  assert.ok(workflow.includes('PR_NUMBER: ${{ github.event.pull_request.number }}'));
+  assert.ok(workflow.includes('docker-lane: ${{ steps.diff.outputs.docker-lane }}'));
+  assert.equal(dockerLane('280', true), 'build');
+  assert.equal(dockerLane('281', true), 'build-1');
+  assert.equal(dockerLane('282', true), 'build');
+  assert.equal(dockerLane('283', true), 'build-1');
+  assert.equal(dockerLane(undefined, false), 'build');
+  for (const invalid of ['', '0', '-1', '1.5', '01', 'abc', undefined]) {
+    assert.throws(() => dockerLane(invalid, true), /Invalid PR number/);
+  }
+  assert.deepEqual(new Set(Array.from({ length: 100 }, (_, i) => dockerLane(String(i + 1), true))), new Set(['build', 'build-1']));
+});
+
+
+test('only automatic main releases wait before source checks', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const wait = workflow.split('\n  release-wait:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const changes = workflow.split('\n  changes:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(wait?.includes("github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+  assert.ok(wait.includes('name: release-debounce\n      deployment: false'));
+  assert.ok(!wait.includes('sleep'));
+  assert.ok(changes?.includes('needs: release-wait'));
+  assert.ok(changes.includes("github.event_name == 'push' && needs.release-wait.result == 'success'"));
+  assert.ok(changes.includes("github.event_name != 'push' && needs.release-wait.result == 'skipped'"));
+  assert.ok(changes.includes('!cancelled()'));
+});
+
+test('Go CI cache is isolated from UI and saved only after full checks', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const go = workflow.split('\n  go:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const ui = workflow.split('\n  admin-ui:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(go?.includes('cache: false') && ui?.includes('cache: false'));
+  assert.ok(!go.includes('cache: true') && !ui.includes('cache: true\n          cache-dependency-path: |\n            api/go.sum'));
+  assert.ok(go.includes('actions/cache/restore@') && go.includes('actions/cache/save@'));
+  assert.ok(go.includes('steps.go-ci-cache.outputs.toolchain-prefix'));
+  assert.ok(go.includes("steps.go-ci-final.outputs.save == 'true'"));
+  assert.ok(go.indexOf('go test ./...') < go.indexOf('go vet ./...'));
+  assert.ok(go.indexOf('go vet ./...') < go.indexOf('go build -o'));
+  assert.ok(go.indexOf('go build -o') < go.indexOf('Validate populated Go CI cache'));
+  assert.ok(go.indexOf('Validate populated Go CI cache') < go.indexOf('Save populated Go CI cache'));
+  assert.ok(!ui.includes('go-ci-cache.sh'));
 });

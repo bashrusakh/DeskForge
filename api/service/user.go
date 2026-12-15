@@ -78,6 +78,11 @@ func (us *UserService) InfoByAccessToken(token string) (*model.User, *model.User
 		return u, ut
 	}
 	DB.Where("id = ?", ut.UserId).First(u)
+	// Block pre-policy sessions and sessions of newly promoted, unenrolled
+	// administrators across both web and native API authentication.
+	if us.AdminMFAEnrollmentRequired(u) {
+		return &model.User{}, &model.UserToken{}
+	}
 	return u, ut
 }
 
@@ -256,6 +261,38 @@ func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
 }
 
 func (us *UserService) Update(u *model.User) error {
+	return us.updateAccount(u, func(tx *gorm.DB, current *model.User) error {
+		// Generic account updates (including LDAP sync) must not overwrite
+		// concurrent authentication state loaded in an older user snapshot.
+		return tx.Model(current).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
+	})
+}
+
+// UpdateAdmin only writes fields accepted by the admin update form.
+// Non-nil pointers allow clearing optional metadata without modifying omitted
+// fields or the existing generic account/LDAP update contract.
+func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *string) error {
+	return us.updateAccount(u, func(tx *gorm.DB, current *model.User) error {
+		changes := struct {
+			Username string
+			Email    *string
+			Nickname *string
+			Avatar   string
+			GroupId  uint
+			IsAdmin  *bool
+			Status   model.StatusCode
+			Remark   *string
+		}{
+			Username: u.Username, Email: email, Nickname: nickname,
+			Avatar: u.Avatar, GroupId: u.GroupId, IsAdmin: u.IsAdmin,
+			Status: u.Status, Remark: remark,
+		}
+		return tx.Model(current).Updates(changes).Error
+	})
+}
+
+// Both mutation paths enforce the same locked last-active-admin invariant.
+func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.User) error) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
 	}
@@ -279,9 +316,7 @@ func (us *UserService) Update(u *model.User) error {
 		if err := us.checkAdminTransition(current, counts, nextAdmin, nextStatus); err != nil {
 			return err
 		}
-		// Generic account updates (including LDAP sync) must not overwrite
-		// concurrent authentication state loaded in an older user snapshot.
-		return tx.Model(current).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
+		return write(tx, current)
 	})
 }
 

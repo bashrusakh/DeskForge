@@ -1,5 +1,8 @@
 <template>
   <div class="actions-toolbar" :class="{ 'actions-toolbar--active': selected.length }">
+    <div class="actions-toolbar__buttons">
+      <slot :selected="selected" :disabled="!selected.length"></slot>
+    </div>
     <span class="actions-toolbar__count" aria-live="polite">
       <template v-if="selected.length">
         <el-icon><Check /></el-icon>
@@ -10,9 +13,6 @@
         <span class="actions-toolbar__hint">{{ T('SelectRowsToAction') }}</span>
       </template>
     </span>
-    <div class="actions-toolbar__buttons">
-      <slot :selected="selected" :disabled="!selected.length"></slot>
-    </div>
   </div>
 </template>
 
@@ -32,7 +32,7 @@
 .actions-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 12px;
   padding: 10px 14px;
@@ -72,6 +72,13 @@
 .actions-toolbar__buttons {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
+}
+
+.actions-toolbar__buttons :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>

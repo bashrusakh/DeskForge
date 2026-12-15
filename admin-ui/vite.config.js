@@ -32,11 +32,12 @@ const conf = {
   },
   build: {
     target: 'es2020',
+
     manifest: false, // 是否产出maifest.json
     sourcemap: false, // 是否产出soucemap.json
     emptyOutDir: true,
     outDir: 'dist', // 产出目录
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         manualChunks (id) {
           if (id.includes('node_modules')) {

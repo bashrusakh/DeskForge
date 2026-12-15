@@ -1,5 +1,5 @@
 <template>
-  <div class="sidebar-shell" :class="{ 'is-collapsed': setting.sideIsCollapse }">
+  <div class="sidebar-shell" :class="{ 'is-collapsed': setting.sideIsCollapse && !setting.isMobile }">
     <div class="sidebar-brand">
       <div class="brand-mark">
         <el-icon aria-hidden="true"><el-icon-connection /></el-icon>
@@ -9,14 +9,14 @@
         <div class="brand-subtitle">ID / Relay / API</div>
       </div>
     </div>
-    <el-scrollbar class="scroll-sidebar" max-height="calc(100vh - var(--sidebar-brand-height))">
-      <menus></menus>
-    </el-scrollbar>
+    <div ref="scrollArea" class="scroll-sidebar">
+      <menus ref="menu" />
+    </div>
   </div>
 </template>
 <script>
   import Menus from '@/layout/components/menu/index.vue'
-  import { defineComponent, computed } from 'vue'
+  import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from 'vue'
   import { useAppStore } from '@/store/app'
 
   export default defineComponent({
@@ -26,8 +26,21 @@
       const appStore = useAppStore()
       const setting = computed(() => appStore.setting)
 
+      const menu = ref(null)
+      const scrollArea = ref(null)
+      let observer
+      onMounted(() => {
+        observer = new ResizeObserver(() => menu.value?.revealVisibleItem())
+        observer.observe(scrollArea.value)
+      })
+      onBeforeUnmount(() => observer?.disconnect())
+      const revealActive = () => menu.value?.revealActive()
+
       return {
         setting,
+        menu,
+        scrollArea,
+        revealActive,
       }
     },
   })
@@ -35,7 +48,10 @@
 
 <style scoped lang="scss">
 .sidebar-shell {
-  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
   background: var(--color-sidebar);
 }
 
@@ -43,7 +59,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  height: var(--sidebar-brand-height);
+  flex: 0 0 var(--sidebar-brand-height);
   padding: 18px 18px 14px;
   border-bottom: 1px solid var(--color-border);
 }
@@ -92,10 +108,12 @@
 }
 
 .scroll-sidebar {
+  flex: 1 1 0;
+  min-height: 0;
   background: var(--color-sidebar);
-}
-
-.scroll-sidebar :deep(.el-scrollbar__wrap) {
   overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-anchor: none;
 }
 </style>

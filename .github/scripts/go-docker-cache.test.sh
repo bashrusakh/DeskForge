@@ -14,10 +14,13 @@ prefix=$(printf '%s\n' "$actual" | get prefix)
 toolchain=$(printf '%s\n' "$actual" | get toolchain-prefix)
 new_key=$(printf '%s\n' "$actual" | get key)
 sed 's/^FROM rust:/FROM rust-other:/' docker/Dockerfile > "$tmp/docker"
-test "$(key "$id" "$deps" "$tmp/docker")" = "$actual"
-sed 's/^FROM golang:/FROM golang-other:/' docker/Dockerfile > "$tmp/docker"
-test "$(key "$id" "$deps" "$tmp/docker")" != "$actual"
-test "$(key "$other_id" "$deps" docker/Dockerfile)" != "$actual"
+rust_key=$(key "$id" "$deps" "$tmp/docker")
+test "$rust_key" = "$actual"
+sed 's/^FROM golang:/FROM golang:cache-test-/' docker/Dockerfile > "$tmp/docker"
+changed_image_key=$(key "$id" "$deps" "$tmp/docker")
+test "$changed_image_key" != "$actual"
+changed_identity_key=$(key "$other_id" "$deps" docker/Dockerfile)
+test "$changed_identity_key" != "$actual"
 fallback=$(key "$id" "$other_deps" docker/Dockerfile)
 test "$(printf '%s\n' "$fallback" | get toolchain-prefix)" = "$toolchain"
 test "$(printf '%s\n' "$fallback" | get prefix)" != "$prefix"
@@ -45,4 +48,28 @@ expect_plan "$old_prefix-1-1" true true "$new_key"
 expect_plan "$prefix-1-1" false true "$new_key"
 printf '%s\n' "wrong" > "$root/identity"
 expect_plan "wrong-1-1" false true "$new_key"
+# Exercise the exact archive import used by the save action with read-only
+# module directories, as produced by Go, and reject incomplete exports.
+mkdir -p "$root/go-mod/example.org/mod@v1.0.0"
+printf 'module example.org/mod\n' > "$root/go-mod/example.org/mod@v1.0.0/go.mod"
+chmod 0444 "$root/go-mod/example.org/mod@v1.0.0/go.mod"
+chmod 0555 "$root/go-mod/example.org/mod@v1.0.0"
+tar -cf "$tmp/cache.tar" -C "$root" go-mod go-build
+chmod u+w "$root/go-mod/example.org/mod@v1.0.0"
+bash "$script" unpack "$tmp/cache.tar" "$tmp/unpacked" "$id"
+cmp "$root/go-mod/example.org/mod@v1.0.0/go.mod" "$tmp/unpacked/go-mod/example.org/mod@v1.0.0/go.mod"
+test -w "$tmp/unpacked/go-mod/example.org/mod@v1.0.0"
+test -w "$tmp/unpacked/go-mod/example.org/mod@v1.0.0/go.mod"
+test "$(stat -c %u "$tmp/unpacked/go-mod/example.org/mod@v1.0.0/go.mod")" = "$(id -u)"
+# A truncated tar must fail even if some entries could be unpacked.
+head -c 700 "$tmp/cache.tar" > "$tmp/truncated.tar"
+if bash "$script" unpack "$tmp/truncated.tar" "$tmp/broken" "$id" 2>/dev/null; then
+  echo "Accepted a truncated archive" >&2
+  exit 1
+fi
+tar -cf "$tmp/empty-compiler.tar" -C "$root" go-mod
+if bash "$script" unpack "$tmp/empty-compiler.tar" "$tmp/incomplete" "$id"; then
+  echo "Accepted an archive missing the compiler cache" >&2
+  exit 1
+fi
 echo "Go Docker cache policy tests passed"

@@ -103,9 +103,30 @@ var rootCmd = &cobra.Command{
 		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
 		admin.ReplayServerCmds()
+		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 	},
+}
+
+// Report security posture once per server start, not on local maintenance commands.
+// Policy and individual enrollment are distinct: a disabled policy does not
+// imply that no account has enrolled voluntarily.
+func logMFAPolicy() {
+	if global.Config.App.RequireAdminMFA {
+		global.Logger.Info("Administrator 2FA enforcement enabled")
+	} else {
+		// One warning record keeps the log metadata outside the banner.
+		global.Logger.Warn("\n" +
+			"============================================================\n" +
+			"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\n" +
+			"Administrator accounts without an enrolled factor may sign in without 2FA.\n" +
+			"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\n" +
+			"============================================================")
+	}
+	if !utils.HasSecretEncryptionKey() {
+		global.Logger.Warn("SECRET_ENCRYPTION_KEY is not configured; 2FA enrollment and encrypted factor verification are unavailable")
+	}
 }
 
 var resetPwdCmd = &cobra.Command{
@@ -215,6 +236,7 @@ func InitGlobal() error {
 		global.Cache = fc
 	} else if global.Config.Cache.Type == cache.TypeRedis {
 		global.Cache = cache.NewRedis(&redis.Options{
+			Protocol: 2,
 			Addr:     global.Config.Cache.RedisAddr,
 			Password: global.Config.Cache.RedisPwd,
 			DB:       global.Config.Cache.RedisDb,

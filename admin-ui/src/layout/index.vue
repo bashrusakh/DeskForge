@@ -4,8 +4,8 @@
       <el-aside :width="leftWidth" class="app-left">
         <g-aside></g-aside>
       </el-aside>
-      <el-drawer v-model="appStore.setting.mobileMenuOpen" class="mobile-nav-drawer" direction="ltr" size="280px" :with-header="false">
-        <g-aside></g-aside>
+      <el-drawer v-model="appStore.setting.mobileMenuOpen" class="mobile-nav-drawer" direction="ltr" size="280px" :with-header="false" @opened="mobileAside?.revealActive()">
+        <g-aside ref="mobileAside" />
       </el-drawer>
       <el-container class="app-container ">
         <el-header class="app-header">
@@ -13,6 +13,7 @@
         </el-header>
 
         <el-main class="app-main">
+          <admin-mfa-warning />
           <router-view v-slot="{ Component }">
             <transition mode="out-in" name="el-fade-in-linear">
               <keep-alive :include="cachedTags">
@@ -33,6 +34,7 @@
   import { useRoute } from 'vue-router'
   import GAside from '@/layout/components/aside.vue'
   import GHeader from '@/layout/components/header.vue'
+  import AdminMfaWarning from '@/components/AdminMfaWarning.vue'
 
   const appStore = useAppStore()
   const tagStore = useTagsStore()
@@ -45,6 +47,7 @@
     return appStore.setting.sideIsCollapse ? '64px' : 'var(--sideBarWidth)'
   })
 
+  const mobileAside = ref(null)
   const cachedTags = ref([])
 
   cachedTags.value = tagStore.cached
@@ -74,6 +77,12 @@
 }
 
 .app-left {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   transition: width 0.5s;
   border-right: 1px solid var(--color-border);
   background: var(--color-sidebar);
@@ -103,6 +112,8 @@
 }
 
 :global(.mobile-nav-drawer .el-drawer__body) {
+  min-height: 0;
+  overflow: hidden;
   padding: 0;
   background: var(--color-sidebar);
 }

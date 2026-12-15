@@ -79,7 +79,8 @@ func (ct *User) Create(c *gin.Context) {
 // @Produce  json
 // @Param page query int false "Page number for the user list"
 // @Param page_size query int false "Number of users per page"
-// @Param username query int false "Username filter"
+// @Param username query string false "Username filter"
+// @Param email query string false "Email filter"
 // @Param sort_by query string false "Sort field: username, nickname, created_at"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.UserList}
@@ -100,6 +101,9 @@ func (ct *User) List(c *gin.Context) {
 	res, err := service.AllService.UserService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		if query.Username != "" {
 			tx.Where("username like ?", "%"+query.Username+"%")
+		}
+		if query.Email != "" {
+			tx.Where("email like ?", "%"+query.Email+"%")
 		}
 		tx.Clauses(order)
 	})
@@ -122,7 +126,7 @@ func (ct *User) List(c *gin.Context) {
 // @Router /admin/user/update [post]
 // @Security token
 func (ct *User) Update(c *gin.Context) {
-	f := &admin.UserForm{}
+	f := &admin.UserUpdateForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -136,7 +140,7 @@ func (ct *User) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := f.ToUser()
+	u := f.UserForm.ToUser()
 	curUser := service.AllService.UserService.CurUser(c)
 	if curUser != nil && curUser.Id == u.Id {
 		// Self-lockout guards: an admin must not be able to lock
@@ -151,7 +155,7 @@ func (ct *User) Update(c *gin.Context) {
 			return
 		}
 	}
-	err := service.AllService.UserService.Update(u)
+	err := service.AllService.UserService.UpdateAdmin(u, f.Email, f.Nickname, f.Remark)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

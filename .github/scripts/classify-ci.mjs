@@ -88,6 +88,11 @@ export function classify(paths, forceFull = false) {
         path === "tests/install_test.sh") {
       enable("installer", "amd64", "arm64"); continue;
     }
+    // The static admin smoke test runs in the stage-build admin-ui job;
+    // it needs neither the Go API nor a Docker image.
+    if (path.startsWith("tests/admin_ui") && !path.endsWith("_test.go")) {
+      enable("ui"); continue;
+    }
     if (path.startsWith("tests/webclient") && !path.endsWith("_test.go")) {
       enable("ui", "amd64"); continue;
     }
@@ -97,6 +102,13 @@ export function classify(paths, forceFull = false) {
   }
   if (forceFull) full();
   return flags;
+}
+
+// Stable sharding across retries and new commits of the same PR.
+export function dockerLane(prNumber, isPR) {
+  if (!isPR) return 'build';
+  if (!/^[1-9][0-9]*$/.test(prNumber || '')) throw new Error('Invalid PR number');
+  return Number(prNumber.slice(-1)) % 2 === 0 ? 'build' : 'build-1';
 }
 
 export function changedPaths(base, run = execFileSync) {
@@ -133,7 +145,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(hasImageInputs(paths));
   } else {
     const flags = classify(prChangedPaths(process.env.PR_HEAD_SHA), process.env.FULL_CI === 'true');
+    const lane = dockerLane(process.env.PR_NUMBER, process.env.FULL_CI !== 'true');
     console.log(flags);
-    appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(flags).map(([key, value]) => `${key}=${value}\n`).join(''));
+    appendFileSync(process.env.GITHUB_OUTPUT, Object.entries({ ...flags, 'docker-lane': lane }).map(([key, value]) => `${key}=${value}\n`).join(''));
   }
 }

@@ -25,6 +25,16 @@ permissions:
 
 jobs:
   reconcile:
-    # The Build workflow already reports its start/completion separately.
-    if: ${{ github.event_name != 'check_suite' || github.event.check_suite.app.slug != 'github-actions' }}
+    # Native Build reports start/completion itself. Releases on main cannot
+    # change PR checks; the base push already reconciles affected PRs.
+    # An edited PR only needs reconciliation when its target branch changes.
+    # Keep both PR Build events so reruns invalidate old readiness immediately.
+    if: >-
+      ${{
+        (github.event_name != 'check_suite' || github.event.check_suite.app.slug != 'github-actions') &&
+        (github.event_name != 'workflow_run' ||
+          github.event.workflow_run.event == 'pull_request' ||
+          (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch != 'main')) &&
+        (github.event_name != 'pull_request_target' || github.event.action != 'edited' || github.event.changes.base != null)
+      }}
     uses: bashrusakh/.github/.github/workflows/merge-readiness.yml@main

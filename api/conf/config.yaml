@@ -9,6 +9,7 @@ app:
   token-expire: 168h
   web-sso: true #web auth sso
   disable-pwd-login: false #
+  require-admin-mfa: false # true forces administrator enrollment before login
   api-base: "" # reserved public base URL; provider-backed builds do not use agent callbacks
   download-key-ttl: 168h # custom-build download capability URL lifetime; <=0 => 7d default
 

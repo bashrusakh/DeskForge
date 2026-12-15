@@ -49,6 +49,10 @@ func TestAccountAdminInvariant(t *testing.T) {
 		"demote via full update": func() error {
 			return svc.Update(&model.User{IdModel: active.IdModel, IsAdmin: &ordinary})
 		},
+		"demote via admin metadata update": func() error {
+			empty := ""
+			return svc.UpdateAdmin(&model.User{IdModel: active.IdModel, IsAdmin: &ordinary}, &empty, &empty, &empty)
+		},
 		"disable via status": func() error {
 			return svc.UpdateStatus(active.Id, model.COMMON_STATUS_DISABLED)
 		},

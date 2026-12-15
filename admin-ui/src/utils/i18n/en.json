@@ -323,6 +323,18 @@
   "RuntimeSettingsWarning": {
     "One": "These settings are applied at runtime only and reset to defaults on server restart — they are not persisted to disk."
   },
+  "PeerImportSummary": {
+    "One": "CSV records: {total}; imported: {ok}; skipped: {skipped}; not confirmed: {failed}."
+  },
+  "PeerImportSkipped": {
+    "One": "Missing device ID in CSV records: {rows}."
+  },
+  "PeerImportUnconfirmed": {
+    "One": "Import not confirmed for records: {rows}. Check the device list before retrying."
+  },
+  "PeerImportReadFailed": {
+    "One": "Could not read or process the CSV file."
+  },
   "CsvNoData": {
     "One": "No data rows found in the CSV file."
   },
@@ -523,6 +535,9 @@
   "ExpireTime": {
     "One": "Expires"
   },
+  "ShareCreationUnconfirmed": {
+    "One": "Sharing could not be confirmed. Check your shared sessions before trying again."
+  },
   "ShareByWebClient": {
     "One": "Share By Web Client"
   },
@@ -588,6 +603,9 @@
   },
   "FromName": {
     "One": "From Name"
+  },
+  "AuditUnknownTimezone": {
+    "One": "timezone unknown"
   },
   "CloseTime": {
     "One": "Closed"
@@ -1270,6 +1288,9 @@
   "ExportPageFailed": {
     "One": "Export failed: could not load all pages. Please try again."
   },
+  "RustDeskClientLaunchHint": {
+    "One": "If RustDesk did not open, check that the client is installed and the browser allows the link. You can also use the web client if available."
+  },
   "RustDeskClientNotFound": {
     "One": "RustDesk client not found. Please install RustDesk to connect."
   },
@@ -1402,6 +1423,21 @@
     "One": "Personal resources"
   }
 ,
+  "UnsavedChanges": {
+    "One": "Discard unsaved changes?"
+  },
+  "DiscardChanges": {
+    "One": "Discard changes"
+  },
+  "SaveInProgress": {
+    "One": "A save is in progress."
+  },
+  "DashboardReceivedAt": {
+    "One": "Last received (browser clock, UTC): {time}"
+  },
+  "DashboardRefreshFailedPrevious": {
+    "One": "Refresh failed. Showing the previous snapshot, not current data."
+  },
   "DashboardLoading": {
     "One": "Loading…"
   },
@@ -1750,8 +1786,26 @@
   "LoginPlatform": {
     "One": "Platform / user agent"
   },
+  "UngroupedDevices": {
+    "One": "Ungrouped"
+  },
   "DeviceGroup": {
     "One": "Device group"
+  },
+  "BulkDeleteResult": {
+    "One": "Deletion confirmed for {done} of {total} selected records."
+  },
+  "BulkDeleteUnconfirmed": {
+    "One": "Deletion not confirmed for: {items}. Check the refreshed list and select only remaining records before retrying."
+  },
+  "DeletingUsersWarning": {
+    "One": "Deleting users also removes their saved contacts, address book collections, owned sharing rules, and connected identities. Devices are unlinked; the devices themselves are not deleted."
+  },
+  "DeletingUserGroupsWarning": {
+    "One": "Deleting user groups removes their members' group assignments. User accounts are not deleted."
+  },
+  "DeletingDeviceGroupsWarning": {
+    "One": "Deleting device groups removes their devices' group assignments. Devices are not deleted."
   },
   "DeletingCollectionsWarning": {
     "One": "Deleting a collection permanently removes its saved devices and sharing rules."
@@ -1770,6 +1824,12 @@
   },
   "View": {
     "One": "View"
+  },
+  "MoveColumnUp": {
+    "One": "Move {param} up"
+  },
+  "MoveColumnDown": {
+    "One": "Move {param} down"
   },
   "ColumnSetting": {
     "One": "Column settings"
@@ -1827,6 +1887,12 @@
   },
   "DeviceListHelp": {
     "One": "Device status, ownership and connection actions."
+  },
+  "DeviceSnapshotAt": {
+    "One": "Heartbeat snapshot (UTC): {time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "Out of date or unavailable; refresh for current status."
   },
   "DeviceOnline": {
     "One": "Online"
@@ -1917,6 +1983,9 @@
   },
   "GithubDispatchTest": {
     "One": "Trigger test build"
+  },
+  "BuilderPresetInvalid": {
+    "One": "Preset could not be loaded. The current draft and selection have not changed."
   },
   "BuilderPresetsLoadFailed": {
     "One": "Could not refresh presets."
@@ -2053,6 +2122,63 @@
   "MFARegenerateNotice": {
     "One": "Replace all existing recovery codes? This signs out all API sessions."
   },
+  "CommandAvailable": {
+    "One": "Available"
+  },
+  "CommandHelpMissing": {
+    "One": "No command help returned"
+  },
+  "CommandProbeFailed": {
+    "One": "Availability check failed"
+  },
+  "CommandCheckAvailability": {
+    "One": "Check availability"
+  },
+  "CommandMustLoginUnsupported": {
+    "One": "This ID server does not advertise must-login support."
+  },
+  "CommandBlocklist": {
+    "One": "Blocked IPs (BLOCK_LIST)"
+  },
+  "CommandBlacklist": {
+    "One": "Speed-limited IPs (BLACK_LIST)"
+  },
+  "CommandBlocklistHelp": {
+    "One": "Reject relay connections from these IPs."
+  },
+  "CommandBlacklistHelp": {
+    "One": "Apply the restricted relay speed to these IPs."
+  },
+  "CommandClearList": {
+    "One": "Clear list"
+  },
+  "CommandIpSeparator": {
+    "One": "Separate multiple IPs with |."
+  },
+  "CommandIpRequired": {
+    "One": "Enter IP addresses; use Clear list to remove all entries."
+  },
+  "CommandClearListConfirm": {
+    "One": "Remove every entry from {list}?"
+  },
+  "CommandRelayServers": {
+    "One": "Relay servers (RELAY_SERVERS)"
+  },
+  "CommandRelayServersHelp": {
+    "One": "Relay server addresses advertised by the ID server."
+  },
+  "CommandMustLogin": {
+    "One": "Require login (MUST_LOGIN)"
+  },
+  "CommandMustLoginHelp": {
+    "One": "Require clients to log in before connecting."
+  },
+  "CommandAlwaysRelay": {
+    "One": "Always use relay (ALWAYS_USE_RELAY)"
+  },
+  "CommandAlwaysRelayHelp": {
+    "One": "Use relay connections instead of direct connections."
+  },
   "ProfileSettings": {
     "One": "My profile"
   },
@@ -2109,5 +2235,59 @@
   },
   "ProfilePopupBlocked": {
     "One": "Allow pop-ups for this site and try connecting again."
+  },
+  "HistoryCreatedRange": {
+    "One": "Created (local time)"
+  },
+  "HistoryRangeFrom": {
+    "One": "From (inclusive)"
+  },
+  "HistoryRangeTo": {
+    "One": "To (exclusive)"
+  },
+  "MFAAdminRequired": {
+    "One": "Two-factor authentication is required for administrators."
+  },
+  "MFAManualSecret": {
+    "One": "Manual authenticator secret"
+  },
+  "MFASecurityWarning": {
+    "One": "Two-factor authentication security"
+  },
+  "MFAAdminPolicyOff": {
+    "One": "Administrator 2FA enforcement is disabled. To require it for every administrator, configure HTTPS and the encryption key, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true on the server."
+  },
+  "MFAAccountNotEnabled": {
+    "One": "Your administrator account does not have 2FA enabled. Set it up in your profile."
+  },
+  "MFAStatusUnavailable": {
+    "One": "Could not check two-factor authentication status."
+  },
+  "LoginOptionsFailed": {
+    "One": "Could not load sign-in methods. Try again."
+  },
+  "LoginOptionsLoading": {
+    "One": "Loading sign-in methods…"
+  },
+  "LoginCaptchaFailed": {
+    "One": "Could not load CAPTCHA. Try again."
+  },
+  "LoginCaptchaRefresh": {
+    "One": "Refresh CAPTCHA"
+  },
+  "LoginNoMethods": {
+    "One": "No sign-in methods are available."
+  },
+  "ABSelectedDevices": {
+    "One": "Selected devices: {count}"
+  },
+  "ABMultipleOwnersDestination": {
+    "One": "The device will be added to the personal address book of each of the {count} selected users, without tags."
+  },
+  "ABBatchResult": {
+    "One": "Created: {created}; already present: {skipped}; failed: {failed}."
+  },
+  "ABBatchUnknownResult": {
+    "One": "The server did not report batch results. Refresh the address book before retrying."
   }
 }

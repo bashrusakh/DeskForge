@@ -5,17 +5,20 @@
         :subtitle="T('UsersHelp')"
     >
       <template #actions>
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
         <el-button type="primary" @click="toAdd">{{ T('UserAdd') }}</el-button>
+        <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </page-header>
     <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="80px">
+      <el-form inline label-position="top" @submit.prevent="handlerQuery">
         <el-form-item :label="T('Username')">
-          <el-input v-model="listQuery.username"></el-input>
+          <el-input v-model="listQuery.username" clearable/>
+        </el-form-item>
+        <el-form-item :label="T('Email')">
+          <el-input v-model="listQuery.email" clearable/>
         </el-form-item>
         <el-form-item>
-          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
+          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
         </el-form-item>
       </el-form>
     </page-section>
@@ -28,6 +31,11 @@
           <span v-if="selected.some(row => userStore.id > 0 && row.id === userStore.id)" class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
         </template>
       </actions-toolbar>
+      <div v-if="listRes.groupsLoading" role="status">{{ T('Group') }}: {{ T('TableLoading') }}</div>
+      <div v-else-if="listRes.groupsError" role="alert">
+        {{ T('Group') }}: {{ T('FailedToLoad') }}
+        <el-button text @click="getGroups">{{ T('Refresh') }}</el-button>
+      </div>
       <div v-if="listRes.error" role="alert">
         {{ T('FailedToLoad') }}
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
@@ -35,7 +43,7 @@
       <data-table
           v-show="!listRes.error"
           @sort-change="changeSort"
-          :default-sort="{ prop: 'username', order: 'ascending' }"
+          :default-sort="defaultSort"
           :data="listRes.list"
           :loading="listRes.loading"
           selectable
@@ -56,7 +64,7 @@
           @selection-change="selectedRows = $event"
       >
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ listRes.groups?.find(g => g.id === row.group_id)?.name }} </el-tag> </span>
+          <span v-if="row.group_id"> <el-tag>{{ listRes.groups.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
           <span v-else> - </span>
         </template>
         <template #role="{ row }">
@@ -102,7 +110,8 @@
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
   import { updateStatus } from '@/api/user'
   import { ElMessage, ElMessageBox } from 'element-plus'
-  import { onMounted, reactive, watch } from 'vue'
+  import { computed, onMounted, reactive, watch } from 'vue'
+  import { useRoute } from 'vue-router'
   import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
   import { useUserStore } from '@/store/user'
   import PageHeader from '@/components/ui/PageHeader.vue'
@@ -116,6 +125,7 @@
   import { remove as apiRemove } from '@/api/user'
 
   const appStore = useAppStore()
+  const route = useRoute()
   const {
     listRes,
     listQuery,
@@ -123,7 +133,8 @@
     getList,
     getGroups,
     toExport,
-  } = useRepositories()
+  } = useRepositories(route.query)
+  const defaultSort = computed(() => ({ prop: listQuery.sort_by, order: listQuery.sort_order === 'desc' ? 'descending' : 'ascending' }))
 
   const sortFields = ["username","nickname","created_at"]
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'username')
@@ -135,7 +146,7 @@
   watch(() => listQuery.page, getList)
   watch(() => listQuery.page_size, handlerQuery)
 
-  const { toEdit, toAdd, toAddressBook, toTag } = useToEditOrAdd()
+  const { toEdit, toAdd, toAddressBook, toTag } = useToEditOrAdd(listQuery)
 
   const { changePass } = useChangePwd()
 
@@ -145,6 +156,7 @@
     removeApi: apiRemove,
     getList: () => getList(listQuery),
     label: T('User'),
+    warningMessage: T('DeletingUsersWarning'),
   })
 
   const userStore = useUserStore()

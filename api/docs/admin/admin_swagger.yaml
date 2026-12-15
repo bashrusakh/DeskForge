@@ -256,6 +256,8 @@ definitions:
         type: string
       email:
         type: string
+      enrollment:
+        $ref: '#/definitions/admin.MFAEnrollmentPayload'
       has_local_password:
         type: boolean
       id:
@@ -280,6 +282,15 @@ definitions:
       proof:
         type: string
     type: object
+  admin.MFAEnrollmentPayload:
+    properties:
+      proof:
+        type: string
+      qr:
+        type: string
+      secret:
+        type: string
+    type: object
   admin.MFARecoveryPayload:
     properties:
       recovery_codes:
@@ -293,12 +304,41 @@ definitions:
         type: boolean
       enabled:
         type: boolean
+      required:
+        type: boolean
     type: object
   admin.MFAVerifyForm:
     properties:
       challenge:
         type: string
       code:
+        type: string
+      proof:
+        type: string
+    type: object
+  admin.MFAVerifyResult:
+    properties:
+      avatar:
+        type: string
+      email:
+        type: string
+      has_local_password:
+        type: boolean
+      id:
+        type: integer
+      nickname:
+        type: string
+      recovery_codes:
+        items:
+          type: string
+        type: array
+      route_names:
+        items:
+          type: string
+        type: array
+      token:
+        type: string
+      username:
         type: string
     type: object
   admin.OauthConfirmForm:
@@ -3519,7 +3559,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: Returns a session for an unenrolled account, or mfa_required and an opaque challenge (no token) for an enrolled account. Complete the challenge at /admin/login/2fa.
+      description: Returns a session when no factor is required, or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof. Complete at /admin/login/2fa.
       parameters:
       - description: Admin login credentials payload
         in: body
@@ -3568,7 +3608,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: Public pre-authentication route. Submit the short-lived challenge and an authenticator or recovery code. A session is issued only on success. Verification failures use a nonzero response envelope code.
+      description: Public pre-authentication route. Submit challenge and factor code for login, or enrollment challenge, proof and authenticator code for required setup. Enrollment returns recovery codes only; sign in again for a session.
       parameters:
       - description: Two-factor login proof
         in: body
@@ -3586,7 +3626,7 @@ paths:
             - $ref: '#/definitions/response.Response'
             - properties:
                 data:
-                  $ref: '#/definitions/admin.LoginPayload'
+                  $ref: '#/definitions/admin.MFAVerifyResult'
               type: object
       summary: Complete two-factor login
       tags:
@@ -4925,7 +4965,7 @@ paths:
       - Oauth
   /admin/oidc/auth-query:
     get:
-      description: Exchanges completed OIDC state for a session, or mfa_required and an opaque challenge (no token). Complete the challenge at /admin/login/2fa.
+      description: Exchanges completed OIDC state for a session or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof.
       produces:
       - application/json
       responses:
@@ -5620,7 +5660,7 @@ paths:
       - ""
   /admin/user/2fa:
     get:
-      description: Returns whether the current account has enrolled and whether the secret encryption key is configured.
+      description: Returns enrollment, encryption-key availability and whether server policy requires 2FA for the account.
       produces:
       - application/json
       responses:
@@ -5640,7 +5680,7 @@ paths:
       - Auth
   /admin/user/2fa/disable:
     post:
-      description: Requires a recent full login. Clears the factor and revokes API sessions.
+      description: Requires a recent full login; forbidden when administrator policy requires the factor. Clears the factor and revokes API sessions.
       produces:
       - application/json
       responses:

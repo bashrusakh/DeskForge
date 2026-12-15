@@ -1,7 +1,6 @@
 import { T } from '@/utils/i18n'
 
-export function timeAgo (time) {
-  let now = new Date().getTime()
+export function timeAgo (time, now = Date.now()) {
   let after = new Date(time).getTime()
   let dis = now - after
   if (dis < 60 * 1000) {
