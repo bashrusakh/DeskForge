@@ -74,6 +74,12 @@ test('column sizing enforces content minimums and defaults without dropping wide
   assert.equal(getColumnProps({ prop: 'uuid' }).showOverflowTooltip, true)
   assert.equal(getColumnProps({ slot: 'owner' }).showOverflowTooltip, true)
   assert.equal(getColumnProps({ slot: 'rowActions' }).showOverflowTooltip, undefined)
+  const memory = getColumnProps({ prop: 'memory' })
+  assert.equal(resolveColumnType({ prop: 'memory' }), 'size')
+  assert.equal(memory.align, 'right')
+  assert.equal(memory.showOverflowTooltip, true)
+  assert.equal(getColumnProps({ prop: 'memory', showOverflowTooltip: false }).showOverflowTooltip, false)
+  assert.equal(getColumnProps({ prop: 'num' }).showOverflowTooltip, undefined)
 })
 
 test('audit history and token expiry columns reserve room for full localized timestamps', () => {
