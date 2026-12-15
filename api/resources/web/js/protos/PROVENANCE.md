@@ -6,6 +6,14 @@ schema. It feeds both generated copies, which must stay byte-identical:
 - `api/resources/web/js/src/{message,rendezvous}.ts`
 - `admin-ui/src/utils/webclient/{message,rendezvous}.ts`
 
+> **SUPERSEDED for `message.proto` (2026-12-15):** the `c269d1c` source
+> pin below and the "do not update" guidance are historical. `message.proto`
+> was re-vendored from RustDesk `6e556f7e1751a3a709cd5cca0df7268ba3cb1c48`;
+> see
+> [Update 2026-12-15](#update-2026-12-15-messageproto-re-vendored-for-the-modern-client-stack).
+> `rendezvous.proto` provenance is unchanged. The text below is kept
+> verbatim as history.
+
 It is **not** the server schema. Do not confuse it with
 `libs/hbb_common/protos/rendezvous.proto` (30 messages, used by the Rust
 server build). The browser schema legitimately has fewer messages
@@ -22,9 +30,10 @@ Vendored from RustDesk at commit
 - <https://raw.githubusercontent.com/rustdesk/rustdesk/c269d1c831f0345a01fd738b9eed28bfb1295a48/libs/hbb_common/protos/rendezvous.proto>
 
 Neither file imports anything. `rendezvous.proto` is vendored
-byte-identical (modulo line endings). `message.proto` arrived with CRLF
-line endings and is vendored with LF endings; content is otherwise
-identical except for the two enum reconstructions below.
+byte-identical (modulo line endings). `message.proto` was re-vendored on
+2026-12-15 (see the Update section) and is now byte-identical to upstream
+at that commit (sha256 verified); the earlier CRLF-to-LF note and the two
+enum reconstructions described below are superseded.
 
 ## Audit against the previous generated TypeScript
 
@@ -40,9 +49,18 @@ Result:
   repeated packed `ControlKey` fields (`KeyEvent.modifiers = 8`,
   `MouseEvent.modifiers = 4`) were additionally checked by hand against
   the packed-decode cases in the old generated code.
-- Enums: all match except the two reconstructions below.
+- Enums: all match except the two reconstructions below (superseded by
+  the 2026-12-15 re-vendor; see Update).
 
-## Reconstruction (deliberate divergences from c269d1c)
+## Reconstruction (deliberate divergences from c269d1c) — SUPERSEDED
+
+> **Superseded by the 2026-12-15 re-vendor (see Update).** The
+> reconstructions below no longer exist in the schema; they are kept as
+> history. The generated enums now use upstream semantics:
+> `BlockInputState` 0 is `BlkStateUnknown` (was `X_Placeholder`) and the
+> old value 1 (`X_StateUnknown`) is removed; `PrivacyModeState` 0 is
+> `PrvStateUnknown` (was `Placeholder`) and the old value 1
+> (`StateUnknown`) is removed. Wire numbers 2-11 are unchanged.
 
 The existing TypeScript semantics are the wire contract for the web
 client, so the vendored schema preserves them rather than the c269d1c
@@ -123,3 +141,29 @@ every field. Binary `encode`/`decode` are unaffected, and no in-repo
 caller uses `toJSON` (the generated code only calls its own
 per-message helpers), so this changes the shape of JSON produced for
 external consumers, not the wire format.
+
+## Update 2026-12-15: message.proto re-vendored for the modern client stack
+
+`message.proto` was replaced with the file from RustDesk
+`6e556f7e1751a3a709cd5cca0df7268ba3cb1c48` (hbb_common, as pinned by
+rustdesk tag 1.4.0; sha256 `5541a2ab0553617da9ff72152dd57bc39ea5d01e5b0e5b64de25c0e279286c19`).
+Reason: the previous schema lacked fields the DeskForge web client now
+uses (`OptionMessage.supported_decoding`, `SwitchDisplay.cursor_embedded`,
+multi-codec `VideoFrame` carriers h264s/h265s/vp8s/av1s, `SupportedDecoding`).
+
+Wire-compatibility audit of the change (vs the previously vendored file):
+- additions only for new message/field numbers; no existing field was
+  renumbered (e.g. `VideoFrame.vp9s` stays field 6, `AudioFrame` fields keep
+  their tags);
+- renames with identical tags: `VP9`/`VP9s` -> `EncodedVideoFrame(s)`;
+- removed fields (`AudioFrame.timestamp`, `VideoFrame.timestamp`,
+  `Cliprdr*.conn_id`, `PeerInfo.conn_id`) were unused by this client; peers
+  that still send them are decoded with those fields skipped as unknown;
+- enum values: `BlockInputState` 0 renamed (`X_Placeholder` ->
+  `BlkStateUnknown`) and 1 removed (`X_StateUnknown`);
+  `PrivacyModeState` 0 renamed (`Placeholder` -> `PrvStateUnknown`) and 1
+  removed (`StateUnknown`); wire numbers 2-11 unchanged.
+
+Both generated copies (`api/resources/web/js/src` and
+`admin-ui/src/utils/webclient`) were regenerated with the repository's
+ts-proto v2 pipeline (`python3 ts_proto.py`) and are byte-identical.

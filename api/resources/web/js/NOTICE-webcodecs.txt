@@ -1,0 +1,5 @@
+Attribution: src/webcodecs.js is adapted from marcpope/cortendesk
+webclient/src/media/video.ts @ fb10953 (AGPL-3.0): the
+VideoDecoder.isConfigSupported VP9 probe ('vp09.00.10.08'), decode-queue
+backpressure and await-key handling. Adapted to DeskForge's YUV render
+sink; OGV software decoding remains the fallback.

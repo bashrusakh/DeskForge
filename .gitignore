@@ -54,3 +54,4 @@ Thumbs.db
 # --- ЗАМЕТКИ ---
 # vendor/ (cargo) НЕ игнорируется здесь — он живёт в форке rustdesk, не в этом репо.
 # Игнор rustdesk-cache/ и offline-kit/artifacts/ сохранён для старых локальных копий.
+api/resources/web/ui/
