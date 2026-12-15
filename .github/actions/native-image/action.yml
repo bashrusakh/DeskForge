@@ -10,6 +10,9 @@ inputs:
   publish:
     description: Stage by digest rather than load locally
     required: true
+  sccache:
+    description: Enable optional Rust compiler cache for this invocation
+    required: true
 outputs:
   digest:
     description: Built image digest
@@ -43,7 +46,7 @@ runs:
         builder: ${{ steps.buildx.outputs.name }}
         platform: ${{ inputs.platform }}
     - name: Configure optional Rust compiler cache
-      if: ${{ vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      if: ${{ inputs.sccache == 'true' }}
       continue-on-error: true
       uses: ./.github/actions/rust-sccache
     - name: Build image

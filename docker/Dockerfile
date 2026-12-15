@@ -42,15 +42,14 @@ RUN --mount=type=secret,id=deskforge_sccache \
       cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
 
 # Remove skeleton sources, then restore the actual manifests and source.
-# The real build uses the committed lockfile, protobuf and SQLx schema.
+# The real build uses the committed lockfile, protobuf, schema and SQLx offline metadata.
 RUN rm -rf src tests /build/libs/hbb_common
 COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
 COPY libs/hbb_common /build/libs/hbb_common
-COPY server/schema.sql ./schema.sql
-RUN sqlite3 /tmp/dummy.db < schema.sql
+COPY server/schema.sql server/sqlx-data.json ./
 ARG RUST_BUILD_EPOCH
-ENV DATABASE_URL=sqlite:///tmp/dummy.db
+ENV SQLX_OFFLINE=true
 RUN case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \

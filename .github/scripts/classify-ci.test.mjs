@@ -247,3 +247,25 @@ test('native PR and release builds share the same action and smoke contract', ()
   assert.ok(!action.includes('type=gha'));
   assert.ok(action.indexOf('Test exact native image') < action.indexOf('Save populated Go Docker caches'));
 });
+
+test('native action uses an explicit sccache input, not workflow-only vars', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
+  assert.ok(!action.includes('vars.'));
+  assert.ok(action.includes("if: ${{ inputs.sccache == 'true' }}"));
+  assert.equal((workflow.match(/sccache: /g) || []).length, 2);
+  assert.ok(workflow.includes("vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"));
+});
+
+test('SQLx uses generated offline metadata and validates against the canonical schema', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
+  const data = JSON.parse(readFileSync(new URL('../../server/sqlx-data.json', import.meta.url), 'utf8'));
+  assert.equal(data.db, 'SQLite');
+  assert.ok(Object.keys(data).length > 1);
+  assert.ok(workflow.includes('cargo sqlx prepare --check -- --all-targets --locked'));
+  assert.ok(workflow.includes("SQLX_OFFLINE: 'true'"));
+  assert.ok(docker.includes('ENV SQLX_OFFLINE=true'));
+  assert.ok(!docker.includes('DATABASE_URL=sqlite:///tmp/dummy.db'));
+  assert.ok(!workflow.includes('SQLX_DATA_BEGIN'));
+});

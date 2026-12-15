@@ -285,8 +285,6 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
     name: Rust checks
     runs-on: ubuntu-24.04
-    env:
-      DATABASE_URL: sqlite:///tmp/deskforge-sqlx.sqlite3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -305,29 +303,27 @@ jobs:
         working-directory: libs/hbb_common
       - name: Prepare SQLx SQLite schema
         run: python3 -c 'import sqlite3; from pathlib import Path; sqlite3.connect("/tmp/deskforge-sqlx.sqlite3").executescript(Path("server/schema.sql").read_text())'
-      # Temporary draft-only step: produce genuine SQLx 0.6 offline data and lockfile.
-      - name: Generate SQLx offline metadata for migration
-        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'chore/ci-audit-cleanup' }}
+      - name: Cache SQLx CLI
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/deskforge-sqlx/bin
+          key: ${{ runner.os }}-${{ runner.arch }}-sqlx-cli-0.6.3-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Check SQLx offline metadata against schema
         working-directory: server
+        env:
+          DATABASE_URL: sqlite:///tmp/deskforge-sqlx.sqlite3
         run: |
           set -eu
-          cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features sqlite,rustls
-          sed -i 's/"macros", "chrono"/"macros", "offline", "chrono"/' Cargo.toml
-          grep -q '"offline"' Cargo.toml
-          cargo sqlx prepare -- --all-targets
-          test -s sqlx-data.json
-          python3 -c 'import json; d=json.load(open("sqlx-data.json")); assert len(d) > 1'
-          echo 'SQLX_DATA_BEGIN'
-          cat sqlx-data.json
-          echo 'SQLX_DATA_END'
-          echo 'SQLX_LOCK_DIFF_BEGIN'
-          git diff -- Cargo.lock
-          echo 'SQLX_LOCK_DIFF_END'
-          SQLX_OFFLINE=true cargo test --locked
-          git restore Cargo.toml Cargo.lock
-          rm sqlx-data.json
+          cli="$HOME/.local/deskforge-sqlx"
+          if [ ! -x "$cli/bin/cargo-sqlx" ]; then
+            cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features sqlite,rustls --root "$cli"
+          fi
+          export PATH="$cli/bin:$PATH"
+          cargo sqlx prepare --check -- --all-targets --locked
       - run: cargo test --locked
         working-directory: server
+        env:
+          SQLX_OFFLINE: 'true'
       - run: cargo test --locked --lib --features webrtc
         working-directory: libs/hbb_common
 
@@ -390,6 +386,7 @@ jobs:
           platform: ${{ matrix.platform }}
           image: ${{ matrix.image }}
           publish: 'false'
+          sccache: ${{ vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
 
   ci-gate:
     timeout-minutes: 5
@@ -498,6 +495,7 @@ jobs:
           platform: ${{ matrix.platform }}
           image: ghcr.io/bashrusakh/deskforge
           publish: 'true'
+          sccache: ${{ vars.DESKFORGE_SCCACHE != '0' }}
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}

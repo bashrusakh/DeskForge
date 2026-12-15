@@ -66,11 +66,23 @@ docker compose -f compose.yaml -f docker/compose.source.yaml up --no-build --pul
 Rust (from repository root):
 
 ```bash
-(cd server && sqlite3 /tmp/deskforge-sqlx.sqlite3 < schema.sql && \
-  export DATABASE_URL=sqlite:///tmp/deskforge-sqlx.sqlite3 && \
-  cargo build --release && cargo clippy && cargo test)
+(cd server && SQLX_OFFLINE=true cargo build --release && \
+  SQLX_OFFLINE=true cargo clippy && SQLX_OFFLINE=true cargo test)
 (cd libs/hbb_common && cargo test)
 ```
+
+Rust SQLx 0.6 uses committed `server/sqlx-data.json` for offline builds. When
+changing checked queries or `server/schema.sql`, regenerate the metadata with:
+
+```bash
+cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features sqlite,rustls
+(cd server && db=$(mktemp /tmp/deskforge-sqlx.XXXXXX) && \
+  trap 'rm -f "$db"' EXIT && sqlite3 "$db" < schema.sql && \
+  DATABASE_URL="sqlite://$db" cargo sqlx prepare -- --all-targets --locked)
+```
+
+Commit the generated JSON. CI verifies it against the canonical schema with
+`cargo sqlx prepare --check`, then runs Rust tests in offline mode.
 
 Go (from repository root):
 
