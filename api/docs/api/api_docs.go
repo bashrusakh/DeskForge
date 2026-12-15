@@ -795,6 +795,7 @@ const docTemplateapi = `{
         },
         "/heartbeat": {
             "post": {
+                "description": "The request body is limited to 64 KiB.",
                 "consumes": [
                     "application/json"
                 ],
@@ -807,6 +808,12 @@ const docTemplateapi = `{
                 "responses": {
                     "200": {
                         "description": "OK"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "string"
+                        }
                     },
                     "500": {
                         "description": "Internal Server Error",
@@ -1341,6 +1348,7 @@ const docTemplateapi = `{
         },
         "/sysinfo": {
             "post": {
+                "description": "Inventory fields are bounded in bytes: hostname, username and os at most 255, cpu and memory at most 128, version at most 64. Over-cap values and NUL/control characters are rejected, never truncated. The request body is limited to 64 KiB.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1368,10 +1376,34 @@ const docTemplateapi = `{
                             "type": "string"
                         }
                     },
+                    "400": {
+                        "description": "ErrorResponse when the JSON body cannot be bound; empty body when the device claim or inventory is invalid",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/response.ErrorResponse"
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
