@@ -4,8 +4,8 @@
       <el-aside :width="leftWidth" class="app-left">
         <g-aside></g-aside>
       </el-aside>
-      <el-drawer v-model="appStore.setting.mobileMenuOpen" class="mobile-nav-drawer" direction="ltr" size="280px" :with-header="false">
-        <g-aside></g-aside>
+      <el-drawer v-model="appStore.setting.mobileMenuOpen" class="mobile-nav-drawer" direction="ltr" size="280px" :with-header="false" @opened="mobileAside?.revealActive()">
+        <g-aside ref="mobileAside" />
       </el-drawer>
       <el-container class="app-container ">
         <el-header class="app-header">
@@ -47,6 +47,7 @@
     return appStore.setting.sideIsCollapse ? '64px' : 'var(--sideBarWidth)'
   })
 
+  const mobileAside = ref(null)
   const cachedTags = ref([])
 
   cachedTags.value = tagStore.cached
