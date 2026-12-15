@@ -2,7 +2,7 @@
 # Multi-stage build: Rust server + Go API + Web Admin + s6-overlay
 
 # Stage 1: Cache Rust dependencies separately from both local crates.
-FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2 AS rust-chef
+FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS rust-chef
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar
@@ -69,15 +69,10 @@ RUN case "${TARGETARCH}" in \
     esac && \
     if [ -n "${RUST_BUILD_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH="$RUST_BUILD_EPOCH"; \
     elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi && \
-    # Discard both target and host artifacts of local dummy crates (hbb_common
-    # is also a build-dependency). Third-party dependencies remain cached.
-    for dir in target/release "target/$RUST_TARGET/release"; do \
-      rm -rf "$dir"/.fingerprint/hbb_common-* "$dir"/.fingerprint/hbbs-* \
-        "$dir"/build/hbb_common-* "$dir"/build/hbbs-* \
-        "$dir"/deps/libhbb_common-* "$dir"/deps/hbb_common-* \
-        "$dir"/deps/hbbs-* "$dir"/deps/hbbr-* "$dir"/deps/rustdesk_utils-* \
-        "$dir"/hbbs "$dir"/hbbr "$dir"/rustdesk-utils; \
-    done && \
+    # Clean local skeleton packages using Cargo, including host build-dependencies.
+    # Keep third-party dependency artifacts without relying on Cargo's internal layout.
+    cargo clean --release --locked -p hbb_common -p hbbs && \
+    cargo clean --release --locked --target "$RUST_TARGET" -p hbb_common -p hbbs && \
     cargo build --locked --release --target "$RUST_TARGET" --bin hbbs --bin hbbr --bin rustdesk-utils && \
     mkdir -p /build/server/release && \
     cp "/build/server/target/$RUST_TARGET/release/hbbs" /build/server/release/hbbs && \
