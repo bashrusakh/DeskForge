@@ -59,7 +59,7 @@
             { prop: 'remark', label: T('Remark'), type: 'text' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
-            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
+            { label: T('Actions'), type: 'actions', slot: 'rowActions', fixed: appStore.setting.isMobile ? false : 'right' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -115,6 +115,7 @@
   import { useRoute } from 'vue-router'
   import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
   import { useUserStore } from '@/store/user'
+  import { useAppStore } from '@/store/app'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
@@ -159,6 +160,7 @@
   })
 
   const userStore = useUserStore()
+  const appStore = useAppStore()
   const canManage = row => canManageAccount(row, userStore.id)
   const removeSelected = () => {
     if (selectedRows.value.length && selectedRows.value.every(canManage)) return bulkRemove()

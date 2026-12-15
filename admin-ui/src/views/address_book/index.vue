@@ -72,7 +72,7 @@
             { prop: 'tags', label: T('Tags'), type: 'tag' },
             { prop: 'alias', label: T('Alias'), type: 'text' },
             { prop: 'peer.version', label: T('Version'), type: 'text' },
-            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
+            { label: T('Actions'), type: 'actions', slot: 'rowActions', fixed: appStore.setting.isMobile ? false : 'right' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
