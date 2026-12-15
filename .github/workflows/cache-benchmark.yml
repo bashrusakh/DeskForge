@@ -1,0 +1,230 @@
+name: Temporary DeskForge cache benchmark
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host:
+    if: ${{ github.head_ref == 'test/deskforge-cache-benchmark-20261215' }}
+    name: Go CI snapshots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e0ad1f8e56575a90576f801b2e407792260c9566
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: api/go.mod
+          cache: false
+      - name: Identify existing host cache
+        id: key
+        working-directory: api
+        env:
+          DEPS: ${{ hashFiles('go.mod', 'go.sum', 'go.work', 'go.work.sum', 'api/go.mod', 'api/go.sum') }}
+        run: bash ../.github/scripts/go-ci-cache.sh key "$DEPS" >> "$GITHUB_OUTPUT"
+      - name: Restore existing cache without saving
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ steps.key.outputs.mod }}
+            ${{ steps.key.outputs.build }}
+            .ci-go-cache/manifest
+          key: ${{ steps.key.outputs.key }}
+          restore-keys: |
+            ${{ steps.key.outputs.prefix }}-
+            ${{ steps.key.outputs.toolchain-prefix }}-
+      - name: Compare old and refreshed compiler snapshots
+        working-directory: api
+        env:
+          MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+          PREFIX: ${{ steps.key.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          mod=$(go env GOMODCACHE)
+          build=$(go env GOCACHE)
+          plan=$(bash ../.github/scripts/go-ci-cache.sh plan "$mod" "$build" ../.ci-go-cache/manifest "$PREFIX" "$MATCHED")
+          printf '%s\n' "$plan"
+          grep -qx 'needs-save=false' <<< "$plan"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cp -a "$build" "$tmp/old"
+          cat > "$tmp/checks.sh" <<'SH'
+          set -eu
+          go test ./...
+          go vet ./...
+          go build -o /tmp/deskforge-cache-benchmark-apimain ./cmd/apimain.go
+          SH
+          /usr/bin/time -f 'BENCH_HOST_BASELINE elapsed=%e user=%U sys=%S' bash "$tmp/checks.sh"
+          cp -a "$build" "$tmp/refreshed"
+          # Both snapshots see the same edit, dependencies, toolchain and checkout.
+          # Recreate copies for each sample; alternate order to limit ordering bias.
+          for sample in 1 2; do
+            git restore -- http/router/router.go
+            printf '\n// Temporary compiler-cache benchmark sample %s.\n' "$sample" >> http/router/router.go
+            if [[ "$sample" = 1 ]]; then order="old refreshed"; else order="refreshed old"; fi
+            for variant in $order; do
+              cp -a "$tmp/$variant" "$tmp/trial"
+              GOCACHE="$tmp/trial" /usr/bin/time -f "BENCH_HOST sample=$sample variant=$variant elapsed=%e user=%U sys=%S" bash "$tmp/checks.sh"
+              rm -rf "$tmp/trial"
+            done
+          done
+          git restore -- http/router/router.go
+          # Local archive cost only; no benchmark cache upload or production-cache writes.
+          /usr/bin/time -f 'BENCH_HOST_ARCHIVE elapsed=%e' tar -I 'zstd -T0 -3' -cf "$tmp/host.tar.zst" -C "$(dirname "$mod")" "$(basename "$mod")" -C "$tmp" refreshed
+          stat -c 'BENCH_HOST_ARCHIVE bytes=%s' "$tmp/host.tar.zst"
+  docker:
+    if: ${{ github.head_ref == 'test/deskforge-cache-benchmark-20261215' }}
+    name: Go Docker snapshots (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e0ad1f8e56575a90576f801b2e407792260c9566
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
+        id: old
+      - name: Restore old Go Docker snapshot
+        id: old-cache
+        uses: ./.github/actions/go-docker-cache
+        with:
+          builder: ${{ steps.old.outputs.name }}
+          platform: ${{ matrix.platform }}
+      - name: Require valid old snapshot
+        env:
+          NEEDS_SAVE: ${{ steps.old-cache.outputs.needs-save }}
+        run: test "$NEEDS_SAVE" = false
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
+        id: fresh
+      - name: Clear only the local restored copy before a second restore
+        run: sudo rm -rf .ci-cache
+      - name: Restore identical snapshot on separate builder
+        id: fresh-cache
+        uses: ./.github/actions/go-docker-cache
+        with:
+          builder: ${{ steps.fresh.outputs.name }}
+          platform: ${{ matrix.platform }}
+      - name: Compare old and refreshed mount snapshots and export cost
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          OLD: ${{ steps.old.outputs.name }}
+          FRESH: ${{ steps.fresh.outputs.name }}
+          IDENTITY: ${{ steps.old-cache.outputs.toolchain }}
+          SEED: ${{ steps.old-cache.outputs.seed }}
+          FRESH_IDENTITY: ${{ steps.fresh-cache.outputs.toolchain }}
+          FRESH_SEED: ${{ steps.fresh-cache.outputs.seed }}
+          FRESH_NEEDS_SAVE: ${{ steps.fresh-cache.outputs.needs-save }}
+        run: |
+          set -euo pipefail
+          test "$FRESH_NEEDS_SAVE" = false
+          test "$IDENTITY" = "$FRESH_IDENTITY"
+          test "$SEED" = "$FRESH_SEED"
+          tmp=$(mktemp -d)
+          trap 'sudo rm -rf "$tmp"' EXIT
+          cat > "$tmp/build.sh" <<'SH'
+          set -eu
+          docker buildx build --builder "$1" --platform "linux/$PLATFORM" \
+            --file docker/Dockerfile --target go-builder --no-cache-filter go-builder \
+            --build-arg SOURCE_DATE_EPOCH=0 --build-arg "GO_CACHE_TOOLCHAIN=$IDENTITY" \
+            --build-arg "GO_CACHE_SEED=$SEED" \
+            --cache-from "type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-$PLATFORM" \
+            --progress plain --output type=cacheonly .
+          SH
+          /usr/bin/time -f 'BENCH_DOCKER_BASELINE elapsed=%e' bash "$tmp/build.sh" "$FRESH"
+          # Export the refreshed baseline, not the subsequent edited source.
+          /usr/bin/time -f 'BENCH_DOCKER_EXPORT elapsed=%e' docker buildx build --builder "$FRESH" \
+            --platform "linux/$PLATFORM" --file docker/Dockerfile --target go-cache-export \
+            --no-cache-filter go-cache-collect --build-arg SOURCE_DATE_EPOCH=0 \
+            --build-arg "GO_CACHE_TOOLCHAIN=$IDENTITY" --build-arg "GO_CACHE_SEED=bench-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --progress plain --output "type=tar,dest=$tmp/cache.tar" .
+          /usr/bin/time -f 'BENCH_DOCKER_UNPACK elapsed=%e' bash .github/scripts/go-docker-cache.sh unpack "$tmp/cache.tar" "$tmp/unpacked" "$IDENTITY"
+          rm "$tmp/cache.tar"
+          /usr/bin/time -f 'BENCH_DOCKER_ARCHIVE elapsed=%e' tar -I 'zstd -T0 -3' -cf "$tmp/cache.tar.zst" -C "$tmp/unpacked" go-mod go-build
+          stat -c 'BENCH_DOCKER_ARCHIVE bytes=%s' "$tmp/cache.tar.zst"
+          sudo rm -rf "$tmp/unpacked" "$tmp/cache.tar.zst"
+          printf '\n// Temporary compiler-cache benchmark source edit.\n' >> api/http/router/router.go
+          /usr/bin/time -f 'BENCH_DOCKER_OLD elapsed=%e' bash "$tmp/build.sh" "$OLD"
+          /usr/bin/time -f 'BENCH_DOCKER_REFRESHED elapsed=%e' bash "$tmp/build.sh" "$FRESH"
+  release:
+    if: ${{ github.head_ref == 'test/deskforge-cache-benchmark-20261215' }}
+    name: Require successful pinned main publication
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Wait for the actual main release to populate sccache
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 50); do
+            result=$(gh api repos/bashrusakh/DeskForge/actions/runs/49500633909)
+            test "$(jq -r .head_sha <<< "$result")" = e0ad1f8e56575a90576f801b2e407792260c9566
+            status=$(jq -r .status <<< "$result")
+            if [[ "$status" = completed ]]; then
+              conclusion=$(jq -r .conclusion <<< "$result")
+              echo "Main publication conclusion: $conclusion"
+              test "$conclusion" = success
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Pinned main publication did not complete within benchmark window" >&2
+          exit 1
+  rust:
+    name: Rust sccache A/B (${{ matrix.platform }})
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e0ad1f8e56575a90576f801b2e407792260c9566
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
+        id: plain
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
+        id: cached
+      - name: Configure existing sccache in PR read-only mode
+        uses: ./.github/actions/rust-sccache
+      - name: Force identical dependency cook with and without sccache
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          PLAIN: ${{ steps.plain.outputs.name }}
+          CACHED: ${{ steps.cached.outputs.name }}
+        run: |
+          set -euo pipefail
+          test -n "$DESKFORGE_SCCACHE_CONFIG"
+          test "$(printf '%s\n' "$DESKFORGE_SCCACHE_CONFIG" | sed -n '3p')" = READ_ONLY
+          # Preserve the exact production Dockerfile up through cargo-chef cook.
+          # The final application compilation is intentionally outside this benchmark.
+          file="$RUNNER_TEMP/rust-deps.Dockerfile"
+          awk '/^# Remove skeleton sources/{exit} {print}' docker/Dockerfile > "$file"
+          grep -q 'cargo chef cook --locked' "$file"
+          args=(--platform "linux/$PLATFORM" --file "$file" --target rust-builder
+            --no-cache-filter rust-builder --build-arg SOURCE_DATE_EPOCH=0
+            --cache-from "type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-$PLATFORM"
+            --progress plain --output type=cacheonly)
+          /usr/bin/time -f 'BENCH_RUST_PLAIN elapsed=%e' docker buildx build --builder "$PLAIN" "${args[@]}" .
+          /usr/bin/time -f 'BENCH_RUST_SCCACHE elapsed=%e' docker buildx build --builder "$CACHED" "${args[@]}" \
+            --secret id=deskforge_sccache,env=DESKFORGE_SCCACHE_CONFIG .
