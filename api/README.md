@@ -198,7 +198,10 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **288** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **289** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+289 adds `peers.last_sysinfo_at`, the unix seconds of the last accepted
+`/api/sysinfo` inventory report; it is a column addition only with no data
+transform, and the 288 projection below is not rerun by it. Migration
 288 derives the peer GUID projection from HBBS registrations and records each row's
 match/assignment state; it runs once, only on the upgrade that crosses 288, after
 AutoMigrate and before the version row is recorded, requires HBBS to be reachable when
@@ -240,5 +243,10 @@ preset provenance snapshots; 285 validates existing branding fields before migra
 Sessions issued before migration require a new login to change 2FA settings.
 SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
 coverage is not established by those tests.
+
+The unauthenticated `/api/sysinfo` and `/api/heartbeat` bodies are limited to
+64 KiB. `/api/sysinfo` inventory is rejected, never truncated, when `hostname`,
+`username` or `os` exceeds 255 bytes, `cpu` or `memory` 128, or `version` 64, or
+when a value contains a NUL/control character.
 
 User setup: [Client Builder](../github-build/README.md).

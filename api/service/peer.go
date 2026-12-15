@@ -8,6 +8,30 @@ import (
 )
 
 type PeerService struct {
+	// ClaimLookup is the HBBS point-read seam for the pre-login device claim
+	// resolver. It is nil in production, where the local loopback command
+	// client is used; tests inject a fake.
+	ClaimLookup PeerClaimLookup
+}
+
+// ResolveClaim correlates a client-claimed device identity with HBBS and
+// ensures its projection row exists.
+func (ps *PeerService) ResolveClaim(id, uuid string) (*PeerClaim, error) {
+	return ResolvePeerClaim(DB, ps.claimLookup(), id, uuid)
+}
+
+// FindClaim correlates a client-claimed device identity without creating a
+// missing projection row.
+func (ps *PeerService) FindClaim(id, uuid string) (*PeerClaim, error) {
+	return FindPeerClaim(DB, ps.claimLookup(), id, uuid)
+}
+
+// claimLookup returns the injected lookup or the local HBBS command client.
+func (ps *PeerService) claimLookup() PeerClaimLookup {
+	if ps != nil && ps.ClaimLookup != nil {
+		return ps.ClaimLookup
+	}
+	return ServerCmdRegistrationSource{Cmd: &ServerCmdService{}}
 }
 
 // FindById id
