@@ -8,5 +8,5 @@ export function partitionRowActions(actions) {
 
 export function invokeRowAction(actions, id) {
   const action = actions.find(item => item.id === id)
-  if (action && action.visible !== false && !action.disabled) return action.run()
+  if (action && action.visible !== false && !action.disabled && !action.loading) return action.run()
 }

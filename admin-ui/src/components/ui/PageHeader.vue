@@ -94,4 +94,12 @@ p {
 .page-header__actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
+
+@media (max-width: 720px) {
+  p {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
 </style>

@@ -32,6 +32,7 @@
 <style scoped lang="scss">
 .page-section {
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
 
 .page-section__header {
