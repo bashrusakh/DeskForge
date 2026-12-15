@@ -30,11 +30,11 @@ use std::{
 };
 
 type Usage = (usize, usize, usize, usize);
-// A waiting relay stream plus the token of the registration that inserted it.
-type Peer = (usize, Box<dyn StreamTrait>);
 
 lazy_static::lazy_static! {
-    static ref PEERS: Mutex<HashMap<String, Peer>> = Default::default();
+    // Waiting relay streams keyed by uuid: the stream plus the token of the
+    // registration that inserted it.
+    static ref PEERS: Mutex<HashMap<String, (usize, Box<dyn StreamTrait>)>> = Default::default();
     static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
@@ -768,7 +768,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn peer_registration_is_atomic_and_owner_scoped() {
+    fn peer_registration_pairs_duplicates_and_is_owner_scoped() {
         let mut peers: HashMap<String, (usize, String)> = HashMap::new();
 
         // First connection waits under its own token.
