@@ -9,40 +9,6 @@
     <script src="/webclient/ogvjs-1.8.6/ogv.js"></script>
     <script src="/webclient/yuv-canvas-1.2.6.js"></script>
     <script>
-      // The legacy Dart client registers a service worker under /webclient/;
-      // remove it (and its flutter-* caches) so this UI is not intercepted.
-      ;(function () {
-        try {
-          if ('serviceWorker' in navigator) {
-            navigator.serviceWorker
-              .getRegistrations()
-              .then(function (registrations) {
-                registrations.forEach(function (registration) {
-                  try {
-                    if (new URL(registration.scope).pathname.indexOf('/webclient/') === 0) {
-                      registration.unregister()
-                    }
-                  } catch (e) {}
-                })
-              })
-              .catch(function () {})
-          }
-          if ('caches' in window) {
-            caches
-              .keys()
-              .then(function (keys) {
-                keys.forEach(function (key) {
-                  if (key.indexOf('flutter-') === 0) {
-                    caches.delete(key)
-                  }
-                })
-              })
-              .catch(function () {})
-          }
-        } catch (e) {}
-      })()
-    </script>
-    <script>
       // Media/worker files (ogv.js, yuv.js, libopus.js, ...) ship at the web
       // root next to this page in both layouts: /webclient/ui/ today and
       // /webclient/ after the Phase 4 swap. The core resolves worker/media URLs
