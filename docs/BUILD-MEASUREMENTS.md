@@ -43,7 +43,7 @@ over 20%.
 - Time: −19.3% wall, −19.9% Rust critical path – under 20%.
 
 Both criteria fail, so the experiment was reverted and `lto = true` kept;
-`server/Cargo.toml` is unchanged.
+the release profile in `server/Cargo.toml` is unchanged.
 
 ## Smoke test
 
