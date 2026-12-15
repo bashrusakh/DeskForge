@@ -157,7 +157,7 @@ jobs:
         if: ${{ needs.changes.outputs.go == 'true' }}
         id: go-ci-cache
         env:
-          DEPS: ${{ hashFiles('go.mod', 'go.sum', 'go.work', 'go.work.sum', 'api/go.mod', 'api/go.sum') }}
+          DEPS: ${{ hashFiles('api/go.mod', 'api/go.sum') }}
         run: |
           set -euo pipefail
           bash ../.github/scripts/go-ci-cache.sh key "$DEPS" >> "$GITHUB_OUTPUT"
@@ -304,13 +304,8 @@ jobs:
         working-directory: server
       - run: cargo fmt --all -- --check
         working-directory: libs/hbb_common
-      # Runtime queries need no compile-time SQLx metadata; validate the canonical schema instead.
-      - name: Prepare SQLx SQLite schema
-        run: python3 -c 'import sqlite3; from pathlib import Path; sqlite3.connect("/tmp/deskforge-sqlx.sqlite3").executescript(Path("server/schema.sql").read_text())'
       - run: cargo test --locked
         working-directory: server
-        env:
-          SQLX_OFFLINE: 'true'
       - run: cargo test --locked --lib --features webrtc
         working-directory: libs/hbb_common
 

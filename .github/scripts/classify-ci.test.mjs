@@ -267,19 +267,15 @@ test('native action uses an explicit sccache input, not workflow-only vars', () 
   assert.ok(workflow.includes("vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"));
 });
 
-test('SQLx keeps canonical schema and offline metadata without macro checks', () => {
+test('SQLx uses runtime queries without offline metadata or a dummy database', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
-  const data = JSON.parse(readFileSync(new URL('../../server/sqlx-data.json', import.meta.url), 'utf8'));
-  assert.equal(data.db, 'SQLite');
-  assert.ok(Object.keys(data).length > 1);
-  // Runtime queries need no compile-time metadata preparation; the canonical
-  // schema is loaded into SQLite instead, so the macro-only CLI check is gone.
-  assert.ok(workflow.includes('Prepare SQLx SQLite schema'));
+  // database.rs includes the canonical schema, so it must reach the Docker build.
+  assert.ok(docker.includes('COPY server/schema.sql ./'));
+  assert.ok(!docker.includes('sqlx-data.json'));
+  assert.ok(!docker.includes('SQLX_OFFLINE'));
+  assert.ok(!docker.includes('DATABASE_URL'));
+  assert.ok(!workflow.includes('SQLX_OFFLINE'));
   assert.ok(!workflow.includes('cargo sqlx prepare'));
-  assert.ok(workflow.includes("SQLX_OFFLINE: 'true'"));
-  assert.ok(docker.includes('ENV SQLX_OFFLINE=true'));
-  assert.ok(docker.includes('COPY server/schema.sql server/sqlx-data.json ./'));
-  assert.ok(!docker.includes('DATABASE_URL=sqlite:///tmp/dummy.db'));
   assert.ok(!workflow.includes('SQLX_DATA_BEGIN'));
 });
