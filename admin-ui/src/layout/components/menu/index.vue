@@ -14,7 +14,7 @@
 </template>
 
 <script>
-  import { defineComponent, computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+  import { defineComponent, computed, ref, watch, nextTick, onMounted } from 'vue'
   import { buildSidebarRoutes } from './sidebarRoutes.mjs'
   import { useRouteStore } from '@/store/router'
   import MenuItem from '@/layout/components/menu/item.vue'
@@ -44,7 +44,7 @@
 
       const revealVisibleItem = () => {
         const host = menuHost.value
-        const wrap = host?.closest('.el-scrollbar__wrap')
+        const wrap = host?.closest('.scroll-sidebar')
         if (!wrap?.clientHeight) return
 
         // The native host survives Element Plus's keyed menu replacements.
@@ -78,22 +78,12 @@
         }
       }
       watch([activeIndex, routes, isCollapse], revealActive, { flush: 'post' })
-      let resizeObserver
-      onMounted(() => {
-        // Observe the actual available menu space, even across route changes
-        // and internal menu transitions. ResizeObserver runs after layout.
-        const wrap = menuHost.value?.closest('.el-scrollbar__wrap')
-        if (wrap) {
-          resizeObserver = new ResizeObserver(revealVisibleItem)
-          resizeObserver.observe(wrap)
-        }
-        revealActive()
-      })
-      onBeforeUnmount(() => resizeObserver?.disconnect())
+      onMounted(revealActive)
       return {
         menu,
         menuHost,
         revealActive,
+        revealVisibleItem,
         revealAfterExpansion,
         routes,
         activeIndex,
