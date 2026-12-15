@@ -1,0 +1,87 @@
+name: Save bounded local Rust compiler cache
+description: Save populated local compiler cache after successful native image smoke tests
+inputs:
+  builder:
+    description: Native Buildx builder
+    required: true
+  platform:
+    description: Native architecture
+    required: true
+  key:
+    description: Cache archive identity
+    required: true
+  hit:
+    description: Exact cache identity restored
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check cache budget before export
+      if: ${{ inputs.hit != 'true' }}
+      id: budget
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        # Reserve space for both native archives plus filesystem/archive overhead.
+        used=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '[.[].actions_caches[].size_in_bytes] | add // 0')
+        if (( used + 2*1024**3 + 256*1024**2 <= 10*1024**3 )); then
+          echo "save=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Skipping sccache save: insufficient shared cache budget"
+        fi
+    - name: Export populated local cache
+      if: ${{ steps.budget.outputs.save == 'true' }}
+      id: export
+      shell: bash
+      env:
+        BUILDER: ${{ inputs.builder }}
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        set -euo pipefail
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        if ! timeout 180s docker buildx build --builder "$BUILDER" --platform "linux/$PLATFORM" \
+            --file docker/Dockerfile --target sccache-export \
+            --build-arg SOURCE_DATE_EPOCH=0 --build-arg "SCCACHE_EXPORT_ID=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --output "type=local,dest=$tmp" .; then
+          echo "::notice::No populated local compiler cache to save"
+          exit 0
+        fi
+        mkdir "$tmp/unpacked"
+        tar --no-same-owner --no-same-permissions -xf "$tmp/sccache.tar" -C "$tmp/unpacked"
+        bytes=$(du -sb "$tmp/unpacked" | cut -f1)
+        if (( bytes <= 1048576 || bytes > 1140850688 )); then
+          echo "::warning::Unexpected sccache archive size: $bytes"
+          exit 0
+        fi
+        rm -rf .ci-sccache
+        mv "$tmp/unpacked" .ci-sccache
+        echo "save=true" >> "$GITHUB_OUTPUT"
+    - name: Save compiler cache archive
+      if: ${{ steps.export.outputs.save == 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: .ci-sccache
+        key: ${{ inputs.key }}
+    - name: Retire obsolete main archives only after replacement exists
+      if: ${{ inputs.hit == 'true' || steps.export.outputs.save == 'true' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PLATFORM: ${{ inputs.platform }}
+        KEY: ${{ inputs.key }}
+      run: |
+        set -euo pipefail
+        test "$GITHUB_REF" = refs/heads/main
+        prefix="sccache-local-v1-$PLATFORM-"
+        entries=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs%2Fheads%2Fmain&key=$prefix&per_page=100" --jq '[.[].actions_caches[]]')
+        if ! jq -e --arg key "$KEY" 'any(.[]; .key == $key and .size_in_bytes > 0)' <<< "$entries" >/dev/null; then
+          echo "::notice::Replacement archive not verified; preserving previous generation"
+          exit 0
+        fi
+        jq -r --arg key "$KEY" --arg prefix "$prefix" '.[] | select(.ref == "refs/heads/main" and (.key | startswith($prefix)) and .key != $key) | .id' <<< "$entries" |
+          while read -r id; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+          done

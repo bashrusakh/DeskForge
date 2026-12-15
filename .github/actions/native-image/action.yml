@@ -45,17 +45,18 @@ runs:
       with:
         builder: ${{ steps.buildx.outputs.name }}
         platform: ${{ inputs.platform }}
-    - name: Configure optional Rust compiler cache
+    - name: Restore optional Rust compiler cache
+      id: rust-cache
       if: ${{ inputs.sccache == 'true' }}
       continue-on-error: true
       uses: ./.github/actions/rust-sccache
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        platform: ${{ inputs.platform }}
     - name: Build image
       id: build
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-      env:
-        DESKFORGE_SCCACHE_CONFIG: ${{ env.DESKFORGE_SCCACHE_CONFIG }}
       with:
-        secret-envs: deskforge_sccache=DESKFORGE_SCCACHE_CONFIG
         context: .
         file: docker/Dockerfile
         platforms: linux/${{ inputs.platform }}
@@ -64,6 +65,7 @@ runs:
         outputs: ${{ inputs.publish == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', inputs.image) || '' }}
         build-args: |
           SOURCE_DATE_EPOCH=0
+          SCCACHE_ENABLED=${{ inputs.sccache }}
           RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
           GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
           GO_CACHE_SEED=${{ steps.go-cache.outputs.seed }}
@@ -85,7 +87,7 @@ runs:
         test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = "$PLATFORM"
         bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE"
     - name: Save populated Go Docker caches
-      if: ${{ steps.go-cache.outputs.needs-save == 'true' }}
+      if: ${{ github.ref == 'refs/heads/main' && steps.go-cache.outputs.needs-save == 'true' }}
       continue-on-error: true
       uses: ./.github/actions/go-docker-cache-save
       with:
@@ -94,3 +96,12 @@ runs:
         toolchain: ${{ steps.go-cache.outputs.toolchain }}
         key: ${{ steps.go-cache.outputs.key }}
         prefix: ${{ steps.go-cache.outputs.prefix }}
+    - name: Save and rotate bounded local Rust compiler cache
+      if: ${{ inputs.publish == 'true' && inputs.sccache == 'true' && steps.rust-cache.outputs.key != '' }}
+      continue-on-error: true
+      uses: ./.github/actions/rust-sccache-save
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        platform: ${{ inputs.platform }}
+        key: ${{ steps.rust-cache.outputs.key }}
+        hit: ${{ steps.rust-cache.outputs.hit }}
