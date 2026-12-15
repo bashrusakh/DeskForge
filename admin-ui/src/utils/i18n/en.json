@@ -715,6 +715,9 @@
   "SelectRowsToAction": {
     "One": "Select rows to perform bulk actions"
   },
+  "NoRowsSelected": {
+    "One": "No rows selected"
+  },
   "DeleteSelected": {
     "One": "Delete selected"
   },

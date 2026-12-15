@@ -747,6 +747,9 @@
   "SelectRowsToAction": {
     "One": "Выберите строки для массовых действий"
   },
+  "NoRowsSelected": {
+    "One": "Строки не выбраны"
+  },
   "DeleteSelected": {
     "One": "Удалить выбранные"
   },
