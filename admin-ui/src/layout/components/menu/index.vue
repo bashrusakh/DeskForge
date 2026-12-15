@@ -1,5 +1,6 @@
 <template>
   <el-menu
+           ref="menu"
            class="menus"
            :collapse="isCollapse"
            :default-active="activeIndex"
@@ -10,7 +11,7 @@
 </template>
 
 <script>
-  import { defineComponent, computed } from 'vue'
+  import { defineComponent, computed, ref, watch, nextTick, onMounted } from 'vue'
   import { buildSidebarRoutes } from './sidebarRoutes.mjs'
   import { useRouteStore } from '@/store/router'
   import MenuItem from '@/layout/components/menu/item.vue'
@@ -27,9 +28,31 @@
       const routes = computed(() => buildSidebarRoutes(routeStore.routes))
       const route = useRoute()
       const app = useAppStore()
-      const isCollapse = computed(() => app.setting.sideIsCollapse)
+      const isCollapse = computed(() => app.setting.sideIsCollapse && !app.setting.isMobile)
       const activeIndex = computed(() => route.meta?.activeMenu || route.name)
+      const menu = ref(null)
+      const revealActive = async () => {
+        await nextTick()
+        const root = menu.value?.$el
+        const wrap = root?.closest('.el-scrollbar__wrap')
+        if (!wrap?.clientHeight) return
+
+        // Reveal the active item, or its visible group in collapsed mode.
+        // Adjust only the menu scroll position, never the document.
+        const items = [...root.querySelectorAll('.el-menu-item.is-active')]
+        const groups = [...root.querySelectorAll('.el-sub-menu.is-active > .el-sub-menu__title')].reverse()
+        const active = [...items, ...groups].find(el => el.getClientRects().length)
+        if (!active) return
+        const bounds = wrap.getBoundingClientRect()
+        const item = active.getBoundingClientRect()
+        if (item.top < bounds.top) wrap.scrollTop += item.top - bounds.top
+        else if (item.bottom > bounds.bottom) wrap.scrollTop += item.bottom - bounds.bottom
+      }
+      watch([activeIndex, routes, isCollapse], revealActive, { flush: 'post' })
+      onMounted(revealActive)
       return {
+        menu,
+        revealActive,
         routes,
         activeIndex,
         isCollapse,
