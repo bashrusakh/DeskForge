@@ -134,21 +134,50 @@ jobs:
           test "$SEED" = "$FRESH_SEED"
           tmp=$(mktemp -d)
           trap 'sudo rm -rf "$tmp"' EXIT
+          # Do not use --no-cache-filter on stages with cache mounts: it can
+          # discard their contents. Unique ARG values force only the target RUN.
+          stamp="bench-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          probe="$tmp/probe.Dockerfile"
+          cp docker/Dockerfile "$probe"
+          cat >> "$probe" <<'DOCKER'
+          FROM go-toolchain AS benchmark-probe
+          ARG GO_CACHE_TOOLCHAIN
+          ARG PROBE
+          RUN --mount=type=cache,target=/go/pkg/mod \
+              --mount=type=cache,target=/root/.cache/go-build \
+              set -eu; \
+              test -n "$PROBE"; \
+              test -n "$(find /go/pkg/mod/cache/download -type f -name '*.zip' -size +0c -print -quit)"; \
+              test -n "$(find "/root/.cache/go-build/$GO_CACHE_TOOLCHAIN" -type f -name '*-a' -size +0c -print -quit)"; \
+              test -n "$(find "/root/.cache/go-build/$GO_CACHE_TOOLCHAIN" -type f -name '*-d' -size +0c -print -quit)"; \
+              echo "BENCH_CACHE_MOUNTS verified"
+          DOCKER
+          probe_cache() {
+            docker buildx build --builder "$1" --platform "linux/$PLATFORM" \
+              --file "$probe" --target benchmark-probe \
+              --build-arg SOURCE_DATE_EPOCH=0 --build-arg "GO_CACHE_TOOLCHAIN=$IDENTITY" \
+              --build-arg "PROBE=$stamp-$2" \
+              --cache-from "type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-$PLATFORM" \
+              --progress plain --output type=cacheonly .
+          }
+          probe_cache "$OLD" old-before
+          probe_cache "$FRESH" fresh-before
           cat > "$tmp/build.sh" <<'SH'
           set -eu
           docker buildx build --builder "$1" --platform "linux/$PLATFORM" \
-            --file docker/Dockerfile --target go-builder --no-cache-filter go-builder \
+            --file docker/Dockerfile --target go-builder \
             --build-arg SOURCE_DATE_EPOCH=0 --build-arg "GO_CACHE_TOOLCHAIN=$IDENTITY" \
-            --build-arg "GO_CACHE_SEED=$SEED" \
+            --build-arg "GO_CACHE_SEED=$2" \
             --cache-from "type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-$PLATFORM" \
             --progress plain --output type=cacheonly .
           SH
-          /usr/bin/time -f 'BENCH_DOCKER_BASELINE elapsed=%e' bash "$tmp/build.sh" "$FRESH"
+          /usr/bin/time -f 'BENCH_DOCKER_BASELINE elapsed=%e' bash "$tmp/build.sh" "$FRESH" "$stamp-baseline"
+          probe_cache "$FRESH" fresh-after
           # Export the refreshed baseline, not the subsequent edited source.
           /usr/bin/time -f 'BENCH_DOCKER_EXPORT elapsed=%e' docker buildx build --builder "$FRESH" \
             --platform "linux/$PLATFORM" --file docker/Dockerfile --target go-cache-export \
-            --no-cache-filter go-cache-collect --build-arg SOURCE_DATE_EPOCH=0 \
-            --build-arg "GO_CACHE_TOOLCHAIN=$IDENTITY" --build-arg "GO_CACHE_SEED=bench-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --build-arg SOURCE_DATE_EPOCH=0 \
+            --build-arg "GO_CACHE_TOOLCHAIN=$IDENTITY" --build-arg "GO_CACHE_SEED=$stamp-export" \
             --progress plain --output "type=tar,dest=$tmp/cache.tar" .
           /usr/bin/time -f 'BENCH_DOCKER_UNPACK elapsed=%e' bash .github/scripts/go-docker-cache.sh unpack "$tmp/cache.tar" "$tmp/unpacked" "$IDENTITY"
           rm "$tmp/cache.tar"
@@ -156,8 +185,9 @@ jobs:
           stat -c 'BENCH_DOCKER_ARCHIVE bytes=%s' "$tmp/cache.tar.zst"
           sudo rm -rf "$tmp/unpacked" "$tmp/cache.tar.zst"
           printf '\n// Temporary compiler-cache benchmark source edit.\n' >> api/http/router/router.go
-          /usr/bin/time -f 'BENCH_DOCKER_OLD elapsed=%e' bash "$tmp/build.sh" "$OLD"
-          /usr/bin/time -f 'BENCH_DOCKER_REFRESHED elapsed=%e' bash "$tmp/build.sh" "$FRESH"
+          /usr/bin/time -f 'BENCH_DOCKER_OLD elapsed=%e' bash "$tmp/build.sh" "$OLD" "$stamp-edited"
+          /usr/bin/time -f 'BENCH_DOCKER_REFRESHED elapsed=%e' bash "$tmp/build.sh" "$FRESH" "$stamp-edited"
+
   release:
     if: ${{ github.head_ref == 'test/deskforge-cache-benchmark-20261215' }}
     name: Require successful pinned main publication
