@@ -215,22 +215,25 @@
 
     <app-dialog
         v-model="ABFormVisible"
-        :title="T('Create')"
+        :title="T('AddToAddressBook')"
+        :loading="ABFormBusy"
         width="800"
         destroy-on-close
         :show-confirm="false"
         :hide-footer="true"
     >
-      <createABForm :peer="clickRow" @success="ABFormVisible=false" @cancel="ABFormVisible=false"></createABForm>
+      <createABForm :peer="clickRow" @success="ABFormVisible=false" @cancel="ABFormVisible=false" @busy="ABFormBusy=$event"></createABForm>
     </app-dialog>
 
     <app-dialog
         v-model="batchABFormVisible"
-        :title="T('Create')"
+        :title="T('BatchAddToAB')"
+        :loading="batchABSubmitting"
         width="800"
         @confirm="submitBatchAddToAB"
     >
-      <el-form class="dialog-form" ref="form" :model="batchABFormData" label-width="120px">
+      <p>{{ T('ABSelectedDevices', { count: batchABFormData.peer_ids.length }) }}</p>
+      <el-form class="dialog-form" ref="batchABForm" :model="batchABFormData" :disabled="batchABSubmitting" label-width="120px" @submit.prevent="submitBatchAddToAB">
         <el-form-item :label="T('Owner')" prop="user_id" required>
           <el-select v-model="batchABFormData.user_id" filterable @change="changeUserForBatchCreateAB">
             <el-option
@@ -241,11 +244,14 @@
             ></el-option>
           </el-select>
         </el-form-item>
-        <el-form-item :label="T('Name')" required prop="collection_id">
-          <el-select v-model="batchABFormData.collection_id" filterable clearable>
+        <el-form-item :label="T('AddressBook')" required prop="collection_id">
+          <el-select v-model="batchABFormData.collection_id" filterable clearable :value-on-clear="null"
+                     :loading="collectionListResForBatchCreateAB.loading"
+                     :disabled="!batchABFormData.user_id || collectionListResForBatchCreateAB.loading || collectionListResForBatchCreateAB.error">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListResForBatchCreateAB.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
+          <directory-feedback :state="collectionListResForBatchCreateAB" @retry="retryBatchCollections"/>
         </el-form-item>
       </el-form>
     </app-dialog>
@@ -303,6 +309,8 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
+  import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
   import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
   import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings } from './columnSettings.mjs'
   import { createPeerForm } from './peerForm.mjs'
@@ -518,6 +526,7 @@
   }
 
   const ABFormVisible = ref(false)
+  const ABFormBusy = ref(false)
   const clickRow = ref({})
   const toAddressBook = (row) => {
     clickRow.value = row
@@ -545,36 +554,67 @@
     getList: getCollectionListForBatchCreateAB,
   } = useCollectionRepositories('admin')
   collectionListQueryForBatchCreateAB.page_size = 9999
-  const changeUserForBatchCreateAB = (val) => {
-    batchABFormData.value.collection_id = 0
-    collectionListQueryForBatchCreateAB.user_id = val
-    getCollectionListForBatchCreateAB()
-  }
+  const batchABForm = ref(null)
+  const batchABSubmitting = ref(false)
   const batchABFormVisible = ref(false)
-  const toBatchAddToAB = () => {
-    batchABFormVisible.value = true
+  const batchABFormData = ref({ collection_id: null, tags: [], peer_ids: [], user_id: null })
+  const changeUserForBatchCreateAB = (val) => {
+    batchABFormData.value.collection_id = null
+    getCollectionListForBatchCreateAB.reset()
+    collectionListQueryForBatchCreateAB.user_id = ownerId(val)
+    if (ownerId(val) !== null) {
+      batchABFormData.value.collection_id = 0
+      return getCollectionListForBatchCreateAB()
+    }
   }
-  const batchABFormData = ref({
-    collection_id: 0,
-    tags: [],
-    peer_ids: [],
-    user_id: null,
-  })
+  const retryBatchCollections = () => {
+    if (ownerId(batchABFormData.value.user_id) !== null) return getCollectionListForBatchCreateAB()
+  }
+  const toBatchAddToAB = () => {
+    const ids = [...new Set(multipleSelection.value.map(i => i.row_id))]
+    if (!ids.length || ids.some(id => ownerId(id) === null)) {
+      ElMessage.warning(T('PleaseSelectData'))
+      return
+    }
+    getCollectionListForBatchCreateAB.reset()
+    collectionListQueryForBatchCreateAB.user_id = null
+    batchABFormData.value = { collection_id: null, tags: [], peer_ids: ids, user_id: null }
+    batchABFormVisible.value = true
+    batchABForm.value?.clearValidate()
+  }
   const submitBatchAddToAB = async () => {
-    if (multipleSelection.value.length === 0) {
-      ElMessage.warning(T('PleaseSelectData'))
-      return false
-    }
-    batchABFormData.value.peer_ids = multipleSelection.value.map(i => i.row_id)
-    if (!batchABFormData.value.peer_ids.length) {
-      ElMessage.warning(T('PleaseSelectData'))
-      return false
-    }
-
-    const res = await batchCreateFromPeers(batchABFormData.value).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      batchABFormVisible.value = false
+    if (batchABSubmitting.value || !batchABFormVisible.value) return
+    batchABSubmitting.value = true
+    try {
+      if (!await batchABForm.value?.validate().catch(() => false)) return
+      const { user_id, collection_id, peer_ids } = batchABFormData.value
+      const owner = ownerId(user_id)
+      const collection = collectionId(collection_id)
+      if (owner === null || !allUsers.value.some(u => u.id === owner)) {
+        ElMessage.warning(T('ParamRequired', { param: T('Owner') }))
+        return
+      }
+      const issue = directoryIssue(collectionListResForBatchCreateAB)
+      if (issue) { ElMessage.warning(T(issue)); return }
+      if (collection === null || (collection !== 0 && !collectionListResForBatchCreateAB.list.some(c => c.id === collection))) {
+        ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
+        return
+      }
+      if (!peer_ids.length) { ElMessage.warning(T('PleaseSelectData')); return }
+      const res = await batchCreateFromPeers({ user_id: owner, collection_id: collection, peer_ids: [...peer_ids], tags: [] }).catch(() => false)
+      if (res?.code === 0) {
+        const { created, skipped, failed } = res.data || {}
+        if ([created, skipped, failed].every(Number.isInteger)) {
+          ElMessage[failed ? 'warning' : 'success'](T('ABBatchResult', { created, skipped, failed }))
+          if (failed) return
+        } else {
+          ElMessage.warning(T('ABBatchUnknownResult'))
+          return
+        }
+        batchABFormVisible.value = false
+      }
+    } finally {
+      batchABSubmitting.value = false
     }
   }
   // 批量添加到地址簿 end

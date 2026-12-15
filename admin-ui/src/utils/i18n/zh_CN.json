@@ -2158,5 +2158,17 @@
   },
   "LoginNoMethods": {
     "One": "没有可用的登录方式。"
+  },
+  "ABSelectedDevices": {
+    "One": "已选设备：{count}"
+  },
+  "ABMultipleOwnersDestination": {
+    "One": "设备将添加到所选 {count} 位用户各自的个人地址簿，不附带标签。"
+  },
+  "ABBatchResult": {
+    "One": "已创建：{created}；已存在：{skipped}；失败：{failed}。"
+  },
+  "ABBatchUnknownResult": {
+    "One": "服务器未返回批量操作结果。重试前请刷新地址簿。"
   }
 }

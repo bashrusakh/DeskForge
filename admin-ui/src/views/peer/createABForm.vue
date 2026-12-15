@@ -1,6 +1,6 @@
 <template>
 
-  <el-form class="dialog-form" ref="form" :model="ABFormData" label-width="120px">
+  <el-form class="dialog-form" ref="form" :model="ABFormData" :disabled="submitting" label-width="120px" @submit.prevent="ABSubmit">
     <el-form-item :label="T('Owner')" prop="user_ids" required>
       <el-select v-model="ABFormData.user_ids" filterable multiple @change="changeUser">
         <el-option
@@ -11,7 +11,9 @@
         ></el-option>
       </el-select>
     </el-form-item>
-    <el-form-item :label="T('Name')" v-if="ABFormData.user_ids.length<=1" required prop="collection_id">
+    <el-alert v-if="ABFormData.user_ids.length > 1" type="info" :closable="false" show-icon
+              :title="T('ABMultipleOwnersDestination', { count: ABFormData.user_ids.length })"/>
+    <el-form-item :label="T('AddressBook')" v-if="ABFormData.user_ids.length<=1" required prop="collection_id">
       <el-select v-model="ABFormData.collection_id" filterable clearable :value-on-clear="null"
                  :loading="collectionListResForUpdate.loading"
                  :disabled="ABFormData.user_ids.length !== 1 || collectionListResForUpdate.loading || collectionListResForUpdate.error"
@@ -58,7 +60,7 @@
     </el-form-item>
     <el-form-item>
       <el-button @click="cancel">{{ T('Cancel') }}</el-button>
-      <el-button @click="ABSubmit" type="primary">{{ T('Submit') }}</el-button>
+      <el-button @click="ABSubmit" :loading="submitting" type="primary">{{ T('Submit') }}</el-button>
     </el-form-item>
   </el-form>
 </template>
@@ -66,14 +68,15 @@
 
   import { T } from '@/utils/i18n'
   import { loadAllUsers } from '@/global'
-  import { onMounted, defineProps, defineEmits, onActivated } from 'vue'
+  import { onMounted, ref } from 'vue'
   import { useRepositories as useABRepositories } from '@/views/address_book'
   import { batchCreate } from '@/api/address_book'
   import { ElMessage } from 'element-plus'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
 
-  const emits = defineEmits(['cancel', 'success'])
+  const emits = defineEmits(['cancel', 'success', 'busy'])
+  const submitting = ref(false)
   const props = defineProps({
     peer: {
       type: Object,
@@ -103,6 +106,7 @@
   }
 
   const ABSubmit = async () => {
+    if (submitting.value) return
     if (ABFormData.user_ids.length === 0) {
       ElMessage.error(T('ParamRequired', { param: T('Owner') }))
       return
@@ -126,14 +130,26 @@
       ABFormData.collection_id = 0
       ABFormData.tags = []
     }
-    const res = await batchCreate(ABFormData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      emits('success')
+    submitting.value = true
+    emits('busy', true)
+    try {
+      const res = await batchCreate({ ...ABFormData, user_ids: [...ABFormData.user_ids], tags: [...ABFormData.tags] }).catch(() => false)
+      if (res?.code === 0) {
+        const { created, skipped, failed } = res.data || {}
+        if (![created, skipped, failed].every(Number.isInteger)) {
+          ElMessage.warning(T('ABBatchUnknownResult'))
+          return
+        }
+        ElMessage[failed ? 'warning' : 'success'](T('ABBatchResult', { created, skipped, failed }))
+        if (!failed) emits('success')
+      }
+    } finally {
+      submitting.value = false
+      emits('busy', false)
     }
   }
   const cancel = () => {
-    emits('cancel')
+    if (!submitting.value) emits('cancel')
   }
 
 </script>
