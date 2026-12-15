@@ -81,7 +81,7 @@ function applyConstraint(props, constraint) {
   }
 }
 
-export function getColumnProps(column) {
+export function getColumnProps(column, { fixedActions = true } = {}) {
   const { slot: _slot, wrap, align: _align, headerAlign: _headerAlign, ...rest } = column
   if (BUILTIN_TYPES.has(rest.type)) {
     const props = { ...rest }
@@ -98,7 +98,7 @@ export function getColumnProps(column) {
   const type = resolveColumnType(column)
   const align = alignForType(type)
   const props = { ...rest, align, headerAlign: align }
-  if (type === 'actions' && props.fixed === undefined) props.fixed = 'right'
+  if (type === 'actions' && props.fixed === undefined && fixedActions) props.fixed = 'right'
   if (wrap) {
     props.className = [props.className, 'data-table__cell--wrap'].filter(Boolean).join(' ')
   }
