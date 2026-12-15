@@ -102,10 +102,8 @@ Both sides sign and verify HS256 tokens:
   `UserService.VerifyJWT` only when a jwt key is configured **and** then
   still requires a matching, unexpired `user_tokens` access-token row
   (`InfoByAccessToken`); `BackendUserAuth` (admin UI) checks only that
-  access-token row, not the JWT. A separate `JwtAuth` middleware exists in
-  [`api/http/middleware/jwt.go`](../api/http/middleware/jwt.go) but no
-  registration of it was found in `api/http/router/` at the time of writing
-  (**unverified** whether it is wired elsewhere).
+  access-token row, not the JWT. `RustAuth` is the only native-client auth
+  path in the Go API; the previously unused `JwtAuth` middleware was removed.
 
 ### Ed25519 public key file
 

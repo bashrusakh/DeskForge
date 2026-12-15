@@ -24,14 +24,6 @@ import (
 type OauthService struct {
 }
 
-// Define a struct to parse the .well-known/openid-configuration response
-type OidcEndpoint struct {
-	Issuer   string `json:"issuer"`
-	AuthURL  string `json:"authorization_endpoint"`
-	TokenURL string `json:"token_endpoint"`
-	UserInfo string `json:"userinfo_endpoint"`
-}
-
 type OauthCacheItem struct {
 	UserId     uint   `json:"user_id"`
 	Id         string `json:"id"` //rustdeskID
@@ -497,11 +489,6 @@ func (os *OauthService) bindOauthUserTx(tx *gorm.DB, userId uint, oauthUser *mod
 	return tx.Create(utr).Error
 }
 
-// UnBindOauthUser: Unbind third party account
-func (os *OauthService) UnBindOauthUser(userId uint, op string) error {
-	return os.UnBindThird(op, userId)
-}
-
 func (os *OauthService) UnbindOauthUserFromSession(userID uint, token, op string) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if _, err := lockedAccount(tx, userID); err != nil {
@@ -512,16 +499,6 @@ func (os *OauthService) UnbindOauthUserFromSession(userID uint, token, op string
 		}
 		return tx.Where("user_id = ? AND op = ?", userID, op).Delete(&model.UserThird{}).Error
 	})
-}
-
-// UnBindThird: Unbind third party account
-func (os *OauthService) UnBindThird(op string, userId uint) error {
-	return DB.Where("user_id = ? and op = ?", userId, op).Delete(&model.UserThird{}).Error
-}
-
-// DeleteUserByUserId: When user is deleted, delete all third party bindings
-func (os *OauthService) DeleteUserByUserId(userId uint) error {
-	return DB.Where("user_id = ?", userId).Delete(&model.UserThird{}).Error
 }
 
 // InfoById idOauth
@@ -550,12 +527,6 @@ func (os *OauthService) CountBoundUsers(op string) int64 {
 	return n
 }
 
-// Helper function to get scopes by operation
-func (os *OauthService) getScopesByOp(op string) []string {
-	scopes := os.InfoByOp(op).Scopes
-	return os.constructScopes(scopes)
-}
-
 // Helper function to construct scopes
 func (os *OauthService) constructScopes(scopes string) []string {
 	scopes = strings.TrimSpace(scopes)
@@ -563,11 +534,6 @@ func (os *OauthService) constructScopes(scopes string) []string {
 		scopes = model.OIDC_DEFAULT_SCOPES
 	}
 	return strings.Split(scopes, ",")
-}
-
-func (os *OauthService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.OauthList {
-	res, _ := os.ListChecked(page, pageSize, where)
-	return res
 }
 
 func (os *OauthService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.OauthList, error) {
@@ -594,24 +560,6 @@ func (os *OauthService) GetTypeByOp(op string) (error, string) {
 		return fmt.Errorf("OAuth provider with op '%s' not found", op), ""
 	}
 	return nil, oauthInfo.OauthType
-}
-
-// ValidateOauthProvider Oauth
-func (os *OauthService) ValidateOauthProvider(op string) error {
-	if !os.IsOauthProviderExist(op) {
-		return fmt.Errorf("OAuth provider with op '%s' not found", op)
-	}
-	return nil
-}
-
-// IsOauthProviderExist Oauth
-func (os *OauthService) IsOauthProviderExist(op string) bool {
-	oauthInfo := &model.Oauth{}
-	//  Gorm  Take 
-	if err := DB.Where("op = ?", op).Take(oauthInfo).Error; err != nil {
-		return false
-	}
-	return true
 }
 
 // Create 
