@@ -16,6 +16,24 @@ test('row actions keep one primary direct and move the rest to overflow', () => 
   assert.deepEqual(single.overflow, [])
   assert.deepEqual(partitionRowActions([{ id: 'hidden', visible: false }]), { direct: [], overflow: [] })
 })
+test('danger actions stay in overflow even when they come first or alone', () => {
+  const dangerFirst = partitionRowActions([
+    { id: 'delete', danger: true },
+    { id: 'edit' },
+    { id: 'share' },
+  ])
+  assert.deepEqual(dangerFirst.direct.map(a => a.id), ['edit'])
+  assert.deepEqual(dangerFirst.overflow.map(a => a.id), ['delete', 'share'])
+
+  const dangerOnly = partitionRowActions([
+    { id: 'delete', danger: true },
+    { id: 'hidden', danger: true, visible: false },
+  ])
+  assert.deepEqual(dangerOnly.direct, [])
+  assert.deepEqual(dangerOnly.overflow.map(a => a.id), ['delete'])
+
+  assert.deepEqual(partitionRowActions([{ id: 'delete', danger: true, visible: false }]), { direct: [], overflow: [] })
+})
 test('row actions invoke only enabled, idle and visible actions', () => {
   const calls = []
   const actions = [

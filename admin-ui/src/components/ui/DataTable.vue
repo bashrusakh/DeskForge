@@ -34,7 +34,7 @@
         <el-table-column
             v-for="column in columns"
             :key="column.key || column.prop || column.label"
-            v-bind="getColumnProps(column)"
+            v-bind="getColumnProps(column, { fixedActions })"
         >
           <template v-if="column.slot && $slots[column.slot]" #default="scope">
             <slot
@@ -79,6 +79,7 @@
 import { computed } from 'vue'
 import EmptyState from './EmptyState.vue'
 import { T } from '@/utils/i18n'
+import { useAppStore } from '@/store/app'
 import { getColumnProps } from './dataTableColumns.mjs'
 
 const props = defineProps({
@@ -179,7 +180,9 @@ const emit = defineEmits([
   'retry',
 ])
 
+const appStore = useAppStore()
 const tableSize = computed(() => props.density === 'compact' ? 'small' : 'default')
+const fixedActions = computed(() => !appStore.setting.isMobile)
 
 const tableProps = computed(() => ({
   border: props.border,

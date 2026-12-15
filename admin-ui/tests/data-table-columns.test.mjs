@@ -51,6 +51,9 @@ test('column sizing enforces content minimums and defaults without dropping wide
     assert.equal(p.fixed, 'right')
   })
   check({ slot: 'rowActions', fixed: false }, p => assert.equal(p.fixed, false))
+  assert.equal(getColumnProps({ slot: 'rowActions' }, { fixedActions: false }).fixed, undefined)
+  assert.equal(getColumnProps({ slot: 'rowActions', fixed: 'left' }, { fixedActions: true }).fixed, 'left')
+  assert.equal(getColumnProps({ slot: 'rowActions', fixed: false }, { fixedActions: false }).fixed, false)
   check({ prop: 'remark' }, p => assert.ok(p.minWidth >= 140 && p.minWidth <= 160))
   check({ prop: 'hostname', width: 80 }, p => {
     assert.equal(p.width, undefined)
@@ -87,7 +90,7 @@ test('audit history and token expiry columns reserve room for full localized tim
 test('table styles keep single-line cells, aligned header/body padding and uniform rows', () => {
   const table = src('components/ui/DataTable.vue')
   const style = src('styles/style.scss')
-  assert.match(table, /getColumnProps\s*\(column\)/)
+  assert.match(table, /getColumnProps\(column, \{ fixedActions \}\)/)
   assert.match(table, /padding:\s*0 12px/)
   assert.match(table, /el-table-column--selection > \.cell/)
   assert.match(table, /padding:\s*0 8px/)

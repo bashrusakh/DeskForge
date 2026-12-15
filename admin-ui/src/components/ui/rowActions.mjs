@@ -1,9 +1,14 @@
-// The first action is the primary row task. Additional actions live in the
-// overflow menu; a single action stays direct without an empty menu trigger.
+// The first safe action is the primary row task. Destructive actions always
+// live in the overflow menu; a single safe action stays direct without an
+// empty menu trigger.
 export function partitionRowActions(actions) {
   const available = actions.filter(action => action.visible !== false)
-  if (available.length <= 1) return { direct: available, overflow: [] }
-  return { direct: available.slice(0, 1), overflow: available.slice(1) }
+  const primary = available.find(action => action.danger !== true)
+  if (!primary) return { direct: [], overflow: available }
+  return {
+    direct: [primary],
+    overflow: available.filter(action => action !== primary),
+  }
 }
 
 export function invokeRowAction(actions, id) {
