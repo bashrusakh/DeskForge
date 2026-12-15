@@ -44,27 +44,9 @@ impl Database {
 
     async fn create_tables(&self) -> ResultType<()> {
         let mut conn = self.pool.acquire().await?;
-        sqlx::query(
-            "
-            create table if not exists peer (
-                guid blob primary key not null,
-                id varchar(100) not null,
-                uuid blob not null,
-                pk blob not null,
-                created_at datetime not null default(current_timestamp),
-                user blob,
-                status tinyint,
-                note varchar(300),
-                info text not null
-            ) without rowid;
-            create unique index if not exists index_peer_id on peer (id);
-            create index if not exists index_peer_user on peer (user);
-            create index if not exists index_peer_created_at on peer (created_at);
-            create index if not exists index_peer_status on peer (status);
-        ",
-        )
-        .execute(&mut *conn)
-        .await?;
+        sqlx::query(include_str!("../schema.sql"))
+            .execute(&mut *conn)
+            .await?;
         Ok(())
     }
 

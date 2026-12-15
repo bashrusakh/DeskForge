@@ -54,9 +54,9 @@ test('NUL-separated git paths preserve whitespace and both rename sides', () => 
 
 test('metadata policy agrees with GitHub trigger', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
-  const block = workflow.match(/    paths-ignore:\n((?:      - "[^"]+"\n)+)/);
+  const block = workflow.match(/    paths:\n((?:      - "[^"]+"\n)+)/);
   assert.ok(block);
-  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), NON_IMAGE_PATHS);
+  assert.deepEqual([...block[1].matchAll(/- "([^"]+)"/g)].map(match => match[1]), ['**', ...NON_IMAGE_PATHS.map(path => '!' + path), 'api/resources/**/*_test.go']);
 });
 
 test('metadata changes are not image inputs; unknown paths fail closed', () => {
@@ -70,6 +70,11 @@ test('metadata changes are not image inputs; unknown paths fail closed', () => {
   assert.equal(hasImageInputs(['.github/workflows/build.yml']), true);
   assert.equal(hasImageInputs(['.github/workflows/triage-new.yml']), true);
   assert.equal(hasImageInputs(['docs/script.sh']), true);
+  assert.equal(hasImageInputs(['api/foo_test.go', 'api/http/a_test.go', 'admin-ui/tests/example.test.mjs', 'tests/install_test.sh', '.github/workflows/merge-readiness.yml']), false);
+  assert.equal(hasImageInputs(['api/resources/web/example_test.go']), true);
+  assert.equal(classify(['api/foo_test.go']).go, true);
+  assert.equal(classify(['admin-ui/tests/example.test.mjs']).ui, true);
+  assert.equal(classify(['tests/install_test.sh']).installer, true);
 });
 
 test('use actual merge parent and validate PR head', () => {
@@ -136,7 +141,7 @@ test('release freshness rejects newer image inputs, permits metadata and fails c
     };
   }
   assert.equal(releaseCurrent(sha, git([])), true);
-  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md'])), true);
+  assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md', 'api/foo_test.go'])), true);
   assert.equal(releaseCurrent(sha, git(['README.md', 'server/src/main.rs'])), false);
   assert.equal(releaseCurrent(sha, git(['unknown/new-file'])), false);
   for (const fail of ['fetch', 'rev-parse', 'merge-base', 'diff']) {
@@ -227,4 +232,46 @@ test('Go CI cache is isolated from UI and saved only after full checks', () => {
   assert.ok(go.indexOf('go build -o') < go.indexOf('Validate populated Go CI cache'));
   assert.ok(go.indexOf('Validate populated Go CI cache') < go.indexOf('Save populated Go CI cache'));
   assert.ok(!ui.includes('go-ci-cache.sh'));
+});
+
+test('native PR and release builds share the same action and smoke contract', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
+  const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const publish = workflow.split('\n  publish-image-platform:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(docker?.includes('uses: ./.github/actions/native-image'));
+  assert.ok(docker.includes("publish: 'false'"));
+  assert.ok(publish?.includes('uses: ./.github/actions/native-image'));
+  assert.ok(publish.includes("publish: 'true'"));
+  assert.ok(action.includes("load: ${{ inputs.publish == 'false' }}"));
+  assert.ok(action.includes('push-by-digest=true,name-canonical=true,push=true'));
+  assert.ok(action.includes('docker/scripts/ci-smoke-test.sh'));
+  assert.ok(!action.includes('type=gha'));
+  assert.ok(action.indexOf('Test exact native image') < action.indexOf('Save populated Go Docker caches'));
+});
+
+test('native action uses an explicit sccache input, not workflow-only vars', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
+  assert.ok(!action.includes('vars.'));
+  assert.ok(action.includes("if: ${{ inputs.sccache == 'true' }}"));
+  assert.equal((workflow.match(/sccache: /g) || []).length, 2);
+  assert.ok(workflow.includes("vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"));
+});
+
+test('SQLx keeps canonical schema and offline metadata without macro checks', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
+  const data = JSON.parse(readFileSync(new URL('../../server/sqlx-data.json', import.meta.url), 'utf8'));
+  assert.equal(data.db, 'SQLite');
+  assert.ok(Object.keys(data).length > 1);
+  // Runtime queries need no compile-time metadata preparation; the canonical
+  // schema is loaded into SQLite instead, so the macro-only CLI check is gone.
+  assert.ok(workflow.includes('Prepare SQLx SQLite schema'));
+  assert.ok(!workflow.includes('cargo sqlx prepare'));
+  assert.ok(workflow.includes("SQLX_OFFLINE: 'true'"));
+  assert.ok(docker.includes('ENV SQLX_OFFLINE=true'));
+  assert.ok(docker.includes('COPY server/schema.sql server/sqlx-data.json ./'));
+  assert.ok(!docker.includes('DATABASE_URL=sqlite:///tmp/dummy.db'));
+  assert.ok(!workflow.includes('SQLX_DATA_BEGIN'));
 });
