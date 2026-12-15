@@ -5,6 +5,34 @@ import { resolveWebRoot, webAssetUrl } from '../api/resources/web/js/src/web-roo
 import { toDecodePath } from '../api/resources/web/js/src/decode-path.ts';
 import { savePeers } from '../api/resources/web/js/src/peers-store.ts';
 
+// The class method body, brace-matched from its declaration: source-level
+// checks stay local instead of matching across unrelated methods.
+function methodBody(source, signature) {
+  const escaped = signature.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const start = source.search(new RegExp('^\\s{2}' + escaped, 'm'));
+  assert.ok(start >= 0, `${signature} missing from connection.ts`);
+  let depth = 0;
+  for (let i = source.indexOf('{', start); i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
+  }
+  assert.fail(`unbalanced ${signature}`);
+}
+
+test('decode path label is re-reported after reconnect and codec death', () => {
+  const connection = readFileSync(
+    new URL('../api/resources/web/js/src/connection.ts', import.meta.url),
+    'utf8'
+  );
+  // The label must not stay on the first logged path: reconnect / display
+  // switch probes again, and a codec death changes the effective path.
+  assert.match(methodBody(connection, 'loadVideoDecoder()'), /_decodePathLogged = false/);
+  assert.match(methodBody(connection, 'close()'), /_decodePathLogged = false/);
+  const dead = methodBody(connection, '_onCodecDead(');
+  assert.match(dead, /_decodePathLogged = false/);
+  assert.match(dead, /_logDecodePath\(/);
+});
+
 test('connection renders each frame through the session sink', () => {
   const connection = readFileSync(
     new URL('../api/resources/web/js/src/connection.ts', import.meta.url),

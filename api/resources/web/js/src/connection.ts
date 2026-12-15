@@ -381,6 +381,9 @@ export default class Connection {
     this._decoderGeneration++;
     this._stopWebCodecs();
     this._loginSent = false;
+    // A reconnect starts a new session state: let it report its decode
+    // path again instead of inheriting this session's logged label.
+    this._decodePathLogged = false;
   }
 
   refresh() {
@@ -842,6 +845,9 @@ export default class Connection {
     this._warnedCodecs = new Set();
     this._supportedDecoding = buildSupportedDecoding(null, []);
     this._webcodecsFailureLogged = false;
+    // A new decoder generation (reconnect or display switch) probes
+    // again and may end on a different path: report it afresh.
+    this._decodePathLogged = false;
     this._ogvAwaitingKey = false;
     const generation = ++this._decoderGeneration;
     loadVp9((decoder: any) => {
@@ -924,6 +930,13 @@ export default class Connection {
   //   else -> codec dead for this session: drop its frames + refresh +
   //           re-advertise without it (no OGV equivalent exists)
   // 'unknown' (worker-level failure): all probed codecs die.
+  //
+  // Recovery path for non-VP9 codecs: this client can only mark the codec
+  // dead, ask for a refresh and re-advertise supported_decoding
+  // (Misc{option}). Whether the session actually recovers is host
+  // behavior: it depends on the host honoring that re-advertisement and
+  // switching to a codec this client still advertises (or VP9, which
+  // always has the OGV fallback). The client cannot force that switch.
   _onCodecDead(codec: string, err: any) {
     const targets = codec === "unknown"
       ? CODEC_PREFERENCE.filter((c: string) => this._probedDecoding?.[c])
@@ -945,7 +958,6 @@ export default class Connection {
           String((err && err.message) || err) +
           "); vp9 falls back to OGV, other dead codecs are dropped with re-advertisement"
       );
-      this._logDecodePath("ogv-vp9");
     }
     if (!newlyDead) return;
     // VP9 resync only if WebCodecs VP9 actually consumed frames: a
@@ -959,6 +971,18 @@ export default class Connection {
     }
     this._supportedDecoding = buildSupportedDecoding(this._probedDecoding, this._deadCodecs);
     if (this._loginSent) this._sendSupportedDecodingUpdate();
+    // A codec leaving the WebCodecs set changes the effective path (VP9
+    // death leaves OGV only, another codec leaves the rest alive):
+    // re-report it so the display tracks the session instead of keeping
+    // the path logged at start.
+    this._decodePathLogged = false;
+    const alive = CODEC_PREFERENCE.filter(
+      (c: string) =>
+        !!this._webcodecs && this._probedDecoding?.[c] && !this._deadCodecs.has(c)
+    );
+    this._logDecodePath(
+      alive.length > 0 ? "webcodecs(" + alive.join("+") + ")+ogv-vp9" : "ogv-vp9"
+    );
   }
 
   _requestRefresh() {

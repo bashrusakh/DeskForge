@@ -7,14 +7,12 @@ import './styles/style.scss'
 import 'element-plus/theme-chalk/base.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import 'element-plus/theme-chalk/el-alert.css'
-import 'element-plus/theme-chalk/el-badge.css'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-checkbox.css'
 import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-drawer.css'
 import 'element-plus/theme-chalk/el-input.css'
 import 'element-plus/theme-chalk/el-message.css'
-import 'element-plus/theme-chalk/el-message-box.css'
 import 'element-plus/theme-chalk/el-option.css'
 import 'element-plus/theme-chalk/el-option-group.css'
 import 'element-plus/theme-chalk/el-overlay.css'
@@ -34,7 +32,6 @@ import { ElDialog } from 'element-plus/es/components/dialog/index'
 import { ElDrawer } from 'element-plus/es/components/drawer/index'
 import { ElInput } from 'element-plus/es/components/input/index'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { ElSelect } from 'element-plus/es/components/select/index'
 import { ElSwitch } from 'element-plus/es/components/switch/index'
 import { ElTabs } from 'element-plus/es/components/tabs/index'
@@ -51,7 +48,6 @@ app.use(ElDialog)
 app.use(ElDrawer)
 app.use(ElInput)
 app.use(ElMessage)
-app.use(ElMessageBox)
 app.use(ElSelect)
 app.use(ElSwitch)
 app.use(ElTabs)

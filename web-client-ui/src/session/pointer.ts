@@ -1,6 +1,7 @@
-// Pointer -> RustDesk MouseEvent conversion. Masks replicate the legacy Dart
-// bridge (dart-bridge.ts "send_mouse"): type bits down=1, up=2, wheel=3 and
-// button bits left=1<<3, right=2<<3, wheel/middle=4<<3.
+// Pointer -> RustDesk MouseEvent conversion. Masks replicate the legacy
+// bridge's "send_mouse" handler (retired globals.js, the Dart page's window
+// API): type bits down=1, up=2, wheel=3 and button bits left=1<<3, right=2<<3,
+// wheel/middle=4<<3.
 
 export interface Rect {
   left: number

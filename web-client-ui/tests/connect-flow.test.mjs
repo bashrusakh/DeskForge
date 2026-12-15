@@ -13,6 +13,24 @@ test('parses the legacy #/? query prefix', () => {
   assert.deepEqual(parseConnectHash('#/'), { id: '', shareToken: '' })
 })
 
+test('parses the bare #/<id> route used by admin UI links', () => {
+  assert.deepEqual(parseConnectHash('#/987654321'), { id: '987654321', shareToken: '' })
+  // A trailing query is tolerated; unknown keys do not hide the route id.
+  assert.deepEqual(parseConnectHash('#/987654321?key=abc'), {
+    id: '987654321',
+    shareToken: '',
+  })
+  // Explicit query keys keep their precedence over the route segment.
+  assert.deepEqual(parseConnectHash('#/987654321?id=1&share_token=t'), {
+    id: '1',
+    shareToken: 't',
+  })
+  assert.deepEqual(parseConnectHash('#/987654321?share_token=t'), {
+    id: '987654321',
+    shareToken: 't',
+  })
+})
+
 test('keeps base64 padding in the share token', () => {
   assert.equal(parseConnectHash('#/?share_token=ab%3D%3D').shareToken, 'ab%3D%3D')
   assert.equal(parseConnectHash('#/?share_token=ab==').shareToken, 'ab==')
@@ -48,6 +66,14 @@ test('prefills the remote id without a share token', async () => {
   const result = await resolveHashConnect('#/?id=123', deps)
   assert.deepEqual(result, { kind: 'none', id: '123' })
   assert.equal(state.remoteId, '123')
+  assert.equal(stripped.length, 0)
+})
+
+test('prefills the remote id from the bare route without a share token', async () => {
+  const { state, stripped, deps } = harness({ exchange: async () => null })
+  const result = await resolveHashConnect('#/987654321', deps)
+  assert.deepEqual(result, { kind: 'none', id: '987654321' })
+  assert.equal(state.remoteId, '987654321')
   assert.equal(stripped.length, 0)
 })
 

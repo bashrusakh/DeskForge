@@ -107,6 +107,7 @@ After installing dependencies, run the development server instead of the build c
 Web Client UI (install/build, from repository root):
 
 ```bash
+(cd api/resources/web/js && npm ci)   # @core dependencies (shared source tree)
 (cd web-client-ui && npm install && npm run build)
 ```
 
@@ -115,6 +116,10 @@ After installing dependencies, run the development server instead of the build c
 ```bash
 (cd web-client-ui && npm run dev)
 ```
+
+`web-client-ui` imports the core from `api/resources/web/js/src` through the
+`@core` alias, so that package's dependencies must be installed in its own
+tree as well; CI and the Docker build do the same.
 
 Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 

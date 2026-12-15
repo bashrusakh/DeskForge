@@ -9,9 +9,7 @@ export interface ConnectHash {
   shareToken: string
 }
 
-export function parseConnectHash(hash: string): ConnectHash {
-  // ljw.js semantics: window.location.hash.substring(3) drops "#/?".
-  const query = String(hash || '').substring(3)
+function parseQuery(query: string): Record<string, string> {
   const kv: Record<string, string> = {}
   for (const pair of query.split('&')) {
     if (!pair) continue
@@ -21,7 +19,24 @@ export function parseConnectHash(hash: string): ConnectHash {
     // Split on the first "=" only: share tokens may carry base64 padding.
     kv[key] = index < 0 ? '' : pair.slice(index + 1)
   }
-  return { id: kv.id || '', shareToken: kv.share_token || '' }
+  return kv
+}
+
+export function parseConnectHash(hash: string): ConnectHash {
+  const raw = String(hash || '')
+  const route = raw.startsWith('#/') ? raw.substring(2) : ''
+  // Query form keeps ljw.js semantics: substring(3) drops "#/?".
+  if (!route || route.startsWith('?')) {
+    const kv = parseQuery(raw.substring(3))
+    return { id: kv.id || '', shareToken: kv.share_token || '' }
+  }
+  // Bare route form used by admin UI links: #/<id> with an optional trailing
+  // query, e.g. #/987654321?key=... . Explicit query keys still win so
+  // #/<id>?share_token=... keeps the share-token bootstrap.
+  const index = route.indexOf('?')
+  const id = index < 0 ? route : route.slice(0, index)
+  const kv = parseQuery(index < 0 ? '' : route.slice(index + 1))
+  return { id: kv.id || id, shareToken: kv.share_token || '' }
 }
 
 export type ShareBootResult =

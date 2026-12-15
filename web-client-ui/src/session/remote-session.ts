@@ -6,13 +6,23 @@ import Connection from '@core/connection'
 import { initAudio, playAudio } from '@core/audio'
 import { checkIfRetry } from '@core/gen_js_from_hbb'
 import { getPeers, removePeer as removeStoredPeer } from '@core/peers-store'
-import { fetchServerConf } from '@core/server-conf'
-import { apiBase } from '../api/account-login'
 import { useSessionStore } from '../store/session'
 import { createVueSink } from './vue-sink'
 import { putCursor } from './cursor-cache'
 import { sessionFrameSink } from './frame-bus'
+import { reconnectSession } from './reconnect'
 import type { MouseModifiers } from './pointer'
+
+// Stored peer options for the settings mirror; password/tmppwd are filtered
+// by the store's setSettings.
+function readPeerSettings(id: string): Record<string, any> {
+  try {
+    return getPeers()[id] || {}
+  } catch {
+    // localStorage unavailable; Connection falls back to empty options.
+    return {}
+  }
+}
 
 export class RemoteSession {
   private conn: Connection | null = null
@@ -22,11 +32,7 @@ export class RemoteSession {
     this.conn?.close()
     this.conn = null
     store.beginConnect(id)
-    try {
-      store.setSettings(getPeers()[id] || {})
-    } catch {
-      // localStorage unavailable; Connection falls back to empty options.
-    }
+    store.setSettings(readPeerSettings(id))
     const sink = createVueSink({
       store,
       frameSink: sessionFrameSink,
@@ -55,9 +61,7 @@ export class RemoteSession {
   reconnect(): void {
     const conn = this.conn
     if (!conn) return
-    const store = useSessionStore()
-    store.beginConnect(store.remoteId)
-    void conn.reconnect()
+    reconnectSession(useSessionStore(), readPeerSettings, () => void conn.reconnect())
   }
 
   refresh(): void {
@@ -130,18 +134,6 @@ export class RemoteSession {
   removePeer(id: string): void {
     removeStoredPeer(id)
     useSessionStore().forgetPeer()
-  }
-
-  setGlobalOption(name: string, value: string): void {
-    try {
-      localStorage.setItem(name, value)
-    } catch {
-      // Private mode: keep the in-memory mirror only.
-    }
-    useSessionStore().setOption(name, value)
-    if (name === 'access_token' && value) {
-      fetchServerConf(value, apiBase(), { reloadOnNewPeers: false })
-    }
   }
 
   private syncOption(name: string): void {

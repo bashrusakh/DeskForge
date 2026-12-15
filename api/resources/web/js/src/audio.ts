@@ -29,7 +29,9 @@ export function playAudio(packet: Uint8Array): void {
 }
 
 function newAudioPlayer(channels: number, sampleRate: number): PCMPlayer {
-  // pcm-player's shipped typings describe its README options (flushTime,
-  // fftSize); the runtime option used by the Dart page is flushingTime.
-  return new PCMPlayer({ channels, sampleRate, flushingTime: 2000 } as any);
+  // pcm-player 0.0.18 schedules its buffer flush from option.flushTime
+  // (default 1000 ms); 2000 ms is the intended 2 s buffer. Its typings
+  // mark every option required even though the runtime has defaults,
+  // hence the cast.
+  return new PCMPlayer({ channels, sampleRate, flushTime: 2000 } as any);
 }

@@ -7,6 +7,7 @@ import { computed, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { DocumentCopy, Headset, Key } from '@element-plus/icons-vue'
 import { useSessionStore, type PermissionKey } from '../store/session'
+import { shouldNotifyClipboardFailure } from '../session/clipboard-notice'
 import { useI18n } from '../i18n'
 
 const store = useSessionStore()
@@ -27,10 +28,19 @@ const badges = computed(() =>
     })
 )
 
+let lastNoticeAt = 0
 watch(
   () => store.clipboardFailures,
   (count, previous) => {
-    if (!count || count === previous) return
+    if (!count) {
+      // beginConnect() resets the counter: re-arm the notice for the next
+      // session.
+      lastNoticeAt = 0
+      return
+    }
+    const now = Date.now()
+    if (!shouldNotifyClipboardFailure(count, previous ?? 0, now, lastNoticeAt)) return
+    lastNoticeAt = now
     ElMessage.warning(
       store.permissions.clipboard ? t('ClipboardCopyFailed') : t('ClipboardPermissionOff')
     )

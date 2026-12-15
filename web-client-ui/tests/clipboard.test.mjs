@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { copyTextToClipboard } from '../src/session/clipboard.ts'
+import {
+  CLIPBOARD_FAILURE_NOTICE_MS,
+  shouldNotifyClipboardFailure,
+} from '../src/session/clipboard-notice.ts'
 
 function fakeDocument({ supported = true, execResult = true, execThrows = false } = {}) {
   const events = []
@@ -114,4 +118,22 @@ test('reports failure when every path is unavailable or throws', async () => {
   const rejected = fakeDocument({ execResult: false })
   assert.equal(await copyTextToClipboard('no', { document: rejected.doc }), false)
   assert.deepEqual(rejected.events.at(-1), ['remove', 'no'])
+})
+
+test('clipboard failure warnings are throttled without dropping failures', () => {
+  const interval = CLIPBOARD_FAILURE_NOTICE_MS
+  assert.ok(interval > 0)
+
+  // First failure warns.
+  assert.equal(shouldNotifyClipboardFailure(1, 0, 1000, 0), true)
+  // Further failures inside the window stay silent...
+  assert.equal(shouldNotifyClipboardFailure(2, 1, 2000, 1000), false)
+  assert.equal(shouldNotifyClipboardFailure(5, 4, 1000 + interval - 1, 1000), false)
+  // ...but the next one after the window warns again.
+  assert.equal(shouldNotifyClipboardFailure(6, 5, 1000 + interval, 1000), true)
+  // A reset counter (new connect) never warns and re-arms the next failure.
+  assert.equal(shouldNotifyClipboardFailure(0, 6, 2000, 1000), false)
+  assert.equal(shouldNotifyClipboardFailure(1, 0, 2100, 0), true)
+  // An unchanged counter (e.g. a re-render) does not warn.
+  assert.equal(shouldNotifyClipboardFailure(1, 1, 999999, 0), false)
 })

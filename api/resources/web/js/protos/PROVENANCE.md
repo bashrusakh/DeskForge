@@ -6,6 +6,14 @@ schema. It feeds both generated copies, which must stay byte-identical:
 - `api/resources/web/js/src/{message,rendezvous}.ts`
 - `admin-ui/src/utils/webclient/{message,rendezvous}.ts`
 
+> **SUPERSEDED for `message.proto` (2026-12-15):** the `c269d1c` source
+> pin below and the "do not update" guidance are historical. `message.proto`
+> was re-vendored from RustDesk `6e556f7e1751a3a709cd5cca0df7268ba3cb1c48`;
+> see
+> [Update 2026-12-15](#update-2026-12-15-messageproto-re-vendored-for-the-modern-client-stack).
+> `rendezvous.proto` provenance is unchanged. The text below is kept
+> verbatim as history.
+
 It is **not** the server schema. Do not confuse it with
 `libs/hbb_common/protos/rendezvous.proto` (30 messages, used by the Rust
 server build). The browser schema legitimately has fewer messages

@@ -2,8 +2,8 @@
 
 Vue 3 + Pinia + Element Plus (on-demand subset) admin-less web client, built by
 Vite and served by the Go API under `/webclient/ui/`; `/webclient/` redirects
-there. It replaces the legacy Flutter/Dart page; this document records the swap
-checklist.
+there. It replaced the legacy Flutter/Dart page; this document records the
+current deployment layout and the optional full-root swap.
 
 The RustDesk-compatible core stays in `../api/resources/web/js/src` and is
 imported through the `@core` alias. Nothing in this package re-implements the
@@ -16,6 +16,9 @@ From `web-client-ui/`:
 
 ```bash
 npm ci
+# @core resolves to ../api/resources/web/js/src, so that shared package's
+# dependencies must be installed in its own tree too (CI and Docker do this).
+(cd ../api/resources/web/js && npm ci)
 npm run dev        # Vite on :8889, proxies /api, /ws and /webclient-* to :21114
 npm run typecheck  # vue-tsc --noEmit (TS + SFC templates)
 npm test           # node --test tests/*.test.mjs
@@ -44,8 +47,8 @@ remote sessions, but the connect screen renders without one.
   its canvas and draws decoded frames without touching Pinia.
 - `src/session/session-actions.ts` - pure command layer between chrome
   components and the facade, so node tests can assert exact payloads.
-- `src/session/connect-flow.ts` - pure `#/?id=...&share_token=...` bootstrap
-  (prefill, share exchange, auto-connect decision).
+- `src/session/connect-flow.ts` - pure `#/?id=...&share_token=...` / `#/<id>`
+  bootstrap (prefill, share exchange, auto-connect decision).
 - `src/session/keymap.ts` / `pointer.ts` / `cursor-cache.ts` - browser event to
   core input mapping and cursor bitmap cache.
 - `src/api/account-login.ts` - login/MFA/logout port of the legacy auth adapter;
@@ -108,64 +111,42 @@ Repository-level web client checks (from the repository root):
 node --test admin-ui/tests/websocket-url.test.mjs tests/webcodecs.test.mjs tests/webclient-core.test.mjs
 ```
 
-## Phase 4 swap checklist
+## Deployment layout
 
-Goal: serve the Vue UI at `/webclient/` instead of `/webclient/ui/` and retire
-the Dart page. Everything below is a plan, not yet applied.
+The Vue UI is served at `/webclient/ui/`; `/webclient` and `/webclient/`
+redirect there (`api/http/router/router.go`, `api/http/router/webclient_test.go`).
+The shared media/worker files stay at the web root next to the UI directory:
+`ogvjs-1.8.6/`, `yuv-canvas-1.2.6.js`, `yuv.js`, `yuv.wasm`, `libopus.js`,
+`libopus.wasm`. `index.html` sets `window.__DESKFORGE_WEB_ROOT__ =
+'/webclient/'` so the core resolves them there (falling back to
+`document.baseURI`). `vite.config.ts` keeps `base: '/webclient/ui/'` and builds
+into `../api/resources/web/ui` (gitignored).
 
-> Phase 4 S1 kept the built UI at `/webclient/ui/` and made `/webclient/`
-> redirect there. It also deleted the Dart page assets, the legacy `js/dist`
-> bundle and the old browser MFA harness. Items below that assume the build
-> moves to the web root are not part of S1.
+Applied with the Vue client swap:
 
-- [ ] **Vite base/output.**
-  - `base: '/webclient/ui/'` -> `base: '/webclient/'` in `vite.config.ts`.
-  - `build.outDir`: `../api/resources/web/ui` -> `../api/resources/web`.
-  - **Do not keep `emptyOutDir: true` with the new outDir**: it would delete
-    the core source tree (`api/resources/web/js/src`) and shared media deps.
-    Set it to `false` and delete the retired Dart files explicitly (below), or
-    build to a staging directory and copy only `index.html` + `assets/`.
-  - Keep `window.__DESKFORGE_WEB_ROOT__ = '/webclient/'` in `index.html`
-    (classic inline script before the module entry). Worker/media files live
-    at the web root in both layouts, and the core resolves their URLs against
-    it, falling back to `document.baseURI`.
-  - Update `.gitignore`: `api/resources/web/ui/` disappears; ignore the new
-    generated entry points (`/api/resources/web/index.html`,
-    `/api/resources/web/assets/`) without ignoring tracked sources.
-- [ ] **Delete the Dart page assets** from `api/resources/web/` after the new
-  build is in place:
-  - `main.dart.js`
-  - `auth.js` (MFA/login now lives in `src/api/account-login.ts`)
-  - old `index.html` entry (replaced by the Vite build; the old script tags for
-    `auth.js` and `js/dist/index.js` go with it)
-  - `flutter_service_worker.js`
-  - `manifest.json`, `icons/`, `assets/`, `version.json`, `favicon.svg`
-  - `js/dist/` (the compiled bundle for the Dart entry) once nothing loads it
-  - Keep the shared media/runtime files used by the core: `ogvjs-1.8.6/`,
-    `yuv-canvas-1.2.6.js`, `yuv.js`, `yuv.wasm`, `libopus.js`, `libopus.wasm`.
-- [ ] **Service worker.** The current `index.html` unregisters the legacy
-  `/webclient/` SW and deletes `flutter-*` caches. Plan: ship a no-op
-  `flutter_service_worker.js` (self-unregistering) for one release, keep the
-  inline cleanup snippet meanwhile, then remove both. Verify in a browser that
-  had the old Dart client installed.
-- [ ] **Retire `js/dist`.** Delete `api/resources/web/js/dist/` and any build
-  scripts/CI references that only produce it. `api/resources/web/js/src`
-  remains the `@core` source of truth.
-- [ ] **Go routing.** `api/http/router/router.go` already serves
-  `/webclient` from `resources/web`; no route change is expected. Verify
-  `/webclient/` returns the new `index.html` and `/webclient/ui/` is gone.
-- [ ] **Caching header decision - pending owner.** `StaticFS`/`http.FileServer`
-  currently sets no explicit cache policy. Decide whether `index.html` (and the
-  hashed `assets/`) need `Cache-Control: no-store`/immutable headers before the
-  swap; do not change Go headers without that decision.
-- [ ] **Docker.** `docker/Dockerfile` copies
-  `web-client-ui-builder:/build/api/resources/web/ui` to `/app/resources/web/ui/`.
-  After the outDir swap, copy the built files over `/app/resources/web/`
-  instead, keeping the `COPY api/resources /app/resources` ordering so the new
-  entry wins.
-- [ ] **Docs/CI.** Update `CONTRIBUTING.md`, `docs/DEPLOYMENT.md`, this README
-  and any path classifier entries that still assume `/webclient/ui/`.
-- [ ] **Verification.** `npm run typecheck && npm test && npm run build`; build
-  the Docker image and open `/webclient/` (connect, login, MFA, guest share,
-  chat, settings, fullscreen); confirm no 404s for media deps and that the old
-  SW/caches are gone.
+- The Dart page assets are deleted: `main.dart.js`, `auth.js`, the old
+  `index.html`, `manifest.json`, `icons/`, `assets/`, `version.json`,
+  `favicon.svg`, and the compiled `js/dist/` bundle. The browser MFA harness is
+  gone too (login/MFA lives in `src/api/account-login.ts`).
+- `flutter_service_worker.js` stays at its old URL as a self-neutralizing
+  worker: it installs no fetch handler, deletes the `flutter-*` caches and
+  claims open pages. The inline snippet in `index.html` additionally
+  unregisters the legacy `/webclient/` worker and deletes its caches.
+- Docker builds this package in the `web-client-ui-builder` stage and copies
+  the output to `/app/resources/web/ui/`.
+- `CONTRIBUTING.md` and `docs/DEPLOYMENT.md` describe the same layout.
+
+### Optional: future full-root swap
+
+Not applied. Serving the UI directly at `/webclient/` instead of
+`/webclient/ui/` would additionally need:
+
+- `base: '/webclient/'` and `build.outDir: '../api/resources/web'` in
+  `vite.config.ts` - with `emptyOutDir: false` (or a staging directory), since
+  the new outDir contains the core source tree and shared media files.
+- `.gitignore` updates for the new generated entry points, and removal of the
+  Go redirect.
+- A cache-policy decision for `index.html` and the hashed assets; `StaticFS`
+  currently sets no explicit `Cache-Control`.
+- Browser verification that no legacy service worker or caches remain, plus
+  the full connect/login/MFA/guest-share/chat/settings/fullscreen checklist.

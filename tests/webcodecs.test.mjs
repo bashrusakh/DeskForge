@@ -69,6 +69,8 @@ test('codec strings and preference order match the wire ranking', () => {
   assert.equal(mod.CODEC_STRINGS.h265, 'hev1.1.6.L93.B0');
   assert.equal(mod.CODEC_STRINGS.vp8, 'vp8');
   assert.equal(mod.MAX_DECODE_QUEUE, 30);
+  // The worker's backpressure cap is the same constant, not a copy.
+  assert.match(mod.WEBCODEC_WORKER_SOURCE, /var MAX_QUEUE = 30;/);
 });
 
 test('worker lazily configures the decoder for a codec on its first frame', () => {
@@ -223,7 +225,6 @@ test('probe is secure-context gated, checks each codec once and caches', async (
   assert.deepEqual(probed, {av1: true, vp9: true, h264: true, h265: true, vp8: true});
   assert.equal(seen.length, 5);
   assert.deepEqual(new Set(seen), new Set(Object.values(fresh.CODEC_STRINGS)));
-  assert.equal(await fresh.probeVp9Supported(), true);
   assert.equal(seen.length, 5); // cached, no re-probe
 
   globalThis.isSecureContext = false;

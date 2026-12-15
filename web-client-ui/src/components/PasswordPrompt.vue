@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
+import { getPeers } from '@core/peers-store'
+import { useSessionStore } from '../store/session'
+import { peerRememberDefault } from '../session/options'
 import { useI18n } from '../i18n'
 
 // Full password prompt for the msgbox host: the core emits
@@ -12,8 +15,11 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const store = useSessionStore()
 const password = ref('')
-const remember = ref(false)
+// Seed from the stored peer option: submitting with the checkbox silently
+// unchecked would otherwise clear a previously remembered password.
+const remember = ref(peerRememberDefault(getPeers()[store.remoteId]))
 const input = ref<any>(null)
 
 onMounted(async () => {

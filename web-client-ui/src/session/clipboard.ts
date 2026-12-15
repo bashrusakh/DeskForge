@@ -1,12 +1,11 @@
-// Clipboard write with the legacy Dart-bridge fallback chain
-// (api/resources/web/js/src/dart-bridge.ts copyToClipboard):
-// navigator.clipboard (secure contexts) -> IE clipboardData ->
-// textarea + document.execCommand('copy').
+// Clipboard write with the legacy bridge's fallback chain (the retired
+// globals.js copyToClipboard): navigator.clipboard (secure contexts) ->
+// IE clipboardData -> textarea + document.execCommand('copy').
 //
 // The browser surface is injected so node tests can exercise the path
-// selection without a DOM. dart-bridge itself is not imported: it pulls the
-// whole core bundle, and its window API is installed only when the page calls
-// initDartBridge().
+// selection without a DOM. The legacy bridge itself is not imported: it was a
+// side-effect module installing the window API for the Dart page, retired
+// together with the Dart entry.
 
 export interface ClipboardTextarea {
   style: Record<string, string>

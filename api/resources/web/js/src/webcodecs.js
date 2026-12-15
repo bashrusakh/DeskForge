@@ -37,8 +37,6 @@ export const CODEC_STRINGS = {
   vp8: 'vp8',
 };
 
-export const VP9_CODEC_STRING = CODEC_STRINGS.vp9;
-
 // SupportedDecoding_PreferCodec enum values (message.ts / message.proto).
 const PREFER_ENUM = { av1: 5, vp9: 1, h264: 2, h265: 3, vp8: 4 };
 
@@ -80,10 +78,6 @@ export function probeDecoding() {
     })();
   }
   return probePromise;
-}
-
-export function probeVp9Supported() {
-  return probeDecoding().then((m) => m.vp9 === true);
 }
 
 // Build the wire SupportedDecoding object (message.ts shape) from a
@@ -131,7 +125,8 @@ export function yuvFrameFromPlanes(p) {
   };
 }
 
-// Inline decode worker. Kept free of imports, backticks and ${} so it
+// Inline decode worker. Kept free of imports and backticks (the queue
+// cap is the single MAX_DECODE_QUEUE constant interpolated below) so it
 // can ship as a plain string and be created from a Blob URL, entirely
 // avoiding Vite worker-asset emission (dist/assets/, root-absolute
 // URLs). One VideoDecoder per codec, created lazily on the first frame
@@ -143,7 +138,7 @@ export function yuvFrameFromPlanes(p) {
 export const WEBCODEC_WORKER_SOURCE = `
 // noinspection
 var CODECS = {};
-var MAX_QUEUE = 30;
+var MAX_QUEUE = ${MAX_DECODE_QUEUE};
 var decoders = {};
 var failed = {};
 var extractChain = Promise.resolve();
@@ -307,6 +302,3 @@ export class WebCodecsPipeline {
     }
   }
 }
-
-// Back-compat alias (pkg4 name).
-export const Vp9WebCodecsPipeline = WebCodecsPipeline;
