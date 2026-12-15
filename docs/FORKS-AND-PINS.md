@@ -69,8 +69,8 @@ of external build dependencies.
 
 ## Git-sourced dependencies (server build)
 
-Recounted from `server/Cargo.lock` at `f09b2be` on `chore/arch-optimization`
-with `grep -c 'source = "git+' server/Cargo.lock`: **7 packages** (465
+Recounted from `server/Cargo.lock` at `42facae` on `chore/arch-optimization`
+with `grep -c 'source = "git+' server/Cargo.lock`: **7 packages** (488
 `[[package]]` entries in total). A package enters this inventory only when
 the committed server lockfile resolves it from a `git+` source; manifest
 declarations in `server/Cargo.toml` / `libs/hbb_common/Cargo.toml` explain
@@ -81,12 +81,12 @@ guessing.
 
 | Package | Version | Source (from `server/Cargo.lock`) | License (pinned manifest) | Unique patch over upstream | Consumers in tree | Registry alternative verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `async-speed-limit` | 0.3.1 | `git+https://github.com/open-trade/async-speed-limit#f89f702ae01d4016429543d2f0dda1086157e420` | `MIT OR Apache-2.0` | None documented in tree (direct git dep, no rev in `server/Cargo.toml`; the lock pins the commit) | `server/src/relay_server.rs` (`use async_speed_limit::Limiter`, relay bandwidth limiting) | Unverified in tree; no patch documented, so a registry switch is not ruled out — verify crates.io availability/API at re-pin before switching |
+| `async-speed-limit` | 0.3.1-1 | `git+https://github.com/open-trade/async-speed-limit#8d1851d967b1014eb263bae23053a0e513431a9f` | `MIT OR Apache-2.0` | None documented in tree (direct git dep, no rev in `server/Cargo.toml`; the lock pins the commit) | `server/src/relay_server.rs` (`use async_speed_limit::Limiter`, relay bandwidth limiting) | Unverified in tree; no patch documented, so a registry switch is not ruled out — verify crates.io availability/API at re-pin before switching |
 | `confy` | 0.4.0-2 | `git+https://github.com/rustdesk-org/confy#83db9ec19a2f97e9718aef69e4fc5611bb382479` | `MIT/X11 OR Apache-2.0` | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/config.rs` (`confy::load_path` / `store_path`) | Unverified in tree; verify at re-pin |
 | `default_net` | 0.1.0 | `git+https://github.com/rustdesk-org/default_net#78f8f70cd85151a3a2c4a3230d80d5272703c02e` | verify at pin (pinned manifest has no license field) | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/fingerprint.rs` (`default_net::get_mac()`) | Unverified in tree; verify at re-pin |
 | `machine-uid` | 0.3.0 | `git+https://github.com/rustdesk-org/machine-uid#381ff579c1dc3a6c54db9dfec47c44bcb0246542` | `MIT` | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/lib.rs` (`get_uuid()`: `machine_uid::get()`; also re-exported) | Unverified in tree; verify at re-pin |
 | `sysinfo` | 0.29.10 | `git+https://github.com/rustdesk-org/sysinfo?branch=rlim_max#90b1705d909a4902dbbbdea37ee64db17841077d` | `MIT` | Branch `rlim_max` (see `libs/hbb_common/Cargo.toml` comment referencing the upstream sysinfo issue; the pinned rev caps `RLIMIT_NOFILE` handling) | `libs/hbb_common/src/fingerprint.rs` (`sysinfo::System`); re-exported from `libs/hbb_common/src/lib.rs` | Fork branch required as pinned; registry equivalence unverified in tree |
-| `tokio-socks` | 0.5.2-1 | `git+https://github.com/rustdesk-org/tokio-socks#94e97c6d7c93b0bcbfa54f2dc397c1da0a6e43d3` | `MIT` | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/lib.rs` (re-export), `src/proxy.rs` (`Socks5Stream`), `src/tcp.rs`, `src/udp.rs` (`Socks5UdpFramed`), `src/socket_client.rs` | Unverified in tree; verify at re-pin |
+| `tokio-socks` | 0.5.2-3 | `git+https://github.com/rustdesk-org/tokio-socks#bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127` | `MIT` | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/lib.rs` (re-export), `src/proxy.rs` (`Socks5Stream`), `src/tcp.rs`, `src/udp.rs` (`Socks5UdpFramed`), `src/socket_client.rs` | Unverified in tree; verify at re-pin |
 | `tokio-tungstenite` | 0.29.0 | `git+https://github.com/rustdesk-org/tokio-tungstenite?rev=c241b11b03de4881faf1ecd2fe6e867c92f3013b#c241b11b03de4881faf1ecd2fe6e867c92f3013b` | `MIT` | `set_config` setter — upstream exposes `get_config` only, so a message cap lowered before authorization could never be lifted again; one commit on top of the fork tag, pinned by rev (`libs/hbb_common/Cargo.toml` comment; used via `set_config`/`set_max_packet_length` in `libs/hbb_common/src/websocket.rs`) | Server WebSocket endpoints: `server/src/relay_server.rs` and `server/src/rendezvous_server.rs` (`accept_hdr_async_with_config`); `hbb_common` client WebSocket (`src/websocket.rs`) when the `client` feature is on | Fork patch required: a registry `tokio-tungstenite` without `set_config` does not satisfy the consumer. Keep `server/Cargo.toml` and `libs/hbb_common/Cargo.toml` on the same rev in lockstep (comment in `server/Cargo.toml`) |
 
 Notes:
