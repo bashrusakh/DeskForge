@@ -25,7 +25,7 @@ runs:
       run: |
         set -euo pipefail
         # Reserve space for both native archives plus filesystem/archive overhead.
-        used=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '[.[].actions_caches[].size_in_bytes] | add // 0')
+        used=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" | jq '[.[].actions_caches[].size_in_bytes] | add // 0')
         if (( used + 2*1024**3 + 256*1024**2 <= 10*1024**3 )); then
           echo "save=true" >> "$GITHUB_OUTPUT"
         else
@@ -76,7 +76,7 @@ runs:
         set -euo pipefail
         test "$GITHUB_REF" = refs/heads/main
         prefix="sccache-local-v1-$PLATFORM-"
-        entries=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs%2Fheads%2Fmain&key=$prefix&per_page=100" --jq '[.[].actions_caches[]]')
+        entries=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs%2Fheads%2Fmain&key=$prefix&per_page=100" | jq '[.[].actions_caches[]]')
         if ! jq -e --arg key "$KEY" 'any(.[]; .key == $key and .size_in_bytes > 0)' <<< "$entries" >/dev/null; then
           echo "::notice::Replacement archive not verified; preserving previous generation"
           exit 0
