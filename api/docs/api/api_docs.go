@@ -1350,25 +1350,20 @@ const docTemplateapi = `{
                     "type": "string"
                 },
                 "password": {
-                    "description": "Required for password login only",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 4
                 },
                 "secret": {
-                    "description": "Required for second-factor completion; opaque first-factor challenge",
                     "type": "string"
                 },
                 "tfaCode": {
-                    "description": "Required for second-factor completion; authenticator or recovery code",
                     "type": "string"
                 },
                 "type": {
-                    "description": "account (or omitted) for password login; email_code or tfa_code for second-factor completion",
                     "type": "string"
                 },
                 "username": {
-                    "description": "Required for password login only",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 2
