@@ -32,13 +32,13 @@ def verify_sidebar_scroll(page):
             page.set_viewport_size({"width": width, "height": height})
             expect(page.locator(".app-left")).to_be_visible()
             if height == 1440:
-                require(page.locator(".app-left .el-scrollbar__wrap").evaluate(
+                require(page.locator(".app-left .scroll-sidebar").evaluate(
                     "el => el.scrollHeight <= el.clientHeight + 1"),
                     "short menu unexpectedly scrolls in tall viewport")
             metrics = page.evaluate("""async () => {
                 const sidebar = document.querySelector('.app-left')
                 const menu = sidebar.querySelector('.menus')
-                const wrap = sidebar.querySelector('.el-scrollbar__wrap')
+                const wrap = sidebar.querySelector('.scroll-sidebar')
                 const main = document.querySelector('.app-main')
                 const pageSpacer = document.createElement('div')
                 const menuSpacer = document.createElement('li')
@@ -96,7 +96,7 @@ def verify_navigation_modes(page):
         page.set_viewport_size({"width": 1280, "height": 400})
         page.evaluate("location.hash = '#/admin/server/config'")
         page.wait_for_function("""() => {
-            const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
+            const wrap = document.querySelector('.app-left .scroll-sidebar')
             const active = wrap?.querySelector('.el-menu-item.is-active[data-menu-route="ServerConfig"]')
             if (!active || active.dataset.menuRoute !== "ServerConfig" ||
                 !active.getClientRects().length) return false
@@ -106,7 +106,7 @@ def verify_navigation_modes(page):
         page.set_viewport_size({"width": 1280, "height": 320})
         try:
             page.wait_for_function("""() => {
-                const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
+                const wrap = document.querySelector('.app-left .scroll-sidebar')
                 const active = wrap?.querySelector('[data-menu-route="ServerConfig"].is-active')
                 if (!active) return false
                 const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
@@ -114,7 +114,7 @@ def verify_navigation_modes(page):
             }""")
         except PlaywrightTimeoutError as error:
             geometry = page.evaluate("""() => {
-                const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
+                const wrap = document.querySelector('.app-left .scroll-sidebar')
                 const active = wrap?.querySelector('[data-menu-route="ServerConfig"].is-active')
                 const rect = el => el?.getBoundingClientRect().toJSON()
                 return { viewport: innerHeight, sidebar: rect(document.querySelector('.app-left')),
@@ -129,10 +129,10 @@ def verify_navigation_modes(page):
             spacer.style.height = '200vh'
             document.querySelector('.app-main').append(spacer)
             window.scrollTo(0, 0)
-            const wrap = document.querySelector('.app-left .el-scrollbar__wrap')
+            const wrap = document.querySelector('.app-left .scroll-sidebar')
             wrap.scrollTop = wrap.scrollHeight
         }""")
-        wrap = page.locator(".app-left .el-scrollbar__wrap")
+        wrap = page.locator(".app-left .scroll-sidebar")
         require(wrap.evaluate("(el) => el.scrollHeight > el.clientHeight"),
                 "short viewport did not overflow menu")
         require(wrap.evaluate("(el) => getComputedStyle(el).overscrollBehaviorY") == "contain",
@@ -179,7 +179,7 @@ def verify_navigation_modes(page):
         expect(drawer.locator(".menus")).not_to_have_class(
             re.compile(r"el-menu--collapse"))
         page.wait_for_function("""() => {
-            const wrap = document.querySelector('.mobile-nav-drawer .el-scrollbar__wrap')
+            const wrap = document.querySelector('.mobile-nav-drawer .scroll-sidebar')
             const active = wrap?.querySelector('.el-menu-item.is-active[data-menu-route="ServerConfig"]')
             if (!active || active.dataset.menuRoute !== "ServerConfig") return false
             const a = active.getBoundingClientRect(), b = wrap.getBoundingClientRect()
@@ -187,7 +187,7 @@ def verify_navigation_modes(page):
         }""")
         metrics = drawer.evaluate("""el => {
             const body = el.querySelector('.el-drawer__body')
-            const wrap = el.querySelector('.el-scrollbar__wrap')
+            const wrap = el.querySelector('.scroll-sidebar')
             return { outer: body.scrollHeight - body.clientHeight,
                      menu: wrap.scrollHeight - wrap.clientHeight,
                      height: wrap.clientHeight }
