@@ -208,6 +208,27 @@ migration retryably, but a concurrent delete+insert with an unchanged total can 
 shift a window; affected rows are only quarantined, never falsely matched.
 `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment
 (not a permission), 2 = verified (only an explicit authoritative action sets it).
+After startup the projection is synchronized from HBBS every 10 seconds, so the
+catalog projection may lag HBBS by up to one interval. The sync stores `uuid` in
+the client JSON representation (standard padded base64 of the UUID bytes, the
+same form `/api/sysinfo` and login store in `device_uuid`): HBBS hex is normalized
+only for comparison, an existing value whose bytes already agree is left
+untouched (legacy hex rows included), and only differing bytes are rewritten as
+standard base64. A registration HBBS no longer has is marked
+`registration_gone` (3) only after a point read confirms it is really absent:
+the row keeps its metadata and history but is not a catalog device, and a later
+complete snapshot containing the same GUID restores it to matched. A failed
+snapshot read writes nothing; a failed point-read confirmation marks nothing
+gone and leaves rows matched. HBBS paging is not a snapshot, so a shifted window
+can omit a live registration; point-read confirmation keeps such a row matched
+instead of marking it gone. Writes run in short bounded transactions, so a
+failed run can leave partial progress; every update is idempotent and the next
+run converges. The legacy admin peer delete removes only the API row: the next
+sync recreates the projection row while the HBBS registration exists (the sync
+log reports `created`), and device deletion belongs to the HBBS registration
+lifecycle in a later stage. Quarantined legacy rows with a NULL `guid` stay
+outside the sync until an operator resolves them, so a new projection row for
+the same device id can coexist with one.
 Unverified assignments are not permissions: ACL must also require a matched
 registration (`guid` non-NULL, `match_state` matched) before considering any assignment
 state, so a quarantined row is denied regardless. The admin peer list accepts

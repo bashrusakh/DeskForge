@@ -30,6 +30,17 @@ func (f *fakePeerRegistrationSource) ListRegistrations() ([]service.PeerRegistra
 	return f.registrations, f.err
 }
 
+// GetRegistration answers the sync's point read from the same list.
+func (f *fakePeerRegistrationSource) GetRegistration(guid string) (*service.PeerRegistration, error) {
+	for _, registration := range f.registrations {
+		if registration.Guid == guid {
+			found := registration
+			return &found, nil
+		}
+	}
+	return nil, service.ErrPeerNotFound
+}
+
 func usePeerProjectionSource(t *testing.T, source service.RegistrationSource) {
 	t.Helper()
 	previous := peerProjectionSource
@@ -183,6 +194,35 @@ func runDatabaseAutoUpdateOn(t *testing.T, db *gorm.DB) error {
 		global.Config.Gorm.Type = prevGormType
 	})
 	return DatabaseAutoUpdate()
+}
+
+// A sync that is still running must not overlap the next tick.
+func TestSyncPeerProjectionOnceSkipsOverlappingRun(t *testing.T) {
+	source := &fakePeerRegistrationSource{}
+	usePeerProjectionSource(t, source)
+	peerProjectionSyncLock.Lock()
+	defer peerProjectionSyncLock.Unlock()
+	syncPeerProjectionOnce()
+	if source.calls != 0 {
+		t.Fatalf("registration source called %d times while a sync was running", source.calls)
+	}
+}
+
+// An unreachable HBBS is logged and retried later; it never stops the process.
+func TestSyncPeerProjectionOnceSurvivesSourceFailure(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "sync.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	prevDB, prevLogger := global.DB, global.Logger
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	global.DB = db
+	global.Logger = logger
+	t.Cleanup(func() { global.DB, global.Logger = prevDB, prevLogger })
+
+	usePeerProjectionSource(t, &fakePeerRegistrationSource{err: errors.New("hbbs unreachable")})
+	syncPeerProjectionOnce()
 }
 
 // An install already at 288 must not rerun the one-shot projection on a later

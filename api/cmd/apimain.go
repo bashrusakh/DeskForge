@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -120,6 +121,7 @@ var rootCmd = &cobra.Command{
 		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
 		admin.ReplayServerCmds()
+		startPeerProjectionSync()
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
@@ -574,6 +576,49 @@ func preflightPeerProjection(db *gorm.DB, version uint) error {
 	}
 	global.Logger.Info("peer GUID projection: ", report.Log)
 	return nil
+}
+
+// peerProjectionSyncInterval is how often the HBBS registration projection is
+// reconciled after startup. The catalog projection may lag HBBS by up to one
+// interval.
+const peerProjectionSyncInterval = 10 * time.Second
+
+// peerProjectionSyncLock keeps a slow HBBS read from overlapping the next
+// tick; a run that cannot take it is skipped, not queued.
+var peerProjectionSyncLock sync.Mutex
+
+// startPeerProjectionSync reconciles the peer projection once and then on
+// every tick. It is started only by rootCmd.Run, never by a CLI maintenance
+// command. A failure (for example HBBS not reachable yet) is logged and
+// retried on the next tick; it never stops the API process.
+func startPeerProjectionSync() {
+	go func() {
+		syncPeerProjectionOnce()
+		ticker := time.NewTicker(peerProjectionSyncInterval)
+		defer ticker.Stop()
+		for range ticker.C {
+			syncPeerProjectionOnce()
+		}
+	}()
+}
+
+// syncPeerProjectionOnce runs at most one synchronization at a time.
+func syncPeerProjectionOnce() {
+	if !peerProjectionSyncLock.TryLock() {
+		return
+	}
+	defer peerProjectionSyncLock.Unlock()
+	report, err := service.SyncPeerProjection(global.DB, peerProjectionSource())
+	if err != nil {
+		global.Logger.Error("peer projection sync: ", err)
+		return
+	}
+	// A steady state tick writes nothing; keep it out of the info log.
+	if report.Created+report.Updated+report.Gone > 0 {
+		global.Logger.Info("peer projection sync: ", report.Log)
+		return
+	}
+	global.Logger.Debug("peer projection sync: ", report.Log)
 }
 
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {

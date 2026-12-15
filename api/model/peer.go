@@ -18,12 +18,14 @@ type Peer struct {
 	Alias          string `json:"alias" gorm:"default:'';not null;index"`
 
 	// Guid is the derived HBBS registration GUID in canonical 32-character
-	// lower-case hex. It stays NULL until the one-shot projection reconciles
-	// the row. A pointer keeps NULL distinct from an empty string: SQLite,
-	// PostgreSQL and MySQL all allow multiple NULLs under a unique index but
-	// not multiple empty strings.
+	// lower-case hex. It stays NULL until the projection reconciles the row.
+	// A pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL
+	// and MySQL all allow multiple NULLs under a unique index but not multiple
+	// empty strings.
 	Guid *string `json:"guid,omitempty" gorm:"default:null;uniqueIndex"`
-	// MatchState records the projection's reconciliation result for this row.
+	// MatchState records the projection's reconciliation result for this row:
+	// unreconciled, matched, quarantined, or registration_gone. See the
+	// PeerMatchState values.
 	MatchState int `json:"match_state" gorm:"default:0;not null;index"`
 	// QuarantineReason is a short machine-readable reason when MatchState is
 	// PeerMatchStateQuarantined, and empty otherwise.
@@ -48,6 +50,11 @@ const (
 	// PeerMatchStateQuarantined means the row could not be matched
 	// unambiguously. QuarantineReason says why and Guid stays NULL.
 	PeerMatchStateQuarantined = 2
+	// PeerMatchStateRegistrationGone means HBBS no longer has this
+	// registration. The row keeps its metadata and history but is not a
+	// catalog device; a later complete snapshot containing the same GUID
+	// restores it to matched.
+	PeerMatchStateRegistrationGone = 3
 )
 
 // Peer assignment states. UserId is retained for compatibility, but a legacy

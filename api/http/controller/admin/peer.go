@@ -83,7 +83,7 @@ func (ct *Peer) Create(c *gin.Context) {
 // @Param hostname query string false "Hostname filter"
 // @Param alias query string false "Alias filter"
 // @Param group_id query int false "Device group ID; 0 means ungrouped"
-// @Param match_state query int false "Projection match state: 0 unreconciled, 1 matched, 2 quarantined"
+// @Param match_state query int false "Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone (HBBS no longer has the registration)"
 // @Param assignment_state query int false "Assignment state: 0 none, 1 unverified legacy assignment (not a permission), 2 verified"
 // @Param uuids query string false "uuids "
 // @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
