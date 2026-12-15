@@ -1,16 +1,10 @@
-// Server-config fetch/merge used by the Dart page (ljw.js) and, later, the
-// Vue shell. The caller decides whether newly discovered peers reload the
-// page: the Dart page keeps its historical location.reload(), the Vue shell
-// can merge in place.
+// Server-config fetch/merge used by the Vue shell. Newly discovered peers are
+// merged in place; the shell does not reload the page.
 import { base64ToDecimalString, getPeers, savePeers } from "./peers-store";
-
-export interface ServerConfOptions {
-  reloadOnNewPeers: boolean;
-}
 
 let fetching = false;
 
-export function fetchServerConf(token: string, apiBase: string, options: ServerConfOptions): void {
+export function fetchServerConf(token: string, apiBase: string): void {
   if (fetching) {
     return;
   }
@@ -32,11 +26,9 @@ export function fetchServerConf(token: string, apiBase: string, options: ServerC
       }
       if (!res.data.peers) return;
       const peers = getPeers();
-      let needUpdate = false;
       Object.keys(res.data.peers).forEach((k) => {
         if (!peers[k]) {
           peers[k] = res.data.peers[k];
-          needUpdate = true;
         } else {
           peers[k].info = res.data.peers[k].info;
         }
@@ -47,9 +39,6 @@ export function fetchServerConf(token: string, apiBase: string, options: ServerC
         }
       });
       savePeers(peers);
-      if (needUpdate && options.reloadOnNewPeers) {
-        window.location.reload();
-      }
     })
     .catch((_) => {
       fetching = false;

@@ -4,7 +4,6 @@
 // auto-login/OS-password values use setOption because the core keeps them
 // browser-side. Read-only rows expose the decode path and current hosts.
 import { computed } from 'vue'
-import { version } from '@core/gen_js_from_hbb'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
 import { createChromeActions } from '../session/session-actions'
@@ -177,10 +176,6 @@ function rendezvousHost(): string {
             {{ decodePathLabel || t('Unknown') }}
           </el-tag>
         </span>
-      </div>
-      <div class="settings__row">
-        <span>{{ t('ClientVersion') }}</span>
-        <span class="settings__value">{{ version }}</span>
       </div>
       <div class="settings__row">
         <span>{{ t('ApiServer') }}</span>

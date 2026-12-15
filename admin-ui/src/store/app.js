@@ -124,10 +124,6 @@ export const useAppStore = defineStore('App', {
       const res = await server().catch(_ => false)
       if (!res || !res.data) return
       this.setting.rustdeskConfig = res.data
-      const prefix = 'wc-'
-      if (res.data.id_server) localStorage.setItem(`${prefix}custom-rendezvous-server`, res.data.id_server)
-      if (res.data.key) localStorage.setItem(`${prefix}key`, res.data.key)
-      if (res.data.api_server) localStorage.setItem(`${prefix}api-server`, res.data.api_server)
     },
   },
 })
