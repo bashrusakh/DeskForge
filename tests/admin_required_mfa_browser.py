@@ -40,6 +40,67 @@ def deny_native(context):
     require(not response.json().get("access_token"), "native login issued a token")
 
 
+
+def verify_sidebar_scroll(page):
+    # Exercise the actual authenticated layout, independent of dashboard data.
+    # Temporary spacers guarantee overflow in both areas and are removed after.
+    original_viewport = page.viewport_size
+    try:
+        for width, height in [(1920, 1080), (3440, 1440), (1280, 720)]:
+            page.set_viewport_size({"width": width, "height": height})
+            expect(page.locator(".app-left")).to_be_visible()
+            metrics = page.evaluate("""async () => {
+                const sidebar = document.querySelector('.app-left')
+                const menu = sidebar.querySelector('.menus')
+                const wrap = sidebar.querySelector('.el-scrollbar__wrap')
+                const main = document.querySelector('.app-main')
+                const pageSpacer = document.createElement('div')
+                const menuSpacer = document.createElement('li')
+                pageSpacer.style.height = '200vh'
+                menuSpacer.style.height = '200vh'
+                main.append(pageSpacer)
+                menu.append(menuSpacer)
+                const settle = () => new Promise(resolve =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                try {
+                    window.scrollTo(0, 0)
+                    wrap.scrollTop = 0
+                    await settle()
+                    window.scrollTo(0, 500)
+                    await settle()
+                    const pageScroll = window.scrollY
+                    const rect = sidebar.getBoundingClientRect()
+                    const menuBefore = wrap.scrollTop
+                    wrap.scrollTop = 300
+                    await settle()
+                    return {
+                        pageScroll, top: rect.top, bottom: rect.bottom,
+                        viewport: window.innerHeight, menuBefore,
+                        menuAfter: wrap.scrollTop, pageAfter: window.scrollY,
+                        outerScroll: sidebar.scrollTop,
+                        outerOverflow: sidebar.scrollHeight - sidebar.clientHeight
+                    }
+                } finally {
+                    pageSpacer.remove()
+                    menuSpacer.remove()
+                    wrap.scrollTop = 0
+                    window.scrollTo(0, 0)
+                }
+            }""")
+            require(metrics["pageScroll"] >= 400, f"page did not scroll: {metrics}")
+            require(abs(metrics["top"]) <= 1 and
+                    abs(metrics["bottom"] - metrics["viewport"]) <= 1,
+                    f"sidebar left the viewport at {width}x{height}: {metrics}")
+            require(metrics["menuBefore"] == 0 and metrics["menuAfter"] > 0 and
+                    metrics["pageAfter"] == metrics["pageScroll"],
+                    f"menu and page scrolling are coupled: {metrics}")
+            require(metrics["outerScroll"] == 0 and metrics["outerOverflow"] <= 1,
+                    f"unexpected outer sidebar scroll: {metrics}")
+    finally:
+        if original_viewport:
+            page.set_viewport_size(original_viewport)
+
+
 def main():
     with sync_playwright() as playwright, playwright.chromium.launch(
         args=["--ignore-certificate-errors-spki-list=" + CERT_SPKI]
@@ -114,6 +175,7 @@ def main():
             page.wait_for_function("(token) => localStorage.getItem('access_token') === token",
                                    arg=token)
             page.wait_for_function("location.hash.startsWith('#/dashboard')")
+            verify_sidebar_scroll(page)
             headers = {"api-token": token}
             status = envelope(context.request.get(BASE + "/api/admin/user/2fa", headers=headers),
                               "required MFA status")
