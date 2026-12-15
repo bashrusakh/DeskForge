@@ -165,10 +165,10 @@ test('migrated list pages use one card with embedded filter bar and footer pagin
   }
 })
 
-test('list footer counts are guarded while loading or errored', () => {
+test('list footer counts retain accepted totals during same-query refresh', () => {
   for (const path of ['views/user/token.vue', 'views/oauth/index.vue', 'views/address_book/rule.vue']) {
     const countLine = src(path).split('\n').find(line => line.includes('list-footer__count')) || ''
-    assert.match(countLine, /listRes\.loading \|\| listRes\.error \? '—' : T\('RecordCount'/, path)
+    assert.match(countLine, /\(listRes\.loading && !listRes\.refreshing\) \|\| listRes\.error \? '—' : T\('RecordCount'/, path)
     assert.match(countLine, /count: listRes\.total/, path)
   }
 })

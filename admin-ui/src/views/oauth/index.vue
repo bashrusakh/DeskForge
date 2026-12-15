@@ -50,7 +50,7 @@
         </template>
       </data-table>
       <template #footer>
-        <span class="list-footer__count">{{ listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total }) }}</span>
+        <span class="list-footer__count">{{ (listRes.loading && !listRes.refreshing) || listRes.error ? '—' : T('RecordCount', { count: listRes.total }) }}</span>
         <el-pagination background
                        layout="prev, pager, next, sizes, jumper"
                        :page-sizes="[10,20,50,100]"
