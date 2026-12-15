@@ -13,6 +13,17 @@ import (
 type Audit struct {
 }
 
+// auditPeerAuthorized requires an existing peer whose stored uuid equals the
+// supplied uuid. Audit writes are fire-and-forget, so callers drop
+// unauthorized writes silently behind the usual success response.
+func auditPeerAuthorized(peerID, uuid string) bool {
+	if !validPeerIdentity(peerID, uuid) {
+		return false
+	}
+	peer := service.AllService.PeerService.FindById(peerID)
+	return peer != nil && peer.RowId != 0 && peerUUIDMatches(peer.Uuid, uuid)
+}
+
 // AuditConn
 // @Tags 
 // @Summary 
@@ -28,6 +39,10 @@ func (a *Audit) AuditConn(c *gin.Context) {
 	err := c.ShouldBindBodyWith(af, binding.JSON)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if !auditPeerAuthorized(af.Id, af.Uuid) {
+		response.Success(c, "")
 		return
 	}
 	/*ttt := &gin.H{}
@@ -73,6 +88,10 @@ func (a *Audit) AuditFile(c *gin.Context) {
 	err := c.ShouldBindBodyWith(aff, binding.JSON)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if !auditPeerAuthorized(aff.Id, aff.Uuid) {
+		response.Success(c, "")
 		return
 	}
 	//ttt := &gin.H{}

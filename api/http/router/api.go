@@ -22,6 +22,7 @@ func ApiInit(g *gin.Engine) {
 	g.LoadHTMLGlob("resources/templates/*")
 
 	frg := g.Group("/api")
+	preAuthWrite := middleware.PreAuthWriteLimiter()
 
 	{
 		i := &api.Index{}
@@ -57,7 +58,7 @@ func ApiInit(g *gin.Engine) {
 	{
 		pe := &api.Peer{}
 
-		frg.POST("/sysinfo", pe.SysInfo)
+		frg.POST("/sysinfo", preAuthWrite, pe.SysInfo)
 		frg.POST("/sysinfo_ver", pe.SysInfoVer)
 	}
 
@@ -68,9 +69,9 @@ func ApiInit(g *gin.Engine) {
 	{
 		au := &api.Audit{}
 		//[method:POST] [uri:/api/audit/conn]
-		frg.POST("/audit/conn", au.AuditConn)
+		frg.POST("/audit/conn", preAuthWrite, au.AuditConn)
 		//[method:POST] [uri:/api/audit/file]
-		frg.POST("/audit/file", au.AuditFile)
+		frg.POST("/audit/file", preAuthWrite, au.AuditFile)
 	}
 
 	frg.Use(middleware.RustAuth())

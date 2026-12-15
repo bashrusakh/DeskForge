@@ -45,7 +45,7 @@ func (i *Index) Heartbeat(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
-	if info.Uuid == "" {
+	if !validPeerIdentity(info.Id, info.Uuid) {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
@@ -54,9 +54,21 @@ func (i *Index) Heartbeat(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
+	claimUUID := ""
+	if peer.Uuid != "" {
+		if peer.Uuid != info.Uuid {
+			c.JSON(http.StatusOK, gin.H{})
+			return
+		}
+	} else if uuidBoundToOtherPeer(info.Uuid, peer.RowId) {
+		c.JSON(http.StatusOK, gin.H{})
+		return
+	} else {
+		claimUUID = info.Uuid
+	}
 	//40s
 	if time.Now().Unix()-peer.LastOnlineTime >= 30 {
-		upp := &model.Peer{RowId: peer.RowId, LastOnlineTime: time.Now().Unix(), LastOnlineIp: c.ClientIP()}
+		upp := &model.Peer{RowId: peer.RowId, Uuid: claimUUID, LastOnlineTime: time.Now().Unix(), LastOnlineIp: c.ClientIP()}
 		service.AllService.PeerService.Update(upp)
 	}
 	c.JSON(http.StatusOK, gin.H{})
