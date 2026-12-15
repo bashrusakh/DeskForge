@@ -278,7 +278,35 @@ jobs:
           # UI helpers must not publish incomplete Go checks caches.
           cache: false
       - run: node --test tests/*.test.mjs
-      - run: node --test ../tests/webclient-mfa.test.mjs
+
+  web-client-ui:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
+    name: Web Client UI build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web-client-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            web-client-ui/package-lock.json
+            api/resources/web/js/package-lock.json
+      - run: npm ci
+      - name: Install shared web client dependencies
+        working-directory: api/resources/web/js
+        run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: node --test ../tests/webcodecs.test.mjs
+      - run: node --test ../tests/webclient-core.test.mjs
 
   rust:
     timeout-minutes: 45
@@ -330,7 +358,7 @@ jobs:
 
   docker:
     timeout-minutes: 60
-    needs: [changes, go, installer, admin-ui, rust]
+    needs: [changes, go, installer, admin-ui, web-client-ui, rust]
     # Run both native image jobs only after all applicable source checks pass.
     # Explicitly accept skipped checks only for unselected components.
     if: >-
@@ -340,6 +368,8 @@ jobs:
            (needs.changes.outputs.installer == 'false' && needs.installer.result == 'skipped')) &&
           ((needs.changes.outputs.ui == 'true' && needs.admin-ui.result == 'success') ||
            (needs.changes.outputs.ui == 'false' && needs.admin-ui.result == 'skipped')) &&
+          ((needs.changes.outputs.ui == 'true' && needs.web-client-ui.result == 'success') ||
+           (needs.changes.outputs.ui == 'false' && needs.web-client-ui.result == 'skipped')) &&
           ((needs.changes.outputs.rust == 'true' && needs.rust.result == 'success') ||
            (needs.changes.outputs.rust == 'false' && needs.rust.result == 'skipped')) &&
           contains(fromJSON('["true","false"]'), needs.changes.outputs.amd64) &&
@@ -392,7 +422,7 @@ jobs:
   ci-gate:
     timeout-minutes: 5
     name: CI gate
-    needs: [changes, go, installer, admin-ui, rust, docker]
+    needs: [changes, go, installer, admin-ui, web-client-ui, rust, docker]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     outputs:
@@ -404,6 +434,7 @@ jobs:
           GO: ${{ needs.go.result }}
           INSTALLER: ${{ needs.installer.result }}
           UI: ${{ needs.admin-ui.result }}
+          WEBCLIENT_UI: ${{ needs.web-client-ui.result }}
           RUST: ${{ needs.rust.result }}
           DOCKER: ${{ needs.docker.result }}
           RUN_GO: ${{ needs.changes.outputs.go }}
@@ -426,6 +457,7 @@ jobs:
           }
           check_result "$RUN_INSTALLER" "$INSTALLER"
           check_result "$RUN_UI" "$UI"
+          check_result "$RUN_UI" "$WEBCLIENT_UI"
           check_result "$RUN_RUST" "$RUST"
           if [ "$RELEASE" = true ]; then
             # The full source suite is required before publication; native images

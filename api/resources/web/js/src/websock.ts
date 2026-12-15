@@ -1,6 +1,6 @@
 import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
-import * as globals from "./globals";
+import { encrypt, decrypt } from "./crypto";
 
 type Keys = "message" | "open" | "close" | "error";
 
@@ -40,13 +40,13 @@ export default class Websock {
   }
 
   sendMessage(json: message.DeepPartial<message.Message>) {
-    let data = message.Message.encode(
+    let data: Uint8Array = message.Message.encode(
       message.Message.fromPartial(json)
     ).finish();
     let k = this._secretKey;
     if (k) {
       k[1] += 1;
-      data = globals.encrypt(data, k[1], k[0]);
+      data = encrypt(data, k[1], k[0]);
     }
     this._websocket.send(data);
   }
@@ -170,7 +170,7 @@ export default class Websock {
       const k = this._secretKey;
       if (k) {
         k[2] += 1;
-        bytes = globals.decrypt(bytes, k[2], k[0]);
+        bytes = decrypt(bytes, k[2], k[0]);
       }
       this._buf.push(
         this._isRendezvous

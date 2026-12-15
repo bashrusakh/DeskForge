@@ -134,6 +134,21 @@ COPY admin-ui/src ./src
 COPY admin-ui/public ./public
 RUN npm run build
 
+# Stage 3b: Web Client UI (Vue 3 + Element Plus on-demand subset) - build from source inside Docker
+FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS web-client-ui-builder
+WORKDIR /build/web-client-ui
+COPY web-client-ui/package*.json ./
+RUN npm ci
+COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
+COPY web-client-ui/src ./src
+# vite.config.ts aliases @core to <repo>/api/resources/web/js/src. Mirror the
+# checkout layout there so the shared sources resolve their own dependencies
+# from api/resources/web/js/node_modules instead of duplicating them here.
+COPY api/resources/web/js/package.json api/resources/web/js/package-lock.json /build/api/resources/web/js/
+RUN cd /build/api/resources/web/js && npm ci
+COPY api/resources/web/js/src /build/api/resources/web/js/src
+RUN npm run build
+
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS s6-stage
 
@@ -197,6 +212,9 @@ COPY api/resources /app/resources
 
 # Copy Web Admin files LAST so they always overwrite any stale admin files from api/resources
 COPY --from=admin-ui-builder /build/admin-ui/dist /app/resources/admin/
+
+# Copy Web Client UI files after api/resources so they overwrite any stale local build output
+COPY --from=web-client-ui-builder /build/api/resources/web/ui /app/resources/web/ui/
 
 
 # Copy s6-overlay from GitHub release (no upstream docker.io/rustdesk)

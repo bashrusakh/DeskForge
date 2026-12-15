@@ -62,9 +62,10 @@ The built-in web client is enabled by default (`app.web-client: 1` in the
 bundled API configuration). Both standard and standalone Compose deployments
 inherit this default unless `.env` overrides it.
 
-Open `/webclient/` on the public API origin. To disable browser-based remote
-sessions, set `RUSTDESK_API_APP_WEB_CLIENT=0` in `.env`; set it to `1` to
-re-enable them. Apply the change from the deployment directory:
+Open `/webclient/` on the public API origin: it redirects to the Vue web
+client at `/webclient/ui/`. To disable browser-based remote sessions, set
+`RUSTDESK_API_APP_WEB_CLIENT=0` in `.env`; set it to `1` to re-enable them.
+Apply the change from the deployment directory:
 
 ```bash
 docker compose up -d
