@@ -1,7 +1,6 @@
 use crate::common::*;
 use crate::peer::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use hbb_common::bytes::BufMut;
 use hbb_common::{
     allow_err, bail,
     bytes::{Bytes, BytesMut},
@@ -18,7 +17,6 @@ use hbb_common::{
         register_pk_response::Result::{INVALID_ID_FORMAT, TOO_FREQUENT, UUID_MISMATCH},
         *,
     },
-    tcp,
     tcp::Encrypt,
     tcp::{listen_any, FramedStream},
     timeout,
@@ -42,7 +40,6 @@ use libsodium_rs::{
 };
 
 use crate::jwt;
-use std::io::Error;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -652,7 +649,7 @@ impl RendezvousServer {
                     return true;
                 }
                 Some(rendezvous_message::Union::OnlineRequest(or)) => {
-                    let mut states = self.peers_online_state(or.peers).await;
+                    let states = self.peers_online_state(or.peers).await;
                     let mut msg_out = RendezvousMessage::new();
                     msg_out.set_online_response(OnlineResponse {
                         states: states.into(),
@@ -695,10 +692,8 @@ impl RendezvousServer {
         let ip = addr.ip().to_string();
         if id.len() < 6 {
             return Err(UUID_MISMATCH);
-            //return Err(send_rk_res(socket, addr, UUID_MISMATCH).await);
         } else if !self.check_ip_blocker(&ip, &id).await {
             return Err(TOO_FREQUENT);
-            //return Err(send_rk_res(socket, addr, TOO_FREQUENT).await);
         }
         let peer = self.pm.get_or(&id).await;
         let (changed, ip_changed) = {
@@ -718,7 +713,6 @@ impl RendezvousServer {
                         );
                         drop(peer);
                         return Err(UUID_MISMATCH);
-                        //return Err(send_rk_res(socket, addr, UUID_MISMATCH).await);
                     }
                 } else {
                     log::warn!(
@@ -729,7 +723,6 @@ impl RendezvousServer {
                     );
                     drop(peer);
                     return Err(UUID_MISMATCH);
-                    //return Err(send_rk_res(socket, addr, UUID_MISMATCH).await);
                 }
                 let ip_changed = peer.info.ip != ip;
                 (
@@ -743,7 +736,6 @@ impl RendezvousServer {
             req_pk.0 = 0;
         } else if req_pk.0 > 2 {
             return Err(TOO_FREQUENT);
-            //return Err(send_rk_res(socket, addr, TOO_FREQUENT).await);
         }
         req_pk.0 += 1;
         req_pk.1 = Instant::now();
@@ -1009,7 +1001,7 @@ impl RendezvousServer {
         stream: &mut FramedStream,
         peers: Vec<String>,
     ) -> ResultType<()> {
-        let mut states = self.peers_online_state(peers).await;
+        let states = self.peers_online_state(peers).await;
 
         let mut msg_out = RendezvousMessage::new();
         msg_out.set_online_response(OnlineResponse {
@@ -1587,20 +1579,6 @@ async fn test_hbbs(addr: SocketAddr) -> ResultType<()> {
           }
         }
     }
-}
-
-#[inline]
-async fn send_rk_res(
-    socket: &mut FramedSocket,
-    addr: SocketAddr,
-    res: register_pk_response::Result,
-) -> ResultType<()> {
-    let mut msg_out = RendezvousMessage::new();
-    msg_out.set_register_pk_response(RegisterPkResponse {
-        result: res.into(),
-        ..Default::default()
-    });
-    socket.send(&msg_out, addr).await
 }
 
 async fn create_udp_listener(port: i32, rmem: usize) -> ResultType<FramedSocket> {
