@@ -9,14 +9,14 @@
         <div class="brand-subtitle">ID / Relay / API</div>
       </div>
     </div>
-    <el-scrollbar class="scroll-sidebar">
+    <div ref="scrollArea" class="scroll-sidebar">
       <menus ref="menu" />
-    </el-scrollbar>
+    </div>
   </div>
 </template>
 <script>
   import Menus from '@/layout/components/menu/index.vue'
-  import { defineComponent, computed, ref } from 'vue'
+  import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from 'vue'
   import { useAppStore } from '@/store/app'
 
   export default defineComponent({
@@ -27,11 +27,19 @@
       const setting = computed(() => appStore.setting)
 
       const menu = ref(null)
+      const scrollArea = ref(null)
+      let observer
+      onMounted(() => {
+        observer = new ResizeObserver(() => menu.value?.revealVisibleItem())
+        observer.observe(scrollArea.value)
+      })
+      onBeforeUnmount(() => observer?.disconnect())
       const revealActive = () => menu.value?.revealActive()
 
       return {
         setting,
         menu,
+        scrollArea,
         revealActive,
       }
     },
@@ -103,10 +111,9 @@
   flex: 1 1 0;
   min-height: 0;
   background: var(--color-sidebar);
-}
-
-.scroll-sidebar :deep(.el-scrollbar__wrap) {
   overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior-y: contain;
+  overflow-anchor: none;
 }
 </style>
