@@ -65,6 +65,7 @@ def main():
         sys.exit(f"error: buf generate failed: {e}")
 
     try:
+        staged = []
         for name in GENERATED:
             src = STAGING_DIR / name
             if not src.is_file():
@@ -74,8 +75,12 @@ def main():
                 sys.exit(f"error: {name} still references protobufjs/long; refusing to publish")
             if "@bufbuild/protobuf/wire" not in text:
                 sys.exit(f"error: {name} does not import @bufbuild/protobuf/wire; refusing to publish")
+            staged.append(src)
+        # Validate every output before publishing any of them: a failure on one
+        # file must not leave the other trees partially updated.
+        for src in staged:
             for target in TARGET_DIRS:
-                shutil.copyfile(src, target / name)
+                shutil.copyfile(src, target / src.name)
     finally:
         shutil.rmtree(STAGING_DIR, ignore_errors=True)
 

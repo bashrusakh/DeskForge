@@ -958,7 +958,7 @@ const RESOURCES = {
 "js/vite.config.js": "42132f5fd99e75b4025408f9050436ec",
 "js/index.html": "2e82f245c8a1b4a297893becc211e8ba",
 "js/package.json": "eb2fae3a5da263689f52a5f7677582e8",
-"js/ts_proto.py": "6ee669752eae769c7cd571292077215a",
+"js/ts_proto.py": "33a3c8cbffba309073be719c71891874",
 "yuv.js": "5cff03855bc9577b6104b9743ff26790",
 "yuv.wasm": "443e8cb7b56fff2550ce0a411f3a05eb",
 "yuv-canvas-1.2.6.js": "c4ace642c725cf918ed9440426b583b8",

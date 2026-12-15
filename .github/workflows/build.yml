@@ -77,6 +77,7 @@ jobs:
       - name: Test change classification
         run: |
           node --test .github/scripts/classify-ci.test.mjs
+          node --test .github/scripts/check-yarn-lock.test.mjs
           bash .github/scripts/go-docker-cache.test.sh
           bash .github/scripts/go-ci-cache.test.sh
           sh .github/scripts/rust-sccache.test.sh
@@ -236,6 +237,11 @@ jobs:
           cp "$RUNNER_TEMP/yarn.lock" yarn.lock
           python3 ts_proto.py
           git diff --exit-code
+      - name: Check yarn.lock platform coverage
+        # npm ci prunes yarn.lock to this platform's optional dependencies, so
+        # a pruned lock committed to the repository would stay unnoticed above.
+        working-directory: .
+        run: node .github/scripts/check-yarn-lock.mjs api/resources/web/js
       - run: npm run build
       - name: Admin UI browser smoke test
         working-directory: .
