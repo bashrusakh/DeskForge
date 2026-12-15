@@ -11,9 +11,13 @@ const cases = [
   {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64"]},
   {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
   {"paths":["admin-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
+  {"paths":["web-client-ui/src/App.vue"],"want":["ui","amd64"]},
+  {"paths":["web-client-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
+  {"paths":["web-client-ui/tests/session-store.test.mjs"],"want":["ui"]},
   {"paths":["server/Cargo.lock","libs/hbb_common/src/tcp.rs"],"want":["rust","amd64","arm64"]},
   {"paths":["tests/install_test.sh","compose.standalone.yaml"],"want":["installer","amd64","arm64"]},
-  {"paths":["tests/webclient_mfa_browser.sh"],"want":["ui","amd64"]},
+  {"paths":["tests/webclient-core.test.mjs"],"want":["ui","amd64"]},
+  {"paths":["tests/webcodecs.test.mjs"],"want":["ui"]},
   {"paths":["tests/admin_ui_browser.py"],"want":["ui"]},
   {"paths":["tests/admin_ui_browser.sh"],"want":["ui"]},
   {"paths":["docker/Dockerfile"],"want":["go","rust","ui","installer","amd64","arm64"]},
@@ -112,7 +116,7 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
   assert.ok(docker);
-  assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, rust]'));
+  assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, web-client-ui, rust]'));
   assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta))"));
   for (const job of ['changes', 'go']) {
     assert.ok(docker.includes("needs." + job + ".result == 'success'"));

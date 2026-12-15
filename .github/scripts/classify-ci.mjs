@@ -91,6 +91,12 @@ export function classify(paths, forceFull = false) {
       // npm dependencies/config can select architecture-specific native build tools.
       enable("ui", "amd64", "arm64"); continue;
     }
+    if (path.startsWith("web-client-ui/tests/")) { enable("ui"); continue; }
+    if (path.startsWith("web-client-ui/src/")) { enable("ui", "amd64"); continue; }
+    if (path.startsWith("web-client-ui/")) {
+      // npm dependencies/config can select architecture-specific native build tools.
+      enable("ui", "amd64", "arm64"); continue;
+    }
     if (path === "install.sh" || path === ".env.example" ||
         /^(?:docker-compose|compose)(?:\.[^/]+)?\.ya?ml$/.test(path) ||
         path === "tests/install_test.sh") {
@@ -104,6 +110,8 @@ export function classify(paths, forceFull = false) {
     if (path.startsWith("tests/webclient") && !path.endsWith("_test.go")) {
       enable("ui", "amd64"); continue;
     }
+    // Node-only unit test for the shared web client sources, run by the web-client-ui job.
+    if (path === "tests/webcodecs.test.mjs") { enable("ui"); continue; }
     // Dockerfiles, base image pins, CI scripts, new files and unclassified inputs
     // are intentionally conservative. Never treat an unknown path as docs-only.
     full();

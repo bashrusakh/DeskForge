@@ -82,7 +82,7 @@ jobs:
       - name: Reject publication outside main
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.beta && github.ref != 'refs/heads/main' }}
         run: exit 1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -106,7 +106,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() }}
     name: Go checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: api
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ needs.changes.outputs.validate_config == 'true' }}
         with:
           node-version-file: .node-version
@@ -148,7 +148,7 @@ jobs:
         run: |
           test -f renovate.json
           npx --yes --package renovate@45.30.1 -- renovate-config-validator --no-global renovate.json
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ needs.changes.outputs.go == 'true' }}
         with:
           go-version-file: api/go.mod
@@ -218,7 +218,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.installer == 'true' }}
     name: Installer checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -233,7 +233,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
     name: Admin UI build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: admin-ui
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -274,20 +274,48 @@ jobs:
         working-directory: .
         timeout-minutes: 10
         run: bash tests/admin_ui_browser.sh
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod
           # UI helpers must not publish incomplete Go checks caches.
           cache: false
       - run: node --test tests/*.test.mjs
-      - run: node --test ../tests/webclient-mfa.test.mjs
+
+  web-client-ui:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
+    name: Web Client UI build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web-client-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            web-client-ui/package-lock.json
+            api/resources/web/js/package-lock.json
+      - run: npm ci
+      - name: Install shared web client dependencies
+        working-directory: api/resources/web/js
+        run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: node --test ../tests/webcodecs.test.mjs
+      - run: node --test ../tests/webclient-core.test.mjs
 
   rust:
     timeout-minutes: 45
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
     name: Rust checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -311,7 +339,7 @@ jobs:
 
   docker:
     timeout-minutes: 60
-    needs: [changes, go, installer, admin-ui, rust]
+    needs: [changes, go, installer, admin-ui, web-client-ui, rust]
     # Run both native image jobs only after all applicable source checks pass.
     # Explicitly accept skipped checks only for unselected components.
     if: >-
@@ -321,6 +349,8 @@ jobs:
            (needs.changes.outputs.installer == 'false' && needs.installer.result == 'skipped')) &&
           ((needs.changes.outputs.ui == 'true' && needs.admin-ui.result == 'success') ||
            (needs.changes.outputs.ui == 'false' && needs.admin-ui.result == 'skipped')) &&
+          ((needs.changes.outputs.ui == 'true' && needs.web-client-ui.result == 'success') ||
+           (needs.changes.outputs.ui == 'false' && needs.web-client-ui.result == 'skipped')) &&
           ((needs.changes.outputs.rust == 'true' && needs.rust.result == 'success') ||
            (needs.changes.outputs.rust == 'false' && needs.rust.result == 'skipped')) &&
           contains(fromJSON('["true","false"]'), needs.changes.outputs.amd64) &&
@@ -373,9 +403,9 @@ jobs:
   ci-gate:
     timeout-minutes: 5
     name: CI gate
-    needs: [changes, go, installer, admin-ui, rust, docker]
+    needs: [changes, go, installer, admin-ui, web-client-ui, rust, docker]
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       release-current: ${{ steps.release-freshness.outputs.current }}
     steps:
@@ -385,6 +415,7 @@ jobs:
           GO: ${{ needs.go.result }}
           INSTALLER: ${{ needs.installer.result }}
           UI: ${{ needs.admin-ui.result }}
+          WEBCLIENT_UI: ${{ needs.web-client-ui.result }}
           RUST: ${{ needs.rust.result }}
           DOCKER: ${{ needs.docker.result }}
           RUN_GO: ${{ needs.changes.outputs.go }}
@@ -407,6 +438,7 @@ jobs:
           }
           check_result "$RUN_INSTALLER" "$INSTALLER"
           check_result "$RUN_UI" "$UI"
+          check_result "$RUN_UI" "$WEBCLIENT_UI"
           check_result "$RUN_RUST" "$RUST"
           if [ "$RELEASE" = true ]; then
             # The full source suite is required before publication; native images
@@ -425,7 +457,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
         with:
           node-version-file: .node-version
@@ -471,7 +503,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Log in to GHCR
-        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -505,7 +537,7 @@ jobs:
     name: Promote GHCR multi-platform image
     if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) }}
     needs: [publish-image-platform]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
@@ -516,7 +548,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -540,9 +572,9 @@ jobs:
           echo "amd64=ghcr.io/bashrusakh/deskforge@$amd64" >> "$GITHUB_OUTPUT"
           echo "arm64=ghcr.io/bashrusakh/deskforge@$arm64" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -635,7 +667,7 @@ jobs:
     name: Publication verdict
     needs: [ci-gate, publish-image-platform, publish-image]
     if: ${{ !cancelled() && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Require actual publication
         env:

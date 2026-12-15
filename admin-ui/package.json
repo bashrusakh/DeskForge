@@ -19,7 +19,7 @@
   "devDependencies": {
     "@element-plus/icons-vue": "2.3.2",
     "@vitejs/plugin-vue": "6.1.1",
-    "dotenv": "18.0.10",
+    "dotenv": "^18.0.0",
     "sass": "^1.43.4",
     "vite": "8.4.3"
   }
