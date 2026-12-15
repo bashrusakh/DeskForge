@@ -25,11 +25,23 @@ test('served bundle selects both same-origin WSS routes and preserves legacy dir
   assert.ok(start >= 0 && end > start)
   const helper = bundle.slice(start, end)
   const name = helper.match(/^function (\w+)/)[1]
+  // The constants the helper closes over are minified as well. Derive them from
+  // their stable values instead of hardcoding identifiers: SCHEMA is the
+  // binding initialized from location.protocol to the wss/ws prefixes, and the
+  // default port is the binding initialized to 21116.
+  const bindings = [...bundle.matchAll(/(?:^|[;},])\s*(?:var\s+)?([A-Za-z_$][\w$]*)=([^;,{}]*)/g)]
+    .map(([, identifier, value]) => ({ identifier, value }))
+  const derive = (description, predicate) => {
+    const names = bindings.filter(predicate).map(({ identifier }) => identifier)
+    assert.equal(names.length, 1, `expected exactly one ${description} binding in the served bundle, found ${names.length}`)
+    return names[0]
+  }
+  const schema = derive('SCHEMA', ({ value }) => value.includes('wss://') && value.includes('ws://'))
+  const defaultPort = derive('default port', ({ value }) => value === '21116')
   const url = (enabled, protocol, relay, host = 'desk.example.org', offset = 0) => {
     const location = { host: 'web.example.org:8443' }
-    // ri is the bundle's SCHEMA constant and $r its default port (21116).
     const make = runInNewContext(helper + ';' + name, {
-      window: { deskforgeWsProxy: enabled }, location, ri: protocol, $r: 21116,
+      window: { deskforgeWsProxy: enabled }, location, [schema]: protocol, [defaultPort]: 21116,
     })
     return make(host, relay, offset)
   }
