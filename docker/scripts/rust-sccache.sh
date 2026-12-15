@@ -53,7 +53,8 @@ fi
 # nor its temporary local cache should survive this Docker RUN.
 export SCCACHE_DIR="$tmp/cache"
 export SCCACHE_IGNORE_SERVER_IO_ERROR=1
-if ACTIONS_RESULTS_URL="$url" ACTIONS_RUNTIME_TOKEN="$token" \
+# OpenDAL selects legacy Cache API v1 unless this flag is present.
+if ACTIONS_CACHE_SERVICE_V2=1 ACTIONS_RESULTS_URL="$url" ACTIONS_RUNTIME_TOKEN="$token" \
     SCCACHE_GHA_VERSION="deskforge-docker-$arch-v1" SCCACHE_GHA_RW_MODE="$mode" \
     SCCACHE_CACHE_READ_TIMEOUT_SECS=10 "$bin" --start-server; then
     status=0
