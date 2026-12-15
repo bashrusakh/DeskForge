@@ -48,8 +48,8 @@
         if (!active) return
         const bounds = wrap.getBoundingClientRect()
         const item = active.getBoundingClientRect()
-        if (item.top < bounds.top) wrap.scrollTop += item.top - bounds.top
-        else if (item.bottom > bounds.bottom) wrap.scrollTop += item.bottom - bounds.bottom
+        if (item.top < bounds.top) wrap.scrollTop -= Math.ceil(bounds.top - item.top)
+        else if (item.bottom > bounds.bottom) wrap.scrollTop += Math.ceil(item.bottom - bounds.bottom)
       }
       const revealActive = async () => {
         await nextTick()
@@ -77,16 +77,28 @@
       // Remount the menu when collapse changes, avoiding the library's
       // internal out-in replacement race. Observe the stable scroll wrapper.
       let resizeObserver
+      let resizeFrame
+      const onResize = () => {
+        cancelAnimationFrame(resizeFrame)
+        resizeFrame = requestAnimationFrame(revealVisibleItem)
+      }
       onMounted(() => {
         const root = menu.value?.$el
         const wrap = root instanceof HTMLElement && root.closest('.el-scrollbar__wrap')
         if (wrap) {
-          resizeObserver = new ResizeObserver(revealVisibleItem)
+          resizeObserver = new ResizeObserver(onResize)
           resizeObserver.observe(wrap)
         }
+        // Also respond to viewport changes after the browser has laid out
+        // the sticky sidebar; the scrollbar wrapper may be replaced by Vue.
+        window.addEventListener('resize', onResize)
         revealActive()
       })
-      onBeforeUnmount(() => resizeObserver?.disconnect())
+      onBeforeUnmount(() => {
+        resizeObserver?.disconnect()
+        window.removeEventListener('resize', onResize)
+        cancelAnimationFrame(resizeFrame)
+      })
       return {
         menu,
         revealActive,
