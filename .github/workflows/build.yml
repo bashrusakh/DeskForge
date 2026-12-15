@@ -222,8 +222,20 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-          cache-dependency-path: admin-ui/package-lock.json
+          cache-dependency-path: |
+            admin-ui/package-lock.json
+            api/resources/web/js/package-lock.json
       - run: npm ci
+      - name: Check protobuf generation drift
+        working-directory: api/resources/web/js
+        run: |
+          # npm rewrites yarn.lock from the platform-specific install; restore
+          # the committed lock so this only reports generation drift.
+          cp yarn.lock "$RUNNER_TEMP/yarn.lock"
+          npm ci
+          cp "$RUNNER_TEMP/yarn.lock" yarn.lock
+          python3 ts_proto.py
+          git diff --exit-code
       - run: npm run build
       - name: Cache browser smoke test pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
