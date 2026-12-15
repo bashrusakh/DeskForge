@@ -15,6 +15,6 @@
     "libsodium-wrappers": "^0.8.0",
     "pcm-player": "^0.0.18",
     "wasm-feature-detect": "^1.2.11",
-    "zstddec": "^0.0.2"
+    "zstddec": "^0.3.0"
   }
 }
