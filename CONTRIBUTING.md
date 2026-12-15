@@ -104,6 +104,18 @@ After installing dependencies, run the development server instead of the build c
 (cd admin-ui && npm run dev)
 ```
 
+Web Client UI (install/build, from repository root):
+
+```bash
+(cd web-client-ui && npm install && npm run build)
+```
+
+After installing dependencies, run the development server instead of the build command:
+
+```bash
+(cd web-client-ui && npm run dev)
+```
+
 Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 
 ## CI build order and cache

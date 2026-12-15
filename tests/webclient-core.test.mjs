@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolveWebRoot, webAssetUrl } from '../api/resources/web/js/src/web-root.ts';
+import { toDecodePath } from '../api/resources/web/js/src/decode-path.ts';
+import { savePeers } from '../api/resources/web/js/src/peers-store.ts';
+
+test('connection renders each frame through the session sink', () => {
+  const connection = readFileSync(
+    new URL('../api/resources/web/js/src/connection.ts', import.meta.url),
+    'utf8'
+  );
+  assert.match(connection, /draw\(frame: YuvFrame\)[\s\S]{0,120}this\._sink\.drawFrame\(frame\)/);
+  // The Dart page's draw override channel is gone with the Dart entry.
+  assert.doesNotMatch(connection, /dispatchDraw|setDraw\(|_draw\b/);
+});
+
+test('web root prefers the configured root and keeps the document base otherwise', () => {
+  const vueBase = 'https://desk.example/webclient/ui/';
+  assert.equal(resolveWebRoot(vueBase, '/webclient/'), 'https://desk.example/webclient/');
+  assert.equal(resolveWebRoot(vueBase, 'https://cdn.example/client/'), 'https://cdn.example/client/');
+  // Dart page: no configured global, <base href="/webclient/"> stays authoritative.
+  assert.equal(resolveWebRoot('https://desk.example/webclient/', undefined), 'https://desk.example/webclient/');
+  assert.equal(resolveWebRoot(vueBase, ''), vueBase);
+  assert.equal(resolveWebRoot(vueBase, 42), vueBase);
+});
+
+test('worker assets resolve against the configured web root', () => {
+  globalThis.document = { baseURI: 'https://desk.example/webclient/ui/' };
+  globalThis.window = { __DESKFORGE_WEB_ROOT__: '/webclient/' };
+  try {
+    assert.equal(webAssetUrl('yuv.js').href, 'https://desk.example/webclient/yuv.js');
+    assert.equal(webAssetUrl('libopus.js').href, 'https://desk.example/webclient/libopus.js');
+    // Dart page (no configured global): document base wins unchanged.
+    delete globalThis.window.__DESKFORGE_WEB_ROOT__;
+    assert.equal(webAssetUrl('yuv.js').href, 'https://desk.example/webclient/ui/yuv.js');
+    globalThis.document = { baseURI: 'https://desk.example/webclient/' };
+    assert.equal(webAssetUrl('yuv.js').href, 'https://desk.example/webclient/yuv.js');
+  } finally {
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+});
+
+test('decode path carries the actual WebCodecs codec list', () => {
+  assert.equal(toDecodePath('webcodecs(av1+vp9)+ogv-vp9'), 'webcodecs:av1+vp9');
+  assert.equal(toDecodePath('webcodecs(h264)+ogv-vp9'), 'webcodecs:h264');
+  assert.equal(toDecodePath('webcodecs(vp9)'), 'webcodecs:vp9');
+  // No WebCodecs pipeline: only the OGV VP9 fallback is active.
+  assert.equal(toDecodePath('ogv-vp9'), 'ogv-vp9');
+  assert.equal(toDecodePath('webcodecs()'), 'ogv-vp9');
+});
+
+test('savePeers ignores storage write failures', () => {
+  const had = Object.prototype.hasOwnProperty.call(globalThis, 'localStorage');
+  const original = globalThis.localStorage;
+  const writes = [];
+  globalThis.localStorage = {
+    getItem: () => null,
+    setItem: (key, value) => {
+      writes.push([key, value]);
+      throw new Error('QuotaExceededError'); // private mode / quota
+    },
+  };
+  try {
+    const peers = { abc: { info: { id: 'abc' } } };
+    // The write is attempted with the same key and JSON shape, and the
+    // failure is swallowed: callers see the unchanged void success value.
+    assert.doesNotThrow(() => savePeers(peers));
+    assert.equal(savePeers(peers), undefined);
+    assert.deepEqual(writes, [['peers', JSON.stringify(peers)], ['peers', JSON.stringify(peers)]]);
+  } finally {
+    if (had) globalThis.localStorage = original;
+    else delete globalThis.localStorage;
+  }
+});
