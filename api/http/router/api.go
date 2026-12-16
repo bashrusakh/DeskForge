@@ -6,8 +6,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
-	swaggerFiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
+	httpSwagger "github.com/swaggo/http-swagger/v2"
 	"net/http"
 )
 
@@ -15,7 +14,7 @@ func ApiInit(g *gin.Engine) {
 
 	//swagger
 	if global.Config.App.ShowSwagger == 1 {
-		g.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("api")))
+		g.GET("/swagger/*any", gin.WrapH(httpSwagger.Handler(httpSwagger.InstanceName("api"))))
 	}
 	//  HTML 
 	g.LoadHTMLGlob("resources/templates/*")
