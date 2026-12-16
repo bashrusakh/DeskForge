@@ -92,6 +92,20 @@ Persistent storage: `data/server`, `data/api`, `data/uploads`, and the named
 The installer creates directories with mode 770, Compose with 640, and
 `.env` with 600; when using sudo, new files belong to the invoking user/group.
 
+Relay authorization is delivered locally: HBBS pushes a short-lived grant to
+the local HBBR command port over loopback before a relay can pair. The
+advertised relay address is only what clients are told; the grant always goes
+to `127.0.0.1` on the chosen relay entry's port (or `HBBR_PORT`, default 21117
+when the entry has no port). Grants are create-once and expire after 30
+seconds; a parked relay leg is bounded by the same lifetime.
+
+The supported topology for relay admission is HBBS and HBBR sharing a host and
+loopback namespace, as in the shipped single-image deployment. With HBBR on
+another node the grant reaches only the local command port, so the remote HBBR
+denies the pair (or HBBS refuses the attempt when no local command port is
+reachable). A split relay deployment is a proven boundary, not a silently
+broken configuration, and correlating it would need a wire/contract change.
+
 ### Logging
 
 The Go API writes standard slog text records with a timestamp including

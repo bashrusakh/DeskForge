@@ -162,6 +162,39 @@ key is empty, no presented token can be verified and every one is refused (fail
 closed; the stock server accepted any token when the key was empty). A request
 with no token is unaffected and keeps the `MUST_LOGIN` behavior.
 
+## Relay grants
+
+HBBS authorizes a relay attempt and pushes `relay-grant <uuid> <guid>
+<subject-id>` to the local HBBR command port, which is the HBBR listener itself
+(loopback-gated; that interface already trusts local processes). The push
+always dials `127.0.0.1`, using the port of the chosen relay entry
+(`host:port`), or `HBBR_PORT` / 21117 when the entry has no port. The advertised
+relay hostname is only what clients are told: it is not resolved and does not
+need to be loopback.
+
+Grants are create-once and consume-once. A repeated push for the same uuid and
+target is a no-op that does not extend the TTL; a push for the same uuid with a
+different target is refused and logged, leaving the original grant. HBBR pairs
+two relay legs only when both carry the same granted uuid, consumes the grant
+on pairing, closes a direct connection without a grant, and denies a second
+pair with the same uuid. A grant expires after 30 seconds, and a first leg is
+parked for at most the grant's remaining lifetime, so a parked leg cannot
+outlive its grant.
+
+HBBR cannot verify the target or subject against the legs: the stock relay
+wire carries no verifiable identifier for them, so the guid and subject-id are
+audit context only. The enforceable binding is the high-entropy attempt uuid
+plus create-once/consume-once. A client that learns another session's uuid
+before its legs pair could race it, so the uuid is the value to keep secret.
+
+Admission correlation requires HBBS and HBBR to share a host/loopback
+namespace, as in the shipped single-image deployment. In a split relay
+deployment HBBS's grant reaches only the local command port, so the remote HBBR
+has no grant and denies the pair (or HBBS refuses the attempt when no local
+command port is reachable). That is a proven boundary of the current
+wire/contract, not a silently broken configuration: correlating a remote HBBR
+would need a wire/contract change.
+
 ## Shared-session lists
 
 The admin and personal share-record list endpoints accept `sort_by=expires_at`
