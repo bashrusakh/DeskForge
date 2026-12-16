@@ -78,8 +78,6 @@ func FileBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/file")
 	{
 		cont := &admin.File{}
-		aR.GET("/oss_token", cont.OssToken)
-		aR.POST("/notify", cont.Notify)
 		aR.POST("/upload", cont.Upload)
 	}
 }
@@ -276,19 +274,6 @@ func ConfigBind(rg *gin.RouterGroup) {
 	// (issue #82). Admin-only: reports the server's own interface addresses.
 	aR.GET("/server_addresses", rs.ServerAddresses)
 }
-
-/*
-func FileBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/file")
-	{
-		cont := &admin.File{}
-		aR.POST("/notify", cont.Notify)
-		aR.OPTIONS("/oss_token", nil)
-		aR.OPTIONS("/upload", nil)
-		aR.GET("/oss_token", cont.OssToken)
-		aR.POST("/upload", cont.Upload)
-	}
-}*/
 
 func MyBind(rg *gin.RouterGroup) {
 	{

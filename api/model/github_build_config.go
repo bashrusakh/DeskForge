@@ -22,11 +22,9 @@ import (
 type GithubBuildConfig struct {
 	IdModel
 	Repo string `json:"repo" gorm:"size:128;default:'';not null;"` // configured owner/name
-	// WorkflowFilename is retained as an unread legacy column for migration
-	// safety. Branch is retained as a storage-compatibility slot; the service
-	// normalizes only known legacy owned values to rustqs/workflows. Dispatch
-	// requires an approved workflow tag; resolved commit SHAs are stored on builds.
-	WorkflowFilename    string `json:"-" gorm:"size:128;default:'';not null;"`
+	// Branch stores the workflow selector; the service normalizes only known
+	// legacy owned values to rustqs/workflows for read-only health checks.
+	// Dispatch requires an approved workflow tag; resolved SHAs are stored on builds.
 	Branch              string `json:"-" gorm:"size:128;default:'';not null;"`
 	WorkflowRefApproved bool   `json:"-" gorm:"default:false;not null;"`
 	// WorkflowRefProviderVerified records that the last explicit approval had

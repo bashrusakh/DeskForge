@@ -1615,9 +1615,6 @@
   "ConfigWebClient": {
     "One": "Web client"
   },
-  "ConfigPersonalApi": {
-    "One": "Personal API"
-  },
   "ConfigLanguage": {
     "One": "Language"
   },

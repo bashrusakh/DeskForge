@@ -11,53 +11,94 @@ import (
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 )
 
+const legacyCredentialMigrationName = "legacy-credentials-v1"
+
 // MigrateLegacyCredentials runs only before the API starts serving. Stop old
-// writers before upgrading. No model hooks or SQL logging are used: stored
-// representations, rather than decrypted models, are the migration inputs.
+// writers before upgrading. Completion is recorded in the same transaction as
+// the converted data, so later starts skip credential scanning and decryption.
+// No model hooks or SQL logging are used: stored representations, rather than
+// decrypted models, are the migration inputs.
 func MigrateLegacyCredentials(db *gorm.DB) error {
-	return db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
-		for _, field := range []struct {
-			table, column string
-			convert       func(string) (string, error)
-		}{
-			{"github_build_configs", "token", migratePlainSecret},
-			{"github_build_configs", "payload_key", migratePlainSecret},
-			{"oauths", "client_secret", migratePlainSecret},
-			{"custom_builds", "custom_json", migrateCustomJSON},
-			{"custom_presets", "custom_json", migrateCustomJSON},
-			{"users", "mfa_secret", validateStoredSecret},
-		} {
-			if err := migrateCredentialColumn(tx, field.table, field.column, field.convert); err != nil {
-				return err
-			}
+	session := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	completed, err := legacyCredentialMigrationCompleted(session)
+	if err != nil {
+		return fmt.Errorf("credential migration: read completion marker failed: %w", err)
+	}
+	if completed {
+		return nil
+	}
+	return session.Transaction(func(tx *gorm.DB) error {
+		// Re-check before scanning in case completion committed before the
+		// transaction snapshot began.
+		completed, err := legacyCredentialMigrationCompleted(tx)
+		if err != nil {
+			return fmt.Errorf("credential migration: read completion marker failed: %w", err)
 		}
-		// The catalog is authoritative for persisted product-setting secrets.
-		// LDAP never supported plaintext storage; do not silently bless it.
-		for _, field := range productCatalog {
-			if !field.secret {
-				continue
-			}
-			var row struct{ Value string }
-			err := tx.Table("product_settings").Select("value").Where("name = ?", field.name).
-				Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
-			}
-			if err != nil {
-				return fmt.Errorf("credential migration: read product setting %s failed", field.name)
-			}
-			if !utils.IsEncryptedSecret(row.Value) {
-				return fmt.Errorf("credential migration: product setting %s is not encrypted", field.name)
-			}
-			if _, err := utils.DecryptSecret(row.Value); err != nil {
-				return fmt.Errorf("credential migration: product setting %s: %w", field.name, err)
-			}
+		if completed {
+			return nil
+		}
+		if err := convertLegacyCredentialColumns(tx); err != nil {
+			return err
+		}
+		if err := tx.Create(&model.DataMigration{Name: legacyCredentialMigrationName}).Error; err != nil {
+			return fmt.Errorf("credential migration: record completion failed: %w", err)
 		}
 		return nil
 	})
+}
+
+func legacyCredentialMigrationCompleted(db *gorm.DB) (bool, error) {
+	var count int64
+	if err := db.Model(&model.DataMigration{}).
+		Where("name = ?", legacyCredentialMigrationName).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func convertLegacyCredentialColumns(tx *gorm.DB) error {
+	for _, field := range []struct {
+		table, column string
+		convert       func(string) (string, error)
+	}{
+		{"github_build_configs", "token", migratePlainSecret},
+		{"github_build_configs", "payload_key", migratePlainSecret},
+		{"oauths", "client_secret", migratePlainSecret},
+		{"custom_builds", "custom_json", migrateCustomJSON},
+		{"custom_presets", "custom_json", migrateCustomJSON},
+		{"users", "mfa_secret", validateStoredSecret},
+	} {
+		if err := migrateCredentialColumn(tx, field.table, field.column, field.convert); err != nil {
+			return err
+		}
+	}
+	// The catalog is authoritative for persisted product-setting secrets.
+	// LDAP never supported plaintext storage; do not silently bless it.
+	for _, field := range productCatalog {
+		if !field.secret {
+			continue
+		}
+		var row struct{ Value string }
+		err := tx.Table("product_settings").Select("value").Where("name = ?", field.name).
+			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("credential migration: read product setting %s failed", field.name)
+		}
+		if !utils.IsEncryptedSecret(row.Value) {
+			return fmt.Errorf("credential migration: product setting %s is not encrypted", field.name)
+		}
+		if _, err := utils.DecryptSecret(row.Value); err != nil {
+			return fmt.Errorf("credential migration: product setting %s: %w", field.name, err)
+		}
+	}
+	return nil
 }
 
 // Keyset batches are bounded and release result rows before updating. The

@@ -2,9 +2,11 @@ package config
 
 import (
 	"fmt"
-	"github.com/spf13/viper"
+	"os"
 	"strings"
 	"time"
+
+	"github.com/spf13/viper"
 )
 
 const (
@@ -24,7 +26,6 @@ type App struct {
 	RequireAdminMFA  bool          `mapstructure:"require-admin-mfa"`
 	CaptchaThreshold int           `mapstructure:"captcha-threshold"`
 	BanThreshold     int           `mapstructure:"ban-threshold"`
-	ApiBase          string        `mapstructure:"api-base"`
 	// DownloadKeyTTL — время жизни capability-ссылки на скачивание билда
 	// <=0 => дефолт 7 дней (см. CustomBuild.Create).
 	DownloadKeyTTL time.Duration `mapstructure:"download-key-ttl"`
@@ -45,9 +46,6 @@ type Config struct {
 	Postgresql Postgresql
 	Gin        Gin
 	Logger     Logger
-	Redis      Redis
-	Cache      Cache
-	Oss        Oss
 	Jwt        Jwt
 	Rustdesk   Rustdesk
 	Proxy      Proxy
@@ -63,12 +61,12 @@ func (a *Admin) Init() {
 	}
 }
 
-// Init 
-func Init(rowVal *Config, path string) *viper.Viper {
+// readConfig keeps YAML and environment precedence identical for both API
+// startup and the native key-generation preflight.
+func readConfig(v *viper.Viper, path string) error {
 	if path == "" {
 		path = DefaultConfig
 	}
-	v := viper.GetViper()
 	v.AutomaticEnv()
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.SetEnvPrefix("RUSTDESK_API")
@@ -76,27 +74,29 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	v.SetDefault("app.show-swagger", 1)
 	v.SetConfigFile(path)
 	v.SetConfigType("yaml")
-	err := v.ReadInConfig()
-	if err != nil {
-		panic(fmt.Errorf("Fatal error config file: %s \n", err))
+	return v.ReadInConfig()
+}
+
+// Init loads deployment configuration before persisted product settings.
+func Init(rowVal *Config, path string) *viper.Viper {
+	v := viper.GetViper()
+	if err := readConfig(v, path); err != nil {
+		panic(fmt.Errorf("fatal error config file: %w", err))
 	}
-	/*
-		v.WatchConfig()
-
-			v.OnConfigChange(func(e fsnotify.Event) {
-
-				fmt.Println("config file changed:", e.Name)
-				if err2 := v.Unmarshal(rowVal); err2 != nil {
-					fmt.Println(err2)
-				}
-				rowVal.Rustdesk.LoadKeyFile()
-				rowVal.Rustdesk.ParsePort()
-			})
-	*/
 	if err := v.Unmarshal(rowVal); err != nil {
-		panic(fmt.Errorf("Fatal error config: %s \n", err))
+		panic(fmt.Errorf("fatal error config: %w", err))
 	}
-	rowVal.Rustdesk.LoadKeyFile()
+	if err := resolveLDAPTLS(v, &rowVal.Ldap); err != nil {
+		panic(err)
+	}
+	// Direct lookup also handles an environment-only key-file in custom YAML.
+	rowVal.Rustdesk.KeyFile = v.GetString("rustdesk.key-file")
+	if err := rowVal.Rustdesk.LoadKeyFile(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	if err := checkLegacyPublicKey(v, &rowVal.Rustdesk); err != nil {
+		panic(err)
+	}
 	rowVal.Admin.Init()
 	return v
 }

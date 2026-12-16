@@ -58,16 +58,16 @@ func TestValidateGithubRepoStrictOwnerNameAllowlist(t *testing.T) {
 	}
 }
 
-func TestResolveVersionRejectsInvalidDisplayVersionAsClientValidation(t *testing.T) {
-	_, err := (&GithubBuildConfigService{}).ResolveVersion(context.Background(), "not-a-version")
+func TestResolveVersionWithConfigRejectsInvalidDisplayVersionAsClientValidation(t *testing.T) {
+	_, err := (&GithubBuildConfigService{}).resolveVersionWithConfig(context.Background(), nil, "not-a-version", WorkflowExecutionIdentity{})
 	if err == nil {
-		t.Fatal("ResolveVersion() error = nil, want invalid display version error")
+		t.Fatal("resolveVersionWithConfig() error = nil, want invalid display version error")
 	}
 	if !IsClientValidationError(err) {
-		t.Fatalf("ResolveVersion() error = %T %v, want ClientValidationError", err, err)
+		t.Fatalf("resolveVersionWithConfig() error = %T %v, want ClientValidationError", err, err)
 	}
 	if got, want := err.Error(), "invalid display version"; got != want {
-		t.Fatalf("ResolveVersion() error = %q, want %q", got, want)
+		t.Fatalf("resolveVersionWithConfig() error = %q, want %q", got, want)
 	}
 }
 
@@ -108,9 +108,11 @@ func TestVersionCatalogFollowsPaginationAndResolvesConfiguredRepo(t *testing.T) 
 	if len(entries) != 2 || entries[0].DisplayVersion != "1.4.8" || entries[1].DisplayVersion != "1.4.7" {
 		t.Fatalf("catalog entries = %#v, want semver-descending 1.4.8 and 1.4.7", entries)
 	}
-	identity, err := (&GithubBuildConfigService{}).ResolveVersion(context.Background(), "1.4.8")
+	identity, err := (&GithubBuildConfigService{}).resolveVersionWithConfig(context.Background(),
+		&model.GithubBuildConfig{Repo: "owner/repo-a"}, "1.4.8",
+		WorkflowExecutionIdentity{Ref: entries[0].WorkflowRef, SHA: entries[0].WorkflowSHA})
 	if err != nil {
-		t.Fatalf("ResolveVersion() error = %v", err)
+		t.Fatalf("resolveVersionWithConfig() error = %v", err)
 	}
 	if identity.Repo != "owner/repo-a" || identity.BuildRef != sha || identity.SourceTag != "1.4.8" || identity.WorkflowRef != defaultWorkflowExecutionRef || identity.WorkflowSHA != sha || identity.AssetsRelease.ID != 9 || len(identity.AssetsRelease.Assets) != len(requiredOfflineAssetNames) {
 		t.Fatalf("resolved identity = %#v", identity)

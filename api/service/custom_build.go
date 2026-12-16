@@ -559,7 +559,7 @@ func CompletedBuildProvenanceFromRecord(b *model.CustomBuild) (BuildProvenance, 
 
 // SetArtifactID records the exact artifact selected from the expected stored
 // run. The status, run-id, and zero-value guards make artifact identity
-// write-once and prevent a later poll, retry, or callback from replacing it.
+// write-once and prevent a later poll or retry from replacing it.
 func (is *CustomBuildService) SetArtifactID(buildID uint, expectedRunID, artifactID int64) error {
 	if buildID == 0 {
 		return &BuildProvenancePersistenceError{BuildID: buildID, Cause: fmt.Errorf("build id is required")}

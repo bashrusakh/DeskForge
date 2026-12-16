@@ -76,14 +76,6 @@ func ApiInit(g *gin.Engine) {
 		frg.GET("/device-group/accessible", gr.Device)
 	}
 
-	{
-		ab := &api.Ab{}
-
-		frg.GET("/ab", ab.Ab)
-
-		frg.POST("/ab", ab.UpAb)
-	}
-
 	PersonalRoutes(frg)
 
 	g.StaticFS("/upload", http.Dir(global.Config.Gin.ResourcesPath+"/public/upload"))

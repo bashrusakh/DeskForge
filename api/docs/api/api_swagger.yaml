@@ -1,11 +1,5 @@
 basePath: /api
 definitions:
-  api.AddressBookForm:
-    properties:
-      data:
-        example: '{"tags":["tag1","tag2","tag3"],"peers":[{"id":"abc","username":"abv-l","hostname":"","platform":"Windows","alias":"","tags":["tag1","tag2"],"hash":"hash"}],"tag_colors":"{\"tag1\":4288585374,\"tag2\":4278238420,\"tag3\":4291681337}"}'
-        type: string
-    type: object
   api.AuditConnForm:
     properties:
       action:
@@ -218,50 +212,6 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/response.Response'
-      tags:
-      - ""
-  /ab:
-    get:
-      consumes:
-      - application/json
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/response.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.ErrorResponse'
-      security:
-      - BearerAuth: []
-      tags:
-      - ""
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Address book request form payload
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/api.AddressBookForm'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: "null"
-          schema:
-            type: string
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.ErrorResponse'
-      security:
-      - BearerAuth: []
       tags:
       - ""
   /ab/peer/{guid}:
