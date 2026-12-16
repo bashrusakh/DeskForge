@@ -170,8 +170,12 @@ func findProductField(name string) (productField, bool) {
 }
 
 func (s *ProductSettings) resolve() (config.Config, map[string]string, map[string]string, error) {
+	return s.resolveWithDB(s.db)
+}
+
+func (s *ProductSettings) resolveWithDB(db *gorm.DB) (config.Config, map[string]string, map[string]string, error) {
 	var rows []model.ProductSetting
-	if err := s.db.Find(&rows).Error; err != nil {
+	if err := db.Find(&rows).Error; err != nil {
 		return config.Config{}, nil, nil, fmt.Errorf("read product settings: %w", err)
 	}
 	values := make(map[string]string, len(rows))
@@ -223,6 +227,10 @@ func (s *ProductSettings) Status() ([]ProductSettingStatus, error) {
 // Save validates and canonicalizes a single explicit override. The guarded
 // HTTP mutation/audit flow will call this boundary; it is not exposed yet.
 func (s *ProductSettings) Save(name string, value json.RawMessage) error {
+	return s.saveWithDB(s.db, name, value)
+}
+
+func (s *ProductSettings) saveWithDB(db *gorm.DB, name string, value json.RawMessage) error {
 	f, ok := findProductField(name)
 	if !ok { return errors.New("unknown product setting") }
 	if s.standalone && f.standaloneLocked { return errors.New("setting is deployment-managed") }
@@ -231,7 +239,7 @@ func (s *ProductSettings) Save(name string, value json.RawMessage) error {
 	canonical, err := json.Marshal(f.get(&next))
 	if err != nil { return err }
 	row := model.ProductSetting{Name: name, Value: string(canonical)}
-	return s.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"})}).Create(&row).Error
+	return db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"})}).Create(&row).Error
 }
 
 // Reset removes the row rather than copying the current fallback into storage.

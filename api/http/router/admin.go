@@ -288,7 +288,9 @@ func ConfigBind(rg *gin.RouterGroup) {
 
 	aR.Use(middleware.AdminPrivilege())
 	aR.GET("/all", rs.AllConfig)
-	aR.GET("/product_settings", rs.ProductSettings)
+	aR.GET("/product_settings", middleware.NoCache(), rs.ProductSettings)
+	aR.POST("/product_settings/save", middleware.NoCache(), rs.SaveProductSetting)
+	aR.POST("/product_settings/reset", middleware.NoCache(), rs.ResetProductSetting)
 	// Server-side interface enumeration for the Custom Builder address prefill
 	// (issue #82). Admin-only: reports the server's own interface addresses.
 	aR.GET("/server_addresses", rs.ServerAddresses)
