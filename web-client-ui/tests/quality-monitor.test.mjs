@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { QualityMonitor } from '../api/resources/web/js/src/quality-monitor.ts'
+import { QualityMonitor } from '../../api/resources/web/js/src/quality-monitor.ts'
 
 test('quality monitor samples actual video bytes and decoded frames using elapsed time', () => {
   const monitor = new QualityMonitor()

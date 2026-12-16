@@ -80,7 +80,7 @@ state, session chrome and i18n completeness/fallback/persistence.
 Repository-level web client checks (from the repository root):
 
 ```bash
-node --test admin-ui/tests/websocket-url.test.mjs tests/webcodecs.test.mjs tests/webclient-core.test.mjs tests/webclient-quality.test.mjs
+node --test admin-ui/tests/websocket-url.test.mjs tests/webcodecs.test.mjs tests/webclient-core.test.mjs
 ```
 
 ## Deployment layout

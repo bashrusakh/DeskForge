@@ -494,15 +494,18 @@ export default class Connection {
       }
       const dec = this._videoDecoder;
       const generation = this._decoderGeneration;
+      const attempt = this._attempt;
       var tm = new Date().getTime();
       var i = 0;
       const n = ogvFrames.length;
       ogvFrames.forEach((f) => {
         dec.processFrame(f.data.slice(0).buffer, (ok: any) => {
-          if (generation !== this._decoderGeneration) return;
+          // Ack pending frames on the same connection even if the display
+          // changed; never ack or draw callbacks from a closed attempt.
+          if (attempt !== this._attempt) return;
           i++;
           if (i == n) this.sendVideoReceived();
-          if (ok && dec.frameBuffer && n == i) {
+          if (generation === this._decoderGeneration && ok && dec.frameBuffer && n == i) {
             this.draw(dec.frameBuffer);
             const now = new Date().getTime();
             var elapsed = now - tm;

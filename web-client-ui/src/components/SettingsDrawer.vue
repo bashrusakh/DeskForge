@@ -24,9 +24,6 @@ const codecPreference = computed(() => CODEC_PREFERENCE.includes(store.settings[
   ? store.settings['codec-preference'] : 'auto')
 const webCodecsRequiresHttps = !globalThis.isSecureContext
 
-function selectCodec(value: string): void {
-  remoteSession.setCodecPreference(value)
-}
 
 // Show every codec the core reports; the raw value stays available as a title
 // so an unknown future path is never silently lost.
@@ -97,7 +94,7 @@ function rendezvousHost(): string {
           :teleported="false"
           :model-value="codecPreference"
           :aria-label="t('CodecPreference')"
-          @change="selectCodec"
+          @change="actions.selectCodec"
         >
           <el-option :label="t('CodecAuto')" value="auto" />
           <el-option v-for="codec in CODEC_PREFERENCE" :key="codec"
