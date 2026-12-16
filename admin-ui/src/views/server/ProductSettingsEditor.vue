@@ -30,6 +30,18 @@
             <strong>{{ T(activeGateway ? 'ProductGateway' : 'ProductDirect') }}</strong></div>
         </div>
         <p class="setting-hint">{{ T('ProductDiagnosticsLimit') }}</p>
+        <div v-if="snapshot.domain" class="product-actions">
+          <el-button :loading="checkingTLS" :disabled="busy || checkingTLS" @click="checkTLS">{{ T('ProductCheckTLS') }}</el-button>
+          <span v-if="tlsError" role="status">{{ T('ProductCheckFailed') }}</span>
+        </div>
+        <div v-if="diagnostics" class="diagnostic-grid" role="status">
+          <div><span class="setting-hint">{{ T('ProductDNSStatus') }}</span>
+            <strong>{{ T(diagnostics.dns_status === 'resolved' ? 'ProductDNSResolved' : 'ProductDNSUnavailable') }}</strong>
+            <span v-for="address in diagnostics.dns_addresses" :key="address">{{ address }}</span></div>
+          <div><span class="setting-hint">{{ T('ProductCertificateStatus') }}</span>
+            <strong>{{ T(diagnostics.tls_status === 'verified' ? 'ProductCertificateVerified' : 'ProductCertificateUnavailable') }}</strong>
+            <span v-if="diagnostics.tls_not_after">{{ T('ProductCertificateExpiry', { value: new Date(diagnostics.tls_not_after).toLocaleString() }) }}</span></div>
+        </div>
         <div v-if="activeGateway && activeWebClient" class="product-actions">
           <el-button :loading="probing" :disabled="busy || probing" @click="probeGateway">{{ T('ProductCheckGateway') }}</el-button>
           <span v-if="probe" role="status">{{ T(probe) }}</span>
@@ -81,7 +93,7 @@ import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { useUserStore } from '@/store/user'
-import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings } from '@/api/config'
+import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings, connectionDiagnostics } from '@/api/config'
 import PageSection from '@/components/ui/PageSection.vue'
 import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField } from './productSettings.mjs'
 
@@ -101,6 +113,9 @@ const notice = ref('')
 const reauth = ref(false)
 const probing = ref(false)
 const probe = ref('')
+const diagnostics = ref(null)
+const checkingTLS = ref(false)
+const tlsError = ref(false)
 let alive = true
 onBeforeUnmount(() => { alive = false })
 
@@ -116,6 +131,8 @@ function install (data, preserve = false, changed = '') {
       ? oldDrafts[field.name] : draftValue(field, row)
   }
   probe.value = ''
+  diagnostics.value = null
+  tlsError.value = false
 }
 
 function activeDisplay (field, value) {
@@ -228,6 +245,19 @@ async function apply () {
     }
     if (alive) notice.value = 'ProductApplyUnknown'
   } finally { busy.value = applying.value = false }
+}
+
+async function checkTLS () {
+  if (checkingTLS.value || !snapshot.value?.domain) return
+  const generation = snapshot.value.generation
+  checkingTLS.value = true
+  tlsError.value = false
+  try {
+    const res = await connectionDiagnostics()
+    if (alive && snapshot.value?.generation === generation) diagnostics.value = res.data
+  } catch (_) {
+    if (alive) tlsError.value = true
+  } finally { checkingTLS.value = false }
 }
 
 function probeSocket (path) {

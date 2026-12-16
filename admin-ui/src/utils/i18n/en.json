@@ -2495,11 +2495,20 @@
   "ProductBrowserTransport": { "One": "Browser transport" },
   "ProductGateway": { "One": "Same-origin gateway" },
   "ProductDirect": { "One": "Direct WebSocket" },
-  "ProductDiagnosticsLimit": { "One": "The browser transport is observed; ACME/DNS and certificate expiry are not verified here." },
+  "ProductDiagnosticsLimit": { "One": "Standalone checks observe container DNS and local TLS, not external reachability. External proxy certificates are managed outside DeskForge." },
   "ProductCheckGateway": { "One": "Check WebSocket gateway" },
   "ProductGatewayReachable": { "One": "Both browser WebSocket handshakes succeeded." },
   "ProductGatewayUnreachable": { "One": "At least one WebSocket handshake failed." },
   "ProductCurrentValue": { "One": "Current value: {value}" },
   "ProductEnabled": { "One": "Enabled" },
-  "ProductDisabled": { "One": "Disabled" }
+  "ProductDisabled": { "One": "Disabled" },
+  "ProductCheckTLS": { "One": "Check DNS and certificate" },
+  "ProductCheckFailed": { "One": "Could not complete the connection check." },
+  "ProductDNSStatus": { "One": "DNS from this server" },
+  "ProductDNSResolved": { "One": "Resolved" },
+  "ProductDNSUnavailable": { "One": "Not resolved or unavailable" },
+  "ProductCertificateStatus": { "One": "Local HTTPS certificate" },
+  "ProductCertificateVerified": { "One": "Verified for configured domain" },
+  "ProductCertificateUnavailable": { "One": "Could not verify certificate" },
+  "ProductCertificateExpiry": { "One": "Expires: {value}" }
 }

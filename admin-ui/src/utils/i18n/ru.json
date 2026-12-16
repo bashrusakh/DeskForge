@@ -2521,11 +2521,20 @@
   "ProductBrowserTransport": { "One": "Транспорт браузера" },
   "ProductGateway": { "One": "Единый шлюз" },
   "ProductDirect": { "One": "Прямой WebSocket" },
-  "ProductDiagnosticsLimit": { "One": "Показан фактический транспорт браузера; ACME, DNS и срок сертификата здесь не проверяются." },
+  "ProductDiagnosticsLimit": { "One": "Standalone-проверка показывает DNS из контейнера и локальный TLS, а не доступность извне. Сертификат внешнего прокси управляется вне DeskForge." },
   "ProductCheckGateway": { "One": "Проверить WebSocket gateway" },
   "ProductGatewayReachable": { "One": "Оба WebSocket-соединения из браузера установлены." },
   "ProductGatewayUnreachable": { "One": "Не удалось установить хотя бы одно WebSocket-соединение." },
   "ProductCurrentValue": { "One": "Действующее значение: {value}" },
   "ProductEnabled": { "One": "Включено" },
-  "ProductDisabled": { "One": "Выключено" }
+  "ProductDisabled": { "One": "Выключено" },
+  "ProductCheckTLS": { "One": "Проверить DNS и сертификат" },
+  "ProductCheckFailed": { "One": "Не удалось выполнить проверку подключения." },
+  "ProductDNSStatus": { "One": "DNS из контейнера" },
+  "ProductDNSResolved": { "One": "Разрешается" },
+  "ProductDNSUnavailable": { "One": "Не разрешается или недоступен" },
+  "ProductCertificateStatus": { "One": "Сертификат локального HTTPS" },
+  "ProductCertificateVerified": { "One": "Проверен для настроенного домена" },
+  "ProductCertificateUnavailable": { "One": "Не удалось проверить сертификат" },
+  "ProductCertificateExpiry": { "One": "Действует до: {value}" }
 }

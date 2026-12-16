@@ -2481,11 +2481,20 @@
   "ProductBrowserTransport": { "One": "浏览器传输" },
   "ProductGateway": { "One": "同源网关" },
   "ProductDirect": { "One": "直接 WebSocket" },
-  "ProductDiagnosticsLimit": { "One": "此处显示实际浏览器传输，不验证 ACME、DNS 或证书有效期。" },
+  "ProductDiagnosticsLimit": { "One": "独立部署检查容器 DNS 和本地 TLS，不代表外部可达性。外部代理证书由 DeskForge 之外管理。" },
   "ProductCheckGateway": { "One": "检查 WebSocket 网关" },
   "ProductGatewayReachable": { "One": "两个浏览器 WebSocket 握手均成功。" },
   "ProductGatewayUnreachable": { "One": "至少一个 WebSocket 握手失败。" },
   "ProductCurrentValue": { "One": "当前值：{value}" },
   "ProductEnabled": { "One": "已启用" },
-  "ProductDisabled": { "One": "已禁用" }
+  "ProductDisabled": { "One": "已禁用" },
+  "ProductCheckTLS": { "One": "检查 DNS 和证书" },
+  "ProductCheckFailed": { "One": "无法完成连接检查。" },
+  "ProductDNSStatus": { "One": "服务器 DNS" },
+  "ProductDNSResolved": { "One": "已解析" },
+  "ProductDNSUnavailable": { "One": "未解析或不可用" },
+  "ProductCertificateStatus": { "One": "本地 HTTPS 证书" },
+  "ProductCertificateVerified": { "One": "已验证配置的域名" },
+  "ProductCertificateUnavailable": { "One": "无法验证证书" },
+  "ProductCertificateExpiry": { "One": "到期时间：{value}" }
 }
