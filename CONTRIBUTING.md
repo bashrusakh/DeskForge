@@ -82,44 +82,11 @@ cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features
 Commit the generated JSON. CI verifies it against the canonical schema with
 `cargo sqlx prepare --check`, then runs Rust tests in offline mode.
 
-Go (from repository root):
+Component-specific development and test commands:
 
-```bash
-(cd api && go build -o release/apimain cmd/apimain.go)
-(cd api && GOWORK=off go vet ./...)
-(cd api && GOWORK=off go test ./...)
-```
-
-Admin UI (install/build, from repository root):
-
-```bash
-(cd admin-ui && npm install && npm run build)
-```
-
-After installing dependencies, run the development server instead of the build command:
-
-```bash
-(cd admin-ui && npm run dev)
-```
-
-Web Client UI (install/build, from repository root):
-
-```bash
-(cd api/resources/web/js && npm ci)   # @core dependencies (shared source tree)
-(cd web-client-ui && npm install && npm run build)
-```
-
-After installing dependencies, run the development server instead of the build command:
-
-```bash
-(cd web-client-ui && npm run dev)
-```
-
-`web-client-ui` imports the core from `api/resources/web/js/src` through the
-`@core` alias, so that package's dependencies must be installed in its own
-tree as well; CI and the Docker build do the same.
-
-Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
+- [Go API](api/README.md#build-and-test)
+- [Admin UI](admin-ui/README.md#development)
+- [Web Client UI](web-client-ui/README.md#development)
 
 ## CI build order and cache
 
@@ -157,9 +124,7 @@ the final Rust build. Wall-clock metadata is opt-in via
 
 ## Code Style
 
-- Keep changes focused; prefer clear, simple code over clever code; avoid unrelated refactors.
-- Do not silently change behavior outside the task scope; reuse existing project style and architecture.
-- Do not introduce new dependencies, frameworks, tooling, generated files, or large artifacts unless the change explicitly requires it.
+- Keep changes within the task scope and follow local code conventions. Discuss intentional behavior changes or unrelated refactors separately.
 - Do not commit secrets, tokens, credentials, local-only config, logs, cache files, benchmark outputs, or generated runtime artifacts unless explicitly required.
 
 ## Commit Messages

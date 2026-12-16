@@ -148,7 +148,8 @@ To change it, set `true` or `false` in `.env` and recreate the container.
 For a fresh installer run, `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false` is an opt-out.
 
 When required, every administrator must enroll in the admin panel before signing
-in elsewhere. The panel and server logs warn when enforcement is disabled.
+in elsewhere. The panel and server logs warn when enforcement is disabled;
+the panel also warns separately if the encryption key is missing.
 Ordinary users can enroll voluntarily; disabling enforcement does not remove
 existing factors. Administrators cannot disable their own required factor.
 
@@ -165,9 +166,9 @@ operation. Five failed factor attempts begin escalating lockouts. See the
 
 ### Account recovery
 
-Use a recovery code if the authenticator is unavailable. Re-enroll the factor
-after recovery (required administrators need local operator reset if they must
-remove the factor). **Regenerate recovery codes** replaces the old codes and
+Use a recovery code if the authenticator is unavailable. After signing in,
+disable and re-enroll the factor. For required administrators, removal requires
+the local operator reset below. **Regenerate recovery codes** replaces the old codes and
 revokes API sessions.
 
 A trusted local operator can unlock an account while preserving its factor:
@@ -264,7 +265,9 @@ else
 fi
 ```
 
-Set client-reachable addresses, run `docker compose up -d`, and verify the public key. Keep
+Continue only after both keys were copied successfully. Set client-reachable
+addresses, run `docker compose up -d` from the fresh deployment directory, and
+verify the public key. Keep
 the old installation and backup until verified; rollback by stopping DeskForge and
 restarting the old service with its original data and configuration.
 
@@ -288,7 +291,9 @@ mkdir -p ./data/uploads
 docker cp "${old_container}:/app/resources/public/upload/." ./data/uploads/
 ```
 
-Skip if uploads already reside in the bound directory. Then pull and start using the same
+Skip if uploads already reside in the bound directory. If migrating from a deployment
+with separate local client-builder containers, stop and remove those containers
+while retaining the `rdgen-data` volume. Then pull and start using the same
 project name and data directory:
 
 ```bash
