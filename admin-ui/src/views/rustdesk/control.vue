@@ -14,7 +14,6 @@
     </div>
     <el-tabs
         v-model="activeName"
-        type="card"
         class="server-command-tabs"
     >
       <el-tab-pane :label="T('Simple')" name="Simple">
@@ -27,12 +26,10 @@
               <mustLogin :can-send="canControlMustLogin&&canSendIdServerCmd"/>
             </div>
           </page-section>
-          <page-section :title="T('CommandIPPolicies')">
-            <div class="command-list-grid">
-              <blocklist :can-send="canSendRelayServerCmd"/>
-              <blacklist :can-send="canSendRelayServerCmd"/>
-            </div>
-          </page-section>
+          <div class="command-list-grid" role="group" :aria-label="T('CommandIPPolicies')">
+            <page-section><blocklist :can-send="canSendRelayServerCmd"/></page-section>
+            <page-section><blacklist :can-send="canSendRelayServerCmd"/></page-section>
+          </div>
           <page-section>
             <usage :can-send="canSendRelayServerCmd"/>
           </page-section>
@@ -384,15 +381,38 @@
   min-width: 0;
 }
 
-.command-policies, .command-list-grid {
+.command-policies {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.command-list-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 16px;
   align-items: start;
   min-width: 0;
 }
-.command-policies :deep(.command-panel:first-child) { grid-column: 1 / -1; }
-.command-policies :deep(.command-panel:first-child .el-input) { max-width: 560px; }
+.command-policies :deep(.command-panel) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: 4px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border);
+}
+.command-policies :deep(.command-panel:first-child) { border-top: 0; padding-top: 0; }
+.command-policies :deep(.command-panel:last-child) { padding-bottom: 0; }
+.command-policies :deep(.command-panel .card-header) { grid-column: 1; margin: 0; }
+.command-policies :deep(.command-panel > p) { grid-column: 1; margin: 0; }
+.command-policies :deep(.command-panel > .el-form) { grid-column: 2; grid-row: 1 / span 3; min-width: 0; justify-self: end; width: 100%; max-width: 560px; }
+.command-policies :deep(.command-toggle-form) { justify-content: flex-end; }
+.command-policies :deep(.command-panel .el-form-item__content) { justify-content: flex-end; }
+@media (max-width: 1000px) {
+  .command-policies :deep(.command-panel) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .command-policies :deep(.command-panel > .el-form) { grid-column: 1; grid-row: auto; justify-self: start; }
+  .command-policies :deep(.command-toggle-form), .command-policies :deep(.command-panel .el-form-item__content) { justify-content: flex-start; }
+}
 
 :deep(.command-panel) {
   min-width: 0;
@@ -418,6 +438,9 @@
     line-height: var(--line-height-secondary);
   }
   .command-details > summary { cursor: pointer; }
+  .command-details > p { margin: 4px 0 0; }
+  .command-panel-actions { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .command-panel-actions > .card-header { margin-bottom: 0; }
   .card-tech { font-family: var(--font-mono); overflow-wrap: anywhere; }
   .el-form-item__content { min-width: 0; gap: 8px; flex-wrap: wrap; }
   .el-form-item { margin-bottom: 10px; min-width: 0; }

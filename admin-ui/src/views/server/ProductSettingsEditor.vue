@@ -8,20 +8,23 @@
     <div v-if="loading && !snapshot" role="status">{{ T('DashboardLoading') }}</div>
     <slot v-if="!snapshot && error" name="public-key" />
     <template v-if="snapshot">
-      <page-section :title="T('ProductChanges')" class="product-change-bar">
-        <div class="product-actions">
+      <section class="product-change-bar">
+        <div class="product-change-copy">
+          <h2>{{ T('ProductChanges') }}</h2>
           <span role="status">{{ T(pending ? 'ProductPending' : 'ProductNoPending') }}</span>
+          <span v-if="!snapshot.restart_available && pending" class="setting-hint">{{ T('ProductExternalRestart') }}</span>
+          <span v-if="dirty" class="setting-hint">{{ T('ProductUnsaved') }}</span>
+        </div>
+        <div class="product-actions">
           <el-button v-if="dirty" :disabled="busy" @click="discardDrafts">{{ T('ProductDiscardDrafts') }}</el-button>
           <el-button type="primary" :disabled="busy || dirty || !pending || !snapshot.restart_available"
                      :loading="applying" @click="apply">{{ T('ProductApply') }}</el-button>
         </div>
-        <p v-if="!snapshot.restart_available && pending" class="setting-hint">{{ T('ProductExternalRestart') }}</p>
-        <p v-if="dirty" class="setting-hint">{{ T('ProductUnsaved') }}</p>
-      </page-section>
+      </section>
 
       <el-tabs v-model="activeGroup" class="product-settings-tabs" :aria-label="T('ServerConfig')">
         <el-tab-pane v-for="group in tabs" :key="group.title" :name="group.title" :label="tabLabel(group)">
-          <page-section :subtitle="T(group.help)">
+          <page-section :title="T(group.title)" :subtitle="T(group.help)">
             <template v-for="section in group.sections" :key="section.title">
               <component :is="section.title === 'ProductLDAPMapping' ? 'details' : 'div'"
                          :class="section.title === 'ProductLDAPMapping' ? 'settings-mapping' : 'settings-fields'"
@@ -48,12 +51,15 @@
                     </span>
                   </div>
                   <div class="setting-control">
-                    <div class="setting-value">
+                    <div class="setting-value" :class="{ 'setting-value--boolean': field.type === 'switch' || field.type === 'flag' }">
                     <span v-if="rows[field.name].redacted" class="setting-hint">{{ T('ProductRedacted') }}</span>
-                    <el-switch v-else-if="field.type === 'switch' || field.type === 'flag'" :id="'product-' + field.name"
-                               v-model="drafts[field.name]" :active-value="field.type === 'flag' ? 1 : true"
-                               :inactive-value="field.type === 'flag' ? 0 : false" :aria-label="T(field.label)"
-                               :disabled="busy || rows[field.name].locked" />
+                    <template v-else-if="field.type === 'switch' || field.type === 'flag'">
+                      <span class="setting-hint">{{ activeDisplay(field, drafts[field.name]) }}</span>
+                      <el-switch :id="'product-' + field.name"
+                                 v-model="drafts[field.name]" :active-value="field.type === 'flag' ? 1 : true"
+                                 :inactive-value="field.type === 'flag' ? 0 : false" :aria-label="T(field.label)"
+                                 :disabled="busy || rows[field.name].locked" />
+                    </template>
                     <el-select v-else-if="field.type === 'gateway'" :id="'product-' + field.name"
                                v-model="drafts[field.name]" :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked">
                       <el-option :label="T('ProductGateway')" :value="true" />
@@ -356,14 +362,17 @@ async function probeGateway () {
 .product-settings { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .product-actions, .setting-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .product-actions { justify-content: flex-start; }
-.product-change-bar .product-actions > span { flex: 1 1 240px; }
+.product-change-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--color-border); padding: 8px 0 16px; }
+.product-change-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--color-muted); font-size: var(--font-size-secondary); }
+.product-change-copy h2 { font-size: var(--font-size-section); line-height: var(--line-height-section); color: var(--color-text); margin: 0; }
 .product-settings-tabs { min-width: 0; }
 .product-settings-tabs :deep(.el-tab-pane) { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; padding: 12px 0; border-top: 1px solid var(--color-border); }
 .setting-row:first-child { border-top: 0; padding-top: 0; }
 .setting-copy, .setting-value, .diagnostic-grid > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
-.setting-control { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.setting-control { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .setting-value { flex: 1 1 220px; max-width: 480px; }
+.setting-value--boolean { flex: 0 1 auto; flex-direction: row; align-items: center; gap: 8px; }
 .setting-value :deep(.el-input), .setting-value :deep(.el-select) { width: 100%; }
 .setting-buttons { flex: 0 1 auto; min-width: 0; }
 .setting-buttons :deep(.el-button + .el-button), .product-actions :deep(.el-button + .el-button) { margin-left: 0; }
@@ -377,5 +386,8 @@ async function probeGateway () {
 .settings-mapping[open] > summary { margin-bottom: 12px; }
 .diagnostic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 16px; }
 .diagnostic-grid strong { overflow-wrap: anywhere; }
-@media (max-width: 1000px) { .setting-row { grid-template-columns: 1fr; gap: 8px; } }
+@media (max-width: 1000px) {
+  .setting-row { grid-template-columns: 1fr; gap: 8px; }
+  .setting-control { justify-content: flex-start; }
+}
 </style>

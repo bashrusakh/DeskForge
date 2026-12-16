@@ -2,14 +2,14 @@
   <section class="command-panel">
     <div class="card-header">
       <h3 class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</h3>
-      <details class="command-details"><summary :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">{{ name }}</span></details>
+      <details class="command-details"><summary :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">{{ name }}</span><p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p></details>
     </div>
-    <p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p>
     <el-form class="command-toggle-form" @submit.prevent="save">
       <el-form-item>
         <span v-if="state.loading" role="status">{{ T('DashboardLoading') }}</span>
         <span v-else-if="state.option === null" role="status">{{ T('DashboardUnknown') }}</span>
-        <el-switch v-else v-model="state.option" :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay')"
+        <span v-else class="setting-state">{{ T(state.option === 'Y' ? 'ProductEnabled' : 'ProductDisabled') }}</span>
+        <el-switch v-if="!state.loading && state.option !== null" v-model="state.option" :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay')"
                    active-value="Y" inactive-value="N" :disabled="!canSend || state.saving"/>
       </el-form-item>
       <el-form-item v-if="state.error">

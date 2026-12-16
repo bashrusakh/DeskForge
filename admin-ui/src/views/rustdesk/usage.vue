@@ -1,8 +1,11 @@
 <template>
   <section class="command-panel">
-    <div class="card-header">
-      <h3 class="card-title">{{ T('CommandUsage') }}</h3>
-      <details class="command-details"><summary :aria-label="T('CommandUsage') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">USAGE</span></details>
+    <div class="command-panel-actions">
+      <div class="card-header">
+        <h3 class="card-title">{{ T('CommandUsage') }}</h3>
+        <details class="command-details"><summary :aria-label="T('CommandUsage') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">USAGE</span></details>
+      </div>
+      <el-button :loading="loading" :disabled="!canSend || loading" @click="getList">{{ T('Refresh') }}</el-button>
     </div>
     <p v-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
     <p v-else-if="failed" role="alert">{{ T('FailedToLoad') }}</p>
@@ -23,9 +26,6 @@
               ]"
               size="small"
           />
-      </el-form-item>
-      <el-form-item>
-        <el-button :loading="loading" @click="getList">{{ T('Refresh') }}</el-button>
       </el-form-item>
     </el-form>
   </section>
