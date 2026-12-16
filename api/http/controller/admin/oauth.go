@@ -9,7 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
-	adminReq "rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
@@ -54,7 +53,7 @@ func (o *Oauth) Info(c *gin.Context) {
 // @Router /admin/oauth/bind [post]
 // @Security token
 func (o *Oauth) ToBind(c *gin.Context) {
-	f := &adminReq.BindOauthForm{}
+	f := &admin.BindOauthForm{}
 	err := c.ShouldBindJSON(f)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -102,7 +101,7 @@ func (o *Oauth) ToBind(c *gin.Context) {
 // @Router /admin/oauth/confirm [post]
 // @Security token
 func (o *Oauth) Confirm(c *gin.Context) {
-	j := &adminReq.OauthConfirmForm{}
+	j := &admin.OauthConfirmForm{}
 	err := c.ShouldBindJSON(j)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -146,7 +145,7 @@ func (o *Oauth) Confirm(c *gin.Context) {
 // @Router /admin/oauth/bindConfirm [post]
 // @Security token
 func (o *Oauth) BindConfirm(c *gin.Context) {
-	j := &adminReq.OauthConfirmForm{}
+	j := &admin.OauthConfirmForm{}
 	err := c.ShouldBindJSON(j)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -190,7 +189,7 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 // @Router /admin/oauth/unbind [post]
 // @Security token
 func (o *Oauth) Unbind(c *gin.Context) {
-	f := &adminReq.UnBindOauthForm{}
+	f := &admin.UnBindOauthForm{}
 	err := c.ShouldBindJSON(f)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
