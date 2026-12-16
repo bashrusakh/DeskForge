@@ -87,6 +87,7 @@ test('session events update the store but frames never do', () => {
   sink.emit({ name: 'cursor_id', payload: { id: 7 } })
   sink.emit({ name: 'cursor_position', payload: { x: 10, y: 20 } })
   assert.deepEqual({ ...store.cursor }, { id: 7, x: 10, y: 20, version: 0 })
+  assert.equal(store.cursorPositionKnown, true)
 
   const cursorData = { id: 9, hotx: 1, hoty: 2, width: 2, height: 2, colors: new Uint8Array(16) }
   sink.emit({ name: 'cursor_data', payload: cursorData })
@@ -167,7 +168,7 @@ test('cursor bitmaps are cleared on connect and close', () => {
   const previousDocument = globalThis.document
   const previousImageData = globalThis.ImageData
   globalThis.document = {
-    createElement: () => ({ width: 0, height: 0, getContext: () => ({ putImageData() {} }) }),
+    createElement: () => ({ width: 0, height: 0, getContext: () => ({ putImageData() {} }), toDataURL: () => 'data:image/png;base64,AA==' }),
   }
   globalThis.ImageData = class {
     constructor(rgba, width, height) {
@@ -217,4 +218,29 @@ test('boot leaves account state empty without localStorage', () => {
   store.boot()
   assert.equal(store.hasAccessToken, false)
   assert.equal(store.user, null)
+})
+
+test('peer info dismisses connecting notice immediately and preserves display origin', () => {
+  const { store, sink } = setup()
+  store.beginConnect('1')
+  sink.msgbox('connecting', 'Connecting...', 'Logging in...')
+  const info = peerInfo()
+  info.displays[0].x = -1920
+  info.displays[0].y = 120
+  sink.emit({ name: 'peer_info', payload: info })
+  assert.equal(store.phase, 'session')
+  assert.equal(store.msgbox, null)
+  assert.equal(store.remoteX, -1920)
+  assert.equal(store.remoteY, 120)
+  assert.equal(store.cursorPositionKnown, false)
+  sink.emit({ name: 'cursor_position', payload: { x: -1800, y: 200 } })
+  assert.equal(store.cursorPositionKnown, true)
+  sink.emit({ name: 'switch_display', payload: { display: 1, x: 1920, y: -120, width: 1280, height: 720, cursor_embedded: false } })
+  assert.equal(store.remoteX, 1920)
+  assert.equal(store.remoteY, -120)
+  assert.equal(store.cursorPositionKnown, false)
+  store.closeSession()
+  assert.equal(store.remoteX, 0)
+  assert.equal(store.remoteY, 0)
+  assert.equal(store.cursorPositionKnown, false)
 })

@@ -8,7 +8,8 @@ import { SessionSink } from "./session-sink";
 import { toDecodePath } from "./decode-path";
 import type { YuvFrame } from "./frame-sink";
 import { decompress, mapKey, sleep } from "./common";
-import { getPeers } from "./peers-store";
+import { getPeers, setPeer } from "./peers-store";
+import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from "./peer-options";
 import { verify, genBoxKeyPair, genSecretKey, seal } from "./crypto";
 import { isDesktop } from "./platform";
 
@@ -23,9 +24,7 @@ const SCHEMA=location.protocol=="https:"?"wss://":"ws://";
 //const cursorCanvas = document.createElement("canvas");
 
 export default class Connection {
-  _msgs: any[];
   _ws: Websock | undefined;
-  _interval: any;
   _id: string;
   _hash: message.Hash | undefined;
   _sink: SessionSink;
@@ -53,7 +52,6 @@ export default class Connection {
 
   constructor(sink: SessionSink) {
     this._sink = sink;
-    this._msgs = [];
     this._id = "";
     this._probedDecoding = null;
     this._deadCodecs = new Set();
@@ -106,12 +104,6 @@ export default class Connection {
         }
       }
     }
-    this._interval = setInterval(() => {
-      while (this._msgs.length) {
-        this._ws?.sendMessage(this._msgs[0]);
-        this._msgs.splice(0, 1);
-      }
-    }, 1);
     this.loadVideoDecoder();
     const uri = getDefaultUri();
     const ws = new Websock(uri, true);
@@ -374,8 +366,6 @@ export default class Connection {
   close() {
     this._closed = true;
     this._attempt++;
-    this._msgs = [];
-    clearInterval(this._interval);
     this._ws?.close();
     this._videoDecoder?.close();
     this._decoderGeneration++;
@@ -437,10 +427,9 @@ export default class Connection {
       msg.image_quality = q;
       n += 1;
     }
-    if (this._options["show-remote-cursor"]) {
-      msg.show_remote_cursor = yes;
-      n += 1;
-    }
+    msg.show_remote_cursor = peerOptionFlag(this._options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT)
+      ? yes : message.OptionMessage_BoolOption.No;
+    n += 1;
     if (this._options["lock-after-session-end"]) {
       msg.lock_after_session_end = yes;
       n += 1;
@@ -572,7 +561,8 @@ export default class Connection {
       this.msgbox("error", "Remote Error", "No Display");
       return;
     }
-    this.msgbox("success", "Successful", "Connected, waiting for image...");
+    // PeerInfo establishes the session. Do not cover live controls with a
+    // fixed-duration success modal; the session screen owns the viewport.
     this._sink.emit({ name: "peer_info", payload: pi });
     const p = this.shouldAutoLogin();
     if (p) this.inputOsPassword(p);
@@ -658,9 +648,7 @@ export default class Connection {
       this._options[name] = value;
     }
     this._options["tm"] = new Date().getTime();
-    const peers = getPeers();
-    peers[this._id] = this._options;
-    localStorage.setItem("peers", JSON.stringify(peers));
+    setPeer(this._id, this._options);
   }
 
   inputKey(
@@ -769,7 +757,7 @@ export default class Connection {
   }
 
   toggleOption(name: string) {
-    const v = !this._options[name];
+    const v = !peerOptionFlag(this._options, name, name === "show-remote-cursor" && SHOW_REMOTE_CURSOR_DEFAULT);
     const option = message.OptionMessage.fromPartial({});
     const v2 = v
       ? message.OptionMessage_BoolOption.Yes
