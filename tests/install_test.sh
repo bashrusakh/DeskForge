@@ -377,6 +377,29 @@ grep -Fq 'https://desk.example.org/admin/' "$TMP/ambient-standalone.out"
 if grep -Fq 'ambient.example.org' "$TMP/ambient-standalone.out"; then exit 1; fi
 echo 'PASS .env domain overrides ambient environment'
 
+# Explicit COMPOSE_FILE from the environment or .env selects a custom Compose
+# file without downloading compose.yaml.
+for kind in environment dotenv; do
+    D=$TMP/compose-file-$kind
+    mkdir "$D"
+    cp "$ROOT/compose.yaml" "$D/custom.yaml"
+    {
+        printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secret'
+        if [ "$kind" = dotenv ]; then printf '%s\n' 'COMPOSE_FILE=custom.yaml'; fi
+    } >"$D/.env"
+    : >"$TMP/selection"
+    if [ "$kind" = environment ]; then
+        run "$D" DOWNLOAD_FAIL=1 COMPOSE_FILE=custom.yaml >"$TMP/compose-file.out"
+        grep -Fq 'custom.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+    else
+        run "$D" DOWNLOAD_FAIL=1 >"$TMP/compose-file.out"
+        grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
+    fi
+    [ ! -e "$D/compose.yaml" ]
+    grep -Fq 'DeskForge started.' "$TMP/compose-file.out"
+done
+echo 'PASS explicit COMPOSE_FILE selection from environment and .env'
+
 # Existing project labels preserve the original project and override order.
 D=$TMP/with-override
 seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
@@ -407,6 +430,22 @@ reject "$D" "DEPLOYMENT_LABELS=rustdesk|$D|one|$D/compose.yaml
 rustdesk|$D|two|$D/compose.yaml"
 no_start
 
+# Recorded container labels take priority over an explicit COMPOSE_FILE from
+# the environment or .env; reuse the recorded project and ordered files.
+cp "$ROOT/compose.yaml" "$D/custom.yaml"
+labels="rustdesk|$D|custom-project|$D/compose.yaml,$D/compose.override.yaml"
+for kind in environment dotenv; do
+    if [ "$kind" = dotenv ]; then printf '%s\n' 'COMPOSE_FILE=custom.yaml' >>"$D/.env"; fi
+    : >"$TMP/selection"
+    if [ "$kind" = environment ]; then
+        run "$D" COMPOSE_FILE=custom.yaml "DEPLOYMENT_LABELS=$labels" >/dev/null
+    else
+        run "$D" "DEPLOYMENT_LABELS=$labels" >/dev/null
+    fi
+    grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-project up --no-build -d" "$TMP/selection"
+done
+unset labels
+
 # Containers started through a symlinked directory record the logical path.
 # Match directory identity and reuse the recorded project directory, project
 # and ordered files through the symlink, physical path or another symlink.
@@ -428,6 +467,18 @@ done
 run "$logical" "DEPLOYMENT_LABELS=rustdesk|$D|custom-symlink|$D/compose.yaml,$D/compose.override.yaml" >/dev/null
 grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-symlink up --no-build -d" "$TMP/selection"
 echo 'PASS symlink deployment discovery and recorded project reuse'
+
+# Existing .env and data without any Compose file must not be replaced.
+D=$TMP/missing-config
+mkdir -p "$D/data/api"
+printf 'preserve\n' >"$D/data/api/existing"
+printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secret' >"$D/.env"
+: >"$TMP/log"
+reject "$D"
+grep -Fq 'existing deployment configuration is missing; restore its Compose files' "$TMP/error"
+[ ! -e "$D/compose.yaml" ]
+no_start
+[ "$(cat "$D/data/api/existing")" = preserve ]
 
 # A missing Compose configuration with an existing standalone env must not
 # produce a new HTTP Compose file.
