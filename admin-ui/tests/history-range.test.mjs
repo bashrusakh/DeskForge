@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { historyRangeParams } from '../src/utils/historyRange.mjs'
+import { historyRangeField, historyRangeParams } from '../src/utils/historyRange.mjs'
 
 test('range converts local instants to UTC without changing paging or other filters', () => {
   const q = { page: 2, user_id: 7, createdRange: [new Date('2026-10-25T01:00:00+02:00'), new Date('2026-10-25T03:00:00+01:00')] }
@@ -14,4 +14,13 @@ test('reset omits range and invalid or reversed range is rejected', () => {
   for (const range of [['bad', 'bad'], [null, new Date()], [new Date(2), new Date(1)], [new Date(1), new Date(1)]]) {
     assert.throws(() => historyRangeParams({ createdRange: range }), /Invalid history range/)
   }
+})
+
+test('history range field spans two filter columns without a fixed width', () => {
+  const field = historyRangeField(key => key)
+  assert.equal(field.key, 'createdRange')
+  assert.equal(field.component, 'el-date-picker')
+  assert.equal(field.span, 2)
+  assert.equal(field.style, undefined)
+  assert.equal(field.props.type, 'datetimerange')
 })

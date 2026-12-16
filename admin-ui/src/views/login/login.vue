@@ -358,11 +358,10 @@
   gap: 8px;
   margin-bottom: 16px;
   color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--font-size-secondary);
+  font-weight: 600;
+  line-height: var(--line-height-secondary);
+  letter-spacing: 0.01em;
 }
 
 .auth-visual h1 {
@@ -402,9 +401,8 @@
 
   span {
     color: var(--color-muted);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    text-transform: uppercase;
+    font-size: var(--font-size-secondary);
+    line-height: var(--line-height-secondary);
   }
 
   strong {
@@ -523,8 +521,8 @@ h2 {
 
   .el-input {
     ::v-deep(.el-input__wrapper) {
-      border: 1px solid var(--color-border);
-      background: var(--color-bg);
+      border: 1px solid var(--color-input-border);
+      background: var(--color-input-bg);
     }
 
     ::v-deep(input) {

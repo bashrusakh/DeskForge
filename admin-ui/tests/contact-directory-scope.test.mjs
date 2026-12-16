@@ -21,7 +21,7 @@ test('clearing scope invalidates pending options and late failures', async () =>
   const first = reloadScopedOptions(load, true)
   assert.equal(state.loading, true)
   reloadScopedOptions(load, false)
-  assert.deepEqual(state, { list: [], total: 0, loading: false, error: false })
+  assert.deepEqual(state, { list: [], total: 0, loading: false, error: false, refreshing: false })
   pending[0].resolve({ code: 0, data: { list: [{ id: 8 }], total: 1 } })
   await first
   assert.deepEqual(state.list, [])

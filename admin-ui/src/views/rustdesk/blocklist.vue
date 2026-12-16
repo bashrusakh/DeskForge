@@ -2,7 +2,8 @@
   <el-card class="simple-card" shadow="never">
     <template #header>
       <div class="card-header">
-        <span>{{ T('CommandBlocklist') }}</span>
+        <span class="card-title">{{ T('CommandBlocklist') }}</span>
+        <span class="card-tech">BLOCK_LIST</span>
       </div>
     </template>
     <p>{{ T('CommandBlocklistHelp') }}</p>

@@ -353,6 +353,9 @@
   "UpdatedAt": {
     "One": "Updated"
   },
+  "Cpu": {
+    "One": "CPU"
+  },
   "Memory": {
     "One": "Memory"
   },
@@ -601,6 +604,12 @@
   "FromPeer": {
     "One": "From Peer"
   },
+  "PeerId": {
+    "One": "Peer ID"
+  },
+  "FromPeerId": {
+    "One": "From Peer ID"
+  },
   "FromName": {
     "One": "From Name"
   },
@@ -715,6 +724,9 @@
   "SelectRowsToAction": {
     "One": "Select rows to perform bulk actions"
   },
+  "NoRowsSelected": {
+    "One": "No rows selected"
+  },
   "DeleteSelected": {
     "One": "Delete selected"
   },
@@ -770,7 +782,7 @@
     "One": "Result"
   },
   "DeviceGroupManage": {
-    "One": "Device Group Manage"
+    "One": "Device Group List"
   },
   "Drop file here or click to upload": {
     "One": "Drop file here or click to upload"
@@ -1002,6 +1014,9 @@
   },
   "Theme": {
     "One": "Theme"
+  },
+  "ThemeAuto": {
+    "One": "Auto"
   },
   "Light": {
     "One": "Light"
@@ -1570,6 +1585,9 @@
   "ConfigEndpointsHelp": {
     "One": "Connection endpoints and public key."
   },
+  "ConfigEndpointsTitle": {
+    "One": "Connection endpoints"
+  },
   "ConfigPublicKey": {
     "One": "Public key"
   },
@@ -1773,6 +1791,12 @@
   },
   "Filters": {
     "One": "Filters"
+  },
+  "MoreFilters": {
+    "One": "More filters"
+  },
+  "FewerFilters": {
+    "One": "Fewer filters"
   },
   "RecordCount": {
     "One": "Records: {count}"
@@ -2138,10 +2162,13 @@
     "One": "This ID server does not advertise must-login support."
   },
   "CommandBlocklist": {
-    "One": "Blocked IPs (BLOCK_LIST)"
+    "One": "Blocked IPs"
   },
   "CommandBlacklist": {
-    "One": "Speed-limited IPs (BLACK_LIST)"
+    "One": "Speed-limited IPs"
+  },
+  "CommandUsage": {
+    "One": "Usage"
   },
   "CommandBlocklistHelp": {
     "One": "Reject relay connections from these IPs."
@@ -2162,25 +2189,25 @@
     "One": "Remove every entry from {list}?"
   },
   "CommandRelayServers": {
-    "One": "Relay servers (RELAY_SERVERS)"
+    "One": "Relay servers"
   },
   "CommandRelayServersHelp": {
     "One": "Relay server addresses advertised by the ID server."
   },
   "CommandMustLogin": {
-    "One": "Require login (MUST_LOGIN)"
+    "One": "Require login"
   },
   "CommandMustLoginHelp": {
     "One": "Require clients to log in before connecting."
   },
   "CommandAlwaysRelay": {
-    "One": "Always use relay (ALWAYS_USE_RELAY)"
+    "One": "Always use relay"
   },
   "CommandAlwaysRelayHelp": {
     "One": "Use relay connections instead of direct connections."
   },
   "ProfileSettings": {
-    "One": "My profile"
+    "One": "Profile settings"
   },
   "ProfileDetails": {
     "One": "Account details"
@@ -2289,5 +2316,89 @@
   },
   "ABBatchUnknownResult": {
     "One": "The server did not report batch results. Refresh the address book before retrying."
+  },
+  "ID": {
+    "One": "ID"
+  },
+  "Op": {
+    "One": "Provider"
+  },
+  "Bind": {
+    "One": "Bind"
+  },
+  "X": {
+    "One": "X"
+  },
+  "MyPeer": {
+    "One": "My Devices"
+  },
+  "or login in with": {
+    "One": "or sign in with"
+  },
+  "AddressBookCollection": {
+    "One": "Address Book Collection"
+  },
+  "For OIDC login without a password, enter any 4-20 letters": {
+    "One": "For OIDC login without a password, enter any 4-20 letters"
+  },
+  "DashboardHome": {
+    "One": "Dashboard"
+  },
+  "AdminDevices": {
+    "One": "Devices"
+  },
+  "AdminUsers": {
+    "One": "Users"
+  },
+  "UserList": {
+    "One": "Users"
+  },
+  "AdminGroups": {
+    "One": "Groups"
+  },
+  "UserGroup": {
+    "One": "Groups"
+  },
+  "AdminAddressBook": {
+    "One": "Address Book"
+  },
+  "UserAddressBookName": {
+    "One": "Collections"
+  },
+  "UserTag": {
+    "One": "Tags"
+  },
+  "AdminSecurity": {
+    "One": "Security"
+  },
+  "AdminMonitoring": {
+    "One": "Monitoring"
+  },
+  "AuditConn": {
+    "One": "Connection History"
+  },
+  "AuditFile": {
+    "One": "File Transfer History"
+  },
+  "AdminCustomClient": {
+    "One": "Client Builder"
+  },
+  "AdminServer": {
+    "One": "Server"
+  },
+  "MyInfo": {
+    "One": "Account Info"
+  },
+  "MyAddressBookList": {
+    "One": "My Contacts"
+  },
+  "MyTagList": {
+    "One": "My Tags"
+  },
+  "MyShareRecordList": {
+    "One": "My Shared Sessions"
+  },
+  "MyLoginLog": {
+    "One": "My Login History"
   }
 }

@@ -26,7 +26,7 @@ test('share dialog provides title, pending close protection, inline validation a
   assert.match(form, /formData.password = ''\s+emits\('success'\)/)
   for (const [path, title] of [['index.vue','Contacts'],['collection.vue','Collections']]) {
     const source = src('views/address_book/' + path)
-    assert.equal(source.match(new RegExp(':title="T\\(\'' + title + '\'\\)"','g'))?.length, 2)
+    assert.equal(source.match(new RegExp(':title="T\\(\'' + title + '\'\\)"','g'))?.length, 1)
   }
   for (const lang of ['en','ru','zh_CN']) {
     const locale = JSON.parse(src('utils/i18n/' + lang + '.json'))

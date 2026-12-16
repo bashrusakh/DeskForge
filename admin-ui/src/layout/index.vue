@@ -83,18 +83,22 @@
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
-  transition: width 0.5s;
+  contain: layout style;
+  transition: width 0.22s ease;
+  will-change: width;
   border-right: 1px solid var(--color-border);
   background: var(--color-sidebar);
 }
 
 .app-container {
   min-height: 100vh;
+  min-width: 0;
 }
 
 .app-main {
   padding: var(--spacing-page);
   background: transparent;
+  min-width: 0;
 }
 
 @media (max-width: 768px) {

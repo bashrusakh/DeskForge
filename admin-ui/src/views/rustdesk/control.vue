@@ -24,14 +24,14 @@
               {{ T('RuntimeSettingsWarning') }}
             </template>
           </el-alert>
-          <el-space wrap :aria-busy="checkingCapabilities">
+          <div class="command-card-grid" :aria-busy="checkingCapabilities">
             <RelayServers :can-send="canSendIdServerCmd"/>
             <alwaysUseRelay :can-send="canSendIdServerCmd"/>
             <mustLogin :can-send="canControlMustLogin&&canSendIdServerCmd"/>
             <usage :can-send="canSendRelayServerCmd"/>
             <blocklist :can-send="canSendRelayServerCmd"/>
             <blacklist :can-send="canSendRelayServerCmd"/>
-          </el-space>
+          </div>
         </page-section>
 
 
@@ -51,21 +51,23 @@
               :loading="listRes.loading"
               row-key="commandKey"
               :columns="[
-                { prop: 'cmd', label: T('CommandName'), align: 'left' },
-                { prop: 'alias', label: T('Alias'), align: 'left' },
-                { prop: 'option', label: T('CommandArguments'), align: 'left' },
-                { label: T('CommandTarget'), align: 'left', slot: 'target' },
-                { prop: 'explain', label: T('CommandDescription'), align: 'left' },
-                { label: T('Actions'), align: 'left', slot: 'actions' }
+                { prop: 'cmd', label: T('CommandName'), type: 'text' },
+                { prop: 'alias', label: T('Alias'), type: 'text' },
+                { prop: 'option', label: T('CommandArguments'), type: 'text' },
+                { label: T('CommandTarget'), type: 'text', slot: 'target' },
+                { prop: 'explain', label: T('CommandDescription'), type: 'text' },
+                { label: T('Actions'), type: 'actions', slot: 'actions' }
               ]"
           >
             <template #target="{ row }">
               {{ targetLabel(row.target) }}
             </template>
             <template #actions="{ row }">
-              <el-button link type="primary" :disabled="!canSendCmd(row.target)" @click="showCmd(row)">{{ T('Send') }}</el-button>
-              <el-button v-if="row.id" link type="primary" @click="toUpdate(row)">{{ T('Edit') }}</el-button>
-              <el-button v-if="row.id" link type="danger" @click="del(row)">{{ T('Delete') }}</el-button>
+              <row-actions :actions="[
+                { id: 'send', label: T('Send'), run: () => showCmd(row), disabled: !canSendCmd(row.target) },
+                { id: 'edit', label: T('Edit'), run: () => toUpdate(row), visible: !!row.id },
+                { id: 'delete', label: T('Delete'), run: () => del(row), visible: !!row.id, danger: true }
+              ]" />
             </template>
           </data-table>
 
@@ -169,6 +171,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import DangerZone from '@/components/ui/DangerZone.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const activeName = ref('Simple')
@@ -371,10 +374,13 @@
 </script>
 
 <style scoped lang="scss">
-.simple-card {
-  min-width: 300px;
-  margin: 10px;
-  min-height: 300px;
+.command-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 16px;
+  align-items: stretch;
+  min-width: 0;
 }
 
 .server-command-tabs {
@@ -385,8 +391,8 @@
 :deep(.command-result textarea) {
   min-height: 260px !important;
   border-color: transparent;
-  background: #0b1020;
-  color: #d1e7ff;
+  background: var(--color-code-bg);
+  color: var(--color-text);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;
@@ -401,7 +407,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 14px;
-  background: var(--bg-tertiary);
+  background: var(--color-surface);
 }
 
 .command-result-toolbar {
@@ -410,10 +416,9 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border-secondary);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  color: var(--color-muted);
   font-size: 12px;
 }
 

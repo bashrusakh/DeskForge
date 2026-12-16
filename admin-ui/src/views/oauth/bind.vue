@@ -6,7 +6,7 @@
       <h2>{{ T('OauthBinding') }}</h2>
       <el-form class="info" label-width="100px">
         <el-form-item :label="T('Op')">
-          <div class="impt">{{ oauthInfo.op }}</div>
+          <div class="impt impt--mono">{{ oauthInfo.op }}</div>
         </el-form-item>
         <el-form-item :label="T('ThirdName')">
           <div class="impt">{{ oauthInfo.third_name }}</div>
@@ -106,11 +106,10 @@
       gap: 8px;
       margin-bottom: 10px;
       color: var(--color-muted);
-      font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
+      font-size: var(--font-size-secondary);
+      font-weight: 600;
+      line-height: var(--line-height-secondary);
+      letter-spacing: 0.01em;
     }
 
     h2 {
@@ -132,9 +131,12 @@
 
     .impt {
       color: var(--color-text);
-      font-family: var(--font-mono);
       font-weight: bold;
       font-size: 20px;
+    }
+
+    .impt--mono {
+      font-family: var(--font-mono);
     }
   }
 }
