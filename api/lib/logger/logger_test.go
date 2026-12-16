@@ -197,6 +197,26 @@ func TestNewTightensExistingLogFileMode(t *testing.T) {
 	}
 }
 
+func TestNewLeavesNonRegularTargetUntouched(t *testing.T) {
+	preserveDefault(t)
+	before, err := os.Stat(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Mode().IsRegular() {
+		t.Skipf("%s is a regular file on this platform; a non-regular target is needed", os.DevNull)
+	}
+	var stdout bytes.Buffer
+	_ = newWithStdout(&Config{Path: os.DevNull, Level: "info"}, &stdout)
+	after, err := os.Stat(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Mode() != before.Mode() {
+		t.Fatalf("%s mode changed from %v to %v", os.DevNull, before.Mode(), after.Mode())
+	}
+}
+
 func TestGormWriterPrintf(t *testing.T) {
 	var buf bytes.Buffer
 	l := slog.New(slog.NewTextHandler(&buf, nil))

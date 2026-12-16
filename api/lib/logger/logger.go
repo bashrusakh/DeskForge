@@ -100,10 +100,13 @@ func newWithStdout(c *Config, stdout io.Writer) *slog.Logger {
 		}
 		// The open above keeps an existing file's mode; the log can contain the
 		// generated admin password, so tighten anything beyond 0640. Only bits
-		// are removed: an already-private file is left untouched.
-		if perm := info.Mode().Perm(); perm&^0o640 != 0 {
-			if err := os.Chmod(f, perm&0o640); err != nil {
-				panic(fmt.Sprintf("open log file fail!: %v", err))
+		// are removed: an already-private file is left untouched. A non-regular
+		// target (device, pipe) has no log-file mode and keeps its own.
+		if info.Mode().IsRegular() {
+			if perm := info.Mode().Perm(); perm&^0o640 != 0 {
+				if err := os.Chmod(f, perm&0o640); err != nil {
+					panic(fmt.Sprintf("open log file fail!: %v", err))
+				}
 			}
 		}
 		write = fanout{writers: []io.Writer{newRotatingLogger(f), stdout}}
