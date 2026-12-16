@@ -69,7 +69,18 @@ func (s *ProductSettings) Change(userID uint, token, ip, name string, value json
 				return err
 			}
 		} else if err := s.saveWithDB(tx, name, value); err != nil {
+			var missingKey *utils.SecretEncryptionKeyError
+			if errors.As(err, &missingKey) {
+				return fmt.Errorf("%w: secret encryption key is not configured", ErrProductSettingInvalid)
+			}
 			return err
+		}
+		// Saved overrides are used at every API startup, not only after an
+		// explicit apply. Never commit a configuration that cannot start.
+		desired, sources, _, err := s.resolveWithDB(tx)
+		if err != nil { return err }
+		if err := validateProductConnection(desired, sources); err != nil {
+			return fmt.Errorf("%w: %v", ErrProductSettingInvalid, err)
 		}
 		return recordProductAudit(tx, account, ip, action, name)
 	})

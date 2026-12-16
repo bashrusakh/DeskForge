@@ -276,3 +276,32 @@ writes or changes deployment secrets. Invalid stored settings prevent API
 startup; the recovery command does not apply saved overrides.
 
 The server settings panel presents this catalog in product-oriented sections, saves individual overrides, and applies saved changes together. It distinguishes pending and active values and offers a fresh-login path. The browser check tests same-origin WebSocket handshakes. For standalone HTTPS, the admin-only connection diagnostic resolves the configured domain from the container and performs a verified TLS handshake to the local listener with that domain as SNI, reporting expiry when available. It accepts no request-supplied target. The check can trigger normal ACME issuance if no certificate is cached. These checks do not prove external DNS or reachability; external reverse-proxy certificates remain managed outside DeskForge.
+
+
+### LDAP product settings
+
+The LDAP integration can be configured through the same staged settings
+mechanism, including directory address, bind identity, base DNs, allowed/admin
+groups, synchronization and attribute mapping. The bind password is write-only;
+the read API returns only whether a password is configured. Saved passwords
+are encrypted with the existing SECRET_ENCRYPTION_KEY, including an explicit
+empty override; reset removes the stored override and restores deployment
+fallback. No deployment passwords are imported. The TLS CA file and
+verification policy remain deployment settings.
+
+New UI-managed enabled LDAP configurations require verified LDAPS. Existing
+deployment-only LDAP configurations keep their behavior; the LDAP client
+does not implement StartTLS. Disable LDAP before staging incompatible
+connection changes, configure the endpoint and credentials, then enable it.
+A saved change that would make startup configuration invalid is rejected.
+Local-password accounts are protected against username collisions during
+LDAP account mapping; LDAP authentication falls back to local password
+authentication for these accounts. This intentionally disallows implicit
+LDAP takeover of a local account, including the recovery administrator.
+Use a distinct directory identity for LDAP accounts.
+
+The CLI reset is available even if a stored secret cannot be decrypted.
+
+### Relay settings
+
+The existing native ID server control owns the configured relay list; it is not duplicated in the product settings catalog. The public builder relay prefill remains separately editable. See [deployment relay configuration](../docs/DEPLOYMENT.md#relay-configuration) for the single-endpoint fallback and compatibility behavior.
