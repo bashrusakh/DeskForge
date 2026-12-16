@@ -559,11 +559,22 @@ def verify_server_commands(browser):
         entries = {"blocklist": ["192.0.2.10", "192.0.2.11"], "blacklist": []}
         writes = []
         fail_reads = [False]
+        pending = []
+        hold = []
+
+        def release(data):
+            require(len(pending) == 1, "refresh was not held")
+            route = pending.pop()
+            route.fulfill(json={"code": 0, "data": data})
 
         def commands_api(route):
             payload = route.request.post_data_json
             cmd = payload["cmd"]
             option = payload.get("option", "")
+            if cmd in hold:
+                hold.remove(cmd)
+                pending.append(route)
+                return
             if cmd == "h":
                 result = "must-login\nalways-use-relay"
             elif cmd == "rsc":
@@ -598,6 +609,14 @@ def verify_server_commands(browser):
         page = context.new_page()
         pageerrors = []
         page.on("pageerror", lambda error: pageerrors.append(str(error)))
+
+        def wait_pending():
+            for _ in range(100):
+                if pending:
+                    break
+                page.wait_for_timeout(10)
+            require(len(pending) == 1, "refresh was not held")
+
         page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
         controls = page.locator(".server-control-page")
         blocked = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Blocked IPs"))
@@ -605,39 +624,228 @@ def verify_server_commands(browser):
         expect(blocked.locator(".command-ip-list li")).to_have_count(2)
         expect(limited.get_by_text("No entries", exact=True)).to_be_visible()
         expect(controls.locator(".command-panel .data-table")).to_contain_text("192.0.2.10")
-        blocked.get_by_role("button", name="Clear list").click()
-        page.locator(".el-message-box__btns").get_by_role("button", name="Cancel").click()
+        expect(controls.get_by_role("heading", name="Server Commands", level=1)).to_be_visible()
+        expect(blocked.get_by_role("heading", name="Blocked IPs", level=2)).to_be_visible()
+        expect(controls.get_by_role("textbox", name="Relay servers")).to_have_value("relay.example:21117")
+        runtime_alert = controls.locator(".command-runtime-alert")
+        expect(runtime_alert).to_have_class(re.compile(r"\bel-alert--warning\b"))
+        expect(runtime_alert.locator(".el-alert__title")).to_contain_text("Changes are sent to the running server")
+
+        refresh = blocked.get_by_role("button", name="Refresh")
+        add = blocked.get_by_role("button", name="Add", exact=True)
+        bulk_delete = blocked.get_by_role("button", name="Delete", exact=True)
+        clear = blocked.get_by_role("button", name="Clear list")
+        hold.append("blocklist")
+        refresh.focus()
+        page.keyboard.press("Enter")
+        expect(refresh).to_be_disabled()
+        wait_pending()
+        for control in (refresh, add, bulk_delete, clear,
+                        blocked.get_by_role("button", name="Delete: 192.0.2.10", exact=True)):
+            expect(control).to_be_disabled()
+        release("\n".join(entries["blocklist"]))
+        expect(refresh).to_be_enabled()
+        expect(add).to_be_enabled()
+        expect(clear).to_be_enabled()
+        expect(refresh).to_be_focused()
+
+        limited_refresh = limited.get_by_role("button", name="Refresh")
+        limited_add = limited.get_by_role("button", name="Add", exact=True)
+        hold.append("blacklist")
+        limited_refresh.focus()
+        page.keyboard.press("Enter")
+        expect(limited_refresh).to_be_disabled()
+        wait_pending()
+        expect(limited_add).to_be_disabled()
+        release("")
+        expect(limited_add).to_be_enabled()
+        expect(limited_refresh).to_be_focused()
+
+        usage = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Usage"))
+        usage_refresh = usage.get_by_role("button", name="Refresh")
+        hold.append("u")
+        usage_refresh.focus()
+        page.keyboard.press("Enter")
+        expect(usage_refresh).to_be_disabled()
+        wait_pending()
+        release("192.0.2.10 1 2 3 4 5")
+        expect(usage_refresh).to_be_enabled()
+        expect(usage_refresh).to_be_focused()
+
+        clear.focus()
+        page.keyboard.press("Enter")
+        clear_dialog = page.get_by_role("dialog", name="Clear list")
+        expect(clear_dialog).to_be_visible()
+        clear_dialog.get_by_role("button", name="Cancel").click()
         require(not writes, "cancel sent a destructive command")
-        blocked.get_by_role("button", name="Add", exact=True).click()
-        dialog = page.get_by_role("dialog")
+        add.click()
+        dialog = page.get_by_role("dialog", name="Add: Blocked IPs")
+        expect(dialog).to_be_visible()
         dialog.get_by_role("textbox").fill("192.0.2.12|192.0.2.13")
         dialog.get_by_role("button", name="Confirm").click()
         expect(blocked.locator(".command-ip-list li")).to_have_count(4)
         require(writes[-1]["option"] == "192.0.2.12|192.0.2.13", "multi-IP payload changed")
-        blocked.get_by_role("button", name="Delete: 192.0.2.12", exact=True).click()
+        row_delete = blocked.get_by_role("button", name="Delete: 192.0.2.12", exact=True)
+        row_delete.focus()
+        page.keyboard.press("Enter")
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_role("textbox", name="IP")).to_have_value("192.0.2.12")
         dialog.get_by_role("button", name="Confirm").click()
         expect(blocked.locator(".command-ip-list li")).to_have_count(3)
         require(writes[-1]["option"] == "192.0.2.12", "row deletion changed payload")
+        expect(refresh).to_be_focused()
         fail_reads[0] = True
-        blocked.get_by_role("button", name="Refresh").click()
+        refresh.focus()
+        page.keyboard.press("Enter")
         expect(blocked.get_by_role("alert")).to_contain_text("Refresh failed")
         expect(blocked.locator(".command-ip-list li")).to_have_count(3)
-        expect(blocked.get_by_role("button", name="Clear list")).to_be_disabled()
+        expect(clear).to_be_disabled()
+        expect(refresh).to_be_focused()
         fail_reads[0] = False
-        blocked.get_by_role("button", name="Refresh").click()
-        expect(blocked.get_by_role("button", name="Clear list")).to_be_enabled()
-        blocked.get_by_role("button", name="Clear list").click()
-        page.locator(".el-message-box__btns").get_by_role("button", name="Clear list").click()
+        refresh.focus()
+        page.keyboard.press("Enter")
+        expect(clear).to_be_enabled()
+        clear.focus()
+        page.keyboard.press("Enter")
+        clear_dialog = page.get_by_role("dialog", name="Clear list")
+        expect(clear_dialog).to_be_visible()
+        clear_dialog.get_by_role("button", name="Clear list").click()
         expect(blocked.get_by_text("No entries", exact=True)).to_be_visible()
         require(writes[-1]["option"] == "all", "clear payload changed")
+        expect(clear).to_be_disabled()
+        expect(refresh).to_be_focused()
         controls.get_by_role("tab", name="Advanced").click()
         expect(controls.get_by_text("Command catalog", exact=True)).to_be_visible()
         controls.get_by_role("tab", name="Simple").click()
         expect(blocked.get_by_text("No entries", exact=True)).to_be_visible()
         require(not pageerrors, f"pageerror during server commands: {pageerrors}")
     print("PASS server commands grouping, list readback, failure and confirmation", flush=True)
+
+
+CONTRAST_JS = r"""
+(el) => {
+  const parse = value => {
+    const text = (value || '').trim()
+    const rgb = text.match(/^rgba?\(([^)]+)\)$/)
+    if (rgb) { const p = rgb[1].split(/[,\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1] }
+    const srgb = text.match(/^color\(srgb\s+([^)]+)\)$/)
+    if (!srgb) throw new Error('unsupported color: ' + text)
+    const p = srgb[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+    return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]
+  }
+  const over = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3])).concat(1)
+  const background = node => {
+    const layers = []
+    for (let n = node; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c) }
+    let out = over(parse(getComputedStyle(document.body).backgroundColor), [255, 255, 255, 1])
+    for (let i = layers.length - 1; i >= 0; i--) out = over(layers[i], out)
+    return out
+  }
+  const luminance = c => {
+    const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+  }
+  const cs = getComputedStyle(el), fg = parse(cs.color), bg = background(el)
+  const text = fg[3] < 1 ? over(fg, bg) : fg, a = luminance(text), b = luminance(bg)
+  return { ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), fg: cs.color, bg: `rgb(${bg.slice(0, 3).map(v => Math.round(v)).join(', ')})` }
+}
+"""
+
+
+def contrast(locator):
+    return locator.evaluate(CONTRAST_JS)
+
+
+def require_contrast(measurement, label):
+    require(measurement["ratio"] >= 4.5, f"{label} contrast {measurement['ratio']:.2f}:1 ({measurement['fg']} on {measurement['bg']})")
+    return measurement["ratio"]
+
+
+def check_contrast_states(page, locator, label):
+    locator.scroll_into_view_if_needed()
+    ratios = [require_contrast(contrast(locator), label + " default")]
+    locator.hover()
+    page.wait_for_timeout(150)
+    ratios.append(require_contrast(contrast(locator), label + " hover"))
+    box = locator.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(150)
+    try:
+        ratios.append(require_contrast(contrast(locator), label + " active"))
+    finally:
+        page.mouse.move(2, 2)
+        page.mouse.up()
+    page.wait_for_timeout(150)
+    locator.focus()
+    page.wait_for_timeout(20)
+    ratios.append(require_contrast(contrast(locator), label + " focus"))
+    return min(ratios)
+
+
+def verify_server_ui_contrast(browser):
+    summary = {}
+    for theme in ("light", "dark"):
+        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
+            context.set_default_timeout(20000)
+            settings = product_fixture()
+            title_row = next(row for row in settings["settings"] if row["name"] == "admin.title")
+            title_row.update(desired="Changed title", desired_source="override", saved=True, pending=True)
+            entries = {"blocklist": ["192.0.2.10", "192.0.2.11"], "blacklist": []}
+
+            def api(route):
+                path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+                if path == "config/product_settings":
+                    route.fulfill(json={"code": 0, "data": settings})
+                elif path == "rustdesk/cmdList":
+                    route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
+                elif path == "rustdesk/sendCmd":
+                    cmd = route.request.post_data_json["cmd"]
+                    values = {
+                        "h": "must-login\nalways-use-relay",
+                        "rsc": '{"servers":["relay.example:21117"],"locked":false}',
+                        "aur": "ALWAYS_USE_RELAY: false",
+                        "ml": "MUST_LOGIN: true",
+                        "u": "192.0.2.10 1 2 3 4 5",
+                    }
+                    if cmd in entries:
+                        values[cmd] = "\n".join(entries[cmd])
+                    route.fulfill(json={"code": 0, "data": values[cmd]})
+                else:
+                    mock_sidebar_api(route, swagger=1, web_client=1)
+
+            context.route("**/api/admin/**", api)
+            context.add_init_script(
+                "localStorage.setItem('access_token', 'sidebar-test-token');"
+                "localStorage.setItem('lang', 'en');"
+                f"localStorage.setItem('theme-mode', '{theme}')")
+            page = context.new_page()
+            pageerrors = []
+            page.on("pageerror", lambda error: pageerrors.append(str(error)))
+            page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+            controls = page.locator(".server-control-page")
+            blocked = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Blocked IPs"))
+            expect(blocked.locator(".command-ip-list li")).to_have_count(2)
+            page.wait_for_load_state("networkidle")
+            alert = controls.locator(".command-runtime-alert")
+            require("el-alert--warning" in (alert.get_attribute("class") or ""),
+                    f"{theme}: runtime alert lost warning semantics")
+            measured = {
+                "alert": require_contrast(contrast(alert.locator(".el-alert__title")),
+                                          f"{theme} runtime alert"),
+            }
+            solid = blocked.locator("button.el-button--danger:not(.is-plain):not(.is-text)")
+            plain = blocked.get_by_role("button", name="Clear list")
+            row_danger = blocked.get_by_role("button", name="Delete: 192.0.2.10", exact=True)
+            for label, locator in (("solid delete", solid), ("clear list", plain), ("row delete", row_danger)):
+                measured[label] = check_contrast_states(page, locator, f"{theme} {label}")
+            page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
+            tag = page.locator(".product-settings .el-tag--warning")
+            expect(tag).to_be_visible()
+            measured["pending tag"] = require_contrast(contrast(tag), f"{theme} pending tag")
+            require(not pageerrors, f"pageerror during {theme} contrast checks: {pageerrors}")
+            summary[theme] = {key: round(value, 2) for key, value in measured.items()}
+    print(f"PASS server UI computed contrast {summary}", flush=True)
 
 
 def main():
@@ -695,6 +903,7 @@ def main():
         verify_refresh_stability(browser)
         verify_product_settings(browser)
         verify_server_commands(browser)
+        verify_server_ui_contrast(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)
 

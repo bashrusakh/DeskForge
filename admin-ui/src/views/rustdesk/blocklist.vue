@@ -2,10 +2,10 @@
   <section class="command-panel">
     <div class="command-panel-actions">
       <div class="card-header">
-        <h3 class="card-title">{{ T('CommandBlocklist') }}</h3>
+        <h2 class="card-title">{{ T('CommandBlocklist') }}</h2>
         <details class="command-details"><summary :aria-label="T('CommandBlocklist') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">BLOCK_LIST</span></details>
       </div>
-      <el-button :loading="loading" :disabled="!canSend || busy || loading" @click="getList">{{ T('Refresh') }}</el-button>
+      <el-button ref="refreshButton" :loading="loading" :disabled="!canSend || busy || loading" @click="refresh">{{ T('Refresh') }}</el-button>
     </div>
     <p>{{ T('CommandBlocklistHelp') }}</p>
     <el-form :disabled="!canSend || busy || loading" @submit.prevent>
@@ -18,16 +18,16 @@
           <ul v-if="canSend && form.list.length">
             <li v-for="(ip, index) in form.list" :key="index">
               <code>{{ ip }}</code>
-              <el-button type="danger" text size="small" :disabled="failed || !loaded || busy || loading"
+              <el-button type="danger" text size="small" :disabled="actionsDisabled"
                          :aria-label="T('Delete') + ': ' + ip" @click="showForm('delete', ip)">{{ T('Delete') }}</el-button>
             </li>
           </ul>
         </div>
       </el-form-item>
       <el-form-item>
-        <el-button :disabled="!loaded || failed" @click="showForm('add')" type="primary">{{ T('Add') }}</el-button>
-        <el-button :disabled="!loaded || failed || !form.list.length" @click="showForm('delete')" type="danger">{{ T('Delete') }}</el-button>
-        <el-button :disabled="!loaded || failed || !form.list.length" type="danger" plain @click="clearList">{{ T('CommandClearList') }}</el-button>
+        <el-button ref="addButton" :disabled="actionsDisabled" @click="showForm('add')" type="primary">{{ T('Add') }}</el-button>
+        <el-button :disabled="actionsDisabled || !form.list.length" @click="showForm('delete')" type="danger">{{ T('Delete') }}</el-button>
+        <el-button :disabled="actionsDisabled || !form.list.length" type="danger" plain @click="clearList">{{ T('CommandClearList') }}</el-button>
       </el-form-item>
     </el-form>
     <app-dialog
@@ -48,7 +48,7 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
-  import { reactive, ref, watch } from 'vue'
+  import { computed, nextTick, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
@@ -62,6 +62,9 @@
   const loading = ref(false)
   const loaded = ref(false)
   const failed = ref(false)
+  const refreshButton = ref(null)
+  const addButton = ref(null)
+  const actionsDisabled = computed(() => !props.canSend || loading.value || busy.value || !loaded.value || failed.value)
   let generation = 0
   const form = reactive({
     get_cmd: 'blocklist',
@@ -94,13 +97,28 @@
       if (current !== generation && props.canSend && !busy.value) getList()
     }
   }
+  const focusRemainingControl = async () => {
+    await nextTick()
+    if (document.activeElement !== document.body) return
+    for (const target of [refreshButton.value, addButton.value]) {
+      const el = target?.$el || target
+      if (el && !el.disabled) { el.focus(); return }
+    }
+  }
+  const refresh = async (event) => {
+    if (!props.canSend || loading.value || busy.value) return
+    const initiatedWithFocus = event?.currentTarget === document.activeElement
+    await getList()
+    if (initiatedWithFocus) await focusRemainingControl()
+  }
   const showForm = (type, ip = '') => {
+    if (actionsDisabled.value) return
     form.form_visible = true
     form.form_input = ip
     form.form_type = type
   }
   const mutate = async (cmd, option) => {
-    if (!props.canSend || busy.value || loading.value || !loaded.value || failed.value || !option) return
+    if (actionsDisabled.value || !option) return
     busy.value = true
     const current = generation
     try {
@@ -118,6 +136,7 @@
       busy.value = false
       if (current !== generation && props.canSend) getList()
     }
+    if (!form.form_visible) await focusRemainingControl()
   }
   const submit = cmd => {
     const option = form.form_input.trim()
@@ -130,9 +149,9 @@
   const add = () => submit(form.add_cmd)
   const remove = () => submit(form.remove_cmd)
   const clearList = async () => {
-    if (!props.canSend || busy.value || loading.value) return
+    if (actionsDisabled.value) return
     const confirmed = await ElMessageBox.confirm(T('CommandClearListConfirm', { list: T('CommandBlocklist') }), {
-      type: 'warning', confirmButtonText: T('CommandClearList'), cancelButtonText: T('Cancel'),
+      type: 'warning', title: T('CommandClearList'), confirmButtonText: T('CommandClearList'), cancelButtonText: T('Cancel'),
     }).catch(() => false)
     if (confirmed) await mutate(form.remove_cmd, 'all')
   }

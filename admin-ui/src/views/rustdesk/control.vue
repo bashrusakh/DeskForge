@@ -17,7 +17,7 @@
         class="server-command-tabs"
     >
       <el-tab-pane :label="T('Simple')" name="Simple">
-        <el-alert type="info" :closable="false" show-icon class="mb-15" :title="T('CommandRuntimeHelp')" />
+        <el-alert type="warning" :closable="false" show-icon class="mb-15 command-runtime-alert" :title="T('CommandRuntimeHelp')" />
         <div class="command-groups" :aria-busy="checkingCapabilities">
           <page-section :title="T('CommandConnectionPolicies')">
             <div class="command-policies">
@@ -446,6 +446,44 @@
   .el-form-item { margin-bottom: 10px; min-width: 0; }
   .el-form-item:last-child { margin-bottom: 0; }
   .el-button + .el-button { margin-left: 0; }
+  .el-button--danger:not(.is-plain):not(.is-text) {
+    --el-button-text-color: var(--color-surface);
+    --el-button-bg-color: var(--color-danger);
+    --el-button-border-color: var(--color-danger);
+    --el-button-hover-text-color: var(--color-surface);
+    --el-button-hover-bg-color: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+    --el-button-hover-border-color: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+    --el-button-active-text-color: var(--color-surface);
+    --el-button-active-bg-color: color-mix(in srgb, var(--color-danger) 75%, var(--color-text));
+    --el-button-active-border-color: color-mix(in srgb, var(--color-danger) 75%, var(--color-text));
+    --el-button-outline-color: var(--color-danger);
+  }
+  .el-button--danger.is-plain {
+    --el-button-text-color: var(--color-danger);
+    --el-button-bg-color: var(--color-surface);
+    --el-button-border-color: var(--color-danger);
+    --el-button-hover-text-color: var(--color-surface);
+    --el-button-hover-bg-color: var(--color-danger);
+    --el-button-hover-border-color: var(--color-danger);
+    --el-button-active-text-color: var(--color-surface);
+    --el-button-active-bg-color: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+    --el-button-active-border-color: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+    --el-button-outline-color: var(--color-danger);
+  }
+  .el-button--danger.is-text {
+    --el-button-text-color: var(--color-danger);
+    --el-button-hover-text-color: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
+    --el-button-active-text-color: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
+    --el-button-outline-color: var(--color-danger);
+  }
+  .el-button--danger.is-text:not(.is-disabled):hover {
+    color: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
+    background-color: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
+  }
+  .el-button--danger.is-text:not(.is-disabled):active {
+    color: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
+    background-color: color-mix(in srgb, var(--color-danger) 14%, var(--color-surface));
+  }
   .data-table { width: 100%; min-width: 0; }
   .command-toggle-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .command-toggle-form .el-form-item { margin: 0; }
@@ -489,6 +527,16 @@
 
 .command-target-alert {
   margin-bottom: 16px;
+}
+
+.command-runtime-alert.el-alert--warning {
+  --el-alert-bg-color: var(--color-warning-soft);
+  background-color: var(--color-warning-soft);
+  color: var(--color-text);
+}
+.command-runtime-alert.el-alert--warning :deep(.el-alert__icon),
+.command-runtime-alert.el-alert--warning :deep(.el-alert__title) {
+  color: var(--color-text);
 }
 
 .command-result-wrap {

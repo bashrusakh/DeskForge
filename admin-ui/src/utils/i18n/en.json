@@ -365,9 +365,6 @@
   "OperationSuccess": {
     "One": "Operation Success"
   },
-  "RuntimeSettingsWarning": {
-    "One": "These settings are applied at runtime only and reset to defaults on server restart — they are not persisted to disk."
-  },
   "PeerImportSummary": {
     "One": "CSV records: {total}; imported: {ok}; skipped: {skipped}; not confirmed: {failed}."
   },
@@ -1659,12 +1656,6 @@
   },
   "CommandPageHelp": {
     "One": "Operate ID and relay server controls."
-  },
-  "CommandSimpleTitle": {
-    "One": "Common controls"
-  },
-  "CommandSimpleHelp": {
-    "One": "Available controls for runtime server settings."
   },
   "CommandAdvancedTitle": {
     "One": "Advanced commands"

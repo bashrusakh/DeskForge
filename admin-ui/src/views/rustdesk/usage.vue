@@ -2,10 +2,10 @@
   <section class="command-panel">
     <div class="command-panel-actions">
       <div class="card-header">
-        <h3 class="card-title">{{ T('CommandUsage') }}</h3>
+        <h2 class="card-title">{{ T('CommandUsage') }}</h2>
         <details class="command-details"><summary :aria-label="T('CommandUsage') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">USAGE</span></details>
       </div>
-      <el-button :loading="loading" :disabled="!canSend || loading" @click="getList">{{ T('Refresh') }}</el-button>
+      <el-button ref="refreshButton" :loading="loading" :disabled="!canSend || loading" @click="refresh">{{ T('Refresh') }}</el-button>
     </div>
     <p v-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
     <p v-else-if="failed" role="alert">{{ T(loaded ? 'CommandStaleList' : 'FailedToLoad') }}</p>
@@ -33,7 +33,7 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
-  import { reactive, ref, watch } from 'vue'
+  import { nextTick, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
@@ -45,6 +45,7 @@
   const loading = ref(false)
   const failed = ref(false)
   const loaded = ref(false)
+  const refreshButton = ref(null)
   let generation = 0
   const form = reactive({
     get_cmd: 'u',
@@ -79,6 +80,15 @@
       loading.value = false
       if (current !== generation && props.canSend) getList()
     }
+  }
+  const refresh = async (event) => {
+    if (!props.canSend || loading.value) return
+    const initiatedWithFocus = event?.currentTarget === document.activeElement
+    await getList()
+    if (!initiatedWithFocus) return
+    await nextTick()
+    const el = refreshButton.value?.$el || refreshButton.value
+    if (document.activeElement === document.body && el && !el.disabled) el.focus()
   }
   watch(() => props.canSend, (v) => {
     generation++

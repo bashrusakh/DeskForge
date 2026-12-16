@@ -389,6 +389,14 @@ async function probeGateway () {
 .setting-buttons :deep(.el-button + .el-button), .product-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .setting-label { font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
 .setting-hint { color: var(--color-muted); font-size: var(--font-size-secondary); overflow-wrap: anywhere; }
+.product-settings :deep(.el-tag--warning) {
+  --el-tag-text-color: var(--color-text);
+  --el-tag-bg-color: var(--color-warning-soft);
+  --el-tag-border-color: var(--color-warning);
+  color: var(--color-text);
+  background-color: var(--color-warning-soft);
+  border-color: var(--color-warning);
+}
 .setting-details { color: var(--color-muted); font-size: var(--font-size-secondary); max-width: 100%; }
 .setting-details > summary, .settings-mapping > summary { cursor: pointer; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
 .setting-details > span { display: block; margin-top: 4px; }

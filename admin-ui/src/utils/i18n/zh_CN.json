@@ -368,9 +368,6 @@
   "OperationSuccess": {
     "One": "操作成功"
   },
-  "RuntimeSettingsWarning": {
-    "One": "这些设置仅在运行时生效，服务器重启后将重置为默认值，不会持久化到磁盘。"
-  },
   "PeerImportSummary": {
     "One": "CSV 记录：{total}；已导入：{ok}；已跳过：{skipped}；未确认：{failed}。"
   },
@@ -1354,12 +1351,6 @@
   },
   "CommandPageHelp": {
     "One": "操作 ID 和中继服务器。"
-  },
-  "CommandSimpleTitle": {
-    "One": "常用操作"
-  },
-  "CommandSimpleHelp": {
-    "One": "运行时服务器设置。"
   },
   "CommandAdvancedTitle": {
     "One": "高级命令"

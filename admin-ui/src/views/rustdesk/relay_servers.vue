@@ -1,7 +1,7 @@
 <template>
   <section class="command-panel">
     <div class="card-header">
-      <h3 class="card-title">{{ T('CommandRelayServers') }}</h3>
+      <h2 class="card-title">{{ T('CommandRelayServers') }}</h2>
       <details class="command-details"><summary :aria-label="T('CommandRelayServers') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">RELAY</span></details>
     </div>
     <p>{{ T('CommandRelayServersHelp') }}</p>
@@ -10,7 +10,7 @@
     <p v-else-if="unavailable" role="status">{{ T('CommandRelayConfigUnavailable') }}</p>
     <el-form :disabled="!canSend || saving || loading" @submit.prevent="save">
       <el-form-item>
-        <el-input v-model="form.option" :disabled="locked || !ready"></el-input>
+        <el-input v-model="form.option" :disabled="locked || !ready" :aria-label="T('CommandRelayServers')"></el-input>
       </el-form-item>
       <el-form-item>
         <el-button :loading="loading" @click="get">{{ T('Refresh') }}</el-button>

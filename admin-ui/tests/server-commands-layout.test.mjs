@@ -26,9 +26,14 @@ test('simple command panels disclose technical names and render readable IP list
   for (const file of ['relay_servers', 'RuntimeToggle', 'usage', 'blocklist', 'blacklist']) {
     const markup = src('views/rustdesk/' + file + '.vue')
     assert.match(markup, /<section class="command-panel">/)
-    assert.match(markup, /<h3 class="card-title">/)
+    assert.match(markup, /<h2 class="card-title">/)
+    assert.doesNotMatch(markup, /<h3\b/)
     assert.match(markup, /<details class="command-details"><summary\b/)
   }
+  const toggle = src('views/rustdesk/RuntimeToggle.vue')
+  assert.match(toggle, /<\/details>\s*<\/div>\s*<p>\{\{ T\(name === 'MUST_LOGIN' \? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp'\) \}\}<\/p>/)
+  assert.doesNotMatch(toggle, /<details class="command-details">[^\n]*Help[^\n]*<\/details>/)
+  assert.match(src('views/rustdesk/relay_servers.vue'), /<el-input v-model="form\.option"[^>]*:aria-label="T\('CommandRelayServers'\)"/)
   for (const file of ['blocklist', 'blacklist']) {
     const markup = src('views/rustdesk/' + file + '.vue')
     assert.match(markup, /<li v-for="\(ip, index\) in form.list"/)
@@ -98,7 +103,40 @@ test('command capability gates and destructive confirmations remain wired', () =
     const text = src(path)
     assert.match(text, /CommandClearListConfirm/, path)
     assert.match(text, /CommandClearList'/, path)
+    assert.match(text, /title:\s*T\('CommandClearList'\)/, path)
     assert.match(text, /mutate\(form\.remove_cmd, 'all'\)/, path)
   }
   assert.equal(count(src('views/rustdesk/blocklist.vue'), /form\.remove_cmd, 'all'/g), 1)
+})
+
+test('IP-list mutation controls share the loading and busy gate and restore focus', () => {
+  for (const path of ['views/rustdesk/blocklist.vue', 'views/rustdesk/blacklist.vue']) {
+    const text = src(path)
+    assert.match(text, /const actionsDisabled = computed\(\(\) => !props\.canSend \|\| loading\.value \|\| busy\.value \|\| !loaded\.value \|\| failed\.value\)/, path)
+    assert.equal(count(text, /:disabled="actionsDisabled"/g), 2, path)
+    assert.equal(count(text, /:disabled="actionsDisabled \|\| !form\.list\.length"/g), 2, path)
+    assert.match(text, /if \(actionsDisabled\.value \|\| !option\) return/, path)
+    assert.match(text, /ref="refreshButton"[^>]*@click="refresh"/, path)
+    assert.match(text, /const initiatedWithFocus = event\?\.currentTarget === document\.activeElement/, path)
+    assert.match(text, /if \(!form\.form_visible\) await focusRemainingControl\(\)/, path)
+  }
+  const usage = src('views/rustdesk/usage.vue')
+  assert.match(usage, /<el-button ref="refreshButton" :loading="loading" :disabled="!canSend \|\| loading" @click="refresh">/)
+  assert.match(usage, /const initiatedWithFocus = event\?\.currentTarget === document\.activeElement/)
+  assert.match(usage, /if \(document\.activeElement === document\.body && el && !el\.disabled\) el\.focus\(\)/)
+})
+
+test('changed command and settings surfaces override failing Element Plus tokens', () => {
+  const control = src('views/rustdesk/control.vue')
+  assert.match(control, /<el-alert type="warning"[^>]*class="mb-15 command-runtime-alert"/)
+  assert.match(rule(control, '.command-runtime-alert.el-alert--warning'), /--el-alert-bg-color:\s*var\(--color-warning-soft\)/)
+  assert.match(rule(control, '.command-runtime-alert.el-alert--warning'), /color:\s*var\(--color-text\)/)
+  assert.match(rule(control, '.el-button--danger:not(.is-plain):not(.is-text)'), /--el-button-text-color:\s*var\(--color-surface\)/)
+  assert.match(rule(control, '.el-button--danger:not(.is-plain):not(.is-text)'), /--el-button-bg-color:\s*var\(--color-danger\)/)
+  assert.match(rule(control, '.el-button--danger.is-plain'), /--el-button-text-color:\s*var\(--color-danger\)/)
+  assert.match(rule(control, '.el-button--danger.is-plain'), /--el-button-bg-color:\s*var\(--color-surface\)/)
+  assert.match(rule(control, '.el-button--danger.is-text'), /--el-button-text-color:\s*var\(--color-danger\)/)
+  const editor = src('views/server/ProductSettingsEditor.vue')
+  assert.match(rule(editor, '.product-settings :deep(.el-tag--warning)'), /--el-tag-text-color:\s*var\(--color-text\)/)
+  assert.match(rule(editor, '.product-settings :deep(.el-tag--warning)'), /--el-tag-bg-color:\s*var\(--color-warning-soft\)/)
 })
