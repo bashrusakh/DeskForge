@@ -71,6 +71,7 @@
       </div>
     </section>
 
+
     <div class="dashboard-activity">
       <relay-activity :health="health" />
       <el-card shadow="never" class="login-card">
@@ -181,6 +182,26 @@ export default defineComponent({
 
 <style scoped lang="scss">
 .dashboard {
+  .presence-card {
+    margin-bottom: 16px;
+  }
+
+  .presence-card h2 {
+    margin: 0 0 4px;
+    font-size: 16px;
+  }
+
+  .presence-card > p {
+    margin: 0 0 12px;
+    color: var(--color-muted);
+  }
+
+  .presence-snapshot {
+    margin: 12px 0 0;
+    color: var(--color-muted);
+    overflow-wrap: anywhere;
+  }
+
   .quick-connect-card {
     --el-card-padding: 14px 16px;
     margin-bottom: 16px;

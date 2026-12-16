@@ -59,11 +59,6 @@ func latestVersion(t *testing.T, db *gorm.DB) uint {
 func TestDatabaseVersionIncludesPeerProjection(t *testing.T) {
 	if peerProjectionMigrationVersion > DatabaseVersion {
 		t.Fatalf("DatabaseVersion = %d, peer projection version = %d; projection must be included", DatabaseVersion, peerProjectionMigrationVersion)
-		t.Fatalf(
-			"DatabaseVersion = %d, peer projection version = %d; want 293 with the projection gated at 288",
-			DatabaseVersion, peerProjectionMigrationVersion,
-		)
->>>>>>> 63c4fd97 (server: unify presence and device catalog)
 	}
 }
 
@@ -328,11 +323,11 @@ func TestMigration296AddsLastSysinfoAtOnUpgradeFrom295(t *testing.T) {
 // Migration 292 is an addition only: an install recorded at 291 gains the
 // derived HBBS presence fields with the zero default and the presence snapshot
 // singleton table, keeps its rows, and does not rerun the 288 projection.
-func TestMigration292AddsPresenceOnUpgradeFrom291(t *testing.T) {
+func TestMigration299AddsPresenceOnUpgradeFrom298(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-292.db")), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-299.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -346,13 +341,13 @@ func TestMigration292AddsPresenceOnUpgradeFrom291(t *testing.T) {
 	if err := db.Create(&peer).Error; err != nil {
 		t.Fatalf("seed peer: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: 291}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 298}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
-	// A recorded 291 install predates the presence fields and the singleton.
+	// A recorded 298 install predates the presence fields and the singleton.
 	for _, column := range []string{"hbbs_online", "last_hbbs_seen"} {
 		if err := db.Migrator().DropColumn(&model.Peer{}, column); err != nil {
-			t.Fatalf("simulate the 291 schema (%s): %v", column, err)
+			t.Fatalf("simulate the 298 schema (%s): %v", column, err)
 		}
 		if db.Migrator().HasColumn(&model.Peer{}, column) {
 			t.Fatalf("%s still present after drop; the test would not prove the migration", column)
@@ -364,11 +359,11 @@ func TestMigration292AddsPresenceOnUpgradeFrom291(t *testing.T) {
 	}
 	for _, column := range []string{"hbbs_online", "last_hbbs_seen"} {
 		if !db.Migrator().HasColumn(&model.Peer{}, column) {
-			t.Fatalf("migration 292 did not add peers.%s", column)
+			t.Fatalf("migration 299 did not add peers.%s", column)
 		}
 	}
 	if !db.Migrator().HasTable(&model.PresenceSnapshot{}) {
-		t.Fatal("migration 292 did not create the presence snapshot table")
+		t.Fatal("migration 299 did not create the presence snapshot table")
 	}
 	var saved model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
@@ -379,7 +374,7 @@ func TestMigration292AddsPresenceOnUpgradeFrom291(t *testing.T) {
 		t.Fatalf("peer after migration = %+v, want the existing row with unknown presence", saved)
 	}
 	if source.calls != 0 {
-		t.Fatalf("registration source called %d times on 291 -> 292", source.calls)
+		t.Fatalf("registration source called %d times on 298 -> 299", source.calls)
 	}
 	if got := latestVersion(t, db); got != DatabaseVersion {
 		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
@@ -389,11 +384,11 @@ func TestMigration292AddsPresenceOnUpgradeFrom291(t *testing.T) {
 // Migration 293 is an addition only: an install recorded at 292 gains the HBBS
 // status projection with NULL/zero defaults, keeps its rows, and does not rerun
 // the 288 projection.
-func TestMigration293AddsHbbsStatusOnUpgradeFrom292(t *testing.T) {
+func TestMigration300AddsHbbsStatusOnUpgradeFrom299(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-293.db")), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-300.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -407,13 +402,13 @@ func TestMigration293AddsHbbsStatusOnUpgradeFrom292(t *testing.T) {
 	if err := db.Create(&peer).Error; err != nil {
 		t.Fatalf("seed peer: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: 292}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 299}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
-	// A recorded 292 install predates the status projection.
+	// A recorded 299 install predates the status projection.
 	for _, column := range []string{"hbbs_status", "hbbs_status_at"} {
 		if err := db.Migrator().DropColumn(&model.Peer{}, column); err != nil {
-			t.Fatalf("simulate the 292 schema (%s): %v", column, err)
+			t.Fatalf("simulate the 299 schema (%s): %v", column, err)
 		}
 		if db.Migrator().HasColumn(&model.Peer{}, column) {
 			t.Fatalf("%s still present after drop; the test would not prove the migration", column)
@@ -425,7 +420,7 @@ func TestMigration293AddsHbbsStatusOnUpgradeFrom292(t *testing.T) {
 	}
 	for _, column := range []string{"hbbs_status", "hbbs_status_at"} {
 		if !db.Migrator().HasColumn(&model.Peer{}, column) {
-			t.Fatalf("migration 293 did not add peers.%s", column)
+			t.Fatalf("migration 300 did not add peers.%s", column)
 		}
 	}
 	var saved model.Peer
@@ -437,7 +432,7 @@ func TestMigration293AddsHbbsStatusOnUpgradeFrom292(t *testing.T) {
 		t.Fatalf("peer after migration = %+v, want the existing row with unknown status", saved)
 	}
 	if source.calls != 0 {
-		t.Fatalf("registration source called %d times on 292 -> 293", source.calls)
+		t.Fatalf("registration source called %d times on 299 -> 300", source.calls)
 	}
 	if got := latestVersion(t, db); got != DatabaseVersion {
 		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)

@@ -307,7 +307,7 @@ impl PeerMap {
                 w.info = info;
                 w.socket_addr = addr;
                 w.last_reg_time = Instant::now();
-                self.touch_last_seen(id, w).await;
+                self.touch_last_seen(id, &mut w).await;
                 OK
             }
             Ok(database::InsertPeerOutcome::IdExists) => {
@@ -1784,7 +1784,7 @@ mod tests {
         assert_eq!(stored_last_seen(&pm).await, stored + 31);
 
         // A placeholder has no persisted registration to touch.
-        let placeholder = pm.get_or("987654321").await;
+        let placeholder = pm.get_or("987654321").await.unwrap();
         {
             let mut p = placeholder.write().await;
             assert!(
@@ -1805,12 +1805,13 @@ mod tests {
         assert_eq!(
             pm.update_pk(
                 "123456789".to_owned(),
-                peer.clone(),
+                &peer,
                 "127.0.0.1:1001".parse().unwrap(),
                 uuid,
                 pk,
                 "127.0.0.1".to_owned(),
                 &FakePolicy::unmanaged(),
+                peer.read().await.socket_addr,
             )
             .await,
             register_pk_response::Result::OK

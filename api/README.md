@@ -542,28 +542,6 @@ Migration 292 adds the derived HBBS presence fields `peers.hbbs_online` and
 unknown until the next projection sync. Migration
 291 adds the `server_audits` table for server-observed audit; it is a new table
 only with no data transform (see [Server-observed audit](#server-observed-audit)).
-Migration
-290 adds audit correlation and deduplication columns to `audit_conns` and
-`audit_files` (`registration_guid`, `source`, `nonce`, `conn_audit_ref`, `conn_id`
-on `audit_files`, and a unique `dedup_key`); it is a column addition only with no
-data transform, old rows keep a NULL `registration_guid` and are never rewritten
-or backfilled. The `source` column default labels those legacy rows as client
-reports, which is truthful because these tables were written only by the client
-audit endpoints. Migration
-289 adds `peers.last_sysinfo_at`, the unix seconds of the last accepted
-`/api/sysinfo` inventory report; it is a column addition only with no data
-transform, and the 288 projection below is not rerun by it. Migration
-288 derives the peer GUID projection from HBBS registrations and records each row's
-match/assignment state; it runs once, only on the upgrade that crosses 288, after
-AutoMigrate and before the version row is recorded, requires HBBS to be reachable when
-peer rows exist, and never automatically merges or deletes ambiguous rows. HBBS paging
-is not a snapshot: the reported total is compared across pages and a change aborts the
-migration retryably, but a concurrent delete+insert with an unchanged total can still
-shift a window; affected rows are only quarantined, never falsely matched.
-`assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment
-(not a permission), 2 = verified (only an explicit authoritative action sets it).
-After startup the projection is synchronized from HBBS every 10 seconds, so the
->>>>>>> 63c4fd97 (server: unify presence and device catalog)
 catalog projection may lag HBBS by up to one interval. The sync stores `uuid` in
 the client JSON representation (standard padded base64 of the UUID bytes, the
 same form `/api/sysinfo` and login store in `device_uuid`): HBBS hex is normalized

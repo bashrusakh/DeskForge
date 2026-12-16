@@ -161,11 +161,11 @@ impl Database {
         // since. Add them in place; the check keeps this idempotent and the
         // default keeps existing rows readable.
         let columns: Vec<String> = sqlx::query_scalar("select name from pragma_table_info('peer')")
-            .fetch_all(conn.deref_mut())
+            .fetch_all(&mut *conn)
             .await?;
         if !columns.iter().any(|column| column == "last_seen") {
             sqlx::query("alter table peer add column last_seen integer not null default 0")
-                .execute(conn.deref_mut())
+                .execute(&mut *conn)
                 .await?;
         }
         Ok(())
@@ -248,7 +248,7 @@ impl Database {
             .bind(now)
             .bind(id)
             .bind(now - LAST_SEEN_WRITE_INTERVAL_SECONDS)
-            .execute(self.pool.get().await?.deref_mut())
+            .execute(&mut *self.pool.acquire().await?)
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -339,7 +339,7 @@ impl Database {
         let done = sqlx::query("update peer set status=? where guid=?")
             .bind(status)
             .bind(guid)
-            .execute(self.pool.get().await?.deref_mut())
+            .execute(&mut *self.pool.acquire().await?)
             .await?;
         Ok(if done.rows_affected() > 0 {
             PeerLifecycleOutcome::Applied
@@ -353,7 +353,7 @@ impl Database {
     pub async fn delete_peer_by_guid(&self, guid: &[u8]) -> ResultType<PeerLifecycleOutcome> {
         let done = sqlx::query("delete from peer where guid=?")
             .bind(guid)
-            .execute(self.pool.get().await?.deref_mut())
+            .execute(&mut *self.pool.acquire().await?)
             .await?;
         Ok(if done.rows_affected() > 0 {
             PeerLifecycleOutcome::Applied
@@ -393,7 +393,7 @@ impl Database {
         sqlx::query("update peer set last_seen=? where id=?")
             .bind(last_seen)
             .bind(id)
-            .execute(self.pool.get().await?.deref_mut())
+            .execute(&mut *self.pool.acquire().await?)
             .await?;
         Ok(())
     }

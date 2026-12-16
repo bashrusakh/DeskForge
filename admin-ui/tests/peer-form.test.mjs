@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import { createPeerForm } from '../src/views/peer/peerForm.mjs'
 
 test('first edit loads alias; a new form never inherits previous metadata', () => {
-  const form = createPeerForm({ row_id: 42, id: '123', alias: 'Office', hostname: 'host', user_id: 9 })
+  const form = createPeerForm({ row_id: 42, id: '123', alias: 'Office', hostname: 'host', user_id: 9, group_id: 3 })
   assert.equal(form.alias, 'Office')
   assert.equal(form.row_id, 42)
   assert.equal('user_id' in form, false)
+  // The device group is assigned through the audited Assign dialog, not this form.
+  assert.equal('group_id' in form, false)
   form.alias = 'unsaved'
   Object.assign(form, createPeerForm())
   assert.equal(form.alias, '')
