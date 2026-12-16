@@ -75,7 +75,7 @@ const (
 	DatabaseVersion                         = 289
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
-	buildCapabilityMigrationVersion          = 289
+	buildCapabilityMigrationVersion         = 289
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
@@ -249,10 +249,12 @@ var resetProductSettingCmd = &cobra.Command{
 }
 
 // The s6 preparation step completes schema migrations before either native
-// service reads server_cmd_states. The same initialization is used by the API.
+// service reads server_cmd_states. It also requires the configured public-key
+// file so bundled startup fails closed when the key is missing or invalid. The
+// same initialization is used by the API.
 var prepareNativeCmd = &cobra.Command{
 	Use:   "prepare-native",
-	Short: "Prepare the API database before native services start",
+	Short: "Validate the configured public key and prepare the API database",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return global.Config.Rustdesk.RequirePublicKey()

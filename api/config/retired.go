@@ -82,7 +82,11 @@ func resolveLDAPTLS(v *viper.Viper, cfg *Ldap) error {
 	}
 	cfg.TlsSkipVerify = &value
 	if v.IsSet(legacy) {
-		fmt.Fprintln(os.Stderr, "Deprecated ldap.tls-verify / RUSTDESK_API_LDAP_TLS_VERIFY; migrate to ldap.tls-skip-verify (inverse of the old value). The preferred setting takes precedence.")
+		if key == legacy {
+			fmt.Fprintln(os.Stderr, "Deprecated ldap.tls-verify / RUSTDESK_API_LDAP_TLS_VERIFY; migrate to ldap.tls-skip-verify (inverse of the old value).")
+		} else {
+			fmt.Fprintln(os.Stderr, "Deprecated ldap.tls-verify / RUSTDESK_API_LDAP_TLS_VERIFY is ignored because ldap.tls-skip-verify takes precedence; remove the legacy input.")
+		}
 	}
 	return nil
 }
