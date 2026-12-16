@@ -753,10 +753,10 @@ func TestDownloadByKeyRejectsDoneLegacyBuildBeforePackaging(t *testing.T) {
 	})
 
 	build := &model.CustomBuild{
-		Status:      model.CustomBuildStatusDone,
-		AppName:     "rustqs",
+		Status:               model.CustomBuildStatusDone,
+		AppName:              "rustqs",
 		DownloadKey:          "legacy-download-key",
-		DownloadKeyExpiresAt:  time.Now().Add(time.Hour).Unix(),
+		DownloadKeyExpiresAt: time.Now().Add(time.Hour).Unix(),
 	}
 	prepareAdminBuildProvenance(build)
 	if err := db.Create(build).Error; err != nil {
@@ -796,23 +796,23 @@ func TestDetailByKeyRejectsUnmarkedDoneBuild(t *testing.T) {
 	})
 
 	build := &model.CustomBuild{
-		Status:             model.CustomBuildStatusDone,
+		Status:               model.CustomBuildStatusDone,
 		DownloadKey:          "detail-unmarked-key",
-		DownloadKeyExpiresAt:  time.Now().Add(time.Hour).Unix(),
-		Version:            "1.2.3",
-		BuildRef:           strings.Repeat("a", 40),
-		SourceTag:          "1.2.3",
-		AssetsRelease:      "offline-assets-1.2.3",
-		AssetsReleaseID:    12,
-		GithubRunId:        901,
-		GithubProvider:     "github",
-		GithubRepo:         "owner/repo",
-		GithubWorkflow:     "workflow.yml",
-		GithubRef:          strings.Repeat("a", 40),
-		GithubArtifactName: "artifact",
-		GithubArtifactID:   42,
-		GithubRunUrl:       "https://api.github.com/repos/owner/repo/actions/runs/901",
-		GithubHtmlUrl:      "https://github.com/owner/repo/actions/runs/901",
+		DownloadKeyExpiresAt: time.Now().Add(time.Hour).Unix(),
+		Version:              "1.2.3",
+		BuildRef:             strings.Repeat("a", 40),
+		SourceTag:            "1.2.3",
+		AssetsRelease:        "offline-assets-1.2.3",
+		AssetsReleaseID:      12,
+		GithubRunId:          901,
+		GithubProvider:       "github",
+		GithubRepo:           "owner/repo",
+		GithubWorkflow:       "workflow.yml",
+		GithubRef:            strings.Repeat("a", 40),
+		GithubArtifactName:   "artifact",
+		GithubArtifactID:     42,
+		GithubRunUrl:         "https://api.github.com/repos/owner/repo/actions/runs/901",
+		GithubHtmlUrl:        "https://github.com/owner/repo/actions/runs/901",
 	}
 	prepareAdminBuildProvenance(build)
 	if err := db.Create(build).Error; err != nil {

@@ -458,6 +458,9 @@ DeskForge and restart the old service with its original configuration and data.
 Back up `.env` and data. Before switching to the current root `compose.yaml`,
 retain required WS port mappings or enable the [gateway](#existing-deployments).
 Use the existing deployment directory, JWT and `SECRET_ENCRYPTION_KEY` (if set).
+Historical unbounded public build-download links are retired on upgrade; see the
+[API capability policy](../api/README.md#public-capability-routes). Restoring an older
+pre-upgrade database backup also restores those links on an older API.
 Move any settings from the old Compose file into `.env`. Keep the actual Compose
 project name to reuse named volumes (check it; an older installation may use `docker`).
 

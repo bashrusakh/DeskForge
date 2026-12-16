@@ -75,7 +75,7 @@ const (
 	DatabaseVersion                         = 289
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
-	buildCapabilityMigrationVersion         = 289
+	buildCapabilityMigrationVersion          = 289
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
