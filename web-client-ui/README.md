@@ -34,6 +34,16 @@ remote sessions, but the connect screen renders without one.
 | `src/api/` | Account login, MFA and logout; challenge secrets stay in memory. |
 | `src/i18n/` | Shared catalog shape with the admin UI; no vue-i18n dependency. |
 
+## Session video and quality monitor
+
+Settings offer Auto or a preferred codec among the browser's advertised
+capabilities. RustDesk negotiates the actual stream; a preference is not a
+forced encoder selection. WebCodecs requires a secure browser context; OGV
+software VP9 remains available when WebCodecs cannot decode the stream.
+The optional local quality monitor uses peer TestDelay messages as its sample
+clock and reports the incoming codec, decoded FPS, encoded video payload
+bitrate, peer-reported delay and target bitrate. Missing measurements show —.
+
 ## Internationalization
 
 Catalogs in `src/i18n/` cover English, Russian and Chinese with matching keys

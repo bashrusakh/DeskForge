@@ -737,15 +737,6 @@ func prereleaseIdentifier(v string) (int, bool) {
 	return 0, false
 }
 
-// TestConnection — read-only вызов GET /repos/{repo}: проверяет PAT, scope, доступ к репо.
-// Возвращает (ok, message).
-func (s *GithubBuildConfigService) TestConnection(c *model.GithubBuildConfig) (bool, string) {
-	if err := s.TestConnectionError(c); err != nil {
-		return false, githubErrorMessage(err)
-	}
-	return true, "ok"
-}
-
 // TestConnectionError is the typed-error variant used by callers that need to
 // distinguish a retryable GitHub outage from a terminal configuration error.
 func (s *GithubBuildConfigService) TestConnectionError(c *model.GithubBuildConfig) error {

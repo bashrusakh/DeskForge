@@ -4,14 +4,11 @@ import (
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
-	"rustdesk-server/api/model"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
 
 type Service struct {
-	//AdminService     *AdminService
-	//AdminRoleService *AdminRoleService
 	*UserService
 	*AddressBookService
 	*TagService
@@ -27,14 +24,6 @@ type Service struct {
 	*CustomBuildService
 	*CustomPresetService
 	*GithubBuildConfigService
-}
-
-type Dependencies struct {
-	Config *config.Config
-	DB     *gorm.DB
-	Logger *log.Logger
-	Jwt    *jwt.Jwt
-	Lock   *lock.Locker
 }
 
 var Config *config.Config
@@ -65,11 +54,5 @@ func Paginate(page, pageSize uint) func(db *gorm.DB) *gorm.DB {
 		}
 		offset := (page - 1) * pageSize
 		return db.Offset(int(offset)).Limit(int(pageSize))
-	}
-}
-
-func CommonEnable() func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		return db.Where("status = ?", model.COMMON_STATUS_ENABLE)
 	}
 }

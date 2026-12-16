@@ -1,10 +1,11 @@
 #[cfg(feature = "webrtc")]
 use crate::webrtc::{self, is_webrtc_endpoint};
+#[cfg(feature = "client")]
+use crate::websocket::{self, check_ws, is_ws_endpoint};
 use crate::{
     config::{Config, NetworkType},
     tcp::FramedStream,
     udp::FramedSocket,
-    websocket::{self, check_ws, is_ws_endpoint},
     ResultType, Stream,
 };
 use anyhow::Context;
@@ -137,11 +138,14 @@ pub async fn connect_tcp<
             webrtc::WebRTCStream::new(&target.to_string(), false, ms_timeout).await?,
         ));
     }
-    let target_str = check_ws(&target.to_string());
-    if is_ws_endpoint(&target_str) {
-        return Ok(Stream::WebSocket(
-            websocket::WsFramedStream::new(target_str, None, ms_timeout).await?,
-        ));
+    #[cfg(feature = "client")]
+    {
+        let target_str = check_ws(&target.to_string());
+        if is_ws_endpoint(&target_str) {
+            return Ok(Stream::WebSocket(
+                websocket::WsFramedStream::new(target_str, None, ms_timeout).await?,
+            ));
+        }
     }
     connect_tcp_local(target, None, ms_timeout).await
 }

@@ -2401,5 +2401,8 @@
   },
   "MyLoginLog": {
     "One": "我的登录记录"
-  }
+  },
+  "CommandRelayConfigLocked": {"One":"中继列表由独立部署配置管理。"},
+  "CommandRelayConfigUnavailable": {"One":"无法读取配置列表。为避免将其替换为健康检查后的列表，已禁用编辑。"},
+  "CommandRelayConfigUnconfirmed": {"One":"命令已发送，但无法确认当前配置。请刷新后再试。"}
 }

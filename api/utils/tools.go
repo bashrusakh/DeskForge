@@ -3,7 +3,6 @@ package utils
 import (
 	"crypto/md5"
 	crand "crypto/rand"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -65,25 +64,6 @@ func Md5(str string) string {
 	return fmt.Sprintf("%x", t)
 }
 
-func CopyStructByJson(src, dst interface{}) {
-	str, _ := json.Marshal(src)
-	err := json.Unmarshal(str, dst)
-	if err != nil {
-		return
-	}
-}
-
-// CopyStructToMap map
-func CopyStructToMap(src interface{}) map[string]interface{} {
-	var res = map[string]interface{}{}
-	str, _ := json.Marshal(src)
-	err := json.Unmarshal(str, &res)
-	if err != nil {
-		return nil
-	}
-	return res
-}
-
 // SafeGo is a common function to recover panic for goroutines
 func SafeGo(f interface{}, params ...interface{}) {
 	go func() {
@@ -138,15 +118,6 @@ func Keys[K comparable, V any](m map[K]V) []K {
 	return keys
 }
 
-// Values ，K ，V
-func Values[K comparable, V any](m map[K]V) []V {
-	values := make([]V, 0, len(m))
-	for _, v := range m {
-		values = append(values, v)
-	}
-	return values
-}
-
 func InArray(k string, arr []string) bool {
 	for _, v := range arr {
 		if k == v {
@@ -154,12 +125,4 @@ func InArray(k string, arr []string) bool {
 		}
 	}
 	return false
-}
-
-func StringConcat(strs ...string) string {
-	var builder strings.Builder
-	for _, str := range strs {
-		builder.WriteString(str)
-	}
-	return builder.String()
 }

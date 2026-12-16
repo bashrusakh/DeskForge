@@ -1,8 +1,15 @@
+use base64::{
+    alphabet,
+    engine::{
+        general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD},
+        DecodePaddingMode,
+    },
+    Engine as _,
+};
 use clap::{parser::ValueSource, Arg, Command};
 use hbb_common::{
-    allow_err,
     anyhow::{Context, Result},
-    get_version_number, log, tokio, ResultType,
+    log, ResultType,
 };
 use ini::Ini;
 use libsodium_rs::crypto_sign as sign;
@@ -97,7 +104,52 @@ pub fn get_arg(name: &str) -> String {
 #[allow(dead_code)]
 #[inline]
 pub fn get_arg_or(name: &str, default: String) -> String {
-    std::env::var(arg_name(name)).unwrap_or(default)
+    resolve_arg(name, default, |key| std::env::var(key).ok())
+}
+
+// Preserve CLI/INI and existing hyphenated environment names. The portable
+// underscore spellings are fallbacks for the documented deployment options.
+fn resolve_arg(name: &str, default: String, lookup: impl Fn(&str) -> Option<String>) -> String {
+    let canonical = arg_name(name);
+    let alias = match canonical.as_str() {
+        "RELAY-SERVERS" => Some("RELAY_SERVERS"),
+        "RENDEZVOUS-SERVERS" => Some("RENDEZVOUS_SERVERS"),
+        "SOFTWARE-URL" => Some("SOFTWARE_URL"),
+        _ => None,
+    };
+    lookup(&canonical)
+        .or_else(|| alias.and_then(lookup))
+        .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod arg_env_tests {
+    use super::*;
+
+    #[test]
+    fn portable_env_aliases_preserve_canonical_precedence() {
+        for (name, canonical, alias) in [
+            ("relay-servers", "RELAY-SERVERS", "RELAY_SERVERS"),
+            (
+                "rendezvous-servers",
+                "RENDEZVOUS-SERVERS",
+                "RENDEZVOUS_SERVERS",
+            ),
+            ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
+        ] {
+            let from_alias = resolve_arg(name, "default".into(), |key| {
+                (key == alias).then(|| "alias".into())
+            });
+            assert_eq!(from_alias, "alias");
+            let from_canonical = resolve_arg(name, "default".into(), |key| match key {
+                k if k == canonical => Some(String::new()),
+                k if k == alias => Some("alias".into()),
+                _ => None,
+            });
+            assert_eq!(from_canonical, "");
+            assert_eq!(resolve_arg(name, "default".into(), |_| None), "default");
+        }
+    }
 }
 
 #[allow(dead_code)]
@@ -109,16 +161,33 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
+/// Decoder for operator-supplied base64 keys.
+///
+/// Older releases used base64 0.13, which accepted unpadded input, while
+/// 0.22's `STANDARD` engine requires canonical padding. Encoding stays padded
+/// `STANDARD` (public keys are printed and stored that way); only decoding is
+/// lenient.
+const KEY_B64: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new()
+        .with_encode_padding(true)
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
+
+pub fn decode_key_b64(input: &str) -> Result<Vec<u8>, base64::DecodeError> {
+    KEY_B64.decode(input)
+}
+
 fn read_signing_key(mut reader: impl Read) -> std::io::Result<Option<(String, sign::SecretKey)>> {
     let mut contents = String::new();
     reader.read_to_string(&mut contents)?;
-    let Ok(bytes) = base64::decode(contents.trim()) else {
+    let Ok(bytes) = decode_key_b64(contents.trim()) else {
         return Ok(None);
     };
     let Ok(sk) = sign::SecretKey::from_bytes(&bytes) else {
         return Ok(None);
     };
-    let pk = base64::encode(&sk.as_bytes()[sign::SECRETKEYBYTES / 2..]);
+    let pk = STANDARD.encode(&sk.as_bytes()[sign::SECRETKEYBYTES / 2..]);
     Ok(Some((pk, sk)))
 }
 
@@ -141,7 +210,7 @@ pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
     } else {
         let gen_func = || -> ResultType<(String, sign::SecretKey)> {
             let (tmp, sk) = sign::KeyPair::generate()?.into_tuple();
-            Ok((base64::encode(tmp.as_bytes()), sk))
+            Ok((STANDARD.encode(tmp.as_bytes()), sk))
         };
         let (mut pk, mut sk) = gen_func()?;
         for _ in 0..300 {
@@ -154,7 +223,7 @@ pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
         if let Ok(mut f) = std::fs::File::create(&pub_file) {
             f.write_all(pk.as_bytes()).ok();
             if let Ok(mut f) = std::fs::File::create(sk_file) {
-                let s = base64::encode(sk.as_bytes());
+                let s = STANDARD.encode(sk.as_bytes());
                 if f.write_all(s.as_bytes()).is_ok() {
                     log::info!("Private/public key written to {}/{}", sk_file, pub_file);
                     log::debug!("Public key: {}", pk);
@@ -201,8 +270,117 @@ pub async fn listen_signal() -> Result<()> {
     unreachable!();
 }
 
-pub fn check_software_update() {
-    // Disabled - no external update checks
+// These are transport implementation details, not deployment settings. Keep the
+// existing message/frame limits until the control-plane payload audit is done.
+pub(crate) const WS_HANDSHAKE_TIMEOUT_MS: u64 = 30_000;
+
+pub(crate) async fn accept_websocket<C>(
+    stream: hbb_common::tokio::net::TcpStream,
+    callback: C,
+    buffer_size: usize,
+    timeout_ms: u64,
+) -> ResultType<tokio_tungstenite::WebSocketStream<hbb_common::tokio::net::TcpStream>>
+where
+    C: tokio_tungstenite::tungstenite::handshake::server::Callback + Unpin,
+{
+    let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(64 << 20))
+        .max_frame_size(Some(16 << 20))
+        .read_buffer_size(buffer_size)
+        .write_buffer_size(buffer_size);
+    Ok(hbb_common::timeout(
+        timeout_ms,
+        tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)),
+    )
+    .await??)
+}
+
+#[cfg(test)]
+mod websocket_tests {
+    use super::*;
+    use hbb_common::tokio::{
+        self,
+        io::AsyncWriteExt,
+        net::{TcpListener, TcpStream},
+        time::error::Elapsed,
+    };
+    use tokio_tungstenite::{
+        client_async,
+        tungstenite::{
+            handshake::server::{Request, Response},
+            http::HeaderValue,
+        },
+    };
+
+    async fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        (server, client)
+    }
+
+    #[tokio::test]
+    async fn websocket_upgrade_preserves_callback_and_limits() {
+        for buffer in [8 * 1024, 64 * 1024] {
+            let (server, client) = pair().await;
+            let callback = |_: &Request, mut response: Response| {
+                response
+                    .headers_mut()
+                    .insert("x-test-callback", HeaderValue::from_static("ok"));
+                Ok(response)
+            };
+            let (accepted, connected) = tokio::join!(
+                accept_websocket(server, callback, buffer, 5_000),
+                client_async("ws://localhost/", client)
+            );
+            let ws = accepted.unwrap();
+            let (_, response) = connected.unwrap();
+            assert_eq!(response.headers()["x-test-callback"], "ok");
+            let config = ws.get_config();
+            assert_eq!(config.read_buffer_size, buffer);
+            assert_eq!(config.write_buffer_size, buffer);
+            assert_eq!(config.max_message_size, Some(64 << 20));
+            assert_eq!(config.max_frame_size, Some(16 << 20));
+        }
+    }
+
+    #[tokio::test]
+    async fn incomplete_websocket_upgrade_times_out() {
+        let (server, _client) = pair().await;
+        let err = accept_websocket(
+            server,
+            |_: &Request, response: Response| Ok(response),
+            8192,
+            20,
+        )
+        .await
+        .err()
+        .expect("incomplete upgrade must fail");
+        assert!(err.downcast_ref::<Elapsed>().is_some());
+    }
+
+    #[tokio::test]
+    async fn malformed_websocket_upgrade_is_rejected() {
+        let (server, mut client) = pair().await;
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let err = accept_websocket(
+            server,
+            |_: &Request, response: Response| Ok(response),
+            8192,
+            5_000,
+        )
+        .await
+        .err()
+        .expect("invalid upgrade must fail");
+        assert!(err
+            .downcast_ref::<tokio_tungstenite::tungstenite::Error>()
+            .is_some());
+    }
 }
 
 #[cfg(test)]
@@ -219,11 +397,22 @@ mod signing_key_tests {
         let (pk, sk) = read_signing_key(file).unwrap().unwrap();
         assert_eq!(pk, "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=");
         let signed = sign::sign(b"DeskForge compatibility", &sk).unwrap();
-        let public_key = sign::PublicKey::from_bytes(&base64::decode(pk).unwrap()).unwrap();
+        let public_key = sign::PublicKey::from_bytes(&STANDARD.decode(pk).unwrap()).unwrap();
         assert_eq!(
             sign::verify(&signed, &public_key).as_deref(),
             Some(b"DeskForge compatibility".as_slice())
         );
         assert!(read_signing_key(b"not a key".as_slice()).unwrap().is_none());
+    }
+
+    #[test]
+    fn decodes_padded_and_unpadded_keys() {
+        let (_, sk) = sign::KeyPair::generate().unwrap().into_tuple();
+        let padded = STANDARD.encode(sk.as_bytes());
+        let unpadded = padded.trim_end_matches('=');
+        assert!(unpadded.len() < padded.len());
+        assert_eq!(decode_key_b64(&padded).unwrap(), sk.as_bytes().to_vec());
+        assert_eq!(decode_key_b64(unpadded).unwrap(), sk.as_bytes().to_vec());
+        assert!(decode_key_b64("not a valid key!").is_err());
     }
 }
