@@ -1,8 +1,15 @@
+use base64::{
+    alphabet,
+    engine::{
+        general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD},
+        DecodePaddingMode,
+    },
+    Engine as _,
+};
 use clap::{parser::ValueSource, Arg, Command};
 use hbb_common::{
-    allow_err,
     anyhow::{Context, Result},
-    get_version_number, log, tokio, ResultType,
+    log, ResultType,
 };
 use ini::Ini;
 use libsodium_rs::crypto_sign as sign;
@@ -109,16 +116,33 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
+/// Decoder for operator-supplied base64 keys.
+///
+/// Older releases used base64 0.13, which accepted unpadded input, while
+/// 0.22's `STANDARD` engine requires canonical padding. Encoding stays padded
+/// `STANDARD` (public keys are printed and stored that way); only decoding is
+/// lenient.
+const KEY_B64: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new()
+        .with_encode_padding(true)
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
+
+pub fn decode_key_b64(input: &str) -> Result<Vec<u8>, base64::DecodeError> {
+    KEY_B64.decode(input)
+}
+
 fn read_signing_key(mut reader: impl Read) -> std::io::Result<Option<(String, sign::SecretKey)>> {
     let mut contents = String::new();
     reader.read_to_string(&mut contents)?;
-    let Ok(bytes) = base64::decode(contents.trim()) else {
+    let Ok(bytes) = decode_key_b64(contents.trim()) else {
         return Ok(None);
     };
     let Ok(sk) = sign::SecretKey::from_bytes(&bytes) else {
         return Ok(None);
     };
-    let pk = base64::encode(&sk.as_bytes()[sign::SECRETKEYBYTES / 2..]);
+    let pk = STANDARD.encode(&sk.as_bytes()[sign::SECRETKEYBYTES / 2..]);
     Ok(Some((pk, sk)))
 }
 
@@ -141,7 +165,7 @@ pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
     } else {
         let gen_func = || -> ResultType<(String, sign::SecretKey)> {
             let (tmp, sk) = sign::KeyPair::generate()?.into_tuple();
-            Ok((base64::encode(tmp.as_bytes()), sk))
+            Ok((STANDARD.encode(tmp.as_bytes()), sk))
         };
         let (mut pk, mut sk) = gen_func()?;
         for _ in 0..300 {
@@ -154,7 +178,7 @@ pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
         if let Ok(mut f) = std::fs::File::create(&pub_file) {
             f.write_all(pk.as_bytes()).ok();
             if let Ok(mut f) = std::fs::File::create(sk_file) {
-                let s = base64::encode(sk.as_bytes());
+                let s = STANDARD.encode(sk.as_bytes());
                 if f.write_all(s.as_bytes()).is_ok() {
                     log::info!("Private/public key written to {}/{}", sk_file, pub_file);
                     log::debug!("Public key: {}", pk);
@@ -201,10 +225,6 @@ pub async fn listen_signal() -> Result<()> {
     unreachable!();
 }
 
-pub fn check_software_update() {
-    // Disabled - no external update checks
-}
-
 #[cfg(test)]
 mod signing_key_tests {
     use super::*;
@@ -219,11 +239,22 @@ mod signing_key_tests {
         let (pk, sk) = read_signing_key(file).unwrap().unwrap();
         assert_eq!(pk, "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=");
         let signed = sign::sign(b"DeskForge compatibility", &sk).unwrap();
-        let public_key = sign::PublicKey::from_bytes(&base64::decode(pk).unwrap()).unwrap();
+        let public_key = sign::PublicKey::from_bytes(&STANDARD.decode(pk).unwrap()).unwrap();
         assert_eq!(
             sign::verify(&signed, &public_key).as_deref(),
             Some(b"DeskForge compatibility".as_slice())
         );
         assert!(read_signing_key(b"not a key".as_slice()).unwrap().is_none());
+    }
+
+    #[test]
+    fn decodes_padded_and_unpadded_keys() {
+        let (_, sk) = sign::KeyPair::generate().unwrap().into_tuple();
+        let padded = STANDARD.encode(sk.as_bytes());
+        let unpadded = padded.trim_end_matches('=');
+        assert!(unpadded.len() < padded.len());
+        assert_eq!(decode_key_b64(&padded).unwrap(), sk.as_bytes().to_vec());
+        assert_eq!(decode_key_b64(unpadded).unwrap(), sk.as_bytes().to_vec());
+        assert!(decode_key_b64("not a valid key!").is_err());
     }
 }

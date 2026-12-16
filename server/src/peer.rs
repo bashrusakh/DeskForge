@@ -4,18 +4,16 @@ use hbb_common::{
     bytes::Bytes,
     log,
     rendezvous_proto::*,
-    tokio::sync::{Mutex, RwLock},
+    tokio::sync::{Mutex, OwnedMutexGuard, RwLock},
     ResultType,
 };
 use serde_derive::{Deserialize, Serialize};
 use std::{collections::HashMap, collections::HashSet, net::SocketAddr, sync::Arc, time::Instant};
 
 type IpBlockMap = HashMap<String, ((u32, Instant), (HashSet<String>, Instant))>;
-type UserStatusMap = HashMap<Vec<u8>, Arc<(Option<Vec<u8>>, bool)>>;
 type IpChangesMap = HashMap<String, (Instant, HashMap<String, i32>)>;
 lazy_static::lazy_static! {
     pub(crate) static ref IP_BLOCKER: Mutex<IpBlockMap> = Default::default();
-    pub(crate) static ref USER_STATUS: RwLock<UserStatusMap> = Default::default();
     pub(crate) static ref IP_CHANGES: Mutex<IpChangesMap> = Default::default();
 }
 pub const IP_CHANGE_DUR: u64 = 180;
@@ -59,13 +57,49 @@ impl Default for Peer {
 
 pub(crate) type LockPeer = Arc<RwLock<Peer>>;
 
+type RegistrationLock = Arc<Mutex<()>>;
+
 #[derive(Clone)]
 pub(crate) struct PeerMap {
     map: Arc<RwLock<HashMap<String, LockPeer>>>,
+    // Serializes registrations per id; see `lock_registration`.
+    registration_locks: Arc<Mutex<HashMap<String, RegistrationLock>>>,
     pub(crate) db: database::Database,
 }
 
 impl PeerMap {
+    #[cfg(test)]
+    pub(crate) fn with_db(db: database::Database) -> Self {
+        Self {
+            map: Default::default(),
+            registration_locks: Arc::new(Mutex::new(HashMap::new())),
+            db,
+        }
+    }
+
+    /// Serialize registrations of one id without a global registration lock.
+    ///
+    /// Hold the returned guard for the whole registration transaction
+    /// (identity check, persistence, publication of the confirmed state).
+    /// Different ids get different guards and stay independent. Entries are
+    /// pruned as soon as no registration holds or waits on them, so the map
+    /// stays bounded by the registrations actually in flight.
+    #[inline]
+    pub(crate) async fn lock_registration(&self, id: &str) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.registration_locks.lock().await;
+            let lock = locks
+                .entry(id.to_owned())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone();
+            // `lock` keeps this id's entry alive. An entry whose only owner is
+            // the map has no holder and no waiter left.
+            locks.retain(|_, v| Arc::strong_count(v) > 1);
+            lock
+        };
+        lock.lock_owned().await
+    }
+
     pub(crate) async fn new() -> ResultType<Self> {
         let db = std::env::var("DB_URL").unwrap_or({
             let mut db = "db_v2.sqlite3".to_owned();
@@ -84,43 +118,50 @@ impl PeerMap {
         log::info!("DB_URL={}", db);
         let pm = Self {
             map: Default::default(),
+            registration_locks: Arc::new(Mutex::new(HashMap::new())),
             db: database::Database::new(&db).await?,
         };
         Ok(pm)
     }
 
+    /// Persist one accepted registration and publish the confirmed state.
+    ///
+    /// The caller holds the id's registration guard, so no other registration
+    /// of this id can interleave between the identity decision and this write.
+    /// The peer lock is only taken for the short in-memory sections, never
+    /// across the database await: a delayed write must not block other work on
+    /// the peer (or the network loop).
     #[inline]
     pub(crate) async fn update_pk(
-        &mut self,
+        &self,
         id: String,
-        peer: LockPeer,
+        peer: &LockPeer,
         addr: SocketAddr,
         uuid: Bytes,
         pk: Bytes,
         ip: String,
+        prev_socket_addr: SocketAddr,
     ) -> register_pk_response::Result {
         log::info!("update_pk {} {:?} {:?} {:?}", id, addr, uuid, pk);
-        let (info_str, guid) = {
-            let mut w = peer.write().await;
-            w.socket_addr = addr;
-            w.uuid = uuid.clone();
-            w.pk = pk.clone();
-            w.last_reg_time = Instant::now();
-            w.info.ip = ip;
+        // Prepare the row data without publishing the new state: the in-memory
+        // peer is only updated once the database write succeeded, so a failed
+        // write cannot leave the cache ahead of the persisted registration.
+        let (guid, info_str) = {
+            let peer = peer.read().await;
+            let mut info = peer.info.clone();
+            info.ip = ip.clone();
             (
-                serde_json::to_string(&w.info).unwrap_or_default(),
-                w.guid.clone(),
+                peer.guid.clone(),
+                serde_json::to_string(&info).unwrap_or_default(),
             )
         };
-        if guid.is_empty() {
+        let new_guid = if guid.is_empty() {
             match self.db.insert_peer(&id, &uuid, &pk, &info_str).await {
                 Err(err) => {
                     log::error!("db.insert_peer failed: {}", err);
                     return register_pk_response::Result::SERVER_ERROR;
                 }
-                Ok(guid) => {
-                    peer.write().await.guid = guid;
-                }
+                Ok(guid) => Some(guid),
             }
         } else {
             if let Err(err) = self.db.update_pk(&guid, &id, &pk, &info_str).await {
@@ -128,44 +169,63 @@ impl PeerMap {
                 return register_pk_response::Result::SERVER_ERROR;
             }
             log::info!("pk updated instead of insert");
+            None
+        };
+        let mut peer = peer.write().await;
+        // A RegisterPeer may have refreshed the address while the write was in
+        // flight; keep that newer address instead of reverting it.
+        if peer.socket_addr == prev_socket_addr {
+            peer.socket_addr = addr;
+        }
+        peer.uuid = uuid;
+        peer.pk = pk;
+        peer.last_reg_time = Instant::now();
+        peer.info.ip = ip;
+        if let Some(guid) = new_guid {
+            peer.guid = guid;
         }
         register_pk_response::Result::OK
     }
 
     #[inline]
-    pub(crate) async fn get(&self, id: &str) -> Option<LockPeer> {
-        let p = self.map.read().await.get(id).cloned();
-        if p.is_some() {
-            return p;
-        } else if let Ok(Some(v)) = self.db.get_peer(id).await {
+    pub(crate) async fn get(&self, id: &str) -> ResultType<Option<LockPeer>> {
+        if let Some(p) = self.map.read().await.get(id).cloned() {
+            return Ok(Some(p));
+        }
+        if let Some(v) = self.db.get_peer(id).await? {
             let peer = Peer {
                 guid: v.guid,
                 uuid: v.uuid.into(),
                 pk: v.pk.into(),
-                // user: v.user,
                 info: serde_json::from_str::<PeerInfo>(&v.info).unwrap_or_default(),
-                // disabled: v.status == Some(0),
                 ..Default::default()
             };
             let peer = Arc::new(RwLock::new(peer));
-            self.map.write().await.insert(id.to_owned(), peer.clone());
-            return Some(peer);
+            // Reconcile under the write lock: another task may have registered
+            // this peer while the database was being read, and the loaded copy
+            // must not clobber that newer in-memory state.
+            let mut w = self.map.write().await;
+            if let Some(existing) = w.get(id) {
+                return Ok(Some(existing.clone()));
+            }
+            w.insert(id.to_owned(), peer.clone());
+            return Ok(Some(peer));
         }
-        None
+        Ok(None)
     }
 
     #[inline]
-    pub(crate) async fn get_or(&self, id: &str) -> LockPeer {
-        if let Some(p) = self.get(id).await {
-            return p;
+    pub(crate) async fn get_or(&self, id: &str) -> ResultType<LockPeer> {
+        if let Some(p) = self.get(id).await? {
+            return Ok(p);
         }
         let mut w = self.map.write().await;
         if let Some(p) = w.get(id) {
-            return p.clone();
+            return Ok(p.clone());
         }
         let tmp = LockPeer::default();
         w.insert(id.to_owned(), tmp.clone());
-        tmp
+        Ok(tmp)
     }
 
     // The map also contains cached offline peers and unregistered placeholders.
@@ -213,25 +273,27 @@ mod tests {
         let db = database::Database::new(path.to_str().unwrap())
             .await
             .unwrap();
-        let mut pm = PeerMap {
+        let pm = PeerMap {
             map: Default::default(),
+            registration_locks: Arc::new(Mutex::new(HashMap::new())),
             db,
         };
-        let peer = pm.get_or("123456789").await;
+        let peer = pm.get_or("123456789").await.unwrap();
         assert_eq!(pm.db.count_peers().await.unwrap(), 0);
         assert_eq!(pm.online_count(30_000).await, 0);
-        assert_eq!(
-            pm.update_pk(
+        let prev_socket_addr = peer.read().await.socket_addr;
+        let result = pm
+            .update_pk(
                 "123456789".to_owned(),
-                peer.clone(),
+                &peer,
                 "127.0.0.1:12345".parse().unwrap(),
                 Bytes::from_static(b"uuid"),
                 Bytes::from_static(b"pk"),
                 "127.0.0.1".to_owned(),
+                prev_socket_addr,
             )
-            .await,
-            register_pk_response::Result::OK
-        );
+            .await;
+        assert_eq!(result, register_pk_response::Result::OK);
         assert_eq!(pm.db.count_peers().await.unwrap(), 1);
         assert_eq!(pm.online_count(30_000).await, 1);
         peer.write().await.last_reg_time = Instant::now() - Duration::from_secs(31);
@@ -253,5 +315,102 @@ mod tests {
         assert!(is_online(&peer, 30_000));
         peer.last_reg_time = Instant::now() - Duration::from_secs(31);
         assert!(!is_online(&peer, 30_000));
+    }
+
+    #[tokio::test]
+    async fn concurrent_load_returns_the_same_cached_peer() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-concurrent-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        db.insert_peer("123456789", b"uuid", b"pk", "")
+            .await
+            .unwrap();
+        let pm = PeerMap {
+            map: Default::default(),
+            registration_locks: Arc::new(Mutex::new(HashMap::new())),
+            db,
+        };
+        // Both loads miss the cache and race to populate it: the second must
+        // reconcile with the first entry instead of replacing it.
+        let (a, b) =
+            hbb_common::futures::future::join(pm.get("123456789"), pm.get("123456789")).await;
+        let (a, b) = (a.unwrap().unwrap(), b.unwrap().unwrap());
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(Arc::ptr_eq(
+            &a,
+            &pm.get_in_memory("123456789").await.unwrap()
+        ));
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn database_outage_does_not_cache_placeholders() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-outage-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let guid = db
+            .insert_peer("123456789", b"uuid", b"pk", "{\"ip\":\"127.0.0.1\"}")
+            .await
+            .unwrap();
+        let pm = PeerMap {
+            map: Default::default(),
+            registration_locks: Arc::new(Mutex::new(HashMap::new())),
+            db,
+        };
+        // The registered peer is loaded from the database into the cache.
+        let peer = pm.get_or("123456789").await.unwrap();
+        assert_eq!(peer.read().await.guid, guid);
+        assert!(pm.is_in_memory("123456789").await);
+
+        // Simulate a database outage by closing the pool.
+        pm.db.pool.close().await;
+
+        // Cached peers keep working while the database is unavailable.
+        let cached = pm.get_or("123456789").await.unwrap();
+        assert!(Arc::ptr_eq(&peer, &cached));
+        // An uncached id surfaces the error and is not cached as a placeholder.
+        assert!(pm.get_or("987654321").await.is_err());
+        assert!(pm.get_in_memory("987654321").await.is_none());
+        // A registration that cannot be persisted reports the protocol error and
+        // leaves the in-memory peer unchanged.
+        let prev_socket_addr = peer.read().await.socket_addr;
+        let result = pm
+            .update_pk(
+                "123456789".to_owned(),
+                &peer,
+                "127.0.0.1:23456".parse().unwrap(),
+                Bytes::from_static(b"uuid2"),
+                Bytes::from_static(b"pk2"),
+                "127.0.0.2".to_owned(),
+                prev_socket_addr,
+            )
+            .await;
+        assert_eq!(result, register_pk_response::Result::SERVER_ERROR);
+        {
+            let r = peer.read().await;
+            assert_eq!(r.uuid, Bytes::from_static(b"uuid"));
+            assert_eq!(r.pk, Bytes::from_static(b"pk"));
+            assert_eq!(r.info.ip, "127.0.0.1");
+        }
+
+        // The failed write left the persisted registration intact.
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let row = db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.guid, guid);
+        assert_eq!(row.uuid, b"uuid".to_vec());
+        assert_eq!(row.pk, b"pk".to_vec());
+        db.pool.close().await;
+        let _ = std::fs::remove_file(path);
     }
 }
