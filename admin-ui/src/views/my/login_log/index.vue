@@ -3,15 +3,12 @@
     <page-header
         :title="T('MyLoginHistory')"
         :subtitle="T('MyLoginHistoryHelp')"
-    />
-    <page-section class="list-query" :title="T('HistoryControls')">
-      <el-form inline label-width="80px">
-        <el-form-item>
-          <el-button @click="getList">{{ T('Refresh') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('MyLoginHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
+    >
+      <template #actions>
+        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+      </template>
+    </page-header>
+    <page-section>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
@@ -46,15 +43,16 @@
           {{ row.device_id ? row.device_id : row.peer?.id }}
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
   </div>
 </template>
@@ -97,18 +95,3 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     batchdel(multipleSelection.value)
   }
 </script>
-
-<style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 160px;
-}
-
-.workspace-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-
-
-</style>

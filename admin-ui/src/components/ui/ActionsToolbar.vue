@@ -1,31 +1,34 @@
 <template>
-  <div class="actions-toolbar" :class="{ 'actions-toolbar--active': selected.length }">
+  <div v-if="selected.length" class="actions-toolbar">
     <div class="actions-toolbar__buttons">
       <slot :selected="selected" :disabled="!selected.length"></slot>
     </div>
-    <span class="actions-toolbar__count" aria-live="polite">
-      <template v-if="selected.length">
-        <el-icon><Check /></el-icon>
-        <strong>{{ selected.length }}</strong>
-        <span class="actions-toolbar__count-label">{{ T('Selected') }}</span>
-      </template>
-      <template v-else>
-        <span class="actions-toolbar__hint">{{ T('SelectRowsToAction') }}</span>
-      </template>
+    <span class="actions-toolbar__count">
+      <el-icon><Check /></el-icon>
+      <strong>{{ selected.length }}</strong>
+      <span class="actions-toolbar__count-label">{{ T('Selected') }}</span>
     </span>
   </div>
+  <span class="actions-toolbar__live" role="status" aria-live="polite" aria-atomic="true">{{ liveMessage }}</span>
 </template>
 
 <script setup>
+  import { computed } from 'vue'
   import { Check } from '@element-plus/icons-vue'
   import { T } from '@/utils/i18n'
 
-  defineProps({
+  const props = defineProps({
     selected: {
       type: Array,
       default: () => [],
     },
   })
+
+  const liveMessage = computed(() =>
+    props.selected.length
+      ? `${props.selected.length} ${T('Selected')}`
+      : T('NoRowsSelected')
+  )
 </script>
 
 <style scoped lang="scss">
@@ -35,17 +38,11 @@
   justify-content: flex-start;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 0;
   margin-bottom: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.actions-toolbar--active {
-  border-color: color-mix(in srgb, var(--color-primary, #409eff) 45%, var(--color-border));
-  background: color-mix(in srgb, var(--color-primary, #409eff) 6%, var(--color-surface));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .actions-toolbar__count {
@@ -65,10 +62,6 @@
   margin-left: 2px;
 }
 
-.actions-toolbar__hint {
-  font-style: normal;
-}
-
 .actions-toolbar__buttons {
   display: flex;
   flex-wrap: wrap;
@@ -80,5 +73,17 @@
 
 .actions-toolbar__buttons :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+.actions-toolbar__live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 </style>

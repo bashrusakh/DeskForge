@@ -12,7 +12,7 @@
     <el-alert v-else-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
     <el-row v-else :gutter="20">
       <el-col :xs="24" :lg="12">
-        <page-section :title="T('ServerConfig')" :subtitle="T('ConfigEndpointsHelp')">
+        <page-section :title="T('ConfigEndpointsTitle')" :subtitle="T('ConfigEndpointsHelp')">
           <el-descriptions :column="1" border v-loading="loading">
             <el-descriptions-item :label="T('Host')">
               <code>{{ cfg.id_server || '-' }}</code>

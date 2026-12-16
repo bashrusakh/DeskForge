@@ -2,6 +2,7 @@
   <div class="row-actions" @click.stop>
     <el-button v-for="action in groups.direct" :key="action.id" link
                :type="action.danger ? 'danger' : 'primary'" :disabled="action.disabled"
+               :loading="action.loading"
                @click="invokeRowAction(actions, action.id)">
       {{ action.label }}
     </el-button>
@@ -14,7 +15,7 @@
       <template #dropdown>
         <el-dropdown-menu>
           <el-dropdown-item v-for="action in groups.overflow" :key="action.id"
-                            :command="action.id" :disabled="action.disabled"
+                            :command="action.id" :disabled="action.disabled || action.loading"
                             :divided="action.divided === true || (action.danger === true && action.id !== groups.overflow[0]?.id)"
                             :class="{ 'row-actions__item--danger': action.danger }">
             {{ action.label }}

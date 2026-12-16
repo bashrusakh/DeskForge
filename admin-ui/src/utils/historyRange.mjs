@@ -16,7 +16,7 @@ export function historyRangeField(T) {
     key: 'createdRange',
     get label() { return T('HistoryCreatedRange') },
     component: 'el-date-picker',
-    style: 'width: 360px; max-width: 100%',
+    span: 2,
     props: {
       type: 'datetimerange',
       get startPlaceholder() { return T('HistoryRangeFrom') },

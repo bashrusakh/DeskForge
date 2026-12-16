@@ -9,17 +9,8 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-position="top" @submit.prevent="handlerQuery">
-        <el-form-item :label="T('Name')">
-          <el-input v-model="listQuery.name" clearable/>
-        </el-form-item>
-        <el-form-item>
-          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('DeviceGroups')" :subtitle="T('RecordCount', { count: listRes.total })">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
@@ -54,15 +45,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -82,13 +74,14 @@
 </template>
 
 <script setup>
-  import { onMounted, reactive, watch, ref, onActivated } from 'vue'
+  import { onMounted, reactive, watch, ref, onActivated, computed } from 'vue'
   import { list, create, update, remove } from '@/api/device_group'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
@@ -106,6 +99,9 @@
   })
 
   const sortFields = ["name"]
+  const filterFields = computed(() => [
+    { key: 'name', label: T('Name'), component: 'el-input' },
+  ])
   const getList = createLatestListLoader(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "name")
   const handlerQuery = () => {
@@ -169,12 +165,3 @@
   }
 
 </script>
-
-<style scoped lang="scss">
-.security-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-</style>

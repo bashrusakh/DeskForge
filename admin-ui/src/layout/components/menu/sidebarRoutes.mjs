@@ -60,6 +60,20 @@ export function buildSidebarRoutes(routes) {
   ].filter(Boolean)
 }
 
+const containsRoute = (route, activeName) =>
+  route?.name === activeName || (route?.children || []).some(child => containsRoute(child, activeName))
+
+export function findSidebarContext(routes, activeName) {
+  if (!activeName || !Array.isArray(routes)) return ''
+  for (const entry of buildSidebarRoutes(routes)) {
+    if (containsRoute(entry, activeName)) return entry.meta?.title || ''
+  }
+  for (const route of routes) {
+    if (containsRoute(route, activeName)) return route.meta?.title || ''
+  }
+  return ''
+}
+
 export function canAccessRoute(routeNames, routeName) {
   return Array.isArray(routeNames) && (routeNames.includes('*') || routeNames.includes(routeName))
 }

@@ -4,17 +4,12 @@
         :title="T('FileTransferHistory')"
         :subtitle="T('FileHistoryHelp')"
     />
-    <filter-bar
-        :title="T('Filters')"
-        :fields="filterFields"
-        :filters="listQuery"
-        @filter="handlerQuery"
-    >
-      <template #actions>
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
-      </template>
-    </filter-bar>
-    <page-section class="list-body" :title="T('FileTransferHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
+        <template #actions>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
+        </template>
+      </filter-bar>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
@@ -47,7 +42,7 @@
             { label: T('FileInfo'), type: 'text', slot: 'fileInfo', wrap: true, minWidth: 300, showOverflowTooltip: false },
             { label: T('Path'), prop: 'path', type: 'text' },
             { label: 'uuid', prop: 'uuid', type: 'text' },
-            { label: T('CreatedAt'), prop: 'created_at', type: 'date' }
+            { label: T('CreatedAt'), prop: 'created_at', type: 'date', minWidth: 330 }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
@@ -84,15 +79,16 @@
           <div v-else-if="!row.fileInfo.invalid && !row.fileInfo.missing">—</div>
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="allFilesVisible"
@@ -105,7 +101,7 @@
           maxHeight="800"
           row-key="0"
           :columns="[
-            { type: 'index', label: T('IndexNum'), width: 80 },
+            { type: 'index', label: T('IndexNum'), width: 120 },
             { prop: '0', label: T('FileName'), type: 'text' },
             { prop: '1', label: T('Size'), type: 'size', slot: 'size' }
           ]"
@@ -120,7 +116,7 @@
 </template>
 
 <script setup>
-  import { onActivated, onMounted, ref, watch } from 'vue'
+  import { onActivated, onMounted, ref, watch, computed } from 'vue'
   import { useFileRepositories } from '@/views/audit/reponsitories'
   import { T } from '@/utils/i18n'
 import { historyRangeField } from '@/utils/historyRange.mjs'
@@ -175,23 +171,23 @@ const toBatchDelete = async () => {
   }
 }
 
-const filterFields = [
+const filterFields = computed(() => [
     historyRangeField(T),
   {
     key: 'peer_id',
-    label: 'Peer',
+    label: T('Peer'),
     component: 'el-input',
     clearable: true,
-    placeholder: 'Peer ID',
+    placeholder: T('PeerId'),
   },
   {
     key: 'from_peer',
-    label: 'From Peer',
+    label: T('FromPeer'),
     component: 'el-input',
     clearable: true,
-    placeholder: 'From Peer ID',
+    placeholder: T('FromPeerId'),
   },
-]
+])
 </script>
 
 <style scoped lang="scss">

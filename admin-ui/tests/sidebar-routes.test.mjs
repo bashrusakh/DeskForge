@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildSidebarRoutes, canAccessRoute } from '../src/layout/components/menu/sidebarRoutes.mjs'
+import { buildSidebarRoutes, canAccessRoute, findSidebarContext } from '../src/layout/components/menu/sidebarRoutes.mjs'
 
 const leaf = (name, hide = false) => ({ name, meta: { title: name, hide }, path: '/' + name })
 const root = (name, names) => ({ name, meta: { title: name }, children: names.map(name => leaf(name)) })
@@ -52,4 +52,22 @@ test('partial grants and new personal working routes stay reachable without gran
   assert.deepEqual(names(menu), ['MyTagList', 'MyFutureResource'])
   assert.deepEqual(buildSidebarRoutes([root('MyProfile', ['MyInfo'])]), [])
   assert.deepEqual(buildSidebarRoutes([]), [])
+})
+
+test('header context resolves sidebar section titles and hidden account routes', () => {
+  const titles = { AdminSecurity: 'Security', AdminCustomClient: 'ClientBuilder', AdminServer: 'Server' }
+  const routes = admin.map(route => titles[route.name]
+    ? { ...route, meta: { ...route.meta, title: titles[route.name] } }
+    : route)
+  assert.equal(findSidebarContext(routes, 'DashboardHome'), 'Dashboard')
+  assert.equal(findSidebarContext(routes, 'Peer'), 'Devices')
+  assert.equal(findSidebarContext(routes, 'MyPeer'), 'Devices')
+  assert.equal(findSidebarContext(routes, 'UserList'), 'UsersAndGroups')
+  assert.equal(findSidebarContext(routes, 'UserGroup'), 'UsersAndGroups')
+  assert.equal(findSidebarContext(routes, 'UserAddressBookName'), 'AddressBook')
+  assert.equal(findSidebarContext(routes, 'LoginLog'), 'Monitoring')
+  assert.equal(findSidebarContext(routes, 'ServerConfig'), 'Server')
+  assert.equal(findSidebarContext(routes, 'CustomClientBuilds'), 'ClientBuilder')
+  assert.equal(findSidebarContext(routes, 'MyInfo'), 'MyProfile')
+  assert.equal(findSidebarContext(routes, 'MissingRoute'), '')
 })

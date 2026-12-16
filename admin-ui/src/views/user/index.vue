@@ -9,20 +9,8 @@
         <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-position="top" @submit.prevent="handlerQuery">
-        <el-form-item :label="T('Username')">
-          <el-input v-model="listQuery.username" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('Email')">
-          <el-input v-model="listQuery.email" clearable/>
-        </el-form-item>
-        <el-form-item>
-          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('Users')" :subtitle="T('RecordCount', { count: listRes.total })">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
       <actions-toolbar :selected="selectedRows">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || selected.some(row => !canManage(row))" @click="removeSelected">
@@ -83,7 +71,7 @@
             { id: 'changePass', label: T('ResetPassword'), run: () => changePass(row) },
             {
               id: 'changeStatus',
-              label: T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock'),
+              label: T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock') + (pendingStatus.has(row.id) ? '…' : ''),
               run: () => changeStatus(row),
               visible: canManage(row),
               disabled: pendingStatus.has(row.id) || confirmingStatus.has(row.id),
@@ -92,15 +80,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
   </div>
 </template>
@@ -117,6 +106,7 @@
   import { useUserStore } from '@/store/user'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
@@ -134,6 +124,10 @@
     toExport,
   } = useRepositories(route.query)
   const defaultSort = computed(() => ({ prop: listQuery.sort_by, order: listQuery.sort_order === 'desc' ? 'descending' : 'ascending' }))
+  const filterFields = computed(() => [
+    { key: 'username', label: T('Username'), component: 'el-input' },
+    { key: 'email', label: T('Email'), component: 'el-input' },
+  ])
 
   const sortFields = ["username","nickname","created_at"]
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'username')
@@ -195,11 +189,5 @@
 .account-action-hint {
   color: var(--color-muted);
   font-size: 12px;
-}
-.security-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
 }
 </style>

@@ -715,6 +715,9 @@
   "SelectRowsToAction": {
     "One": "Select rows to perform bulk actions"
   },
+  "NoRowsSelected": {
+    "One": "No rows selected"
+  },
   "DeleteSelected": {
     "One": "Delete selected"
   },
@@ -1570,6 +1573,9 @@
   "ConfigEndpointsHelp": {
     "One": "Connection endpoints and public key."
   },
+  "ConfigEndpointsTitle": {
+    "One": "Connection endpoints"
+  },
   "ConfigPublicKey": {
     "One": "Public key"
   },
@@ -1773,6 +1779,12 @@
   },
   "Filters": {
     "One": "Filters"
+  },
+  "MoreFilters": {
+    "One": "More filters"
+  },
+  "FewerFilters": {
+    "One": "Fewer filters"
   },
   "RecordCount": {
     "One": "Records: {count}"
@@ -2180,7 +2192,7 @@
     "One": "Use relay connections instead of direct connections."
   },
   "ProfileSettings": {
-    "One": "My profile"
+    "One": "Profile settings"
   },
   "ProfileDetails": {
     "One": "Account details"
@@ -2292,5 +2304,11 @@
   },
   "Cpu": {
     "One": "CPU"
+  },
+  "PeerId": {
+    "One": "Peer ID"
+  },
+  "FromPeerId": {
+    "One": "From Peer ID"
   }
 }
