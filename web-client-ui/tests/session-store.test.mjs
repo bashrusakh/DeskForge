@@ -87,6 +87,7 @@ test('session events update the store but frames never do', () => {
   sink.emit({ name: 'cursor_id', payload: { id: 7 } })
   sink.emit({ name: 'cursor_position', payload: { x: 10, y: 20 } })
   assert.deepEqual({ ...store.cursor }, { id: 7, x: 10, y: 20, version: 0 })
+  assert.equal(store.cursorPositionKnown, true)
 
   const cursorData = { id: 9, hotx: 1, hoty: 2, width: 2, height: 2, colors: new Uint8Array(16) }
   sink.emit({ name: 'cursor_data', payload: cursorData })
@@ -167,7 +168,7 @@ test('cursor bitmaps are cleared on connect and close', () => {
   const previousDocument = globalThis.document
   const previousImageData = globalThis.ImageData
   globalThis.document = {
-    createElement: () => ({ width: 0, height: 0, getContext: () => ({ putImageData() {} }) }),
+    createElement: () => ({ width: 0, height: 0, getContext: () => ({ putImageData() {} }), toDataURL: () => 'data:image/png;base64,AA==' }),
   }
   globalThis.ImageData = class {
     constructor(rgba, width, height) {

@@ -130,11 +130,13 @@ function remoteCoords(e: PointerEvent | WheelEvent): { x: number; y: number } | 
   if (!el || !store.remoteWidth || !store.remoteHeight) return null
   const remote = { width: store.remoteWidth, height: store.remoteHeight }
   const rect = fitDisplayRect(el.getBoundingClientRect(), remote)
-  return mapPointer(e.clientX, e.clientY, rect, remote)
+  return mapPointer(e.clientX, e.clientY, rect, remote, { x: store.remoteX, y: store.remoteY })
 }
 
 function onPointerDown(e: PointerEvent): void {
-  if (e.button > 2) return
+  if (e.button > 2 || !store.permissions.keyboard) return
+  const pos = remoteCoords(e)
+  if (!pos) return
   // A click always recaptures, including after the Escape release.
   released.value = false
   rootEl.value?.focus({ preventScroll: true })
@@ -143,9 +145,11 @@ function onPointerDown(e: PointerEvent): void {
   } catch {
     // Pointer already released.
   }
-  const pos = remoteCoords(e)
-  if (!pos) return
   e.preventDefault()
+  // The host applies button events at the last absolute move, not at their
+  // x/y fields. A click after using the local toolbar needs a fresh move.
+  store.cursorPositionKnown = false
+  remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
   remoteSession.inputMouse(pointerMask('down', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
 }
 
@@ -156,14 +160,19 @@ function onPointerUp(e: PointerEvent): void {
 }
 
 function onPointerMove(e: PointerEvent): void {
+  if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
+  store.cursorPositionKnown = false
   remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
 }
 
 function onWheel(e: WheelEvent): void {
+  if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
+  store.cursorPositionKnown = false
+  remoteSession.inputMouse(pointerMask('move', 0), pos.x, pos.y, modifiersFrom(e))
   const delta = wheelDelta(e.deltaX, e.deltaY)
   remoteSession.inputMouse(pointerMask('wheel', 0), delta.x, delta.y, modifiersFrom(e))
 }

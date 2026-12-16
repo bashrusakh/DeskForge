@@ -8,7 +8,7 @@ export interface CursorImage {
   hoty: number
   width: number
   height: number
-  canvas: HTMLCanvasElement
+  url: string
 }
 
 export interface CursorDataLike {
@@ -44,7 +44,7 @@ export function putCursor(data: CursorDataLike): void {
     hoty: data.hoty,
     width: data.width,
     height: data.height,
-    canvas,
+    url: canvas.toDataURL(),
   })
 }
 

@@ -87,6 +87,9 @@ export const useSessionStore = defineStore('session', {
     currentDisplay: 0,
     remoteWidth: 0,
     remoteHeight: 0,
+    remoteX: 0,
+    remoteY: 0,
+    cursorPositionKnown: false,
     cursorEmbedded: false,
     permissions: defaultPermissions(),
     permissionsSeen: unseenPermissions(),
@@ -161,6 +164,9 @@ export const useSessionStore = defineStore('session', {
       this.decodePath = ''
       this.settings = {}
       this.cursor = { id: 0, x: 0, y: 0, version: 0 }
+      this.remoteX = 0
+      this.remoteY = 0
+      this.cursorPositionKnown = false
       // Cursor bitmaps are keyed by peer-assigned ids; keeping them across
       // sessions would let a stale id draw an old cursor in the new session.
       clearCursors()
@@ -174,6 +180,9 @@ export const useSessionStore = defineStore('session', {
       this.remoteWidth = 0
       this.remoteHeight = 0
       this.cursorEmbedded = false
+      this.remoteX = 0
+      this.remoteY = 0
+      this.cursorPositionKnown = false
       clearCursors()
     },
     setPeerInfo(info: PeerInfo) {
@@ -181,11 +190,15 @@ export const useSessionStore = defineStore('session', {
       this.displays = info.displays || []
       this.currentDisplay = info.current_display || 0
       this.applyDisplay()
+      // A login/connecting notice must not block an established session.
+      if (this.msgbox?.type === 'connecting') this.dismissMsgbox()
       this.phase = 'session'
     },
     applyDisplay() {
       const display = this.displays[this.currentDisplay]
       if (!display) return
+      this.remoteX = display.x
+      this.remoteY = display.y
       this.remoteWidth = display.width
       this.remoteHeight = display.height
       this.cursorEmbedded = !!display.cursor_embedded
@@ -200,6 +213,9 @@ export const useSessionStore = defineStore('session', {
           break
         case 'switch_display':
           this.currentDisplay = event.payload.display
+          this.cursorPositionKnown = false
+          this.remoteX = event.payload.x ?? this.activeDisplay?.x ?? 0
+          this.remoteY = event.payload.y ?? this.activeDisplay?.y ?? 0
           if (event.payload.width && event.payload.height) {
             this.remoteWidth = event.payload.width
             this.remoteHeight = event.payload.height
@@ -233,6 +249,7 @@ export const useSessionStore = defineStore('session', {
         case 'cursor_position':
           this.cursor.x = event.payload.x
           this.cursor.y = event.payload.y
+          this.cursorPositionKnown = true
           break
         case 'clipboard':
           this.clipboard = event.payload

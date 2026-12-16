@@ -79,10 +79,13 @@ export function fitDisplayRect(container: Rect, remote: Size): Rect {
 }
 
 // round(offset / rect * remoteDims), clamped to the remote display bounds.
-export function mapPointer(clientX: number, clientY: number, rect: Rect, remote: Size): { x: number; y: number } {
+export function mapPointer(
+  clientX: number, clientY: number, rect: Rect, remote: Size,
+  origin = { x: 0, y: 0 }
+): { x: number; y: number } {
   const x = rect.width ? Math.round(((clientX - rect.left) / rect.width) * remote.width) : 0
   const y = rect.height ? Math.round(((clientY - rect.top) / rect.height) * remote.height) : 0
-  return { x: clamp(x, remote.width), y: clamp(y, remote.height) }
+  return { x: origin.x + clamp(x, remote.width), y: origin.y + clamp(y, remote.height) }
 }
 
 function clamp(value: number, max: number): number {

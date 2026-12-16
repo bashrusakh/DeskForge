@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolveWebRoot, webAssetUrl } from '../api/resources/web/js/src/web-root.ts';
 import { toDecodePath } from '../api/resources/web/js/src/decode-path.ts';
+import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../api/resources/web/js/src/peer-options.ts';
 import { savePeers } from '../api/resources/web/js/src/peers-store.ts';
 
 // The class method body, brace-matched from its declaration: source-level
@@ -101,4 +102,12 @@ test('savePeers ignores storage write failures', () => {
     if (had) globalThis.localStorage = original;
     else delete globalThis.localStorage;
   }
+});
+
+test('login and toggle share the effective remote-cursor default', () => {
+  const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
+  assert.equal(peerOptionFlag({}, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT), true);
+  assert.equal(peerOptionFlag({ 'show-remote-cursor': false }, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT), false);
+  assert.match(methodBody(connection, 'getOptionMessage()'), /peerOptionFlag\(this\._options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT\)/);
+  assert.match(methodBody(connection, 'toggleOption('), /peerOptionFlag\(this\._options, name, name === "show-remote-cursor" && SHOW_REMOTE_CURSOR_DEFAULT\)/);
 });

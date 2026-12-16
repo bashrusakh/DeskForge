@@ -35,20 +35,6 @@ function flag(name: string): boolean {
   return !!store.settings[name]
 }
 
-// The cursor switch shows the same effective default as the canvas (ON when
-// unset). Core toggleOption flips the raw value, so an unset option is seeded
-// first; otherwise the first click would turn it on instead of off.
-// ElSwitch types its change value as string | number | boolean; this switch is
-// boolean-modelled, so anything but true means off.
-function setRemoteCursor(value: string | number | boolean): void {
-  const next = value === true
-  const effective = peerOptionFlag(store.settings, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT)
-  if (next === effective) return
-  if (store.settings['show-remote-cursor'] === undefined) {
-    actions.setPeerOption('show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT)
-  }
-  actions.togglePeerOption('show-remote-cursor')
-}
 
 function storedHost(name: string): string {
   try {
@@ -101,7 +87,7 @@ function rendezvousHost(): string {
         <el-switch
           :model-value="peerOptionFlag(store.settings, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT)"
           :aria-label="t('ShowRemoteCursor')"
-          @change="setRemoteCursor"
+          @change="actions.togglePeerOption('show-remote-cursor')"
         />
       </div>
       <div class="settings__row">
