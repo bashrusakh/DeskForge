@@ -1,13 +1,10 @@
 # DeskForge API
 
-Go REST API server of [DeskForge](../README.md). Gin + GORM; serves the admin UI and
-web client as static files. The default HTTP listener is on port 21114; standalone HTTPS
-uses Go ACME on ports 80/443 when `DESKFORGE_DOMAIN` is set (see [Deployment](../docs/DEPLOYMENT.md#standalone-https)). The production image copies the Vue build
-from `admin-ui/dist` into `/app/resources/admin`; Gin serves it at `/admin/`.
-
-**Stack:** Go 1.25 · Gin 1.9 · GORM 1.25 · JWT · LDAP · OIDC · Swagger.
-**Databases:** SQLite, MySQL, PostgreSQL (`RUSTDESK_API_GORM_TYPE`). Migrations are only
-tested on SQLite.
+REST API and static UI server for [DeskForge](../README.md), built with Go, Gin
+and GORM. Supports SQLite, MySQL and PostgreSQL (`RUSTDESK_API_GORM_TYPE`);
+see [Secrets and schema](#secrets-and-schema) for migration coverage.
+The production image serves `admin-ui/dist` from `/app/resources/admin`.
+See [Deployment](../docs/DEPLOYMENT.md) for listeners and HTTPS.
 
 ## Build and test
 
@@ -20,6 +17,16 @@ GOWORK=off go test ./...
 
 Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR` is set.
 
+## Layout
+
+- `http/controller/`: parse the request, call a service, return the response
+- `service/`: business logic and validation
+- `model/`: GORM schema
+- `lib/`: cache, JWT, ORM, logger, lock, upload
+
+More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
+the generated `api/docs/**`; regenerate it when they change.
+
 ## Endpoints
 
 | Path | Description |
@@ -29,7 +36,7 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | `/api/*` | PC client API (login, address book, peers) |
 | `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
-| `/ws/id`, `/ws/relay` | Same-origin WebSocket gateway to local HBBS/HBBR when the web client is enabled; `DESKFORGE_WS_PROXY=1` in fresh installs, off if unset outside standalone HTTPS |
+| `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
 
 ## Local server commands
 
@@ -71,42 +78,39 @@ The shared server public key does not identify a user or organization.
 
 ## Account 2FA
 
-The same account factor is checked before issuing sessions from password and OIDC
-login, regardless of UI/client. Admin login returns `mfa_required` and a short-lived
-`challenge` instead of a token; complete it with `POST /api/admin/login/2fa`.
-Native login uses the existing RustDesk `email_check` / `tfa_check` response and
-`email_code` request with `tfaCode` and opaque `secret`. The native challenge
-includes an empty `access_token` string for the Rust client decoder.
+Password and OIDC login enforce the same account factor for all clients.
 
-When `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`, an administrator without an
-enrolled factor receives `mfa_required`, an enrollment-only `challenge`, and
-`enrollment` (QR, manual secret, encrypted proof) after password or independent
-OIDC authentication in the admin panel. Submit `challenge`, `proof` and the
-six-digit authenticator `code` to `POST /api/admin/login/2fa`; success returns
-only recovery codes, not a session. Sign in again to obtain an API token.
-Existing password-only API sessions of unenrolled administrators and delegated
-SSO are blocked; native login instructs enrollment through the admin panel.
-The status endpoint returns `required`; disabling required MFA is rejected.
-Local operator reset requires fresh enrollment, not a password-only bypass.
+| Flow | Contract |
+| --- | --- |
+| Admin login | `mfa_required` and short-lived `challenge` instead of a token; complete via `POST /api/admin/login/2fa`. |
+| Native login | RustDesk `email_check` / `tfa_check`, then `email_code` with `tfaCode` and opaque `secret`. Challenge includes an empty `access_token` for the Rust decoder. |
+| Required admin enrollment | With `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`, independent password/OIDC login in the admin panel returns `mfa_required`, enrollment-only `challenge` and `enrollment` (QR, manual secret, encrypted proof). Submit `challenge`, `proof` and six-digit `code` to the same endpoint. Only recovery codes are returned; sign in again for a token. |
 
-Authenticated setup endpoints are under `/api/admin/user/2fa`;
-`POST /api/admin/user/2fa/recovery` replaces backup codes after recent full login.
-TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.
-Challenges expire after five minutes; successful time steps/codes cannot be reused.
-Factor configuration changes require a full login within five minutes. Sessions
-issued before the login-time migration require reauthentication. Delegated SSO and
-OAuth binding preserve the source session's login time; revoked source sessions
-cannot complete delegated login. Independent provider logins are new authentications.
-Adding/removing providers and setting the first local password also require a recent full login.
+Unenrolled administrators under mandatory policy cannot use password-only API
+sessions or delegated SSO; native login directs them to admin-panel enrollment.
+Status returns `required`, disabling required MFA is rejected, and local reset
+requires fresh enrollment.
 
-Five failed factor attempts trigger escalating lockouts (5 min, 15 min, 1 h, 6 h,
-24 h); successful verification or local unlock/reset clears escalation.
-Recovery-code regeneration invalidates previous codes and revokes API sessions.
-Successful mandatory enrollment revokes old API sessions and pending challenges;
-existing enrolled accounts are unaffected. Disabling enforcement leaves factors
-intact and may restore password-only sessions blocked solely by policy until expiry.
-Enabling or disabling a factor revokes API session records, not stateless HBBS JWTs
-or active remote-control sessions. Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication).
+Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration:
+`POST /api/admin/user/2fa/recovery`.
+
+- TOTP seeds are encrypted with `SECRET_ENCRYPTION_KEY`; recovery codes are
+  hashed. Challenges expire in five minutes; successful codes/time steps cannot be reused.
+- Factor changes, provider add/remove and first local password setup require a
+  full login within five minutes. Sessions without a recorded login time require
+  reauthentication. Delegated SSO and OAuth binding retain source login time;
+  revoked source sessions cannot complete delegated login. Independent provider
+  login is a new authentication.
+- After five failed factor attempts, lockouts escalate through 5 min, 15 min,
+  1 h, 6 h and 24 h. Successful verification or local unlock/reset clears escalation.
+- Factor changes and recovery-code regeneration revoke API sessions; regeneration
+  invalidates old codes. Mandatory enrollment also revokes pending challenges
+  and old sessions, without affecting already enrolled accounts.
+- Disabling enforcement leaves factors intact; password-only sessions blocked
+  solely by policy may become usable until expiry. API session revocation does
+  not revoke stateless HBBS JWTs or close active remote-control sessions.
+
+Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication).
 
 ## CLI
 
@@ -117,19 +121,10 @@ or active remote-control sessions. Operational steps: [Deployment](../docs/DEPLO
 ./apimain -h                            # help
 ```
 
-`unlock-2fa` is a local operator command that clears only the account's failed-factor counter and lockout, preserving 2FA enrollment, recovery codes, replay protection, pending challenges and existing API sessions. The user must still pass 2FA when signing in.
-
-`reset-2fa` is a local operator recovery command for any account, including the main administrator. It removes the TOTP secret and recovery codes, clears the replay state and failed-attempt lockout, and revokes existing API sessions. It does not change the password or account role. Re-enroll 2FA after recovery.
-
-## Layout
-
-- `http/controller/`: parse the request, call a service, return the response
-- `service/`: business logic and validation
-- `model/`: GORM schema
-- `lib/`: cache, JWT, ORM, logger, lock, upload
-
-More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
-the generated `api/docs/**`; regenerate it when they change.
+| Local recovery command | Effect |
+| --- | --- |
+| `unlock-2fa` | Clears failed-factor counter and lockout only; preserves enrollment, recovery codes, replay protection, pending challenges and API sessions. 2FA remains required at login. |
+| `reset-2fa` | Removes factor and recovery codes, clears replay and lockout state, revokes API sessions. Works for any account; password and role stay unchanged. Re-enroll after recovery. |
 
 ## Custom-build API
 
@@ -199,10 +194,10 @@ is not atomically bound to that SHA, so the verified tag and the ruleset are com
 Success returns the secret-free `model.GithubBuildConfigSafe`. Invalid selectors give `400`;
 malformed JSON or `confirm != true` keeps the legacy HTTP 200 error envelope.
 
-Dispatch sends only `ref` and the required `inputs`, uses GitHub API version
-`2026-03-10` for the HTTP 200 run-details contract, and does not infer a run from
-list order. Other GitHub requests use `2022-11-28`. Known limitation: a provider dispatch can succeed while
-the local `pending → building` write fails, because there is no outbox or distributed lease.
+Dispatch sends only `ref` and required `inputs`. It uses GitHub API `2026-03-10`
+for the HTTP 200 run-details response; other requests use `2022-11-28`.
+Run identity comes from the response, not list order. Provider dispatch can
+succeed while the local `pending → building` write fails; the two are not atomic.
 
 ### GitHub fine-grained PAT permissions
 

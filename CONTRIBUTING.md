@@ -5,7 +5,7 @@
 Repository: `bashrusakh/DeskForge` — default branch: `main`.
 Follow [PROJECT_RULES.md](PROJECT_RULES.md). See [README.md](README.md) for the product overview and [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues) for open work.
 
-## Where facts live (cross-link, do not copy)
+## Documentation map
 
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - monorepo layout → [AGENTS.md](AGENTS.md)
@@ -17,7 +17,6 @@ Follow [PROJECT_RULES.md](PROJECT_RULES.md). See [README.md](README.md) for the 
 - `main` is the protected default branch: direct push, force-pushes, and branch deletion are disabled.
 - Every change goes through a Pull Request; one approving review is required when the repository policy requires review.
 - Emergency hotfixes may temporarily change branch protection only via GitHub UI/admin action.
-- This protects against accidental pushes to the wrong branch and keeps a clean history.
 
 ## Workflow
 
@@ -69,6 +68,9 @@ Rust (from repository root):
 (cd libs/hbb_common && cargo test)
 ```
 
+Local Rust build metadata: `SOURCE_DATE_EPOCH` (default: `unknown`).
+Wall-clock metadata is opt-in via `RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
+
 Rust SQLx 0.6 uses committed `server/sqlx-data.json` for offline builds. When
 changing checked queries or `server/schema.sql`, regenerate the metadata with:
 
@@ -82,7 +84,7 @@ cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features
 Commit the generated JSON. CI verifies it against the canonical schema with
 `cargo sqlx prepare --check`, then runs Rust tests in offline mode.
 
-Component-specific development and test commands:
+For component-specific development and tests:
 
 - [Go API](api/README.md#build-and-test)
 - [Admin UI](admin-ui/README.md#development)
@@ -90,31 +92,26 @@ Component-specific development and test commands:
 
 ## CI build order and cache
 
-PR checks select applicable source and platform jobs by changed paths; unknown
-paths or history select full CI. Documentation-only changes skip image builds.
-Native image jobs follow successful source checks. The `CI gate` verifies all
-applicable jobs and is the required check. The authoritative job selection,
-concurrency and cache configuration is in [Build workflow](.github/workflows/build.yml).
+PR checks select jobs by changed paths; unknown paths or history require full CI.
+Documentation-only changes skip image builds. Native image jobs run after
+applicable source checks pass. The required `CI gate` reports the result.
 
-- Obsolete runs for the same PR are cancelled; different PRs use bounded build
-  queues. If a queue overflows, rerun the affected PR checks.
-- Main releases run source checks, then build and test each native image by digest
-  in both external-proxy and standalone modes before publishing the manifest.
-  Newer releases supersede older ones; the previous tested `latest` remains
-  available until promotion succeeds.
-- Maintain a 3-minute wait timer on the `release-debounce` GitHub environment.
-  Manual validation bypasses the timer. To retry publication, dispatch Build on
-  main with `publish=true`; default manual dispatch validates without publishing.
-- PRs consume registry layer caches; main updates them. Cache keys and export
-  checks are owned by the workflow and build scripts. Compare cold and warm runs
-  before claiming performance improvements.
-- Configure GHCR package visibility for the intended audience; verify anonymous
-  pulls when publishing publicly. GitHub does not allow making a public package private again.
+Main publishes images tested on both architectures in external-proxy and
+standalone modes. A newer release supersedes older runs; `latest` remains on
+the previous tested image until promotion succeeds.
 
-For local Rust build metadata, set `SOURCE_DATE_EPOCH`; otherwise active builds
-use `unknown`. CI uses a stable image epoch and passes `RUST_BUILD_EPOCH` to
-the final Rust build. Wall-clock metadata is opt-in via
-`RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
+Maintainer tasks:
+
+- Rerun PR checks if the build queue overflows.
+- Set a 3-minute wait timer on the `release-debounce` GitHub environment.
+- To retry publication, dispatch Build on main with `publish=true`; manual
+  dispatch defaults to validation only.
+- Set GHCR package visibility for the intended audience. Verify anonymous pulls
+  for public packages; GitHub does not allow making them private again.
+
+See the [Build workflow](.github/workflows/build.yml) for job selection,
+concurrency, cache policy and publication. Compare cold and warm runs before
+claiming cache performance gains.
 
 ## Before Submitting
 
@@ -138,7 +135,7 @@ imperative summary, no trailing period, one logical change per commit. Example s
 PR titles follow the same scoped template as commit messages (`<scope>: <imperative summary>`),
 e.g. `admin-ui: remove remaining legacy table and dialog remnants`,
 `docker: build admin-ui inside production image`, `workflow: switch packer to single-binary output`.
-The PR body should include, at minimum:
+Include in the PR body:
 
 - summary
 - why/context
@@ -179,12 +176,10 @@ Verify changed links, commands and claims against the implementation.
 
 ## Releases
 
-Every release must include meaningful release notes:
-
-- Before publishing, check previous notes and review changes since the previous tag; use actual commits, merged PRs, linked issues, and final code changes.
-- Do not invent features, fixes, impact, or breaking changes; call out user-visible, breaking, migration, compatibility, security, benchmark/default, and data-format changes when relevant.
-- If a release is created automatically by GitHub Actions, its body must still be reviewed and updated before completion: a GitHub Release with an empty, placeholder, too-thin, or unreviewed auto-generated-only body is considered unfinished even if the tag and assets were created successfully.
-- Before marking release work as done, verify the GitHub Release page contains the correct tag, title, body, and assets.
+Write release notes from the actual changes since the previous tag. Include relevant
+user-visible, breaking, migration, compatibility, security, performance, default
+and data-format changes. Review and complete automatically generated notes too.
+Verify the published release's tag, title, notes and assets before completion.
 
 <!-- carry-forward: bashrusakh/DeskForge@9017b71340563bced7ea6571f271087ceb4d692c; section: License & attribution (AGPL-3.0) -->
 ## License & attribution (AGPL-3.0)

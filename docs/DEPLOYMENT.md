@@ -55,14 +55,42 @@ Set `RUSTDESK_API_RUSTDESK_*` addresses to client-reachable endpoints.
 | Relay | TCP 21117 |
 
 Open required ports at the host and upstream firewall. The standard Compose
-keeps WS 21118/21119 internal; see [WebSocket gateway](#websocket-gateway).
-Configure native clients with the ID and relay endpoints, public API URL and the
-public key in `data/server/id_ed25519.pub`.
+keeps WS 21118/21119 internal. For public access, configure [standalone HTTPS](#standalone-https)
+or an [external reverse proxy](#external-reverse-proxy).
 
 Persistent storage: `data/server`, `data/api`, `data/uploads`, and the named
 `rdgen-data` volume. Keep the directory, keys and Docker access private.
 The installer creates directories with mode 770, Compose with 640, and
 `.env` with 600; when using sudo, new files belong to the invoking user/group.
+
+## Standalone HTTPS
+
+For automatic Let's Encrypt certificates without a reverse proxy, use
+[`compose.standalone.yaml`](../compose.standalone.yaml).
+
+1. Prepare `.env` as in [Manual setup](#manual-setup) or keep the existing one.
+2. Set `DESKFORGE_DOMAIN=desk.example.org` and point public DNS to the server.
+   Allow inbound TCP 80/443 and the native client ports. Ports 80/443 must be free.
+3. Download `compose.standalone.yaml` beside `.env`. If switching from the
+   default Compose, stop that deployment first and keep the same project name.
+4. Start:
+
+```bash
+docker compose -f compose.standalone.yaml up -d
+```
+
+Open `https://desk.example.org/admin/`. The first TLS connection obtains the
+certificate automatically; renewal and storage use `data/api/acme/`.
+Port 80 handles ACME challenges and HTTP redirects; HTTP 21114 is not served.
+The Compose file advertises the domain for ID, relay and API endpoints; adjust
+for nonstandard native ports or separate nodes as needed.
+Browser WSS shares the HTTPS listener. Use the same Compose file and project
+name for subsequent operations.
+
+## Connect clients
+
+Configure native clients with the ID and relay endpoints, the public API URL and
+the public key in `data/server/id_ed25519.pub`.
 
 ## Web client
 
@@ -110,30 +138,6 @@ configure the proxy if applicable and recreate the container. Verify browser
 connectivity before removing unused WS port mappings. Keep required mappings
 when updating a direct-mode Compose file. Standalone HTTPS always enables the
 gateway, including when the variable is `0`.
-
-## Standalone HTTPS
-
-For automatic Let's Encrypt certificates without a reverse proxy, use
-[`compose.standalone.yaml`](../compose.standalone.yaml).
-
-1. Prepare `.env` as in [Manual setup](#manual-setup) or keep the existing one.
-2. Set `DESKFORGE_DOMAIN=desk.example.org` and point public DNS to the server.
-   Allow inbound TCP 80/443 and the native client ports. Ports 80/443 must be free.
-3. Download `compose.standalone.yaml` beside `.env`. If switching from the
-   default Compose, stop that deployment first and keep the same project name.
-4. Start:
-
-```bash
-docker compose -f compose.standalone.yaml up -d
-```
-
-Open `https://desk.example.org/admin/`. The first TLS connection obtains the
-certificate automatically; renewal and storage use `data/api/acme/`.
-Port 80 handles ACME challenges and HTTP redirects; HTTP 21114 is not served.
-The Compose file advertises the domain for ID, relay and API endpoints; adjust
-for nonstandard native ports or separate nodes as needed.
-Browser WSS shares the HTTPS listener. Use the same Compose file and project
-name for subsequent operations.
 
 ## Two-factor authentication
 
@@ -193,12 +197,14 @@ backups. Rolling back to a version without 2FA enforcement removes that protecti
 
 ## Updates and backups
 
-The published image supports Linux amd64 and arm64 hosts. Before updating, back up
-the deployment's `.env`, Compose file, server keys and database, API database and
-uploads, and the actual Compose project's named `rdgen-data` volume (client build
-outputs). Standalone certificates are included in `data/api/acme/`. Stop the service
-or use a consistent database backup; external databases
-need their own backup. Keep the encryption/JWT keys and backups private.
+The published image supports Linux amd64 and arm64. Before updating, back up:
+
+- `.env` and the Compose file, including the original JWT and encryption keys.
+- `data/server`, `data/api` (including standalone certificates), `data/uploads`
+  and the Compose project's `rdgen-data` volume.
+- Any external database.
+
+Stop the service or use a consistent database backup. Keep backups private.
 
 From the existing Compose directory, using the existing project name (add
 `-f compose.standalone.yaml` to each command for standalone HTTPS):
@@ -210,12 +216,9 @@ docker compose ps
 docker compose logs --tail=100
 ```
 
-Use sudo if required. Check that the container is healthy, open the admin panel,
-and verify client connectivity. If `pull` or `up` fails, correct the reported error
-and retry; the installer does not change existing configuration.
-The installer preserves an existing `compose.yaml`; review changes to the published
-Compose file separately rather than assuming a rerun updates it. For a fixed image
-version, replace `latest` with a published `sha-<full commit SHA>` tag in your Compose file.
+Check container health, the admin panel and client connectivity. Review upstream
+Compose changes separately; rerunning the installer preserves your files.
+For a fixed image version, use a published `sha-<full commit SHA>` tag instead of `latest`.
 
 For rollback after a database migration, stop the new deployment and restore the
 matching pre-upgrade data, configuration and named-volume backup before starting
@@ -247,43 +250,38 @@ docker cp "${old_container}:${key_dir}/id_ed25519" "$stage/"
 docker cp "${old_container}:${key_dir}/id_ed25519.pub" "$stage/"
 ```
 
-Prepare a fresh deployment using [Manual setup](#manual-setup), including its new
-`.env` and Compose file, **without starting it yet**. Copy both keys to the fresh
-destination before the first start:
+Prepare [Manual setup](#manual-setup) in a fresh directory, but do not start
+DeskForge yet. The following copies the key pair from the staging directory;
+adjust both paths to your deployment. It stops if either source is missing,
+empty or unreadable, or either destination already exists (including symlinks).
 
 ```bash
-stage='/path/to/private-deskforge-keys'
-src="$stage/id_ed25519"
-pub="$stage/id_ed25519.pub"
-dest='/opt/stacks/deskforge/data/server'
-if [ -f "$src" ] && [ -s "$src" ] && [ -r "$src" ] &&
-   [ -f "$pub" ] && [ -s "$pub" ] && [ -r "$pub" ] &&
-   sudo test ! -e "$dest/id_ed25519" && sudo test ! -L "$dest/id_ed25519" &&
-   sudo test ! -e "$dest/id_ed25519.pub" && sudo test ! -L "$dest/id_ed25519.pub"; then
-  sudo install -d -m 0750 "$dest" &&
-    sudo install -m 0600 "$src" "$dest/id_ed25519" &&
-    sudo install -m 0644 "$pub" "$dest/id_ed25519.pub"
-else
-  printf 'Check both source files and destination; nothing copied.\n' >&2
-fi
+(
+  set -e
+  stage='/path/to/private-deskforge-keys'
+  dest='/opt/stacks/deskforge/data/server'
+  for key in id_ed25519 id_ed25519.pub; do
+    test -f "$stage/$key" && test -s "$stage/$key" && test -r "$stage/$key" || exit 1
+    sudo test ! -e "$dest/$key" && sudo test ! -L "$dest/$key" || exit 1
+  done
+  sudo install -d -m 0750 "$dest"
+  sudo install -m 0600 "$stage/id_ed25519" "$dest/id_ed25519"
+  sudo install -m 0644 "$stage/id_ed25519.pub" "$dest/id_ed25519.pub"
+)
 ```
 
-Continue only after both keys were copied successfully. Set client-reachable
-addresses, run `docker compose up -d` from the fresh deployment directory, and
-verify the public key. Keep
-the old installation and backup until verified; rollback by stopping DeskForge and
-restarting the old service with its original data and configuration.
+Continue only if both keys copied successfully. Set client-reachable addresses,
+start DeskForge from the new deployment directory and verify the public key.
+Keep the original installation and backup until verified. To roll back, stop
+DeskForge and restart the old service with its original configuration and data.
 
 ### Existing DeskForge Compose deployment
 
 Back up `.env` and data. Before switching to the current root `compose.yaml`,
 retain required WS port mappings or enable the [gateway](#existing-deployments).
-Run Compose from the directory
-containing the existing `.env`, `data/server`, `data/api`, and `data/uploads`. Preserve
-the JWT and `SECRET_ENCRYPTION_KEY` (if configured); move needed values formerly
-supplied by the old Compose file into `.env` using the template above. Use the old Compose project name so its named volumes are reused
-(for the former `docker/docker-compose.yml` run from `docker/`, commonly `docker`; check
-the actual name).
+Use the existing deployment directory, JWT and `SECRET_ENCRYPTION_KEY` (if set).
+Move any settings from the old Compose file into `.env`. Keep the actual Compose
+project name to reuse named volumes (check it; an older installation may use `docker`).
 
 Stop the old service without removing its container. If it did not bind-mount `data/uploads`,
 rescue container-local uploads before the first new `up` replaces the container:
@@ -294,10 +292,9 @@ mkdir -p ./data/uploads
 docker cp "${old_container}:/app/resources/public/upload/." ./data/uploads/
 ```
 
-Skip if uploads already reside in the bound directory. If migrating from a deployment
-with separate local client-builder containers, stop and remove those containers
-while retaining the `rdgen-data` volume. Then pull and start using the same
-project name and data directory:
+Skip if uploads are already bind-mounted. Remove retired local builder containers
+if present, retaining the `rdgen-data` volume. Pull and start with the actual
+project name and existing data directory:
 
 ```bash
 project='docker'
@@ -305,9 +302,9 @@ sudo docker compose -p "$project" pull
 sudo docker compose -p "$project" up -d
 ```
 
-Confirm the service and `data/server/id_ed25519.pub`. To roll back, stop DeskForge first
-(it uses the same ports), then restart the old deployment with its original project name,
-Compose file, and pre-upgrade data backup if the new deployment migrated the database.
+Verify service health and `data/server/id_ed25519.pub`. For rollback, stop DeskForge
+and restart with the original project name, Compose file and pre-upgrade data
+backup if the database was migrated.
 
 ## Source build
 
