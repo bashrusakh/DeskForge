@@ -28,6 +28,10 @@ if [ "$priv_missing" -ne "$pub_missing" ]; then
 fi
 
 if [ "$priv_missing" -eq 1 ] && [ "$pub_missing" -eq 1 ]; then
+    # A legacy configured identity cannot be recovered from its public half.
+    # Refuse before writing a fresh pair, including custom YAML deployments.
+    cd /app
+    /command/s6-envdir /run/s6/container_environment ./apimain check-key-generation
     tmpdir="$(mktemp -d)"
     # shellcheck disable=SC2064
     trap "rm -rf '$tmpdir'" EXIT

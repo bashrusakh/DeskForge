@@ -15,7 +15,6 @@ go vet ./...
 go test ./...
 ```
 
-Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR` is set.
 
 ### Interactive API documentation
 
@@ -48,7 +47,7 @@ activation, URLs and access restrictions. For browser regression tests, see
 - `http/controller/`: parse the request, call a service, return the response
 - `service/`: business logic and validation
 - `model/`: GORM schema
-- `lib/`: cache, JWT, ORM, logger, lock, upload
+- `lib/`: JWT, ORM, logger, lock
 
 More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
 the generated `api/docs/**`; regenerate it when they change.
@@ -73,6 +72,10 @@ must not be treated as partial successes. IPv4 fallback is connection-only:
 once connected, the API does not replay a failed exchange because a mutation
 may already have been applied. Inspect the current server state before retrying
 an operation with an unknown outcome.
+
+## Native address books
+
+The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
 
 ## Shared-session lists
 
@@ -237,12 +240,15 @@ required fine-grained PAT permissions.
 
 New nonempty GitHub and OAuth credentials and secret-bearing custom-builder writes
 require `SECRET_ENCRYPTION_KEY`. Before serving requests, the API migrates legacy
-credentials and authenticates existing MFA and product-setting ciphertext. Canonical
+credentials once and authenticates existing MFA and product-setting ciphertext;
+completion is recorded in the same transaction so later starts skip the scan. Local
+recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
 The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
+Schema 291 adds the durable completion marker for the one-time credential migration.
 Resolve duplicate preset owner/name rows and OAuth identities before migration;
 stored branding fields must pass validation. SQLite migration tests exist;
 equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
@@ -296,9 +302,12 @@ empty override; reset removes the stored override and restores deployment
 fallback. No deployment passwords are imported. The TLS CA file and
 verification policy remain deployment settings.
 
-New UI-managed enabled LDAP configurations require verified LDAPS. Existing
-deployment-only LDAP configurations keep their behavior; the LDAP client
-does not implement StartTLS. Disable LDAP before staging incompatible
+New UI-managed enabled LDAP configurations require verified LDAPS.
+Deployment-only LDAP settings remain supported: when `ldap.tls-skip-verify` is
+absent, the deprecated `ldap.tls-verify` value is converted to its inverse
+semantics, and an unset policy verifies certificates. See
+[retired configuration](../docs/DEPLOYMENT.md#retired-configuration). The LDAP
+client does not implement StartTLS. Disable LDAP before staging incompatible
 connection changes, configure the endpoint and credentials, then enable it.
 A saved change that would make startup configuration invalid is rejected.
 Local-password accounts are protected against username collisions during

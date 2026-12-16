@@ -13,56 +13,9 @@ import (
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/response"
-	"rustdesk-server/api/lib/upload"
 )
 
 type File struct {
-}
-
-// OssToken
-// @Tags
-// @Summary ossToken
-// @Description ossToken
-// @Accept  json
-// @Produce  json
-// @Success 200 {object} response.Response
-// @Failure 500 {object} response.Response
-// @Router /admin/file/oss_token [get]
-// @Security token
-func (f *File) OssToken(c *gin.Context) {
-	token := global.Oss.GetPolicyToken("")
-	response.Success(c, token)
-}
-
-type FileBack struct {
-	upload.CallbackBaseForm
-	Url string `json:"url"`
-}
-
-// Notify handles the authenticated upload callback after provider verification.
-// @Tags File
-// @Summary Confirm an uploaded file
-// @Description Authenticated upload callback used after the object-storage provider verifies the request.
-// @Accept multipart/form-data
-// @Produce json
-// @Success 200 {object} response.Response
-// @Failure 500 {object} response.Response
-// @Router /admin/file/notify [post]
-// @Security token
-func (f *File) Notify(c *gin.Context) {
-
-	res := global.Oss.Verify(c.Request)
-	if !res {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-		return
-	}
-	fm := &FileBack{}
-	if err := c.ShouldBind(fm); err != nil {
-		fmt.Println(err)
-	}
-	fm.Url = global.Config.Oss.Host + "/" + fm.Filename
-	response.Success(c, fm)
-
 }
 
 // Upload

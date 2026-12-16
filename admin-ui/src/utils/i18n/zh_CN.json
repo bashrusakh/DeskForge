@@ -1340,9 +1340,6 @@
   "ConfigWebClient": {
     "One": "网页客户端"
   },
-  "ConfigPersonalApi": {
-    "One": "个人 API"
-  },
   "ConfigLanguage": {
     "One": "语言"
   },

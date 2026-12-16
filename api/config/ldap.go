@@ -15,13 +15,17 @@ type LdapUser struct {
 }
 
 type Ldap struct {
-	Enable       bool   `mapstructure:"enable"`
-	Url          string `mapstructure:"url"`
-	TlsCaFile    string `mapstructure:"tls-ca-file"`
-	TlsVerify    bool   `mapstructure:"tls-verify"`            // deprecated: use tls-skip-verify instead (inverted semantics)
-	TlsSkipVerify *bool `mapstructure:"tls-skip-verify"`       // preferred: nil means "not set", fall back to deprecated TlsVerify
-	BaseDn       string `mapstructure:"base-dn"`
-	BindDn       string `mapstructure:"bind-dn"`
-	BindPassword string `mapstructure:"bind-password"`
-	User         LdapUser `mapstructure:"user"`
+	Enable        bool     `mapstructure:"enable"`
+	Url           string   `mapstructure:"url"`
+	TlsCaFile     string   `mapstructure:"tls-ca-file"`
+	TlsSkipVerify *bool    `mapstructure:"tls-skip-verify"` // nil and false both verify certificates
+	BaseDn        string   `mapstructure:"base-dn"`
+	BindDn        string   `mapstructure:"bind-dn"`
+	BindPassword  string   `mapstructure:"bind-password"`
+	User          LdapUser `mapstructure:"user"`
+}
+
+// SkipTLSVerification is the single effective certificate-verification policy.
+func (l Ldap) SkipTLSVerification() bool {
+	return l.TlsSkipVerify != nil && *l.TlsSkipVerify
 }

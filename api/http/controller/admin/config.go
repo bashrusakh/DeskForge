@@ -89,7 +89,6 @@ func (co *Config) AllConfig(c *gin.Context) {
 		"web_client":          global.Config.App.WebClient,
 		"register":            global.Config.App.Register,
 		"show_swagger":        global.Config.App.ShowSwagger,
-		"personal":            global.Config.Rustdesk.Personal,
 		"token_expire":        global.Config.App.TokenExpire.String(),
 		"title":               global.Config.Admin.Title,
 		"lang":                global.Config.Lang,
