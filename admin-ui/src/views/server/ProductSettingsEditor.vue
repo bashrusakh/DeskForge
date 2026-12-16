@@ -74,11 +74,19 @@
             <el-input-number v-else-if="field.type === 'number' || field.type === 'duration'" :id="'product-' + field.name"
                              v-model="drafts[field.name]" :min="field.min" :max="field.type === 'duration' ? 525600 : 1000000"
                              :step="1" :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked" />
+            <template v-else-if="field.type === 'secret'">
+              <span class="setting-hint">{{ T(rows[field.name].desired ? 'ProductSecretConfigured' : 'ProductSecretNotConfigured') }}</span>
+              <el-input :id="'product-' + field.name" v-model="drafts[field.name]" type="password"
+                        autocomplete="new-password" :placeholder="T('ProductSecretReplacement')" :aria-label="T(field.label)"
+                        :disabled="busy || rows[field.name].locked" />
+            </template>
             <el-input v-else :id="'product-' + field.name" v-model="drafts[field.name]"
                       :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked" />
             <div v-if="!rows[field.name].locked" class="setting-buttons">
               <el-button size="small" :disabled="busy || !isDirty(field, rows[field.name], drafts) || !validDraft(field, drafts[field.name])"
                          @click="save(field)">{{ T('Save') }}</el-button>
+              <el-button v-if="field.type === 'secret' && rows[field.name].desired" size="small" text :disabled="busy"
+                         @click="mutate(field, false, true)">{{ T('ProductSecretClear') }}</el-button>
               <el-button v-if="rows[field.name].saved" size="small" text :disabled="busy" @click="reset(field)">{{ T('Reset') }}</el-button>
             </div>
           </div>
@@ -136,6 +144,7 @@ function install (data, preserve = false, changed = '') {
 }
 
 function activeDisplay (field, value) {
+  if (field.type === 'secret') return T(value ? 'ProductSecretConfigured' : 'ProductSecretNotConfigured')
   if (field.type === 'gateway') return T(value ? 'ProductGateway' : 'ProductDirect')
   if (field.type === 'switch' || field.type === 'flag') return T(value ? 'ProductEnabled' : 'ProductDisabled')
   if (field.type === 'duration') return draftValue(field, { desired: value }) ?? '—'
@@ -172,18 +181,20 @@ async function refresh () {
 defineExpose({ refresh })
 onMounted(refresh)
 
-async function mutate (field, remove) {
+async function mutate (field, remove, clear = false) {
   if (busy.value || rows.value[field.name]?.locked) return
-  if (!remove && !validDraft(field, drafts[field.name])) return
-  if (remove) {
-    try { await ElMessageBox.confirm(T('ProductResetConfirm'), T('Confirm'), { type: 'warning' }) } catch (_) { return }
+  if (!remove && !clear && !validDraft(field, drafts[field.name])) return
+  if (clear && field.type !== 'secret') return
+  if (remove || clear) {
+    try { await ElMessageBox.confirm(T(clear ? 'ProductSecretClearConfirm' : 'ProductResetConfirm'), T('Confirm'), { type: 'warning' }) } catch (_) { return }
   }
   busy.value = true
   error.value = notice.value = ''
   reauth.value = false
   try {
     if (remove) await resetProductSetting(field.name)
-    else await saveProductSetting(field.name, requestValue(field, drafts[field.name]))
+    else await saveProductSetting(field.name, clear ? '' : requestValue(field, drafts[field.name]))
+    if (field.type === 'secret') drafts[field.name] = ''
     const res = await productSettings()
     if (alive) {
       install(res.data, true, field.name)

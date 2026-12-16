@@ -6,7 +6,8 @@ import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, i
 test('fixed product vocabulary covers supported settings and is localized', () => {
   const names = settingFields.map(field => field.name)
   assert.equal(new Set(names).size, names.length)
-  assert.equal(names.length, 18)
+  assert.equal(names.length, 33)
+  assert.ok(!names.includes('rustdesk.relay-server'), 'native relay list has one editor')
   for (const lang of ['en', 'ru', 'zh_CN']) {
     const catalog = JSON.parse(readFileSync(new URL('../src/utils/i18n/' + lang + '.json', import.meta.url), 'utf8'))
     for (const key of [...settingGroups.flatMap(group => [group.title, group.help]), ...settingFields.flatMap(field => [field.label, field.help]), ...Object.values(sourceLabels)]) {
@@ -34,4 +35,13 @@ test('duration is presented in minutes and saved as a Go duration', () => {
   assert.equal(requestValue(field, 90), '90m')
   assert.equal(validDraft(field, 0), false)
   assert.equal(validDraft(field, 90), true)
+})
+
+test('LDAP password is write-only and a blank draft never overwrites it', () => {
+  const field = settingFields.find(field => field.type === 'secret')
+  const row = { desired: true, secret: true, saved: true }
+  assert.equal(draftValue(field, row), '')
+  assert.equal(isDirty(field, row, { [field.name]: '' }), false)
+  assert.equal(validDraft(field, ''), false)
+  assert.equal(isDirty(field, row, { [field.name]: 'replacement' }), true)
 })
