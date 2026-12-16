@@ -188,6 +188,8 @@ sync_env() (
     tmp=
     backup=
     next_id=
+    original_id=
+    current_id=
     backup_created=0
     committed=0
     cleanup() {
@@ -196,9 +198,11 @@ sync_env() (
         keep_backup=0
         if [ "$committed" = 1 ]; then
             keep_backup=1
-        elif [ -n "$next_id" ]; then
-            env_id=$(stat -c '%d:%i' .env 2>/dev/null) || env_id=
-            if [ -n "$env_id" ] && [ "$env_id" = "$next_id" ]; then
+        else
+            current_id=$(stat -c '%d:%i' .env 2>/dev/null) || current_id=
+            if [ -L .env ] || [ ! -f .env ] ||
+                [ -z "$original_id" ] || [ -z "$current_id" ] ||
+                [ "$current_id" != "$original_id" ]; then
                 keep_backup=1
             fi
         fi
@@ -236,6 +240,7 @@ sync_env() (
     tmp=$(mktemp -d .env-sync.XXXXXX) || exit 1
     curl -fsSL "$BASE_URL/.env.example" -o "$tmp/template" || exit 1
     identity=$(stat -c '%d:%i:%h:%u:%g:%a' .env) || exit 1
+    original_id=${identity%:*:*:*:*}
     cp -p .env "$tmp/original" || exit 1
     # Count active and commented keys as present, including exported keys and
     # Compose's colon delimiter. Never evaluate values or uncomment defaults.
