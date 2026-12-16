@@ -68,7 +68,7 @@ func TestAndroidProductionPrepareCreateAndDispatch(t *testing.T) {
 				t.Fatal("unexpected Android dispatch method or API version")
 			}
 			var body struct {
-				Ref string `json:"ref"`
+				Ref    string            `json:"ref"`
 				Inputs map[string]string `json:"inputs"`
 			}
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -109,8 +109,11 @@ func TestAndroidProductionPrepareCreateAndDispatch(t *testing.T) {
 		t.Fatalf("prepared identity = %#v, want catalog-resolved identity", prepared.Identity)
 	}
 	build := &model.CustomBuild{
-		Name: "Android smoke", Platform: string(PlatformAndroid), Version: "1.2.3", AppName: "rustqs",
-		Status: model.CustomBuildStatusPending,
+		Name:       "Android smoke",
+		Platform:   string(PlatformAndroid),
+		Version:    "1.2.3",
+		AppName:    "rustqs",
+		Status:     model.CustomBuildStatusPending,
 		CustomJson: `{"android_app_id":"` + appID + `","server_ip":"id.example","key":"` + validRustDeskPublicKey + `"}`,
 	}
 	normalized, err := (&CustomBuildService{}).CreateNormalizedWithIdentity(build, prepared.Identity)
@@ -130,7 +133,7 @@ func TestAndroidProductionPrepareCreateAndDispatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(stored.CustomJson), &custom); err != nil || custom["android_app_id"] != appID {
 		t.Fatalf("persisted Android app ID missing: %v", err)
 	}
-	result, err := (&GithubBuildConfigService{}).DispatchBuild(context.Background(), prepared.Config, prepared.Identity, stored.Platform, normalized.DispatchParams)
+	result, err := (&GithubBuildConfigService{}).DispatchBuild(context.Background(), prepared.Config.ProviderConfig(), prepared.Identity, stored.Platform, normalized.DispatchParams)
 	if err != nil {
 		t.Fatalf("dispatch Android build: %v", err)
 	}
