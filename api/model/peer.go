@@ -23,6 +23,18 @@ type Peer struct {
 	// HBBS last accepted a registration from the device, 0 when unknown or
 	// gone. It is a derived diagnostic, not the freshness source.
 	LastHbbsSeen int64 `json:"last_hbbs_seen" gorm:"default:0;not null"`
+	// HbbsStatus is the registration's enabled/disabled status from the last
+	// confirmed HBBS answer: 0 enabled, 1 disabled, NULL unknown. It is the
+	// HBBS status marker (never API HTTP activity) and uses the same 0/1
+	// values as the loopback peer command boundary. It is not a permission by
+	// itself. A client must treat the status as unknown when this value is
+	// NULL or HbbsStatusAt is 0 (see HbbsStatusKnown).
+	HbbsStatus *int `json:"hbbs_status" gorm:"default:null"`
+	// HbbsStatusAt is the unix second when HbbsStatus was last confirmed: the
+	// snapshot instant when the sync confirmed the registration status, or
+	// the read-back instant of the admin status endpoint. 0 means never
+	// confirmed; HbbsStatus is then NULL as well.
+	HbbsStatusAt int64 `json:"hbbs_status_at" gorm:"default:0;not null"`
 	// Presence is the computed presence state of this row at the list
 	// snapshot. It is not persisted; see the PeerPresence* values.
 	Presence string `json:"presence,omitempty" gorm:"-"`
@@ -102,4 +114,11 @@ type PeerList struct {
 	Pagination
 	SnapshotAt            int64 `json:"snapshot_at,omitempty"`
 	PresenceWindowSeconds int64 `json:"presence_window_seconds,omitempty"`
+}
+
+// HbbsStatusKnown reports whether the registration status projection carries a
+// confirmed value. A NULL marker and a zero confirmation instant both mean
+// unknown: clients must never read an absent marker as enabled.
+func (p Peer) HbbsStatusKnown() bool {
+	return p.HbbsStatus != nil && p.HbbsStatusAt > 0
 }

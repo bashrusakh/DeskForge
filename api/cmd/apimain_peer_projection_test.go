@@ -59,7 +59,11 @@ func latestVersion(t *testing.T, db *gorm.DB) uint {
 func TestDatabaseVersionIncludesPeerProjection(t *testing.T) {
 	if peerProjectionMigrationVersion > DatabaseVersion {
 		t.Fatalf("DatabaseVersion = %d, peer projection version = %d; projection must be included", DatabaseVersion, peerProjectionMigrationVersion)
-
+		t.Fatalf(
+			"DatabaseVersion = %d, peer projection version = %d; want 293 with the projection gated at 288",
+			DatabaseVersion, peerProjectionMigrationVersion,
+		)
+>>>>>>> 63c4fd97 (server: unify presence and device catalog)
 	}
 }
 
@@ -376,6 +380,64 @@ func TestMigration292AddsPresenceOnUpgradeFrom291(t *testing.T) {
 	}
 	if source.calls != 0 {
 		t.Fatalf("registration source called %d times on 291 -> 292", source.calls)
+	}
+	if got := latestVersion(t, db); got != DatabaseVersion {
+		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
+	}
+}
+
+// Migration 293 is an addition only: an install recorded at 292 gains the HBBS
+// status projection with NULL/zero defaults, keeps its rows, and does not rerun
+// the 288 projection.
+func TestMigration293AddsHbbsStatusOnUpgradeFrom292(t *testing.T) {
+	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
+	usePeerProjectionSource(t, source)
+
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-293.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
+		t.Fatalf("create install tables: %v", err)
+	}
+	peer := model.Peer{
+		Id: "100", Uuid: base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4}),
+		Hostname: "kept", HbbsOnline: true, LastHbbsSeen: 77,
+	}
+	if err := db.Create(&peer).Error; err != nil {
+		t.Fatalf("seed peer: %v", err)
+	}
+	if err := db.Create(&model.Version{Version: 292}).Error; err != nil {
+		t.Fatalf("seed version: %v", err)
+	}
+	// A recorded 292 install predates the status projection.
+	for _, column := range []string{"hbbs_status", "hbbs_status_at"} {
+		if err := db.Migrator().DropColumn(&model.Peer{}, column); err != nil {
+			t.Fatalf("simulate the 292 schema (%s): %v", column, err)
+		}
+		if db.Migrator().HasColumn(&model.Peer{}, column) {
+			t.Fatalf("%s still present after drop; the test would not prove the migration", column)
+		}
+	}
+
+	if err := runMigrateOn(t, db, DatabaseVersion); err != nil {
+		t.Fatalf("Migrate(%d) error = %v", DatabaseVersion, err)
+	}
+	for _, column := range []string{"hbbs_status", "hbbs_status_at"} {
+		if !db.Migrator().HasColumn(&model.Peer{}, column) {
+			t.Fatalf("migration 293 did not add peers.%s", column)
+		}
+	}
+	var saved model.Peer
+	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
+		t.Fatalf("load peer: %v", err)
+	}
+	if saved.Hostname != "kept" || !saved.HbbsOnline || saved.LastHbbsSeen != 77 ||
+		saved.HbbsStatus != nil || saved.HbbsStatusAt != 0 {
+		t.Fatalf("peer after migration = %+v, want the existing row with unknown status", saved)
+	}
+	if source.calls != 0 {
+		t.Fatalf("registration source called %d times on 292 -> 293", source.calls)
 	}
 	if got := latestVersion(t, db); got != DatabaseVersion {
 		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)

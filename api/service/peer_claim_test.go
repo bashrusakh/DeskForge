@@ -44,9 +44,10 @@ func TestResolveClaimCreatesMissingProjectionRowOnly(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	usePeerClaimDB(t, db)
 	registration := PeerRegistration{
-		Guid: projectionGuid(0x11),
-		Id:   "100",
-		Uuid: projectionHexUuid(11),
+		Guid:   projectionGuid(0x11),
+		Id:     "100",
+		Uuid:   projectionHexUuid(11),
+		Status: 1,
 	}
 	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{"100": registration}}
 
@@ -72,6 +73,13 @@ func TestResolveClaimCreatesMissingProjectionRowOnly(t *testing.T) {
 	if claim.Peer.MatchState != model.PeerMatchStateMatched ||
 		claim.Peer.AssignmentState != model.PeerAssignmentStateNone {
 		t.Fatalf("projection state = %+v, want matched with assignment none", claim.Peer)
+	}
+	if claim.Peer.HbbsStatus == nil || *claim.Peer.HbbsStatus != registration.Status ||
+		claim.Peer.HbbsStatusAt == 0 {
+		t.Fatalf(
+			"projection status = %v at %d, want %d with a confirmation instant",
+			claim.Peer.HbbsStatus, claim.Peer.HbbsStatusAt, registration.Status,
+		)
 	}
 	if claim.Peer.UserId != 0 || claim.Peer.GroupId != 0 || claim.Peer.Alias != "" ||
 		claim.Peer.Hostname != "" || claim.Peer.Cpu != "" || claim.Peer.Memory != "" ||
@@ -114,7 +122,8 @@ func TestResolvePeerClaimReturnsExistingRowUntouched(t *testing.T) {
 		saved.GroupId != 2 || saved.Alias != "office" || saved.Guid == nil || *saved.Guid != guid ||
 		saved.MatchState != model.PeerMatchStateMatched ||
 		saved.AssignmentState != model.PeerAssignmentStateVerified ||
-		saved.LastOnlineTime != 77 || saved.LastOnlineIp != "192.0.2.1" {
+		saved.LastOnlineTime != 77 || saved.LastOnlineIp != "192.0.2.1" ||
+		saved.HbbsStatus != nil || saved.HbbsStatusAt != 0 {
 		t.Fatalf("existing row changed: %+v", saved)
 	}
 	if count := countPeers(t, db); count != 1 {

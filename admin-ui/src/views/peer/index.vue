@@ -1,6 +1,5 @@
 <template>
   <div class="devices-page">
-<<<<<<< HEAD
     <page-header
         class="device-table-toolbar"
         :title="T('AllDevices')"
@@ -53,12 +52,14 @@
         <el-button text @click="getGroupList">{{ T('Refresh') }}</el-button>
       </div>
       <div v-if="!listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotLabel">
+          {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
+          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        </template>
+        <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled }">
-
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }}
           </el-button>
@@ -674,8 +675,12 @@
   // 批量添加到地址簿 end
 
   const columnSettingVisible = ref(false)
-  const allColumns = ref(cloneColumnSettings(defaultPeerColumnSettings))
-
+  const allColumns = ref(cloneColumnSettings([...defaultPeerColumnSettings,
+    { name: 'match_state', visible: true, label: 'DeviceRegistrationState' },
+    { name: 'guid', visible: true, label: 'DeviceGuid' },
+    { name: 'last_hbbs_seen', visible: true, label: 'DeviceHbbsSeen' },
+    { name: 'last_sysinfo_at', visible: true, label: 'DeviceInventoryUpdated' },
+  ]))
   const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
   const columnDraft = ref([])
 
@@ -694,7 +699,11 @@
     alias: { prop: 'alias', label: T('Alias'), type: 'text' },
     created_at: { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
     updated_at: { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
-
+    // Device-management projections; geometry comes from the shared contract.
+    match_state: { prop: 'match_state', label: T('DeviceRegistrationState'), type: 'tag', slot: 'registration' },
+    guid: { prop: 'guid', label: T('DeviceGuid'), type: 'text', slot: 'guid' },
+    last_hbbs_seen: { prop: 'last_hbbs_seen', label: T('DeviceHbbsSeen'), type: 'date', slot: 'lastHbbsSeen' },
+    last_sysinfo_at: { prop: 'last_sysinfo_at', label: T('DeviceInventoryUpdated'), type: 'date', slot: 'lastSysinfoAt' },
   }
 
   const tableColumns = computed(() => {

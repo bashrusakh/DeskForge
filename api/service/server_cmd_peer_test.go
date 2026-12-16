@@ -295,6 +295,98 @@ func TestPeerListResponses(t *testing.T) {
 	}
 }
 
+func TestPeerMutationResponses(t *testing.T) {
+	guid := strings.Repeat("a", 32)
+	tests := []struct {
+		name     string
+		response string
+		want     PeerMutationResult
+		wantErr  error
+	}{
+		{name: "applied", response: "OK", want: PeerMutationApplied},
+		{name: "applied with newline", response: "OK\n", want: PeerMutationApplied},
+		{name: "not found", response: "NOT_FOUND", want: PeerMutationNotFound},
+		{name: "server error", response: "SERVER_ERROR", want: PeerMutationServerError},
+		// The ID server answers database failures with SERVER_ERROR, like
+		// every other command (peer-get, peer-list); a bare ERROR is not a
+		// recognized answer and must not be classified as a server error.
+		{name: "bare error token", response: "ERROR", wantErr: ErrPeerResponseMalformed},
+		{name: "empty response", response: "", wantErr: ErrPeerResponseMalformed},
+		{name: "lowercase", response: "ok", wantErr: ErrPeerResponseMalformed},
+		{name: "suffix", response: "OK extra", wantErr: ErrPeerResponseMalformed},
+		{name: "json", response: `{"ok":true}`, wantErr: ErrPeerResponseMalformed},
+		{name: "two answers", response: "OK\nNOT_FOUND", wantErr: ErrPeerResponseMalformed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			port, commands := commandListener(t, tt.response)
+			useIDServerPort(t, port)
+			got, err := (&ServerCmdService{}).PeerStatus(guid, true)
+			assertPeerError(t, err, tt.wantErr)
+			if tt.wantErr == nil {
+				if got != tt.want {
+					t.Fatalf("result = %q, want %q", got, tt.want)
+				}
+			} else if got != "" {
+				t.Fatalf("error case returned result %q", got)
+			}
+			assertWireCommand(t, commands, "peer-status "+guid+" 1")
+		})
+	}
+
+	port, commands := commandListener(t, "OK")
+	useIDServerPort(t, port)
+	got, err := (&ServerCmdService{}).PeerDelete(guid)
+	if err != nil || got != PeerMutationApplied {
+		t.Fatalf("delete = %q, %v; want applied, nil", got, err)
+	}
+	assertWireCommand(t, commands, "peer-delete "+guid)
+}
+
+func TestPeerMutationCommandsValidateBeforeDial(t *testing.T) {
+	invalid := []func() (ServerCommand, error){
+		func() (ServerCommand, error) { return PeerStatusCommand("", true) },
+		func() (ServerCommand, error) { return PeerStatusCommand("0123", true) },
+		func() (ServerCommand, error) { return PeerStatusCommand(strings.Repeat("g", 32), false) },
+		func() (ServerCommand, error) { return PeerDeleteCommand("") },
+		func() (ServerCommand, error) { return PeerDeleteCommand("0123") },
+		func() (ServerCommand, error) { return PeerDeleteCommand(strings.Repeat("g", 32)) },
+	}
+	for i, call := range invalid {
+		if command, err := call(); err == nil {
+			t.Fatalf("case %d accepted: %+v", i, command)
+		}
+	}
+
+	guid := strings.Repeat("a", 32)
+	valid := []struct {
+		call func() (ServerCommand, error)
+		wire string
+	}{
+		{
+			func() (ServerCommand, error) { return PeerStatusCommand(guid, true) },
+			"peer-status " + guid + " 1",
+		},
+		{
+			func() (ServerCommand, error) { return PeerStatusCommand(guid, false) },
+			"peer-status " + guid + " 0",
+		},
+		{
+			func() (ServerCommand, error) { return PeerDeleteCommand(guid) },
+			"peer-delete " + guid,
+		},
+	}
+	for _, tt := range valid {
+		command, err := tt.call()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if command.Target() != idTarget || command.Wire() != tt.wire {
+			t.Fatalf("command = %+v, want target %q wire %q", command, idTarget, tt.wire)
+		}
+	}
+}
+
 func TestPeerCommandTransportFailure(t *testing.T) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -313,6 +405,8 @@ func TestPeerCommandTransportFailure(t *testing.T) {
 		{"get by id", func() error { _, err := svc.PeerGetById("123456789"); return err }},
 		{"get by guid", func() error { _, err := svc.PeerGetByGuid(strings.Repeat("a", 32)); return err }},
 		{"list", func() error { _, err := svc.PeerListPage(0, 10); return err }},
+		{"status", func() error { _, err := svc.PeerStatus(strings.Repeat("a", 32), true); return err }},
+		{"delete", func() error { _, err := svc.PeerDelete(strings.Repeat("a", 32)); return err }},
 	}
 	for _, call := range calls {
 		t.Run(call.name, func(t *testing.T) {
@@ -385,6 +479,13 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 		{target: idTarget, name: "peer-get", arg: "guid zz"},
 		{target: idTarget, name: "peer-get", arg: "name 123456789"},
 		{target: idTarget, name: "peer-list", arg: "0 101"},
+		{target: idTarget, name: "peer-status", arg: strings.Repeat("a", 32)},
+		{target: idTarget, name: "peer-status", arg: strings.Repeat("a", 32) + " 2"},
+		{target: idTarget, name: "peer-status", arg: "zz 1"},
+		{target: idTarget, name: "peer-status", arg: strings.Repeat("a", 32) + " 1 extra"},
+		{target: idTarget, name: "peer-delete", arg: ""},
+		{target: idTarget, name: "peer-delete", arg: "zz"},
+		{target: idTarget, name: "peer-delete", arg: strings.Repeat("a", 32) + " extra"},
 	} {
 		if _, err := sendValidatedServerCommand(21115, command, dial); err == nil {
 			t.Fatalf("%+v: invalid command was sent", command)

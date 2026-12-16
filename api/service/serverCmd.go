@@ -261,6 +261,7 @@ const (
 //	index     decimal digits, at most 10000000
 //	peer-id   1..128 characters from A-Z a-z 0-9 . _ -
 //	guid      exactly 32 hexadecimal characters (16 bytes)
+//	status    0 (enabled) or 1 (disabled)
 //	offset    decimal digits, at most 1000000000
 //	limit     decimal digits, 1..100
 //	host-list comma-separated entries, each 1..253 characters from
@@ -271,6 +272,7 @@ const (
 //
 // hbbs (ID server): h | peer-counts | peer-get id <peer-id> |
 // peer-get guid <guid> | peer-list <offset> <limit> |
+// peer-status <guid> <status> | peer-delete <guid> |
 // relay-servers|rs [host-list] | ip-blocker|ib [index|IP] [-] |
 // ip-changes|ic [index|peer-id] [-] | always-use-relay|aur [Y|N] |
 // must-login|ml [Y|N] | test-geo|tg IP [IP]
@@ -360,6 +362,21 @@ func PeerListCommand(offset, limit int) (ServerCommand, error) {
 		"peer-list",
 		strconv.Itoa(offset)+" "+strconv.Itoa(limit),
 	)
+}
+
+// PeerStatusCommand sets one HBBS registration's status by GUID. disabled
+// writes the disabled marker (1); false writes the enabled marker (0).
+func PeerStatusCommand(guid string, disabled bool) (ServerCommand, error) {
+	flag := "0"
+	if disabled {
+		flag = "1"
+	}
+	return ParseServerCommand(model.ServerCmdTargetIdServer, "peer-status", guid+" "+flag)
+}
+
+// PeerDeleteCommand removes one HBBS registration by GUID.
+func PeerDeleteCommand(guid string) (ServerCommand, error) {
+	return ParseServerCommand(model.ServerCmdTargetIdServer, "peer-delete", guid)
 }
 
 // IdHelpCommand lists the hbbs control commands.
@@ -542,6 +559,16 @@ var idServerCommandRules = map[string]commandRule{
 		maxArgs: 2,
 		rules:   []argumentRule{ruleServerPeerListOffset, ruleServerPeerListLimit},
 	},
+	"peer-status": {
+		minArgs: 2,
+		maxArgs: 2,
+		rules:   []argumentRule{ruleServerPeerGuid, ruleServerPeerStatus},
+	},
+	"peer-delete": {
+		minArgs: 1,
+		maxArgs: 1,
+		rules:   []argumentRule{ruleServerPeerGuid},
+	},
 	"relay-servers":    {maxArgs: 1, rules: []argumentRule{ruleServerHostList}},
 	"rs":               {maxArgs: 1, rules: []argumentRule{ruleServerHostList}},
 	"ip-blocker":       {maxArgs: 2, rules: []argumentRule{ruleServerIndexOrIP, ruleServerDash}},
@@ -700,6 +727,15 @@ func checkServerPeerGetArgs(args []string) error {
 func ruleServerPeerGuid(arg string) error {
 	if len(arg) != peerGuidHexChars || !isHexString(arg) {
 		return fmt.Errorf("invalid peer guid %q", arg)
+	}
+	return nil
+}
+
+// ruleServerPeerStatus accepts the registration status flag: 0 enabled,
+// 1 disabled (the HBBS peer.status marker projection).
+func ruleServerPeerStatus(arg string) error {
+	if arg != "0" && arg != "1" {
+		return fmt.Errorf("expected status 0 or 1, got %q", arg)
 	}
 	return nil
 }
@@ -942,6 +978,62 @@ func (is *ServerCmdService) PeerListPage(offset, limit int) (*PeerRegistrationPa
 		return nil, peerCommandError(err)
 	}
 	return parsePeerListResponse(raw, offset, limit)
+}
+
+// PeerMutationResult is the typed answer of a peer lifecycle command. The
+// empty value is never returned by a successful parse.
+type PeerMutationResult string
+
+const (
+	// PeerMutationApplied means the daemon confirmed the database change.
+	PeerMutationApplied PeerMutationResult = "applied"
+	// PeerMutationNotFound means no registration carries the GUID.
+	PeerMutationNotFound PeerMutationResult = "not_found"
+	// PeerMutationServerError means the daemon reported a database error.
+	PeerMutationServerError PeerMutationResult = "server_error"
+)
+
+// PeerStatus sets or clears the disabled marker of one HBBS registration.
+func (is *ServerCmdService) PeerStatus(guid string, disabled bool) (PeerMutationResult, error) {
+	command, err := PeerStatusCommand(guid, disabled)
+	if err != nil {
+		return "", err
+	}
+	return is.peerMutation(command)
+}
+
+// PeerDelete removes one HBBS registration by GUID.
+func (is *ServerCmdService) PeerDelete(guid string) (PeerMutationResult, error) {
+	command, err := PeerDeleteCommand(guid)
+	if err != nil {
+		return "", err
+	}
+	return is.peerMutation(command)
+}
+
+func (is *ServerCmdService) peerMutation(command ServerCommand) (PeerMutationResult, error) {
+	raw, err := is.SendCmd(idServerCommandPort(), command)
+	if err != nil {
+		return "", peerCommandError(err)
+	}
+	return parsePeerMutationResponse(raw)
+}
+
+// parsePeerMutationResponse accepts exactly the three short answers of a
+// lifecycle command. Anything else is malformed, never a silent success.
+func parsePeerMutationResponse(raw string) (PeerMutationResult, error) {
+	switch strings.TrimSpace(raw) {
+	case "OK":
+		return PeerMutationApplied, nil
+	case "NOT_FOUND":
+		return PeerMutationNotFound, nil
+	case "SERVER_ERROR":
+		return PeerMutationServerError, nil
+	case "":
+		return "", fmt.Errorf("%w: empty response", ErrPeerResponseMalformed)
+	default:
+		return "", fmt.Errorf("%w: unexpected mutation response", ErrPeerResponseMalformed)
+	}
 }
 
 // peerCommandError classifies an oversized answer as a response problem; a

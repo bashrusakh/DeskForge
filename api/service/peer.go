@@ -13,6 +13,10 @@ type PeerService struct {
 	// resolver. It is nil in production, where the local loopback command
 	// client is used; tests inject a fake.
 	ClaimLookup PeerClaimLookup
+	// Lifecycle is the HBBS device lifecycle command seam (status, delete and
+	// read-back). It is nil in production, where the local loopback command
+	// client is used; tests inject a fake.
+	Lifecycle PeerLifecycleCommands
 }
 
 // ResolveClaim correlates a client-claimed device identity with HBBS and
@@ -139,24 +143,6 @@ func uniqueRowIds(ids []uint) []uint {
 	return unique
 }
 
-// peerRowsPresent returns the requested row ids that still exist. A present
-// row proves its delete did not commit; an absent row is ambiguous (committed,
-// or removed by another caller).
-func peerRowsPresent(rowIds []uint) map[uint]struct{} {
-	present := make(map[uint]struct{}, len(rowIds))
-	if len(rowIds) == 0 {
-		return present
-	}
-	var rows []uint
-	if err := DB.Model(&model.Peer{}).Where("row_id in (?)", rowIds).Pluck("row_id", &rows).Error; err != nil {
-		return map[uint]struct{}{}
-	}
-	for _, id := range rows {
-		present[id] = struct{}{}
-	}
-	return present
-}
-
 // tokenRollbackVerified reports whether every token the failed transaction
 // attempted to delete still exists. A missing token is ambiguous: the revoke
 // may have committed, or another caller removed the session.
@@ -179,90 +165,6 @@ func accountRollbackVerified(id uint) bool {
 		return false
 	}
 	return count > 0
-}
-
-// Delete removes only the API projection row and records one server-observed
-// audit entry for it. A device UUID is not an account identity, so this never
-// revokes sessions; registration and device lifecycle belong to a later stage.
-// The audit write shares the delete transaction: if it fails, the delete is
-// rolled back. A transaction error alone does not prove the rollback, so the
-// post-rollback entry is a verified failure or an unknown outcome.
-func (ps *PeerService) Delete(u *model.Peer, operator *model.User) error {
-	if u == nil || u.RowId == 0 {
-		return errors.New("invalid peer")
-	}
-	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		res := tx.Delete(u)
-		if res.Error != nil {
-			return res.Error
-		}
-		entry := peerAuditEntry(operator, model.ServerAuditActionPeerDelete, u)
-		if res.RowsAffected == 0 {
-			entry.Result = model.ServerAuditResultFailure
-			entry.Context.Reason(ServerAuditReasonNotFound)
-		}
-		return recordServerAudit(tx, entry)
-	})
-	if outcome.txErr == nil {
-		return nil
-	}
-	_, present := peerRowsPresent([]uint{u.RowId})[u.RowId]
-	entry := serverAuditFailedEntry(
-		peerAuditEntry(operator, model.ServerAuditActionPeerDelete, u),
-		outcome, serverAuditFailureReason(outcome.closureErr), present,
-	)
-	recordServerAuditBestEffort(entry)
-	return outcome.txErr
-}
-
-// BatchDelete removes only the API projection rows and records one
-// server-observed entry per requested row in the same transaction. A requested
-// row that no longer exists is recorded as a failure, not a silent success.
-// Duplicate ids are one requested row.
-func (ps *PeerService) BatchDelete(ids []uint, operator *model.User) error {
-	ids = uniqueRowIds(ids)
-	if len(ids) == 0 {
-		return nil
-	}
-	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		for _, id := range ids {
-			var peer model.Peer
-			err := tx.Where("row_id = ?", id).First(&peer).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				if err := recordServerAudit(tx, peerAuditFailure(operator, model.ServerAuditActionPeerDelete, id, ServerAuditReasonNotFound)); err != nil {
-					return err
-				}
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			res := tx.Delete(&peer)
-			if res.Error != nil {
-				return res.Error
-			}
-			entry := peerAuditEntry(operator, model.ServerAuditActionPeerDelete, &peer)
-			if res.RowsAffected == 0 {
-				entry.Result = model.ServerAuditResultFailure
-				entry.Context.Reason(ServerAuditReasonNotFound)
-			}
-			if err := recordServerAudit(tx, entry); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if outcome.txErr == nil {
-		return nil
-	}
-	reason := serverAuditFailureReason(outcome.closureErr)
-	present := peerRowsPresent(ids)
-	for _, id := range ids {
-		_, exists := present[id]
-		entry := serverAuditFailedEntry(peerAuditRequested(operator, model.ServerAuditActionPeerDelete, id), outcome, reason, exists)
-		recordServerAuditBestEffort(entry)
-	}
-	return outcome.txErr
 }
 
 // RevokeUserDeviceSessions revokes only the operator's sessions associated
@@ -365,25 +267,25 @@ func (ps *PeerService) Update(u *model.Peer) error {
 
 // UpdateAdmin applies administrator-editable metadata. Pointer fields allow
 // explicit clearing without changing the existing behavior for omitted fields.
-// Ownership, heartbeat and other server-managed fields are not written here.
+// The registration identity (Id, Uuid) and every server-managed projection
+// field (Guid, MatchState, QuarantineReason, AssignmentState, Hbbs*) are not
+// written here: HBBS owns the identity and the projection owns its own state.
 func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias *string) error {
 	if u == nil || u.RowId == 0 {
 		return errors.New("invalid peer")
 	}
 	changes := struct {
-		Id       string
 		Cpu      string
 		Hostname *string
 		Memory   string
 		Os       string
 		Username *string
-		Uuid     string
 		Version  string
 		GroupId  uint
 		Alias    *string
 	}{
-		Id: u.Id, Cpu: u.Cpu, Hostname: hostname, Memory: u.Memory,
-		Os: u.Os, Username: username, Uuid: u.Uuid, Version: u.Version,
+		Cpu: u.Cpu, Hostname: hostname, Memory: u.Memory,
+		Os: u.Os, Username: username, Version: u.Version,
 		GroupId: u.GroupId, Alias: alias,
 	}
 	return DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error

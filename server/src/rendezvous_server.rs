@@ -3,7 +3,7 @@ use crate::command_line::{
     parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand, PeerGetCommand,
 };
 use crate::common::*;
-use crate::database::PeerRecord;
+use crate::database::{PeerLifecycleOutcome, PeerRecord};
 use crate::peer::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hbb_common::{
@@ -1522,7 +1522,7 @@ impl RendezvousServer {
         match command {
             IdCommand::Help => {
                 res = format!(
-                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                     "relay-servers(rs) <separated by ,>",
                     "reload-geo(rg)",
                     "ip-blocker(ib) [<ip>|<number>] [-]",
@@ -1531,6 +1531,8 @@ impl RendezvousServer {
                     "test-geo(tg) <ip1> <ip2>",
                     "must-login(ml) [Y|N]",
                     "peer-counts",
+                    "peer-status <guid> <0|1>",
+                    "peer-delete <guid>",
                 )
             }
             IdCommand::RelayConfig => {
@@ -1678,6 +1680,12 @@ impl RendezvousServer {
                     }
                 }
             }
+            IdCommand::PeerStatus { guid, disabled } => {
+                res = self.peer_set_status(&guid, disabled).await;
+            }
+            IdCommand::PeerDelete(guid) => {
+                res = self.peer_delete(&guid).await;
+            }
             IdCommand::MustLogin(Some(value)) => {
                 MUST_LOGIN.store(value, Ordering::SeqCst);
             }
@@ -1695,6 +1703,41 @@ impl RendezvousServer {
     async fn peer_get_by_guid(&self, guid: &[u8]) -> String {
         self.peer_get(self.pm.db.get_peer_record_by_guid(guid).await)
             .await
+    }
+
+    /// Persist a status change and mirror it into the cached registration so
+    /// admission reflects it immediately. `OK` is returned only for a
+    /// confirmed database change.
+    async fn peer_set_status(&self, guid: &[u8], disabled: bool) -> String {
+        let status = if disabled { 1 } else { 0 };
+        match self.pm.db.set_peer_status_by_guid(guid, Some(status)).await {
+            Ok(PeerLifecycleOutcome::Applied) => {
+                self.pm.apply_cached_status(guid, Some(status)).await;
+                "OK".to_owned()
+            }
+            Ok(PeerLifecycleOutcome::NotFound) => "NOT_FOUND".to_owned(),
+            Err(err) => {
+                log::error!("peer-status: {}", err);
+                "SERVER_ERROR".to_owned()
+            }
+        }
+    }
+
+    /// Delete the persisted registration and drop its cached peer. `OK` is
+    /// returned only for a confirmed database change; a later registration
+    /// starts a fresh identity.
+    async fn peer_delete(&self, guid: &[u8]) -> String {
+        match self.pm.db.delete_peer_by_guid(guid).await {
+            Ok(PeerLifecycleOutcome::Applied) => {
+                self.pm.remove_cached_by_guid(guid).await;
+                "OK".to_owned()
+            }
+            Ok(PeerLifecycleOutcome::NotFound) => "NOT_FOUND".to_owned(),
+            Err(err) => {
+                log::error!("peer-delete: {}", err);
+                "SERVER_ERROR".to_owned()
+            }
+        }
     }
 
     async fn peer_get(&self, result: ResultType<Option<PeerRecord>>) -> String {
@@ -2907,6 +2950,218 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    /// Send a PunchHoleRequest for id and return the response and target.
+    async fn punch_request(
+        server: &mut RendezvousServer,
+        id: &str,
+        requester: SocketAddr,
+    ) -> (RendezvousMessage, Option<SocketAddr>) {
+        server
+            .handle_punch_hole_request(
+                requester,
+                PunchHoleRequest {
+                    id: id.to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn peer_status_command_applies_to_the_cached_peer_immediately() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.30:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.31:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let guid = bin2hex(
+            &ts.server
+                .pm
+                .db
+                .get_peer_record("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .guid,
+        );
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert_eq!(to, Some(addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+
+        // The command refreshes the cached marker, so admission refuses the
+        // peer immediately instead of after the bounded status interval.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {guid} 1").as_bytes())
+                .await,
+            "OK"
+        );
+        assert!(ts
+            .server
+            .pm
+            .get_in_memory("123456789")
+            .await
+            .unwrap()
+            .read()
+            .await
+            .is_disabled());
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert!(to.is_none());
+        let Some(rendezvous_message::Union::PunchHoleResponse(res)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert_eq!(res.other_failure, "Peer is disabled.");
+
+        // Enabling restores admission with the same immediacy.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {guid} 0").as_bytes())
+                .await,
+            "OK"
+        );
+        assert!(!ts
+            .server
+            .pm
+            .get_in_memory("123456789")
+            .await
+            .unwrap()
+            .read()
+            .await
+            .is_disabled());
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert_eq!(to, Some(addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn peer_delete_command_removes_row_and_cache_and_reregistration_gets_a_new_guid() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.32:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let old_guid = ts
+            .server
+            .pm
+            .db
+            .get_peer_record("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        // Disable first: the fresh registration must not inherit it.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {} 1", bin2hex(&old_guid)).as_bytes())
+                .await,
+            "OK"
+        );
+
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-delete {}", bin2hex(&old_guid)).as_bytes())
+                .await,
+            "OK"
+        );
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer_record_by_guid(&old_guid)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_none());
+
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let row = ts
+            .server
+            .pm
+            .db
+            .get_peer_record("123456789")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(row.guid, old_guid);
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        assert!(!peer.read().await.is_disabled());
+    }
+
+    #[tokio::test]
+    async fn peer_lifecycle_commands_report_not_found_and_errors() {
+        let ts = test_server().await;
+        let unknown = "00".repeat(16);
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {unknown} 1").as_bytes())
+                .await,
+            "NOT_FOUND"
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-delete {unknown}").as_bytes())
+                .await,
+            "NOT_FOUND"
+        );
+        // Malformed lines keep the historical empty response.
+        assert_eq!(ts.server.check_cmd(b"peer-status short 1").await, "");
+        assert_eq!(ts.server.check_cmd(b"peer-delete").await, "");
+
+        ts.server.pm.db.close_for_test();
+        // Database failures use the same SERVER_ERROR token as every other ID
+        // server command (peer-get, peer-list); the Go client parses it.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {unknown} 1").as_bytes())
+                .await,
+            "SERVER_ERROR"
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-delete {unknown}").as_bytes())
+                .await,
+            "SERVER_ERROR"
+        );
     }
 
     #[tokio::test]

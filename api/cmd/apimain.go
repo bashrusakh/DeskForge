@@ -26,6 +26,13 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 299 adds the HBBS registration status projection to Peer (HbbsStatus,
+// HbbsStatusAt) and the derived HBBS presence fields (HbbsOnline, LastHbbsSeen)
+// with the PresenceSnapshot singleton table: the status marker the device
+// lifecycle reads back and the instant it was confirmed, written only by the
+// projection sync from one registration snapshot instant; 0 means unknown. It
+// is a column/table addition only with no data transform: AutoMigrate adds them
+// with their zero default and old rows stay unknown until the next sync.
 // 298 adds the server-observed audit table (ServerAudit): what a trusted
 // server process actually did, with the operator snapshot. It is a new table
 // only with no data transform. The 297, 296 and 295 migrations below are not
@@ -50,7 +57,6 @@ import (
 // below 295 and the migration is retried on the next start while a later
 // schema bump never reruns it. A fresh install with an empty peer table skips
 // the projection entirely.
-
 //
 // 293 widens protocol-bound credentials for authenticated encryption at rest.
 // 292 drops the unused Builder workflow_filename configuration column.
@@ -102,8 +108,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 298
-
+	DatabaseVersion                         = 299
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
@@ -806,7 +811,6 @@ func Migrate(version uint) error {
 			&model.ServerCmdState{},
 			&model.ProductSetting{},
 			&model.PresenceSnapshot{},
-
 		); err != nil {
 			return err
 		}

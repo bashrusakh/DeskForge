@@ -204,3 +204,26 @@ func TestPeerCatalogScopeExcludesNonCatalogRows(t *testing.T) {
 		t.Fatalf("catalog rows = %v, want only the matched registration", ids)
 	}
 }
+
+// A status is known only when both the marker and its confirmation instant
+// exist: NULL and a zero instant are both unknown, never enabled.
+func TestPeerHbbsStatusKnown(t *testing.T) {
+	enabled, disabled := 0, 1
+	for _, test := range []struct {
+		name string
+		peer Peer
+		want bool
+	}{
+		{"never projected", Peer{}, false},
+		{"marker without instant", Peer{HbbsStatus: &enabled}, false},
+		{"instant without marker", Peer{HbbsStatusAt: presenceNow}, false},
+		{"enabled", Peer{HbbsStatus: &enabled, HbbsStatusAt: presenceNow}, true},
+		{"disabled", Peer{HbbsStatus: &disabled, HbbsStatusAt: presenceNow}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.peer.HbbsStatusKnown(); got != test.want {
+				t.Fatalf("HbbsStatusKnown() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
