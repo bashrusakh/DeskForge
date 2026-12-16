@@ -41,14 +41,16 @@
 
 .page-section__title {
   color: var(--color-text);
-  font-size: 16px;
+  font-size: var(--font-size-section);
   font-weight: 700;
+  line-height: var(--line-height-section);
 }
 
 .page-section__subtitle {
   margin-top: 4px;
   color: var(--color-muted);
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
 }
 
 .page-section__actions {

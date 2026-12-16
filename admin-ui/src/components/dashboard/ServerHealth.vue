@@ -271,11 +271,9 @@ export default defineComponent({
 }
 
 .section-label {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-secondary);
   font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
+  line-height: var(--line-height-secondary);
   color: var(--color-muted);
   margin-bottom: 12px;
 }
@@ -356,7 +354,6 @@ export default defineComponent({
 }
 
 .status-addr {
-  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--color-text);
   font-weight: 500;
@@ -364,9 +361,7 @@ export default defineComponent({
 
 .status-badge {
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .05em;
-  text-transform: uppercase;
+  font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
   flex-shrink: 0;
@@ -425,15 +420,13 @@ export default defineComponent({
 
 .bw-label span:first-child {
   font-weight: 600;
-  font-family: var(--font-mono);
   font-size: 11px;
-  letter-spacing: .04em;
   color: var(--color-muted);
 }
 
 .bw-label span:last-child {
-  font-family: var(--font-mono);
   color: var(--color-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .bw-track {
@@ -453,10 +446,10 @@ export default defineComponent({
 .bw-single { background: var(--color-warning); }
 
 .bw-footnote {
-  font-size: 11px;
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
   color: var(--color-muted);
   margin-top: 2px;
-  font-family: var(--font-mono);
 }
 
 .top-connections {
@@ -497,8 +490,6 @@ export default defineComponent({
   font-size: 11px;
   font-weight: 600;
   color: var(--color-muted);
-  text-transform: uppercase;
-  letter-spacing: .04em;
   padding: 0 10px 7px 0;
   border-bottom: 1px solid var(--color-border);
 }

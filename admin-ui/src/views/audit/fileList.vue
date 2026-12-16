@@ -221,7 +221,7 @@ const filterFields = [
 
 .file-info-size {
   color: var(--color-muted);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 </style>

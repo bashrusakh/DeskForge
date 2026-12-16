@@ -5,7 +5,7 @@
         {{ eyebrow }}
       </div>
       <h1>{{ title }}</h1>
-      <p v-if="subtitle">{{ subtitle }}</p>
+      <p v-if="subtitle" :title="subtitle">{{ subtitle }}</p>
     </div>
     <div v-if="$slots.actions" class="page-header__actions">
       <slot name="actions"></slot>
@@ -45,6 +45,7 @@
 }
 
 .page-header__copy {
+  width: 100%;
   min-width: 0;
   max-width: 100%;
 }
@@ -55,28 +56,30 @@
   gap: 8px;
   margin-bottom: 8px;
   color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--font-size-secondary);
+  font-weight: 600;
+  line-height: var(--line-height-secondary);
+  letter-spacing: 0.01em;
 }
 
 h1 {
   margin: 0;
   color: var(--color-text);
-  font-size: clamp(24px, 4vw, 34px);
+  font-size: var(--font-size-h1);
   font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.04em;
+  line-height: var(--line-height-h1);
+  letter-spacing: -0.02em;
 }
 
 p {
-  max-width: 720px;
+  max-width: 100%;
   margin: 10px 0 0;
+  overflow: hidden;
   color: var(--color-muted);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .page-header__actions {
