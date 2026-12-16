@@ -61,3 +61,27 @@ test('native launch registers the hint before dispatch and cleans up on dispatch
   assert.ok(source.indexOf('cancelLaunchHint = scheduleNativeLaunchHint(') < source.indexOf('a.click()'))
   assert.match(source, /try \{\s+a.click\(\)\s+\} catch \{\s+cancelLaunchHint\(\)/)
 })
+
+test('default timers do not receive the adapter object as their receiver', t => {
+  const listeners = new Set()
+  const doc = { hidden: false, addEventListener(name, fn) { listeners.add(fn) }, removeEventListener(name, fn) { listeners.delete(fn) } }
+  let callback, cancelled = 0, notified = 0
+  // Firefox rejects Window timer methods invoked with an arbitrary receiver.
+  t.mock.method(globalThis, 'setTimeout', function (fn, delay) {
+    assert.ok(this === undefined || this === globalThis)
+    assert.equal(delay, 3000)
+    callback = fn
+    return 1
+  })
+  t.mock.method(globalThis, 'clearTimeout', function (id) {
+    assert.ok(this === undefined || this === globalThis)
+    assert.equal(id, 1)
+    cancelled++
+  })
+  const stop = scheduleNativeLaunchHint(doc, () => notified++)
+  callback()
+  stop()
+  assert.equal(cancelled, 1)
+  assert.equal(notified, 1)
+  assert.equal(listeners.size, 0)
+})
