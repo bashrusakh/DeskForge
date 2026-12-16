@@ -706,14 +706,19 @@ func TestCustomPresetWindowsAndLinuxRemainValidWithoutAndroidAppID(t *testing.T)
 }
 
 func TestCustomBuildProgressUpdateDoesNotModifyCustomJSON(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "legacy-test-key")
 	db := newCustomPersistenceDB(t)
 	legacyJSON := `{"legacy_field":"opaque","custom_txt":"legacy"}`
+	ciphertext, err := utils.EncryptSecret(legacyJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
 	build := &model.CustomBuild{
 		Name:             "legacy-build",
 		Platform:         "windows",
 		Version:          "legacy",
 		AppName:          "legacy-app",
-		CustomJson:       legacyJSON,
+		CustomJson:       ciphertext,
 		Status:           model.CustomBuildStatusBuilding,
 		BuildLog:         "initial",
 		FileSize:         42,
@@ -2048,6 +2053,7 @@ func assertCanonicalPersistedJSON(t *testing.T, value map[string]any) {
 }
 
 func TestCustomPresetLegacyUpdateRejectsUnknownFieldWithoutMutation(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "legacy-test-key")
 	db := newCustomPersistenceDB(t)
 	for _, test := range []struct {
 		name string
@@ -2057,12 +2063,16 @@ func TestCustomPresetLegacyUpdateRejectsUnknownFieldWithoutMutation(t *testing.T
 		{name: "raw custom txt", json: `{"custom_txt":"legacy-base64"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			ciphertext, err := utils.EncryptSecret(test.json)
+			if err != nil {
+				t.Fatal(err)
+			}
 			legacy := &model.CustomPreset{
 				UserId:     12,
 				Name:       "legacy-preset-" + test.name,
 				Platform:   "windows",
 				Version:    "1.0.0",
-				CustomJson: test.json,
+				CustomJson: ciphertext,
 			}
 			if err := db.Session(&gorm.Session{SkipHooks: true}).Create(legacy).Error; err != nil {
 				t.Fatalf("seed legacy preset: %v", err)

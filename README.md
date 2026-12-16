@@ -60,7 +60,7 @@ for configuration, upgrades, and migration from RustDesk OSS or SCTGDesk.
 
 ## Contributing
 
-See [PROJECT_RULES.md](rules/PROJECT_RULES.md) for project principles and [CONTRIBUTING.md](CONTRIBUTING.md) for development and contribution guidance.
+See [PROJECT_RULES.md](rules/PROJECT_RULES.md) for project principles, [CONFIGURATION_RULES.md](rules/CONFIGURATION_RULES.md) for configuration, [UI_RULES.md](rules/UI_RULES.md) for user interfaces, and [CONTRIBUTING.md](CONTRIBUTING.md) for development and contribution guidance.
 
 ## License
 
