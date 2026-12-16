@@ -95,7 +95,7 @@ func (s *GithubBuildConfigService) Save(in *model.GithubBuildConfig) error {
 	if in.Token == "" && in.PayloadKey == "" {
 		if utils.HasSecretEncryptionKey() {
 			// Preserve the existing resave behavior when the key is available:
-			// legacy plaintext secrets are migrated to encrypted storage.
+			// existing authenticated secrets remain protected at rest.
 			return DB.Save(cur).Error
 		}
 		updates := map[string]any{"repo": in.Repo, "branch": cur.Branch}

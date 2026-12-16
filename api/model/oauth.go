@@ -4,6 +4,10 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+
+	"rustdesk-server/api/utils"
+
+	"gorm.io/gorm"
 )
 
 const OIDC_DEFAULT_SCOPES = "openid,profile,email"
@@ -40,7 +44,7 @@ type Oauth struct {
 	Op           string `json:"op"`
 	OauthType    string `json:"oauth_type"`
 	ClientId     string `json:"client_id"`
-	ClientSecret string `json:"-"`
+	ClientSecret string `json:"-" gorm:"type:text;"`
 	//RedirectUrl  string `json:"redirect_url"`
 	AutoRegister *bool  `json:"auto_register"`
 	Scopes       string `json:"scopes"`
@@ -48,6 +52,26 @@ type Oauth struct {
 	PkceEnable   *bool  `json:"pkce_enable"`
 	PkceMethod   string `json:"pkce_method"`
 	TimeModel
+}
+
+// ClientSecret follows the same at-rest boundary as GitHub credentials.
+func (oa *Oauth) BeforeSave(tx *gorm.DB) error {
+	secret, err := utils.EncryptSecret(oa.ClientSecret)
+	if err != nil {
+		return err
+	}
+	oa.ClientSecret = secret
+	return nil
+}
+
+func (oa *Oauth) AfterSave(tx *gorm.DB) error { return oa.decryptSecret() }
+
+func (oa *Oauth) AfterFind(tx *gorm.DB) error { return oa.decryptSecret() }
+
+func (oa *Oauth) decryptSecret() error {
+	var err error
+	oa.ClientSecret, err = utils.DecryptSecret(oa.ClientSecret)
+	return err
 }
 
 // Helper function to format oauth info, it's used in the update and create method
