@@ -31,12 +31,18 @@ def verify(browser, prefix, operation, scheme, header, value):
         # through the real UI before locating an operation outside the viewport.
         assert page.evaluate("(path) => window.ui.specSelectors.specJson().hasIn(['paths', path, 'get'])", operation)
         page.get_by_placeholder("Filter by tag or path").fill(operation)
+        # The upstream input debounces changes by 250ms. Wait for the
+        # filter to reach the layout store before interacting with the DOM.
+        page.wait_for_function("(path) => window.ui.layoutSelectors.currentFilter() === path", arg=operation)
         block = page.locator(".opblock-get").filter(
             has=page.locator(f'.opblock-summary-path[data-path="{operation}"]')
         )
         expect(block).to_have_count(1)
         page.evaluate("([scheme, value]) => window.ui.preauthorizeApiKey(scheme, value)", [scheme, value])
-        block.locator(".opblock-summary-control").click()
+        summary = block.locator(".opblock-summary-control")
+        expect(summary).to_have_attribute("aria-expanded", "false")
+        summary.click()
+        expect(summary).to_have_attribute("aria-expanded", "true")
         block.get_by_role("button", name="Try it out").click()
         with page.expect_request(lambda request: request.url == BASE + "/api" + operation) as request:
             block.get_by_role("button", name="Execute", exact=True).click()
