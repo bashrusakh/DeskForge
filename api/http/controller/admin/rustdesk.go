@@ -238,6 +238,16 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 	// Persist before delivery in the bundled deployment. A daemon can exit
 	// immediately after replying; its replacement must see the saved policy.
 	cmd, option, mutation := service.NativeStartupMutation(rc.Target, rc.Cmd, rc.Option)
+	if mutation && (cmd == "rs" || cmd == "relay-servers") {
+		if os.Getenv("DESKFORGE_DOMAIN") != "" {
+			response.Fail(c, 101, "Relay configuration is managed by standalone deployment")
+			return
+		}
+		if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
+			response.Fail(c, 101, err.Error())
+			return
+		}
+	}
 	if managed && mutation {
 		if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
 			response.Fail(c, 101, err.Error())

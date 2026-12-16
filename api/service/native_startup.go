@@ -47,6 +47,15 @@ func ValidateNativeStartupMutation(cmd, option string) error {
 		return errors.New("native setting requires a nonempty argument")
 	}
 	switch cmd {
+	case "relay-servers", "rs":
+		if arg != option {
+			return errors.New("relay list must not contain spaces")
+		}
+		for _, address := range strings.Split(arg, ",") {
+			if err := endpoint(false)(address); err != nil {
+				return errors.New("invalid relay address; use comma-separated hosts or host:port")
+			}
+		}
 	case "always-use-relay", "aur", "must-login", "ml":
 		if !strings.EqualFold(arg, "Y") && !strings.EqualFold(arg, "N") {
 			return errors.New("native policy must be Y or N")
@@ -78,6 +87,11 @@ func (is *ServerCmdService) NativeStartupCommands(target string) ([]string, erro
 	commands := make([]string, 0, len(rows))
 	for _, row := range rows {
 		if cmd, option, ok := NativeStartupMutation(row.Target, row.Cmd, row.Option); ok {
+			// Standalone Compose owns the relay address. Keep saved rows for
+			// a later return to an externally managed deployment.
+			if os.Getenv("DESKFORGE_DOMAIN") != "" && (cmd == "rs" || cmd == "relay-servers") {
+				continue
+			}
 			commands = append(commands, cmd+" "+option)
 		}
 	}

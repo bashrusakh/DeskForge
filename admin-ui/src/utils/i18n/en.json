@@ -2423,7 +2423,7 @@
   "ProductTitleHelp": {"One":"Name displayed in the administration panel."},
   "ProductWebClientHelp": {"One":"Allow browser-based remote control."},
   "ProductConnection": {"One":"Client connection"},
-  "ProductConnectionHelp": {"One":"Advertised addresses and browser connection mode."},
+  "ProductConnectionHelp": {"One":"Advertised addresses and browser connection mode. Manage the relay list in ID server control."},
   "ProductIdEndpoint": {"One":"ID server address"},
   "ProductIdHelp": {"One":"Host or host:port used by clients."},
   "ProductRelayEndpoint": {"One":"Client relay address"},
@@ -2548,5 +2548,9 @@
   "ProductSecretNotConfigured": {"One":"No password configured"},
   "ProductSecretReplacement": {"One":"Enter new password"},
   "ProductSecretClear": {"One":"Clear password"},
-  "ProductSecretClearConfirm": {"One":"Save an explicitly empty password? This is not a reset to the deployment value."}
+  "ProductSecretClearConfirm": {"One":"Save an explicitly empty password? This is not a reset to the deployment value."},
+  "CommandRelayConfigLocked": { "One": "The relay list is managed by standalone deployment." },
+  "CommandRelayConfigUnavailable": { "One": "The configured list is unavailable. Editing is disabled to avoid replacing it with a health-filtered list." },
+  "CommandRelayConfigUnconfirmed": { "One": "Saved command sent, but the live configuration could not be confirmed. Refresh before retrying." },
+  "ProductBuilderRelayHelp": { "One": "Leave empty to use the single configured relay. For a multi-relay deployment, specify the public endpoint for generated clients." }
 }

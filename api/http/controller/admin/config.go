@@ -22,6 +22,14 @@ type Config struct {
 	networkEnumerator service.NetworkEnumerator
 }
 
+// The native configured list is the owner of the default relay endpoint.
+// Keep deliberately distinct deployment-supplied legacy endpoints compatible.
+func (co *Config) relayEndpoint() string {
+	return service.ConfiguredRelayEndpoint(global.Config.Rustdesk.RelayServer, os.Getenv, func() (string, error) {
+		return service.AllService.ServerCmdService.SendCmd(global.Config.Admin.IdServerPort-1, "rsc", "")
+	})
+}
+
 // ServerConfig RUSTDESK
 // @Tags ADMIN
 // @Summary RUSTDESK
@@ -36,7 +44,7 @@ func (co *Config) ServerConfig(c *gin.Context) {
 	cf := &response.ServerConfigResponse{
 		IdServer:    global.Config.Rustdesk.IdServer,
 		Key:         global.Config.Rustdesk.Key,
-		RelayServer: global.Config.Rustdesk.RelayServer,
+		RelayServer: co.relayEndpoint(),
 		ApiServer:   global.Config.Rustdesk.ApiServer,
 	}
 	response.Success(c, cf)
@@ -71,7 +79,7 @@ func (co *Config) AppConfig(c *gin.Context) {
 func (co *Config) AllConfig(c *gin.Context) {
 	response.Success(c, &gin.H{
 		"id_server":           global.Config.Rustdesk.IdServer,
-		"relay_server":        global.Config.Rustdesk.RelayServer,
+		"relay_server":        co.relayEndpoint(),
 		"api_server":          global.Config.Rustdesk.ApiServer,
 		"public_id_server":    global.Config.Rustdesk.PublicIdServer,
 		"public_relay_server": global.Config.Rustdesk.PublicRelayServer,

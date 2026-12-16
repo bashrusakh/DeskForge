@@ -2409,7 +2409,7 @@
   "ProductTitleHelp": {"One":"管理面板显示的名称。"},
   "ProductWebClientHelp": {"One":"允许通过浏览器进行远程控制。"},
   "ProductConnection": {"One":"客户端连接"},
-  "ProductConnectionHelp": {"One":"客户端地址和浏览器连接模式。"},
+  "ProductConnectionHelp": {"One":"客户端地址和浏览器连接模式。中继列表在 ID 服务器控制中管理。"},
   "ProductIdEndpoint": {"One":"ID 服务器地址"},
   "ProductIdHelp": {"One":"客户端使用的主机或主机:端口。"},
   "ProductRelayEndpoint": {"One":"客户端中继地址"},
@@ -2534,5 +2534,9 @@
   "ProductSecretNotConfigured": {"One":"未配置密码"},
   "ProductSecretReplacement": {"One":"输入新密码"},
   "ProductSecretClear": {"One":"清除密码"},
-  "ProductSecretClearConfirm": {"One":"保存明确的空密码？这不是恢复部署值。"}
+  "ProductSecretClearConfirm": {"One":"保存明确的空密码？这不是恢复部署值。"},
+  "CommandRelayConfigLocked": { "One": "中继列表由独立部署配置管理。" },
+  "CommandRelayConfigUnavailable": { "One": "无法读取配置列表。为避免将其替换为健康检查后的列表，已禁用编辑。" },
+  "CommandRelayConfigUnconfirmed": { "One": "命令已发送，但无法确认当前配置。请刷新后再试。" },
+  "ProductBuilderRelayHelp": { "One": "留空使用唯一配置的中继。多个中继时请指定生成客户端的公开端点。" }
 }

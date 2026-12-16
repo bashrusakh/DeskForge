@@ -162,11 +162,24 @@ first_native_response() {
 
 native_cmd 21115 ml Y >/dev/null
 native_cmd 21115 aur Y >/dev/null
+native_cmd 21115 rs '127.0.0.1:21117,192.0.2.1:21117' >/dev/null
 native_cmd 21117 tb 128 >/dev/null
 native_cmd 21117 Ba 192.0.2.8 >/dev/null
 restart_native hbbs 21116
 test "$(first_native_response 21115 ml '')" = 'MUST_LOGIN: true'
 test "$(first_native_response 21115 aur '')" = 'ALWAYS_USE_RELAY: true'
+first_native_response 21115 rsc '' | jq -e '.servers == ["127.0.0.1:21117","192.0.2.1:21117"] and .locked == false' >/dev/null
+# A health check may remove the unreachable relay from the active set.
+# The editor must still see both configured addresses.
+sleep 4
+native_cmd 21115 rsc '' | jq -e '.servers == ["127.0.0.1:21117","192.0.2.1:21117"]' >/dev/null
+docker exec "$proxy" curl -fsS -H "api-token: $token" http://127.0.0.1:21114/api/admin/config/all |
+  jq -e '.code == 0 and .data.relay_server == ""' >/dev/null
+native_cmd 21115 relay-servers '127.0.0.1:21117' >/dev/null
+restart_native hbbs 21116
+first_native_response 21115 rsc '' | jq -e '.servers == ["127.0.0.1:21117"]' >/dev/null
+docker exec "$proxy" curl -fsS -H "api-token: $token" http://127.0.0.1:21114/api/admin/config/all |
+  jq -e '.code == 0 and .data.relay_server == "127.0.0.1:21117"' >/dev/null
 restart_native hbbr 21117
 test "$(first_native_response 21117 tb '')" = '128Mb/s'
 test "$(first_native_response 21117 B 192.0.2.8)" = 'true'

@@ -6,7 +6,6 @@ export const settingGroups = [
   ] },
   { title: 'ProductConnection', help: 'ProductConnectionHelp', fields: [
     { name: 'rustdesk.id-server', label: 'ProductIdEndpoint', type: 'text', help: 'ProductIdHelp' },
-    { name: 'rustdesk.relay-server', label: 'ProductRelayEndpoint', type: 'text', help: 'ProductRelayHelp' },
     { name: 'rustdesk.api-server', label: 'ProductApiEndpoint', type: 'text', help: 'ProductApiHelp' },
     { name: 'rustdesk.ws-proxy', label: 'ProductWebsocketMode', type: 'gateway', help: 'ProductGatewayHelp' },
     { name: 'rustdesk.ws-host', label: 'ProductDirectWebsocket', type: 'text', help: 'ProductDirectWebsocketHelp', visible: drafts => drafts['rustdesk.ws-proxy'] === false },
@@ -45,7 +44,7 @@ export const settingGroups = [
   ] },
   { title: 'ProductBuilder', help: 'ProductBuilderHelp', fields: [
     { name: 'rustdesk.public-id-server', label: 'ProductPublicId', type: 'text', help: 'ProductOptionalAddress' },
-    { name: 'rustdesk.public-relay-server', label: 'ProductPublicRelay', type: 'text', help: 'ProductOptionalAddress' },
+    { name: 'rustdesk.public-relay-server', label: 'ProductPublicRelay', type: 'text', help: 'ProductBuilderRelayHelp' },
     { name: 'rustdesk.public-api-server', label: 'ProductPublicApi', type: 'text', help: 'ProductPublicApiHelp' },
   ] },
 ]

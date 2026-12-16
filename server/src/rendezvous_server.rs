@@ -54,7 +54,7 @@ use std::{
 enum Data {
     Msg(Box<RendezvousMessage>, SocketAddr),
     RelayServers0(String),
-    RelayServers(RelayServers),
+    RelayServers(Arc<RelayServers>, RelayServers),
 }
 
 const REG_TIMEOUT: i32 = 30_000;
@@ -125,6 +125,7 @@ pub struct RendezvousServer {
     tx: Sender,
     relay_servers: Arc<RelayServers>,
     relay_servers0: Arc<RelayServers>,
+    relay_servers_configured: String,
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
     ws_map: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
@@ -174,6 +175,7 @@ impl RendezvousServer {
             tx: tx.clone(),
             relay_servers: Default::default(),
             relay_servers0: Default::default(),
+            relay_servers_configured: String::new(),
             rendezvous_servers: Arc::new(rendezvous_servers),
             inner: Arc::new(Inner {
                 serial,
@@ -337,7 +339,12 @@ impl RendezvousServer {
                     match data {
                         Data::Msg(msg, addr) => { allow_err!(socket.send(msg.as_ref(), addr).await); }
                         Data::RelayServers0(rs) => { self.parse_relay_servers(&rs); }
-                        Data::RelayServers(rs) => { self.relay_servers = Arc::new(rs); }
+                        Data::RelayServers(configured, rs) => {
+                            // Ignore stale checks from a superseded relay list.
+                            if Arc::ptr_eq(&configured, &self.relay_servers0) {
+                                self.relay_servers = Arc::new(rs);
+                            }
+                        }
                     }
                 }
                 res = socket.next() => {
@@ -1131,6 +1138,7 @@ impl RendezvousServer {
     }
 
     fn parse_relay_servers(&mut self, relay_servers: &str) {
+        self.relay_servers_configured = relay_servers.to_owned();
         let rs = get_servers(relay_servers, "relay-servers");
         self.relay_servers0 = Arc::new(rs);
         self.relay_servers = self.relay_servers0.clone();
@@ -1164,6 +1172,20 @@ impl RendezvousServer {
                     "must-login(ml) [Y|N]",
                     "peer-counts",
                 )
+            }
+            Some("relay-config" | "rsc") => {
+                let servers: Vec<&str> = self
+                    .relay_servers_configured
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                res = serde_json::json!({
+                    "servers": servers,
+                    "locked": !std::env::var("DESKFORGE_DOMAIN")
+                        .unwrap_or_default()
+                        .is_empty()
+                })
+                .to_string();
             }
             Some("relay-servers" | "rs") => {
                 if let Some(rs) = fds.next() {
@@ -1548,7 +1570,7 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     log::debug!("check_relay_servers");
     let rs = std::mem::take(&mut *rs.lock().await);
     if !rs.is_empty() {
-        tx.send(Data::RelayServers(rs)).ok();
+        tx.send(Data::RelayServers(rs0, rs)).ok();
     }
 }
 

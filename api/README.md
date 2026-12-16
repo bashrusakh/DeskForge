@@ -275,3 +275,15 @@ LDAP takeover of a local account, including the recovery administrator.
 Use a distinct directory identity for LDAP accounts.
 
 The CLI reset is available even if a stored secret cannot be decrypted.
+
+### Relay endpoint ownership
+
+The existing native ID server controls the relay list. The read-only native
+`rsc` / `relay-config` command returns the configured list as JSON, independent
+of the active health-filtered `rs` list. On bundled deployments the legacy
+single relay address in admin config responses is derived only when exactly
+one configured address exists; intentionally distinct legacy environment
+endpoints are preserved. Manually managed API deployments keep their existing
+single-endpoint configuration. Multi-relay builds can use the explicit public
+builder relay prefill. The product settings catalog does not duplicate the
+native relay list.
