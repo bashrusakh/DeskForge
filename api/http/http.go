@@ -1,33 +1,24 @@
-﻿package http
+package http
 
 import (
-	"github.com/gin-gonic/gin"
-	"rustdesk-server/api/global"
-	"rustdesk-server/api/http/middleware"
-	"rustdesk-server/api/http/router"
-	"github.com/sirupsen/logrus"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/sirupsen/logrus"
+	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/http/router"
 )
 
 func ApiInit() {
 	gin.SetMode(global.Config.Gin.Mode)
 	g := gin.New()
 
-	//[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.
-	//Please check https://pkg.go.dev/github.com/gin-gonic/gin#readme-don-t-trust-all-proxies for details.
-	if os.Getenv("DESKFORGE_DOMAIN") != "" {
-		// Direct TLS: do not trust client-supplied forwarding headers.
-		if err := g.SetTrustedProxies(nil); err != nil {
-			panic(err)
-		}
-	} else if global.Config.Gin.TrustProxy != "" {
-		pro := strings.Split(global.Config.Gin.TrustProxy, ",")
-		err := g.SetTrustedProxies(pro)
-		if err != nil {
-			panic(err)
-		}
+	if err := configureTrustedProxies(g, os.Getenv("DESKFORGE_DOMAIN"), global.Config.Gin.TrustProxy); err != nil {
+		panic(err)
 	}
 
 	if global.Config.Gin.Mode == gin.ReleaseMode {
@@ -50,4 +41,20 @@ func ApiInit() {
 		return
 	}
 	Run(g, global.Config.Gin.ApiAddr)
+}
+
+// configureTrustedProxies disables forwarded-header trust unless the operator
+// explicitly configures proxies. Standalone TLS always uses the peer address.
+func configureTrustedProxies(g *gin.Engine, domain, configured string) error {
+	if domain != "" || strings.TrimSpace(configured) == "" {
+		return g.SetTrustedProxies(nil)
+	}
+	proxies := strings.Split(configured, ",")
+	for i := range proxies {
+		proxies[i] = strings.TrimSpace(proxies[i])
+	}
+	if err := g.SetTrustedProxies(proxies); err != nil {
+		return fmt.Errorf("invalid RUSTDESK_API_GIN_TRUST_PROXY: %w", err)
+	}
+	return nil
 }
