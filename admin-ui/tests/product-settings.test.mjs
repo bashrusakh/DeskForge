@@ -6,7 +6,8 @@ import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, i
 test('fixed product vocabulary covers supported settings and is localized', () => {
   const names = settingFields.map(field => field.name)
   assert.equal(new Set(names).size, names.length)
-  assert.equal(names.length, 34)
+  assert.equal(names.length, 33)
+  assert.ok(!names.includes('rustdesk.relay-server'), 'native relay list has one editor')
   for (const lang of ['en', 'ru', 'zh_CN']) {
     const catalog = JSON.parse(readFileSync(new URL('../src/utils/i18n/' + lang + '.json', import.meta.url), 'utf8'))
     for (const key of [...settingGroups.flatMap(group => [group.title, group.help]), ...settingFields.flatMap(field => [field.label, field.help]), ...Object.values(sourceLabels)]) {

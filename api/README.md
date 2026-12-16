@@ -275,3 +275,7 @@ LDAP takeover of a local account, including the recovery administrator.
 Use a distinct directory identity for LDAP accounts.
 
 The CLI reset is available even if a stored secret cannot be decrypted.
+
+### Relay settings
+
+The existing native ID server control owns the configured relay list; it is not duplicated in the product settings catalog. The public builder relay prefill remains separately editable. See [deployment relay configuration](../docs/DEPLOYMENT.md#relay-configuration) for the single-endpoint fallback and compatibility behavior.

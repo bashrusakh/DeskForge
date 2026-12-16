@@ -2449,7 +2449,7 @@
   "ProductTitleHelp": { "One": "Название, отображаемое в панели управления." },
   "ProductWebClientHelp": { "One": "Разрешить удалённое управление через браузер." },
   "ProductConnection": { "One": "Подключение клиентов" },
-  "ProductConnectionHelp": { "One": "Адреса подключения и режим работы веб-клиента." },
+  "ProductConnectionHelp": { "One": "Адреса подключения и режим работы веб-клиента. Список relay — в управлении ID-сервером." },
   "ProductIdEndpoint": { "One": "Адрес ID-сервера" },
   "ProductIdHelp": { "One": "Хост или хост:порт для клиентов." },
   "ProductRelayEndpoint": { "One": "Адрес relay для клиентов" },
@@ -2574,5 +2574,6 @@
   "ProductSecretNotConfigured": { "One": "Пароль не настроен" },
   "ProductSecretReplacement": { "One": "Введите новый пароль" },
   "ProductSecretClear": { "One": "Очистить пароль" },
-  "ProductSecretClearConfirm": { "One": "Сохранить явно пустой пароль? Это не сброс к значению развёртывания." }
+  "ProductSecretClearConfirm": { "One": "Сохранить явно пустой пароль? Это не сброс к значению развёртывания." },
+  "ProductBuilderRelayHelp": {"One":"Пустое значение использует единственный настроенный relay. Для нескольких relay укажите публичный адрес для собираемых клиентов."}
 }

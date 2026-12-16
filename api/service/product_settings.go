@@ -142,7 +142,6 @@ var productCatalog = append([]productField{
 	field("admin.title", "RUSTDESK_API_ADMIN_TITLE", "general", false, func(c *config.Config) *string { return &c.Admin.Title }, plainText(256, false)),
 	field("app.web-client", "RUSTDESK_API_APP_WEB_CLIENT", "general", false, func(c *config.Config) *int { return &c.App.WebClient }, intRange(0, 1)),
 	field("rustdesk.id-server", "RUSTDESK_API_RUSTDESK_ID_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.IdServer }, endpoint(false)),
-	field("rustdesk.relay-server", "RUSTDESK_API_RUSTDESK_RELAY_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.RelayServer }, endpoint(true)),
 	field("rustdesk.api-server", "RUSTDESK_API_RUSTDESK_API_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.ApiServer }, endpoint(false, "http", "https")),
 	gatewayField(),
 	field("gin.trust-proxy", "RUSTDESK_API_GIN_TRUST_PROXY", "connection", true, func(c *config.Config) *string { return &c.Gin.TrustProxy }, trustedProxyList),
