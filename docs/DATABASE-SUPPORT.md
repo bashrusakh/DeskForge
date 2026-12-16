@@ -122,7 +122,7 @@ token, so it proves read and write access on each engine.
 ```bash
 cd api
 GOTOOLCHAIN=go1.27.5 GOWORK=off go test ./... -count=1
-# 19 packages ok, 0 failed
+# 18 packages ok, 0 failed
 ```
 
 The Go suite has no switch for MySQL or PostgreSQL: every test opens its own
