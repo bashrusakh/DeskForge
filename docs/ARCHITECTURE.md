@@ -72,8 +72,8 @@ routes sit under the authenticated group without `AdminPrivilege`.
 version/heartbeat, login and OIDC callbacks, `POST /sysinfo` /
 `/sysinfo_ver` peer reports, audit ingestion (`/audit/conn`, `/audit/file`),
 and — when the web client is enabled — `POST /shared-peer` plus the
-`RustAuth`-gated `/server-config(-v2)` routes. From `frg.Use(RustAuth())`
-onwards (`/user/info`, `/currentUser`, `/logout`, `/users`, `/peers`,
+`RustAuth`-gated `/server-config` route. From `frg.Use(RustAuth())`
+onwards (`/currentUser`, `/logout`, `/users`, `/peers`,
 `/device-group/accessible`, `/ab*` address-book sync) every route requires
 the native-client credential checked by
 [`api/http/middleware/rustauth.go`](../api/http/middleware/rustauth.go).

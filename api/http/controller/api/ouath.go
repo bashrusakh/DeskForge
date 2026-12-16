@@ -154,10 +154,10 @@ func (o *Oauth) OidcAuthQuery(c *gin.Context) {
 	})
 }
 
-// OauthCallback handles the provider callback for every registered OIDC/OAuth alias.
+// OauthCallback handles the provider callback for the canonical GET /oidc/callback route.
 // @Tags Oauth
 // @Summary Handle the OIDC provider callback
-// @Description Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.
+// @Description Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. This handler is registered only for the canonical GET /oidc/callback route.
 // @Produce text/html
 // @Success 200 {string} string "Rendered OAuth success or failure HTML page"
 // @Success 302 {string} string "Redirect to the admin OAuth binding or app route"

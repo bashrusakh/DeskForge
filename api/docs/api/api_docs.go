@@ -978,7 +978,7 @@ const docTemplateapi = `{
         },
         "/oidc/callback": {
             "get": {
-                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
+                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. This handler is registered only for the canonical GET /oidc/callback route.",
                 "produces": [
                     "text/html"
                 ],
