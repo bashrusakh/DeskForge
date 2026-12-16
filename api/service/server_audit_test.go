@@ -66,13 +66,15 @@ func failServerAuditSuccessInserts(t *testing.T, db *gorm.DB) {
 	}
 }
 
-// traceMutationBeforeAudit records delete statements on table and audit inserts
-// in execution order. The trace lives in Go memory, so the rollback cannot
-// erase it: it proves the audited mutation ran before the audit write failed.
+// traceMutationBeforeAudit records delete or update statements on table and
+// audit inserts in execution order. The trace lives in Go memory, so the
+// rollback cannot erase it: it proves the audited mutation ran before the audit
+// write failed.
 func traceMutationBeforeAudit(t *testing.T, db *gorm.DB, table string) func() {
 	t.Helper()
 	var events []string
 	deleteName := "test:trace_delete:" + table
+	updateName := "test:trace_update:" + table
 	createName := "test:trace_audit_create"
 	if err := db.Callback().Delete().After("gorm:delete").Register(deleteName, func(tx *gorm.DB) {
 		if tx.Statement.Schema != nil && tx.Statement.Schema.Table == table {
@@ -80,6 +82,13 @@ func traceMutationBeforeAudit(t *testing.T, db *gorm.DB, table string) func() {
 		}
 	}); err != nil {
 		t.Fatalf("register delete trace: %v", err)
+	}
+	if err := db.Callback().Update().After("gorm:update").Register(updateName, func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Table == table {
+			events = append(events, "update")
+		}
+	}); err != nil {
+		t.Fatalf("register update trace: %v", err)
 	}
 	if err := db.Callback().Create().Before("gorm:create").Register(createName, func(tx *gorm.DB) {
 		if tx.Statement.Schema != nil && tx.Statement.Schema.Table == "server_audits" {
@@ -90,20 +99,21 @@ func traceMutationBeforeAudit(t *testing.T, db *gorm.DB, table string) func() {
 	}
 	t.Cleanup(func() {
 		_ = db.Callback().Delete().Remove(deleteName)
+		_ = db.Callback().Update().Remove(updateName)
 		_ = db.Callback().Create().Remove(createName)
 	})
 	return func() {
 		t.Helper()
-		deleted := false
+		mutated := false
 		for _, event := range events {
-			if event == "delete" {
-				deleted = true
+			if event == "delete" || event == "update" {
+				mutated = true
 			}
-			if event == "audit" && deleted {
+			if event == "audit" && mutated {
 				return
 			}
 		}
-		t.Fatalf("no %s delete ran before the audit write: events = %v", table, events)
+		t.Fatalf("no %s mutation ran before the audit write: events = %v", table, events)
 	}
 }
 
@@ -327,15 +337,20 @@ func TestServerAuditRecordRejectsUnknownVocabulary(t *testing.T) {
 	}
 }
 
-func TestPeerDeleteRecordsServerObservedEntry(t *testing.T) {
+func TestPeerDeleteDeviceRecordsServerObservedEntry(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	operator := &model.User{IdModel: model.IdModel{Id: 7}, Username: "admin"}
 	guid := projectionGuid(0xd1)
-	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(80), Guid: auditGuidPtr(guid)}
+	peer := &model.Peer{
+		Id: "device-1", Uuid: projectionBase64Uuid(80), Guid: auditGuidPtr(guid),
+		MatchState: model.PeerMatchStateMatched,
+	}
 	mustCreatePeer(t, db, peer)
+	usePeerLifecycle(t, &fakePeerLifecycle{})
 
-	if err := AllService.PeerService.Delete(peer, operator); err != nil {
-		t.Fatalf("delete peer: %v", err)
+	outcome, err := AllService.PeerService.DeleteDevice(peer.RowId, operator)
+	if err != nil || outcome.Result != PeerDeleteResultDeleted {
+		t.Fatalf("delete device = %+v, %v; want deleted, nil", outcome, err)
 	}
 	rows := loadServerAuditRows(t, db)
 	if len(rows) != 1 {
@@ -348,28 +363,36 @@ func TestPeerDeleteRecordsServerObservedEntry(t *testing.T) {
 		t.Fatalf("entry = %+v", row)
 	}
 
-	// Deleting the already gone row affects nothing: the entry must say so
-	// instead of claiming a second successful delete.
-	if err := AllService.PeerService.Delete(peer, operator); err != nil {
-		t.Fatalf("delete of a missing row: %v", err)
+	// Deleting the already reconciled row is an idempotent success: it must
+	// not append a second entry.
+	outcome, err = AllService.PeerService.DeleteDevice(peer.RowId, operator)
+	if err != nil || outcome.Result != PeerDeleteResultDeleted || outcome.Reason != ServerAuditReasonAlreadyGone {
+		t.Fatalf("second delete device = %+v, %v; want already_gone success", outcome, err)
 	}
-	rows = loadServerAuditRows(t, db)
-	if len(rows) != 2 || rows[1].Result != model.ServerAuditResultFailure ||
-		!strings.Contains(rows[1].Context, "reason="+ServerAuditReasonNotFound) {
-		t.Fatalf("failure entry = %+v", rows)
+	if rows = loadServerAuditRows(t, db); len(rows) != 1 {
+		t.Fatalf("idempotent retry duplicated the entry: %+v", rows)
 	}
 }
 
-func TestPeerBatchDeleteRecordsOneEntryPerRequestedRow(t *testing.T) {
+func TestPeerBatchDeleteDevicesRecordsOneEntryPerRequestedRow(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	operator := &model.User{IdModel: model.IdModel{Id: 7}, Username: "admin"}
-	first := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(81)}
-	second := &model.Peer{Id: "device-2", Uuid: projectionBase64Uuid(82)}
+	firstGuid, secondGuid := projectionGuid(0xd2), projectionGuid(0xd3)
+	first := &model.Peer{
+		Id: "device-1", Uuid: projectionBase64Uuid(81), Guid: auditGuidPtr(firstGuid),
+		MatchState: model.PeerMatchStateMatched,
+	}
+	second := &model.Peer{
+		Id: "device-2", Uuid: projectionBase64Uuid(82), Guid: auditGuidPtr(secondGuid),
+		MatchState: model.PeerMatchStateMatched,
+	}
 	mustCreatePeer(t, db, first)
 	mustCreatePeer(t, db, second)
+	usePeerLifecycle(t, &fakePeerLifecycle{})
 
-	if err := AllService.PeerService.BatchDelete([]uint{first.RowId, second.RowId, 9999, first.RowId}, operator); err != nil {
-		t.Fatalf("batch delete: %v", err)
+	outcomes := AllService.PeerService.BatchDeleteDevices([]uint{first.RowId, second.RowId, 9999, first.RowId}, operator)
+	if len(outcomes) != 3 {
+		t.Fatalf("outcomes = %+v, want one per unique requested row", outcomes)
 	}
 	rows := loadServerAuditRows(t, db)
 	if len(rows) != 3 {
@@ -472,20 +495,31 @@ func TestUserDeleteRecordsClearedAssignments(t *testing.T) {
 	}
 }
 
-func TestPeerDeleteRollsBackWhenAuditFails(t *testing.T) {
+func TestPeerDeleteDeviceRollsBackWhenAuditFails(t *testing.T) {
 	db := newServerAuditTestDB(t)
-	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(90)}
+	guid := projectionGuid(0xd4)
+	peer := &model.Peer{
+		Id: "device-1", Uuid: projectionBase64Uuid(90), Guid: auditGuidPtr(guid),
+		MatchState: model.PeerMatchStateMatched, UserId: 5,
+		AssignmentState: model.PeerAssignmentStateVerified,
+	}
 	mustCreatePeer(t, db, peer)
+	usePeerLifecycle(t, &fakePeerLifecycle{})
 	mutationRan := traceMutationBeforeAudit(t, db, "peers")
 	failServerAuditSuccessInserts(t, db)
 
-	err := AllService.PeerService.Delete(peer, &model.User{IdModel: model.IdModel{Id: 7}, Username: "admin"})
-	if !errors.Is(err, errServerAuditWrite) {
-		t.Fatalf("delete error = %v, want the audit write error", err)
+	outcome, err := AllService.PeerService.DeleteDevice(peer.RowId, &model.User{IdModel: model.IdModel{Id: 7}, Username: "admin"})
+	if err == nil {
+		t.Fatal("delete device succeeded although its audit entry failed")
+	}
+	if outcome.Result != PeerDeleteResultUnknown {
+		t.Fatalf("outcome = %+v, want unknown", outcome)
 	}
 	mutationRan()
-	if count := countAuditRows(t, db, &model.Peer{}); count != 1 {
-		t.Fatalf("peer rows = %d, want the delete rolled back", count)
+	saved := loadPeer(t, db, peer.RowId)
+	if saved.MatchState != model.PeerMatchStateMatched || saved.UserId != 5 ||
+		saved.AssignmentState != model.PeerAssignmentStateVerified {
+		t.Fatalf("projection update was not rolled back: %+v", saved)
 	}
 	rows := loadServerAuditRows(t, db)
 	if len(rows) != 1 || rows[0].Result != model.ServerAuditResultFailure ||
@@ -494,23 +528,37 @@ func TestPeerDeleteRollsBackWhenAuditFails(t *testing.T) {
 	}
 }
 
-func TestPeerBatchDeleteRollsBackWhenAuditFails(t *testing.T) {
+func TestPeerBatchDeleteDevicesRollsBackWhenAuditFails(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	operator := &model.User{IdModel: model.IdModel{Id: 7}, Username: "admin"}
-	first := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(94)}
-	second := &model.Peer{Id: "device-2", Uuid: projectionBase64Uuid(95)}
+	first := &model.Peer{
+		Id: "device-1", Uuid: projectionBase64Uuid(94), Guid: auditGuidPtr(projectionGuid(0xd5)),
+		MatchState: model.PeerMatchStateMatched,
+	}
+	second := &model.Peer{
+		Id: "device-2", Uuid: projectionBase64Uuid(95), Guid: auditGuidPtr(projectionGuid(0xd6)),
+		MatchState: model.PeerMatchStateMatched,
+	}
 	mustCreatePeer(t, db, first)
 	mustCreatePeer(t, db, second)
+	usePeerLifecycle(t, &fakePeerLifecycle{})
 	mutationRan := traceMutationBeforeAudit(t, db, "peers")
 	failServerAuditSuccessInserts(t, db)
 
-	err := AllService.PeerService.BatchDelete([]uint{first.RowId, second.RowId, first.RowId}, operator)
-	if !errors.Is(err, errServerAuditWrite) {
-		t.Fatalf("batch delete error = %v, want the audit write error", err)
+	outcomes := AllService.PeerService.BatchDeleteDevices([]uint{first.RowId, second.RowId, first.RowId}, operator)
+	if len(outcomes) != 2 {
+		t.Fatalf("outcomes = %+v, want one per unique row", outcomes)
+	}
+	for _, outcome := range outcomes {
+		if outcome.Result != PeerDeleteResultUnknown {
+			t.Fatalf("outcome = %+v, want unknown", outcome)
+		}
 	}
 	mutationRan()
-	if count := countAuditRows(t, db, &model.Peer{}); count != 2 {
-		t.Fatalf("peer rows = %d, want the batch delete rolled back", count)
+	for _, peer := range []*model.Peer{first, second} {
+		if saved := loadPeer(t, db, peer.RowId); saved.MatchState != model.PeerMatchStateMatched {
+			t.Fatalf("row %d was not rolled back: %+v", peer.RowId, saved)
+		}
 	}
 	rows := loadServerAuditRows(t, db)
 	if len(rows) != 2 {
@@ -579,18 +627,28 @@ func TestUserDeleteRollsBackWhenAuditFails(t *testing.T) {
 	}
 }
 
-func TestPeerDeleteCommitUnconfirmedRecordsUnknown(t *testing.T) {
+func TestPeerDeleteDeviceCommitUnconfirmedRecordsUnknown(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	operator := &model.User{IdModel: model.IdModel{Id: 7}, Username: "admin"}
-	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(96)}
+	peer := &model.Peer{
+		Id: "device-1", Uuid: projectionBase64Uuid(96), Guid: auditGuidPtr(projectionGuid(0xd7)),
+		MatchState: model.PeerMatchStateMatched,
+	}
 	mustCreatePeer(t, db, peer)
+	usePeerLifecycle(t, &fakePeerLifecycle{})
 	injectLostCommit(t)
 
-	if err := AllService.PeerService.Delete(peer, operator); err == nil {
+	outcome, err := AllService.PeerService.DeleteDevice(peer.RowId, operator)
+	if err == nil {
 		t.Fatal("a lost commit acknowledgement was reported as success")
 	}
-	if count := countAuditRows(t, db, &model.Peer{}); count != 0 {
-		t.Fatalf("peer rows = %d; the injected transaction committed the delete", count)
+	if outcome.Result != PeerDeleteResultUnknown {
+		t.Fatalf("outcome = %+v, want unknown", outcome)
+	}
+	// The injected runner committed the reconciliation, so the row is gone
+	// from the catalog even though the outcome is unknown.
+	if saved := loadPeer(t, db, peer.RowId); saved.MatchState != model.PeerMatchStateRegistrationGone {
+		t.Fatalf("row = %+v; the injected transaction committed the reconcile", saved)
 	}
 	rows := loadServerAuditRows(t, db)
 	if len(rows) != 2 {

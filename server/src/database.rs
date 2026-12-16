@@ -108,6 +108,15 @@ pub enum UpdatePkOutcome {
     NotFound,
 }
 
+/// Outcome of one registration lifecycle mutation addressed by GUID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerLifecycleOutcome {
+    /// The statement changed the persisted row.
+    Applied,
+    /// No row carries the GUID.
+    NotFound,
+}
+
 /// Whether `err` is a SQLite unique-constraint violation.
 fn is_unique_violation(err: &SqlxError) -> bool {
     match err {
@@ -316,6 +325,41 @@ impl Database {
         }
     }
 
+    /// Set one registration's `status` marker by GUID. `None` is the enabled
+    /// default, `Some(0)` is also enabled and any other marker is disabled.
+    /// The outcome is the statement's actual row count, so a caller never
+    /// reports success for an unknown GUID.
+    pub async fn set_peer_status_by_guid(
+        &self,
+        guid: &[u8],
+        status: Option<i64>,
+    ) -> ResultType<PeerLifecycleOutcome> {
+        let done = sqlx::query("update peer set status=? where guid=?")
+            .bind(status)
+            .bind(guid)
+            .execute(self.pool.get().await?.deref_mut())
+            .await?;
+        Ok(if done.rows_affected() > 0 {
+            PeerLifecycleOutcome::Applied
+        } else {
+            PeerLifecycleOutcome::NotFound
+        })
+    }
+
+    /// Delete one registration by GUID. A later registration for the same id
+    /// inserts a fresh row with a new GUID and no inherited state.
+    pub async fn delete_peer_by_guid(&self, guid: &[u8]) -> ResultType<PeerLifecycleOutcome> {
+        let done = sqlx::query("delete from peer where guid=?")
+            .bind(guid)
+            .execute(self.pool.get().await?.deref_mut())
+            .await?;
+        Ok(if done.rows_affected() > 0 {
+            PeerLifecycleOutcome::Applied
+        } else {
+            PeerLifecycleOutcome::NotFound
+        })
+    }
+
     /// Close the connection pool so later writes fail. Test-only.
     #[cfg(test)]
     pub(crate) fn close_for_test(&self) {
@@ -485,6 +529,52 @@ mod tests {
         // An unknown registration is a no-op, not an error.
         assert!(!db.touch_peer_last_seen("missing", 2000).await.unwrap());
 
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn registration_lifecycle_mutations_are_typed() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-lifecycle-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        let super::InsertPeerOutcome::Inserted(guid) = db
+            .insert_peer("123456789", b"uuid", b"pk", "{}")
+            .await
+            .unwrap()
+        else {
+            panic!("unexpected insert outcome");
+        };
+        assert_eq!(
+            db.set_peer_status_by_guid(&guid, Some(1)).await.unwrap(),
+            super::PeerLifecycleOutcome::Applied
+        );
+        assert_eq!(
+            db.get_peer("123456789").await.unwrap().unwrap().status,
+            Some(1)
+        );
+        // Re-applying the same marker still matches the row: idempotent.
+        assert_eq!(
+            db.set_peer_status_by_guid(&guid, Some(1)).await.unwrap(),
+            super::PeerLifecycleOutcome::Applied
+        );
+        assert_eq!(
+            db.set_peer_status_by_guid(&[0u8; 16], Some(1))
+                .await
+                .unwrap(),
+            super::PeerLifecycleOutcome::NotFound
+        );
+        assert_eq!(
+            db.delete_peer_by_guid(&guid).await.unwrap(),
+            super::PeerLifecycleOutcome::Applied
+        );
+        assert!(db.get_peer("123456789").await.unwrap().is_none());
+        assert_eq!(
+            db.delete_peer_by_guid(&guid).await.unwrap(),
+            super::PeerLifecycleOutcome::NotFound
+        );
         drop(db);
         let _ = std::fs::remove_file(path);
     }

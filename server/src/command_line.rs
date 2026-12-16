@@ -23,6 +23,7 @@
 //! - `index`: decimal digits, value at most [`MAX_INDEX`].
 //! - `peer-id`: 1..=[`MAX_PEER_ID_BYTES`] characters from `A-Z a-z 0-9 . _ -`.
 //! - `guid`: exactly [`PEER_GUID_CHARS`] hexadecimal characters (16 bytes).
+//! - `0|1`: registration status flag; `0` enables, `1` disables.
 //! - `offset`: decimal digits, value at most [`MAX_PEER_LIST_OFFSET`].
 //! - `limit`: decimal digits, value 1..=[`MAX_PEER_LIST_LIMIT`].
 //! - `host-list`: comma-separated entries, each 1..=[`MAX_HOST_BYTES`]
@@ -39,6 +40,8 @@
 //! peer-counts
 //! peer-get id <peer-id> | peer-get guid <guid>
 //! peer-list <offset> <limit>
+//! peer-status <guid> <0|1>
+//! peer-delete <guid>
 //! relay-servers | rs                     [host-list]
 //! ip-blocker | ib                        [selector] ["-"]
 //! ip-changes | ic                        [selector] ["-"]
@@ -271,6 +274,16 @@ fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
+/// Parse the `peer-status` flag: `0` enables the registration, `1` disables
+/// it. Returns whether it is disabled.
+pub fn parse_peer_status_flag(value: &str) -> Result<bool, ParseError> {
+    match value {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(ParseError::InvalidArgument),
+    }
+}
+
 /// Parse a `peer-list` offset: decimal digits at most [`MAX_PEER_LIST_OFFSET`].
 pub fn parse_peer_list_offset(value: &str) -> Result<u32, ParseError> {
     let offset = parse_u32_digits(value)?;
@@ -341,6 +354,13 @@ pub enum IdCommand<'a> {
     PeerCounts,
     PeerGet(PeerGetCommand<'a>),
     PeerList(PeerListCommand),
+    /// Persisted registration status change: `disabled` is the new marker.
+    PeerStatus {
+        guid: [u8; 16],
+        disabled: bool,
+    },
+    /// Remove one persisted registration by GUID.
+    PeerDelete([u8; 16]),
 }
 
 /// Parsed `peer-get` selector and value.
@@ -404,6 +424,17 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
                 offset: parse_peer_list_offset(args[0])?,
                 limit: parse_peer_list_limit(args[1])?,
             })
+        }
+        "peer-status" => {
+            let args = line.expect_args(2, 2)?;
+            IdCommand::PeerStatus {
+                guid: parse_peer_guid(args[0])?,
+                disabled: parse_peer_status_flag(args[1])?,
+            }
+        }
+        "peer-delete" => {
+            let args = line.expect_args(1, 1)?;
+            IdCommand::PeerDelete(parse_peer_guid(args[0])?)
         }
         "relay-servers" | "rs" => match line.expect_args(0, 1)?.first() {
             None => IdCommand::RelayServers(None),
@@ -801,6 +832,19 @@ mod tests {
     }
 
     #[test]
+    fn validates_peer_status_flags() {
+        assert!(!parse_peer_status_flag("0").unwrap());
+        assert!(parse_peer_status_flag("1").unwrap());
+        for value in ["", "2", "-1", "01", "y", "true"] {
+            assert_eq!(
+                parse_peer_status_flag(value).unwrap_err(),
+                ParseError::InvalidArgument,
+                "{value:?} accepted"
+            );
+        }
+    }
+
+    #[test]
     fn validates_peer_list_windows() {
         for value in ["0", "10", "1000000000"] {
             assert!(parse_peer_list_offset(value).is_ok(), "{value:?} rejected");
@@ -941,6 +985,33 @@ mod tests {
                 limit: 100
             })
         );
+        assert_eq!(
+            parse_id_command("peer-status 0123456789abcdef0123456789abcdef 1").unwrap(),
+            IdCommand::PeerStatus {
+                guid: [
+                    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89,
+                    0xab, 0xcd, 0xef,
+                ],
+                disabled: true,
+            }
+        );
+        assert_eq!(
+            parse_id_command("peer-status 0123456789ABCDEF0123456789ABCDEF 0").unwrap(),
+            IdCommand::PeerStatus {
+                guid: [
+                    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89,
+                    0xab, 0xcd, 0xef,
+                ],
+                disabled: false,
+            }
+        );
+        assert_eq!(
+            parse_id_command("peer-delete 0123456789abcdef0123456789abcdef").unwrap(),
+            IdCommand::PeerDelete([
+                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+                0xcd, 0xef,
+            ])
+        );
     }
 
     #[test]
@@ -973,6 +1044,20 @@ mod tests {
             "peer-list 0 10 extra",
             "peer-list 0 10;drop",
             "peer-list 0 10' OR '1'='1",
+            "peer-status",
+            "peer-status 0123456789abcdef0123456789abcdef",
+            "peer-status 0123456789abcdef0123456789abcdef 2",
+            "peer-status 0123456789abcdef0123456789abcdef -1",
+            "peer-status 0123456789abcdef0123456789abcdef y",
+            "peer-status 0123456789abcdef0123456789abcdef 1 extra",
+            "peer-status 0123456789abcdef0123456789abcde 1",
+            "peer-status 0123456789abcdef0123456789abcdeg 1",
+            "peer-status 0123456789abcdef 0123456789abcdef 1",
+            "peer-delete",
+            "peer-delete 0123456789abcdef0123456789abcdef extra",
+            "peer-delete 0123456789abcdef0123456789abcde",
+            "peer-delete 0123456789abcdef0123456789abcdeg",
+            "peer-delete 0123456789abcdef 0123456789abcdef",
             "rs a b",
             "rs a,,b",
             "ib -",

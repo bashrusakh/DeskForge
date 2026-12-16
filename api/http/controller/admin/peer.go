@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"errors"
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -8,7 +11,6 @@ import (
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"strconv"
 )
 
 type Peer struct{}
@@ -197,7 +199,46 @@ func (ct *Peer) Update(c *gin.Context) {
 	response.Success(c, nil)
 }
 
-// Delete
+// Status enables or disables one matched device registration. The HBBS
+// command is applied first and read back; the projection and the success audit
+// entry are written only for a confirmed state. An unconfirmed outcome is
+// audited as unknown and returns an error without changing the projection.
+// @Tags
+// @Summary
+// @Description
+// @Accept  json
+// @Produce  json
+// @Param body body admin.PeerStatusForm true "Peer status form payload"
+// @Success 200 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/peer/status [post]
+// @Security token
+func (ct *Peer) Status(c *gin.Context) {
+	f := &admin.PeerStatusForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if f.RowId == 0 || f.Status == nil || (*f.Status != 0 && *f.Status != 1) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	operator := service.AllService.UserService.CurUser(c)
+	if err := service.AllService.PeerService.SetHbbsStatus(f.RowId, *f.Status, operator); err != nil {
+		if errors.Is(err, service.ErrPeerNotMatched) || errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
+	}
+	response.Success(c, nil)
+}
+
+// Delete removes one device registration through HBBS and reconciles its
+// projection row: the row is kept as history with its owner, group and
+// assignment cleared and its presence fields reset. An unconfirmed deletion
+// keeps the row unchanged and returns an error.
 // @Tags
 // @Summary
 // @Description
@@ -220,20 +261,20 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := service.AllService.PeerService.InfoByRowId(f.RowId)
-	if u.RowId > 0 {
-		err := service.AllService.PeerService.Delete(u, service.AllService.UserService.CurUser(c))
-		if err == nil {
-			response.Success(c, nil)
+	outcome, err := service.AllService.PeerService.DeleteDevice(f.RowId, service.AllService.UserService.CurUser(c))
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	response.Success(c, outcome)
 }
 
-// BatchDelete
+// BatchDelete removes the requested device registrations independently and
+// reports one outcome per unique row: deleted, unknown (kept) or not_found.
 // @Tags
 // @Summary
 // @Description
@@ -254,12 +295,8 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.PeerService.BatchDelete(f.RowIds, service.AllService.UserService.CurUser(c))
-	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
-		return
-	}
-	response.Success(c, nil)
+	outcomes := service.AllService.PeerService.BatchDeleteDevices(f.RowIds, service.AllService.UserService.CurUser(c))
+	response.Success(c, outcomes)
 }
 
 // SimpleData returns the requested peer IDs and versions for authenticated clients.

@@ -29,6 +29,12 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 293 adds the HBBS registration status projection to Peer
+// (HbbsStatus, HbbsStatusAt): the status marker the device lifecycle reads
+// back and the instant it was confirmed. It is a column addition only with no
+// data transform: AutoMigrate adds a NULL marker and a zero instant, so old
+// rows stay unknown until the next sync.
+//
 // DatabaseVersion 292 adds the derived HBBS presence fields to Peer
 // (HbbsOnline, LastHbbsSeen) and the PresenceSnapshot singleton table. They
 // are written only by the projection sync from one registration snapshot
@@ -112,7 +118,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 292
+	DatabaseVersion                         = 293
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	peerProjectionMigrationVersion          = 288

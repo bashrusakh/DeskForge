@@ -18,6 +18,7 @@ const (
 // Server-observed audit actions recorded by the current server code.
 const (
 	ServerAuditActionPeerDelete      = "peer_delete"
+	ServerAuditActionPeerStatus      = "peer_status"
 	ServerAuditActionMySessionRevoke = "my_session_revoke"
 	ServerAuditActionUserDelete      = "user_delete"
 )

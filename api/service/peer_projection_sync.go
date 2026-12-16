@@ -38,8 +38,9 @@ const peerSyncWriteBatchSize = 100
 // preparedPeerRegistration is one validated registration ready to apply.
 // UuidHex is the canonical lower-case hex HBBS uses on the wire; UuidStored is
 // the client JSON representation persisted in Peer.Uuid (standard padded
-// base64, see the representation contract on normalizePeerUuid). Online and
-// LastSeen are the registration's presence facts from the same snapshot.
+// base64, see the representation contract on normalizePeerUuid). Online,
+// LastSeen and Status are the registration's HBBS facts from the same
+// snapshot; StatusAt is the snapshot instant that observed Status.
 type preparedPeerRegistration struct {
 	Guid       string
 	Id         string
@@ -47,11 +48,13 @@ type preparedPeerRegistration struct {
 	UuidStored string
 	Online     bool
 	LastSeen   int64
+	Status     int
+	StatusAt   int64
 }
 
 // preparePeerRegistration canonicalizes one HBBS registration for comparison
 // and for storage.
-func preparePeerRegistration(registration PeerRegistration) (preparedPeerRegistration, error) {
+func preparePeerRegistration(registration PeerRegistration, at int64) (preparedPeerRegistration, error) {
 	normalized, err := normalizePeerUuid(registration.Uuid)
 	if err != nil {
 		return preparedPeerRegistration{}, fmt.Errorf("peer projection sync: canonicalize HBBS registration UUID: %w", err)
@@ -63,6 +66,8 @@ func preparePeerRegistration(registration PeerRegistration) (preparedPeerRegistr
 		UuidStored: peerUuidStorageRepresentation(normalized),
 		Online:     registration.Online,
 		LastSeen:   registration.LastSeen,
+		Status:     registration.Status,
+		StatusAt:   at,
 	}, nil
 }
 
@@ -110,9 +115,12 @@ func SyncPeerProjection(db *gorm.DB, source RegistrationSource) (PeerSyncReport,
 // (unix seconds). The instant is written to the PresenceSnapshot singleton once
 // per complete run, so every row classified by one run shares one clock:
 //
-//   - each registration row stores HbbsOnline (the registration's online flag)
-//     and LastHbbsSeen (the registration last_seen); a row is written only when
-//     one of those values changes;
+//   - each registration row stores HbbsOnline (the registration's online flag),
+//     LastHbbsSeen (the registration last_seen) and HbbsStatus/HbbsStatusAt (the
+//     registration status marker and the snapshot instant that confirmed it); a
+//     row is written only when one of those values needs confirmation. A status
+//     already confirmed at or after the snapshot instant is never overwritten by
+//     an older observation;
 //   - the singleton records the instant after the whole snapshot (including
 //     the absence pass) is applied. A failed run leaves the previous instant,
 //     whose presence ages into unknown, never into offline.
@@ -136,7 +144,7 @@ func syncPeerProjectionAt(db *gorm.DB, source RegistrationSource, snapshot int64
 	}
 	prepared := make([]preparedPeerRegistration, 0, len(registrations))
 	for _, registration := range registrations {
-		ready, err := preparePeerRegistration(registration)
+		ready, err := preparePeerRegistration(registration, snapshot)
 		if err != nil {
 			return PeerSyncReport{}, err
 		}
@@ -153,7 +161,7 @@ func syncPeerProjectionAt(db *gorm.DB, source RegistrationSource, snapshot int64
 	if err := applyPeerRegistrationBatches(db, prepared, &report); err != nil {
 		return PeerSyncReport{}, fmt.Errorf("apply peer projection sync: %w", err)
 	}
-	if err := reconcileAbsentPeerRegistrations(db, lookup, registrationGuids, &report); err != nil {
+	if err := reconcileAbsentPeerRegistrations(db, lookup, registrationGuids, snapshot, &report); err != nil {
 		return PeerSyncReport{}, fmt.Errorf("apply peer projection sync: %w", err)
 	}
 	if err := recordPresenceSnapshot(db, snapshot); err != nil {
@@ -195,9 +203,10 @@ func applyPeerRegistrationBatches(db *gorm.DB, prepared []preparedPeerRegistrati
 }
 
 // peerProjectionSelectColumns are the columns the sync reads to classify and
-// preserve a row: identity/match state plus the derived presence columns.
+// preserve a row: identity/match state plus the derived presence and status
+// columns.
 const peerProjectionSelectColumns = "row_id, id, uuid, match_state, quarantine_reason, " +
-	"hbbs_online, last_hbbs_seen"
+	"hbbs_online, last_hbbs_seen, hbbs_status, hbbs_status_at"
 
 // recordPresenceSnapshot stores the instant of the completed snapshot in the
 // singleton row. It is one UPDATE per run, never one write per device row. The
@@ -242,6 +251,7 @@ func applyPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, r
 	}
 
 	guid := registration.Guid
+	status := registration.Status
 	created := model.Peer{
 		Id:              registration.Id,
 		Uuid:            registration.UuidStored,
@@ -250,6 +260,8 @@ func applyPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, r
 		AssignmentState: model.PeerAssignmentStateNone,
 		HbbsOnline:      registration.Online,
 		LastHbbsSeen:    registration.LastSeen,
+		HbbsStatus:      &status,
+		HbbsStatusAt:    registration.StatusAt,
 	}
 	// The insert runs in a savepoint: when a concurrent writer inserted the
 	// same unique GUID first, rolling back to the savepoint keeps the outer
@@ -276,14 +288,25 @@ func applyPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, r
 }
 
 // syncPeerRegistrationRow applies one registration to an existing row. It
-// writes only HBBS-owned fields that actually differ, so the report
+// writes only HBBS-owned fields that need confirmation, so the report
 // distinguishes a change from an unchanged row and a second run at the same
 // snapshot writes nothing. Uuid is compared by bytes: a stored hex or base64
 // value with the same bytes is left in place, and only a real byte difference
-// is rewritten as the client representation. Presence fields are part of the
-// same comparison: a steady-state run leaves HbbsOnline and LastHbbsSeen
-// untouched, so it writes no peer row, and a row that only changes them is
-// counted in Presence, not Updated, because its identity did not change.
+// is rewritten as the client representation. Presence fields (including the
+// registration status and its confirmation instant) are part of the same
+// classification: a steady-state run leaves them untouched, so it writes no
+// peer row, and a row that only changes them is counted in Presence, not
+// Updated, because its identity did not change.
+//
+// Status rule: a status confirmed at or after the snapshot instant is newer
+// than this snapshot and is never overwritten. Otherwise the registration
+// confirms the value and both hbbs_status and hbbs_status_at are written when
+// the marker differs, is still NULL (unknown), or has no confirmation instant
+// yet. That includes a numeric value equal to the previous default, so a
+// migrated row stops being unknown on its first confirmation. Once both fields
+// are confirmed, an unchanged status writes nothing. The write repeats the
+// instant guard in SQL so a concurrent admin confirmation cannot be clobbered
+// between the row read and the update.
 func syncPeerRegistrationRow(tx *gorm.DB, row model.Peer, registration preparedPeerRegistration, report *PeerSyncReport) error {
 	updates := map[string]any{}
 	identityChanged := false
@@ -312,13 +335,34 @@ func syncPeerRegistrationRow(tx *gorm.DB, row model.Peer, registration preparedP
 		updates["last_hbbs_seen"] = registration.LastSeen
 		presenceChanged = true
 	}
-	if len(updates) == 0 {
+	var statusUpdates map[string]any
+	if row.HbbsStatusAt <= registration.StatusAt &&
+		(row.HbbsStatus == nil || *row.HbbsStatus != registration.Status || row.HbbsStatusAt == 0) {
+		statusUpdates = map[string]any{
+			"hbbs_status":    registration.Status,
+			"hbbs_status_at": registration.StatusAt,
+		}
+	}
+	if len(updates) == 0 && statusUpdates == nil {
 		report.Unchanged++
 		return nil
 	}
-	if err := tx.Model(&model.Peer{}).Where("row_id = ?", row.RowId).
-		UpdateColumns(updates).Error; err != nil {
-		return err
+	if len(updates) > 0 {
+		if err := tx.Model(&model.Peer{}).Where("row_id = ?", row.RowId).
+			UpdateColumns(updates).Error; err != nil {
+			return err
+		}
+	}
+	if statusUpdates != nil {
+		res := tx.Model(&model.Peer{}).
+			Where("row_id = ? AND hbbs_status_at <= ?", row.RowId, registration.StatusAt).
+			UpdateColumns(statusUpdates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected > 0 {
+			presenceChanged = true
+		}
 	}
 	if identityChanged {
 		report.Updated++
@@ -347,15 +391,17 @@ type peerAbsence struct {
 //     update is guarded by the GUID seen during confirmation; a row that
 //     changed meanwhile is left to the next run.
 //
-// Only match_state is written, so metadata, owner and assignment survive. The
-// transition is reversible: the next complete snapshot containing the GUID
-// sets the row back to matched. Rows without a GUID (quarantined legacy) are
-// skipped. The confirmed-absence list is one small record per candidate row;
-// the table itself is still streamed in batches.
+// Only projection columns are written, so metadata, owner and assignment
+// survive. The status projection is cleared to unknown: a gone registration
+// has no status. The transition is reversible: the next complete snapshot
+// containing the GUID sets the row back to matched. Rows without a GUID
+// (quarantined legacy) are skipped. The confirmed-absence list is one small
+// record per candidate row; the table itself is still streamed in batches.
 func reconcileAbsentPeerRegistrations(
 	db *gorm.DB,
 	lookup RegistrationLookup,
 	registrationGuids map[string]struct{},
+	snapshot int64,
 	report *PeerSyncReport,
 ) error {
 	var absent []peerAbsence
@@ -383,7 +429,7 @@ func reconcileAbsentPeerRegistrations(
 			if registration == nil || registration.Guid != guid {
 				return fmt.Errorf("%w: point read answered a different registration", ErrPeerResponseMalformed)
 			}
-			ready, err := preparePeerRegistration(*registration)
+			ready, err := preparePeerRegistration(*registration, snapshot)
 			if err != nil {
 				return err
 			}
@@ -409,6 +455,8 @@ func reconcileAbsentPeerRegistrations(
 						"match_state":    model.PeerMatchStateRegistrationGone,
 						"hbbs_online":    false,
 						"last_hbbs_seen": 0,
+						"hbbs_status":    nil,
+						"hbbs_status_at": 0,
 					})
 				if result.Error != nil {
 					return result.Error

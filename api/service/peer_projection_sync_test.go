@@ -46,6 +46,10 @@ func guidPtr(guid string) *string {
 	return &guid
 }
 
+func statusPtr(status int) *int {
+	return &status
+}
+
 // testPeerSnapshot is the fixed instant every sync test classifies presence
 // at, so a second run over the same snapshot is exactly idempotent.
 const testPeerSnapshot int64 = 1_700_000_000
@@ -192,6 +196,8 @@ func TestSyncPeerProjectionFollowsGuid(t *testing.T) {
 				peer := &model.Peer{
 					Id: "100", Uuid: tc.stored,
 					Guid: guidPtr(projectionGuid(0x53)), MatchState: model.PeerMatchStateMatched,
+					// A confirmed status keeps this subtest about the UUID representation.
+					HbbsStatus: statusPtr(0), HbbsStatusAt: testPeerSnapshot,
 				}
 				mustCreatePeer(t, db, peer)
 				report := runPeerSync(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
@@ -761,11 +767,126 @@ func TestSyncPeerProjectionPresenceContract(t *testing.T) {
 	}
 }
 
+func TestSyncPeerProjectionStatusContract(t *testing.T) {
+	t.Run("confirms once then steady state", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		source := fakeRegistrationSource{registrations: []PeerRegistration{
+			{Guid: projectionGuid(0x80), Id: "100", Uuid: projectionHexUuid(80), Status: 1},
+		}}
+		runPeerSyncAt(t, db, source, testPeerSnapshot)
+		var row model.Peer
+		if err := db.Where("id = ?", "100").First(&row).Error; err != nil {
+			t.Fatalf("load peer: %v", err)
+		}
+		if row.HbbsStatus == nil || *row.HbbsStatus != 1 || row.HbbsStatusAt != testPeerSnapshot {
+			t.Fatalf("status projection = %v at %d, want 1 at %d", row.HbbsStatus, row.HbbsStatusAt, testPeerSnapshot)
+		}
+
+		// A steady-state run writes no peer row, at the same snapshot and at
+		// a later one: an already confirmed status is not re-recorded.
+		writes := countPeerWrites(t, db)
+		second := runPeerSyncAt(t, db, source, testPeerSnapshot)
+		if creates, updates := writes(); creates != 0 || updates != 0 {
+			t.Fatalf("steady-state run wrote %d peer inserts and %d peer updates", creates, updates)
+		}
+		if second.Presence != 0 {
+			t.Fatalf("steady-state report = %+v", second)
+		}
+		later := runPeerSyncAt(t, db, source, testPeerSnapshot+1)
+		if creates, updates := writes(); creates != 0 || updates != 0 {
+			t.Fatalf("later steady-state run wrote %d peer inserts and %d peer updates", creates, updates)
+		}
+		if later.Presence != 0 {
+			t.Fatalf("later steady-state report = %+v", later)
+		}
+
+		// A changed status is one presence write carrying the confirming
+		// instant.
+		changed := runPeerSyncAt(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+			{Guid: projectionGuid(0x80), Id: "100", Uuid: projectionHexUuid(80), Status: 0},
+		}}, testPeerSnapshot+5)
+		if changed.Presence != 1 {
+			t.Fatalf("changed report = %+v, want one presence write", changed)
+		}
+		if err := db.Where("id = ?", "100").First(&row).Error; err != nil {
+			t.Fatalf("load changed peer: %v", err)
+		}
+		if row.HbbsStatus == nil || *row.HbbsStatus != 0 || row.HbbsStatusAt != testPeerSnapshot+5 {
+			t.Fatalf("changed status projection = %v at %d", row.HbbsStatus, row.HbbsStatusAt)
+		}
+
+		// A confirmed gone registration clears the status to unknown.
+		runPeerSyncAt(t, db, fakeRegistrationSource{}, testPeerSnapshot+10)
+		if err := db.Where("id = ?", "100").First(&row).Error; err != nil {
+			t.Fatalf("load gone peer: %v", err)
+		}
+		if row.MatchState != model.PeerMatchStateRegistrationGone ||
+			row.HbbsStatus != nil || row.HbbsStatusAt != 0 {
+			t.Fatalf("gone row kept status: %+v", row)
+		}
+	})
+
+	t.Run("unknown becomes confirmed even when the value is 0", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		// A migrated row: NULL marker and no instant, which is indistinguishable
+		// from "enabled" unless the NULL is kept.
+		peer := &model.Peer{
+			Id: "100", Uuid: projectionBase64Uuid(81),
+			Guid: guidPtr(projectionGuid(0x81)), MatchState: model.PeerMatchStateMatched,
+		}
+		mustCreatePeer(t, db, peer)
+		source := fakeRegistrationSource{registrations: []PeerRegistration{
+			{Guid: projectionGuid(0x81), Id: "100", Uuid: projectionHexUuid(81), Status: 0},
+		}}
+		first := runPeerSyncAt(t, db, source, testPeerSnapshot)
+		if first.Presence != 1 {
+			t.Fatalf("report = %+v, want the unknown status confirmed", first)
+		}
+		saved := loadPeer(t, db, peer.RowId)
+		if saved.HbbsStatus == nil || *saved.HbbsStatus != 0 || saved.HbbsStatusAt != testPeerSnapshot {
+			t.Fatalf("status projection = %v at %d, want enabled at %d", saved.HbbsStatus, saved.HbbsStatusAt, testPeerSnapshot)
+		}
+		writes := countPeerWrites(t, db)
+		runPeerSyncAt(t, db, source, testPeerSnapshot+1)
+		if creates, updates := writes(); creates != 0 || updates != 0 {
+			t.Fatalf("second run wrote %d peer inserts and %d peer updates", creates, updates)
+		}
+	})
+
+	t.Run("newer confirmation is not overwritten", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		peer := &model.Peer{
+			Id: "100", Uuid: projectionBase64Uuid(82),
+			Guid: guidPtr(projectionGuid(0x82)), MatchState: model.PeerMatchStateMatched,
+			HbbsStatus: statusPtr(1), HbbsStatusAt: testPeerSnapshot + 100,
+		}
+		mustCreatePeer(t, db, peer)
+		writes := countPeerWrites(t, db)
+		// The snapshot was taken at testPeerSnapshot, before the admin
+		// confirmation, so its registration status is older evidence.
+		report := runPeerSyncAt(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+			{Guid: projectionGuid(0x82), Id: "100", Uuid: projectionHexUuid(82), Status: 0},
+		}}, testPeerSnapshot)
+		if creates, updates := writes(); creates != 0 || updates != 0 {
+			t.Fatalf("stale snapshot wrote %d peer inserts and %d peer updates", creates, updates)
+		}
+		if report.Presence != 0 {
+			t.Fatalf("report = %+v, want no presence write", report)
+		}
+		saved := loadPeer(t, db, peer.RowId)
+		if saved.HbbsStatus == nil || *saved.HbbsStatus != 1 || saved.HbbsStatusAt != testPeerSnapshot+100 {
+			t.Fatalf("newer confirmation overwritten: %+v", saved)
+		}
+	})
+}
+
 func TestSyncPeerProjectionReport(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	rows := []*model.Peer{
-		{Id: "1", Uuid: projectionHexUuid(66), Guid: guidPtr(projectionGuid(0x66)), MatchState: model.PeerMatchStateMatched},
-		{Id: "2", Uuid: projectionBase64Uuid(67), Guid: guidPtr(projectionGuid(0x67)), MatchState: model.PeerMatchStateMatched},
+		{Id: "1", Uuid: projectionHexUuid(66), Guid: guidPtr(projectionGuid(0x66)), MatchState: model.PeerMatchStateMatched,
+			HbbsStatus: statusPtr(0), HbbsStatusAt: testPeerSnapshot},
+		{Id: "2", Uuid: projectionBase64Uuid(67), Guid: guidPtr(projectionGuid(0x67)), MatchState: model.PeerMatchStateMatched,
+			HbbsStatus: statusPtr(0), HbbsStatusAt: testPeerSnapshot},
 		{Id: "3", Uuid: projectionHexUuid(68), Guid: guidPtr(projectionGuid(0x68)), MatchState: model.PeerMatchStateMatched},
 		{Id: "9", Uuid: projectionBase64Uuid(69), MatchState: model.PeerMatchStateQuarantined, QuarantineReason: PeerQuarantineReasonUnregistered},
 	}

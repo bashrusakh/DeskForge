@@ -154,6 +154,36 @@ impl PeerMap {
         self.refresh_status_locked(id, &mut p).await;
     }
 
+    /// Apply a confirmed persisted `status` marker to every cached
+    /// registration carrying `guid` and refresh its stamp, so admission uses
+    /// the new marker immediately instead of after the bounded interval.
+    pub(crate) async fn apply_cached_status(&self, guid: &[u8], status: Option<i64>) {
+        let peers: Vec<LockPeer> = self.map.read().await.values().cloned().collect();
+        for peer in peers {
+            let mut p = peer.write().await;
+            if p.guid == guid {
+                p.status = status;
+                p.status_checked = Instant::now();
+            }
+        }
+    }
+
+    /// Drop every cached registration carrying `guid` after its persisted row
+    /// was deleted. A later registration for the same id starts from a fresh
+    /// placeholder instead of inheriting the deleted identity.
+    pub(crate) async fn remove_cached_by_guid(&self, guid: &[u8]) {
+        let mut map = self.map.write().await;
+        let mut stale = Vec::new();
+        for (id, peer) in map.iter() {
+            if peer.read().await.guid == guid {
+                stale.push(id.clone());
+            }
+        }
+        for id in stale {
+            map.remove(&id);
+        }
+    }
+
     /// Record `last_seen` for a persisted registration at the current time.
     /// The caller holds the peer write lock.
     pub(crate) async fn touch_last_seen(&self, id: &str, peer: &mut Peer) -> bool {
@@ -1583,6 +1613,51 @@ mod tests {
         );
         assert!(!peer.read().await.is_disabled());
         assert!(is_online(&*peer.read().await, 30_000));
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn lifecycle_helpers_touch_only_the_matching_guid() {
+        let (pm, path) = test_peer_map().await;
+        let pk = Bytes::from_static(b"pk");
+        register(
+            &pm,
+            "111111111",
+            &Bytes::from_static(b"uuid-a"),
+            &pk,
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        register(
+            &pm,
+            "222222222",
+            &Bytes::from_static(b"uuid-b"),
+            &pk,
+            "127.0.0.1:1001",
+            "127.0.0.1",
+        )
+        .await;
+        let first_guid = pm.db.get_peer("111111111").await.unwrap().unwrap().guid;
+        let second_guid = pm.db.get_peer("222222222").await.unwrap().unwrap().guid;
+
+        pm.apply_cached_status(&first_guid, Some(1)).await;
+        let first = pm.get_in_memory("111111111").await.unwrap();
+        let second = pm.get_in_memory("222222222").await.unwrap();
+        assert!(first.read().await.is_disabled());
+        assert!(!second.read().await.is_disabled());
+        assert!(first.read().await.status_checked.elapsed() < STATUS_REFRESH_INTERVAL);
+
+        pm.remove_cached_by_guid(&first_guid).await;
+        assert!(pm.get_in_memory("111111111").await.is_none());
+        assert!(pm.get_in_memory("222222222").await.is_some());
+        // The persisted rows are untouched by the cache helpers.
+        assert!(pm.db.get_peer("111111111").await.unwrap().is_some());
+        assert_eq!(
+            pm.db.get_peer("222222222").await.unwrap().unwrap().guid,
+            second_guid
+        );
         drop(pm);
         let _ = std::fs::remove_file(path);
     }

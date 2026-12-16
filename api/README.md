@@ -145,7 +145,8 @@ Recorded actions:
 
 | Action | Object | Context |
 | --- | --- | --- |
-| `peer_delete` | one entry per requested admin peer row | `reason=<class>` unless success |
+| `peer_delete` | one entry per requested admin peer row | `reason=<class>` unless success; `reason=already_absent` when a NOT_FOUND answer was confirmed by read-back |
+| `peer_status` | one entry per requested admin peer row | `status=<0\|1>` on success, `reason=<class>` otherwise |
 | `my_session_revoke` | one entry per requested My Devices row | `revoked=<n>` on success, `reason=<class>` otherwise |
 | `user_delete` | the deleted account id | `cleared_assignments=<n>` on success, `reason=<class>` otherwise |
 
@@ -193,12 +194,18 @@ never from API HTTP activity:
   zero.
 
 The projection sync keeps one singleton snapshot record (`presence_snapshots`
-row 1, `synced_at`) and only `hbbs_online` and `last_hbbs_seen` on each peer
-row. It updates the singleton once per complete run and writes a peer row only
-when one of those two values changes, so a steady-state tick writes zero peer
-rows and one singleton update. Every row's staleness follows the singleton, not
-the row: one old snapshot makes the whole catalog unknown. A registration
-confirmed gone clears `hbbs_online` and `last_hbbs_seen`. `last_online_time` /
+row 1, `synced_at`) and only `hbbs_online`, `last_hbbs_seen` and the registration
+status projection (`hbbs_status`, `hbbs_status_at`) on each peer row. It updates
+the singleton once per complete run and writes a peer row only when one of
+those values needs confirmation, so a steady-state tick writes zero peer rows
+and one singleton update. `hbbs_status` is NULL when unknown, 0 when enabled and
+1 when disabled: clients must treat NULL or `hbbs_status_at = 0` as unknown,
+never as enabled. The status and its confirming instant are written together
+when the marker was unknown or changed, and never over a status confirmed at or
+after the snapshot instant (`hbbs_status_at > snapshot`). Every row's staleness
+follows the singleton, not the row: one old snapshot makes the whole catalog
+unknown. A registration confirmed gone clears `hbbs_online`, `last_hbbs_seen`
+and the status projection. `last_online_time` /
 `last_online_ip` (API requests) and `last_sysinfo_at` (inventory reports) stay
 separate diagnostics and do not determine transport presence. `snapshot_at` in
 the peer list and dashboard is the singleton snapshot time actually used for
@@ -370,7 +377,11 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **292** (see `DatabaseVersion` in `cmd/apimain.go`).
+The current schema is **293** (see `DatabaseVersion` in `cmd/apimain.go`).
+Migration 293 adds the HBBS registration status projection `peers.hbbs_status`
+(NULL unknown, 0 enabled, 1 disabled) and `peers.hbbs_status_at` (the unix
+second it was confirmed); it is an addition only with no data transform, and old
+rows stay unknown until the next projection sync.
 Migration 292 adds the derived HBBS presence fields `peers.hbbs_online` and
 `peers.last_hbbs_seen` plus the singleton `presence_snapshots` table
 (`synced_at`); it is an addition only with no data transform, and old rows stay
@@ -412,10 +423,14 @@ gone and leaves rows matched. HBBS paging is not a snapshot, so a shifted window
 can omit a live registration; point-read confirmation keeps such a row matched
 instead of marking it gone. Writes run in short bounded transactions, so a
 failed run can leave partial progress; every update is idempotent and the next
-run converges. The legacy admin peer delete removes only the API row: the next
-sync recreates the projection row while the HBBS registration exists (the sync
-log reports `created`), and device deletion belongs to the HBBS registration
-lifecycle in a later stage. Quarantined legacy rows with a NULL `guid` stay
+run converges. The admin peer delete goes through the HBBS registration
+lifecycle: it removes the registration and reconciles the projection row to
+`registration_gone` instead of deleting it, keeping metadata and history. A
+retry on an already reconciled row is an idempotent success (`already_gone`,
+no command and no duplicate audit entry). A `NOT_FOUND` answer is reconciled as
+`already_absent` only after a read-back confirms the registration is absent;
+if the read-back still finds it, the outcome is unknown and the row is kept.
+Quarantined legacy rows with a NULL `guid` stay
 outside the sync until an operator resolves them, so a new projection row for
 the same device id can coexist with one.
 Unverified assignments are not permissions: ACL must also require a matched

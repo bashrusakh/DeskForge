@@ -108,41 +108,53 @@ func TestRevokeUserDeviceSessionsBatch(t *testing.T) {
 	}
 }
 
-func TestAdminPeerDeleteKeepsUserTokens(t *testing.T) {
+func TestDeviceDeleteKeepsUserTokens(t *testing.T) {
 	db := newPeerSessionTestDB(t)
-	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(60), UserId: 1}
+	usePeerLifecycle(t, &fakePeerLifecycle{})
+	firstGuid := projectionGuid(0x71)
+	peer := &model.Peer{
+		Id: "device-1", Uuid: projectionBase64Uuid(60), UserId: 1,
+		Guid: &firstGuid, MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateVerified,
+	}
 	mustCreatePeer(t, db, peer)
 	createTestToken(t, db, 1, "keep-on-single-delete", peer.Uuid)
 
-	if err := AllService.PeerService.Delete(peer, nil); err != nil {
-		t.Fatalf("delete peer: %v", err)
+	if _, err := AllService.PeerService.DeleteDevice(peer.RowId, testOperator()); err != nil {
+		t.Fatalf("delete device: %v", err)
 	}
-	var peers int64
-	if err := db.Model(&model.Peer{}).Count(&peers).Error; err != nil {
-		t.Fatal(err)
-	}
-	if peers != 0 {
-		t.Fatalf("peer row survived delete: %d", peers)
+	saved := loadPeer(t, db, peer.RowId)
+	if saved.MatchState != model.PeerMatchStateRegistrationGone || saved.UserId != 0 ||
+		saved.AssignmentState != model.PeerAssignmentStateNone {
+		t.Fatalf("device row = %+v, want a reconciled history row", saved)
 	}
 	if got := remainingTokenNames(t, db); !reflect.DeepEqual(got, []string{"keep-on-single-delete"}) {
 		t.Fatalf("single delete revoked sessions: %v", got)
 	}
 
-	first := &model.Peer{Id: "device-2", Uuid: projectionBase64Uuid(61), UserId: 1}
-	second := &model.Peer{Id: "device-3", Uuid: projectionBase64Uuid(62), UserId: 2}
+	first := &model.Peer{
+		Id: "device-2", Uuid: projectionBase64Uuid(61), UserId: 1,
+		Guid: auditGuidPtr(projectionGuid(0x72)), MatchState: model.PeerMatchStateMatched,
+	}
+	second := &model.Peer{
+		Id: "device-3", Uuid: projectionBase64Uuid(62), UserId: 2,
+		Guid: auditGuidPtr(projectionGuid(0x73)), MatchState: model.PeerMatchStateMatched,
+	}
 	mustCreatePeer(t, db, first)
 	mustCreatePeer(t, db, second)
 	createTestToken(t, db, 1, "keep-on-batch-delete-1", first.Uuid)
 	createTestToken(t, db, 2, "keep-on-batch-delete-2", second.Uuid)
 
-	if err := AllService.PeerService.BatchDelete([]uint{first.RowId, second.RowId}, nil); err != nil {
-		t.Fatalf("batch delete peers: %v", err)
+	outcomes := AllService.PeerService.BatchDeleteDevices([]uint{first.RowId, second.RowId}, testOperator())
+	for _, outcome := range outcomes {
+		if outcome.Result != PeerDeleteResultDeleted {
+			t.Fatalf("batch outcome = %+v, want deleted", outcome)
+		}
 	}
-	if err := db.Model(&model.Peer{}).Count(&peers).Error; err != nil {
-		t.Fatal(err)
-	}
-	if peers != 0 {
-		t.Fatalf("peer rows survived batch delete: %d", peers)
+	for _, row := range []*model.Peer{first, second} {
+		if saved := loadPeer(t, db, row.RowId); saved.MatchState != model.PeerMatchStateRegistrationGone {
+			t.Fatalf("device row %d = %+v, want registration_gone", row.RowId, saved)
+		}
 	}
 	want := []string{"keep-on-single-delete", "keep-on-batch-delete-1", "keep-on-batch-delete-2"}
 	if got := remainingTokenNames(t, db); !reflect.DeepEqual(got, want) {

@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -54,8 +55,9 @@ type PeerClaim struct {
 // registration by id and correlates the claim with the API projection.
 //
 // A missing projection row is created exactly as the projection sync creates
-// it: HBBS identity, match state matched, assignment none, UUID in client JSON
-// form and no inventory or owner. A concurrent unique-GUID insert is retried as
+// it: HBBS identity, match state matched, assignment none, the registration's
+// status marker with the confirming instant, UUID in client JSON form and no
+// inventory or owner. A concurrent unique-GUID insert is retried as
 // a read. It never creates an HBBS registration and never touches quarantined
 // NULL-GUID rows.
 func ResolvePeerClaim(db *gorm.DB, lookup PeerClaimLookup, id, uuid string) (*PeerClaim, error) {
@@ -168,7 +170,9 @@ func findPeerProjectionByGuid(db *gorm.DB, guid string) (model.Peer, bool, error
 }
 
 // createPeerProjectionRow inserts the minimal projection row for a registration
-// and treats a lost unique-GUID race as a read. The insert is attempted in its
+// and treats a lost unique-GUID race as a read. The row carries the
+// registration's status marker and the instant of this HBBS read, so a claimed
+// device starts with a confirmed status projection rather than unknown. The insert is attempted in its
 // own short transaction and, if it fails, the row is re-read in a fresh session
 // outside that transaction.
 //
@@ -181,12 +185,15 @@ func findPeerProjectionByGuid(db *gorm.DB, guid string) (model.Peer, bool, error
 // retry.
 func createPeerProjectionRow(db *gorm.DB, registration PeerRegistration, normalizedUuid string) (model.Peer, error) {
 	guid := registration.Guid
+	status := registration.Status
 	created := model.Peer{
 		Id:              registration.Id,
 		Uuid:            peerUuidStorageRepresentation(normalizedUuid),
 		Guid:            &guid,
 		MatchState:      model.PeerMatchStateMatched,
 		AssignmentState: model.PeerAssignmentStateNone,
+		HbbsStatus:      &status,
+		HbbsStatusAt:    time.Now().Unix(),
 	}
 	insertErr := db.Transaction(func(tx *gorm.DB) error {
 		return tx.Create(&created).Error

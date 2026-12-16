@@ -32,6 +32,14 @@ type PeerBatchDeleteForm struct {
 	RowIds []uint `json:"row_ids" validate:"required"`
 }
 
+// PeerStatusForm is the admin device enable/disable request. Status is the
+// HBBS registration status marker: 0 enabled, 1 disabled. It is a pointer so
+// an omitted status is rejected instead of silently enabling the device.
+type PeerStatusForm struct {
+	RowId  uint `json:"row_id"`
+	Status *int `json:"status"`
+}
+
 // ToPeer
 func (f *PeerForm) ToPeer() *model.Peer {
 	return &model.Peer{

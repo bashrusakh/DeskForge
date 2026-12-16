@@ -32,6 +32,20 @@ const (
 	// failed but whose rollback could not be verified: the mutation and its
 	// in-transaction row may have committed anyway.
 	ServerAuditReasonRollbackUnconfirmed = "rollback_unconfirmed"
+	// ServerAuditReasonCommandUnconfirmed marks a lifecycle command whose
+	// outcome the daemon did not confirm (transport failure, timeout or a
+	// non-applied answer).
+	ServerAuditReasonCommandUnconfirmed = "command_unconfirmed"
+	// ServerAuditReasonReadBackMismatch marks a lifecycle command the daemon
+	// applied whose read-back did not show the requested state.
+	ServerAuditReasonReadBackMismatch = "read_back_mismatch"
+	// ServerAuditReasonAlreadyAbsent marks an idempotent delete retry whose
+	// read-back confirmed the registration was already absent; the row was
+	// reconciled and the retry succeeded.
+	ServerAuditReasonAlreadyAbsent = "already_absent"
+	// ServerAuditReasonAlreadyGone marks an idempotent delete retry on a row
+	// that was already fully reconciled. It writes no new audit entry.
+	ServerAuditReasonAlreadyGone = "already_gone"
 )
 
 // Column bounds, in bytes, matching the ServerAudit model tags.
