@@ -293,8 +293,8 @@ onBeforeUnmount(() => {
 }
 
 .toolbar__group :deep(.el-button) {
-  // The flex gap owns spacing. Element Plus adds an adjacent-button margin
-  // that changes when non-teleported tooltip poppers are inserted/removed.
+  /* The flex gap owns spacing. Element Plus adds an adjacent-button margin
+     that changes when non-teleported tooltip poppers are inserted/removed. */
   margin-left: 0;
 }
 
