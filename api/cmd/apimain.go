@@ -273,7 +273,10 @@ func init() {
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		global.Logger.Error(err.Error())
+		// Cobra already prints errors to stderr; validation can fail before InitGlobal.
+		if global.Logger != nil {
+			global.Logger.Error(err.Error())
+		}
 		os.Exit(1)
 	}
 }
