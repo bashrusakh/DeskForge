@@ -525,16 +525,20 @@ during upgrades.
 Before upgrading, stop all old API writers and back up the database and deployment
 configuration with restricted access. Keep the existing SECRET_ENCRYPTION_KEY; do
 not replace it. Startup migrates legacy GitHub credentials, OAuth client secrets
-and secret-bearing or noncanonical custom-build/preset JSON in one data transaction.
-It checks existing encrypted MFA seeds and secret product overrides without changing
-their values, identities, or sessions. The check is safe to repeat and runs before
-HTTP requests or build polling can access the data.
+and secret-bearing or noncanonical custom-build/preset JSON in one data transaction
+and records a durable completion marker in that same transaction. Later starts skip
+credential scanning and decryption entirely. Installations already at schema version
+290 are handled idempotently, including databases where the earlier startup credential
+migration did not complete. The migration runs before HTTP requests or build polling
+can access the data.
 
 A missing key when stored credentials require encryption or decryption, failed
 authentication of existing ciphertext, unknown encryption
 version, malformed custom JSON or database failure prevents API startup and rolls
-back credential changes. Restore the original key or repair/restore the affected
-record from a trusted backup; local recovery commands remain available. An
+back both credential changes and the completion marker, so a later startup retries
+the migration. Restore the original key or repair/restore the affected
+record from a trusted backup; local recovery commands remain available without
+applying credential migration. An
 installation with only legacy plaintext has no ciphertext with which to verify a
 key, so the operator must confirm the configured key is the intended one. Never
 generate a replacement automatically. Do not start old API replicas against the

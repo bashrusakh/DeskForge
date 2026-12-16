@@ -237,12 +237,15 @@ required fine-grained PAT permissions.
 
 New nonempty GitHub and OAuth credentials and secret-bearing custom-builder writes
 require `SECRET_ENCRYPTION_KEY`. Before serving requests, the API migrates legacy
-credentials and authenticates existing MFA and product-setting ciphertext. Canonical
+credentials once and authenticates existing MFA and product-setting ciphertext;
+completion is recorded in the same transaction so later starts skip the scan. Local
+recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
 The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
+Schema 291 adds the durable completion marker for the one-time credential migration.
 Resolve duplicate preset owner/name rows and OAuth identities before migration;
 stored branding fields must pass validation. SQLite migration tests exist;
 equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
