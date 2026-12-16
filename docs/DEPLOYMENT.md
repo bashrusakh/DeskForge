@@ -248,6 +248,22 @@ applicable. Reset removes the factor and revokes API sessions, not the password
 or role. Sign in again and enroll a new factor. Keep the encryption key with
 backups. Rolling back to a version without 2FA enforcement removes that protection.
 
+## Relay configuration
+
+The configured relay list is managed by HBBS and edited in ID server control.
+Saved native relay-list commands override the deployment fallback RELAY;
+both command spellings share one stored setting. Health checks may select
+a subset for traffic but never replace the configured list in the editor.
+Standalone Compose owns RELAY and disables relay-list editing; saved overrides
+are retained but inactive in standalone mode.
+
+For one configured relay the bundled API and builder use that address without
+a second setting. For multiple configured relays, set a public relay address
+for the builder if its target requires a single endpoint. Existing deliberately
+distinct RUSTDESK_API_RUSTDESK_RELAY_SERVER environment values remain compatible,
+as do explicit public builder prefills. A failed native query does not invent a
+single relay address. Manually managed API deployments keep their existing endpoint.
+
 ## Native runtime policies
 
 ID-server and relay settings saved in the admin panel live in the API database.
