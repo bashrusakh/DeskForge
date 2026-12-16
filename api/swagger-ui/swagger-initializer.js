@@ -3,6 +3,7 @@ window.onload = () => {
     url: './doc.json',
     dom_id: '#swagger-ui',
     deepLinking: true,
+    filter: true,
     validatorUrl: null,
     persistAuthorization: false,
     queryConfigEnabled: false,

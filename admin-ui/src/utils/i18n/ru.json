@@ -1,4 +1,13 @@
 {
+  "ApiDocumentation": {
+    "One": "API-документация"
+  },
+  "ClientApiDocumentation": {
+    "One": "Клиентский API"
+  },
+  "AdminApiDocumentation": {
+    "One": "API администрирования"
+  },
   "Login": {
     "One": "Вход"
   },

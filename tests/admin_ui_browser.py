@@ -235,14 +235,15 @@ def peer_fixture():
     }
 
 
-def mock_sidebar_api(route):
+def mock_sidebar_api(route, *, swagger=0, route_names=None):
     # All requests are intercepted in this isolated browser context only.
     path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
     fixtures = {
         "user/current": {"id": 1, "username": "sidebar-test", "token": "sidebar-test-token",
-                         "route_names": ["*"], "role": "admin"},
+                         "route_names": ["*"] if route_names is None else route_names,
+                         "role": "admin" if route_names is None else "user"},
         "config/admin": {"title": "DeskForge"},
-        "config/app": {"web_client": 0},
+        "config/app": {"web_client": 0, "show_swagger": swagger},
         "config/server": {},
         "config/all": {"id_server": "old.example"},
         "user/2fa": {"enabled": True, "required": True, "configured": True},
@@ -275,6 +276,35 @@ def verify_authenticated_sidebar(browser):
         verify_navigation_modes(page)
         require(not pageerrors, f"pageerror during sidebar scenarios: {pageerrors}")
     print("PASS authenticated sidebar layout, independent scrolling and navigation modes", flush=True)
+
+
+def verify_api_documentation_menu(browser):
+    for swagger, route_names in [(1, None), (0, None), (1, ["DashboardHome", "MyInfo"])]:
+        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
+            context.route("**/api/admin/**", lambda route: mock_sidebar_api(
+                route, swagger=swagger, route_names=route_names))
+            context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
+            page = context.new_page()
+            with page.expect_response(lambda response: response.url.endswith("/api/admin/config/app")) as config_response:
+                page.goto(BASE + "/admin/#/dashboard", wait_until="domcontentloaded")
+            assert config_response.value.ok
+            expect(page.locator(".app-header .account-trigger")).to_be_visible()
+            # Ensure the asynchronous config response has been processed.
+            page.wait_for_function("() => { const app = document.querySelector('#app')?.__vue_app__; const pinia = app?.config.globalProperties.$pinia; return pinia?.state.value.App?.setting.appConfig.web_client === 0 }")
+            trigger = page.get_by_role("button", name="API docs")
+            if swagger != 1 or route_names is not None:
+                expect(trigger).to_have_count(0)
+                continue
+            expect(trigger).to_be_visible()
+            for title, path in [("Client API", "/swagger/index.html"), ("Admin API", "/admin/swagger/index.html")]:
+                trigger.click()
+                with context.expect_page() as popup:
+                    page.get_by_role("menuitem", name=title, exact=True).click()
+                opened = popup.value
+                expect(opened).to_have_url(BASE + path)
+                assert opened.evaluate("window.opener === null")
+                opened.close()
+    print("PASS API docs menu: enabled admin only, both local URLs, isolated tabs", flush=True)
 
 
 def require_stable_geometry(before, after, label):
@@ -432,6 +462,7 @@ def main():
             require(not pageerrors, f"pageerror during /admin/ load: {pageerrors}")
 
         verify_authenticated_sidebar(browser)
+        verify_api_documentation_menu(browser)
         verify_refresh_stability(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)

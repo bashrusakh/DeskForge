@@ -1,4 +1,13 @@
 {
+  "ApiDocumentation": {
+    "One": "API docs"
+  },
+  "ClientApiDocumentation": {
+    "One": "Client API"
+  },
+  "AdminApiDocumentation": {
+    "One": "Admin API"
+  },
   "Login": {
     "One": "Login"
   },

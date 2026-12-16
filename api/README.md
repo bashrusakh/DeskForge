@@ -30,7 +30,10 @@ npm --prefix api/swagger-ui run build
 Set `RUSTDESK_API_APP_SHOW_SWAGGER=1` before starting the API. Docker and the
 API release build scripts package these assets automatically. No Node.js or
 network access is required at runtime. Both pages use their own generated JSON
-document and the same local Swagger UI distribution. Use only in trusted
+document and the same local Swagger UI distribution. The admin header shows an
+API docs menu only for server administrators when Swagger is enabled. Both
+links open separate tabs; credentials must be entered explicitly in Swagger.
+Use only in trusted
 environments: enabling the documentation exposes the API schema without login.
 
 ## Layout

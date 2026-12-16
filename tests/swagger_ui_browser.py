@@ -27,6 +27,10 @@ def verify(browser, prefix, operation, scheme, header, value):
     try:
         page.goto(BASE + prefix + "/index.html")
         page.wait_for_function("window.ui && window.ui.specSelectors.specJson().get('swagger') === '2.0'")
+        # Swagger UI virtualizes operation lists with >=150 items; filter
+        # through the real UI before locating an operation outside the viewport.
+        assert page.evaluate("(path) => window.ui.specSelectors.specJson().hasIn(['paths', path, 'get'])", operation)
+        page.get_by_placeholder("Filter by tag or path").fill(operation)
         block = page.locator(".opblock-get").filter(
             has=page.locator(f'.opblock-summary-path[data-path="{operation}"]')
         )

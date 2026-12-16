@@ -20,6 +20,7 @@ func TestSwaggerRoutes(t *testing.T) {
 	resources := t.TempDir()
 	for name, content := range map[string]string{
 		"admin/index.html":          "admin SPA",
+		"admin/swagger/index.html":  "must not leak through static handler",
 		"swagger/index.html":        "Swagger UI",
 		"swagger/swagger-ui.css":    "body {}",
 		"swagger/oauth2-redirect.js": "oauth",

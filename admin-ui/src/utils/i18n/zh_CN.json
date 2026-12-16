@@ -1,4 +1,13 @@
 {
+  "ApiDocumentation": {
+    "One": "API 文档"
+  },
+  "ClientApiDocumentation": {
+    "One": "客户端 API"
+  },
+  "AdminApiDocumentation": {
+    "One": "管理 API"
+  },
   "Login": {
     "One": "登录"
   },
