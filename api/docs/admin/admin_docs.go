@@ -996,6 +996,18 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Exact registration GUID filter for audit connections",
+                        "name": "guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact reporter source filter (client) for audit connections",
+                        "name": "source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Inclusive creation time (RFC3339)",
                         "name": "created_from",
                         "in": "query"
@@ -1172,6 +1184,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Source peer ID filter for audit file records",
                         "name": "from_peer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact registration GUID filter for audit file records",
+                        "name": "guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact reporter source filter (client) for audit file records",
+                        "name": "source",
                         "in": "query"
                     },
                     {
@@ -8986,6 +9010,10 @@ const docTemplateadmin = `{
                 "close_time": {
                     "type": "integer"
                 },
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying a file event to a connection\nevent, empty when absent.",
+                    "type": "string"
+                },
                 "conn_id": {
                     "type": "integer"
                 },
@@ -8998,16 +9026,28 @@ const docTemplateadmin = `{
                 "from_peer": {
                     "type": "string"
                 },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled;\nclose/update matching ignores NULL rows so no GUID is attributed\nretroactively. size:32 keeps the index bound explicit for MySQL.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
                 "ip": {
                     "type": "string"
                 },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
                 "peer_id": {
                     "type": "string"
                 },
                 "session_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
                     "type": "string"
                 },
                 "type": {
@@ -9050,6 +9090,10 @@ const docTemplateadmin = `{
                 "close_time": {
                     "type": "integer"
                 },
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying a file event to a connection\nevent, empty when absent.",
+                    "type": "string"
+                },
                 "conn_id": {
                     "type": "integer"
                 },
@@ -9065,16 +9109,28 @@ const docTemplateadmin = `{
                 "from_peer": {
                     "type": "string"
                 },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled;\nclose/update matching ignores NULL rows so no GUID is attributed\nretroactively. size:32 keeps the index bound explicit for MySQL.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
                 "ip": {
                     "type": "string"
                 },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
                 "peer_id": {
                     "type": "string"
                 },
                 "session_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
                     "type": "string"
                 },
                 "type": {
@@ -9091,6 +9147,14 @@ const docTemplateadmin = `{
         "model.AuditFile": {
             "type": "object",
             "properties": {
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying this file event to a\nconnection event, empty when absent.",
+                    "type": "string"
+                },
+                "conn_id": {
+                    "description": "ConnId is the client connection id the stock client also sends with a\nfile event, 0 when the client sent none. It only disambiguates the\ndedup key; it is not a foreign key to an audit_conns row.",
+                    "type": "integer"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -9098,6 +9162,10 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "from_peer": {
+                    "type": "string"
+                },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled.",
                     "type": "string"
                 },
                 "id": {
@@ -9112,6 +9180,10 @@ const docTemplateadmin = `{
                 "is_file": {
                     "type": "boolean"
                 },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
                 "num": {
                     "type": "integer"
                 },
@@ -9119,6 +9191,10 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "peer_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
                     "type": "string"
                 },
                 "type": {

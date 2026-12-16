@@ -740,6 +740,11 @@ definitions:
         type: string
       close_time:
         type: integer
+      conn_audit_ref:
+        description: |-
+          ConnAuditRef is the client reference tying a file event to a connection
+          event, empty when absent.
+        type: string
       conn_id:
         type: integer
       created_at:
@@ -748,13 +753,30 @@ definitions:
         type: string
       from_peer:
         type: string
+      guid:
+        description: |-
+          RegistrationGuid is the HBBS registration GUID this client report was
+          correlated with at write time, canonical 32-character lower-case hex.
+          It is NULL for rows created before schema 290 and is never backfilled;
+          close/update matching ignores NULL rows so no GUID is attributed
+          retroactively. size:32 keeps the index bound explicit for MySQL.
+        type: string
       id:
         type: integer
       ip:
         type: string
+      nonce:
+        description: Nonce is the client idempotency value, empty when the client
+          sent none.
+        type: string
       peer_id:
         type: string
       session_id:
+        type: string
+      source:
+        description: |-
+          Source records who reported the row. AuditSourceClient is a client
+          claim, not a server observation.
         type: string
       type:
         type: integer
@@ -782,6 +804,11 @@ definitions:
         type: string
       close_time:
         type: integer
+      conn_audit_ref:
+        description: |-
+          ConnAuditRef is the client reference tying a file event to a connection
+          event, empty when absent.
+        type: string
       conn_id:
         type: integer
       created_at:
@@ -792,13 +819,30 @@ definitions:
         type: string
       from_peer:
         type: string
+      guid:
+        description: |-
+          RegistrationGuid is the HBBS registration GUID this client report was
+          correlated with at write time, canonical 32-character lower-case hex.
+          It is NULL for rows created before schema 290 and is never backfilled;
+          close/update matching ignores NULL rows so no GUID is attributed
+          retroactively. size:32 keeps the index bound explicit for MySQL.
+        type: string
       id:
         type: integer
       ip:
         type: string
+      nonce:
+        description: Nonce is the client idempotency value, empty when the client
+          sent none.
+        type: string
       peer_id:
         type: string
       session_id:
+        type: string
+      source:
+        description: |-
+          Source records who reported the row. AuditSourceClient is a client
+          claim, not a server observation.
         type: string
       type:
         type: integer
@@ -809,11 +853,28 @@ definitions:
     type: object
   model.AuditFile:
     properties:
+      conn_audit_ref:
+        description: |-
+          ConnAuditRef is the client reference tying this file event to a
+          connection event, empty when absent.
+        type: string
+      conn_id:
+        description: |-
+          ConnId is the client connection id the stock client also sends with a
+          file event, 0 when the client sent none. It only disambiguates the
+          dedup key; it is not a foreign key to an audit_conns row.
+        type: integer
       created_at:
         type: string
       from_name:
         type: string
       from_peer:
+        type: string
+      guid:
+        description: |-
+          RegistrationGuid is the HBBS registration GUID this client report was
+          correlated with at write time, canonical 32-character lower-case hex.
+          It is NULL for rows created before schema 290 and is never backfilled.
         type: string
       id:
         type: integer
@@ -823,11 +884,20 @@ definitions:
         type: string
       is_file:
         type: boolean
+      nonce:
+        description: Nonce is the client idempotency value, empty when the client
+          sent none.
+        type: string
       num:
         type: integer
       path:
         type: string
       peer_id:
+        type: string
+      source:
+        description: |-
+          Source records who reported the row. AuditSourceClient is a client
+          claim, not a server observation.
         type: string
       type:
         type: integer
@@ -2183,6 +2253,14 @@ paths:
         in: query
         name: from_peer
         type: integer
+      - description: Exact registration GUID filter for audit connections
+        in: query
+        name: guid
+        type: string
+      - description: Exact reporter source filter (client) for audit connections
+        in: query
+        name: source
+        type: string
       - description: Inclusive creation time (RFC3339)
         in: query
         name: created_from
@@ -2292,6 +2370,14 @@ paths:
         in: query
         name: from_peer
         type: integer
+      - description: Exact registration GUID filter for audit file records
+        in: query
+        name: guid
+        type: string
+      - description: Exact reporter source filter (client) for audit file records
+        in: query
+        name: source
+        type: string
       - description: Inclusive creation time (RFC3339)
         in: query
         name: created_from
