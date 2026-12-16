@@ -24,6 +24,10 @@ EOF
 cat >"$TMP/bin/docker" <<'EOF'
 #!/bin/sh
 printf '%s|%s|%s\n' "$PWD" "${RUSTDESK_API_JWT_KEY-<unset>}" "$*" >>"$TMP/log"
+# The installer must not let an exported encryption key mask a missing .env key.
+case "$*" in
+    'compose --env-file '*) [ "${SECRET_ENCRYPTION_KEY+x}" != x ] || exit 1 ;;
+esac
 case "$*" in
     info) [ "${DAEMON_FAIL:-0}" = 0 ]; exit ;;
     'compose version') exit 0 ;;
@@ -36,7 +40,7 @@ case "$*" in
     *' config --quiet') exit 0 ;;
     *' config --environment')
         # Limited fallback for fixtures; not a substitute for real Compose.
-        awk '/^RUSTDESK_API_JWT_KEY=/ {v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print "RUSTDESK_API_JWT_KEY=" v}' .env ;;
+        awk '/^(RUSTDESK_API_JWT_KEY|SECRET_ENCRYPTION_KEY)=/ {k=substr($0,1,index($0,"=")); v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print k v}' .env ;;
     *) exit 1 ;;
 esac
 EOF
@@ -158,7 +162,8 @@ for kind in missing blank legacy valid quoted; do
         valid) line='RUSTDESK_API_JWT_KEY=keep-this' ;;
         quoted) line='RUSTDESK_API_JWT_KEY="keep-this"' ;;
     esac
-    seed "$D" "$line"
+    seed "$D" "$line
+SECRET_ENCRYPTION_KEY=keep-secret"
     chmod 640 "$D/.env"
     chmod 770 "$D"
     before=$(snapshot "$D")
@@ -170,6 +175,41 @@ for kind in missing blank legacy valid quoted; do
     [ "$before" = "$(snapshot "$D")" ]
 done
 echo 'PASS existing files and shared permissions preserved'
+
+# A pre-existing .env must contain a usable encryption key. Do not repair
+# missing keys automatically: existing data may require its original key.
+for kind in missing blank quoted-blank whitespace valid quoted; do
+    D=$TMP/secret-$kind
+    case $kind in
+        missing) line='# no secret encryption key' ;;
+        blank) line='SECRET_ENCRYPTION_KEY=' ;;
+        quoted-blank) line='SECRET_ENCRYPTION_KEY=""' ;;
+        whitespace) line='SECRET_ENCRYPTION_KEY="   "' ;;
+        valid) line='SECRET_ENCRYPTION_KEY=keep-secret' ;;
+        quoted) line='SECRET_ENCRYPTION_KEY="keep-secret"' ;;
+    esac
+    seed "$D" "RUSTDESK_API_JWT_KEY=keep-this
+$line"
+    mkdir -p "$D/data/api"
+    printf 'persistent\n' >"$D/data/api/existing"
+    before=$(snapshot "$D")
+    : >"$TMP/log"
+    case $kind in
+        valid|quoted)
+            run "$D" DOWNLOAD_FAIL=1 SECRET_ENCRYPTION_KEY=ambient-key >"$TMP/secret.out"
+            grep -q ' up --no-build -d$' "$TMP/log"
+            if grep -Fq 'keep-secret' "$TMP/secret.out" || grep -Fq 'ambient-key' "$TMP/secret.out"; then exit 1; fi ;;
+        *)
+            reject "$D" DOWNLOAD_FAIL=1 SECRET_ENCRYPTION_KEY=ambient-key
+            grep -Fq 'set SECRET_ENCRYPTION_KEY' "$TMP/error"
+            grep -Fq 'restore the original key' "$TMP/error"
+            if grep -Fq 'ambient-key' "$TMP/error"; then exit 1; fi
+            no_start ;;
+    esac
+    [ "$before" = "$(snapshot "$D")" ]
+    [ "$(cat "$D/data/api/existing")" = persistent ]
+done
+echo 'PASS encryption key validation and unchanged existing data'
 
 # No partial configuration download; retry creates only missing files.
 D=$TMP/download
@@ -200,7 +240,8 @@ echo 'PASS interrupted install and retry without replacing Compose'
 
 # Configuration, pull and start errors do not modify an existing configuration.
 D=$TMP/failure
-seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this'
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret'
 before=$(snapshot "$D")
 for error in CONFIG_FAIL PULL_FAIL UP_FAIL DAEMON_FAIL; do
     : >"$TMP/log"
