@@ -5751,6 +5751,61 @@
                 }
             }
         },
+        "/admin/peer/assign": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer assignment form payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerAssignForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.PeerAssignResult"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/peer/batchDelete": {
             "post": {
                 "security": [
@@ -5801,6 +5856,7 @@
                         "token": []
                     }
                 ],
+                "description": "Deprecated: update-only alias of /admin/peer/import for one existing HBBS registration. Never creates an HBBS registration or device identity (the derived projection of a known registration may be created); row_id, uuid and group_id are ignored and empty form fields clear their column.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5833,7 +5889,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.Peer"
+                                            "$ref": "#/definitions/service.PeerImportResult"
                                         }
                                     }
                                 }
@@ -5938,6 +5994,70 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/peer/import": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer import payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerImportForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/service.PeerImportResult"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "HBBS registration lookup is unavailable or the read deadline expired",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }
@@ -8708,6 +8828,20 @@
                 }
             }
         },
+        "admin.PeerAssignForm": {
+            "type": "object",
+            "properties": {
+                "group_id": {
+                    "type": "integer"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "admin.PeerBatchDeleteForm": {
             "type": "object",
             "required": [
@@ -8753,6 +8887,54 @@
                     "type": "string"
                 },
                 "uuid": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.PeerImportForm": {
+            "type": "object",
+            "properties": {
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/admin.PeerImportRow"
+                    }
+                }
+            }
+        },
+        "admin.PeerImportRow": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "type": "string"
+                },
+                "cpu": {
+                    "type": "string"
+                },
+                "group_id": {
+                    "description": "GroupId is accepted for legacy CSV payloads and ignored: device-group\nassignment goes through the audited /peer/assign endpoint.",
+                    "type": "integer"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "memory": {
+                    "type": "string"
+                },
+                "os": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                },
+                "uuid": {
+                    "description": "Uuid is accepted for legacy CSV payloads and ignored: the HBBS\nregistration identity is authoritative.",
                     "type": "string"
                 },
                 "version": {
@@ -9961,6 +10143,10 @@
                     "description": "Presence is the computed presence state of this row at the list\nsnapshot. It is not persisted; see the PeerPresence* values.",
                     "type": "string"
                 },
+                "presence_snapshot_at": {
+                    "description": "PresenceSnapshotAt is the singleton HBBS snapshot time used to compute\nPresence. It is not persisted and is set by single-row responses (the\nadmin detail endpoint); list responses report the snapshot once at the\nlist level instead.",
+                    "type": "integer"
+                },
                 "quarantine_reason": {
                     "description": "QuarantineReason is a short machine-readable reason when MatchState is\nPeerMatchStateQuarantined, and empty otherwise.",
                     "type": "string"
@@ -10666,6 +10852,40 @@
                     "type": "string"
                 },
                 "secret": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.PeerAssignResult": {
+            "type": "object",
+            "properties": {
+                "assignment_state": {
+                    "type": "integer"
+                },
+                "group_id": {
+                    "type": "integer"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.PeerImportResult": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "index": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "result": {
                     "type": "string"
                 }
             }

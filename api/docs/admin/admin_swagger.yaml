@@ -382,6 +382,15 @@ definitions:
     - client_id
     - oauth_type
     type: object
+  admin.PeerAssignForm:
+    properties:
+      group_id:
+        type: integer
+      row_id:
+        type: integer
+      user_id:
+        type: integer
+    type: object
   admin.PeerBatchDeleteForm:
     properties:
       row_ids:
@@ -412,6 +421,42 @@ definitions:
       username:
         type: string
       uuid:
+        type: string
+      version:
+        type: string
+    type: object
+  admin.PeerImportForm:
+    properties:
+      rows:
+        items:
+          $ref: '#/definitions/admin.PeerImportRow'
+        type: array
+    type: object
+  admin.PeerImportRow:
+    properties:
+      alias:
+        type: string
+      cpu:
+        type: string
+      group_id:
+        description: |-
+          GroupId is accepted for legacy CSV payloads and ignored: device-group
+          assignment goes through the audited /peer/assign endpoint.
+        type: integer
+      hostname:
+        type: string
+      id:
+        type: string
+      memory:
+        type: string
+      os:
+        type: string
+      username:
+        type: string
+      uuid:
+        description: |-
+          Uuid is accepted for legacy CSV payloads and ignored: the HBBS
+          registration identity is authoritative.
         type: string
       version:
         type: string
@@ -1281,6 +1326,13 @@ definitions:
           Presence is the computed presence state of this row at the list
           snapshot. It is not persisted; see the PeerPresence* values.
         type: string
+      presence_snapshot_at:
+        description: |-
+          PresenceSnapshotAt is the singleton HBBS snapshot time used to compute
+          Presence. It is not persisted and is set by single-row responses (the
+          admin detail endpoint); list responses report the snapshot once at the
+          list level instead.
+        type: integer
       quarantine_reason:
         description: |-
           QuarantineReason is a short machine-readable reason when MatchState is
@@ -1760,6 +1812,28 @@ definitions:
       qr:
         type: string
       secret:
+        type: string
+    type: object
+  service.PeerAssignResult:
+    properties:
+      assignment_state:
+        type: integer
+      group_id:
+        type: integer
+      row_id:
+        type: integer
+      user_id:
+        type: integer
+    type: object
+  service.PeerImportResult:
+    properties:
+      id:
+        type: string
+      index:
+        type: integer
+      reason:
+        type: string
+      result:
         type: string
     type: object
   service.WorkflowTagOption:
@@ -5290,6 +5364,37 @@ paths:
       summary: Complete admin OIDC authorization
       tags:
       - Oauth
+  /admin/peer/assign:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Peer assignment form payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.PeerAssignForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.PeerAssignResult'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      tags:
+      - ""
   /admin/peer/batchDelete:
     post:
       consumes:
@@ -5320,6 +5425,10 @@ paths:
     post:
       consumes:
       - application/json
+      description: 'Deprecated: update-only alias of /admin/peer/import for one existing
+        HBBS registration. Never creates an HBBS registration or device identity (the
+        derived projection of a known registration may be created); row_id, uuid and
+        group_id are ignored and empty form fields clear their column.'
       parameters:
       - description: Peer form payload
         in: body
@@ -5337,7 +5446,7 @@ paths:
             - $ref: '#/definitions/response.Response'
             - properties:
                 data:
-                  $ref: '#/definitions/model.Peer'
+                  $ref: '#/definitions/service.PeerImportResult'
               type: object
         "500":
           description: Internal Server Error
@@ -5397,6 +5506,44 @@ paths:
               type: object
         "500":
           description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      tags:
+      - ""
+  /admin/peer/import:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Peer import payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.PeerImportForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/service.PeerImportResult'
+                  type: array
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+        "503":
+          description: HBBS registration lookup is unavailable or the read deadline
+            expired
           schema:
             $ref: '#/definitions/response.Response'
       security:
