@@ -31,7 +31,7 @@ whoami = "2.0"
 base64 = "0.13"
 axum = { version = "0.5", features = ["headers"] }
 sqlx = { version = "0.6", features = [ "runtime-tokio-rustls", "sqlite", "macros", "offline", "chrono", "json" ] }
-deadpool = "0.8"
+deadpool = "0.13"
 async-trait = "0.1"
 async-speed-limit = { git = "https://github.com/open-trade/async-speed-limit" }
 uuid = { version = "1.0", features = ["v4"] }
