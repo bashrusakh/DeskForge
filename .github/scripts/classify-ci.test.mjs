@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classify, changedPaths, prChangedPaths, hasReleaseInputs, releaseCurrent, dockerLane, NON_RELEASE_PATHS } from './classify-ci.mjs';
 
-const componentDocs = ['PROJECT_RULES.md', 'CONFIGURATION_RULES.md', 'api/README.md', 'admin-ui/README.md', 'web-client-ui/README.md'];
+const componentDocs = ['rules/PROJECT_RULES.md', 'rules/CONFIGURATION_RULES.md', 'rules/nested/example.md', 'api/README.md', 'admin-ui/README.md', 'web-client-ui/README.md'];
 
 const cases = [
   ...componentDocs.map(path => ({ paths: [path], want: [] })),
@@ -92,6 +92,8 @@ test('metadata changes are not release inputs; unknown paths fail closed', () =>
   assert.equal(hasReleaseInputs(['.github/workflows/build.yml']), true);
   assert.equal(hasReleaseInputs(['.github/workflows/triage-new.yml']), true);
   assert.equal(hasReleaseInputs(['docs/script.sh']), true);
+  assert.equal(hasReleaseInputs(['rules/script.sh']), true);
+  assert.deepEqual(classify(['rules/script.sh']), classify(['new-component/file']));
   assert.equal(hasReleaseInputs(['.github/workflows/merge-readiness.yml']), false);
   for (const path of ['api/foo_test.go', 'api/http/a_test.go', 'admin-ui/tests/example.test.mjs',
     'tests/install_test.sh', 'tests/admin_ui_browser.py', 'tests/admin_ui_browser.sh']) {
