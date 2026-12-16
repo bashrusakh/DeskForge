@@ -37,8 +37,15 @@ Compose project and its recorded files; ambiguous deployments are not switched a
 curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh
 ```
 
-For public deployments, choose [standalone HTTPS/WSS with automatic Let's Encrypt certificates](docs/DEPLOYMENT.md#standalone-https)
-or terminate TLS at an existing reverse proxy. See [Deployment](docs/DEPLOYMENT.md)
+For a fresh standalone HTTPS/WSS deployment with automatic Let's Encrypt certificates:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh -s -- --domain desk.example.org
+```
+
+Point public DNS to the host and allow TCP 80/443 before using the public URL.
+For an external reverse proxy, use the standard installer without `--domain`.
+Update an existing deployment without `--domain`; it never switches modes automatically. See [Deployment](docs/DEPLOYMENT.md)
 for configuration, upgrades, and migration from RustDesk OSS or SCTGDesk.
 
 ## Build your own client

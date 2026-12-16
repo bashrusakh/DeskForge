@@ -73,8 +73,21 @@ The installer creates directories with mode 770, Compose with 640, and
 
 ## Standalone HTTPS
 
-For automatic Let's Encrypt certificates without a reverse proxy, use
-[`compose.standalone.yaml`](../compose.standalone.yaml).
+For a fresh installation with automatic Let's Encrypt certificates:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh -s -- --domain desk.example.org
+```
+
+Use a bare DNS hostname, not a URL, IP address or port. The installer downloads
+`compose.standalone.yaml` and stores the hostname in the new `.env`. Public DNS
+must point to the host and TCP 80/443 must be reachable for certificate issuance.
+The installer does not claim that ACME has already succeeded. Run the installer
+without arguments to update an existing deployment; `--domain` never switches
+an existing configuration. If only the standalone Compose download completed
+during an interrupted fresh installation, retry the same command.
+
+For manual setup, use [`compose.standalone.yaml`](../compose.standalone.yaml).
 
 1. Prepare `.env` as in [Manual setup](#manual-setup) or keep the existing one.
 2. Set `DESKFORGE_DOMAIN=desk.example.org` and point public DNS to the server.

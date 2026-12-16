@@ -6,6 +6,30 @@ INSTALL_DIR=${DESKFORGE_INSTALL_DIR:-/opt/stacks/deskforge}
 BASE_URL=https://raw.githubusercontent.com/bashrusakh/DeskForge/main
 fail() { printf 'DeskForge installer: %s\n' "$*" >&2; exit 1; }
 
+requested_domain=
+case "$#" in
+    0) ;;
+    1) [ "$1" = "--help" ] || fail "usage: install.sh [--domain hostname]"
+       printf 'Usage: install.sh [--domain hostname]\nWithout --domain, install HTTP or update an existing deployment.\nUse --domain for a fresh standalone HTTPS installation.\n'
+       exit 0 ;;
+    2) [ "$1" = "--domain" ] || fail "usage: install.sh [--domain hostname]"
+       requested_domain=$2
+       # A bare ASCII DNS hostname, not a URL, IP literal, wildcard or port.
+       printf '%s\n' "$requested_domain" | LC_ALL=C awk '
+           NR != 1 { bad=1 }
+           NR == 1 {
+               if (length($0)>253 || $0 !~ /^[A-Za-z0-9.-]+$/ ||
+                   $0 !~ /[.]/ || $0 ~ /^[0-9.]+$/) bad=1
+               n=split($0,labels,".")
+               for (i=1;i<=n;i++)
+                   if (length(labels[i])>63 || labels[i] !~ /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/) bad=1
+           }
+           END { exit (NR!=1 || bad) }
+       ' || fail "--domain requires a bare DNS hostname (e.g. desk.example.org)"
+       requested_domain=$(printf '%s' "$requested_domain" | LC_ALL=C tr 'A-Z' 'a-z') ;;
+    *) fail "usage: install.sh [--domain hostname]" ;;
+esac
+
 case "$INSTALL_DIR" in /*) ;; *) fail "DESKFORGE_INSTALL_DIR must be absolute" ;; esac
 case "/$INSTALL_DIR/" in */./*|*/../*) fail "DESKFORGE_INSTALL_DIR must not contain . or .." ;; esac
 [ -n "$(printf '%s' "$INSTALL_DIR" | tr -d /)" ] || fail "choose a directory below /"
@@ -66,7 +90,21 @@ esac
 dotenv_has() {
     [ -f .env ] && grep -Eq "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" .env
 }
-if [ -z "$files" ]; then
+if [ -n "$requested_domain" ]; then
+    # Explicit fresh-install mode must never change existing keys, data,
+    # project identity or the deployment topology.
+    [ -z "$project" ] && [ ! -e .env ] && [ ! -e data ] && [ ! -L data ] ||
+        fail "--domain is for a fresh installation; update existing deployments without it"
+    [ -z "${COMPOSE_FILE:-}" ] && [ -z "${COMPOSE_PROJECT_NAME:-}" ] ||
+        fail "--domain cannot be combined with explicit Compose selection"
+    for file in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+        [ ! -e "$file" ] || fail "--domain cannot replace an existing standard Compose file"
+    done
+    files=compose.standalone.yaml
+    if [ ! -e "$files" ]; then need_compose=1; fi
+    # The supplied hostname is stored in .env, not inherited from the shell.
+    unset DESKFORGE_DOMAIN
+elif [ -z "$files" ]; then
     if [ -n "${COMPOSE_FILE:-}" ] || dotenv_has COMPOSE_FILE; then
         : # explicit selection is handled by Compose
     else
@@ -106,10 +144,12 @@ if [ "$need_compose" = 1 ] || [ ! -e .env ]; then
         trap 'rm -rf "$tmp"' EXIT
         trap 'exit 1' HUP INT TERM
         if [ "$need_compose" = 1 ]; then
-            curl -fsSL "$BASE_URL/compose.yaml" -o "$tmp/compose.yaml"
-            chmod 640 "$tmp/compose.yaml"
-            own_new "$tmp/compose.yaml"
-            ln -T "$tmp/compose.yaml" compose.yaml
+            compose_name=compose.yaml
+            if [ -n "$requested_domain" ]; then compose_name=compose.standalone.yaml; fi
+            curl -fsSL "$BASE_URL/$compose_name" -o "$tmp/$compose_name"
+            chmod 640 "$tmp/$compose_name"
+            own_new "$tmp/$compose_name"
+            ln -T "$tmp/$compose_name" "$compose_name"
         fi
         if [ ! -e .env ]; then
             curl -fsSL "$BASE_URL/.env.example" -o "$tmp/template"
@@ -119,6 +159,9 @@ if [ "$need_compose" = 1 ] || [ ! -e .env ]; then
             [ "${#secret}" -eq 64 ] && [ "$secret" != "$jwt" ] || fail "could not generate independent encryption key"
             sed -e '/^RUSTDESK_API_JWT_KEY=/d' -e '/^SECRET_ENCRYPTION_KEY=/d' -e '/^RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=/d' "$tmp/template" >"$tmp/.env"
             printf '\nRUSTDESK_API_JWT_KEY=%s\nSECRET_ENCRYPTION_KEY=%s\nRUSTDESK_API_APP_REQUIRE_ADMIN_MFA=%s\n' "$jwt" "$secret" "$mfa_policy" >>"$tmp/.env"
+            if [ -n "$requested_domain" ]; then
+                printf 'DESKFORGE_DOMAIN=%s\n' "$requested_domain" >>"$tmp/.env"
+            fi
             chmod 600 "$tmp/.env"
             own_new "$tmp/.env"
             ln -T "$tmp/.env" .env
@@ -236,7 +279,11 @@ printf 'JWT secret:            %s in .env\n' "$jwt_status"
 if [ "$jwt_status" = generated ]; then
     printf 'Secret encryption key: generated in .env (back up; do not rotate)\n'
     printf 'Administrator 2FA:    %s (set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA in .env)\n' "$mfa_policy"
-    printf 'Configure HTTPS before entering credentials or enrolling 2FA remotely.\n'
+    if [ -z "$domain" ]; then
+        printf 'Configure HTTPS before entering credentials or enrolling 2FA remotely.\n'
+    else
+        printf 'Ensure public DNS points to this host and TCP ports 80/443 are reachable for ACME.\n'
+    fi
 fi
 printf '\nInitial admin password:\n'
 quoted_dir=$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")
