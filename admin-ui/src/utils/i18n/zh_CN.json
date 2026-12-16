@@ -2102,6 +2102,24 @@
   "CommandUsage": {
     "One": "使用情况"
   },
+  "CommandUsageIp": {
+    "One": "IP"
+  },
+  "CommandUsageTime": {
+    "One": "时间"
+  },
+  "CommandUsageTotal": {
+    "One": "总计"
+  },
+  "CommandUsageHighest": {
+    "One": "最高"
+  },
+  "CommandUsageAvg": {
+    "One": "平均"
+  },
+  "CommandUsageSpeed": {
+    "One": "速度"
+  },
   "CommandBlocklistHelp": {
     "One": "拒绝这些 IP 的中继连接。"
   },

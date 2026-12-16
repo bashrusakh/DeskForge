@@ -24,6 +24,26 @@ def require(condition, message):
         raise AssertionError(message)
 
 
+def authenticated_context(browser, viewport=(1280, 900)):
+    context = browser.new_context(locale="en-US", viewport={"width": viewport[0], "height": viewport[1]})
+    context.set_default_timeout(20000)
+    context.route("**/api/admin/**", mock_sidebar_api)
+    context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token'); localStorage.setItem('lang', 'en')")
+    return context
+
+
+def wait_pending(page, pending, message):
+    for _ in range(100):
+        if pending:
+            break
+        page.wait_for_timeout(10)
+    require(len(pending) == 1, message)
+
+
+def require_dialog_focus(dialog, message):
+    require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"), message)
+
+
 def verify_sidebar_scroll(page):
     # Exercise the actual authenticated layout, independent of dashboard data.
     # Temporary spacers guarantee overflow in both areas and are removed after.
@@ -731,6 +751,17 @@ def verify_server_commands(browser):
         expect(relay_save).to_be_enabled()
         expect(relay_save).to_be_focused()
         require(relay_servers == ["relay2.example:21117"], "relay save did not confirm configured list")
+        relay_input.fill("relay3.example:21117")
+        hold.append("rs")
+        relay_save.focus()
+        page.keyboard.press("Enter")
+        expect(relay_save).to_be_disabled()
+        wait_pending()
+        fail_pending("Save failed")
+        expect(relay_save).to_be_enabled()
+        expect(relay_save).to_be_focused()
+        expect(page.locator(".el-message--error").filter(has_text="Operation failed")).to_be_visible()
+        require(relay_servers == ["relay2.example:21117"], "failed relay save changed configured list")
 
         always = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Always use relay"))
         always_refresh = always.get_by_role("button", name="Refresh", exact=True)
@@ -858,6 +889,155 @@ def verify_server_commands(browser):
         expect(blocked.get_by_text("No entries", exact=True)).to_be_visible()
         require(not pageerrors, f"pageerror during server commands: {pageerrors}")
     print("PASS server commands grouping, list readback, failure and confirmation", flush=True)
+
+
+def verify_usage_states(browser):
+    state = {"fail": True, "data": "192.0.2.10 1 2 3 4 5", "available": True}
+
+    def commands_api(route):
+        payload = route.request.post_data_json
+        cmd = payload["cmd"]
+        if cmd == "h":
+            data = "must-login\nalways-use-relay" if state["available"] else ""
+        elif cmd == "rsc":
+            data = json.dumps({"servers": ["relay.example:21117"], "locked": False})
+        elif cmd == "aur":
+            data = "ALWAYS_USE_RELAY: false"
+        elif cmd == "ml":
+            data = "MUST_LOGIN: false"
+        elif cmd == "u":
+            if state["fail"]:
+                route.fulfill(json={"code": 101, "message": "Usage failed"})
+                return
+            data = state["data"]
+        elif cmd in ("blocklist", "blacklist"):
+            data = ""
+        else:
+            raise AssertionError(f"unexpected command: {payload}")
+        route.fulfill(json={"code": 0, "data": data})
+
+    with authenticated_context(browser) as context:
+        context.route("**/api/admin/rustdesk/sendCmd", commands_api)
+        context.route(re.compile(r"/api/admin/rustdesk/cmdList(?:\?.*)?$"),
+                      lambda route: route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}}))
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+        controls = page.locator(".server-control-page")
+        usage = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Usage"))
+        expect(usage.get_by_role("alert")).to_contain_text("Failed to load")
+        expect(usage.get_by_text("Failed to load", exact=True)).to_have_count(1)
+        expect(usage.locator(".data-table")).to_have_count(0)
+        state["fail"] = False
+        usage.get_by_role("button", name="Refresh").click()
+        expect(usage.locator(".data-table")).to_contain_text("192.0.2.10")
+        for header in ("IP", "Time", "Total", "Highest", "Average", "Speed"):
+            expect(usage.locator(".data-table th").filter(has_text=header).first).to_be_visible()
+        state["data"] = ""
+        usage.get_by_role("button", name="Refresh").click()
+        expect(usage.get_by_text("No records", exact=True)).to_have_count(1)
+        state["fail"] = True
+        usage.get_by_role("button", name="Refresh").click()
+        expect(usage.get_by_role("alert")).to_contain_text("Refresh failed; showing the last loaded list.")
+        expect(usage.locator(".data-table")).to_be_visible()
+        expect(usage.get_by_text("Failed to load", exact=True)).to_have_count(0)
+        state["available"] = False
+        controls.get_by_role("button", name="Check availability").click()
+        expect(usage.get_by_role("status")).to_contain_text("Unknown")
+        expect(usage.get_by_text("Unknown", exact=True)).to_have_count(1)
+        expect(usage.locator(".data-table")).to_have_count(0)
+        require(not pageerrors, f"pageerror during usage states: {pageerrors}")
+    print("PASS usage states: error, localized headers, empty, stale and unknown without duplicate copy", flush=True)
+
+
+def verify_public_key_fallback(browser):
+    pending, fail = [], [False]
+
+    def settings_api(route):
+        if fail[0]:
+            route.fulfill(status=500, json={"code": 500, "message": "Load failed", "data": None})
+        else:
+            pending.append(route)
+
+    with authenticated_context(browser) as context:
+        context.route(re.compile(r"/api/admin/config/product_settings(?:\?.*)?$"), settings_api)
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
+        wait_pending(page, pending, "initial settings request was not held")
+        editor = page.locator(".product-settings")
+        expect(editor.get_by_role("status")).to_contain_text("Loading")
+        expect(editor.get_by_text("Public key", exact=True)).to_have_count(0)
+        pending.pop().fulfill(json={"code": 0, "data": product_fixture()})
+        expect(editor.get_by_role("tab").first).to_be_visible()
+        expect(editor.get_by_text("Public key", exact=True)).not_to_be_visible()
+        editor.get_by_role("tab", name="Client connection", exact=False).click()
+        expect(editor.get_by_text("Public key", exact=True)).to_be_visible()
+        fail[0] = True
+        page.reload(wait_until="domcontentloaded")
+        expect(editor.locator(".el-alert--error")).to_contain_text("Failed to load")
+        expect(editor.get_by_text("Public key", exact=True)).to_be_visible()
+        expect(editor).to_contain_text("public-key")
+        require(not pageerrors, f"pageerror during public-key loading states: {pageerrors}")
+    print("PASS settings public key fallback hidden during load and retained on failed load", flush=True)
+
+
+def verify_app_dialog_consumer(browser):
+    pending, hold, created = [], [False], []
+
+    def create_api(route):
+        if hold[0]:
+            hold[0] = False
+            pending.append(route)
+        else:
+            created.append(route.request.post_data_json)
+            route.fulfill(json={"code": 0, "data": None})
+
+    with authenticated_context(browser) as context:
+        context.route("**/api/admin/device_group/create", create_api)
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/devices/groups", wait_until="domcontentloaded")
+        create_button = page.get_by_role("button", name="Create", exact=True)
+        expect(create_button).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        create_button.click()
+        dialog = page.get_by_role("dialog", name="Create")
+        expect(dialog).to_be_visible()
+        name = dialog.get_by_role("textbox", name="Name")
+        name.fill("Lab devices")
+        confirm = dialog.get_by_role("button", name="Create", exact=True)
+        hold[0] = True
+        confirm.focus()
+        page.keyboard.press("Enter")
+        expect(confirm).to_be_disabled()
+        wait_pending(page, pending, "group create request was not held")
+        require_dialog_focus(dialog, "async group dialog lost focus to body while busy")
+        for key in ("Tab", "Shift+Tab"):
+            page.keyboard.press(key)
+            require_dialog_focus(dialog, f"{key} escaped a busy group dialog")
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_visible()
+        pending.pop().fulfill(json={"code": 101, "message": "Create failed"})
+        expect(confirm).to_be_enabled()
+        expect(name).to_be_focused()
+        for key in ("Tab", "Shift+Tab"):
+            page.keyboard.press(key)
+            require_dialog_focus(dialog, f"{key} escaped a group dialog after failure")
+        dialog.get_by_role("button", name="Cancel").click()
+        expect(dialog).not_to_be_visible()
+        expect(create_button).to_be_focused()
+        create_button.click()
+        dialog = page.get_by_role("dialog", name="Create")
+        dialog.get_by_role("textbox", name="Name").fill("Lab devices")
+        dialog.get_by_role("button", name="Create", exact=True).click()
+        expect(dialog).not_to_be_visible()
+        require(created and created[-1]["name"] == "Lab devices", "group create payload changed")
+        require(not pageerrors, f"pageerror during group dialog consumer: {pageerrors}")
+    print("PASS shared AppDialog consumer: group create busy, failure, cancel and success focus", flush=True)
 
 
 CONTRAST_JS = r"""
@@ -1040,7 +1220,10 @@ def main():
         verify_api_documentation_menu(browser)
         verify_refresh_stability(browser)
         verify_product_settings(browser)
+        verify_public_key_fallback(browser)
         verify_server_commands(browser)
+        verify_usage_states(browser)
+        verify_app_dialog_consumer(browser)
         verify_server_ui_contrast(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)

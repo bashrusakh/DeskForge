@@ -395,6 +395,13 @@
 </script>
 
 <style scoped lang="scss">
+.server-control-page {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+  min-width: 0;
+}
+
 .command-groups {
   display: grid;
   grid-template-columns: 1fr;

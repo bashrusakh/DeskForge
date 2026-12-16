@@ -9,20 +9,20 @@
     </div>
     <p v-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
     <p v-else-if="failed" role="alert">{{ T(loaded ? 'CommandStaleList' : 'FailedToLoad') }}</p>
-    <el-form :disabled="!canSend || loading">
+    <el-form v-if="canSend && (loaded || !failed)" :disabled="!canSend || loading">
       <el-form-item>
           <data-table
               :data="form.list"
               :loading="loading"
-              :empty-title="!canSend ? T('DashboardUnknown') : failed ? T('FailedToLoad') : T('TableNoRecords')"
+              :empty-title="T('TableNoRecords')"
               row-key="0"
               :columns="[
-                { prop: '0', label: 'IP', type: 'text' },
-                { prop: '1', label: 'TIME', type: 'date' },
-                { prop: '2', label: 'TOTAL', type: 'number' },
-                { prop: '3', label: 'HIGHEST', type: 'number' },
-                { prop: '4', label: 'AVG', type: 'number' },
-                { prop: '5', label: 'SPEED', type: 'number' }
+                { prop: '0', label: T('CommandUsageIp'), type: 'text' },
+                { prop: '1', label: T('CommandUsageTime'), type: 'date' },
+                { prop: '2', label: T('CommandUsageTotal'), type: 'number' },
+                { prop: '3', label: T('CommandUsageHighest'), type: 'number' },
+                { prop: '4', label: T('CommandUsageAvg'), type: 'number' },
+                { prop: '5', label: T('CommandUsageSpeed'), type: 'number' }
               ]"
               size="small"
           />

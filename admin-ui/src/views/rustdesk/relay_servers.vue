@@ -96,7 +96,10 @@
     if (initiatedWithFocus) nextTick(() => { if (saving.value) keepFocusIn(panel()) })
     try {
       const res = await sendCmd({ ...form, option }).catch(() => false)
-      if (res?.code !== 0) return
+      if (res?.code !== 0) {
+        ElMessage.error(T('OperationFailed'))
+        return
+      }
       // The native setter enqueues the update. Confirm the configured value,
       // not a health-filtered list or the setter's empty acknowledgement.
       for (let attempt = 0; attempt < 5; attempt++) {

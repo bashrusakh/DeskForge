@@ -99,6 +99,7 @@ export default defineComponent({
 <style scoped lang="scss">
 .server-config {
   display: flex; flex-direction: column; gap: 16px;
+  width: 100%; max-width: 1120px; margin-inline: auto; min-width: 0;
   .public-key { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
   code { overflow-wrap: anywhere; white-space: normal;
     padding: 3px 6px;

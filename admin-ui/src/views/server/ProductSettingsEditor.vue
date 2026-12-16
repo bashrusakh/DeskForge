@@ -6,7 +6,7 @@
       <el-button size="small" :disabled="busy" @click="signInAgain">{{ T('ProductSignInAgain') }}</el-button>
     </el-alert>
     <div v-if="loading && !snapshot" role="status">{{ T('DashboardLoading') }}</div>
-    <slot v-if="!snapshot" name="public-key" />
+    <slot v-if="!snapshot && !loading && attempted" name="public-key" />
     <template v-if="snapshot">
       <section class="product-change-bar">
         <div class="product-change-copy">
@@ -173,6 +173,7 @@ const activeGateway = computed(() => rows.value['rustdesk.ws-proxy']?.value === 
 const activeWebClient = computed(() => rows.value['app.web-client']?.value === 1)
 const browserProtocol = window.location.protocol === 'https:' ? 'HTTPS' : 'HTTP'
 const loading = ref(false)
+const attempted = ref(false)
 const busy = ref(false)
 const applying = ref(false)
 const error = ref('')
@@ -276,7 +277,7 @@ async function refresh () {
     if (alive) install(res.data)
   } catch (e) {
     if (alive) fail(e, 'FailedToLoad')
-  } finally { busy.value = loading.value = false }
+  } finally { busy.value = loading.value = false; attempted.value = true }
 }
 defineExpose({ refresh })
 onMounted(refresh)

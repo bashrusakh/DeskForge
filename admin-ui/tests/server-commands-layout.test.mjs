@@ -46,11 +46,26 @@ test('configuration tabs keep a single settings owner and nest LDAP mapping', ()
   const editor = src('views/server/ProductSettingsEditor.vue')
   assert.match(editor, /<el-tabs v-model="activeGroup"/)
   assert.match(editor, /settingGroups.filter\(group => group.title !== 'ProductLDAPMapping'\)/)
-  assert.match(editor, /<slot name="public-key"/)
+  assert.match(editor, /<slot v-if="!snapshot && !loading && attempted" name="public-key" \/>/)
+  assert.match(editor, /<slot name="public-key" \/>/)
+  assert.match(editor, /const attempted = ref\(false\)/)
+  assert.match(editor, /attempted\.value = true/)
   assert.match(editor, /const drafts = reactive\(\{\}\)/)
   assert.match(editor, /group.sections.flatMap/)
   assert.match(editor, /<details class="setting-details">/)
   assert.match(editor, /visibleField\(item, rows\[item.name\], drafts\)/)
+})
+
+test('server settings and commands bound their wide-screen content column', () => {
+  const config = src('views/server/config.vue')
+  const control = src('views/rustdesk/control.vue')
+  for (const [text, selector] of [[config, '.server-config'], [control, '.server-control-page']]) {
+    const declarations = rule(text, selector)
+    assert.match(declarations, /width:\s*100%/)
+    assert.match(declarations, /max-width:\s*1120px/)
+    assert.match(declarations, /margin-inline:\s*auto/)
+    assert.match(declarations, /min-width:\s*0/)
+  }
 })
 
 test('localized command titles omit parenthesized aliases and define usage in all locales', () => {
@@ -79,8 +94,34 @@ test('usage table keeps the DataTable header no-break contract and internal scro
   assert.match(header, /word-break:\s*normal/)
   assert.match(header, /max-height:\s*32px/)
   assert.doesNotMatch(table, /\.data-table__table \.el-table th\.el-table__cell/)
-  assert.match(usage, /\{\s*prop:\s*'3',\s*label:\s*'HIGHEST',\s*type:\s*'number'\s*\}/)
+  assert.match(usage, /\{\s*prop:\s*'3',\s*label:\s*T\('CommandUsageHighest'\),\s*type:\s*'number'\s*\}/)
   assert.match(usage, /<data-table/)
+})
+
+test('usage table localizes column headers and keeps text, date and number types', () => {
+  const usage = src('views/rustdesk/usage.vue')
+  const columns = [
+    ['CommandUsageIp', 'text'], ['CommandUsageTime', 'date'], ['CommandUsageTotal', 'number'],
+    ['CommandUsageHighest', 'number'], ['CommandUsageAvg', 'number'], ['CommandUsageSpeed', 'number'],
+  ]
+  columns.forEach(([key, type], index) => {
+    assert.match(usage, new RegExp(`\\{\\s*prop:\\s*'${index}',\\s*label:\\s*T\\('${key}'\\),\\s*type:\\s*'${type}'\\s*\\}`))
+  })
+  for (const lang of ['en', 'ru', 'zh_CN']) {
+    const catalog = JSON.parse(src('utils/i18n/' + lang + '.json'))
+    for (const [key] of columns) {
+      assert.ok(typeof catalog[key]?.One === 'string' && catalog[key].One.trim(), `${lang} missing ${key}`)
+    }
+  }
+})
+
+test('usage states keep one role-specific message without duplicated empty copy', () => {
+  const usage = src('views/rustdesk/usage.vue')
+  assert.match(usage, /<p v-if="!canSend" role="status">\{\{ T\('DashboardUnknown'\) \}\}<\/p>/)
+  assert.match(usage, /<p v-else-if="failed" role="alert">\{\{ T\(loaded \? 'CommandStaleList' : 'FailedToLoad'\) \}\}<\/p>/)
+  assert.match(usage, /v-if="canSend && \(loaded \|\| !failed\)"/)
+  assert.match(usage, /:empty-title="T\('TableNoRecords'\)"/)
+  assert.doesNotMatch(usage, /:empty-title="[^"]*(?:DashboardUnknown|FailedToLoad)/)
 })
 
 test('command capability gates and destructive confirmations remain wired', () => {
@@ -138,6 +179,7 @@ test('async command and settings actions keep focus inside their scope', () => {
   }
   assert.match(src('views/rustdesk/RuntimeToggle.vue'), /const switchInput = \(\) => panel\(\)\?\.querySelector\('\.el-switch__input'\)/)
   assert.match(src('views/rustdesk/relay_servers.vue'), /ref="refreshButton"[^>]*@click="refresh"/)
+  assert.match(src('views/rustdesk/relay_servers.vue'), /if \(res\?\.code !== 0\) \{\s*ElMessage\.error\(T\('OperationFailed'\)\)\s*return\s*\}/)
   const editor = src('views/server/ProductSettingsEditor.vue')
   assert.match(editor, /@focusout="keepBusyFocus"/)
   assert.match(editor, /@click="discardDrafts"/)

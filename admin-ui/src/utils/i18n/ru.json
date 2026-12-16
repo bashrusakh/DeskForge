@@ -2133,6 +2133,24 @@
   "CommandUsage": {
     "One": "Использование"
   },
+  "CommandUsageIp": {
+    "One": "IP"
+  },
+  "CommandUsageTime": {
+    "One": "Время"
+  },
+  "CommandUsageTotal": {
+    "One": "Всего"
+  },
+  "CommandUsageHighest": {
+    "One": "Максимум"
+  },
+  "CommandUsageAvg": {
+    "One": "Среднее"
+  },
+  "CommandUsageSpeed": {
+    "One": "Скорость"
+  },
   "CommandBlocklistHelp": {
     "One": "Запрещает подключения через relay с этих IP."
   },

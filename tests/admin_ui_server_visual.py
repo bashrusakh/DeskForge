@@ -115,10 +115,34 @@ def capture(page, label, revision, output, report):
     page.evaluate("window.scrollTo(0, 0)")
     page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     geometry = page.evaluate("""() => {
-        const root = document.documentElement
-        const main = document.querySelector('.app-main')
-        return {pageOverflow: root.scrollWidth - root.clientWidth,
-                mainOverflow: main.scrollWidth - main.clientWidth}
+        const root = document.documentElement, main = document.querySelector('.app-main')
+        const column = document.querySelector('.server-config, .server-control-page')
+        const row = Array.from(document.querySelectorAll('.setting-row')).find(item => item.querySelector('.el-input') && item.getBoundingClientRect().width > 0)
+        const rowLabel = row?.querySelector('.setting-label'), rowInput = row?.querySelector('.el-input')
+        const bar = document.querySelector('.product-change-bar')
+        const barApply = bar?.querySelector('.product-actions .el-button--primary')
+        const policy = document.querySelector('.command-policies .command-panel')
+        const policyTitle = policy?.querySelector('.card-title'), policyInput = policy?.querySelector('.el-input')
+        const blocked = document.querySelector('.command-list-grid .command-panel')
+        const blockedTitle = blocked?.querySelector('.card-title'), blockedRefresh = blocked?.querySelector('button')
+        const table = document.querySelector('.command-panel .data-table'), usage = table?.closest('.command-panel')
+        const width = el => { const w = el?.getBoundingClientRect().width || 0; return w > 0 ? w : null }
+        const gap = (from, to) => width(from) && width(to) ? to.getBoundingClientRect().x - from.getBoundingClientRect().x : null
+        const actionGap = width(blockedTitle) && width(blockedRefresh) ? blockedRefresh.getBoundingClientRect().x - blockedTitle.getBoundingClientRect().right : null
+        return {
+            pageOverflow: root.scrollWidth - root.clientWidth,
+            mainOverflow: main.scrollWidth - main.clientWidth,
+            columnWidth: width(column),
+            rowWidth: width(row),
+            labelToInput: gap(rowLabel, rowInput),
+            changeBarSpan: gap(bar?.querySelector('h2'), barApply),
+            policyWidth: width(policy),
+            policyGap: gap(policyTitle, policyInput),
+            blockedWidth: width(blocked),
+            blockedActionGap: actionGap,
+            usageWidth: width(usage),
+            usageTableWidth: width(table),
+        }
     }""")
     report.append(dict(label=label, revision=revision, **geometry))
     if output:
@@ -127,6 +151,22 @@ def capture(page, label, revision, output, report):
     if revision == "head":
         require(geometry["pageOverflow"] <= 1 and geometry["mainOverflow"] <= 1,
                 f"{label}: horizontal overflow {geometry}")
+        require(geometry["columnWidth"] is None or geometry["columnWidth"] <= 1122,
+                f"{label}: unbounded content column {geometry}")
+        if geometry["rowWidth"] is not None:
+            require(geometry["rowWidth"] <= 1080 and geometry["labelToInput"] <= 700 and
+                    geometry["changeBarSpan"] <= 1000,
+                    f"{label}: unbounded settings row {geometry}")
+        if geometry["policyWidth"] is not None:
+            require(geometry["policyWidth"] <= 1080 and geometry["policyGap"] <= 600 and
+                    (geometry["blockedWidth"] <= 560 or geometry["blockedWidth"] >= geometry["columnWidth"] - 44),
+                    f"{label}: unbounded command policy {geometry}")
+        if geometry["blockedWidth"] is not None:
+            require(geometry["blockedActionGap"] <= 400, f"{label}: detached IP actions {geometry}")
+        if geometry["usageWidth"] is not None:
+            require(geometry["usageWidth"] >= geometry["columnWidth"] - 44 and
+                    abs(geometry["usageTableWidth"] - geometry["usageWidth"]) <= 2,
+                    f"{label}: usage not full width of bounded column {geometry}")
 
 
 def check_context(browser, width, height, lang, theme, revision, output, report):

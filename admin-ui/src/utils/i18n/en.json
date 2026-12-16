@@ -2218,6 +2218,24 @@
   "CommandUsage": {
     "One": "Usage"
   },
+  "CommandUsageIp": {
+    "One": "IP"
+  },
+  "CommandUsageTime": {
+    "One": "Time"
+  },
+  "CommandUsageTotal": {
+    "One": "Total"
+  },
+  "CommandUsageHighest": {
+    "One": "Highest"
+  },
+  "CommandUsageAvg": {
+    "One": "Average"
+  },
+  "CommandUsageSpeed": {
+    "One": "Speed"
+  },
   "CommandBlocklistHelp": {
     "One": "Reject relay connections from these IPs."
   },
