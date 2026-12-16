@@ -3,7 +3,7 @@
 # for config parsing when available. Run in a disposable directory.
 set -eu
 # Run baseline cases independently of how the test harness itself was invoked.
-unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY DESKFORGE_DOMAIN COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME STAT_FAIL MV_FAIL MV_NOOP
+unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY DESKFORGE_DOMAIN COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME ENV_TEMPLATE STAT_FAIL MV_FAIL MV_NOOP MV_VANISH
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -168,6 +168,11 @@ cat >"$TMP/bin/mv" <<'EOF'
 #!/bin/sh
 [ "${MV_FAIL:-0}" != 1 ] || exit 1
 [ "${MV_NOOP:-0}" != 1 ] || exit 0
+if [ "${MV_VANISH:-0}" = 1 ]; then
+    "$REAL_MV" "$@" || exit 1
+    rm -f .env
+    exit 0
+fi
 exec "$REAL_MV" "$@"
 EOF
 chmod +x "$TMP/bin/"*
@@ -753,6 +758,21 @@ run "$D" MV_NOOP=1 "ENV_TEMPLATE=$TMP/new-template" >"$TMP/mv-noop.out" 2>"$TMP/
 [ "$before" = "$(snapshot "$D")" ]
 grep -Fq 'could not synchronize .env template; existing values are unchanged' "$TMP/mv-noop.err"
 no_backup "$D"
+no_temp "$D"
+
+D=$TMP/env-sync-mv-vanish
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret'
+chmod 640 "$D/.env"
+cp "$D/.env" "$TMP/mv-vanish-original"
+run "$D" MV_VANISH=1 "ENV_TEMPLATE=$TMP/new-template" >"$TMP/mv-vanish.out" 2>"$TMP/mv-vanish.err"
+grep -Fq 'could not synchronize .env template; existing values are unchanged' "$TMP/mv-vanish.err"
+[ ! -e "$D/.env" ]
+set -- "$D"/.env.bak.*
+[ "$#" -eq 1 ]
+[ -f "$1" ]
+cmp "$TMP/mv-vanish-original" "$1"
+[ "$(stat -c %a "$1")" = 600 ]
 no_temp "$D"
 echo 'PASS sync failure cleanup and truthful stat diagnostics'
 
