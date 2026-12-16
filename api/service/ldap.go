@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+	"gorm.io/gorm"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/model"
@@ -31,6 +32,7 @@ var (
 	ErrLdapToLocalUserFailed = errors.New("LdapToLocalUserFailed")
 	ErrLdapCreateUserFailed  = errors.New("LdapCreateUserFailed")
 	ErrLdapPasswordNotMatch  = errors.New("PasswordNotMatch")
+	ErrLdapLocalAccountConflict = errors.New("LDAP identity conflicts with a local-password account")
 )
 
 // LdapService is responsible for LDAP authentication and user synchronization.
@@ -218,7 +220,16 @@ func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, group
 // If the user exists and Ldap.Sync is enabled, it updates local info.
 func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
 	userService := &UserService{}
-	localUser := userService.InfoByUsername(lu.Username)
+	localUser := &model.User{}
+	if err := DB.Where("username = ?", lu.Username).First(localUser).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	// A directory identity must not silently take over a locally managed
+	// password account, including the recovery administrator. This also
+	// protects the LDAP mapping path used during first OAuth association.
+	if localUser.Id != 0 && localUser.Password != "" {
+		return nil, ErrLdapLocalAccountConflict
+	}
 	isAdmin := ls.isUserAdmin(cfg, lu)
 	// If the user doesn't exist in local DB, create a new one
 	if localUser.Id == 0 {
