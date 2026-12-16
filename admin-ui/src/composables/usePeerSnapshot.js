@@ -54,7 +54,7 @@ export function usePeerSnapshot(query, state, fetchList) {
     requestedAt.value = data.localRequestStartedAt
     tick()
   })
-  const presence = row => state.error || state.loading ? 'unknown' :
+  const presence = row => state.error || (state.loading && !state.refreshing) ? 'unknown' :
     peerPresence(row.last_online_time, snapshot.value, windowSeconds.value, elapsed.value)
   const lastSeenAbsolute = row => peerInstant(row.last_online_time)
   const lastSeenLabel = row => {

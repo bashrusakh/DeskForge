@@ -5,22 +5,22 @@
         :subtitle="T('ConfigReadOnlyHelp')"
     >
       <template #actions>
-        <el-button :loading="loading" @click="loadData">{{ T('Refresh') }}</el-button>
+        <el-button :icon="Refresh" :loading="loading" :disabled="loading" @click="loadData">{{ T('Refresh') }}</el-button>
       </template>
     </page-header>
-    <div v-if="loading" role="status">{{ T('DashboardLoading') }}</div>
-    <el-alert v-else-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
-    <el-row v-else :gutter="20">
+    <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
+    <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
+    <el-row v-else :gutter="20" :aria-busy="loading">
       <el-col :xs="24" :lg="12">
         <page-section :title="T('ConfigEndpointsTitle')" :subtitle="T('ConfigEndpointsHelp')">
-          <el-descriptions :column="1" border v-loading="loading">
+          <el-descriptions :column="1" border>
             <el-descriptions-item :label="T('Host')">
               <code>{{ cfg.id_server || '-' }}</code>
             </el-descriptions-item>
             <el-descriptions-item :label="T('ConfigPublicKey')">
               <div v-if="cfg.key" class="public-key">
                 <code>{{ cfg.key }}</code>
-                <el-button size="small" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
+                <el-button size="small" :disabled="loading" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
               </div>
               <span v-else>—</span>
             </el-descriptions-item>
@@ -38,7 +38,7 @@
       </el-col>
       <el-col :xs="24" :lg="12">
         <page-section :title="T('System')" :subtitle="T('ConfigFeaturesHelp')">
-          <el-descriptions :column="1" border v-loading="loading">
+          <el-descriptions :column="1" border>
             <el-descriptions-item :label="T('ConfigTitle')">
               <span>{{ cfg.title || '-' }}</span>
             </el-descriptions-item>
@@ -69,6 +69,7 @@
 
 <script>
 import { defineComponent, ref, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { all as fetchAllConfig } from '@/api/config'
 import { T } from '@/utils/i18n'
 import { handleClipboard } from '@/utils/clipboard'
@@ -81,13 +82,13 @@ export default defineComponent({
   components: { PageHeader, PageSection },
   setup () {
     const cfg = ref({})
-    const loading = ref(true)
+    const loading = ref(false)
     const error = ref(false)
 
     const loadData = async () => {
+      if (loading.value) return
       loading.value = true
       error.value = false
-      cfg.value = {}
       try {
         const res = await fetchAllConfig()
         if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid configuration response')
@@ -95,6 +96,7 @@ export default defineComponent({
       } catch (e) {
         // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
         console.error('Failed to load server config:', e?.message || String(e))
+        cfg.value = {}
         error.value = true
       } finally {
         loading.value = false
@@ -102,12 +104,12 @@ export default defineComponent({
     }
 
     const copyPublicKey = event => {
-      if (cfg.value.key) handleClipboard(cfg.value.key, event)
+      if (!loading.value && cfg.value.key) handleClipboard(cfg.value.key, event)
     }
 
     onMounted(loadData)
 
-    return { cfg, loading, error, loadData, featureState, copyPublicKey, T }
+    return { cfg, loading, error, loadData, featureState, copyPublicKey, Refresh, T }
   },
 })
 </script>

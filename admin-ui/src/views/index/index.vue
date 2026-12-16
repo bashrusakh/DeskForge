@@ -29,7 +29,7 @@
       <div class="dashboard-snapshot-controls kpi-panel__header">
         <strong class="kpi-panel__title">{{ T('DashboardOverview') }}</strong>
         <div class="kpi-panel__meta">
-          <el-button size="small" :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading"
+          <el-button size="small" :icon="Refresh" :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading"
                      :aria-label="T('Refresh') + ' — ' + T('DashboardOverview')" @click="loadStats">{{ T('Refresh') }}</el-button>
           <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: statsSnapshot.receivedAt || '—' }) }}</span>
         </div>
@@ -37,7 +37,7 @@
       <div v-if="statsSnapshot.error" role="alert" class="dashboard-load-state">
         {{ T(statsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
       </div>
-      <div v-else-if="statsSnapshot.loading" role="status" class="dashboard-load-state">{{ T('DashboardLoading') }}</div>
+      <div v-else-if="statsSnapshot.loading" role="status" :class="statsSnapshot.receivedAt ? 'visually-hidden' : 'dashboard-load-state'">{{ T('DashboardLoading') }}</div>
       <div class="kpi-grid">
         <div class="kpi-tile" :title="T('DashboardIdInventoryHelp')">
           <strong class="kpi-value">{{ stats.online_ids ?? '—' }} / {{ stats.registered_ids ?? '—' }}</strong>
@@ -76,14 +76,14 @@
             </div>
           </template>
           <div class="dashboard-snapshot-controls">
-            <el-button size="small" :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
+            <el-button size="small" :icon="Refresh" :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
                        :aria-label="T('Refresh') + ' — ' + T('LoginHistory')" @click="loadLogs">{{ T('Refresh') }}</el-button>
             <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: logsSnapshot.receivedAt || '—' }) }}</span>
           </div>
           <div v-if="logsSnapshot.error" role="alert" class="dashboard-load-state">
             {{ T(logsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
           </div>
-          <div v-else-if="logsSnapshot.loading" role="status" class="dashboard-load-state">{{ T('DashboardLoading') }}</div>
+          <div v-else-if="logsSnapshot.loading" role="status" :class="logsSnapshot.receivedAt ? 'visually-hidden' : 'dashboard-load-state'">{{ T('DashboardLoading') }}</div>
           <div v-if="recentLogs.length" class="activity-list" :aria-busy="logsSnapshot.loading">
             <div v-for="log in recentLogs" :key="log.id" class="activity-item">
               <div class="activity-user">
@@ -104,7 +104,7 @@
 import { computed, defineComponent, onMounted, reactive, ref } from 'vue'
 import { stats as fetchStats } from '@/api/dashboard'
 import { list as fetchLoginLogs } from '@/api/login_log'
-import { Connection } from '@element-plus/icons-vue'
+import { Connection, Refresh } from '@element-plus/icons-vue'
 import { loadAllUsers } from '@/global'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
@@ -153,6 +153,7 @@ export default defineComponent({
     onMounted(() => { loadStats(); loadLogs(); getAllUsers() })
 
     return {
+      Refresh,
       stats,
       recentLogs,
       accountLabel, loginMethod, loginClient,

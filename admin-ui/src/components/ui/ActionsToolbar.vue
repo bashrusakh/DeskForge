@@ -1,7 +1,7 @@
 <template>
   <div v-if="selected.length" class="actions-toolbar">
     <div class="actions-toolbar__buttons">
-      <slot :selected="selected" :disabled="!selected.length"></slot>
+      <slot :selected="selected" :disabled="busy || !selected.length"></slot>
     </div>
     <span class="actions-toolbar__count">
       <el-icon><Check /></el-icon>
@@ -18,6 +18,7 @@
   import { T } from '@/utils/i18n'
 
   const props = defineProps({
+    busy: { type: Boolean, default: false },
     selected: {
       type: Array,
       default: () => [],

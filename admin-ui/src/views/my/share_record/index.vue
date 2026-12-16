@@ -9,7 +9,7 @@
       </template>
     </page-header>
     <page-section>
-      <actions-toolbar :selected="multipleSelection">
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
             {{ T('DeleteSelected') }} ({{ selected.length }})

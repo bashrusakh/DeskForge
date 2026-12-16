@@ -14,7 +14,7 @@
           <el-button @click="toExport">{{ T('Export') }}</el-button>
         </template>
       </filter-bar>
-      <actions-toolbar :selected="multipleSelection">
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
             {{ T('DeleteSelected') }} ({{ selected.length }})

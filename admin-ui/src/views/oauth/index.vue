@@ -10,7 +10,7 @@
       </template>
     </page-header>
     <page-section>
-      <actions-toolbar :selected="selectedRows">
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
@@ -50,7 +50,7 @@
         </template>
       </data-table>
       <template #footer>
-        <span class="list-footer__count">{{ listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total }) }}</span>
+        <span class="list-footer__count">{{ (listRes.loading && !listRes.refreshing) || listRes.error ? '—' : T('RecordCount', { count: listRes.total }) }}</span>
         <el-pagination background
                        layout="prev, pager, next, sizes, jumper"
                        :page-sizes="[10,20,50,100]"

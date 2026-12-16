@@ -11,7 +11,10 @@ export function partitionRowActions(actions) {
   }
 }
 
-export function invokeRowAction(actions, id) {
+export const tableActionBusyKey = Symbol('data-table-action-busy')
+
+export function invokeRowAction(actions, id, busy = false) {
+  if (busy) return
   const action = actions.find(item => item.id === id)
   if (action && action.visible !== false && !action.disabled && !action.loading) return action.run()
 }

@@ -54,7 +54,7 @@
             {{ T(showAdvanced ? 'FewerFilters' : 'MoreFilters') }}
             <template v-if="!showAdvanced && activeAdvancedCount"> ({{ activeAdvancedCount }})</template>
           </el-button>
-          <el-button v-if="showReset && activeFilterCount" @click="resetFilters">{{ T('Reset') }}</el-button>
+          <el-button v-if="showReset" :disabled="!activeFilterCount" @click="resetFilters">{{ T('Reset') }}</el-button>
           <el-button type="primary" native-type="submit">{{ T('Filter') }}</el-button>
           <div v-if="$slots.actions" class="filter-bar__actions">
             <slot name="actions" />

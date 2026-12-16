@@ -46,6 +46,6 @@ test('clearing owner invalidates in-flight collection results', async () => {
   loadOwnerCollections(query, load, null)
   resolve(response(7))
   await pending
-  assert.deepEqual(state, { list: [], total: 0, loading: false, error: false })
+  assert.deepEqual(state, { list: [], total: 0, loading: false, error: false, refreshing: false })
   assert.equal(query.user_id, null)
 })

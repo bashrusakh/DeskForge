@@ -7,10 +7,10 @@
     <page-section>
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
         <template #actions>
-          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+          <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
         </template>
       </filter-bar>
-      <actions-toolbar :selected="multipleSelection">
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
             {{ T('RevokeSession') }} ({{ selected.length }})
@@ -51,7 +51,7 @@
         </template>
       </data-table>
       <template #footer>
-        <span class="list-footer__count">{{ listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total }) }}</span>
+        <span class="list-footer__count">{{ (listRes.loading && !listRes.refreshing) || listRes.error ? '—' : T('RecordCount', { count: listRes.total }) }}</span>
         <el-pagination background
                        layout="prev, pager, next, sizes, jumper"
                        :page-sizes="[10,20,50,100]"
@@ -65,6 +65,7 @@
 </template>
 
 <script setup>
+  import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, ref, watch } from 'vue'
   import { loadAllUsers } from '@/global'
   import { useRepositories } from '@/views/user/token.js'

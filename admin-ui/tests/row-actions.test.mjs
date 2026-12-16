@@ -56,7 +56,7 @@ test('row action component keeps one line, an accessible trigger and menu states
   assert.match(component, /\.row-actions :deep\(\.el-button\)\s*\{[\s\S]*?flex:\s*0 0 auto/)
   assert.match(component, /\.row-actions__trigger\s*\{[^}]*flex:\s*0 0 auto/)
   assert.match(component, /:aria-label="T\('Actions'\)"/)
-  assert.match(component, /:disabled="action\.disabled"/)
+  assert.match(component, /:disabled="busy \|\| action\.disabled"/)
   assert.match(component, /action\.danger/)
   assert.match(component, /action\.divided/)
   assert.match(component, /:divided="action\.divided === true \|\| \(action\.danger === true && action\.id !== groups\.overflow\[0\]\?\.id\)"/)
@@ -76,4 +76,13 @@ test('danger overflow items only divide when not leading the menu or explicitly 
   const component = readFileSync(new URL('../src/components/ui/RowActions.vue', import.meta.url), 'utf8')
   assert.match(component, /action\.danger === true && action\.id !== groups\.overflow\[0\]\?\.id/)
   assert.match(component, /'row-actions__item--danger': action\.danger/)
+})
+
+test('pending table refresh blocks even a dispatched overflow command', () => {
+  let calls = 0
+  const actions = [{ id: 'delete', danger: true, run: () => { calls++ } }]
+  invokeRowAction(actions, 'delete', true)
+  assert.equal(calls, 0)
+  invokeRowAction(actions, 'delete', false)
+  assert.equal(calls, 1)
 })
