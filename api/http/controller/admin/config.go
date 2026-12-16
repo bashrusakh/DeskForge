@@ -9,7 +9,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
@@ -63,7 +62,7 @@ func (co *Config) ServerConfig(c *gin.Context) {
 func (co *Config) AppConfig(c *gin.Context) {
 	response.Success(c, &gin.H{
 		"web_client":   global.Config.App.WebClient,
-		"ws_proxy":     config.WebsocketProxyEnabled(),
+		"ws_proxy":     global.Config.Rustdesk.GatewayEnabled(),
 		"show_swagger": global.Config.App.ShowSwagger,
 	})
 }
@@ -188,7 +187,12 @@ func (co *Config) ProductSettings(c *gin.Context) {
 		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to read product configuration")
 		return
 	}
-	response.Success(c, settings)
+	response.Success(c, gin.H{
+		"settings": settings,
+		"generation": service.RuntimeProductSettings.Generation(),
+		"restart_available": service.RuntimeProductSettings.RestartSignal() != nil,
+		"domain": service.RuntimeProductSettings.Domain(),
+	})
 }
 
 
@@ -246,9 +250,41 @@ func (co *Config) changeProductSetting(c *gin.Context, reset bool) {
 		response.FailStatus(c, http.StatusForbidden, 403, "RecentLoginRequired")
 	case errors.Is(err, service.ErrProductSettingDenied):
 		response.FailStatus(c, http.StatusForbidden, 403, "NoAccess")
+	case errors.Is(err, service.ErrProductRestartPending):
+		response.FailStatus(c, http.StatusConflict, 409, "RestartPending")
 	case errors.Is(err, service.ErrProductSettingInvalid), errors.Is(err, service.ErrProductSettingLocked):
 		response.FailStatus(c, http.StatusBadRequest, 400, err.Error())
 	default:
 		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to save product configuration")
+	}
+}
+
+
+// ApplyProductSettings requests an API-only restart after a recent full login.
+// @Tags ADMIN
+// @Summary Apply staged product configuration
+// @Produce json
+// @Success 200 {object} response.Response
+// @Router /admin/config/product_settings/apply [post]
+// @Security token
+func (co *Config) ApplyProductSettings(c *gin.Context) {
+	settings := service.RuntimeProductSettings
+	if settings == nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "product configuration is unavailable")
+		return
+	}
+	u := service.AllService.UserService.CurUser(c)
+	err := settings.RequestRestart(u.Id, c.GetString("token"), c.ClientIP())
+	switch {
+	case err == nil:
+		response.Success(c, gin.H{"generation": settings.Generation()})
+	case errors.Is(err, service.ErrRecentLogin):
+		response.FailStatus(c, http.StatusForbidden, 403, "RecentLoginRequired")
+	case errors.Is(err, service.ErrProductSettingDenied):
+		response.FailStatus(c, http.StatusForbidden, 403, "NoAccess")
+	case errors.Is(err, service.ErrProductRestartUnavailable), errors.Is(err, service.ErrProductRestartPending), errors.Is(err, service.ErrProductNoChanges):
+		response.FailStatus(c, http.StatusConflict, 409, err.Error())
+	default:
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to apply product configuration")
 	}
 }

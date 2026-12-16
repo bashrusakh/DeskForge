@@ -33,8 +33,8 @@ network access is required at runtime. Both pages use their own generated JSON
 document and the same local Swagger UI distribution. The admin header shows an
 API docs menu only for server administrators when Swagger is enabled. Both
 links open separate tabs; credentials must be entered explicitly in Swagger.
-Use only in trusted
-environments: enabling the documentation exposes the API schema without login.
+Use only in trusted environments: enabling the documentation exposes the API
+schema without login.
 
 ## Layout
 
@@ -249,8 +249,7 @@ Infrastructure and secrets are excluded. Existing endpoints are unchanged.
 
 The initial catalog includes panel title, web client availability, connection
 and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
-thresholds and API session lifetime. Native policy, LDAP, proxy, OAuth and
-gateway editing are separate follow-up work.
+thresholds and API session lifetime. The catalog also supports the same-origin WebSocket gateway, trusted reverse proxy addresses, and outgoing OAuth HTTP proxy configuration without credentials. Standalone locks the gateway, direct WebSocket endpoint, reverse-proxy trust and deployment-managed API address. Legacy authenticated outbound proxy URLs are deployment-managed and redacted. Native policy, LDAP and OAuth provider editing remain in their separate mechanisms.
 
 Administrators can stage a single override with
 `POST /api/admin/config/product_settings/save` (JSON `name`, `value`), or remove
@@ -260,7 +259,7 @@ The current account role and session are checked in the write transaction;
 the existing server-command audit table records the actor, action and catalog
 key in that same transaction, without values or credentials. A failed audit
 rolls back the write. Neither endpoint mutates the running configuration.
-The controlled API restart and corresponding browser editor follow separately.
+In the bundled s6 API service, a fresh admin login can request an API-only restart via `POST /api/admin/config/product_settings/apply`. It validates the complete staged configuration, audits the request and stops accepting new writes while HTTP responses drain. HBBS/HBBR are not restarted. Browser gateway sessions may disconnect. The product settings read response includes `settings`, API `generation`, `restart_available` and configured standalone `domain`; clients can confirm the new generation and active values after reconnecting. For manually supervised APIs, restart through the operator's process manager.
 
 For local recovery, remove an override with
 `/app/apimain reset-product-setting app.require-admin-mfa` (or explicitly
@@ -268,3 +267,5 @@ For local recovery, remove an override with
 restart the API. Reset restores the current deployment fallback; it never
 writes or changes deployment secrets. Invalid stored settings prevent API
 startup; the recovery command does not apply saved overrides.
+
+The server settings panel presents this catalog in product-oriented sections, saves individual overrides, and applies saved changes together. It distinguishes pending and active values and offers a fresh-login path. The browser check tests same-origin WebSocket handshakes. For standalone HTTPS, the admin-only connection diagnostic resolves the configured domain from the container and performs a verified TLS handshake to the local listener with that domain as SNI, reporting expiry when available. It accepts no request-supplied target. The check can trigger normal ACME issuance if no certificate is cached. These checks do not prove external DNS or reachability; external reverse-proxy certificates remain managed outside DeskForge.

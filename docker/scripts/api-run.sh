@@ -16,4 +16,4 @@
 # environment, matching the pattern used by hbbs-run.sh.
 set -eu
 cd /app
-exec /command/s6-envdir /run/s6/container_environment env DESKFORGE_NATIVE_STARTUP=1 ./apimain
+exec /command/s6-envdir /run/s6/container_environment env DESKFORGE_NATIVE_STARTUP=1 DESKFORGE_MANAGED_API=1 ./apimain

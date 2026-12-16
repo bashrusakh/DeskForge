@@ -23,11 +23,16 @@ var (
 // role and fresh full-login session under the same transaction as the write.
 // Audit and override commit together; failed audit cannot leave a saved policy.
 func (s *ProductSettings) Change(userID uint, token, ip, name string, value json.RawMessage, reset bool) error {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	if s.restartRequested {
+		return ErrProductRestartPending
+	}
 	f, ok := findProductField(name)
 	if !ok {
 		return ErrProductSettingInvalid
 	}
-	if s.standalone && f.standaloneLocked {
+	if s.isLocked(f) {
 		return ErrProductSettingLocked
 	}
 	if reset && len(value) != 0 {
