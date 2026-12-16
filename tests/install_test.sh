@@ -201,7 +201,21 @@ $line"
     case $kind in
         valid|quoted)
             run "$D" DOWNLOAD_FAIL=1 SECRET_ENCRYPTION_KEY=ambient-key >"$TMP/secret.out"
-            grep -q ' up --no-build -d; retry creates only missing files.
+            grep -q ' up --no-build -d$' "$TMP/log"
+            if grep -Fq 'keep-secret' "$TMP/secret.out" || grep -Fq 'ambient-key' "$TMP/secret.out"; then exit 1; fi ;;
+        *)
+            reject "$D" DOWNLOAD_FAIL=1 SECRET_ENCRYPTION_KEY=ambient-key
+            grep -Fq 'set SECRET_ENCRYPTION_KEY' "$TMP/error"
+            grep -Fq 'restore the original key' "$TMP/error"
+            if grep -Fq 'ambient-key' "$TMP/error"; then exit 1; fi
+            no_start ;;
+    esac
+    [ "$before" = "$(snapshot "$D")" ]
+    [ "$(cat "$D/data/api/existing")" = persistent ]
+done
+echo 'PASS encryption key validation and unchanged existing data'
+
+# No partial configuration download; retry creates only missing files.
 D=$TMP/download
 reject "$D" DOWNLOAD_FAIL=1
 [ ! -e "$D/compose.yaml" ]
