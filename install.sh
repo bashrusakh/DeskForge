@@ -90,8 +90,8 @@ fi
 jwt_status=preserved
 if [ ! -e .env ]; then
     # Never generate replacement keys for an existing deployment.
-    if [ -e data ] || [ -L data ]; then
-        fail "existing data without .env; restore the original .env and encryption keys before starting"
+    if [ -n "$project" ] || [ -e data ] || [ -L data ]; then
+        fail "existing data or container without .env; restore the original .env and encryption keys before starting"
     fi
     jwt_status=generated
     mfa_policy=${RUSTDESK_API_APP_REQUIRE_ADMIN_MFA:-true}
@@ -129,7 +129,7 @@ fi
 # Check the .env value using Compose's own dotenv parser; custom service
 # overrides are the administrator's responsibility, not an installer policy.
 compose() {
-    if [ -n "$project" ]; then set -- -p "$project" "$@"; fi
+    if [ -n "$project" ]; then set -- --project-directory "$working_dir" -p "$project" "$@"; fi
     if [ -n "$files" ]; then
         env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA \
             COMPOSE_FILE="$files" COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env "$@"

@@ -146,7 +146,7 @@ mkdir -p "$D/data/api"
 printf 'preserve\n' >"$D/data/api/existing"
 : >"$TMP/log"
 reject "$D"
-grep -Fq 'existing data without .env' "$TMP/error"
+grep -Fq 'existing data or container without .env' "$TMP/error"
 [ ! -e "$D/.env" ]
 [ "$(cat "$D/data/api/existing")" = preserve ]
 no_start
@@ -251,8 +251,20 @@ run "$D"
 grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
 : >"$TMP/selection"
 run "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml,$D/compose.override.yaml"
-grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env -p custom-project up --no-build -d" "$TMP/selection"
+grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-project up --no-build -d" "$TMP/selection"
 
+# Existing containers can use non-default storage; never create replacement
+# keys even when there is no local data directory.
+D=$TMP/missing-container-env
+mkdir "$D"
+cp "$ROOT/compose.yaml" "$D/"
+: >"$TMP/log"
+reject "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml"
+grep -Fq 'existing data or container without .env' "$TMP/error"
+[ ! -e "$D/.env" ]
+no_start
+
+D=$TMP/with-override
 # More than one recorded configuration is unsafe to guess.
 : >"$TMP/log"
 reject "$D" "DEPLOYMENT_LABELS=one|$D/compose.yaml
