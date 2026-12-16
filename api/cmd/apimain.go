@@ -27,6 +27,7 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 288 adds explicit product setting overrides; no environment values are imported.
 // 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
 // 286 adds account MFA state, login challenges and an absolute login timestamp.
 // DatabaseVersion bumped to 285 so the branding preflight below actually runs
@@ -70,7 +71,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 287
+	DatabaseVersion                         = 288
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 )
@@ -99,17 +100,40 @@ var rootCmd = &cobra.Command{
 		// running server is writing.
 		return InitGlobal(cmd == cmd.Root())
 	},
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		// Load product overrides before starting any request-serving goroutines.
+		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
+		if err := settings.Apply(&global.Config); err != nil {
+			return err
+		}
+		service.RuntimeProductSettings = settings
+		global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{
+			CaptchaThreshold: global.Config.App.CaptchaThreshold,
+			BanThreshold:     global.Config.App.BanThreshold,
+			AttemptsWindow:   10 * time.Minute,
+			BanDuration:      30 * time.Minute,
+		})
+		global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
 		// Возобновить поллинг in-flight GitHub-сборок после рестарта.
 		// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
 		admin.ResumePendingPolls()
 		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
-		admin.ReplayServerCmds()
+		// The bundled services restore their policies before opening listeners.
+		// Keep the legacy startup behavior for manually launched API servers.
+		if replayServerCmdsEnabled() {
+			admin.ReplayServerCmds()
+		}
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
+		return nil
 	},
+}
+
+// Legacy startup replay applies unless the bundled managed startup is active.
+func replayServerCmdsEnabled() bool {
+	return os.Getenv("DESKFORGE_NATIVE_STARTUP") != "1"
 }
 
 // Report security posture once per server start, not on local maintenance commands.
@@ -124,7 +148,7 @@ func logMFAPolicy() {
 			"============================================================\n" +
 			"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\n" +
 			"Administrator accounts without an enrolled factor may sign in without 2FA.\n" +
-			"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\n" +
+			"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then enable administrator 2FA in the effective product configuration.\n" +
 			"============================================================")
 	}
 	if !utils.HasSecretEncryptionKey() {
@@ -209,9 +233,43 @@ var resetUserPwdCmd = &cobra.Command{
 	},
 }
 
+// Local operator recovery intentionally does not apply the saved overrides.
+// It works even when an invalid or inaccessible product policy prevents API startup.
+var resetProductSettingCmd = &cobra.Command{
+	Use:   "reset-product-setting [name|all]",
+	Short: "Remove saved product overrides; restart API to apply fallback values",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
+		if err := settings.Reset(args[0]); err != nil {
+			return err
+		}
+		fmt.Println("Product override removed. Restart the API to apply the deployment fallback.")
+		return nil
+	},
+}
+
+// The s6 preparation step completes schema migrations before either native
+// service reads server_cmd_states. The same initialization is used by the API.
+var prepareNativeCmd = &cobra.Command{
+	Use:   "prepare-native",
+	Short: "Prepare the API database before native services start",
+	Args:  cobra.NoArgs,
+	Run:   func(cmd *cobra.Command, args []string) {},
+}
+
+var exportNativeStateCmd = &cobra.Command{
+	Use:   "export-native-state [target] [path]",
+	Short: "Export saved native startup policies to a private local file",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return service.AllService.ServerCmdService.ExportNativeStartupState(args[0], args[1])
+	},
+}
+
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {
@@ -311,13 +369,6 @@ func InitGlobal(serve bool) error {
 	//service
 	service.New(&global.Config, global.DB, global.Logger, global.Jwt, global.Lock)
 
-	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{
-		CaptchaThreshold: global.Config.App.CaptchaThreshold,
-		BanThreshold:     global.Config.App.BanThreshold,
-		AttemptsWindow:   10 * time.Minute,
-		BanDuration:      30 * time.Minute,
-	})
-	global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
 	if err := DatabaseAutoUpdate(); err != nil {
 		return err
 	}
@@ -568,6 +619,7 @@ func Migrate(version uint) error {
 			&model.GithubBuildConfig{},
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},
+			&model.ProductSetting{},
 		)
 	})
 	if err != nil {

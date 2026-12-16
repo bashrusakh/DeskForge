@@ -55,6 +55,14 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 	if cmd == "" || option == "" {
 		return nil
 	}
+	if target == model.ServerCmdTargetIdServer && (cmd == "rs" || cmd == "relay-servers") {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("target = ? AND cmd IN ?", target, []string{"rs", "relay-servers"}).Delete(&model.ServerCmdState{}).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.ServerCmdState{Target: target, Cmd: "rs", Option: option}).Error
+		})
+	}
 	if target == model.ServerCmdTargetRelayServer {
 		if list, add, ok := relayListCommand(cmd); ok {
 			return persistRelayList(target, list, add, option)
@@ -74,11 +82,13 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 		}
 		return DB.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
 	default:
-		if err := DB.Where("target = ? AND cmd = ?", target, cmd).
-			Delete(&model.ServerCmdState{}).Error; err != nil {
-			return err
-		}
-		return DB.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("target = ? AND cmd = ?", target, cmd).
+				Delete(&model.ServerCmdState{}).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
+		})
 	}
 }
 

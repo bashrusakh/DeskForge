@@ -215,3 +215,37 @@ stored branding fields must pass validation. SQLite migration tests exist;
 equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
 
 User setup: [Client Builder](../github-build/README.md).
+
+
+### Product configuration storage
+
+Schema 288 adds `product_settings` for explicitly saved product overrides.
+Startup resolves a supported setting as saved override, environment, then
+the bundled (or operator-supplied) YAML configuration. No baseline is imported
+into the database. Standalone deployment-managed ID, relay and API endpoints
+ignore saved overrides. The administrator-only
+`GET /api/admin/config/product_settings` reports active and desired values,
+their sources, fallback, lock and restart-pending state for the catalog.
+Infrastructure and secrets are excluded. Existing endpoints are unchanged.
+
+The initial catalog includes panel title, web client availability, connection
+and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
+thresholds and API session lifetime. Native policy, LDAP, proxy, OAuth and
+gateway editing are separate follow-up work.
+
+Administrators can stage a single override with
+`POST /api/admin/config/product_settings/save` (JSON `name`, `value`), or remove
+one with `POST /api/admin/config/product_settings/reset` (JSON `name`). Both
+require a full login within the existing five-minute re-authentication window.
+The current account role and session are checked in the write transaction;
+the existing server-command audit table records the actor, action and catalog
+key in that same transaction, without values or credentials. A failed audit
+rolls back the write. Neither endpoint mutates the running configuration.
+The controlled API restart and corresponding browser editor follow separately.
+
+For local recovery, remove an override with
+`/app/apimain reset-product-setting app.require-admin-mfa` (or explicitly
+`reset-product-setting all`) in the API container working directory, then
+restart the API. Reset restores the current deployment fallback; it never
+writes or changes deployment secrets. Invalid stored settings prevent API
+startup; the recovery command does not apply saved overrides.

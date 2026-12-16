@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -21,6 +23,13 @@ type Config struct {
 	networkEnumerator service.NetworkEnumerator
 }
 
+// RelayEndpoint keeps the single-endpoint response separate from native routing.
+func (co *Config) relayEndpoint() string {
+	return service.ConfiguredRelayEndpoint(global.Config.Rustdesk.RelayServer, os.Getenv, func() (string, error) {
+		return (&service.ServerCmdService{}).SendCmd(global.Config.Admin.IdServerPort-1, "rsc", "")
+	})
+}
+
 // ServerConfig RUSTDESK
 // @Tags ADMIN
 // @Summary RUSTDESK
@@ -35,7 +44,7 @@ func (co *Config) ServerConfig(c *gin.Context) {
 	cf := &response.ServerConfigResponse{
 		IdServer:    global.Config.Rustdesk.IdServer,
 		Key:         global.Config.Rustdesk.Key,
-		RelayServer: global.Config.Rustdesk.RelayServer,
+		RelayServer: co.relayEndpoint(),
 		ApiServer:   global.Config.Rustdesk.ApiServer,
 	}
 	response.Success(c, cf)
@@ -70,7 +79,7 @@ func (co *Config) AppConfig(c *gin.Context) {
 func (co *Config) AllConfig(c *gin.Context) {
 	response.Success(c, &gin.H{
 		"id_server":           global.Config.Rustdesk.IdServer,
-		"relay_server":        global.Config.Rustdesk.RelayServer,
+		"relay_server":        co.relayEndpoint(),
 		"api_server":          global.Config.Rustdesk.ApiServer,
 		"public_id_server":    global.Config.Rustdesk.PublicIdServer,
 		"public_relay_server": global.Config.Rustdesk.PublicRelayServer,
@@ -155,4 +164,90 @@ func (co *Config) AdminConfig(c *gin.Context) {
 		"title": global.Config.Admin.Title,
 		"hello": hello,
 	})
+}
+
+
+// ProductSettings reports only explicitly supported product values, including
+// their active and desired sources. Infrastructure and secret settings are not
+// part of this contract. Writes are staged until the API restarts.
+// @Tags ADMIN
+// @Summary Read product configuration and precedence
+// @Produce json
+// @Success 200 {object} response.Response
+// @Failure 503 {object} response.Response
+// @Router /admin/config/product_settings [get]
+// @Security token
+func (co *Config) ProductSettings(c *gin.Context) {
+	if service.RuntimeProductSettings == nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "product configuration is unavailable")
+		return
+	}
+	settings, err := service.RuntimeProductSettings.Status()
+	if err != nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to read product configuration")
+		return
+	}
+	response.Success(c, settings)
+}
+
+
+type productSettingChange struct {
+	Name string `json:"name"`
+	Value json.RawMessage `json:"value"`
+}
+
+// SaveProductSetting persists a validated override; it does not change the
+// running API. The operator must explicitly apply it by restarting the API.
+// @Tags ADMIN
+// @Summary Save a product configuration override
+// @Accept json
+// @Produce json
+// @Success 200 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Router /admin/config/product_settings/save [post]
+// @Security token
+func (co *Config) SaveProductSetting(c *gin.Context) {
+	co.changeProductSetting(c, false)
+}
+
+// ResetProductSetting removes an override so the current deployment fallback
+// becomes effective after restart.
+// @Tags ADMIN
+// @Summary Reset a product configuration override
+// @Accept json
+// @Produce json
+// @Success 200 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Router /admin/config/product_settings/reset [post]
+// @Security token
+func (co *Config) ResetProductSetting(c *gin.Context) {
+	co.changeProductSetting(c, true)
+}
+
+func (co *Config) changeProductSetting(c *gin.Context, reset bool) {
+	settings := service.RuntimeProductSettings
+	if settings == nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "product configuration is unavailable")
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
+	var form productSettingChange
+	if err := c.ShouldBindJSON(&form); err != nil {
+		response.FailStatus(c, http.StatusBadRequest, 400, "invalid product setting request")
+		return
+	}
+	u := service.AllService.UserService.CurUser(c)
+	err := settings.Change(u.Id, c.GetString("token"), c.ClientIP(), form.Name, form.Value, reset)
+	switch {
+	case err == nil:
+		response.Success(c, nil)
+	case errors.Is(err, service.ErrRecentLogin):
+		response.FailStatus(c, http.StatusForbidden, 403, "RecentLoginRequired")
+	case errors.Is(err, service.ErrProductSettingDenied):
+		response.FailStatus(c, http.StatusForbidden, 403, "NoAccess")
+	case errors.Is(err, service.ErrProductSettingInvalid), errors.Is(err, service.ErrProductSettingLocked):
+		response.FailStatus(c, http.StatusBadRequest, 400, err.Error())
+	default:
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to save product configuration")
+	}
 }
