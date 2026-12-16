@@ -215,3 +215,28 @@ stored branding fields must pass validation. SQLite migration tests exist;
 equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
 
 User setup: [Client Builder](../github-build/README.md).
+
+
+### Product configuration storage
+
+Schema 288 adds `product_settings` for explicitly saved product overrides.
+Startup resolves a supported setting as saved override, environment, then
+the bundled (or operator-supplied) YAML configuration. No baseline is imported
+into the database. Standalone deployment-managed ID, relay and API endpoints
+ignore saved overrides. The administrator-only
+`GET /api/admin/config/product_settings` reports active and desired values,
+their sources, fallback, lock and restart-pending state for the catalog.
+Infrastructure and secrets are excluded. Existing endpoints are unchanged.
+
+The initial catalog includes panel title, web client availability, connection
+and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
+thresholds and API session lifetime. Native policy, LDAP, proxy, OAuth and
+gateway editing are separate follow-up work. There is deliberately no HTTP
+write endpoint until re-authentication, audit and restart handling are wired.
+
+For local recovery, remove an override with
+`/app/apimain reset-product-setting app.require-admin-mfa` (or explicitly
+`reset-product-setting all`) in the API container working directory, then
+restart the API. Reset restores the current deployment fallback; it never
+writes or changes deployment secrets. Invalid stored settings prevent API
+startup; the recovery command does not apply saved overrides.
