@@ -41,13 +41,6 @@ func (us *UserService) InfoByEmail(email string) *model.User {
 	return u
 }
 
-// InfoByOpenid openid
-func (us *UserService) InfoByOpenid(openid string) *model.User {
-	u := &model.User{}
-	DB.Where("openid = ?", openid).First(u)
-	return u
-}
-
 // InfoByUsernamePassword 
 func (us *UserService) InfoByUsernamePassword(username, password string) *model.User {
 	if Config.Ldap.Enable {
@@ -177,13 +170,6 @@ func (us *UserService) ListByGroupId(groupId, page, pageSize uint) (res *model.U
 		tx.Where("group_id = ?", groupId)
 	})
 	return
-}
-
-// ListIdsByGroupId idid
-func (us *UserService) ListIdsByGroupId(groupId uint) (ids []uint) {
-	DB.Model(&model.User{}).Where("group_id = ?", groupId).Pluck("id", &ids)
-	return ids
-
 }
 
 // ListIdAndNameByGroupId idid
@@ -365,11 +351,6 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 		}
 		return tx.Model(current).Update("status", status).Error
 	})
-}
-
-// FlushToken token
-func (us *UserService) FlushToken(u *model.User) error {
-	return DB.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
 }
 
 // FlushTokenByUuid token
@@ -589,12 +570,6 @@ func (us *UserService) GenerateUsernameByOauth(name string) string {
 	return name
 }
 
-// UserThirdsByUserId
-func (us *UserService) UserThirdsByUserId(userId uint) (res []*model.UserThird) {
-	res, _ = us.UserThirdsByUserIdChecked(userId)
-	return res
-}
-
 func (us *UserService) UserThirdsByUserIdChecked(userId uint) ([]*model.UserThird, error) {
 	res := make([]*model.UserThird, 0)
 	err := DB.Where("user_id = ?", userId).Find(&res).Error
@@ -614,29 +589,6 @@ func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId 
 	return llog.UserId
 }
 
-// IsPasswordEmptyById idпјЊ
-func (us *UserService) IsPasswordEmptyById(id uint) bool {
-	u := &model.User{}
-	if DB.Where("id = ?", id).First(u).Error != nil {
-		return false
-	}
-	return u.Password == ""
-}
-
-// IsPasswordEmptyByUsername idпјЊ
-func (us *UserService) IsPasswordEmptyByUsername(username string) bool {
-	u := &model.User{}
-	if DB.Where("username = ?", username).First(u).Error != nil {
-		return false
-	}
-	return u.Password == ""
-}
-
-// IsPasswordEmptyByUser пјЊ
-func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
-	return us.IsPasswordEmptyById(u.Id)
-}
-
 // Register , nil
 func (us *UserService) Register(username string, email string, password string, status model.StatusCode) *model.User {
 	u := &model.User{
@@ -651,11 +603,6 @@ func (us *UserService) Register(username string, email string, password string, 
 		return nil
 	}
 	return u
-}
-
-func (us *UserService) TokenList(page uint, size uint, f func(tx *gorm.DB)) *model.UserTokenList {
-	res, _ := us.TokenListChecked(page, size, f)
-	return res
 }
 
 // TokenListChecked reports database failures without exposing token secrets.
@@ -691,13 +638,6 @@ func (us *UserService) formatUsername(username string) string {
 	username = strings.ReplaceAll(username, " ", "")
 	username = strings.ToLower(username)
 	return username
-}
-
-// Helper functions, getUserCount
-func (us *UserService) getUserCount() int64 {
-	var count int64
-	DB.Model(&model.User{}).Count(&count)
-	return count
 }
 
 type adminCounts struct {
@@ -787,8 +727,4 @@ func (us *UserService) IsUsernameExistsLocal(username string) bool {
 	u := &model.User{}
 	DB.Where("username = ?", username).First(u)
 	return u.Id != 0
-}
-
-func (us *UserService) IsEmailExistsLdap(email string) bool {
-	return AllService.LdapService.IsEmailExists(email)
 }
