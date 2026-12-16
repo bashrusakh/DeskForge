@@ -225,6 +225,119 @@ pub async fn listen_signal() -> Result<()> {
     unreachable!();
 }
 
+// These are transport implementation details, not deployment settings. Keep the
+// existing message/frame limits until the control-plane payload audit is done.
+pub(crate) const WS_HANDSHAKE_TIMEOUT_MS: u64 = 30_000;
+
+pub(crate) async fn accept_websocket<C>(
+    stream: hbb_common::tokio::net::TcpStream,
+    callback: C,
+    buffer_size: usize,
+    timeout_ms: u64,
+) -> ResultType<tokio_tungstenite::WebSocketStream<hbb_common::tokio::net::TcpStream>>
+where
+    C: tokio_tungstenite::tungstenite::handshake::server::Callback + Unpin,
+{
+    let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(64 << 20))
+        .max_frame_size(Some(16 << 20))
+        .read_buffer_size(buffer_size)
+        .write_buffer_size(buffer_size);
+    Ok(hbb_common::timeout(
+        timeout_ms,
+        tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)),
+    )
+    .await??)
+}
+
+#[cfg(test)]
+mod websocket_tests {
+    use super::*;
+    use hbb_common::tokio::{
+        self,
+        io::AsyncWriteExt,
+        net::{TcpListener, TcpStream},
+        time::error::Elapsed,
+    };
+    use tokio_tungstenite::{
+        client_async,
+        tungstenite::{
+            handshake::server::{Request, Response},
+            http::HeaderValue,
+        },
+    };
+
+    async fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        (server, client)
+    }
+
+    #[tokio::test]
+    async fn websocket_upgrade_preserves_callback_and_limits() {
+        for buffer in [8 * 1024, 64 * 1024] {
+            let (server, client) = pair().await;
+            let callback = |_: &Request, mut response: Response| {
+                response
+                    .headers_mut()
+                    .insert("x-test-callback", HeaderValue::from_static("ok"));
+                Ok(response)
+            };
+            let (accepted, connected) = tokio::join!(
+                accept_websocket(server, callback, buffer, 5_000),
+                client_async("ws://localhost/", client)
+            );
+            let ws = accepted.unwrap();
+            let (_, response) = connected.unwrap();
+            assert_eq!(response.headers()["x-test-callback"], "ok");
+            let config = ws.get_config();
+            assert_eq!(config.read_buffer_size, buffer);
+            assert_eq!(config.write_buffer_size, buffer);
+            assert_eq!(config.max_message_size, Some(64 << 20));
+            assert_eq!(config.max_frame_size, Some(16 << 20));
+        }
+    }
+
+    #[tokio::test]
+    async fn incomplete_websocket_upgrade_times_out() {
+        let (server, _client) = pair().await;
+        let err = accept_websocket(
+            server,
+            |_: &Request, response: Response| Ok(response),
+            8192,
+            20,
+        )
+        .await
+        .err()
+        .expect("incomplete upgrade must fail");
+        assert!(err.downcast_ref::<Elapsed>().is_some());
+    }
+
+    #[tokio::test]
+    async fn malformed_websocket_upgrade_is_rejected() {
+        let (server, mut client) = pair().await;
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let err = accept_websocket(
+            server,
+            |_: &Request, response: Response| Ok(response),
+            8192,
+            5_000,
+        )
+        .await
+        .err()
+        .expect("invalid upgrade must fail");
+        assert!(err
+            .downcast_ref::<tokio_tungstenite::tungstenite::Error>()
+            .is_some());
+    }
+}
+
 #[cfg(test)]
 mod signing_key_tests {
     use super::*;
