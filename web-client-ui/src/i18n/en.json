@@ -87,6 +87,16 @@
   "ChannelsHelp": {
     "One": "The toolbar mute only silences local playback; these switches ask the peer to stop the channel."
   },
+  "CodecPreference": { "One": "Video codec preference" },
+  "CodecAuto": { "One": "Auto" },
+  "CodecPreferenceHelp": { "One": "The peer negotiates the codec; the actual incoming codec is shown below. Unsupported codecs are disabled." },
+  "CodecSecureContext": { "One": "WebCodecs requires a secure browser context (HTTPS). Only software VP9 is available here." },
+  "QualityMonitor": { "One": "Quality monitor" },
+  "IncomingCodec": { "One": "Incoming codec" },
+  "DecodedFps": { "One": "Decoded FPS" },
+  "VideoBitrate": { "One": "Video bitrate" },
+  "NetworkDelay": { "One": "Network delay" },
+  "TargetBitrate": { "One": "Target bitrate" },
   "SessionInfo": { "One": "Session info" },
   "DecodePath": { "One": "Decode path" },
   "DecodePathWebCodecs": { "One": "WebCodecs" },

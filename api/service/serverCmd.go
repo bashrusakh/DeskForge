@@ -13,12 +13,6 @@ import (
 
 type ServerCmdService struct{}
 
-// List
-func (is *ServerCmdService) List(page, pageSize uint) *model.ServerCmdList {
-	res, _ := is.ListChecked(page, pageSize)
-	return res
-}
-
 func (is *ServerCmdService) ListChecked(page, pageSize uint) (*model.ServerCmdList, error) {
 	res := &model.ServerCmdList{ServerCmds: []*model.ServerCmd{}}
 	res.Page = int64(page)
@@ -203,20 +197,6 @@ func sendServerCommand(port int, cmd string, dial serverCommandDial) (string, er
 		if err != nil {
 			return "", fmt.Errorf("connect to server command port: %w", err)
 		}
-	}
-	defer conn.Close()
-	return exchangeServerCommand(conn, cmd, serverCommandTimeout)
-}
-
-// SendSocketCmd sends a command on the specified loopback address family.
-func (is *ServerCmdService) SendSocketCmd(ty string, port int, cmd string) (string, error) {
-	network, addr := "tcp6", "[::1]"
-	if ty == "v4" {
-		network, addr = "tcp4", "127.0.0.1"
-	}
-	conn, err := net.DialTimeout(network, fmt.Sprintf("%s:%d", addr, port), serverCommandTimeout)
-	if err != nil {
-		return "", fmt.Errorf("connect to server command port: %w", err)
 	}
 	defer conn.Close()
 	return exchangeServerCommand(conn, cmd, serverCommandTimeout)

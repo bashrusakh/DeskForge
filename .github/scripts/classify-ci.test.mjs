@@ -135,7 +135,7 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
   const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
   assert.ok(docker);
   assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, web-client-ui, rust]'));
-  assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main')"));
+  assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta))"));
   for (const job of ['changes', 'go']) {
     assert.ok(docker.includes("needs." + job + ".result == 'success'"));
   }
@@ -200,15 +200,45 @@ test('superseded release skips both native builds and publish, never accepts fai
 test('latest-wins release concurrency includes explicit main-only manual publish', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const release = "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main'";
+  const betaRelease = "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)";
   assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + release + ") }}"));
   assert.ok(workflow.includes("(" + release + ") && 'publish-main' || github.run_id"));
   assert.ok(workflow.includes('type: boolean\n        default: false'));
-  assert.ok(workflow.includes("inputs.publish && github.ref != 'refs/heads/main'"));
+  assert.ok(workflow.includes('beta:\n        description: Build and publish a beta image from this branch'));
+  assert.ok(workflow.includes("inputs.publish && !inputs.beta && github.ref != 'refs/heads/main'"));
   for (const job of ['publish-image-platform', 'publish-image', 'publish-verdict']) {
     const block = workflow.split('\n  ' + job + ':\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
-    assert.ok(block?.includes(release));
+    assert.ok(block?.includes(betaRelease));
   }
-  assert.ok(workflow.includes('RELEASE: ${{ ' + release + ' }}'));
+  assert.ok(workflow.includes('RELEASE: ${{ ' + betaRelease + ' }}'));
+});
+
+
+test('ambiguous publication inputs are rejected by the changes job', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const changes = workflow.split('\n  changes:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(changes);
+  const guard = changes.split('\n      - ').find(step => step.startsWith('name: Reject ambiguous publication inputs'));
+  assert.ok(guard, 'ambiguous publication guard exists in the changes job');
+  assert.ok(guard.includes("if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.beta }}"));
+  assert.ok(guard.includes('run: exit 1'));
+});
+
+
+test('tag promotion is serialized across branches without serializing native builds', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const publish = workflow.split('\n  publish-image:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const platform = workflow.split('\n  publish-image-platform:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(publish);
+  assert.ok(platform);
+  // Beta and main promotions write shared tags, so promotion and its digest verification must not interleave.
+  assert.ok(publish.includes('group: publish-ghcr-promotion'));
+  // queue: max keeps pending promotions instead of dropping them.
+  assert.ok(publish.includes('queue: max'));
+  assert.ok(!/^[ \t]+cancel-in-progress:/m.test(publish));
+  // Native platform builds stay parallel: no shared promotion concurrency on the build job.
+  assert.ok(!platform.includes('publish-ghcr-promotion'));
+  assert.ok(!/^[ \t]+concurrency:/m.test(platform));
 });
 
 
@@ -292,16 +322,16 @@ test('native action uses an explicit sccache input, not workflow-only vars', () 
   assert.ok(workflow.includes("vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"));
 });
 
-test('SQLx uses generated offline metadata and validates against the canonical schema', () => {
+test('SQLx uses runtime queries without offline metadata or a dummy database', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
-  const data = JSON.parse(readFileSync(new URL('../../server/sqlx-data.json', import.meta.url), 'utf8'));
-  assert.equal(data.db, 'SQLite');
-  assert.ok(Object.keys(data).length > 1);
-  assert.ok(workflow.includes('cargo sqlx prepare --check -- --all-targets --locked'));
-  assert.ok(workflow.includes("SQLX_OFFLINE: 'true'"));
-  assert.ok(docker.includes('ENV SQLX_OFFLINE=true'));
-  assert.ok(!docker.includes('DATABASE_URL=sqlite:///tmp/dummy.db'));
+  // database.rs includes the canonical schema, so it must reach the Docker build.
+  assert.ok(docker.includes('COPY server/schema.sql ./'));
+  assert.ok(!docker.includes('sqlx-data.json'));
+  assert.ok(!docker.includes('SQLX_OFFLINE'));
+  assert.ok(!docker.includes('DATABASE_URL'));
+  assert.ok(!workflow.includes('SQLX_OFFLINE'));
+  assert.ok(!workflow.includes('cargo sqlx prepare'));
   assert.ok(!workflow.includes('SQLX_DATA_BEGIN'));
 });
 

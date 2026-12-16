@@ -60,6 +60,7 @@ pub mod rx_probe;
 pub mod stream;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
+#[cfg(feature = "client")]
 pub mod websocket;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub use rustls_platform_verifier;
@@ -69,9 +70,9 @@ pub mod tls;
 pub mod verifier;
 pub use async_recursion;
 pub use libloading;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "client"))]
 pub use users;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "client"))]
 pub use x11;
 
 pub type SessionID = uuid::Uuid;

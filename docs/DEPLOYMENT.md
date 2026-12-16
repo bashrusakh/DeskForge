@@ -7,13 +7,31 @@ Variable defaults are in [`.env.example`](../.env.example).
 Run the [installer](../README.md#quick-start) with Docker access. It creates
 missing files in `/opt/stacks/deskforge` (override with `DESKFORGE_INSTALL_DIR`),
 generates independent JWT and secret-encryption keys, and starts the published image.
-Existing configuration values and permissions are preserved. On a rerun, the installer
-reuses the project name and ordered Compose files recorded by existing containers.
-Without containers it uses normal Compose discovery (including overrides), or the
-standalone file if it is the only base file. When both variants exist, specify
-`COMPOSE_FILE` explicitly; ambiguous existing deployments require a manual update.
-Fresh installs enable the
-WebSocket gateway and administrator 2FA.
+Existing configuration values and permissions are preserved. The installer selects the
+Compose configuration in this order:
+
+1. Labels of existing `rustdesk` containers (including stopped containers) take
+   precedence over `COMPOSE_FILE`. The installer reuses the recorded project
+   name, ordered Compose files (`com.docker.compose.project.config_files`) and
+   project directory (`com.docker.compose.project.working_dir`). Matching is by
+   directory identity, so symlinks and alternate paths to the install directory
+   reuse the same deployment.
+2. Without a matching container, an explicit `COMPOSE_FILE` set in the shell
+   environment or assigned in `.env` is handled by Compose. The shell environment
+   takes precedence over `.env`, and Compose's own path-list syntax applies.
+3. Without `COMPOSE_FILE`, the installer uses Compose's normal discovery,
+   including `compose.override.yaml`, or selects `compose.standalone.yaml` when
+   it is the only base file.
+4. The installer refuses to start when auto-discovery finds both a standard base
+   file (`compose.yaml`, `compose.yml`, `docker-compose.yaml` or
+   `docker-compose.yml`) and `compose.standalone.yaml` (set `COMPOSE_FILE` to
+   select), when existing deployment configuration (`.env` with `data/` or a
+   `DESKFORGE_DOMAIN` assignment) has no Compose files, or when existing
+   containers record multiple or incomplete deployments (update manually). With
+   no `COMPOSE_FILE` and no Compose files, a fresh install downloads the standard
+   `compose.yaml`.
+
+Fresh installs enable the WebSocket gateway and administrator 2FA.
 
 The default admin panel is `http://<host>:21114/admin/`. Sign in as `admin`
 using the generated password from the container log:
@@ -242,9 +260,10 @@ Compose changes separately. After a successful installer rerun, missing keys
 from the current `.env.example` are appended to `.env` as comments only.
 Existing active and commented keys are not replaced or activated. A private
 mode-600 `.env.bak.*` copy is created only when options are added. If the
-template cannot be downloaded or the file cannot be safely updated, the
-installer reports that synchronization was skipped. Linked `.env` files are
-not rewritten.
+template cannot be downloaded or `.env` cannot be safely inspected or updated,
+the installer reports that synchronization could not complete and existing
+values remain unchanged; symlinked or hardlinked `.env` files are skipped
+without changes.
 For a fixed image version, use a published `sha-<full commit SHA>` tag instead of `latest`.
 
 For rollback after a database migration, stop the new deployment and restore the

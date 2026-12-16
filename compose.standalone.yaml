@@ -31,4 +31,8 @@ services:
       - rdgen-data:/rdgen-data
     networks:
       - rustdesk-net
+    # The API drains in-flight requests for up to 30s on SIGTERM
+    # (api/http/run.go). Docker's default 10s stop timeout would SIGKILL it
+    # first; s6-rc itself waits without a kill timeout, so this is the bound.
+    stop_grace_period: 40s
     restart: unless-stopped

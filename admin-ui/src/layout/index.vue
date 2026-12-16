@@ -12,7 +12,7 @@
           <g-header></g-header>
         </el-header>
 
-        <el-main class="app-main">
+        <el-main class="app-main" :class="{ 'app-main--dashboard': route.name === 'DashboardHome' }">
           <admin-mfa-warning />
           <router-view v-slot="{ Component }">
             <transition mode="out-in" name="el-fade-in-linear">
@@ -59,6 +59,7 @@
 
 <style lang="scss" scoped>
 .app-shell {
+  --app-header-height: 64px;
   min-height: 100vh;
   background: transparent;
 }
@@ -67,7 +68,7 @@
   position: sticky;
   top: 0;
   z-index: 20;
-  height: 64px;
+  height: var(--app-header-height);
   border-bottom: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-bg) 84%, transparent);
   color: var(--color-text);
@@ -101,13 +102,18 @@
   min-width: 0;
 }
 
+// Element Plus el-main otherwise creates a separate overflow ancestor.
+.app-main--dashboard {
+  overflow: visible;
+}
+
 @media (max-width: 768px) {
   .app-left {
     display: none;
   }
 
-  .app-header {
-    height: 58px;
+  .app-shell {
+    --app-header-height: 58px;
   }
 
   .app-main {
