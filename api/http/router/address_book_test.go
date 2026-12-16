@@ -93,7 +93,9 @@ func TestModernAddressBooksWithObsoleteConfiguration(t *testing.T) {
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
 	service.DB, service.Config, service.Jwt = db, &global.Config, global.Jwt
 	service.AllService = &service.Service{
-		UserService: &service.UserService{}, AddressBookService: &service.AddressBookService{}, TagService: &service.TagService{},
+		UserService:        &service.UserService{},
+		AddressBookService: &service.AddressBookService{},
+		TagService:         &service.TagService{},
 	}
 	token := func(user *model.User) string {
 		t.Helper()
