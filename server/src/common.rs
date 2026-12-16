@@ -102,11 +102,7 @@ pub fn get_arg_or(name: &str, default: String) -> String {
 
 // Preserve CLI/INI and existing hyphenated environment names. The portable
 // underscore spellings are fallbacks for the documented deployment options.
-fn resolve_arg(
-    name: &str,
-    default: String,
-    lookup: impl Fn(&str) -> Option<String>,
-) -> String {
+fn resolve_arg(name: &str, default: String, lookup: impl Fn(&str) -> Option<String>) -> String {
     let canonical = arg_name(name);
     let alias = match canonical.as_str() {
         "RELAY-SERVERS" => Some("RELAY_SERVERS"),
@@ -127,7 +123,11 @@ mod arg_env_tests {
     fn portable_env_aliases_preserve_canonical_precedence() {
         for (name, canonical, alias) in [
             ("relay-servers", "RELAY-SERVERS", "RELAY_SERVERS"),
-            ("rendezvous-servers", "RENDEZVOUS-SERVERS", "RENDEZVOUS_SERVERS"),
+            (
+                "rendezvous-servers",
+                "RENDEZVOUS-SERVERS",
+                "RENDEZVOUS_SERVERS",
+            ),
             ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
         ] {
             let from_alias = resolve_arg(name, "default".into(), |key| {
