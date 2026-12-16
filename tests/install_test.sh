@@ -34,6 +34,7 @@ esac
 case "${1:-}" in
     ps)
         shift
+        has_all=0
         has_service=0
         want_service=
         has_working_dir=0
@@ -52,16 +53,47 @@ case "${1:-}" in
                     exit 1 ;;
             esac
         }
+        validate_format() {
+            PS_FORMAT=$format awk '
+                BEGIN {
+                    fmt = ENVIRON["PS_FORMAT"]
+                    while (match(fmt, /\{\{\.Label "[^"]*"\}\}/)) {
+                        token = substr(fmt, RSTART, RLENGTH)
+                        name = substr(token, 11, length(token) - 13)
+                        if (name != "com.docker.compose.service" &&
+                            name != "com.docker.compose.project.working_dir" &&
+                            name != "com.docker.compose.project" &&
+                            name != "com.docker.compose.project.config_files") {
+                            printf "docker stub: unsupported ps format label: %s\n", name > "/dev/stderr"
+                            exit 1
+                        }
+                        fmt = substr(fmt, 1, RSTART - 1) substr(fmt, RSTART + RLENGTH)
+                    }
+                    if (index(fmt, "{{")) {
+                        printf "docker stub: unsupported ps format template: %s\n", ENVIRON["PS_FORMAT"] > "/dev/stderr"
+                        exit 1
+                    }
+                }
+            '
+        }
         while [ "$#" -gt 0 ]; do
             case "$1" in
-                -a|--all) shift ;;
-                --filter|-f) apply_filter "$2"; shift 2 ;;
+                -a|--all) has_all=1; shift ;;
+                --filter|-f)
+                    [ "$#" -ge 2 ] || { printf 'docker stub: %s requires a filter\n' "$1" >&2; exit 1; }
+                    apply_filter "$2"; shift 2 ;;
                 --filter=*) apply_filter "${1#--filter=}"; shift ;;
-                --format) format=$2; shift 2 ;;
+                --format)
+                    [ "$#" -ge 2 ] || { printf 'docker stub: --format requires a template\n' >&2; exit 1; }
+                    format=$2; shift 2 ;;
                 --format=*) format=${1#--format=}; shift ;;
-                *) shift ;;
+                *)
+                    printf 'docker stub: unsupported ps argument: %s\n' "$1" >&2
+                    exit 1 ;;
             esac
         done
+        validate_format || exit 1
+        [ "$has_all" = 1 ] || exit 0
         if [ -n "${DEPLOYMENT_LABELS:-}" ]; then
             printf '%s\n' "$DEPLOYMENT_LABELS" |
             while IFS='|' read -r f_service f_working_dir f_project f_config_files; do
@@ -497,4 +529,12 @@ reject "$D"
 [ ! -e "$D/compose.yaml" ]
 no_start
 echo 'PASS standalone, override, existing project and ambiguous deployment selection'
+
+# The docker ps stub requires -a for fixtures and rejects unsupported forms.
+labels='rustdesk|/tmp/project|project|/tmp/project/compose.yaml'
+[ -z "$(DEPLOYMENT_LABELS="$labels" "$TMP/bin/docker" ps --format '{{.Label "com.docker.compose.service"}}')" ]
+[ "$(DEPLOYMENT_LABELS="$labels" "$TMP/bin/docker" ps -a --format '{{.Label "com.docker.compose.service"}}')" = rustdesk ]
+if DEPLOYMENT_LABELS="$labels" "$TMP/bin/docker" ps -a --unsupported >/dev/null 2>"$TMP/stub-error"; then exit 1; fi
+grep -Fq 'unsupported ps argument: --unsupported' "$TMP/stub-error"
+if "$TMP/bin/docker" ps -a --format '{{.Names}}' >/dev/null 2>&1; then exit 1; fi
 if [ -z "$REAL_DOCKER" ]; then echo 'NOTE: Compose parsing stubbed; real CLI unavailable'; fi
