@@ -4646,7 +4646,7 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
-                        "description": "Heartbeat status: online, offline, unknown",
+                        "description": "HBBS presence state: online, offline, unknown",
                         "name": "presence",
                         "in": "query"
                     },
@@ -5922,7 +5922,7 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
-                        "description": "Heartbeat status: online, offline, unknown",
+                        "description": "HBBS presence state: online, offline, unknown",
                         "name": "presence",
                         "in": "query"
                     },
@@ -9814,11 +9814,19 @@ const docTemplateadmin = `{
                     "description": "Guid is the derived HBBS registration GUID in canonical 32-character\nlower-case hex. It stays NULL until the projection reconciles the row.\nA pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL\nand MySQL all allow multiple NULLs under a unique index but not multiple\nempty strings.",
                     "type": "string"
                 },
+                "hbbs_online": {
+                    "description": "HbbsOnline is the registration's online state in the last complete\nHBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it\nis the device presence (see PeerPresenceAt), never API HTTP activity.",
+                    "type": "boolean"
+                },
                 "hostname": {
                     "type": "string"
                 },
                 "id": {
                     "type": "string"
+                },
+                "last_hbbs_seen": {
+                    "description": "LastHbbsSeen is the HBBS registration last_seen (unix seconds): when\nHBBS last accepted a registration from the device, 0 when unknown or\ngone. It is a derived diagnostic, not the freshness source.",
+                    "type": "integer"
                 },
                 "last_online_ip": {
                     "type": "string"
@@ -9837,6 +9845,10 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "os": {
+                    "type": "string"
+                },
+                "presence": {
+                    "description": "Presence is the computed presence state of this row at the list\nsnapshot. It is not persisted; see the PeerPresence* values.",
                     "type": "string"
                 },
                 "quarantine_reason": {

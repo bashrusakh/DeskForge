@@ -1230,10 +1230,22 @@ definitions:
           and MySQL all allow multiple NULLs under a unique index but not multiple
           empty strings.
         type: string
+      hbbs_online:
+        description: |-
+          HbbsOnline is the registration's online state in the last complete
+          HBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it
+          is the device presence (see PeerPresenceAt), never API HTTP activity.
+        type: boolean
       hostname:
         type: string
       id:
         type: string
+      last_hbbs_seen:
+        description: |-
+          LastHbbsSeen is the HBBS registration last_seen (unix seconds): when
+          HBBS last accepted a registration from the device, 0 when unknown or
+          gone. It is a derived diagnostic, not the freshness source.
+        type: integer
       last_online_ip:
         type: string
       last_online_time:
@@ -1249,6 +1261,11 @@ definitions:
       memory:
         type: string
       os:
+        type: string
+      presence:
+        description: |-
+          Presence is the computed presence state of this row at the list
+          snapshot. It is not persisted; see the PeerPresence* values.
         type: string
       quarantine_reason:
         description: |-
@@ -4582,7 +4599,7 @@ paths:
         in: query
         name: time_ago
         type: integer
-      - description: 'Heartbeat status: online, offline, unknown'
+      - description: 'HBBS presence state: online, offline, unknown'
         in: query
         name: presence
         type: string
@@ -5346,7 +5363,7 @@ paths:
         in: query
         name: time_ago
         type: integer
-      - description: 'Heartbeat status: online, offline, unknown'
+      - description: 'HBBS presence state: online, offline, unknown'
         in: query
         name: presence
         type: string
