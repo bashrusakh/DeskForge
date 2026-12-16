@@ -502,9 +502,9 @@ during upgrades.
   `/data/id_ed25519.pub`.
 - Configure OAuth/OIDC providers in the admin panel. The historical
   `RUSTDESK_API_OAUTH_*` environment entries are not supported.
-- Redis/cache environment settings were not loaded by the bundled YAML
-  configuration and are not advertised as deployment options. This does not
-  remove existing custom YAML configuration support.
+- Legacy `oss`, `cache`, and `redis` YAML sections are ignored; remove them from
+  custom configuration files. Local PNG uploads continue to use persistent
+  `data/uploads`; existing files and valid external branding URLs are unchanged.
 - `SECRET_ENCRYPTION_KEY`: required for new non-empty secret writes and secret-bearing
   Custom Builder operations and TOTP enrollment; without it those writes are rejected, not stored in
   plaintext. Existing plaintext rows remain readable and are encrypted when saved again

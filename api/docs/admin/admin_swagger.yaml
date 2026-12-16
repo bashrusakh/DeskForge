@@ -3062,49 +3062,6 @@ paths:
       - token: []
       tags:
       - ""
-  /admin/file/notify:
-    post:
-      consumes:
-      - multipart/form-data
-      description: Authenticated upload callback used after the object-storage provider
-        verifies the request.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/response.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.Response'
-      security:
-      - token: []
-      summary: Confirm an uploaded file
-      tags:
-      - File
-  /admin/file/oss_token:
-    get:
-      consumes:
-      - application/json
-      description: ossToken
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/response.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.Response'
-      security:
-      - token: []
-      summary: ossToken
-      tags:
-      - ""
   /admin/file/upload:
     post:
       consumes:
