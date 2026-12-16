@@ -527,6 +527,8 @@ non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
+Schema 301 adds the access-policy tables `access_policies` (singleton row id 1; `unassigned` is `any`, `logged_in` or `admin_only`), `user_group_rules` (directional `from_group_id` -> `to_group_id` grant, unique per pair; the row's existence grants and there is no allow/deny flag) and `device_group_grants` (a `user` or `group` grantee of one device group, unique per group/type/id). It is a table addition only with no data transform, and it does not create the singleton row: an absent or empty `unassigned` value means uninitialized and fails closed (unassigned devices are denied) until a later package initializes it from the actual MUST_LOGIN value. Deleting a user group, device group or user does not cascade to its rules or grants; grant cleanup is owned by the later grant-management package. The 300 and 299 migrations below are not rerun by it.
+
 Schema 299 adds the HBBS registration status projection `peers.hbbs_status` (NULL unknown, 0 enabled, 1 disabled) and `peers.hbbs_status_at` (the unix second it was confirmed), plus the derived HBBS presence fields and the presence snapshot singleton table; it is an addition only with no data transform, and old rows stay unknown until the next projection sync. The 298 migration below is not rerun by it.
 
 Schema 298 adds the `server_audits` table for server-observed audit; it is a new table only with no data transform (see [Server-observed audit](#server-observed-audit)). The 297, 296 and 295 migrations below are not rerun by it.

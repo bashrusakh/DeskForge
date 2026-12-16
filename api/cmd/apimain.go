@@ -26,6 +26,13 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 301 adds the access policy schema for the ACL matrix: the AccessPolicy
+// singleton (row 1), the directional UserGroupRule and the DeviceGroupGrant. It
+// is a table addition only with no data transform, and it does not create the
+// policy row: the row is initialized later from the actual MUST_LOGIN value,
+// and an absent or empty AccessPolicy.Unassigned means uninitialized, which the
+// evaluator treats as fail-closed for unassigned devices. The 300 and 299
+// migrations below are not rerun by it.
 // 299 adds the HBBS registration status projection to Peer (HbbsStatus,
 // HbbsStatusAt) and the derived HBBS presence fields (HbbsOnline, LastHbbsSeen)
 // with the PresenceSnapshot singleton table: the status marker the device
@@ -108,7 +115,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 299
+	DatabaseVersion                         = 301
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
@@ -804,6 +811,9 @@ func Migrate(version uint) error {
 			&model.AddressBookCollectionRule{},
 			&model.ServerCmd{},
 			&model.DeviceGroup{},
+			&model.AccessPolicy{},
+			&model.UserGroupRule{},
+			&model.DeviceGroupGrant{},
 			&model.CustomBuild{},
 			&model.CustomPreset{},
 			&model.GithubBuildConfig{},
