@@ -71,7 +71,7 @@ product_api() {
   docker exec "$proxy" curl -fsS --max-time 5 -H "api-token: $token" \
     -H 'Content-Type: application/json' "$@" \
     "http://127.0.0.1:21114/api/admin/config/product_settings$path" |
-    jq -ce 'select(.code == 0) | .data'
+    jq -c 'if .code == 0 then .data else error("product settings API rejected request") end'
 }
 native_pid() {
   docker exec "$proxy" /command/s6-svstat -o pid "/run/service/$1"

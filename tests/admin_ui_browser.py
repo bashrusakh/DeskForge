@@ -436,7 +436,7 @@ def verify_product_settings(browser):
             route.fulfill(json={"code": 0, "data": None})
 
         context.route("**/api/admin/**", mock_sidebar_api)
-        context.route("**/api/admin/config/product_settings**", settings_api)
+        context.route(re.compile(r"/api/admin/config/product_settings(?:/[^?]*)?(?:\?.*)?$"), settings_api)
         context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
         page = context.new_page()
         pageerrors = []
@@ -458,14 +458,14 @@ def verify_product_settings(browser):
         require(writes[-1] == ("/save", {"name": "admin.title", "value": "Changed title"}), "unexpected saved setting")
         expect(apply).to_be_enabled()
         row.get_by_role("button", name="Reset", exact=True).click()
-        page.locator(".el-message-box").get_by_role("button", name="OK", exact=True).click()
+        page.locator(".el-message-box__btns .el-button--primary").click()
         expect(title).to_have_value("DeskForge")
         expect(apply).to_be_disabled()
         title.fill("New title")
         row.get_by_role("button", name="Save", exact=True).click()
         expect(apply).to_be_enabled()
         apply.click()
-        page.locator(".el-message-box").get_by_role("button", name="OK", exact=True).click()
+        page.locator(".el-message-box__btns .el-button--primary").click()
         expect(editor).to_contain_text("API restarted and saved settings are active.")
         expect(apply).to_be_disabled()
         denied[0] = True
