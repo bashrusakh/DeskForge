@@ -1453,7 +1453,7 @@ version = "1.1.14"
 dependencies = [
  "async-speed-limit",
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "clap 4.6.10",
  "dns-lookup",
