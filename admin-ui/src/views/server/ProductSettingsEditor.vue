@@ -6,7 +6,7 @@
       <el-button size="small" :disabled="busy" @click="signInAgain">{{ T('ProductSignInAgain') }}</el-button>
     </el-alert>
     <div v-if="loading && !snapshot" role="status">{{ T('DashboardLoading') }}</div>
-    <slot v-if="!snapshot && error" name="public-key" />
+    <slot v-if="!snapshot" name="public-key" />
     <template v-if="snapshot">
       <section class="product-change-bar">
         <div class="product-change-copy">
@@ -79,7 +79,7 @@
                     </div>
                     <div v-if="!rows[field.name].locked && (isDirty(field, rows[field.name], drafts) || rows[field.name].saved || (field.type === 'secret' && rows[field.name].desired))" class="setting-buttons">
                       <el-button v-if="isDirty(field, rows[field.name], drafts)" size="small" type="primary" :disabled="busy || !validDraft(field, drafts[field.name])"
-                                 @click="save(field)">{{ T('Save') }}</el-button>
+                                 @click="save(field, $event)">{{ T('Save') }}</el-button>
                       <el-button v-if="field.type === 'secret' && rows[field.name].desired" size="small" text :disabled="busy"
                                  @click="mutate(field, false, true)">{{ T('ProductSecretClear') }}</el-button>
                       <el-button v-if="rows[field.name].saved" size="small" text :disabled="busy" @click="reset(field)">{{ T('Reset') }}</el-button>
@@ -129,7 +129,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { useUserStore } from '@/store/user'
@@ -259,7 +259,15 @@ async function mutate (field, remove, clear = false) {
     if (alive) fail(e, 'ProductSaveFailed')
   } finally { busy.value = false }
 }
-const save = field => mutate(field, false)
+async function save (field, event) {
+  const group = activeGroup.value
+  const initiatedWithFocus = event?.currentTarget === document.activeElement
+  await mutate(field, false)
+  await nextTick()
+  if (alive && initiatedWithFocus && activeGroup.value === group && document.activeElement === document.body) {
+    document.getElementById('product-' + field.name)?.focus()
+  }
+}
 const reset = field => mutate(field, true)
 
 async function signInAgain () {
