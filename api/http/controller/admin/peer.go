@@ -212,7 +212,7 @@ func (ct *Peer) Delete(c *gin.Context) {
 	}
 	u := service.AllService.PeerService.InfoByRowId(f.RowId)
 	if u.RowId > 0 {
-		err := service.AllService.PeerService.Delete(u)
+		err := service.AllService.PeerService.Delete(u, service.AllService.UserService.CurUser(c))
 		if err == nil {
 			response.Success(c, nil)
 			return
@@ -244,7 +244,7 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.PeerService.BatchDelete(f.RowIds)
+	err := service.AllService.PeerService.BatchDelete(f.RowIds, service.AllService.UserService.CurUser(c))
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

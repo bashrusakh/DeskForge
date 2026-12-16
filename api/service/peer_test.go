@@ -14,7 +14,7 @@ import (
 func newPeerSessionTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := newPeerProjectionDB(t)
-	if err := db.AutoMigrate(&model.UserToken{}); err != nil {
+	if err := db.AutoMigrate(&model.UserToken{}, &model.ServerAudit{}); err != nil {
 		t.Fatalf("migrate user token: %v", err)
 	}
 	previousDB, previousServices := DB, AllService
@@ -57,7 +57,7 @@ func TestRevokeUserDeviceSessions(t *testing.T) {
 	createTestToken(t, db, 1, "own-empty-device", "")
 	createTestToken(t, db, 2, "other-user-same-device", projectionBase64Uuid(40))
 
-	revoked, err := AllService.PeerService.RevokeUserDeviceSessions(peer.RowId, 1)
+	revoked, err := AllService.PeerService.RevokeUserDeviceSessions(peer.RowId, &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"})
 	if err != nil || revoked != 2 {
 		t.Fatalf("revoke = %d, %v; want 2, nil", revoked, err)
 	}
@@ -71,11 +71,11 @@ func TestRevokeUserDeviceSessions(t *testing.T) {
 		t.Fatalf("peer row changed: %+v", saved)
 	}
 
-	again, err := AllService.PeerService.RevokeUserDeviceSessions(peer.RowId, 1)
+	again, err := AllService.PeerService.RevokeUserDeviceSessions(peer.RowId, &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"})
 	if err != nil || again != 0 {
 		t.Fatalf("second revoke = %d, %v; want 0, nil", again, err)
 	}
-	unknown, err := AllService.PeerService.RevokeUserDeviceSessions(peer.RowId+1000, 1)
+	unknown, err := AllService.PeerService.RevokeUserDeviceSessions(peer.RowId+1000, &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"})
 	if err != nil || unknown != 0 {
 		t.Fatalf("unknown row revoke = %d, %v; want 0, nil", unknown, err)
 	}
@@ -93,7 +93,7 @@ func TestRevokeUserDeviceSessionsBatch(t *testing.T) {
 	createTestToken(t, db, 1, "own-unrelated", projectionBase64Uuid(52))
 	createTestToken(t, db, 2, "other-user-a", projectionBase64Uuid(50))
 
-	revoked, err := AllService.PeerService.RevokeUserDeviceSessionsBatch([]uint{peerA.RowId, 9999, peerB.RowId}, 1)
+	revoked, err := AllService.PeerService.RevokeUserDeviceSessionsBatch([]uint{peerA.RowId, 9999, peerB.RowId}, &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"})
 	if err != nil || revoked != 3 {
 		t.Fatalf("batch revoke = %d, %v; want 3, nil", revoked, err)
 	}
@@ -114,7 +114,7 @@ func TestAdminPeerDeleteKeepsUserTokens(t *testing.T) {
 	mustCreatePeer(t, db, peer)
 	createTestToken(t, db, 1, "keep-on-single-delete", peer.Uuid)
 
-	if err := AllService.PeerService.Delete(peer); err != nil {
+	if err := AllService.PeerService.Delete(peer, nil); err != nil {
 		t.Fatalf("delete peer: %v", err)
 	}
 	var peers int64
@@ -135,7 +135,7 @@ func TestAdminPeerDeleteKeepsUserTokens(t *testing.T) {
 	createTestToken(t, db, 1, "keep-on-batch-delete-1", first.Uuid)
 	createTestToken(t, db, 2, "keep-on-batch-delete-2", second.Uuid)
 
-	if err := AllService.PeerService.BatchDelete([]uint{first.RowId, second.RowId}); err != nil {
+	if err := AllService.PeerService.BatchDelete([]uint{first.RowId, second.RowId}, nil); err != nil {
 		t.Fatalf("batch delete peers: %v", err)
 	}
 	if err := db.Model(&model.Peer{}).Count(&peers).Error; err != nil {

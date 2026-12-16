@@ -31,14 +31,14 @@ func newMyPeerTest(t *testing.T) (*gorm.DB, *model.User) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Peer{}, &model.UserToken{}); err != nil {
+	if err := db.AutoMigrate(&model.Peer{}, &model.UserToken{}, &model.ServerAudit{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousServices := service.DB, service.AllService
 	service.DB = db
 	service.AllService = &service.Service{UserService: &service.UserService{}, PeerService: &service.PeerService{}}
 	t.Cleanup(func() { service.DB, service.AllService = previousDB, previousServices })
-	return db, &model.User{IdModel: model.IdModel{Id: 1}}
+	return db, &model.User{IdModel: model.IdModel{Id: 1}, Username: "caller"}
 }
 
 func deviceUuidBytes(seed byte) []byte {

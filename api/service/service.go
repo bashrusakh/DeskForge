@@ -1,12 +1,12 @@
-﻿package service
+package service
 
 import (
+	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
 	"rustdesk-server/api/model"
-	log "github.com/sirupsen/logrus"
-	"gorm.io/gorm"
 )
 
 type Service struct {
@@ -20,6 +20,7 @@ type Service struct {
 	*OauthService
 	*LoginLogService
 	*AuditService
+	*ServerAuditService
 	*ShareRecordService
 	*ServerCmdService
 	*LdapService

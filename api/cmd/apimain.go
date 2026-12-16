@@ -29,6 +29,13 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 291 adds the server-observed audit table (ServerAudit):
+// what a trusted server process actually did, with the operator snapshot, the
+// object identity at event time, the observed result and a bounded context.
+// It is a new table only with no data transform; the client-reported audit
+// tables are unchanged. The 290 audit correlation columns below stay as
+// described.
+//
 // DatabaseVersion 290 adds audit correlation and deduplication columns to
 // AuditConn and AuditFile: RegistrationGuid (the HBBS registration GUID the
 // client report was correlated with at write time; NULL on rows created before
@@ -98,7 +105,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 290
+	DatabaseVersion                         = 291
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	peerProjectionMigrationVersion          = 288
@@ -705,6 +712,7 @@ func Migrate(version uint) error {
 			&model.ShareRecord{},
 			&model.AuditConn{},
 			&model.AuditFile{},
+			&model.ServerAudit{},
 			&model.AddressBookCollection{},
 			&model.AddressBookCollectionRule{},
 			&model.ServerCmd{},

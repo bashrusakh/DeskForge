@@ -209,12 +209,18 @@ func (us *UserService) Logout(u *model.User, token string) error {
 	return DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
 }
 
-// Delete oauth
-func (us *UserService) Delete(u *model.User) error {
+// Delete removes an account and its dependent rows and records one
+// server-observed audit entry with the number of cleared device assignments.
+// The audit write shares the deletion transaction, so a failed audit write
+// rolls the whole deletion back and the entry never reports an uncommitted
+// outcome. A transaction error alone does not prove the rollback, so the
+// post-rollback entry is a verified failure or an unknown outcome.
+func (us *UserService) Delete(u *model.User, operator *model.User) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
 	}
-	if err := DB.Transaction(func(tx *gorm.DB) error {
+	var clearedAssignments int64
+	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		current, counts, err := us.lockAccountMutation(tx, u.Id)
 		if err != nil {
 			return err
@@ -237,11 +243,13 @@ func (us *UserService) Delete(u *model.User) error {
 			// verified assignment created concurrently. Assignment state is
 			// preserved for cleared rows: an unverified legacy row stays
 			// unverified (fail-closed) and a none row stays none.
-			if err := tx.Model(&model.Peer{}).
+			res := tx.Model(&model.Peer{}).
 				Where("user_id = ? AND assignment_state <> ?", current.Id, model.PeerAssignmentStateVerified).
-				Update("user_id", 0).Error; err != nil {
-				return err
+				Update("user_id", 0)
+			if res.Error != nil {
+				return res.Error
 			}
+			clearedAssignments = res.RowsAffected
 			// Re-check with a locking read: it is a current read on every
 			// supported engine, unlike a plain count that on MySQL's
 			// repeatable-read snapshot could miss a concurrently committed
@@ -273,11 +281,32 @@ func (us *UserService) Delete(u *model.User) error {
 		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error
-	}); err != nil {
-		return err
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
+			return err
+		}
+		var context ServerAuditContext
+		context.Count("cleared_assignments", clearedAssignments)
+		return recordServerAudit(tx, ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionUserDelete,
+			ObjectId: strconv.FormatUint(uint64(current.Id), 10),
+			Result:   model.ServerAuditResultSuccess,
+			Context:  context,
+		})
+	})
+	if outcome.txErr == nil {
+		return nil
 	}
-	return nil
+	entry := serverAuditFailedEntry(
+		ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionUserDelete,
+			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+		},
+		outcome, serverAuditFailureReason(outcome.closureErr), accountRollbackVerified(u.Id),
+	)
+	recordServerAuditBestEffort(entry)
+	return outcome.txErr
 }
 
 // Update

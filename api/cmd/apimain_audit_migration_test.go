@@ -85,8 +85,8 @@ func TestDatabaseAutoUpdateAuditCorrelationMigrationKeepsLegacyRows(t *testing.T
 	if err := runDatabaseAutoUpdateOn(t, db); err != nil {
 		t.Fatalf("DatabaseAutoUpdate() error = %v", err)
 	}
-	if got := latestVersion(t, db); got != 290 {
-		t.Fatalf("recorded version = %d, want 290", got)
+	if got := latestVersion(t, db); got != DatabaseVersion {
+		t.Fatalf("recorded version = %d, want %d", got, DatabaseVersion)
 	}
 
 	var row struct {
