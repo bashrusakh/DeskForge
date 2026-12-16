@@ -98,13 +98,6 @@ export function updateCurrent (data) {
   })
 }
 
-export function myPeer (params) {
-  return request({
-    url: '/user/myPeer',
-    params,
-  })
-}
-
 export function groupUsers (data) {
   return request({
     url: '/user/groupUsers',

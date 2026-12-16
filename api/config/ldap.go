@@ -14,16 +14,6 @@ type LdapUser struct {
 	AllowGroup      string `mapstructure:"allow-group"` // Which group is allowed to login
 }
 
-// type LdapGroup struct {
-// 	BaseDn 		string            `mapstructure:"base-dn"` // The base DN of the group for searching
-// 	Name        string            `mapstructure:"name"`    // The attribute name of the group
-// 	Filter      string            `mapstructure:"filter"`
-// 	Admin       string            `mapstructure:"admin"`   // Which group is the admin group
-// 	Member      string            `mapstructure:"member"`  // How to get the member of the group: member, uniqueMember, or memberOf (default: member)
-// 	Mode        string            `mapstructure:"mode"`
-// 	Map         map[string]string `mapstructure:"map"`     // If mode is "map", map the LDAP group to the internal group
-// }
-
 type Ldap struct {
 	Enable       bool   `mapstructure:"enable"`
 	Url          string `mapstructure:"url"`

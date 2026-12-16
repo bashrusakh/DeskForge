@@ -281,3 +281,14 @@ test('per-codec key gating is independent (av1 delta dropped while vp9 decodes)'
   w.frame('vp9', false, 40);
   assert.equal(w.chunks.length, 3);
 });
+
+
+test('manual codec preference never advertises an unsupported or dead codec', () => {
+  const all = {av1: true, vp9: true, h264: true, h265: true, vp8: true};
+  assert.equal(mod.buildSupportedDecoding(all, [], 'h264').prefer, 2);
+  assert.equal(mod.buildSupportedDecoding(all, [], 'h265').prefer, 3);
+  assert.equal(mod.buildSupportedDecoding(all, ['h264'], 'h264').prefer, 5);
+  assert.equal(mod.buildSupportedDecoding({av1: true}, [], 'vp9').prefer, 1);
+  assert.equal(mod.buildSupportedDecoding(null, [], 'av1').prefer, 1);
+  assert.equal(mod.buildSupportedDecoding(all, [], 'unknown').prefer, 5);
+});

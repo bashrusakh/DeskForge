@@ -19,7 +19,7 @@ The dev server proxies API calls to the Go backend; see `vite.config.js` for the
 ## Layout
 
 - `src/views/` — page modules
-- `src/components/ui/` — shared design-system primitives (`DataTable`, `AppDialog`, `AppDrawer`, `FilterBar`, `PageHeader`, `PageSection`, `DangerZone`, …)
+- `src/components/ui/` — shared design-system primitives (`DataTable`, `AppDialog`, `FilterBar`, `PageHeader`, `PageSection`, `DangerZone`, …)
 - `src/store/` — Pinia stores
 - `src/api/` — REST client wrappers
 - `src/utils/i18n/` — locale JSON (English, Russian, Chinese)
