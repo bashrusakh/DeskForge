@@ -277,6 +277,7 @@ func ConfigBind(rg *gin.RouterGroup) {
 	aR.Use(middleware.AdminPrivilege())
 	aR.GET("/all", rs.AllConfig)
 	aR.GET("/product_settings", middleware.NoCache(), rs.ProductSettings)
+	aR.GET("/connection_diagnostics", middleware.NoCache(), rs.ConnectionDiagnostics)
 	aR.POST("/product_settings/save", middleware.NoCache(), rs.SaveProductSetting)
 	aR.POST("/product_settings/reset", middleware.NoCache(), rs.ResetProductSetting)
 	aR.POST("/product_settings/apply", middleware.NoCache(), rs.ApplyProductSettings)
