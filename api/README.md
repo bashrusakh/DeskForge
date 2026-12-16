@@ -121,6 +121,30 @@ credential bytes, token or expiry. Previously valid links continue to work.
 Older links created with an ordinary password but treated as a hash were
 already broken and must be recreated; their format cannot be inferred safely.
 
+
+## Internal policy channel
+
+HBBS asks the API for registration-continuity policy over a loopback-only
+command listener bound to `127.0.0.1:21120`
+(`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`). It is internal to the
+same container/host: never publish it, add a Compose port mapping, or proxy it.
+One request per connection is `peer-policy <guid> <uuid>`: a 32-character
+lower-case hex GUID and a UUID of 1–128 lower-case hex characters, or `-` for
+an empty UUID. Framing: the client writes the request line and either
+half-closes its write side or appends exactly one `\n`, and sends nothing after
+the terminator; the server reads in a bounded loop up to 1024 bytes, requires
+the complete line, and rejects overlong input or bytes received after the
+terminator. The answer is exactly
+`{"managed":true}`, `{"managed":false}`, `ERROR` when policy is unavailable or
+the lookup exceeds its 2-second deadline (HBBS fails closed), `ERROR` for a
+recognized `peer-policy` request with malformed identifiers, or nothing for an
+unknown command or invalid framing.
+
+`{"managed":false}` for a matched row with no assignment and no group means the
+device is unassigned: there is no owner whose registration continuity must be
+protected. It does not mean continuity may be reset for an owned device; an
+assigned or grouped matched row answers `{"managed":true}`.
+
 ## Shared-session lists
 
 The admin and personal share-record list endpoints accept `sort_by=expires_at`

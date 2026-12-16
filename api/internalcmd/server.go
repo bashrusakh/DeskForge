@@ -1,0 +1,284 @@
+package internalcmd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"time"
+)
+
+// LoopbackHost is the only address the policy listener binds. The channel is
+// local to one container/host and must never be reachable from the network.
+const LoopbackHost = "127.0.0.1"
+
+const (
+	// maxConcurrentConnections bounds simultaneously handled connections. The
+	// only expected client is the local HBBS, so a small fixed cap is enough
+	// and excess connections are closed instead of queued.
+	maxConcurrentConnections = 8
+	// exchangeTimeout bounds the read and, separately, the write of one
+	// connection so an idle peer cannot pin a handler slot.
+	exchangeTimeout = 2 * time.Second
+	// handlerTimeout bounds one policy handler call, including its database
+	// query. The handler receives a context with this deadline; when it
+	// expires the connection is answered with ERROR (HBBS fails closed) and
+	// the slot is released even if the handler ignores cancellation.
+	handlerTimeout = 2 * time.Second
+	// acceptRetryInitial and acceptRetryMax bound the backoff after a
+	// temporary accept error. A transient failure must not disable the
+	// channel for the rest of the process lifetime.
+	acceptRetryInitial = 5 * time.Millisecond
+	acceptRetryMax     = time.Second
+)
+
+// Exact responses. The longest is {"managed":false} (17 bytes), far below the
+// 1 MiB response cap of the HBBS command transport.
+const (
+	responseManaged   = `{"managed":true}`
+	responseUnmanaged = `{"managed":false}`
+	// responseError tells HBBS that policy is unavailable; it must fail
+	// closed rather than treat the device as unmanaged.
+	responseError = "ERROR"
+)
+
+// Handler answers the peer-policy query. Implementations must be safe for
+// concurrent use and must honor ctx cancellation. A non-nil error means the
+// policy cannot be determined and is reported to HBBS as ERROR.
+type Handler interface {
+	ManagedRegistration(ctx context.Context, guid string) (managed bool, err error)
+}
+
+// Logger is the subset of the application logger used here. Every message is
+// fixed text: request lines, GUIDs, UUIDs and database errors are never
+// logged.
+type Logger interface {
+	Debug(args ...interface{})
+	Warn(args ...interface{})
+}
+
+// Server serves the loopback peer-policy protocol. Its zero value is not
+// usable; construct it with NewServer.
+type Server struct {
+	handler Handler
+	logger  Logger
+	// timeout overrides handlerTimeout when positive. Tests shorten it to
+	// exercise the deadline without waiting the production timeout.
+	timeout time.Duration
+}
+
+// NewServer builds a policy server. logger may be nil.
+func NewServer(handler Handler, logger Logger) *Server {
+	return &Server{handler: handler, logger: logger}
+}
+
+// Listen binds the policy listener to 127.0.0.1:port. Port 0 asks the OS for
+// an ephemeral port (tests); a configured deployment always uses a real port
+// because Admin.Init defaults an unset internal port.
+func Listen(port int) (net.Listener, error) {
+	if port < 0 || port > 65535 {
+		return nil, fmt.Errorf("internal command: port %d out of range", port)
+	}
+	return net.Listen("tcp4", net.JoinHostPort(LoopbackHost, strconv.Itoa(port)))
+}
+
+// Serve accepts connections until the listener is closed or fails
+// permanently. Temporary accept errors are retried with a short bounded
+// backoff; only a closed listener (net.ErrClosed) or a non-temporary error
+// stops the loop. The process outlives the listener, so no graceful shutdown
+// is implemented; per-connection work is bounded by deadlines, the handler
+// timeout and the connection cap. Handler failures never stop the accept
+// loop.
+func (s *Server) Serve(listener net.Listener) error {
+	if listener == nil {
+		return errors.New("internal command: no listener")
+	}
+	slots := make(chan struct{}, maxConcurrentConnections)
+	var backoff time.Duration
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
+			var temporary interface{ Temporary() bool }
+			if errors.As(err, &temporary) && temporary.Temporary() {
+				if backoff == 0 {
+					backoff = acceptRetryInitial
+				} else if backoff < acceptRetryMax {
+					backoff *= 2
+					if backoff > acceptRetryMax {
+						backoff = acceptRetryMax
+					}
+				}
+				s.warn("internal command: temporary accept error; retrying")
+				time.Sleep(backoff)
+				continue
+			}
+			return err
+		}
+		backoff = 0
+		select {
+		case slots <- struct{}{}:
+			go func() {
+				defer func() { <-slots }()
+				s.handle(conn)
+			}()
+		default:
+			s.warn("internal command: connection limit reached")
+			_ = conn.Close()
+		}
+	}
+}
+
+// handle serves exactly one request and one response, then closes conn. It is
+// the only place that reads or writes a policy connection.
+//
+// Framing contract (the Rust HBBS client follows it): the client writes one
+// request line and either half-closes its write side (EOF delimits the line)
+// or appends exactly one '\n'. [readRequestLine] enforces it.
+func (s *Server) handle(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+
+	if err := conn.SetReadDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+		s.debug("internal command: could not set read deadline")
+		return
+	}
+	line, ok := readRequestLine(conn)
+	if !ok {
+		s.debug("internal command: rejected request framing")
+		return
+	}
+	policy, ok := ParsePeerPolicy(line)
+	if !ok {
+		if isPeerPolicyCommand(line) {
+			// The command is recognized but its identifiers are not: policy
+			// is undetermined, so HBBS must fail closed instead of reading
+			// silence as an empty answer.
+			s.debug("internal command: malformed peer-policy request")
+			s.respond(conn, responseError)
+			return
+		}
+		s.debug("internal command: rejected request")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), s.handlerDeadline())
+	defer cancel()
+	s.respond(conn, s.answer(ctx, policy.Guid))
+}
+
+// readRequestLine reads one framed request line from conn. It reads in a
+// bounded loop, so a line split across writes is assembled, at most
+// MaxRequestBytes bytes are accepted, and the line must be complete: either
+// EOF (half-close) or a single '\n' terminator ends it. Bytes received after
+// the terminator are rejected. The caller's read deadline bounds the loop.
+func readRequestLine(conn net.Conn) (string, bool) {
+	line := make([]byte, 0, MaxRequestBytes)
+	chunk := make([]byte, MaxRequestBytes)
+	for {
+		n, err := conn.Read(chunk)
+		if n > 0 {
+			if len(line)+n > MaxRequestBytes {
+				return "", false
+			}
+			line = append(line, chunk[:n]...)
+			if i := bytes.IndexByte(line, '\n'); i >= 0 {
+				if i != len(line)-1 {
+					return "", false
+				}
+				// Reject bytes already received after the terminator without
+				// waiting for more: an expired deadline makes Read return
+				// buffered data first and a timeout otherwise. A timeout or
+				// EOF here is the normal case for a conforming client.
+				if err := conn.SetReadDeadline(time.Now()); err != nil {
+					return "", false
+				}
+				if extra, _ := conn.Read(chunk); extra > 0 {
+					return "", false
+				}
+				return string(line[:i]), true
+			}
+		}
+		if err == io.EOF {
+			return string(line), true
+		}
+		if err != nil {
+			return "", false
+		}
+	}
+}
+
+// respond writes one exact response with its own write deadline.
+func (s *Server) respond(conn net.Conn, response string) {
+	if err := conn.SetWriteDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+		s.debug("internal command: could not set write deadline")
+		return
+	}
+	if _, err := io.WriteString(conn, response); err != nil {
+		s.debug("internal command: write failed")
+	}
+}
+
+// answer maps one valid request to its exact response. The handler runs in its
+// own goroutine so the slot is released when the handler returns or the
+// context expires, whichever comes first; an unresponsive handler cannot pin
+// the slot forever. Late results are discarded through the buffered channel.
+func (s *Server) answer(ctx context.Context, guid string) string {
+	if s.handler == nil {
+		s.warn("internal command: policy handler unavailable")
+		return responseError
+	}
+	type result struct {
+		managed bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		managed, err := s.handler.ManagedRegistration(ctx, guid)
+		done <- result{managed: managed, err: err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			s.warn("internal command: policy lookup failed")
+			return responseError
+		}
+		// A value returned after the deadline is not trustworthy: fail
+		// closed instead of reporting a possibly stale decision.
+		if ctx.Err() != nil {
+			s.warn("internal command: policy lookup timed out")
+			return responseError
+		}
+		if r.managed {
+			return responseManaged
+		}
+		return responseUnmanaged
+	case <-ctx.Done():
+		s.warn("internal command: policy lookup timed out")
+		return responseError
+	}
+}
+
+// handlerDeadline is the effective per-call handler timeout.
+func (s *Server) handlerDeadline() time.Duration {
+	if s.timeout > 0 {
+		return s.timeout
+	}
+	return handlerTimeout
+}
+
+func (s *Server) debug(message string) {
+	if s.logger != nil {
+		s.logger.Debug(message)
+	}
+}
+
+func (s *Server) warn(message string) {
+	if s.logger != nil {
+		s.logger.Warn(message)
+	}
+}

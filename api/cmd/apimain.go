@@ -16,6 +16,8 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http"
 	"rustdesk-server/api/http/controller/admin"
+	"rustdesk-server/api/internalcmd"
+	"rustdesk-server/api/lib/cache"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
 	"rustdesk-server/api/lib/logger"
@@ -158,6 +160,7 @@ var rootCmd = &cobra.Command{
 			admin.ReplayServerCmds()
 		}
 		startPeerProjectionSync()
+		startInternalCmdListener()
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
@@ -707,6 +710,29 @@ func syncPeerProjectionOnce() {
 		return
 	}
 	global.Logger.Debug("peer projection sync", "log", report.Log)
+}
+
+// startInternalCmdListener serves the loopback-only policy channel HBBS uses
+// for registration-continuity decisions. It is started only by rootCmd.Run,
+// never by a CLI maintenance command. A bind failure is logged and the API
+// keeps running: the management plane stays usable and HBBS fails closed when
+// the policy answer is unavailable.
+func startInternalCmdListener() {
+	port := global.Config.Admin.InternalPort
+	listener, err := internalcmd.Listen(port)
+	if err != nil {
+		global.Logger.Errorf(
+			"INTERNAL POLICY LISTENER UNAVAILABLE on %s:%d: %v; HBBS registration-continuity queries will fail closed",
+			internalcmd.LoopbackHost, port, err,
+		)
+		return
+	}
+	server := internalcmd.NewServer(&service.PeerService{}, global.Logger)
+	go func() {
+		if err := server.Serve(listener); err != nil {
+			global.Logger.Error("internal policy listener stopped: ", err)
+		}
+	}()
 }
 
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
