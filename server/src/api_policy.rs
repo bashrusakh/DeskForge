@@ -23,11 +23,12 @@ use hbb_common::{
     tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpStream,
+        sync::Semaphore,
         time::{timeout, Duration},
     },
 };
 use libsodium_rs::utils::bin2hex;
-use std::net::SocketAddr;
+use std::{net::SocketAddr, sync::Arc};
 
 /// Loopback port of the API internal command listener. Mirrors
 /// `DefaultInternalPort` in `api/config`; a deployment can move both sides
@@ -53,6 +54,15 @@ const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Longest accepted response. The exact answers are 16/17 bytes and `ERROR`
 /// is 5; the API never sends more, so anything longer is malformed.
 const MAX_RESPONSE_BYTES: usize = 64;
+
+/// Maximum concurrent policy queries, matching the API internal command
+/// listener's connection cap (`maxConcurrentConnections` in `api/internalcmd`).
+/// The listener closes excess connections instead of queueing them, and this
+/// semaphore fails closed on saturation (`None`), so a registration decision
+/// never waits for a free slot. It stays because bounded interprocess
+/// parallelism is an explicit requirement, independent of how the listener
+/// disposes of excess connections.
+const MAX_CONCURRENT_QUERIES: usize = 8;
 
 /// A GUID is 16 bytes, sent as 32 lower-case hex characters.
 const GUID_BYTES: usize = 16;
@@ -92,6 +102,7 @@ pub(crate) async fn registration_allowed(
 pub(crate) struct TcpRegistrationPolicy {
     port: u16,
     exchange_timeout: Duration,
+    permits: Arc<Semaphore>,
 }
 
 impl TcpRegistrationPolicy {
@@ -102,6 +113,7 @@ impl TcpRegistrationPolicy {
         Self {
             port,
             exchange_timeout: EXCHANGE_TIMEOUT,
+            permits: Arc::new(Semaphore::new(MAX_CONCURRENT_QUERIES)),
         }
     }
 
@@ -110,6 +122,7 @@ impl TcpRegistrationPolicy {
         Self {
             port,
             exchange_timeout,
+            permits: Arc::new(Semaphore::new(MAX_CONCURRENT_QUERIES)),
         }
     }
 
@@ -166,6 +179,15 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
     async fn is_managed(&self, guid: &[u8], uuid: &Bytes) -> Option<bool> {
         let Some(request) = Self::request(guid, uuid) else {
             return None;
+        };
+        // Fail closed on saturation: waiting would turn a full listener into
+        // an unbounded registration stall.
+        let _permit = match self.permits.try_acquire() {
+            Ok(permit) => permit,
+            Err(_) => {
+                log::debug!("peer-policy query saturated");
+                return None;
+            }
         };
         let Some(response) = self.exchange(&request).await else {
             log::debug!("peer-policy query failed");
@@ -429,6 +451,50 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         assert_eq!(query(port, &Bytes::new()).await, None);
+    }
+
+    #[tokio::test]
+    async fn saturated_queries_fail_closed_without_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let policy = TcpRegistrationPolicy {
+            port,
+            exchange_timeout: Duration::from_millis(500),
+            permits: Arc::new(Semaphore::new(0)),
+        };
+        assert_eq!(
+            policy
+                .is_managed(&guid(), &Bytes::from_static(b"\x01\xfe"))
+                .await,
+            None
+        );
+        // No connection was attempted: the query did not queue for a permit.
+        assert!(timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_permit_is_released_after_an_exchange() {
+        let expected = b"peer-policy abababababababababababababababab 01fe\n".to_vec();
+        let (port, server) = serve_once(expected, Some(RESPONSE_MANAGED)).await;
+        let policy = TcpRegistrationPolicy {
+            port,
+            exchange_timeout: Duration::from_millis(500),
+            permits: Arc::new(Semaphore::new(1)),
+        };
+        assert_eq!(
+            policy
+                .is_managed(&guid(), &Bytes::from_static(b"\x01\xfe"))
+                .await,
+            Some(true)
+        );
+        server.await.unwrap();
+        // The single permit is free again for the next query.
+        assert!(
+            policy.permits.try_acquire().is_ok(),
+            "permit was not released"
+        );
     }
 
     #[tokio::test]

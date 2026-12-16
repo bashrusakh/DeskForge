@@ -1,4 +1,4 @@
-﻿package service
+package service
 
 import (
 	"bytes"
@@ -306,11 +306,6 @@ func (c ServerCommand) validate() error {
 		return ErrInvalidServerCommand
 	}
 	return nil
-}
-
-// PeerCountsCommand reports registered and online ID counts.
-func PeerCountsCommand() ServerCommand {
-	return ServerCommand{target: model.ServerCmdTargetIdServer, name: "peer-counts"}
 }
 
 // PeerGetByIdCommand reads one HBBS registration by peer id.
@@ -838,7 +833,8 @@ func exchangeServerCommand(conn net.Conn, cmd string, timeout time.Duration) (st
 // PeerRegistration is the non-secret HBBS registration projection. Guid is
 // 32 lower-case hex characters; Uuid is lower-case hex and may be empty.
 // Status is 0 for enabled and 1 for disabled, Online uses the same freshness
-// predicate as admission, and CreatedAt is unix seconds (0 when unavailable).
+// predicate as admission, CreatedAt is unix seconds (0 when unavailable) and
+// LastSeen is the last accepted registration in unix seconds (0 when unknown).
 type PeerRegistration struct {
 	Guid      string `json:"guid"`
 	Id        string `json:"id"`
@@ -846,6 +842,7 @@ type PeerRegistration struct {
 	Status    int    `json:"status"`
 	Online    bool   `json:"online"`
 	CreatedAt int64  `json:"created_at"`
+	LastSeen  int64  `json:"last_seen"`
 }
 
 // PeerRegistrationPage is one bounded page ordered by GUID. Online is the
@@ -997,6 +994,7 @@ type peerRegistrationWire struct {
 	Status    *int    `json:"status"`
 	Online    *bool   `json:"online"`
 	CreatedAt *int64  `json:"created_at"`
+	LastSeen  *int64  `json:"last_seen"`
 }
 
 type peerRegistrationPageWire struct {
@@ -1013,7 +1011,8 @@ func decodePeerRegistration(data []byte) (PeerRegistration, error) {
 		return PeerRegistration{}, err
 	}
 	if wire.Guid == nil || wire.Id == nil || wire.Uuid == nil ||
-		wire.Status == nil || wire.Online == nil || wire.CreatedAt == nil {
+		wire.Status == nil || wire.Online == nil || wire.CreatedAt == nil ||
+		wire.LastSeen == nil {
 		return PeerRegistration{}, fmt.Errorf("%w: missing registration field", ErrPeerResponseMalformed)
 	}
 	registration := PeerRegistration{
@@ -1023,6 +1022,7 @@ func decodePeerRegistration(data []byte) (PeerRegistration, error) {
 		Status:    *wire.Status,
 		Online:    *wire.Online,
 		CreatedAt: *wire.CreatedAt,
+		LastSeen:  *wire.LastSeen,
 	}
 	if err := registration.validate(); err != nil {
 		return PeerRegistration{}, err
@@ -1045,6 +1045,9 @@ func (p PeerRegistration) validate() error {
 	}
 	if p.CreatedAt < 0 {
 		return fmt.Errorf("%w: invalid created_at %d", ErrPeerResponseMalformed, p.CreatedAt)
+	}
+	if p.LastSeen < 0 {
+		return fmt.Errorf("%w: invalid last_seen %d", ErrPeerResponseMalformed, p.LastSeen)
 	}
 	return nil
 }

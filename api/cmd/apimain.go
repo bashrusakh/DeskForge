@@ -29,6 +29,13 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 292 adds the derived HBBS presence fields to Peer
+// (HbbsOnline, LastHbbsSeen) and the PresenceSnapshot singleton table. They
+// are written only by the projection sync from one registration snapshot
+// instant; 0 means unknown. It is a column/table addition only with no data
+// transform: AutoMigrate adds them with their zero default and old rows stay
+// unknown until the next sync.
+//
 // DatabaseVersion 291 adds the server-observed audit table (ServerAudit):
 // what a trusted server process actually did, with the operator snapshot, the
 // object identity at event time, the observed result and a bounded context.
@@ -105,7 +112,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 291
+	DatabaseVersion                         = 292
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	peerProjectionMigrationVersion          = 288
@@ -638,7 +645,8 @@ func syncPeerProjectionOnce() {
 		global.Logger.Error("peer projection sync: ", err)
 		return
 	}
-	// A steady state tick writes nothing; keep it out of the info log.
+	// A steady state tick performs one presence-snapshot update and no
+	// peer-row writes; keep it out of the info log.
 	if report.Created+report.Updated+report.Gone > 0 {
 		global.Logger.Info("peer projection sync: ", report.Log)
 		return
@@ -722,6 +730,7 @@ func Migrate(version uint) error {
 			&model.GithubBuildConfig{},
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},
+			&model.PresenceSnapshot{},
 		); err != nil {
 			return err
 		}

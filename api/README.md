@@ -179,16 +179,63 @@ deletion itself is not audited. Treat the table as tamper-evident only where
 the database itself enforces that, not by policy of this API.
 
 
+## Device presence and catalog
+
+Presence has one contract, derived from the HBBS registration snapshot and
+never from API HTTP activity:
+
+- `online`: the registration was reported online by the last complete HBBS
+  snapshot and that snapshot is younger than the HBBS registration timeout
+  (30 s).
+- `offline`: the snapshot is fresh and the registration was not online in it.
+- `unknown`: no snapshot exists yet, or the last snapshot is at least 30 s old
+  (including when HBBS is unavailable). It is never reported as offline or
+  zero.
+
+The projection sync keeps one singleton snapshot record (`presence_snapshots`
+row 1, `synced_at`) and only `hbbs_online` and `last_hbbs_seen` on each peer
+row. It updates the singleton once per complete run and writes a peer row only
+when one of those two values changes, so a steady-state tick writes zero peer
+rows and one singleton update. Every row's staleness follows the singleton, not
+the row: one old snapshot makes the whole catalog unknown. A registration
+confirmed gone clears `hbbs_online` and `last_hbbs_seen`. `last_online_time` /
+`last_online_ip` (API requests) and `last_sysinfo_at` (inventory reports) stay
+separate diagnostics and do not determine transport presence. `snapshot_at` in
+the peer list and dashboard is the singleton snapshot time actually used for
+classification (absent or 0 before the first complete run), and
+`presence_window_seconds` is 30.
+
+Residual bounded extension: HBBS exposes only a boolean `online`, not the exact
+instant a registration expires. The API therefore treats a registration as
+online for up to the 30 s HBBS registration timeout after the snapshot, and
+the next snapshot can arrive up to one 10 s sync interval later, so a device
+that stopped just after a snapshot can be reported online for at most one sync
+interval plus 30 s beyond HBBS's exact freshness. This is a residual of the
+snapshot model: it is never a second transport `online` source and is never
+derived from HTTP activity, a local clock, or the UI. The error is
+one-directional (a stale online, never an invented one), and without a new
+snapshot the state becomes `unknown`, not `offline`.
+
+Mixed versions: the API requires `last_seen` in every `peer-get`/`peer-list`
+answer. An older HBBS that does not send it makes the projection sync fail
+closed: the answer is malformed, no row is written, and presence ages to
+`unknown` within 30 s (never `offline`). Upgrade HBBS and the API together.
+
+The admin All Devices list is the device catalog: without an explicit
+`match_state` filter it lists only matched registrations (`match_state=1`).
+Quarantined, unreconciled and registration_gone rows are reachable only through
+an explicit `match_state` filter, for operator resolution, and never count as
+catalog devices. List rows carry the computed `presence` state.
+
 ## Dashboard statistics
 
 Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`
 require server-administrator privileges.
 
-- `registered_ids` and `online_ids`: HBBS database registrations and live
-  registrations (30-second timeout), including devices without an API account.
-  These aggregate counts are `null` if HBBS statistics are unavailable.
-- `total_peers` and `online_peers`: API inventory and API heartbeat within five
-  minutes, not all HBBS registrations.
+- `total_peers`, `online_peers`, `offline_peers`, `unknown_peers`: the catalog
+  scope above at one snapshot instant, using the presence contract. They equal
+  the corresponding admin peer list filter totals, and `total_peers` is their
+  sum.
 - `active_connections` in health: HBBR usage entries, not all remote sessions.
   Direct P2P connections do not traverse HBBR.
 
@@ -323,7 +370,11 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **291** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **292** (see `DatabaseVersion` in `cmd/apimain.go`).
+Migration 292 adds the derived HBBS presence fields `peers.hbbs_online` and
+`peers.last_hbbs_seen` plus the singleton `presence_snapshots` table
+(`synced_at`); it is an addition only with no data transform, and old rows stay
+unknown until the next projection sync. Migration
 291 adds the `server_audits` table for server-observed audit; it is a new table
 only with no data transform (see [Server-observed audit](#server-observed-audit)).
 Migration

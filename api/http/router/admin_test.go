@@ -90,7 +90,7 @@ func TestDashboardRequiresServerAdmin(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.Peer{}, &model.Group{}, &model.LoginLog{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.Peer{}, &model.Group{}, &model.LoginLog{}, &model.PresenceSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices, oldConfig, oldLogger := service.DB, service.AllService, service.Config, service.Logger

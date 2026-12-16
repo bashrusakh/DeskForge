@@ -46,9 +46,18 @@ func guidPtr(guid string) *string {
 	return &guid
 }
 
+// testPeerSnapshot is the fixed instant every sync test classifies presence
+// at, so a second run over the same snapshot is exactly idempotent.
+const testPeerSnapshot int64 = 1_700_000_000
+
 func runPeerSync(t *testing.T, db *gorm.DB, source RegistrationSource) PeerSyncReport {
 	t.Helper()
-	report, err := SyncPeerProjection(db, source)
+	return runPeerSyncAt(t, db, source, testPeerSnapshot)
+}
+
+func runPeerSyncAt(t *testing.T, db *gorm.DB, source RegistrationSource, snapshot int64) PeerSyncReport {
+	t.Helper()
+	report, err := syncPeerProjectionAt(db, source, snapshot)
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -64,19 +73,31 @@ func countPeers(t *testing.T, db *gorm.DB) int64 {
 	return count
 }
 
-// countPeerWrites registers statement counters and returns a reader for them.
-// It proves a run performed no INSERT/UPDATE at all, which row comparison
-// alone cannot (UpdateColumns never changes timestamps).
+// countPeerWrites registers statement counters for the peers table and returns
+// a reader for them. It proves a run performed no INSERT/UPDATE on a peer row,
+// which row comparison alone cannot (UpdateColumns never changes timestamps).
+// The presence singleton is a separate row and is not counted.
 func countPeerWrites(t *testing.T, db *gorm.DB) func() (creates, updates int) {
 	t.Helper()
 	var creates, updates int
+	isPeerRow := func(tx *gorm.DB) bool {
+		table := tx.Statement.Table
+		if tx.Statement.Schema != nil {
+			table = tx.Statement.Schema.Table
+		}
+		return table == "peers"
+	}
 	if err := db.Callback().Create().Before("gorm:create").Register("test:count_creates", func(tx *gorm.DB) {
-		creates++
+		if isPeerRow(tx) {
+			creates++
+		}
 	}); err != nil {
 		t.Fatalf("register create counter: %v", err)
 	}
 	if err := db.Callback().Update().Before("gorm:update").Register("test:count_updates", func(tx *gorm.DB) {
-		updates++
+		if isPeerRow(tx) {
+			updates++
+		}
 	}); err != nil {
 		t.Fatalf("register update counter: %v", err)
 	}
@@ -86,7 +107,7 @@ func countPeerWrites(t *testing.T, db *gorm.DB) func() (creates, updates int) {
 func TestSyncPeerProjectionCreatesMatchedRow(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	source := fakeRegistrationSource{registrations: []PeerRegistration{
-		{Guid: projectionGuid(0x51), Id: "100", Uuid: projectionHexUuid(51)},
+		{Guid: projectionGuid(0x51), Id: "100", Uuid: projectionHexUuid(51), Online: true, LastSeen: 123},
 	}}
 	report := runPeerSync(t, db, source)
 	if report.Registrations != 1 || report.Created != 1 ||
@@ -104,6 +125,9 @@ func TestSyncPeerProjectionCreatesMatchedRow(t *testing.T) {
 	assertPeerProjection(t, got, projectionGuid(0x51), model.PeerMatchStateMatched, "", model.PeerAssignmentStateNone)
 	if got.Id != "100" || got.Uuid != projectionBase64Uuid(51) {
 		t.Fatalf("identity = %q/%q, want base64 stored representation", got.Id, got.Uuid)
+	}
+	if !got.HbbsOnline || got.LastHbbsSeen != 123 {
+		t.Fatalf("presence = %+v, want the HBBS online flag and last_seen", got)
 	}
 	if got.UserId != 0 || got.GroupId != 0 || got.Alias != "" || got.Hostname != "" ||
 		got.Username != "" || got.Cpu != "" || got.Os != "" || got.Memory != "" ||
@@ -173,7 +197,7 @@ func TestSyncPeerProjectionFollowsGuid(t *testing.T) {
 				report := runPeerSync(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
 					{Guid: projectionGuid(0x53), Id: "100", Uuid: tc.registered},
 				}})
-				if report.Updated != tc.wantUpdate || report.Unchanged != 1-tc.wantUpdate {
+				if report.Updated != tc.wantUpdate || report.Presence != 0 {
 					t.Fatalf("report = %+v", report)
 				}
 				if got := loadPeer(t, db, peer.RowId); got.Uuid != tc.want {
@@ -632,6 +656,111 @@ func TestServerCmdRegistrationSourceRequiresService(t *testing.T) {
 	}
 }
 
+func loadPresenceSyncedAt(t *testing.T, db *gorm.DB) int64 {
+	t.Helper()
+	var snapshot model.PresenceSnapshot
+	if err := db.Where("id = ?", model.PresenceSnapshotID).Take(&snapshot).Error; err != nil {
+		t.Fatalf("load presence snapshot: %v", err)
+	}
+	return snapshot.SyncedAt
+}
+
+// The sync writes one presence snapshot per complete run: online grants expire
+// exactly at the HBBS registration timeout, a steady-state tick writes no peer
+// row, a changed online flag or last_seen is one peer write, a failed snapshot
+// leaves the last state (which ages into unknown, never offline), and a
+// confirmed gone registration clears presence.
+func TestSyncPeerProjectionPresenceContract(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	source := fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x70), Id: "100", Uuid: projectionHexUuid(70), Online: true, LastSeen: 500},
+		{Guid: projectionGuid(0x71), Id: "200", Uuid: projectionHexUuid(71), Online: false, LastSeen: 400},
+	}}
+	runPeerSyncAt(t, db, source, testPeerSnapshot)
+
+	var online, offline model.Peer
+	if err := db.Where("id = ?", "100").First(&online).Error; err != nil {
+		t.Fatalf("load online peer: %v", err)
+	}
+	if err := db.Where("id = ?", "200").First(&offline).Error; err != nil {
+		t.Fatalf("load offline peer: %v", err)
+	}
+	if !online.HbbsOnline || online.LastHbbsSeen != 500 {
+		t.Fatalf("online presence = %+v", online)
+	}
+	if offline.HbbsOnline || offline.LastHbbsSeen != 400 {
+		t.Fatalf("offline presence = %+v", offline)
+	}
+	syncedAt := loadPresenceSyncedAt(t, db)
+	if syncedAt != testPeerSnapshot {
+		t.Fatalf("presence snapshot = %d, want %d", syncedAt, testPeerSnapshot)
+	}
+
+	// Exact boundary: one second before the window the snapshot is fresh, at
+	// it the snapshot is exactly one window old and the state is unknown,
+	// never offline.
+	if got := model.PeerPresenceAt(online, syncedAt, testPeerSnapshot+model.PeerPresenceWindowSeconds-1); got != model.PeerPresenceOnline {
+		t.Fatalf("presence before the boundary = %q", got)
+	}
+	if got := model.PeerPresenceAt(offline, syncedAt, testPeerSnapshot+model.PeerPresenceWindowSeconds-1); got != model.PeerPresenceOffline {
+		t.Fatalf("offline presence before the boundary = %q", got)
+	}
+	if got := model.PeerPresenceAt(online, syncedAt, testPeerSnapshot+model.PeerPresenceWindowSeconds); got != model.PeerPresenceUnknown {
+		t.Fatalf("presence at the boundary = %q", got)
+	}
+
+	// A second complete run over the same snapshot writes no peer row: only
+	// the singleton is updated.
+	writes := countPeerWrites(t, db)
+	second := runPeerSyncAt(t, db, source, testPeerSnapshot)
+	if creates, updates := writes(); creates != 0 || updates != 0 {
+		t.Fatalf("steady-state run wrote %d peer inserts and %d peer updates", creates, updates)
+	}
+	if second.Presence != 0 || second.Created != 0 || second.Updated != 0 || second.Gone != 0 {
+		t.Fatalf("steady-state report = %+v, want no peer changes", second)
+	}
+
+	// A changed online flag or last_seen is exactly one peer write.
+	changed := runPeerSyncAt(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+		{Guid: projectionGuid(0x70), Id: "100", Uuid: projectionHexUuid(70), Online: false, LastSeen: 501},
+		{Guid: projectionGuid(0x71), Id: "200", Uuid: projectionHexUuid(71), Online: false, LastSeen: 400},
+	}}, testPeerSnapshot+1)
+	if changed.Presence != 1 {
+		t.Fatalf("changed report = %+v, want one presence write", changed)
+	}
+
+	// HBBS unavailable: the run fails before writing, so the last snapshot
+	// ages into unknown instead of being reported offline or zero.
+	writes = countPeerWrites(t, db)
+	if _, err := syncPeerProjectionAt(db, fakeRegistrationSource{err: errors.New("hbbs unavailable")}, testPeerSnapshot+5); err == nil {
+		t.Fatal("sync succeeded with an unavailable source")
+	}
+	if creates, updates := writes(); creates != 0 || updates != 0 {
+		t.Fatalf("failed snapshot wrote %d peer inserts and %d peer updates", creates, updates)
+	}
+	if got := loadPresenceSyncedAt(t, db); got != testPeerSnapshot+1 {
+		t.Fatalf("failed run moved the presence snapshot to %d", got)
+	}
+
+	// Confirmed absence keeps the row but clears presence, and the completed
+	// run advances the singleton.
+	gone := runPeerSyncAt(t, db, fakeRegistrationSource{}, testPeerSnapshot+10)
+	if gone.Gone != 2 {
+		t.Fatalf("gone report = %+v", gone)
+	}
+	var cleared model.Peer
+	if err := db.Where("id = ?", "100").First(&cleared).Error; err != nil {
+		t.Fatalf("load cleared peer: %v", err)
+	}
+	if cleared.MatchState != model.PeerMatchStateRegistrationGone ||
+		cleared.HbbsOnline || cleared.LastHbbsSeen != 0 {
+		t.Fatalf("gone row kept presence: %+v", cleared)
+	}
+	if got := loadPresenceSyncedAt(t, db); got != testPeerSnapshot+10 {
+		t.Fatalf("presence snapshot after the gone pass = %d, want %d", got, testPeerSnapshot+10)
+	}
+}
+
 func TestSyncPeerProjectionReport(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	rows := []*model.Peer{
@@ -650,13 +779,14 @@ func TestSyncPeerProjectionReport(t *testing.T) {
 	}}
 	report := runPeerSync(t, db, source)
 	// Rows 0x66 and 0x67 already carry the right bytes (hex and base64), so
-	// neither is rewritten; 0x68 is confirmed absent and 0x6a is inserted.
+	// neither identity is rewritten; the snapshot's presence equals theirs, so
+	// they are unchanged. 0x68 is confirmed absent and 0x6a is inserted.
 	if report.Registrations != 3 || report.Created != 1 || report.Updated != 0 ||
-		report.Gone != 1 || report.Unchanged != 2 {
+		report.Gone != 1 || report.Unchanged != 2 || report.Presence != 0 {
 		t.Fatalf("report = %+v", report)
 	}
 	for _, fragment := range []string{
-		"registrations=3", "created=1", "updated=0", "gone=1", "unchanged=2",
+		"registrations=3", "created=1", "updated=0", "gone=1", "unchanged=2", "presence=0",
 	} {
 		if !strings.Contains(report.Log, fragment) {
 			t.Fatalf("log %q missing %q", report.Log, fragment)

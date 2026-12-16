@@ -3,11 +3,11 @@ package my
 import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"time"
 )
 
 type Peer struct {
@@ -22,7 +22,7 @@ type Peer struct {
 // @Param page query int false "Page number for the personal peer list"
 // @Param page_size query int false "Number of personal peers per page"
 // @Param time_ago query int false "Last-online time offset filter"
-// @Param presence query string false "Heartbeat status: online, offline, unknown"
+// @Param presence query string false "HBBS presence state: online, offline, unknown"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
 // @Param uuids query string false "uuids "
@@ -48,16 +48,21 @@ func (ct *Peer) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	snapshot := time.Now().Unix()
+	snapshot, err := model.PresenceSyncedAt(global.DB)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
+	now := model.PeerPresenceNow()
 	res, err := service.AllService.PeerService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
-		query.ApplyPresence(tx, snapshot)
+		query.ApplyPresence(tx, snapshot, now)
 		tx.Where("user_id = ?", u.Id)
 		if query.TimeAgo > 0 {
-			lt := snapshot - int64(query.TimeAgo)
+			lt := now - int64(query.TimeAgo)
 			tx.Where("last_online_time < ?", lt)
 		}
 		if query.TimeAgo < 0 {
-			lt := snapshot + int64(query.TimeAgo)
+			lt := now + int64(query.TimeAgo)
 			tx.Where("last_online_time > ?", lt)
 		}
 		if query.Id != "" {
@@ -74,6 +79,9 @@ func (ct *Peer) List(c *gin.Context) {
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
+	}
+	for _, peer := range res.Peers {
+		peer.Presence = model.PeerPresenceAt(*peer, snapshot, now)
 	}
 	res.SnapshotAt = snapshot
 	res.PresenceWindowSeconds = model.PeerPresenceWindowSeconds

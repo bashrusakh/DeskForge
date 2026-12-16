@@ -57,10 +57,12 @@ pub struct PeerRecord {
     pub status: Option<i64>,
     /// `created_at` as unix seconds, 0 when SQLite cannot interpret it.
     pub created_at: i64,
+    /// Unix seconds of the last accepted registration, 0 when never seen.
+    pub last_seen: i64,
 }
 
-/// `guid, id, uuid, status, created_at` in that order.
-type PeerRecordRow = (Vec<u8>, String, Vec<u8>, Option<i64>, i64);
+/// `guid, id, uuid, status, created_at, last_seen` in that order.
+type PeerRecordRow = (Vec<u8>, String, Vec<u8>, Option<i64>, i64, i64);
 
 fn peer_record(row: PeerRecordRow) -> PeerRecord {
     PeerRecord {
@@ -69,8 +71,15 @@ fn peer_record(row: PeerRecordRow) -> PeerRecord {
         uuid: row.2,
         status: row.3,
         created_at: row.4,
+        last_seen: row.5,
     }
 }
+
+/// Minimum interval between two persisted `last_seen` writes for one device.
+/// The conditional update enforces it in the database, so concurrent
+/// registration paths cannot both write; the in-memory registration cache only
+/// keeps the statement from running per packet.
+pub const LAST_SEEN_WRITE_INTERVAL_SECONDS: i64 = 30;
 
 /// Outcome of inserting one registration row.
 pub enum InsertPeerOutcome {
@@ -142,9 +151,22 @@ impl Database {
     }
 
     async fn create_tables(&self) -> ResultType<()> {
+        let mut conn = self.pool.get().await?;
         sqlx::query(include_str!("../schema.sql"))
-            .execute(self.pool.get().await?.deref_mut())
+            .execute(conn.deref_mut())
             .await?;
+        // `create table if not exists` leaves an existing peer table as it
+        // is, so a database created by an older build lacks columns added
+        // since. Add them in place; the check keeps this idempotent and the
+        // default keeps existing rows readable.
+        let columns: Vec<String> = sqlx::query_scalar("select name from pragma_table_info('peer')")
+            .fetch_all(conn.deref_mut())
+            .await?;
+        if !columns.iter().any(|column| column == "last_seen") {
+            sqlx::query("alter table peer add column last_seen integer not null default 0")
+                .execute(conn.deref_mut())
+                .await?;
+        }
         Ok(())
     }
 
@@ -168,7 +190,7 @@ impl Database {
     pub async fn get_peer_record(&self, id: &str) -> ResultType<Option<PeerRecord>> {
         let row = sqlx::query_as::<_, PeerRecordRow>(
             "select guid, id, uuid, status, \
-             coalesce(cast(strftime('%s', created_at) as integer), 0) \
+             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen \
              from peer where id = ?",
         )
         .bind(id)
@@ -181,7 +203,7 @@ impl Database {
     pub async fn get_peer_record_by_guid(&self, guid: &[u8]) -> ResultType<Option<PeerRecord>> {
         let row = sqlx::query_as::<_, PeerRecordRow>(
             "select guid, id, uuid, status, \
-             coalesce(cast(strftime('%s', created_at) as integer), 0) \
+             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen \
              from peer where guid = ?",
         )
         .bind(guid)
@@ -194,7 +216,7 @@ impl Database {
     pub async fn list_peer_records(&self, offset: u32, limit: u32) -> ResultType<Vec<PeerRecord>> {
         let rows = sqlx::query_as::<_, PeerRecordRow>(
             "select guid, id, uuid, status, \
-             coalesce(cast(strftime('%s', created_at) as integer), 0) \
+             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen \
              from peer order by guid limit ? offset ?",
         )
         .bind(limit as i64)
@@ -202,6 +224,20 @@ impl Database {
         .fetch_all(self.pool.get().await?.deref_mut())
         .await?;
         Ok(rows.into_iter().map(peer_record).collect())
+    }
+
+    /// Record that `id` was seen at `now` (unix seconds), at most once per
+    /// [`LAST_SEEN_WRITE_INTERVAL_SECONDS`] per registration. The bound is a
+    /// condition of the statement, so a restart or two concurrent registration
+    /// paths cannot write more often. Returns whether the row was written.
+    pub async fn touch_peer_last_seen(&self, id: &str, now: i64) -> ResultType<bool> {
+        let done = sqlx::query("update peer set last_seen=? where id=? and last_seen < ?")
+            .bind(now)
+            .bind(id)
+            .bind(now - LAST_SEEN_WRITE_INTERVAL_SECONDS)
+            .execute(self.pool.get().await?.deref_mut())
+            .await?;
+        Ok(done.rows_affected() > 0)
     }
 
     pub async fn insert_peer(
@@ -301,6 +337,21 @@ impl Database {
         Ok(())
     }
 
+    /// Overwrite one registration's `last_seen`. Test-only.
+    #[cfg(test)]
+    pub(crate) async fn set_peer_last_seen_for_test(
+        &self,
+        id: &str,
+        last_seen: i64,
+    ) -> ResultType<()> {
+        sqlx::query("update peer set last_seen=? where id=?")
+            .bind(last_seen)
+            .bind(id)
+            .execute(self.pool.get().await?.deref_mut())
+            .await?;
+        Ok(())
+    }
+
     /// Delete one registration row. Test-only.
     #[cfg(test)]
     pub(crate) async fn delete_peer_for_test(&self, id: &str) -> ResultType<()> {
@@ -315,6 +366,8 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use hbb_common::tokio;
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+    use std::str::FromStr;
     #[test]
     fn test_insert() {
         insert();
@@ -367,6 +420,7 @@ mod tests {
         assert_eq!(by_id.status, None);
         assert_eq!(by_id.guid.len(), 16);
         assert!(by_id.created_at > 0);
+        assert_eq!(by_id.last_seen, 0);
         assert_eq!(
             db.get_peer_record_by_guid(&by_id.guid).await.unwrap(),
             Some(by_id)
@@ -391,6 +445,92 @@ mod tests {
         assert_eq!(page[0].guid, all[1].guid);
         assert_eq!(page[1].guid, all[2].guid);
         assert!(db.list_peer_records(10, 100).await.unwrap().is_empty());
+
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn last_seen_writes_are_bounded_by_the_statement() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-last-seen-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        db.insert_peer("123456789", b"uuid", b"pk", "{}")
+            .await
+            .unwrap();
+        let last_seen = |db: &super::Database| {
+            let db = db.clone();
+            async move {
+                db.get_peer_record("123456789")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .last_seen
+            }
+        };
+        assert_eq!(last_seen(&db).await, 0);
+        assert!(db.touch_peer_last_seen("123456789", 1000).await.unwrap());
+        assert_eq!(last_seen(&db).await, 1000);
+        // Inside the interval the stored value is not older than the
+        // threshold, so the conditional update matches nothing.
+        assert!(!db.touch_peer_last_seen("123456789", 1029).await.unwrap());
+        assert_eq!(last_seen(&db).await, 1000);
+        // Exactly one interval later is still the boundary, not past it.
+        assert!(!db.touch_peer_last_seen("123456789", 1030).await.unwrap());
+        assert_eq!(last_seen(&db).await, 1000);
+        assert!(db.touch_peer_last_seen("123456789", 1031).await.unwrap());
+        assert_eq!(last_seen(&db).await, 1031);
+        // An unknown registration is a no-op, not an error.
+        assert!(!db.touch_peer_last_seen("missing", 2000).await.unwrap());
+
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn existing_peer_table_gains_last_seen() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-upgrade-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        // A peer table from before last_seen existed, with one registration.
+        {
+            let options = SqliteConnectOptions::from_str(path.to_str().unwrap())
+                .unwrap()
+                .create_if_missing(true);
+            let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+            sqlx::query(
+                "create table peer (\
+                 guid blob primary key not null, id varchar(100) not null, \
+                 uuid blob not null, pk blob not null, \
+                 created_at datetime not null default(current_timestamp), \
+                 user blob, status tinyint, note varchar(300), info text not null\
+                 ) without rowid",
+            )
+            .execute(&mut conn)
+            .await
+            .unwrap();
+            sqlx::query("insert into peer(guid, id, uuid, pk, info) values(x'00', '123456789', x'01', x'02', '{}')")
+                .execute(&mut conn)
+                .await
+                .unwrap();
+            conn.close().await.unwrap();
+        }
+
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        let record = db.get_peer_record("123456789").await.unwrap().unwrap();
+        assert_eq!(record.last_seen, 0);
+        assert!(db.touch_peer_last_seen("123456789", 500).await.unwrap());
+        assert_eq!(
+            db.get_peer_record("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen,
+            500
+        );
 
         drop(db);
         let _ = std::fs::remove_file(path);

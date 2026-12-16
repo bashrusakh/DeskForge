@@ -1,8 +1,8 @@
-﻿package admin
+package admin
 
 import (
-	"rustdesk-server/api/model"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
 )
 
 type PeerForm struct {
@@ -65,17 +65,14 @@ type PeerQuery struct {
 	AssignmentState *int   `json:"assignment_state" form:"assignment_state"`
 }
 
-// ApplyPresence uses the same server instant as the list snapshot. A
-// missing or future heartbeat is unknown, not a confirmed online device.
-func (q PeerQuery) ApplyPresence(tx *gorm.DB, now int64) {
-	switch q.Presence {
-	case "online":
-		tx.Where("last_online_time > ? AND last_online_time <= ?", now-model.PeerPresenceWindowSeconds, now)
-	case "offline":
-		tx.Where("last_online_time > 0 AND last_online_time <= ?", now-model.PeerPresenceWindowSeconds)
-	case "unknown":
-		tx.Where("(last_online_time <= 0 OR last_online_time > ?)", now)
+// ApplyPresence restricts the query to the shared HBBS presence contract at
+// the list snapshot (see model.PeerPresenceScope). last_online_time is API
+// HTTP activity, not transport presence, and is never used here.
+func (q PeerQuery) ApplyPresence(tx *gorm.DB, syncedAt, now int64) {
+	if q.Presence == "" {
+		return
 	}
+	model.PeerPresenceScope(q.Presence, syncedAt, now)(tx)
 }
 
 type SimpleDataQuery struct {
