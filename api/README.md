@@ -158,6 +158,58 @@ unlimited shares retain their existing behavior. Equal expiry seconds are ordere
 The default remains newest creation first, and ownership filters apply before
 sorting and pagination. The response never includes share tokens or passwords.
 
+## Audit history
+
+`POST /api/audit/conn` and `POST /api/audit/file` are unauthenticated client
+reports. Each report is correlated with HBBS by its claimed `id`/`uuid` pair: the
+API stores the resolved 32-hex registration GUID and marks the row `source=client`.
+Correlating a report can create the API peer projection row for an existing HBBS
+registration (exactly as the projection sync does), but it never creates or
+changes an HBBS registration. `source=client` is a trust marker for a client
+claim, not proof that the reported session happened: the rows are untrusted
+history, not server-observed session facts.
+
+The response follows the stock client's retry contract (success is a 2xx status
+with an empty body; 5xx, 408 and 429 are retried; any other 4xx is final):
+
+| Outcome | Status |
+| --- | --- |
+| event stored, or an already-recorded duplicate | 200, empty body |
+| malformed claim, UUID mismatch, malformed reference, negative `conn_id` | 400 |
+| close/update matched no open row | 404 |
+| close/update matched more than one open row (nothing written) | 409 |
+| local store failure | 500 |
+| unknown registration, or HBBS/transport unavailable | 503 (retryable) |
+
+An unknown registration is 503 rather than a silent success: it can be the
+registration race, and a report dropped there could never be recovered. No
+audit row is written in any failure case (correlation can create the API peer
+projection row before a later store failure).
+
+`nonce` and `conn_audit_ref` are optional printable ASCII references of at most
+128 bytes each; NUL, control characters and non-ASCII bytes are rejected with
+400. A non-empty `nonce` gives a `new` connection event (or a file event) a unique
+dedup key (`<guid>:<conn_id>:<nonce>` for connections; `<guid>:<conn_id>:<nonce>`
+for files, or `<guid>:<nonce>` when the client sent no `conn_id`), so a retry
+inserts once and is an idempotent success. Without a nonce there is no dedup key
+and a retry can insert another row.
+
+`close` and update events match only open rows (`close_time = 0`) with the same
+registration GUID, `conn_id` and payload UUID. When the payload carries a
+session id, a single open row matching it is preferred; otherwise exactly one
+candidate is required. No candidate is 404; an ambiguous match is a logged
+no-op answered with 409. A closed row whose `conn_id` was reused is never
+rewritten. Rows with a NULL GUID (created before schema 290) are never matched,
+so no GUID is attributed retroactively.
+
+These rows are untrusted historical client claims, not verified session facts:
+`source=client` marks the reporter. The admin audit lists are the only
+visibility surface and deleting records is the only retention mechanism; there
+is no personal audit list or export. The admin lists accept exact `guid` and
+`source` filters. A delayed report for a reused ID/UUID cannot be distinguished
+from a new registration; it is stored as a claimed client report under the GUID
+resolved at write time and never rewrites existing rows.
+
 ## Dashboard statistics
 
 Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`
@@ -316,6 +368,8 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 297 adds audit correlation and deduplication columns to `audit_conns` and `audit_files` (`registration_guid`, `source`, `nonce`, `conn_audit_ref`, `conn_id` on `audit_files`, and a unique `dedup_key`); it is a column addition only with no data transform, old rows keep a NULL `registration_guid` and are never rewritten or backfilled. The `source` column default labels those legacy rows as client reports, which is truthful because these tables were written only by the client audit endpoints. The 296 and 295 migrations below are not rerun by it.
 
 Schema 296 adds `peers.last_sysinfo_at`, the unix seconds of the last accepted `/api/sysinfo` inventory report; it is a column addition only with no data transform, and the 295 projection below is not rerun by it.
 
