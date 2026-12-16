@@ -1,5 +1,7 @@
 <template>
   <div class="dashboard">
+    <server-health :health="health" @refresh="refreshHealth" />
+
     <el-card shadow="never" class="quick-connect-card">
       <div class="quick-connect-main">
         <div class="quick-connect-copy">
@@ -66,37 +68,36 @@
       </div>
     </section>
 
-    <server-health>
-      <template #aside>
-        <el-card shadow="never" class="login-card">
-          <template #header>
-            <div class="activity-header">
-              <span class="card-title">{{ T('LoginHistory') }}</span>
-              <router-link :to="{ name: 'LoginLog' }">{{ T('DashboardViewHistory') }}</router-link>
+    <div class="dashboard-activity">
+      <relay-activity :health="health" />
+      <el-card shadow="never" class="login-card">
+        <template #header>
+          <div class="activity-header">
+            <span class="card-title">{{ T('LoginHistory') }}</span>
+            <router-link :to="{ name: 'LoginLog' }">{{ T('DashboardViewHistory') }}</router-link>
+          </div>
+        </template>
+        <div class="dashboard-snapshot-controls">
+          <el-button size="small" :icon="Refresh" :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
+                     :aria-label="T('Refresh') + ' — ' + T('LoginHistory')" @click="loadLogs">{{ T('Refresh') }}</el-button>
+          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: logsSnapshot.receivedAt || '—' }) }}</span>
+        </div>
+        <div v-if="logsSnapshot.error" role="alert" class="dashboard-load-state">
+          {{ T(logsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
+        </div>
+        <div v-else-if="logsSnapshot.loading" role="status" :class="logsSnapshot.receivedAt ? 'visually-hidden' : 'dashboard-load-state'">{{ T('DashboardLoading') }}</div>
+        <div v-if="recentLogs.length" class="activity-list" :aria-busy="logsSnapshot.loading">
+          <div v-for="log in recentLogs" :key="log.id" class="activity-item">
+            <div class="activity-user">
+              <strong>{{ accountLabel(log) }}</strong>
+              <span>{{ loginMethod(log) }} · {{ loginClient(log) }}<template v-if="log.device_id"> · {{ log.device_id }}</template></span>
             </div>
-          </template>
-          <div class="dashboard-snapshot-controls">
-            <el-button size="small" :icon="Refresh" :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
-                       :aria-label="T('Refresh') + ' — ' + T('LoginHistory')" @click="loadLogs">{{ T('Refresh') }}</el-button>
-            <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: logsSnapshot.receivedAt || '—' }) }}</span>
+            <span class="activity-time">{{ log.created_at || '—' }}</span>
           </div>
-          <div v-if="logsSnapshot.error" role="alert" class="dashboard-load-state">
-            {{ T(logsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
-          </div>
-          <div v-else-if="logsSnapshot.loading" role="status" :class="logsSnapshot.receivedAt ? 'visually-hidden' : 'dashboard-load-state'">{{ T('DashboardLoading') }}</div>
-          <div v-if="recentLogs.length" class="activity-list" :aria-busy="logsSnapshot.loading">
-            <div v-for="log in recentLogs" :key="log.id" class="activity-item">
-              <div class="activity-user">
-                <strong>{{ accountLabel(log) }}</strong>
-                <span>{{ loginMethod(log) }} · {{ loginClient(log) }}<template v-if="log.device_id"> · {{ log.device_id }}</template></span>
-              </div>
-              <span class="activity-time">{{ log.created_at || '—' }}</span>
-            </div>
-          </div>
-          <el-empty v-else-if="logsSnapshot.receivedAt" :description="T('DashboardNoActivity')" />
-        </el-card>
-      </template>
-    </server-health>
+        </div>
+        <el-empty v-else-if="logsSnapshot.receivedAt" :description="T('DashboardNoActivity')" />
+      </el-card>
+    </div>
   </div>
 </template>
 
@@ -111,13 +112,16 @@ import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
+import RelayActivity from '@/components/dashboard/RelayActivity.vue'
+import { useServerHealth } from '@/components/dashboard/useServerHealth'
 import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '@/utils/dashboardSnapshots.mjs'
 
 export default defineComponent({
   name: 'Home',
-  components: { Connection, ServerHealth },
+  components: { Connection, ServerHealth, RelayActivity },
   setup () {
     const appStore = useAppStore()
+    const { state: health, refreshNow: refreshHealth } = useServerHealth()
     const { allUsers, getAllUsers } = loadAllUsers()
     const accountLabel = log => allUsers.value?.find(user => user.id === log.user_id)?.username || (log.user_id ? T('DashboardAccountId', { id: log.user_id }) : T('DashboardUnknown'))
     const loginMethod = log => T(({ account: 'DashboardLoginPassword', oauth: 'DashboardLoginFederated' })[log.type] || 'DashboardUnknown')
@@ -154,6 +158,7 @@ export default defineComponent({
 
     return {
       Refresh,
+      health, refreshHealth,
       stats,
       recentLogs,
       accountLabel, loginMethod, loginClient,
@@ -339,6 +344,14 @@ export default defineComponent({
     overflow-wrap: break-word;
   }
 
+  .dashboard-activity {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: stretch;
+    min-width: 0;
+  }
+
   .login-card {
     --el-card-padding: 14px 16px;
     display: flex;
@@ -414,6 +427,10 @@ export default defineComponent({
 }
 
 @media (max-width: 1024px) {
+  .dashboard .dashboard-activity {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .dashboard .quick-connect-main {
     grid-template-columns: minmax(0, 1fr);
   }

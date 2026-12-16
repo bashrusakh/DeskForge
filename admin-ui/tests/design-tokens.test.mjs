@@ -108,10 +108,10 @@ test('prose labels use UI type while code, IDs and IPs keep mono', () => {
     ['components/ui/PageHeader.vue', '.page-header__eyebrow'],
     ['components/ui/DangerZone.vue', '.danger-zone__eyebrow'],
     ['components/dashboard/ServerHealth.vue', '.section-label'],
-    ['components/dashboard/ServerHealth.vue', '.status-addr'],
-    ['components/dashboard/ServerHealth.vue', '.bw-label span:first-child'],
-    ['components/dashboard/ServerHealth.vue', '.bw-label span:last-child'],
-    ['components/dashboard/ServerHealth.vue', '.bw-footnote'],
+    ['components/dashboard/ServerHealth.vue', '.status-title'],
+    ['components/dashboard/RelayActivity.vue', '.bw-label span:first-child'],
+    ['components/dashboard/RelayActivity.vue', '.bw-label span:last-child'],
+    ['components/dashboard/RelayActivity.vue', '.bw-footnote'],
     ['layout/components/aside.vue', '.brand-subtitle'],
     ['views/audit/fileList.vue', '.file-info-size'],
     ['views/index/index.vue', '.quick-actions-label'],
@@ -126,7 +126,7 @@ test('prose labels use UI type while code, IDs and IPs keep mono', () => {
     assert.doesNotMatch(rule(src(path), selector), MONO, `${path} ${selector}`)
   }
   for (const [path, selector] of [
-    ['components/dashboard/ServerHealth.vue', '.top-ip'],
+    ['components/dashboard/RelayActivity.vue', '.top-ip'],
     ['components/ui/CopyableText.vue', '.copyable-text'],
     ['views/server/config.vue', 'code'],
     ['views/index/index.vue', ':deep(.el-input__wrapper)'],
@@ -150,7 +150,7 @@ test('decorative uppercase is removed from labels and table headers', () => {
     ['layout/components/header.vue', '.header-status'],
     ['components/dashboard/ServerHealth.vue', '.section-label'],
     ['components/dashboard/ServerHealth.vue', '.status-badge'],
-    ['components/dashboard/ServerHealth.vue', '.top-table th'],
+    ['components/dashboard/RelayActivity.vue', '.top-table th'],
     ['views/login/login.vue', '.visual-kicker'],
     ['views/login/login.vue', 'span'],
     ['views/register/index.vue', '.visual-kicker'],

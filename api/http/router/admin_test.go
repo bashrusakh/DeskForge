@@ -147,6 +147,16 @@ func TestDashboardRequiresServerAdmin(t *testing.T) {
 				if body.Code != 0 || body.Data == nil {
 					t.Fatalf("%s admin denied: %s", endpoint, w.Body.String())
 				}
+				if endpoint == "health" {
+					data, ok := body.Data.(map[string]any)
+					if !ok {
+						t.Fatalf("invalid health data: %s", w.Body.String())
+					}
+					database, ok := data["database"].(map[string]any)
+					if !ok || database["online"] != true {
+						t.Fatalf("healthy database missing from health response: %s", w.Body.String())
+					}
+				}
 			} else if body.Code != 403 || body.Data != nil {
 				t.Fatalf("%s exposed global data to %q: %s", endpoint, token, w.Body.String())
 			}

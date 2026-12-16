@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
@@ -143,6 +145,20 @@ type usageRow struct {
 	Speed   float64 `json:"speed"`
 }
 
+// databaseReachable checks the configured API database, not the HBBS store.
+func databaseReachable(ctx context.Context, db *gorm.DB) bool {
+	if db == nil {
+		return false
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return sqlDB.PingContext(ctx) == nil
+}
+
 // Health returns the current RustDesk server health and bandwidth summary.
 // @Tags Dashboard
 // @Summary Get server health
@@ -158,9 +174,9 @@ func (ct *Dashboard) Health(c *gin.Context) {
 	svc := service.AllService.ServerCmdService
 
 	var (
-		wg                                          sync.WaitGroup
-		idOnline, relayOnline, usageOK              bool
-		usageRaw, totalBWRaw, singleBWRaw, limitRaw string
+		wg                                            sync.WaitGroup
+		idOnline, relayOnline, usageOK, databaseOnline bool
+		usageRaw, totalBWRaw, singleBWRaw, limitRaw     string
 	)
 
 	run := func(port int, cmd string, ok *bool, out *string) {
@@ -176,6 +192,12 @@ func (ct *Dashboard) Health(c *gin.Context) {
 			}
 		}()
 	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		databaseOnline = databaseReachable(c.Request.Context(), global.DB)
+	}()
 
 	run(idPort, "h", &idOnline, nil)
 	run(relayPort, "h", &relayOnline, nil)
@@ -222,6 +244,7 @@ func (ct *Dashboard) Health(c *gin.Context) {
 			"online": relayOnline,
 			"port":   relayPort,
 		},
+		"database":           gin.H{"online": databaseOnline},
 		"usage":              usage,
 		"active_connections": activeConns,
 		"current_total_kbps": currentTotalKbps,

@@ -1434,6 +1434,21 @@
   "DashboardViewHistory": {
     "One": "Вся история"
   },
+  "DashboardHealthReachable": {
+    "One": "Доступен"
+  },
+  "DashboardHealthUnreachable": {
+    "One": "Недоступен"
+  },
+  "DashboardHealthDatabase": {
+    "One": "БД"
+  },
+  "DashboardHealthApiHelp": {
+    "One": "Доступность API из браузера по авторизованному запросу состояния."
+  },
+  "DashboardHealthDatabaseHelp": {
+    "One": "Проверка соединения с базой данных API."
+  },
   "DashboardServerHealth": {
     "One": "Состояние сервера"
   },
