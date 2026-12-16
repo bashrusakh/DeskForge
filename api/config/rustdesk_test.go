@@ -15,7 +15,9 @@ func TestLoadKeyFileRemovesOnlyTrailingLineEndings(t *testing.T) {
 	}
 
 	rd := Rustdesk{KeyFile: path}
-	if err := rd.LoadKeyFile(); err != nil { t.Fatal(err) }
+	if err := rd.LoadKeyFile(); err != nil {
+		t.Fatal(err)
+	}
 	if rd.Key != "5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=" {
 		t.Fatalf("loaded key = %q, want only trailing CR/LF removed", rd.Key)
 	}
@@ -24,9 +26,15 @@ func TestLoadKeyFileRemovesOnlyTrailingLineEndings(t *testing.T) {
 func TestLoadKeyFileNeverUsesAnExistingRuntimeKey(t *testing.T) {
 	const valid = "5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM="
 	rd := Rustdesk{Key: valid}
-	if err := rd.LoadKeyFile(); err != nil { t.Fatal(err) }
-	if rd.Key != "" { t.Fatal("runtime key bypassed file reader") }
-	if err := rd.RequirePublicKey(); err == nil { t.Fatal("missing file accepted") }
+	if err := rd.LoadKeyFile(); err != nil {
+		t.Fatal(err)
+	}
+	if rd.Key != "" {
+		t.Fatal("runtime key bypassed file reader")
+	}
+	if err := rd.RequirePublicKey(); err == nil {
+		t.Fatal("missing file accepted")
+	}
 }
 
 func TestLoadKeyFileFailsClosedOnlyAtCapabilityTime(t *testing.T) {
@@ -94,7 +102,9 @@ func TestRequirePublicKeyFailsClosedForMalformedConfiguredMaterial(t *testing.T)
 	for _, value := range []string{" \t", "public\x00key", "public-key", "cHVibGljLWtleQ=="} {
 		t.Run(value, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "id_ed25519.pub")
-			if err := os.WriteFile(path, []byte(value), 0600); err != nil { t.Fatal(err) }
+			if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
 			rd := Rustdesk{KeyFile: path}
 			if err := rd.LoadKeyFile(); err == nil || rd.Key != "" {
 				t.Fatal("invalid file provided a runtime key")

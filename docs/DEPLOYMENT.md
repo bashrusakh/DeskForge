@@ -543,6 +543,9 @@ For LDAP, preserve the effective trust policy explicitly: old
 `tls-verify: false` becomes `tls-skip-verify: true` only if you deliberately
 accept unverified TLS. The preferred option retains precedence when both
 names are present; environment values override YAML for the same name.
+If an environment-only preferred setting would newly override legacy
+verification with unverified TLS, startup refuses the conflict. Choose an
+explicit trust policy and remove the legacy name before restarting.
 Remove the old setting after conversion. If neither is set, certificates
 are now verified (older custom YAML could implicitly skip verification).
 Install the correct CA or configure `ldap.tls-ca-file` rather than disabling

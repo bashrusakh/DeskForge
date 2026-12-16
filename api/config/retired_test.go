@@ -133,6 +133,9 @@ func TestRetiredLDAPTrustPrecedence(t *testing.T) {
 		{name: "preferred YAML wins over legacy environment", yaml: "ldap:\n  tls-skip-verify: false\n", legacyEnv: "false"},
 		{name: "preferred environment wins", yaml: "ldap:\n  tls-verify: false\n  tls-skip-verify: true\n", preferredEnv: "false"},
 		{name: "preferred environment without YAML key", yaml: "ldap: {}\n", preferredEnv: "true", skip: true},
+		{name: "environment-only preferred must not downgrade legacy verification", yaml: "ldap:\n  tls-verify: true\n", preferredEnv: "true", fail: true},
+		{name: "environment-only preferred can preserve legacy skip", yaml: "ldap:\n  tls-verify: false\n", preferredEnv: "true", skip: true},
+		{name: "environment-only preferred can strengthen verification", yaml: "ldap:\n  tls-verify: false\n", preferredEnv: "false"},
 		{name: "invalid legacy fails closed", yaml: "ldap:\n  tls-verify: not-a-bool\n", fail: true},
 		{name: "invalid preferred fails closed", yaml: "ldap: {}\n", preferredEnv: "not-a-bool", fail: true},
 	} {
@@ -142,7 +145,9 @@ func TestRetiredLDAPTrustPrecedence(t *testing.T) {
 			t.Setenv("RUSTDESK_API_LDAP_TLS_SKIP_VERIFY", tc.preferredEnv)
 			cfg, failure := initRetiredConfig(path)
 			if tc.fail {
-				if failure == nil { t.Fatal("invalid TLS policy accepted") }
+				if failure == nil {
+					t.Fatal("invalid TLS policy accepted")
+				}
 				return
 			}
 			if failure != nil || cfg.Ldap.SkipTLSVerification() != tc.skip {

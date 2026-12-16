@@ -260,9 +260,9 @@ var prepareNativeCmd = &cobra.Command{
 // Check only deployment configuration before generating a first native keypair.
 // No database or application initialization belongs in this preflight.
 var checkKeyGenerationCmd = &cobra.Command{
-	Use: "check-key-generation",
-	Hidden: true,
-	Args: cobra.NoArgs,
+	Use:               "check-key-generation",
+	Hidden:            true,
+	Args:              cobra.NoArgs,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error { return nil },
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return config.CheckKeyGeneration(global.ConfigPath)

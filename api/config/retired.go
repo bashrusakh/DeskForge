@@ -71,6 +71,14 @@ func resolveLDAPTLS(v *viper.Viper, cfg *Ldap) error {
 	}
 	if key == legacy {
 		value = !value
+	} else if value && !v.InConfig(preferred) && v.IsSet(legacy) {
+		// Previously Viper did not unmarshal an environment-only preferred
+		// name when it was absent from YAML. Do not newly override an explicit
+		// legacy verification policy with an insecure value on upgrade.
+		verified, err := strconv.ParseBool(v.GetString(legacy))
+		if err != nil || verified {
+			return fmt.Errorf("conflicting LDAP TLS settings: environment-only ldap.tls-skip-verify would override legacy certificate verification; remove ldap.tls-verify or explicitly configure the preferred setting in YAML after checking trust")
+		}
 	}
 	cfg.TlsSkipVerify = &value
 	if v.IsSet(legacy) {
