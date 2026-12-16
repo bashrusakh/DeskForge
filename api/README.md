@@ -302,9 +302,12 @@ empty override; reset removes the stored override and restores deployment
 fallback. No deployment passwords are imported. The TLS CA file and
 verification policy remain deployment settings.
 
-New UI-managed enabled LDAP configurations require verified LDAPS. Existing
-deployment-only LDAP configurations keep their behavior; the LDAP client
-does not implement StartTLS. Disable LDAP before staging incompatible
+New UI-managed enabled LDAP configurations require verified LDAPS.
+Deployment-only LDAP settings remain supported: when `ldap.tls-skip-verify` is
+absent, the deprecated `ldap.tls-verify` value is converted to its inverse
+semantics, and an unset policy verifies certificates. See
+[retired configuration](../docs/DEPLOYMENT.md#retired-configuration). The LDAP
+client does not implement StartTLS. Disable LDAP before staging incompatible
 connection changes, configure the endpoint and credentials, then enable it.
 A saved change that would make startup configuration invalid is rejected.
 Local-password accounts are protected against username collisions during

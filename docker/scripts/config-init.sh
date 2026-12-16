@@ -1,5 +1,6 @@
 #!/bin/sh
-# Complete schema initialization once before either native service starts.
+# Validate deployment configuration and complete schema initialization once
+# before either native service starts.
 # Failures must exit nonzero so s6 halts the container and Docker's restart
 # policy can retry it.
 set -eu

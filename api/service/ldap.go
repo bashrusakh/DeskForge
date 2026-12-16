@@ -90,12 +90,7 @@ func (ls *LdapService) connectAndBind(cfg *config.Ldap, username, password strin
 	var conn *ldap.Conn
 	if u.Scheme == "ldaps" {
 		// WARNING: InsecureSkipVerify: true is not recommended for production
-		tlsConfig := &tls.Config{InsecureSkipVerify: false}
-		if cfg.TlsSkipVerify != nil {
-			tlsConfig.InsecureSkipVerify = *cfg.TlsSkipVerify
-		} else {
-			tlsConfig.InsecureSkipVerify = !cfg.TlsVerify
-		}
+		tlsConfig := &tls.Config{InsecureSkipVerify: cfg.SkipTLSVerification()}
 		if cfg.TlsCaFile != "" {
 			caCert, err := os.ReadFile(cfg.TlsCaFile)
 			if err != nil {

@@ -504,7 +504,9 @@ during upgrades.
   longer advertised in the environment template.
 - `RUSTDESK_API_RUSTDESK_KEY_FILE` is the API public-key file setting; the older
   `RUSTDESK_API_KEY_FILE` spelling was not read by Viper. The default remains
-  `/data/id_ed25519.pub`.
+  `/data/id_ed25519.pub`. The API validates the native padded-base64 public key
+  before using it. See [retired configuration](#retired-configuration) before
+  upgrading an installation with a raw key override.
 - Configure OAuth/OIDC providers in the admin panel. The historical
   `RUSTDESK_API_OAUTH_*` environment entries are not supported.
 - Legacy `oss`, `cache`, and `redis` YAML sections are ignored; remove them from
@@ -546,3 +548,48 @@ migrated database: an older OAuth reader would see ciphertext instead of the
 credential. For rollback use the pre-upgrade backup and matching configuration.
 Existing backups and database pages/logs may contain historical plaintext; protect
 and retire them according to your database's backup and sanitization procedures.
+
+### Retired configuration
+
+Before upgrading, keep the existing native private/public keypair and the
+deployment configuration backed up.
+
+| Retired input | Supported replacement | Upgrade behavior |
+| --- | --- | --- |
+| `rustdesk.key` / `RUSTDESK_API_RUSTDESK_KEY` | `rustdesk.key-file` / `RUSTDESK_API_RUSTDESK_KEY_FILE` | A nonempty legacy value is accepted only as a continuity check against the validated file, never as the effective key. |
+| `ldap.tls-verify` / `RUSTDESK_API_LDAP_TLS_VERIFY` | `ldap.tls-skip-verify` / `RUSTDESK_API_LDAP_TLS_SKIP_VERIFY` | If the preferred setting is absent, invert the explicit legacy boolean at startup; remove the old input after conversion. |
+| `gin.admin-addr` / `RUSTDESK_API_GIN_ADMIN_ADDR` | `gin.api-addr` for the shared HTTP listener | The old field was unused; remove it from custom configuration. |
+
+For a bundled deployment, compare the old raw public key with the existing
+`data/server/id_ed25519.pub`; restore the original **pair** if needed. Do not
+generate a replacement pair or copy a public key over a different private key.
+If the API is supervised separately, configure the path to the authoritative
+public-key file supplied by the actual native server. Once the file and
+legacy value agree, remove the raw input from YAML and/or the environment.
+A mismatch, malformed value or unreadable file blocks startup when a raw
+value remains. A missing native pair with a legacy raw value blocks fresh
+key generation. No migration writes key material.
+
+In the bundled image, first-boot key generation refuses to create a new pair
+while a legacy raw key remains, and the `config-init` step (`apimain
+prepare-native`) requires the configured public-key file to be readable and
+valid before native services and the API start. A custom `/app/conf/config.yaml`
+must set `rustdesk.key-file` (or `RUSTDESK_API_RUSTDESK_KEY_FILE`). A separately
+supervised API keeps its existing startup tolerance for a missing key; the
+key-file is read only at startup and load errors are cached, so capabilities
+requiring the server key (including custom-client builds) remain failed until a
+valid file is configured and the API is restarted.
+
+For LDAP, preserve the effective trust policy explicitly: old
+`tls-verify: true` becomes `tls-skip-verify: false`; old
+`tls-verify: false` becomes `tls-skip-verify: true` only if you deliberately
+accept unverified TLS. The preferred option retains precedence when both
+names are present; environment values override YAML for the same name.
+If an environment-only preferred setting would newly override legacy
+verification with unverified TLS, startup refuses the conflict. Choose an
+explicit trust policy and remove the legacy name before restarting.
+Remove the old setting after conversion. If neither is set, certificates
+are now verified (older custom YAML could implicitly skip verification).
+Install the correct CA or configure `ldap.tls-ca-file` rather than disabling
+verification. UI-managed enabled LDAP continues to require verified LDAPS;
+the host trust policy is not persisted in product settings.

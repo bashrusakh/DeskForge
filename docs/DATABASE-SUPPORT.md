@@ -82,7 +82,7 @@ user, not part of a DSN.
 `GOTOOLCHAIN=go1.27.5 go build -o /tmp/opencode/dbmatrix/apimain cmd/apimain.go`
 and run from a temporary directory with a copy of `api/conf/config.yaml` whose
 `gorm`, `mysql`/`postgresql`, `gin.api-addr`, `logger.path`, `jwt.key`,
-`rustdesk.key(-file)` and `admin.hello*` values were pointed at the test
+`rustdesk.key-file` and `admin.hello*` values were pointed at the test
 environment. No repository config file was changed.
 
 Containers:
