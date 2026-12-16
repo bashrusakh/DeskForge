@@ -11,9 +11,11 @@
       class="app-dialog"
       :class="{ 'app-dialog--danger': danger }"
       @open="$emit('open')"
-      @close="$emit('close')"
+      @close="onDialogClose"
+      @focusout="onDialogFocusOut"
+      @keydown="onDialogKeydown"
   >
-    <div class="app-dialog__body" @submit.prevent>
+    <div ref="bodyRef" class="app-dialog__body" @submit.prevent>
       <slot></slot>
     </div>
     <template v-if="!hideFooter" #footer>
@@ -35,9 +37,11 @@
 </template>
 
 <script setup>
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { T } from '@/utils/i18n'
+import { focusElement, focusableWithin, isFocusable } from '@/utils/focus.mjs'
 
-defineProps({
+const props = defineProps({
   modelValue: {
     type: Boolean,
     required: true,
@@ -92,12 +96,116 @@ defineProps({
   },
 })
 
-defineEmits([
+const emit = defineEmits([
   'update:modelValue',
   'confirm',
   'open',
   'close',
 ])
+
+const bodyRef = ref(null)
+const dialogOpen = ref(props.modelValue)
+let focusCheck = 0
+let alive = true
+onBeforeUnmount(() => {
+  alive = false
+  focusCheck++
+})
+watch(() => props.modelValue, open => { dialogOpen.value = open }, { flush: 'sync' })
+const onDialogClose = () => {
+  dialogOpen.value = false
+  emit('close')
+}
+
+// Element Plus traps focus on .el-dialog, but a focused control that becomes
+// disabled or removed drops focus to <body> without a related target.
+const dialogContainer = () => bodyRef.value?.closest('.el-dialog') || null
+const overlayOf = el => el?.closest?.('.el-overlay') || null
+const anotherLayerFocused = (container, active) => {
+  if (active?.closest?.('.el-popper') && !container.contains(active)) return true
+  const activeOverlay = overlayOf(active)
+  return !!activeOverlay && activeOverlay !== overlayOf(container)
+}
+const firstDialogControl = container => {
+  const footer = container.querySelector('.el-dialog__footer')
+  const header = container.querySelector('.el-dialog__header')
+  return (bodyRef.value && focusableWithin(bodyRef.value)[0]) ||
+    (footer && focusableWithin(footer)[0]) ||
+    (header && focusableWithin(header)[0]) ||
+    null
+}
+const focusInsideDialog = (container, preferControl) => {
+  if (!container || !dialogOpen.value) return
+  const active = document.activeElement
+  if (anotherLayerFocused(container, active)) return
+  if (active && active !== container && container.contains(active) && isFocusable(active)) return
+  if (preferControl) {
+    const target = firstDialogControl(container)
+    if (target) {
+      target.focus({ preventScroll: true })
+      return
+    }
+  }
+  if (active === container && !preferControl) return
+  focusElement(container)
+}
+const scheduleFocusCheck = (preferControl = false) => {
+  const id = ++focusCheck
+  Promise.resolve().then(() => {
+    if (!alive || id !== focusCheck || !dialogOpen.value) return
+    focusInsideDialog(dialogContainer(), preferControl)
+  })
+}
+const onDialogFocusOut = event => {
+  if (!dialogOpen.value) return
+  const container = dialogContainer()
+  if (!container) return
+  const next = event.relatedTarget
+  if (next && container.contains(next)) return
+  scheduleFocusCheck(false)
+}
+const onDialogKeydown = event => {
+  if (!dialogOpen.value || event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return
+  const container = dialogContainer()
+  if (!container) return
+  const active = document.activeElement
+  const activeDialog = active?.closest?.('.el-dialog')
+  if (activeDialog && activeDialog !== container) return
+  if (anotherLayerFocused(container, active)) return
+  if (!active || active === document.body || !container.contains(active)) {
+    event.preventDefault()
+    focusInsideDialog(container, false)
+    return
+  }
+  const items = focusableWithin(container)
+  if (!items.length) {
+    event.preventDefault()
+    focusElement(container)
+    return
+  }
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (event.shiftKey) {
+    if (active === container || active === first) {
+      event.preventDefault()
+      last.focus({ preventScroll: true })
+    }
+  } else if (active === container || active === last) {
+    event.preventDefault()
+    first.focus({ preventScroll: true })
+  }
+}
+watch(() => props.loading, loading => {
+  if (!dialogOpen.value) return
+  scheduleFocusCheck(!loading)
+}, { flush: 'post' })
+watch(dialogOpen, open => {
+  if (open) return
+  // Element returns focus to the trigger on close. If that trigger is disabled
+  // or removed, release the hidden container so parent panels can restore focus.
+  const container = dialogContainer()
+  if (container && container.contains(document.activeElement)) document.activeElement.blur()
+}, { flush: 'post' })
 </script>
 
 <style scoped lang="scss">

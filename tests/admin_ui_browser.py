@@ -9,6 +9,7 @@ the pre-login config requests failing before the form is shown.
 
 The static dist directory is served under /admin/ by admin_ui_browser.sh.
 """
+import json
 import os
 import re
 
@@ -442,6 +443,7 @@ def verify_refresh_stability(browser):
                                content, product_fixture("new.example"),
                                lambda: expect(endpoint).to_have_value("old.example"))
         expect(endpoint).to_have_value("new.example")
+        expect(config.locator(".page-header button")).to_be_focused()
         require(not pageerrors, f"pageerror during refresh scenarios: {pageerrors}")
     print("PASS delayed dashboard, device table and server-config refresh geometry", flush=True)
 
@@ -504,9 +506,15 @@ def verify_product_settings(browser):
         editor.get_by_role("tab", name="Client connection", exact=False).click()
         editor.get_by_role("tab", name=re.compile(r"^General")).click()
         expect(title).to_have_value("Changed title")
+        editor.get_by_role("button", name="Discard unsaved edits").focus()
+        page.keyboard.press("Enter")
+        expect(title).to_have_value("DeskForge")
+        expect(editor.get_by_role("tab", name=re.compile(r"^General"))).to_be_focused()
+        title.fill("Changed title")
         row.get_by_role("button", name="Save", exact=True).click()
         expect(row).to_contain_text("Pending restart")
         expect(row).to_contain_text("Current value: DeskForge")
+        expect(title).to_be_focused()
         expect(editor.get_by_role("tab", name=re.compile(r"^General"))).to_contain_text("(1)")
         require(writes[-1] == ("/save", {"name": "admin.title", "value": "Changed title"}), "unexpected saved setting")
         expect(apply).to_be_enabled()
@@ -514,6 +522,7 @@ def verify_product_settings(browser):
         page.locator(".el-message-box__btns .el-button--primary").click()
         expect(title).to_have_value("DeskForge")
         expect(apply).to_be_disabled()
+        expect(title).to_be_focused()
         title.fill("New title")
         row.get_by_role("button", name="Save", exact=True).click()
         swagger_switch = editor.get_by_role("switch", name="API docs", exact=True)
@@ -534,6 +543,7 @@ def verify_product_settings(browser):
         page.locator(".el-message-box__btns .el-button--primary").click()
         expect(editor).to_contain_text("API restarted and saved settings are active.")
         expect(apply).to_be_disabled()
+        expect(editor.get_by_role("tab", name=re.compile(r"^General"))).to_be_focused()
         expect(menu).to_have_count(0)
         swagger_row.get_by_role("button", name="Reset", exact=True).click()
         page.locator(".el-message-box__btns .el-button--primary").click()
@@ -557,15 +567,29 @@ def verify_server_commands(browser):
     with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 800}) as context:
         context.set_default_timeout(20000)
         entries = {"blocklist": ["192.0.2.10", "192.0.2.11"], "blacklist": []}
+        relay_servers = ["relay.example:21117"]
+        runtime = {"aur": "N", "ml": "N"}
         writes = []
         fail_reads = [False]
         pending = []
+        pending_payload = []
         hold = []
 
         def release(data):
             require(len(pending) == 1, "refresh was not held")
             route = pending.pop()
+            payload = pending_payload.pop()
+            if payload["cmd"] == "rs" and payload.get("option"):
+                relay_servers[:] = [s.strip() for s in payload["option"].split(",") if s.strip()]
+            elif payload["cmd"] in runtime and payload.get("option"):
+                runtime[payload["cmd"]] = payload["option"]
             route.fulfill(json={"code": 0, "data": data})
+
+        def fail_pending(message):
+            require(len(pending) == 1, "request was not held")
+            route = pending.pop()
+            pending_payload.pop()
+            route.fulfill(json={"code": 101, "message": message})
 
         def commands_api(route):
             payload = route.request.post_data_json
@@ -574,13 +598,22 @@ def verify_server_commands(browser):
             if cmd in hold:
                 hold.remove(cmd)
                 pending.append(route)
+                pending_payload.append(payload)
                 return
             if cmd == "h":
                 result = "must-login\nalways-use-relay"
             elif cmd == "rsc":
-                result = '{"servers":["relay.example:21117"],"locked":false}'
+                result = json.dumps({"servers": relay_servers, "locked": False})
+            elif cmd == "rs":
+                if option:
+                    relay_servers[:] = [s.strip() for s in option.split(",") if s.strip()]
+                result = ""
             elif cmd in ("aur", "ml"):
-                result = ("ALWAYS_USE_RELAY" if cmd == "aur" else "MUST_LOGIN") + ": false"
+                if option:
+                    runtime[cmd] = option
+                    result = ""
+                else:
+                    result = ("ALWAYS_USE_RELAY" if cmd == "aur" else "MUST_LOGIN") + (": true" if runtime[cmd] == "Y" else ": false")
             elif cmd == "u":
                 result = "192.0.2.10 1 2 3 4 5"
             elif cmd in entries:
@@ -672,6 +705,62 @@ def verify_server_commands(browser):
         expect(usage_refresh).to_be_enabled()
         expect(usage_refresh).to_be_focused()
 
+        relay_panel = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Relay servers"))
+        relay_input = relay_panel.get_by_role("textbox", name="Relay servers")
+        relay_refresh = relay_panel.get_by_role("button", name="Refresh", exact=True)
+        relay_save = relay_panel.get_by_role("button", name="Save", exact=True)
+        hold.append("rsc")
+        relay_refresh.focus()
+        page.keyboard.press("Enter")
+        expect(relay_refresh).to_be_disabled()
+        wait_pending()
+        require(relay_panel.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "relay refresh dropped focus outside the panel while loading")
+        release(json.dumps({"servers": relay_servers, "locked": False}))
+        expect(relay_refresh).to_be_enabled()
+        expect(relay_refresh).to_be_focused()
+        relay_input.fill("relay2.example:21117")
+        hold.append("rs")
+        relay_save.focus()
+        page.keyboard.press("Enter")
+        expect(relay_save).to_be_disabled()
+        wait_pending()
+        require(relay_panel.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "relay save dropped focus outside the panel while saving")
+        release("")
+        expect(relay_save).to_be_enabled()
+        expect(relay_save).to_be_focused()
+        require(relay_servers == ["relay2.example:21117"], "relay save did not confirm configured list")
+
+        always = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Always use relay"))
+        always_refresh = always.get_by_role("button", name="Refresh", exact=True)
+        always_switch = always.get_by_role("switch", name="Always use relay")
+        always_save = always.get_by_role("button", name="Save", exact=True)
+        hold.append("aur")
+        always_refresh.focus()
+        page.keyboard.press("Enter")
+        expect(always_refresh).to_be_disabled()
+        wait_pending()
+        require(always.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "runtime refresh dropped focus outside the panel while loading")
+        release("ALWAYS_USE_RELAY: false")
+        expect(always_refresh).to_be_enabled()
+        expect(always_refresh).to_be_focused()
+        always_switch.focus()
+        page.keyboard.press("Space")
+        expect(always_save).to_be_enabled()
+        hold.append("aur")
+        always_save.focus()
+        page.keyboard.press("Enter")
+        expect(always_save).to_be_disabled()
+        wait_pending()
+        require(always.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "runtime save dropped focus outside the panel while saving")
+        release("")
+        expect(always_switch).to_have_attribute("aria-checked", "true")
+        expect(always_save).to_be_disabled()
+        expect(always_switch).to_be_focused()
+
         clear.focus()
         page.keyboard.press("Enter")
         clear_dialog = page.get_by_role("dialog", name="Clear list")
@@ -694,6 +783,55 @@ def verify_server_commands(browser):
         expect(blocked.locator(".command-ip-list li")).to_have_count(3)
         require(writes[-1]["option"] == "192.0.2.12", "row deletion changed payload")
         expect(refresh).to_be_focused()
+
+        add.click()
+        dialog = page.get_by_role("dialog", name="Add: Blocked IPs")
+        expect(dialog).to_be_visible()
+        dialog.get_by_role("textbox").fill("192.0.2.20")
+        hold.append("blocklist-add")
+        dialog.get_by_role("button", name="Confirm").click()
+        expect(dialog).to_be_visible()
+        wait_pending()
+        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "dialog lost focus to body while busy")
+        page.keyboard.press("Tab")
+        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "Tab escaped a busy dialog")
+        page.keyboard.press("Shift+Tab")
+        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "Shift+Tab escaped a busy dialog")
+        fail_pending("Write failed")
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_role("textbox", name="IP")).to_be_focused()
+        page.keyboard.press("Tab")
+        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "Tab escaped a dialog after failure")
+        page.keyboard.press("Shift+Tab")
+        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "Shift+Tab escaped a dialog after failure")
+        dialog.get_by_role("button", name="Cancel").click()
+        expect(dialog).not_to_be_visible()
+        expect(add).to_be_focused()
+
+        row_delete = blocked.get_by_role("button", name="Delete: 192.0.2.10", exact=True)
+        row_delete.focus()
+        page.keyboard.press("Enter")
+        delete_dialog = page.get_by_role("dialog", name="Delete: Blocked IPs")
+        expect(delete_dialog).to_be_visible()
+        hold.append("blocklist-remove")
+        delete_dialog.get_by_role("button", name="Confirm").click()
+        wait_pending()
+        require(delete_dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "row delete dialog lost focus while busy")
+        page.keyboard.press("Tab")
+        require(delete_dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
+                "Tab escaped a busy row delete dialog")
+        fail_pending("Remove failed")
+        expect(delete_dialog).to_be_visible()
+        expect(delete_dialog.get_by_role("textbox", name="IP")).to_be_focused()
+        delete_dialog.get_by_role("button", name="Cancel").click()
+        expect(delete_dialog).not_to_be_visible()
+        expect(row_delete).to_be_focused()
         fail_reads[0] = True
         refresh.focus()
         page.keyboard.press("Enter")

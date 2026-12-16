@@ -39,7 +39,7 @@
         <danger-zone :title="T('CommandAdvancedTitle')" :subtitle="T('CommandAdvancedHelp')">
         <page-section class="list-body" :title="T('CommandCatalog')" :subtitle="String(listRes.list.length)">
           <template #actions>
-            <el-button :loading="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+            <el-button :loading="listRes.loading" @click="refreshList">{{ T('Refresh') }}</el-button>
             <el-button :disabled="!canSendIdServerCmd" @click="showCmd({cmd:'',option:'',target:ID_TARGET})">{{ T('CommandSendId') }}</el-button>
             <el-button :disabled="!canSendRelayServerCmd" @click="showCmd({cmd:'',option:'',target:RELAY_TARGET})">{{ T('CommandSendRelay') }}</el-button>
             <el-button type="primary" @click="toAdd">{{ T('CommandCreate') }}</el-button>
@@ -156,8 +156,9 @@
 
 <script setup>
   import { create, list, remove, sendCmd, update } from '@/api/rustdesk'
-  import { computed, onMounted, reactive, ref } from 'vue'
+  import { computed, nextTick, onMounted, reactive, ref } from 'vue'
   import { T } from '@/utils/i18n'
+  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { ID_TARGET, RELAY_TARGET } from '@/views/rustdesk/options'
   import blocklist from '@/views/rustdesk/blocklist.vue'
@@ -192,13 +193,21 @@
       canControlMustLogin.value = available && res.data.split('\n').some(line => line.includes('must-login'))
     }
   }
-  const refreshCapabilities = async () => {
+  const refreshCapabilities = async (event) => {
     if (checkingCapabilities.value) return
+    const initiatedWithFocus = triggeredWithFocus(event)
+    const focused = document.activeElement
+    const scope = event?.currentTarget?.closest('.server-control-page') || null
     checkingCapabilities.value = true
+    if (initiatedWithFocus) nextTick(() => { if (checkingCapabilities.value) keepFocusIn(scope) })
     try {
       await Promise.all([probe(ID_TARGET, idStatus), probe(RELAY_TARGET, relayStatus)])
     } finally {
       checkingCapabilities.value = false
+      if (initiatedWithFocus) {
+        await nextTick()
+        restoreFocusWhenLost(scope, [focused])
+      }
     }
   }
   onMounted(refreshCapabilities)
@@ -238,6 +247,19 @@
     } finally {
       listRes.loading = false
     }
+  }
+  const refreshList = async (event) => {
+    if (listRes.loading) return
+    const initiatedWithFocus = triggeredWithFocus(event)
+    const focused = document.activeElement
+    const scope = event?.currentTarget?.closest('.list-body') || null
+    const run = getList()
+    if (!initiatedWithFocus) return run
+    await nextTick()
+    if (listRes.loading) keepFocusIn(scope)
+    await run
+    await nextTick()
+    restoreFocusWhenLost(scope, [focused])
   }
   const handlerQuery = () => {
     if (listQuery.page === 1) {

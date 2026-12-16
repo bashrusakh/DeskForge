@@ -20,8 +20,8 @@
         <span role="alert">{{ T('OperationFailed') }}</span>
       </el-form-item>
       <el-form-item>
-        <el-button :loading="state.loading" :disabled="!canSend || state.saving" @click="controller.refresh">{{ T('Refresh') }}</el-button>
-        <el-button :loading="state.saving" :disabled="!canSend || state.loading || state.option === null || state.option === state.confirmed"
+        <el-button ref="refreshButton" :loading="state.loading" :disabled="!canSend || state.saving" @click="refresh">{{ T('Refresh') }}</el-button>
+        <el-button ref="saveButton" :loading="state.saving" :disabled="!canSend || state.loading || state.option === null || state.option === state.confirmed"
                    type="primary" @click="save">{{ T('Save') }}</el-button>
       </el-form-item>
     </el-form>
@@ -29,12 +29,13 @@
 </template>
 
 <script setup>
-  import { reactive, watch } from 'vue'
+  import { nextTick, reactive, ref, watch } from 'vue'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { sendCmd } from '@/api/rustdesk'
   import { ID_TARGET } from './options'
   import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.mjs'
+  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 
   const props = defineProps({
     canSend: Boolean,
@@ -43,8 +44,35 @@
   })
   const state = reactive(runtimeToggleState())
   const controller = createRuntimeToggle(state, sendCmd, props.command, props.name, ID_TARGET)
+  const refreshButton = ref(null)
+  const saveButton = ref(null)
+  const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null
+  const switchInput = () => panel()?.querySelector('.el-switch__input') || null
   watch(() => props.canSend, controller.setAvailable, { immediate: true })
-  const save = async () => {
-    if (await controller.save()) ElMessage.success(T('OperationSuccess'))
+  const refresh = async (event) => {
+    const initiatedWithFocus = triggeredWithFocus(event)
+    const focused = document.activeElement
+    const run = controller.refresh()
+    if (!initiatedWithFocus) return run
+    await nextTick()
+    if (state.loading) keepFocusIn(panel())
+    await run
+    await nextTick()
+    restoreFocusWhenLost(panel(), [focused, refreshButton.value, switchInput()])
+  }
+  const save = async (event) => {
+    const initiatedWithFocus = triggeredWithFocus(event)
+    const focused = document.activeElement
+    const run = controller.save()
+    if (initiatedWithFocus) {
+      await nextTick()
+      if (state.saving) keepFocusIn(panel())
+    }
+    const saved = await run
+    if (saved) ElMessage.success(T('OperationSuccess'))
+    if (initiatedWithFocus) {
+      await nextTick()
+      restoreFocusWhenLost(panel(), [focused, switchInput(), refreshButton.value, saveButton.value])
+    }
   }
 </script>

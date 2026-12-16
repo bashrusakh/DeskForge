@@ -13,8 +13,8 @@
         <el-input v-model="form.option" :disabled="locked || !ready" :aria-label="T('CommandRelayServers')"></el-input>
       </el-form-item>
       <el-form-item>
-        <el-button :loading="loading" @click="get">{{ T('Refresh') }}</el-button>
-        <el-button native-type="submit" type="primary" :loading="saving" :disabled="locked || !ready || !form.option.trim()">{{ T('Save') }}</el-button>
+        <el-button ref="refreshButton" :loading="loading" @click="refresh">{{ T('Refresh') }}</el-button>
+        <el-button ref="saveButton" native-type="submit" type="primary" :loading="saving" :disabled="locked || !ready || !form.option.trim()">{{ T('Save') }}</el-button>
       </el-form-item>
     </el-form>
   </section>
@@ -22,10 +22,11 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
-  import { reactive, ref, watch } from 'vue'
+  import { nextTick, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { ElMessage } from 'element-plus'
   import { ID_TARGET } from '@/views/rustdesk/options'
+  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 
   const props = defineProps({
     canSend: Boolean,
@@ -42,6 +43,9 @@
   const ready = ref(false)
   const locked = ref(false)
   const unavailable = ref(false)
+  const refreshButton = ref(null)
+  const saveButton = ref(null)
+  const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null
   let generation = 0
   const readConfigured = async () => {
     const res = await sendCmd({ cmd: 'rsc', target: ID_TARGET }).catch(() => false)
@@ -69,12 +73,27 @@
       if (current === generation) loading.value = false
     }
   }
-  const save = async () => {
+  const refresh = async (event) => {
+    if (!props.canSend || saving.value) return
+    const initiatedWithFocus = triggeredWithFocus(event)
+    const focused = document.activeElement
+    const run = get()
+    if (!initiatedWithFocus) return run
+    await nextTick()
+    if (loading.value) keepFocusIn(panel())
+    await run
+    await nextTick()
+    restoreFocusWhenLost(panel(), [focused, refreshButton.value, saveButton.value])
+  }
+  const save = async (event) => {
     if (!props.canSend || locked.value || !ready.value || loading.value || saving.value || !form.option.trim()) return
     const option = form.option.split(',').map(s => s.trim()).join(',')
     if (option.split(',').some(s => !s)) return
+    const initiatedWithFocus = triggeredWithFocus(event)
+    const focused = document.activeElement
     const current = generation
     saving.value = true
+    if (initiatedWithFocus) nextTick(() => { if (saving.value) keepFocusIn(panel()) })
     try {
       const res = await sendCmd({ ...form, option }).catch(() => false)
       if (res?.code !== 0) return
@@ -95,6 +114,10 @@
       ElMessage.warning(T('CommandRelayConfigUnconfirmed'))
     } finally {
       saving.value = false
+      if (initiatedWithFocus) {
+        await nextTick()
+        restoreFocusWhenLost(panel(), [focused, saveButton.value, refreshButton.value])
+      }
     }
   }
   watch(() => props.canSend, (v) => {

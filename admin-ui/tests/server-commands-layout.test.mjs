@@ -126,6 +126,45 @@ test('IP-list mutation controls share the loading and busy gate and restore focu
   assert.match(usage, /if \(document\.activeElement === document\.body && el && !el\.disabled\) el\.focus\(\)/)
 })
 
+test('async command and settings actions keep focus inside their scope', () => {
+  for (const path of ['views/rustdesk/relay_servers.vue', 'views/rustdesk/RuntimeToggle.vue']) {
+    const text = src(path)
+    assert.match(text, /import \{ keepFocusIn, restoreFocusWhenLost, triggeredWithFocus \} from '@\/utils\/focus\.mjs'/, path)
+    assert.match(text, /const initiatedWithFocus = triggeredWithFocus\(event\)/, path)
+    assert.match(text, /keepFocusIn\(panel\(\)\)/, path)
+    assert.match(text, /restoreFocusWhenLost\(panel\(\), \[/, path)
+    assert.match(text, /@click="refresh"/, path)
+    assert.match(text, /const save = async \(event\)/, path)
+  }
+  assert.match(src('views/rustdesk/RuntimeToggle.vue'), /const switchInput = \(\) => panel\(\)\?\.querySelector\('\.el-switch__input'\)/)
+  assert.match(src('views/rustdesk/relay_servers.vue'), /ref="refreshButton"[^>]*@click="refresh"/)
+  const editor = src('views/server/ProductSettingsEditor.vue')
+  assert.match(editor, /@focusout="keepBusyFocus"/)
+  assert.match(editor, /@click="discardDrafts"/)
+  assert.match(editor, /@click="reset\(field, \$event\)"/)
+  assert.match(editor, /const apply = event => runFocused\(event, applyChanges, origin => \[origin, activeTab\(\)\]\)/)
+  assert.match(editor, /const save = \(field, event\) =>/)
+  assert.match(editor, /const clearSecret = \(field, event\) => runFocused/)
+  const config = src('views/server/config.vue')
+  assert.match(config, /import \{ keepFocusIn, restoreFocusWhenLost, triggeredWithFocus \} from '@\/utils\/focus\.mjs'/)
+  assert.match(config, /const refreshAll = async event =>/)
+  const control = src('views/rustdesk/control.vue')
+  assert.match(control, /const refreshCapabilities = async \(event\) =>/)
+  assert.match(control, /const refreshList = async \(event\) =>/)
+})
+
+test('AppDialog keeps keyboard focus inside while busy or closing', () => {
+  const dialog = src('components/ui/AppDialog.vue')
+  assert.match(dialog, /@focusout="onDialogFocusOut"/)
+  assert.match(dialog, /@keydown="onDialogKeydown"/)
+  assert.match(dialog, /const dialogOpen = ref\(props\.modelValue\)/)
+  assert.match(dialog, /watch\(\(\) => props\.loading, loading => \{/)
+  assert.match(dialog, /watch\(dialogOpen, open => \{/)
+  assert.match(dialog, /anotherLayerFocused\(container, active\)/)
+  assert.match(dialog, /if \(!items\.length\) \{\s*event\.preventDefault\(\)\s*focusElement\(container\)/)
+  assert.match(dialog, /const firstDialogControl = container =>/)
+})
+
 test('changed command and settings surfaces override failing Element Plus tokens', () => {
   const control = src('views/rustdesk/control.vue')
   assert.match(control, /<el-alert type="warning"[^>]*class="mb-15 command-runtime-alert"/)

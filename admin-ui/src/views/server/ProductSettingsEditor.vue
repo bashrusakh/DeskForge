@@ -1,5 +1,5 @@
 <template>
-  <div class="product-settings" :aria-busy="loading">
+  <div ref="editor" class="product-settings" :aria-busy="loading" @focusout="keepBusyFocus">
     <el-alert v-if="error" :title="T(error)" type="error" :closable="false" show-icon />
     <el-alert v-if="notice" :title="T(notice)" :type="notice === 'ProductApplied' ? 'success' : 'info'" :closable="false" show-icon />
     <el-alert v-if="reauth" :title="T('ProductReauth')" type="warning" :closable="false" show-icon>
@@ -84,8 +84,8 @@
                       <el-button v-if="isDirty(field, rows[field.name], drafts)" size="small" type="primary" :disabled="busy || !validDraft(field, drafts[field.name])"
                                  @click="save(field, $event)">{{ T('Save') }}</el-button>
                       <el-button v-if="field.type === 'secret' && rows[field.name].desired" size="small" text :disabled="busy"
-                                 @click="mutate(field, false, true)">{{ T('ProductSecretClear') }}</el-button>
-                      <el-button v-if="rows[field.name].saved" size="small" text :disabled="busy" @click="reset(field)">{{ T('Reset') }}</el-button>
+                                 @click="clearSecret(field, $event)">{{ T('ProductSecretClear') }}</el-button>
+                      <el-button v-if="rows[field.name].saved" size="small" text :disabled="busy" @click="reset(field, $event)">{{ T('Reset') }}</el-button>
                     </div>
                   </div>
                 </div>
@@ -132,7 +132,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { useUserStore } from '@/store/user'
@@ -140,6 +140,7 @@ import { useAppStore } from '@/store/app'
 import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings, connectionDiagnostics } from '@/api/config'
 import PageSection from '@/components/ui/PageSection.vue'
 import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField } from './productSettings.mjs'
+import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 
 // Tabs are presentation only: all drafts, pending state and API operations retain one owner.
 const tabs = settingGroups.filter(group => group.title !== 'ProductLDAPMapping').map(group => ({
@@ -182,8 +183,45 @@ const probe = ref('')
 const diagnostics = ref(null)
 const checkingTLS = ref(false)
 const tlsError = ref(false)
+const editor = ref(null)
 let alive = true
+let pendingFocus = null
 onBeforeUnmount(() => { alive = false })
+
+const activeTab = () => editor.value?.querySelector('.product-settings-tabs [role="tab"][aria-selected="true"]') || null
+const fieldControl = name => document.getElementById('product-' + name)
+const runFocused = async (event, run, candidates) => {
+  if (!triggeredWithFocus(event)) return run()
+  const origin = event.currentTarget
+  const token = { candidates: () => candidates(origin) }
+  pendingFocus = token
+  try {
+    return await run()
+  } finally {
+    if (pendingFocus === token) pendingFocus = null
+  }
+}
+const keepBusyFocus = () => {
+  const token = pendingFocus
+  if (!busy.value || !token) return
+  nextTick(() => {
+    if (alive && busy.value && pendingFocus === token) keepFocusIn(editor.value)
+  })
+}
+watch(busy, (value) => {
+  const token = pendingFocus
+  if (!token) return
+  if (value) {
+    nextTick(() => {
+      if (alive && busy.value && pendingFocus === token) keepFocusIn(editor.value)
+    })
+    return
+  }
+  pendingFocus = null
+  nextTick(() => {
+    if (alive) restoreFocusWhenLost(editor.value, token.candidates())
+  })
+}, { flush: 'sync' })
 
 function install (data, preserve = false, changed = '') {
   if (!Array.isArray(data?.settings) || typeof data.generation !== 'string') throw new Error('Invalid settings response')
@@ -209,8 +247,12 @@ function activeDisplay (field, value) {
   return value === '' || value == null ? '—' : value
 }
 
-function discardDrafts () {
+async function discardDrafts (event) {
+  const initiatedWithFocus = triggeredWithFocus(event)
   if (snapshot.value) install(snapshot.value)
+  if (!initiatedWithFocus) return
+  await nextTick()
+  if (alive) restoreFocusWhenLost(editor.value, [activeTab()])
 }
 
 function fail (e, fallback) {
@@ -262,16 +304,14 @@ async function mutate (field, remove, clear = false) {
     if (alive) fail(e, 'ProductSaveFailed')
   } finally { busy.value = false }
 }
-async function save (field, event) {
+const save = (field, event) => {
   const group = activeGroup.value
-  const initiatedWithFocus = event?.currentTarget === document.activeElement
-  await mutate(field, false)
-  await nextTick()
-  if (alive && initiatedWithFocus && activeGroup.value === group && document.activeElement === document.body) {
-    document.getElementById('product-' + field.name)?.focus()
-  }
+  return runFocused(event, () => mutate(field, false), () => activeGroup.value === group
+    ? [fieldControl(field.name), activeTab()]
+    : [activeTab()])
 }
-const reset = field => mutate(field, true)
+const reset = (field, event) => runFocused(event, () => mutate(field, true), () => [fieldControl(field.name), activeTab()])
+const clearSecret = (field, event) => runFocused(event, () => mutate(field, false, true), () => [fieldControl(field.name), activeTab()])
 
 async function signInAgain () {
   if (busy.value) return
@@ -284,7 +324,7 @@ async function signInAgain () {
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function apply () {
+async function applyChanges () {
   if (busy.value || dirty.value || !pending.value || !snapshot.value?.restart_available) return
   try { await ElMessageBox.confirm(T('ProductApplyConfirm'), T('ProductApply'), { type: 'warning' }) } catch (_) { return }
   busy.value = applying.value = true
@@ -325,18 +365,28 @@ async function apply () {
     if (alive) notice.value = 'ProductApplyUnknown'
   } finally { busy.value = applying.value = false }
 }
+const apply = event => runFocused(event, applyChanges, origin => [origin, activeTab()])
 
-async function checkTLS () {
+async function checkTLS (event) {
   if (checkingTLS.value || !snapshot.value?.domain) return
+  const initiatedWithFocus = triggeredWithFocus(event)
+  const focused = document.activeElement
   const generation = snapshot.value.generation
   checkingTLS.value = true
+  if (initiatedWithFocus) nextTick(() => { if (checkingTLS.value) keepFocusIn(editor.value) })
   tlsError.value = false
   try {
     const res = await connectionDiagnostics()
     if (alive && snapshot.value?.generation === generation) diagnostics.value = res.data
   } catch (_) {
     if (alive) tlsError.value = true
-  } finally { checkingTLS.value = false }
+  } finally {
+    checkingTLS.value = false
+    if (initiatedWithFocus) {
+      await nextTick()
+      if (alive) restoreFocusWhenLost(editor.value, [focused, activeTab()])
+    }
+  }
 }
 
 function probeSocket (path) {
@@ -359,13 +409,22 @@ function probeSocket (path) {
     } catch (_) { finish(false) }
   })
 }
-async function probeGateway () {
+async function probeGateway (event) {
   if (probing.value || !activeGateway.value || !activeWebClient.value) return
+  const initiatedWithFocus = triggeredWithFocus(event)
+  const focused = document.activeElement
   probing.value = true
+  if (initiatedWithFocus) nextTick(() => { if (probing.value) keepFocusIn(editor.value) })
   try {
     const results = await Promise.all(['/ws/id', '/ws/relay'].map(probeSocket))
     if (alive) probe.value = results.every(Boolean) ? 'ProductGatewayReachable' : 'ProductGatewayUnreachable'
-  } finally { probing.value = false }
+  } finally {
+    probing.value = false
+    if (initiatedWithFocus) {
+      await nextTick()
+      if (alive) restoreFocusWhenLost(editor.value, [focused, activeTab()])
+    }
+  }
 }
 </script>
 
