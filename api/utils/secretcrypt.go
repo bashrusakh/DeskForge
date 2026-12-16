@@ -24,9 +24,8 @@ import (
 // SECRET_ENCRYPTION_KEY, известный только деплою.
 //
 // Совместимость:
-//   - Зашифрованные значения помечаются префиксом "enc:v1:". DecryptSecret
-//     отдаёт значения без префикса как есть (legacy-плейнтекст), так что старые
-//     строки продолжают читаться, а при следующей записи шифруются.
+//   - Stored secrets use the reserved "enc:v1:" prefix. The startup data
+//     migration converts legacy plaintext before normal reads are enabled.
 //   - Если SECRET_ENCRYPTION_KEY не задан, новые секреты не записываются:
 //     EncryptSecret возвращает typed configuration error вместо plaintext.
 //   - EncryptSecret идемпотентна: уже-зашифрованное значение возвращается без
@@ -122,11 +121,14 @@ func EncryptSecret(plain string) (string, error) {
 	return secretEncPrefix + base64.StdEncoding.EncodeToString(ct), nil
 }
 
-// DecryptSecret обращает EncryptSecret. Значения без префикса возвращаются как
-// есть (legacy-плейнтекст / шифрование выключено).
+// DecryptSecret accepts empty values or authenticated ciphertext only.
+// Legacy plaintext is handled exclusively by the startup migration.
 func DecryptSecret(stored string) (string, error) {
-	if !strings.HasPrefix(stored, secretEncPrefix) {
-		return stored, nil
+	if stored == "" {
+		return "", nil
+	}
+	if !IsEncryptedSecret(stored) {
+		return "", &SecretCiphertextError{Cause: "stored secret is not encrypted"}
 	}
 	key, err := secretKey()
 	if err != nil {
@@ -240,6 +242,28 @@ func ValidateCustomBuilderJSONFields(value string) error {
 	if decoded == nil {
 		return fmt.Errorf("custom builder JSON must be an object")
 	}
+	// JSON maps discard duplicate names. Reject them before a shadowed
+	// password can be mistaken for an empty/non-secret canonical value.
+	decoder := json.NewDecoder(strings.NewReader(value))
+	if _, err := decoder.Token(); err != nil {
+		return fmt.Errorf("invalid custom builder JSON object")
+	}
+	seen := make(map[string]bool, len(decoded))
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("invalid custom builder JSON field")
+		}
+		key, ok := token.(string)
+		if !ok || seen[key] {
+			return fmt.Errorf("duplicate or invalid custom builder JSON field")
+		}
+		seen[key] = true
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			return fmt.Errorf("invalid custom builder JSON field value")
+		}
+	}
 	for key, raw := range decoded {
 		fieldType, ok := canonicalCustomBuilderFieldTypes[key]
 		if !ok {
@@ -331,6 +355,18 @@ func EncryptCustomBuilderJSON(value string) (string, error) {
 		return value, nil
 	}
 	return EncryptSecret(value)
+}
+
+// DecryptCustomBuilderJSON preserves the canonical non-secret JSON contract.
+// All other stored nonempty values must be authenticated ciphertext.
+func DecryptCustomBuilderJSON(stored string) (string, error) {
+	if stored == "" || IsEncryptedSecret(stored) {
+		return DecryptSecret(stored)
+	}
+	if ValidateCustomBuilderJSONFields(stored) != nil || CustomBuilderJSONContainsSecret(stored) {
+		return "", &SecretCiphertextError{Cause: "stored custom builder JSON requires migration"}
+	}
+	return stored, nil
 }
 
 // RedactCustomBuilderJSON returns the canonical custom-builder settings that

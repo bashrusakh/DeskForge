@@ -73,14 +73,16 @@ func TestReservedPrefixEncryptedValueRemainsIdempotent(t *testing.T) {
 	}
 }
 
-func TestEmptyAndLegacyPassthrough(t *testing.T) {
+func TestEmptyAndLegacyPlaintextRejection(t *testing.T) {
 	t.Setenv("SECRET_ENCRYPTION_KEY", "k")
 	if v, _ := EncryptSecret(""); v != "" {
 		t.Fatalf("empty should stay empty")
 	}
-	// legacy plaintext (no prefix) decrypts to itself
-	if v, _ := DecryptSecret("legacy-plain"); v != "legacy-plain" {
-		t.Fatalf("legacy passthrough failed: %q", v)
+	if v, err := DecryptSecret(""); v != "" || err != nil {
+		t.Fatal("empty stored secret should remain empty")
+	}
+	if v, err := DecryptSecret("legacy-plain"); v != "" || err == nil {
+		t.Fatal("legacy plaintext accepted by runtime decrypt")
 	}
 }
 
@@ -103,15 +105,15 @@ func TestMissingKeyFailsClosedWithoutPlaintext(t *testing.T) {
 	}
 }
 
-func TestEncryptedReadRequiresKeyButLegacyPlaintextDoesNot(t *testing.T) {
+func TestEncryptedReadRequiresKeyAndPlaintextIsRejected(t *testing.T) {
 	t.Setenv("SECRET_ENCRYPTION_KEY", "read-key")
 	ciphertext, err := EncryptSecret("legacy-readable")
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
 	t.Setenv("SECRET_ENCRYPTION_KEY", "")
-	if got, err := DecryptSecret("legacy-readable"); err != nil || got != "legacy-readable" {
-		t.Fatalf("legacy plaintext read = %q, %v", got, err)
+	if got, err := DecryptSecret("legacy-readable"); err == nil || got != "" {
+		t.Fatal("legacy plaintext accepted by runtime decrypt")
 	}
 	if _, err := DecryptSecret(ciphertext); err == nil {
 		t.Fatal("encrypted read without key succeeded")
@@ -182,5 +184,16 @@ func TestRedactCustomBuilderJSONDropsTypeSmuggledPublicFields(t *testing.T) {
 	}
 	if decoded["endpoint"] != "https://api.example" || decoded["server_url"] != "https://server.example" || decoded["enable_keyboard"] != false {
 		t.Fatalf("valid canonical public fields were not preserved: %#v", decoded)
+	}
+}
+
+func TestCustomBuilderDuplicatePasswordCannotBypassEncryption(t *testing.T) {
+	t.Setenv(SecretEncryptionKeyEnv, "")
+	const duplicated = `{"permanent_password":"hidden","permanent_password":""}`
+	if got, err := EncryptCustomBuilderJSON(duplicated); err == nil || got != "" {
+		t.Fatal("duplicate key accepted on write")
+	}
+	if got, err := DecryptCustomBuilderJSON(duplicated); err == nil || got != "" {
+		t.Fatal("duplicate key accepted as non-secret storage")
 	}
 }

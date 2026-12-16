@@ -27,6 +27,7 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 290 widens OAuth client secrets for authenticated encryption at rest.
 // 289 retires historical unbounded custom-build download capabilities.
 // 288 adds explicit product setting overrides; no environment values are imported.
 // 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
@@ -72,7 +73,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 289
+	DatabaseVersion                         = 290
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion          = 289
@@ -100,6 +101,12 @@ var rootCmd = &cobra.Command{
 		return InitGlobal()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Migrate legacy credentials before loading settings or starting any
+		// request-serving goroutine. Keep local recovery commands available:
+		// they run through PersistentPreRunE, not this server-only RunE.
+		if err := service.MigrateLegacyCredentials(global.DB); err != nil {
+			return err
+		}
 		// Load product overrides before starting any request-serving goroutines.
 		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
 		if err := settings.Apply(&global.Config); err != nil {
