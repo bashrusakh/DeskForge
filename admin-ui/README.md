@@ -16,6 +16,25 @@ npm run build   # production build → dist/, served by the Go API at /admin/
 
 The dev server proxies API calls to the Go backend; see `vite.config.js` for the proxy target.
 
+The API documentation menu links to the API's own Swagger pages rather than
+embedding another UI. See [Deployment](../docs/DEPLOYMENT.md#interactive-api-documentation)
+for the feature flag and access conditions.
+
+To run the Chromium smoke tests from the repository root, build both the admin
+UI and the shared Swagger distribution:
+
+```bash
+npm --prefix admin-ui ci
+npm --prefix admin-ui run build
+npm --prefix api/swagger-ui ci
+npm --prefix api/swagger-ui run build
+bash tests/admin_ui_browser.sh
+```
+
+The script serves local build artifacts and uses mocked API responses; no running
+Go API or Docker container is needed. It checks admin navigation, menu visibility
+and both Swagger specifications, including authenticated request construction.
+
 ## Layout
 
 - `src/views/` — page modules

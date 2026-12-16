@@ -2,6 +2,13 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-17
+
+- Replaced the Go Swagger UI wrappers with the official self-hosted Swagger UI
+  distribution. Both existing documentation URLs remain available when enabled;
+  administrators can open them from the admin header. Added an operation filter
+  and browser coverage for both API specifications.
+
 ## 2026-12-15
 
 - Replaced the legacy Flutter/Dart web client (prebuilt `main.dart.js` 1.1.10)

@@ -19,22 +19,29 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 
 ### Interactive API documentation
 
-Swagger is disabled by default. To enable it locally, build the shared UI assets
-from the repository root:
+For local development, build the shared UI assets from the repository root:
 
 ```bash
 npm --prefix api/swagger-ui ci
 npm --prefix api/swagger-ui run build
 ```
 
-Set `RUSTDESK_API_APP_SHOW_SWAGGER=1` before starting the API. Docker and the
-API release build scripts package these assets automatically. No Node.js or
-network access is required at runtime. Both pages use their own generated JSON
-document and the same local Swagger UI distribution. The admin header shows an
-API docs menu only for server administrators when Swagger is enabled. Both
-links open separate tabs; credentials must be entered explicitly in Swagger.
-Use only in trusted environments: enabling the documentation exposes the API
-schema without login.
+The official `swagger-ui-dist` npm distribution is managed by
+[`swagger-ui/package.json`](swagger-ui/package.json) and its lockfile.
+[`swagger-ui/build.mjs`](swagger-ui/build.mjs) copies the required assets and
+license notices to `resources/swagger/`. Docker and the API release build
+scripts package them automatically. Node.js is required only at build time.
+
+The two documentation pages share these local assets; their respective
+`doc.json` routes serve the `api` and `admin` specifications registered with
+`swag.ReadDoc`. The client API uses the documented `Authorization` header
+and the admin API uses `api-token` for protected operations. External
+validation, persisted authorization and query-string configuration overrides
+are disabled. The UI provides a built-in tag/path filter for large specifications.
+
+See [Deployment](../docs/DEPLOYMENT.md#interactive-api-documentation) for
+activation, URLs and access restrictions. For browser regression tests, see
+[Admin UI development](../admin-ui/README.md#development).
 
 ## Layout
 

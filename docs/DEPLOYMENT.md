@@ -142,6 +142,33 @@ Set `RUSTDESK_API_APP_WEB_CLIENT=0` to disable browser sessions and gateway rout
 set it to `1` to restore them. Apply as described under
 [Configuration and network](#configuration-and-network). Native clients remain available.
 
+## Interactive API documentation
+
+Swagger is an opt-in deployment diagnostic, disabled by default. To enable it,
+uncomment and set `RUSTDESK_API_APP_SHOW_SWAGGER=1` in `.env` and recreate the
+container using the existing Compose configuration, as described under
+[Configuration and network](#configuration-and-network). For a separately
+supervised API, set the environment variable and restart the API process.
+
+On the public API origin:
+
+- `/swagger/index.html` — native-client API.
+- `/admin/swagger/index.html` — administration API.
+
+Administrators also see an API documentation menu in the admin header when
+the feature is enabled. Both links open separate tabs. This menu is not an
+access-control boundary: the documentation and JSON schemas are accessible
+without login when enabled. Enable only in trusted environments, or restrict
+both URL prefixes at the reverse proxy. API requests still require their
+normal credentials; the admin session token is not forwarded to Swagger.
+
+Set the flag to `0` (or remove the override when using the default configuration)
+and recreate the container to disable the documentation and remove the menu.
+The documentation URLs then return 404; normal admin and client API routes
+remain available. No extra listener or published port is required.
+
+For local builds and the API contract, see [API README](../api/README.md#interactive-api-documentation).
+
 ## WebSocket gateway
 
 Fresh installs use `DESKFORGE_WS_PROXY=1`: the web client connects to
