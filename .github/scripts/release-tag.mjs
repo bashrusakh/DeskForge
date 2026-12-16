@@ -25,7 +25,7 @@ export function releaseTag(tag, sha, run = execFileSync) {
     throw new Error('Invalid stable release tag or SHA');
   }
   // Refresh both main and tags, fail closed on moved/deleted tags or fetch errors.
-  run('git', ['fetch', '--prune', '--prune-tags', '--tags', 'origin', 'main'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  run('git', ['fetch', '--prune', 'origin', 'main', '+refs/tags/*:refs/tags/*'], { stdio: ['ignore', 'ignore', 'inherit'] });
   const main = run('git', ['rev-parse', 'FETCH_HEAD']).toString().trim();
   const target = run('git', ['rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}']).toString().trim();
   if (!/^[0-9a-f]{40}$/.test(main) || target !== sha) throw new Error('Release tag no longer points at the build commit');
