@@ -3,7 +3,7 @@
 # for config parsing when available. Run in a disposable directory.
 set -eu
 # Run baseline cases independently of how the test harness itself was invoked.
-unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME
+unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY DESKFORGE_DOMAIN COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -21,6 +21,8 @@ case "$2" in
     *) exit 1 ;;
 esac
 EOF
+# DEPLOYMENT_LABELS contains one container per line with fields
+# service|working_dir|project|config_files.
 cat >"$TMP/bin/docker" <<'EOF'
 #!/bin/sh
 printf '%s|%s|%s\n' "$PWD" "${RUSTDESK_API_JWT_KEY-<unset>}" "$*" >>"$TMP/log"
@@ -29,10 +31,97 @@ printf '%s|%s\n' "${COMPOSE_FILE-<unset>}" "$*" >>"$TMP/selection"
 case "$*" in
     'compose --env-file '*) [ "${SECRET_ENCRYPTION_KEY+x}" != x ] || exit 1 ;;
 esac
-case "$*" in
-    'ps -a --filter '*)
-        printf '%s\n' "${DEPLOYMENT_LABELS:-}"
+case "${1:-}" in
+    ps)
+        shift
+        has_all=0
+        has_service=0
+        want_service=
+        has_working_dir=0
+        want_working_dir=
+        format=
+        apply_filter() {
+            case "$1" in
+                label=com.docker.compose.service=*)
+                    want_service=${1#label=com.docker.compose.service=}
+                    has_service=1 ;;
+                label=com.docker.compose.project.working_dir=*)
+                    want_working_dir=${1#label=com.docker.compose.project.working_dir=}
+                    has_working_dir=1 ;;
+                *)
+                    printf 'docker stub: unsupported ps filter: %s\n' "$1" >&2
+                    exit 1 ;;
+            esac
+        }
+        validate_format() {
+            PS_FORMAT=$format awk '
+                BEGIN {
+                    fmt = ENVIRON["PS_FORMAT"]
+                    while (match(fmt, /\{\{\.Label "[^"]*"\}\}/)) {
+                        token = substr(fmt, RSTART, RLENGTH)
+                        name = substr(token, 11, length(token) - 13)
+                        if (name != "com.docker.compose.service" &&
+                            name != "com.docker.compose.project.working_dir" &&
+                            name != "com.docker.compose.project" &&
+                            name != "com.docker.compose.project.config_files") {
+                            printf "docker stub: unsupported ps format label: %s\n", name > "/dev/stderr"
+                            exit 1
+                        }
+                        fmt = substr(fmt, 1, RSTART - 1) substr(fmt, RSTART + RLENGTH)
+                    }
+                    if (index(fmt, "{{")) {
+                        printf "docker stub: unsupported ps format template: %s\n", ENVIRON["PS_FORMAT"] > "/dev/stderr"
+                        exit 1
+                    }
+                }
+            '
+        }
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                -a|--all) has_all=1; shift ;;
+                --filter|-f)
+                    [ "$#" -ge 2 ] || { printf 'docker stub: %s requires a filter\n' "$1" >&2; exit 1; }
+                    apply_filter "$2"; shift 2 ;;
+                --filter=*) apply_filter "${1#--filter=}"; shift ;;
+                --format)
+                    [ "$#" -ge 2 ] || { printf 'docker stub: --format requires a template\n' >&2; exit 1; }
+                    format=$2; shift 2 ;;
+                --format=*) format=${1#--format=}; shift ;;
+                *)
+                    printf 'docker stub: unsupported ps argument: %s\n' "$1" >&2
+                    exit 1 ;;
+            esac
+        done
+        validate_format || exit 1
+        [ "$has_all" = 1 ] || exit 0
+        if [ -n "${DEPLOYMENT_LABELS:-}" ]; then
+            printf '%s\n' "$DEPLOYMENT_LABELS" |
+            while IFS='|' read -r f_service f_working_dir f_project f_config_files; do
+                [ -n "$f_service$f_working_dir" ] || continue
+                if [ "$has_service" = 1 ] && [ "$f_service" != "$want_service" ]; then continue; fi
+                if [ "$has_working_dir" = 1 ] && [ "$f_working_dir" != "$want_working_dir" ]; then continue; fi
+                PS_SERVICE=$f_service PS_WORKING_DIR=$f_working_dir PS_PROJECT=$f_project \
+                PS_CONFIG_FILES=$f_config_files PS_FORMAT=$format awk '
+                    BEGIN {
+                        fmt = ENVIRON["PS_FORMAT"]
+                        while (match(fmt, /\{\{\.Label "[^"]*"\}\}/)) {
+                            token = substr(fmt, RSTART, RLENGTH)
+                            name = substr(token, 11, length(token) - 13)
+                            val = ""
+                            if (name == "com.docker.compose.service") val = ENVIRON["PS_SERVICE"]
+                            else if (name == "com.docker.compose.project.working_dir") val = ENVIRON["PS_WORKING_DIR"]
+                            else if (name == "com.docker.compose.project") val = ENVIRON["PS_PROJECT"]
+                            else if (name == "com.docker.compose.project.config_files") val = ENVIRON["PS_CONFIG_FILES"]
+                            fmt = substr(fmt, 1, RSTART - 1) val substr(fmt, RSTART + RLENGTH)
+                        }
+                        print fmt
+                    }
+                '
+            done
+        fi
         exit 0 ;;
+esac
+case "$*" in
     info) [ "${DAEMON_FAIL:-0}" = 0 ]; exit ;;
     'compose version') exit 0 ;;
     *' pull') [ "${PULL_FAIL:-0}" = 0 ]; exit ;;
@@ -44,7 +133,27 @@ case "$*" in
     *' config --quiet') exit 0 ;;
     *' config --environment')
         # Limited fallback for fixtures; not a substitute for real Compose.
-        awk '/^(RUSTDESK_API_JWT_KEY|SECRET_ENCRYPTION_KEY|DESKFORGE_DOMAIN)=/ {k=substr($0,1,index($0,"="));v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print k v}' .env ;;
+        # Ambient shell variables override .env, matching Compose precedence.
+        awk '
+            BEGIN {
+                n = split("RUSTDESK_API_JWT_KEY SECRET_ENCRYPTION_KEY DESKFORGE_DOMAIN", keys, " ")
+                for (i = 1; i <= n; i++) {
+                    k = keys[i]
+                    if (k in ENVIRON) print k "=" ENVIRON[k]
+                    else wanted[k] = 1
+                }
+            }
+            {
+                sep = index($0, "=")
+                if (!sep) next
+                k = substr($0, 1, sep - 1)
+                if (!(k in wanted)) next
+                v = substr($0, sep + 1)
+                if (v ~ /^".*"$/) v = substr(v, 2, length(v) - 2)
+                print k "=" v
+                delete wanted[k]
+            }
+        ' .env ;;
     *) exit 1 ;;
 esac
 EOF
@@ -274,6 +383,8 @@ printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secre
 run "$D" DOWNLOAD_FAIL=1 >"$TMP/standalone.out"
 [ ! -e "$D/compose.yaml" ]
 grep -Fq 'compose.standalone.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+grep -Fq "cd '$D' && COMPOSE_FILE='compose.standalone.yaml' COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/standalone.out"
+if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/standalone.out"; then exit 1; fi
 grep -Fq 'https://desk.example.org/admin/' "$TMP/standalone.out"
 
 # Ambiguous files must not silently switch modes.
@@ -282,6 +393,49 @@ cp "$ROOT/compose.yaml" "$D/"
 reject "$D"
 grep -Fq 'both standard and standalone Compose files exist' "$TMP/error"
 no_start
+
+# Ambient shell variables must not override .env for the reported admin URL.
+D=$TMP/ambient-domain
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret'
+run "$D" DOWNLOAD_FAIL=1 DESKFORGE_DOMAIN=ambient.example.org >"$TMP/ambient-domain.out"
+grep -Fq 'Admin panel (default): http://<server-ip>:21114/admin/' "$TMP/ambient-domain.out"
+if grep -Fq 'ambient.example.org' "$TMP/ambient-domain.out"; then exit 1; fi
+
+D=$TMP/ambient-standalone
+mkdir "$D"
+cp "$ROOT/compose.standalone.yaml" "$D/"
+printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secret' 'DESKFORGE_DOMAIN=desk.example.org' >"$D/.env"
+run "$D" DOWNLOAD_FAIL=1 DESKFORGE_DOMAIN=ambient.example.org >"$TMP/ambient-standalone.out"
+grep -Fq 'https://desk.example.org/admin/' "$TMP/ambient-standalone.out"
+if grep -Fq 'ambient.example.org' "$TMP/ambient-standalone.out"; then exit 1; fi
+echo 'PASS .env domain overrides ambient environment'
+
+# Explicit COMPOSE_FILE from the environment or .env selects a custom Compose
+# file without downloading compose.yaml.
+for kind in environment dotenv; do
+    D=$TMP/compose-file-$kind
+    mkdir "$D"
+    cp "$ROOT/compose.yaml" "$D/custom.yaml"
+    {
+        printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secret'
+        if [ "$kind" = dotenv ]; then printf '%s\n' 'COMPOSE_FILE=custom.yaml'; fi
+    } >"$D/.env"
+    : >"$TMP/selection"
+    if [ "$kind" = environment ]; then
+        run "$D" DOWNLOAD_FAIL=1 COMPOSE_FILE=custom.yaml >"$TMP/compose-file.out"
+        grep -Fq 'custom.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+        grep -Fq "cd '$D' && COMPOSE_FILE='custom.yaml' docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/compose-file.out"
+    else
+        run "$D" DOWNLOAD_FAIL=1 >"$TMP/compose-file.out"
+        grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
+        grep -Fq "cd '$D' && docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/compose-file.out"
+    fi
+    if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/compose-file.out"; then exit 1; fi
+    [ ! -e "$D/compose.yaml" ]
+    grep -Fq 'DeskForge started.' "$TMP/compose-file.out"
+done
+echo 'PASS explicit COMPOSE_FILE selection from environment and .env'
 
 # Existing project labels preserve the original project and override order.
 D=$TMP/with-override
@@ -292,8 +446,10 @@ printf 'services:\n  rustdesk:\n    environment:\n      TEST_OVERRIDE: "yes"\n' 
 run "$D"
 grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
 : >"$TMP/selection"
-run "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml,$D/compose.override.yaml"
+run "$D" "DEPLOYMENT_LABELS=rustdesk|$D|custom-project|$D/compose.yaml,$D/compose.override.yaml" >"$TMP/labels.out"
 grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-project up --no-build -d" "$TMP/selection"
+grep -Fq "cd '$D' && COMPOSE_FILE='$D/compose.yaml,$D/compose.override.yaml' COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env --project-directory '$D' -p 'custom-project' logs | grep \"Admin Password\"" "$TMP/labels.out"
+if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/labels.out"; then exit 1; fi
 
 # Existing containers can use non-default storage; never create replacement
 # keys even when there is no local data directory.
@@ -301,7 +457,7 @@ D=$TMP/missing-container-env
 mkdir "$D"
 cp "$ROOT/compose.yaml" "$D/"
 : >"$TMP/log"
-reject "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml"
+reject "$D" "DEPLOYMENT_LABELS=rustdesk|$D|custom-project|$D/compose.yaml"
 grep -Fq 'existing data or container without .env' "$TMP/error"
 [ ! -e "$D/.env" ]
 no_start
@@ -309,9 +465,59 @@ no_start
 D=$TMP/with-override
 # More than one recorded configuration is unsafe to guess.
 : >"$TMP/log"
-reject "$D" "DEPLOYMENT_LABELS=one|$D/compose.yaml
-two|$D/compose.yaml"
+reject "$D" "DEPLOYMENT_LABELS=rustdesk|$D|one|$D/compose.yaml
+rustdesk|$D|two|$D/compose.yaml"
 no_start
+
+# Recorded container labels take priority over an explicit COMPOSE_FILE from
+# the environment or .env; reuse the recorded project and ordered files.
+cp "$ROOT/compose.yaml" "$D/custom.yaml"
+labels="rustdesk|$D|custom-project|$D/compose.yaml,$D/compose.override.yaml"
+for kind in environment dotenv; do
+    if [ "$kind" = dotenv ]; then printf '%s\n' 'COMPOSE_FILE=custom.yaml' >>"$D/.env"; fi
+    : >"$TMP/selection"
+    if [ "$kind" = environment ]; then
+        run "$D" COMPOSE_FILE=custom.yaml "DEPLOYMENT_LABELS=$labels" >/dev/null
+    else
+        run "$D" "DEPLOYMENT_LABELS=$labels" >/dev/null
+    fi
+    grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-project up --no-build -d" "$TMP/selection"
+done
+unset labels
+
+# Containers started through a symlinked directory record the logical path.
+# Match directory identity and reuse the recorded project directory, project
+# and ordered files through the symlink, physical path or another symlink.
+D=$TMP/symlink-real
+logical=$TMP/symlink-logical
+alias_link=$TMP/symlink-alias
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret'
+printf 'services:\n  rustdesk:\n    environment:\n      TEST_OVERRIDE: "yes"\n' >"$D/compose.override.yaml"
+ln -s "$D" "$logical"
+ln -s "$D" "$alias_link"
+for invoke in "$logical" "$D" "$alias_link"; do
+    : >"$TMP/selection"
+    run "$invoke" "DEPLOYMENT_LABELS=rustdesk|$logical|custom-symlink|$logical/compose.yaml,$logical/compose.override.yaml" >/dev/null
+    grep -Fq "$logical/compose.yaml,$logical/compose.override.yaml|compose --env-file .env --project-directory $logical -p custom-symlink up --no-build -d" "$TMP/selection"
+done
+# A deployment recorded through the physical path is also reused via a symlink.
+: >"$TMP/selection"
+run "$logical" "DEPLOYMENT_LABELS=rustdesk|$D|custom-symlink|$D/compose.yaml,$D/compose.override.yaml" >/dev/null
+grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-symlink up --no-build -d" "$TMP/selection"
+echo 'PASS symlink deployment discovery and recorded project reuse'
+
+# Existing .env and data without any Compose file must not be replaced.
+D=$TMP/missing-config
+mkdir -p "$D/data/api"
+printf 'preserve\n' >"$D/data/api/existing"
+printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secret' >"$D/.env"
+: >"$TMP/log"
+reject "$D"
+grep -Fq 'existing deployment configuration is missing; restore its Compose files' "$TMP/error"
+[ ! -e "$D/compose.yaml" ]
+no_start
+[ "$(cat "$D/data/api/existing")" = preserve ]
 
 # A missing Compose configuration with an existing standalone env must not
 # produce a new HTTP Compose file.
@@ -359,4 +565,11 @@ run "$D" DOWNLOAD_FAIL=1
 [ "$before" = "$(snapshot "$D")" ]
 echo 'PASS inactive env synchronization, backup, idempotence and download failure'
 
+# The docker ps stub requires -a for fixtures and rejects unsupported forms.
+labels='rustdesk|/tmp/project|project|/tmp/project/compose.yaml'
+[ -z "$(DEPLOYMENT_LABELS="$labels" "$TMP/bin/docker" ps --format '{{.Label "com.docker.compose.service"}}')" ]
+[ "$(DEPLOYMENT_LABELS="$labels" "$TMP/bin/docker" ps -a --format '{{.Label "com.docker.compose.service"}}')" = rustdesk ]
+if DEPLOYMENT_LABELS="$labels" "$TMP/bin/docker" ps -a --unsupported >/dev/null 2>"$TMP/stub-error"; then exit 1; fi
+grep -Fq 'unsupported ps argument: --unsupported' "$TMP/stub-error"
+if "$TMP/bin/docker" ps -a --format '{{.Names}}' >/dev/null 2>&1; then exit 1; fi
 if [ -z "$REAL_DOCKER" ]; then echo 'NOTE: Compose parsing stubbed; real CLI unavailable'; fi
