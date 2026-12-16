@@ -27,9 +27,9 @@ or driver was removed.
 - There is no `api/migrations/` directory. The schema is defined by the GORM
   models in `api/model/` and applied with `db.AutoMigrate(...)` from
   `Migrate()` in [`api/cmd/apimain.go`](../api/cmd/apimain.go)
-  (`DatabaseVersion = 287`).
+  (`DatabaseVersion` is the authoritative current schema version).
 - Migration runs at startup in `DatabaseAutoUpdate()`:
-  - if the `versions` table is missing, `Migrate(287)` creates the full schema
+  - if the `versions` table is missing, `Migrate(DatabaseVersion)` creates the full schema
     and seeds the default groups and the `admin` account (a random admin
     password is printed once to the log);
   - otherwise the last recorded version is compared and `Migrate` runs only
@@ -37,7 +37,9 @@ or driver was removed.
     tables/columns.
 - `Migrate` also runs data preflights before `AutoMigrate` (custom-preset
   duplicate names, custom-build branding fields, OAuth identity duplicates),
-  then records the version.
+  applies explicit schema changes after `AutoMigrate`, then records the version.
+  Schema 289 drops the retired Builder configuration column if present; see
+  [API secrets and schema](../api/README.md#secrets-and-schema).
 - MySQL only: if the target database does not exist, `DatabaseAutoUpdate`
   opens a DSN without a database on a separate connection and runs
   `CREATE DATABASE IF NOT EXISTS`; the subsequent migration still runs on the
@@ -144,6 +146,9 @@ DESKFORGE_TEST_REDIS_ADDR=127.0.0.1:56379 go test ./lib/cache/... -count=1
 
 ## Untested cells / limitations
 
+- The runtime matrix above records schema 287, not validation of subsequent
+  migrations. Schema 289 has SQLite regression tests; its live MySQL/PostgreSQL
+  upgrade has not been verified by this matrix.
 - MySQL `CREATE DATABASE IF NOT EXISTS` fallback (database pre-created in the test).
 - PostgreSQL database/role provisioning (manual by design; not automated).
 - Automated tests on MySQL/PostgreSQL (no DB-selection support in the suite).

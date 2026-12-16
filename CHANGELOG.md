@@ -4,6 +4,11 @@ Notable project changes, not release notes. The complete earlier history remains
 
 ## 2026-12-17
 
+- Removed obsolete Client Builder configuration and server-side payload decoding
+  contracts. Schema 289 drops the unused `workflow_filename` column while
+  preserving workflow approval and build provenance. The DFP1 dispatch format
+  remains unchanged.
+
 - Replaced the Go Swagger UI wrappers with the official self-hosted Swagger UI
   distribution. Both existing documentation URLs remain available when enabled;
   administrators can open them from the admin header. API documentation is
