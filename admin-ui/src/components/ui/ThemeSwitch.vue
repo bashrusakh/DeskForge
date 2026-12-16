@@ -1,14 +1,15 @@
 <template>
   <el-radio-group v-model="themeMode" size="small" class="theme-switch">
-    <el-radio-button value="auto">Auto</el-radio-button>
-    <el-radio-button value="light">Light</el-radio-button>
-    <el-radio-button value="dark">Dark</el-radio-button>
+    <el-radio-button value="auto">{{ T('ThemeAuto') }}</el-radio-button>
+    <el-radio-button value="light">{{ T('Light') }}</el-radio-button>
+    <el-radio-button value="dark">{{ T('Dark') }}</el-radio-button>
   </el-radio-group>
 </template>
 
 <script setup>
   import { computed } from 'vue'
   import { useAppStore } from '@/store/app'
+  import { T } from '@/utils/i18n'
 
   const appStore = useAppStore()
   const themeMode = computed({

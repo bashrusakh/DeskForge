@@ -6,10 +6,11 @@ import ru from 'element-plus/es/locale/lang/ru'
 import { admin, app, server } from '@/api/config'
 
 const SIDEBAR_WIDTH = '240px'
+const RU_SIDEBAR_WIDTH = '264px'
 const langs = {
   'zh-CN': { name: '中文', value: zhCn, sideBarWidth: SIDEBAR_WIDTH },
   'en': { name: 'English', value: en, sideBarWidth: SIDEBAR_WIDTH },
-  'ru': { name: 'Русский', value: ru, sideBarWidth: SIDEBAR_WIDTH },
+  'ru': { name: 'Русский', value: ru, sideBarWidth: RU_SIDEBAR_WIDTH },
 }
 const defaultLang = localStorage.getItem('lang') || 'en'
 const defaultThemeMode = localStorage.getItem('theme-mode') || 'auto'

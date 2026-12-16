@@ -353,6 +353,9 @@
   "UpdatedAt": {
     "One": "Updated"
   },
+  "Cpu": {
+    "One": "CPU"
+  },
   "Memory": {
     "One": "Memory"
   },
@@ -601,6 +604,12 @@
   "FromPeer": {
     "One": "From Peer"
   },
+  "PeerId": {
+    "One": "Peer ID"
+  },
+  "FromPeerId": {
+    "One": "From Peer ID"
+  },
   "FromName": {
     "One": "From Name"
   },
@@ -773,7 +782,7 @@
     "One": "Result"
   },
   "DeviceGroupManage": {
-    "One": "Device Group Manage"
+    "One": "Device Group List"
   },
   "Drop file here or click to upload": {
     "One": "Drop file here or click to upload"
@@ -1005,6 +1014,9 @@
   },
   "Theme": {
     "One": "Theme"
+  },
+  "ThemeAuto": {
+    "One": "Auto"
   },
   "Light": {
     "One": "Light"
@@ -2302,13 +2314,88 @@
   "ABBatchUnknownResult": {
     "One": "The server did not report batch results. Refresh the address book before retrying."
   },
-  "Cpu": {
-    "One": "CPU"
+  "ID": {
+    "One": "ID"
   },
-  "PeerId": {
-    "One": "Peer ID"
+  "Op": {
+    "One": "Provider"
   },
-  "FromPeerId": {
-    "One": "From Peer ID"
+  "Bind": {
+    "One": "Bind"
+  },
+  "X": {
+    "One": "X"
+  },
+  "MyPeer": {
+    "One": "My Devices"
+  },
+  "or login in with": {
+    "One": "or sign in with"
+  },
+  "AddressBookCollection": {
+    "One": "Address Book Collection"
+  },
+  "For OIDC login without a password, enter any 4-20 letters": {
+    "One": "For OIDC login without a password, enter any 4-20 letters"
+  },
+  "DashboardHome": {
+    "One": "Dashboard"
+  },
+  "AdminDevices": {
+    "One": "Devices"
+  },
+  "AdminUsers": {
+    "One": "Users"
+  },
+  "UserList": {
+    "One": "Users"
+  },
+  "AdminGroups": {
+    "One": "Groups"
+  },
+  "UserGroup": {
+    "One": "Groups"
+  },
+  "AdminAddressBook": {
+    "One": "Address Book"
+  },
+  "UserAddressBookName": {
+    "One": "Collections"
+  },
+  "UserTag": {
+    "One": "Tags"
+  },
+  "AdminSecurity": {
+    "One": "Security"
+  },
+  "AdminMonitoring": {
+    "One": "Monitoring"
+  },
+  "AuditConn": {
+    "One": "Connection History"
+  },
+  "AuditFile": {
+    "One": "File Transfer History"
+  },
+  "AdminCustomClient": {
+    "One": "Client Builder"
+  },
+  "AdminServer": {
+    "One": "Server"
+  },
+  "MyInfo": {
+    "One": "Account Info"
+  },
+  "MyAddressBookList": {
+    "One": "My Contacts"
+  },
+  "MyTagList": {
+    "One": "My Tags"
+  },
+  "MyShareRecordList": {
+    "One": "My Shared Sessions"
+  },
+  "MyLoginLog": {
+    "One": "My Login History"
   }
 }
