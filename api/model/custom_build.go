@@ -26,9 +26,8 @@ type CustomBuild struct {
 	BuildLog    string `json:"build_log" gorm:"type:text;"`
 	FileSize    int64  `json:"file_size" gorm:"default:0;not null;"`
 	DownloadKey string `json:"-" gorm:"size:64;default:'';not null;"`
-	// DownloadKeyExpiresAt — unix-секунды, после которых capability-ссылка
-	// (download_key) протухает. 0 = бессрочно: legacy-строки,
-	// созданные до появления TTL, остаются доступны.
+	// DownloadKeyExpiresAt is the exclusive Unix-second expiry of a public
+	// capability. Nonpositive values are expired, never unlimited.
 	DownloadKeyExpiresAt int64 `json:"download_key_expires_at" gorm:"default:0;not null;"`
 	// GithubRunId — id рана GitHub Actions, если билд диспетчился туда. Нужен для
 	// возобновления `pollAndDownload` после рестарта api. 0 = legacy

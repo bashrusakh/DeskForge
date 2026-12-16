@@ -27,6 +27,7 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 289 retires historical unbounded custom-build download capabilities.
 // 288 adds explicit product setting overrides; no environment values are imported.
 // 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
 // 286 adds account MFA state, login challenges and an absolute login timestamp.
@@ -71,9 +72,10 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 288
+	DatabaseVersion                         = 289
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
+	buildCapabilityMigrationVersion          = 289
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
@@ -464,10 +466,24 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
-	if err := db.Create(&model.Version{Version: version}).Error; err != nil {
-		return fmt.Errorf("record database version %d: %w", version, err)
-	}
-	return nil
+	// Keep data changes and the version marker atomic. Schema DDL remains
+	// outside the transaction because MySQL may implicitly commit DDL.
+	hasBuildTable := version >= buildCapabilityMigrationVersion && db.Migrator().HasTable(&model.CustomBuild{})
+	return db.Transaction(func(tx *gorm.DB) error {
+		if hasBuildTable {
+			// A fixed past timestamp cannot extend a capability on retry or
+			// revive it on downgrade. Do not touch build history or updated_at.
+			if err := tx.Model(&model.CustomBuild{}).
+				Where("download_key <> ? AND download_key_expires_at <= ?", "", 0).
+				UpdateColumn("download_key_expires_at", int64(1)).Error; err != nil {
+				return fmt.Errorf("retire legacy build capabilities: %w", err)
+			}
+		}
+		if err := tx.Create(&model.Version{Version: version}).Error; err != nil {
+			return fmt.Errorf("record database version %d: %w", version, err)
+		}
+		return nil
+	})
 }
 
 // preflightCustomBuildBrandingFields fails closed before the version bump that
