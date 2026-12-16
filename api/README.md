@@ -230,8 +230,7 @@ Infrastructure and secrets are excluded. Existing endpoints are unchanged.
 
 The initial catalog includes panel title, web client availability, connection
 and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
-thresholds and API session lifetime. Native policy, LDAP, proxy, OAuth and
-gateway editing are separate follow-up work.
+thresholds and API session lifetime. The catalog also supports the same-origin WebSocket gateway, trusted reverse proxy addresses, and outgoing OAuth HTTP proxy configuration without credentials. Standalone locks the gateway, direct WebSocket endpoint, reverse-proxy trust and deployment-managed API address. Legacy authenticated outbound proxy URLs are deployment-managed and redacted. Native policy, LDAP and OAuth provider editing remain in their separate mechanisms.
 
 Administrators can stage a single override with
 `POST /api/admin/config/product_settings/save` (JSON `name`, `value`), or remove

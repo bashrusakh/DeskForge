@@ -32,7 +32,7 @@ func (s *ProductSettings) Change(userID uint, token, ip, name string, value json
 	if !ok {
 		return ErrProductSettingInvalid
 	}
-	if s.standalone && f.standaloneLocked {
+	if s.isLocked(f) {
 		return ErrProductSettingLocked
 	}
 	if reset && len(value) != 0 {

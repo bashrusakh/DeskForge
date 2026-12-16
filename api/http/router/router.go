@@ -3,7 +3,6 @@ package router
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/web"
 )
@@ -14,7 +13,7 @@ func WebInit(g *gin.Engine) {
 
 	if global.Config.App.WebClient == 1 {
 		g.GET("/webclient-config/index.js", i.ConfigJs)
-		if config.WebsocketProxyEnabled() {
+		if global.Config.Rustdesk.GatewayEnabled() {
 			trustProxy := global.Config.Gin.TrustProxy != ""
 			g.GET("/ws/id", websocketProxy(global.Config.Admin.IdServerPort+2, trustProxy))
 			g.GET("/ws/relay", websocketProxy(global.Config.Admin.RelayServerPort+2, trustProxy))
