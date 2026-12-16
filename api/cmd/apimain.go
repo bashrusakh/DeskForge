@@ -24,6 +24,7 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 292 drops the unused Builder workflow_filename configuration column.
 // 291 adds durable completion tracking for the one-time legacy credential
 // migration so later starts skip the credential scan.
 // 290 widens OAuth client secrets for authenticated encryption at rest.
@@ -72,10 +73,11 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 291
+	DatabaseVersion                         = 292
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
+	builderWorkflowFilenameRemovalVersion   = 292
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
@@ -467,6 +469,15 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	}
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
+	}
+	if version >= builderWorkflowFilenameRemovalVersion &&
+		db.Migrator().HasTable(&model.GithubBuildConfig{}) &&
+		db.Migrator().HasColumn(&model.GithubBuildConfig{}, "workflow_filename") {
+		// Use native DROP COLUMN on all supported engines; SQLite's table-copy
+		// migrator is unnecessary for the bundled SQLite version.
+		if err := db.Exec("ALTER TABLE github_build_configs DROP COLUMN workflow_filename").Error; err != nil {
+			return fmt.Errorf("drop retired builder workflow filename: %w", err)
+		}
 	}
 	// Keep data changes and the version marker atomic. Schema DDL remains
 	// outside the transaction because MySQL may implicitly commit DDL.

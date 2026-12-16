@@ -44,7 +44,6 @@ func prepareIsolatedStartup(t *testing.T, seed func(*gorm.DB)) string {
 
 	previousDB, previousLogger, previousConfig := global.DB, global.Logger, global.Config
 	previousConfigPath := global.ConfigPath
-	previousCache, previousOss := global.Cache, global.Oss
 	previousJwt, previousLock := global.Jwt, global.Lock
 	previousLocalizer, previousValidator := global.Localizer, global.Validator
 	previousServiceConfig, previousServiceDB := service.Config, service.DB
@@ -59,7 +58,6 @@ func prepareIsolatedStartup(t *testing.T, seed func(*gorm.DB)) string {
 		viper.Reset()
 		global.DB, global.Logger, global.Config = previousDB, previousLogger, previousConfig
 		global.ConfigPath = previousConfigPath
-		global.Cache, global.Oss = previousCache, previousOss
 		global.Jwt, global.Lock = previousJwt, previousLock
 		global.Localizer, global.Validator = previousLocalizer, previousValidator
 		service.New(previousServiceConfig, previousServiceDB, previousServiceLogger, previousServiceJwt, previousServiceLock)
