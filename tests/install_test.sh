@@ -3,7 +3,7 @@
 # for config parsing when available. Run in a disposable directory.
 set -eu
 # Run baseline cases independently of how the test harness itself was invoked.
-unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY
+unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -24,7 +24,11 @@ EOF
 cat >"$TMP/bin/docker" <<'EOF'
 #!/bin/sh
 printf '%s|%s|%s\n' "$PWD" "${RUSTDESK_API_JWT_KEY-<unset>}" "$*" >>"$TMP/log"
+printf '%s|%s\n' "${COMPOSE_FILE-<unset>}" "$*" >>"$TMP/selection"
 case "$*" in
+    'ps -a --filter '*)
+        printf '%s\n' "${DEPLOYMENT_LABELS:-}"
+        exit 0 ;;
     info) [ "${DAEMON_FAIL:-0}" = 0 ]; exit ;;
     'compose version') exit 0 ;;
     *' pull') [ "${PULL_FAIL:-0}" = 0 ]; exit ;;
@@ -36,7 +40,7 @@ case "$*" in
     *' config --quiet') exit 0 ;;
     *' config --environment')
         # Limited fallback for fixtures; not a substitute for real Compose.
-        awk '/^RUSTDESK_API_JWT_KEY=/ {v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print "RUSTDESK_API_JWT_KEY=" v}' .env ;;
+        awk '/^(RUSTDESK_API_JWT_KEY|DESKFORGE_DOMAIN)=/ {k=substr($0,1,index($0,"="));v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print k v}' .env ;;
     *) exit 1 ;;
 esac
 EOF
@@ -219,4 +223,50 @@ reject "$D"
 [ -L "$D/.env" ]
 [ ! -e "$TMP/absent" ]
 echo 'PASS invalid path untouched'
+# Standalone rerun without an existing container must select its file and
+# never download the HTTP variant.
+D=$TMP/standalone
+mkdir "$D"
+cp "$ROOT/compose.standalone.yaml" "$D/"
+printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'DESKFORGE_DOMAIN=desk.example.org' >"$D/.env"
+: >"$TMP/selection"
+run "$D" DOWNLOAD_FAIL=1 >"$TMP/standalone.out"
+[ ! -e "$D/compose.yaml" ]
+grep -Fq 'compose.standalone.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+grep -Fq 'https://desk.example.org/admin/' "$TMP/standalone.out"
+
+# Ambiguous files must not silently switch modes.
+cp "$ROOT/compose.yaml" "$D/"
+: >"$TMP/log"
+reject "$D"
+grep -Fq 'both standard and standalone Compose files exist' "$TMP/error"
+no_start
+
+# Existing project labels preserve the original project and override order.
+D=$TMP/with-override
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this'
+printf 'services:\n  rustdesk:\n    environment:\n      TEST_OVERRIDE: "yes"\n' >"$D/compose.override.yaml"
+: >"$TMP/selection"
+run "$D"
+grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
+: >"$TMP/selection"
+run "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml,$D/compose.override.yaml"
+grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env -p custom-project up --no-build -d" "$TMP/selection"
+
+# More than one recorded configuration is unsafe to guess.
+: >"$TMP/log"
+reject "$D" "DEPLOYMENT_LABELS=one|$D/compose.yaml
+two|$D/compose.yaml"
+no_start
+
+# A missing Compose configuration with an existing standalone env must not
+# produce a new HTTP Compose file.
+D=$TMP/missing-standalone
+mkdir "$D"
+printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'DESKFORGE_DOMAIN=desk.example.org' >"$D/.env"
+: >"$TMP/log"
+reject "$D"
+[ ! -e "$D/compose.yaml" ]
+no_start
+echo 'PASS standalone, override, existing project and ambiguous deployment selection'
 if [ -z "$REAL_DOCKER" ]; then echo 'NOTE: Compose parsing stubbed; real CLI unavailable'; fi

@@ -7,7 +7,12 @@ Variable defaults are in [`.env.example`](../.env.example).
 Run the [installer](../README.md#quick-start) with Docker access. It creates
 missing files in `/opt/stacks/deskforge` (override with `DESKFORGE_INSTALL_DIR`),
 generates independent JWT and secret-encryption keys, and starts the published image.
-Existing configuration and permissions are preserved. Fresh installs enable the
+Existing configuration and permissions are preserved. On a rerun, the installer
+reuses the project name and ordered Compose files recorded by existing containers.
+Without containers it uses normal Compose discovery (including overrides), or the
+standalone file if it is the only base file. When both variants exist, specify
+`COMPOSE_FILE` explicitly; ambiguous existing deployments require a manual update.
+Fresh installs enable the
 WebSocket gateway and administrator 2FA.
 
 The default admin panel is `http://<host>:21114/admin/`. Sign in as `admin`
