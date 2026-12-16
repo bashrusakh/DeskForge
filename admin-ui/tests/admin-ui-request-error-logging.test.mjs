@@ -372,7 +372,7 @@ function dashboardFixture (fetchStats, fetchLoginLogs) {
 // src/views/server/config.vue — the /config/all load.
 const serverConfigSource = readSource('../src/views/server/config.vue')
 const serverConfigSlice = between(serverConfigSource,
-  '    const loadData = async () => {', '\n    onMounted(loadData)')
+  '    const cfg = ref(', '\n    onMounted(loadData)')
 
 function serverConfigFixture (fetchAllConfig) {
   const { calls, console } = makeConsole()
@@ -380,11 +380,9 @@ function serverConfigFixture (fetchAllConfig) {
     ref, console, calls, T: value => value,
     onMounted: () => {},
     fetchAllConfig,
-    cfg: ref({}),
-    loading: ref(true), error: ref(false),
   }
   vm.createContext(context)
-  vm.runInContext(serverConfigSlice + '\n    globalThis.api = { loadData };', context)
+  vm.runInContext(serverConfigSlice + '\n    globalThis.api = { loadData, cfg, loading, error };', context)
   return context
 }
 
@@ -694,9 +692,50 @@ test('dashboard history failure is independent and does not log secrets', async 
 test('the server-config load failure does not log the raw axios error', async () => {
   const ctx = serverConfigFixture(async () => { throw axiosErrorWithSecrets() })
   await ctx.api.loadData()
+  assert.equal(ctx.api.error.value, true)
+  assert.equal(ctx.api.loading.value, false)
   assertNoRequestSecretsLogged(ctx.calls, 'config/all')
   assertBoundedDiagnosticLogged(ctx.calls, 'config/all')
   assertNoRawErrorArgument(serverConfigSlice, 'config/all')
+})
+
+test('server-config retains accepted values while refreshing and prevents overlapping loads', async () => {
+  const requests = []
+  const ctx = serverConfigFixture(() => new Promise((resolve, reject) => requests.push({ resolve, reject })))
+  const { loadData, cfg, loading, error } = ctx.api
+
+  const initial = loadData()
+  assert.equal(requests.length, 1)
+  assert.equal(loading.value, true)
+  requests[0].resolve({ data: { id_server: 'old.example' } })
+  await initial
+  assert.equal(cfg.value.id_server, 'old.example')
+
+  const refresh = loadData()
+  await loadData()
+  assert.equal(requests.length, 2)
+  assert.equal(loading.value, true)
+  assert.equal(cfg.value.id_server, 'old.example')
+  requests[1].resolve({ data: { id_server: 'new.example' } })
+  await refresh
+  assert.equal(cfg.value.id_server, 'new.example')
+  assert.equal(loading.value, false)
+
+  const failed = loadData()
+  requests[2].reject(axiosErrorWithSecrets())
+  await failed
+  assert.equal(error.value, true)
+  assert.equal(loading.value, false)
+  assert.equal(cfg.value.id_server, undefined)
+  assertNoRequestSecretsLogged(ctx.calls, 'config/all')
+  assertBoundedDiagnosticLogged(ctx.calls, 'config/all')
+
+  const retry = loadData()
+  assert.equal(error.value, false)
+  requests[3].resolve({ data: { id_server: 'recovered.example' } })
+  await retry
+  assert.equal(cfg.value.id_server, 'recovered.example')
+  assert.equal(loading.value, false)
 })
 
 test('the admin-config store load failure does not log the raw axios error', async () => {

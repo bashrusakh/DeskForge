@@ -269,7 +269,7 @@ def require_stable_geometry(before, after, label):
 
 
 def verify_delayed_refresh(page, endpoint, button, content, response, during=None):
-    pattern = re.compile(r"/api/admin/" + re.escape(endpoint) + r"(?:\\?.*)?$")
+    pattern = re.compile(r"/api/admin/" + re.escape(endpoint) + r"(?:\?.*)?$")
     pending = []
     handler = lambda route: pending.append(route)
     page.route(pattern, handler)
