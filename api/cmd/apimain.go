@@ -102,7 +102,11 @@ var rootCmd = &cobra.Command{
 		admin.ResumePendingPolls()
 		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
-		admin.ReplayServerCmds()
+		// The bundled services restore their policies before opening listeners.
+		// Keep the legacy startup behavior for manually launched API servers.
+		if os.Getenv("DESKFORGE_NATIVE_STARTUP") != "1" {
+			admin.ReplayServerCmds()
+		}
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
@@ -206,9 +210,27 @@ var resetUserPwdCmd = &cobra.Command{
 	},
 }
 
+// The s6 preparation step completes schema migrations before either native
+// service reads server_cmd_states. The same initialization is used by the API.
+var prepareNativeCmd = &cobra.Command{
+	Use:   "prepare-native",
+	Short: "Prepare the API database before native services start",
+	Args:  cobra.NoArgs,
+	Run:   func(cmd *cobra.Command, args []string) {},
+}
+
+var exportNativeStateCmd = &cobra.Command{
+	Use:   "export-native-state [target] [path]",
+	Short: "Export saved native startup policies to a private local file",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return service.AllService.ServerCmdService.ExportNativeStartupState(args[0], args[1])
+	},
+}
+
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, prepareNativeCmd, exportNativeStateCmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {

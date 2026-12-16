@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"os"
 	"sync"
 	"time"
 
@@ -232,17 +233,38 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 
 	serverCommandMutation.Lock()
 	defer serverCommandMutation.Unlock()
-	res, err := service.AllService.ServerCmdService.SendCmd(port, rc.Cmd, rc.Option)
+	svc := service.AllService.ServerCmdService
+	managed := os.Getenv("DESKFORGE_NATIVE_STARTUP") == "1"
+	// Persist before delivery in the bundled deployment. A daemon can exit
+	// immediately after replying; its replacement must see the saved policy.
+	cmd, option, mutation := service.NativeStartupMutation(rc.Target, rc.Cmd, rc.Option)
+	if managed && mutation {
+		if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
+			response.Fail(c, 101, err.Error())
+			return
+		}
+		if err := svc.PersistCmd(rc.Target, cmd, option); err != nil {
+			global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, cmd, err)
+			response.Fail(c, 101, "Policy persistence failed; command was not sent")
+			return
+		}
+	}
+	res, err := svc.SendCmd(port, rc.Cmd, rc.Option)
 	if err != nil {
-		response.Fail(c, 101, err.Error())
+		if managed && mutation {
+			response.Fail(c, 101, "Policy saved, but live application failed or is unknown; inspect current state before retrying")
+		} else {
+			response.Fail(c, 101, err.Error())
+		}
 		return
 	}
-	// Запоминаем применённую set-команду, чтобы восстановить её после
-	// рестарта (PersistCmd сам игнорирует read-команды без option).
-	if perr := service.AllService.ServerCmdService.PersistCmd(rc.Target, rc.Cmd, rc.Option); perr != nil {
-		global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr)
-		response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
-		return
+	if !managed {
+		// Legacy manually launched API servers retain the old replay mechanism.
+		if perr := svc.PersistCmd(rc.Target, rc.Cmd, rc.Option); perr != nil {
+			global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr)
+			response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
+			return
+		}
 	}
 	response.Success(c, res)
 }
