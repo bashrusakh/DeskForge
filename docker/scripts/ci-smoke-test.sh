@@ -75,18 +75,39 @@ native_cmd() {
     jq -er 'select(.code == 0) | .data'
 }
 
-restart_native() {
+native_cmd_failure() {
+  local target=$1 cmd=$2 option=$3
+  docker exec "$proxy" curl -fsS -H 'Content-Type: application/json' \
+    -H "api-token: $token" \
+    -d "$(jq -cn --arg target "$target" --arg cmd "$cmd" --arg option "$option" \
+      '{target:$target,cmd:$cmd,option:$option}')" \
+    http://127.0.0.1:21114/api/admin/rustdesk/sendCmd |
+    jq -er 'select(.code == 101) | .message |
+      select(contains("Policy saved, but live application failed"))'
+}
+
+stop_native() {
   local service=$1 port=$2
   docker exec "$proxy" /command/s6-svc -d "/run/service/$service"
   for attempt in $(seq 1 50); do
     if ! docker exec "$proxy" nc -z 127.0.0.1 "$port"; then
-      docker exec "$proxy" /command/s6-svc -u "/run/service/$service"
       return 0
     fi
     sleep 0.1
   done
   echo "$service did not stop" >&2
   return 1
+}
+
+start_native() {
+  local service=$1
+  docker exec "$proxy" /command/s6-svc -u "/run/service/$service"
+}
+
+restart_native() {
+  local service=$1 port=$2
+  stop_native "$service" "$port"
+  start_native "$service"
 }
 
 first_native_response() {
@@ -104,13 +125,44 @@ first_native_response() {
 
 native_cmd 21115 ml Y >/dev/null
 native_cmd 21115 aur Y >/dev/null
+native_cmd 21115 rs 127.0.0.1:21118 >/dev/null
 native_cmd 21117 tb 128 >/dev/null
 native_cmd 21117 Ba 192.0.2.8 >/dev/null
 restart_native hbbs 21116
 test "$(first_native_response 21115 ml '')" = 'MUST_LOGIN: true'
 test "$(first_native_response 21115 aur '')" = 'ALWAYS_USE_RELAY: true'
+# Saved relay-servers policy must override the bundled RELAY env/CLI baseline.
+test "$(first_native_response 21115 rs '')" = '127.0.0.1:21118'
 restart_native hbbr 21117
 test "$(first_native_response 21117 tb '')" = '128Mb/s'
 test "$(first_native_response 21117 B 192.0.2.8)" = 'true'
+
+# Removing a blocklist entry while hbbr is down persists the removal; the stale
+# legacy file must not resurrect the entry on an independent hbbr restart.
+native_cmd 21117 Ba 192.0.2.7 >/dev/null
+docker exec "$proxy" grep -Fxq '192.0.2.7' /data/blocklist.txt
+stop_native hbbr 21117
+native_cmd_failure 21117 Br 192.0.2.7 >/dev/null
+start_native hbbr
+test "$(first_native_response 21117 B 192.0.2.7)" = 'false'
+docker exec "$proxy" sh -ec '
+  test -f /data/blocklist.txt
+  if grep -Fxq 192.0.2.7 /data/blocklist.txt; then exit 1; fi
+'
+
+# Clearing the blocklist while hbbr is down is restored as an empty list and
+# rewrites the legacy file on the next independent hbbr restart.
+native_cmd 21117 Ba 192.0.2.9 >/dev/null
+docker exec "$proxy" grep -Fxq '192.0.2.9' /data/blocklist.txt
+stop_native hbbr 21117
+native_cmd_failure 21117 Br all >/dev/null
+start_native hbbr
+test "$(first_native_response 21117 B 192.0.2.9)" = 'false'
+test "$(first_native_response 21117 B 192.0.2.8)" = 'false'
+docker exec "$proxy" sh -ec '
+  test -f /data/blocklist.txt
+  if grep -Fxq 192.0.2.9 /data/blocklist.txt; then exit 1; fi
+  if grep -Fxq 192.0.2.8 /data/blocklist.txt; then exit 1; fi
+'
 unset token
 echo "$platform: native restart policies verified"
