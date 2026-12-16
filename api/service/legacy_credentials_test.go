@@ -15,7 +15,16 @@ func newCredentialMigrationDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	return newSecretPersistenceDB(t, &model.GithubBuildConfig{}, &model.Oauth{},
 		&model.CustomBuild{}, &model.CustomPreset{}, &model.User{}, &model.UserToken{},
-		&model.ProductSetting{})
+		&model.ProductSetting{}, &model.DataMigration{})
+}
+
+func credentialMigrationMarkerCount(t *testing.T, db *gorm.DB) int64 {
+	t.Helper()
+	var count int64
+	if err := db.Model(&model.DataMigration{}).Count(&count).Error; err != nil {
+		t.Fatal("count credential migration markers")
+	}
+	return count
 }
 
 func TestMigrateLegacyCredentialsMixedRowsAndRestart(t *testing.T) {
@@ -67,6 +76,9 @@ func TestMigrateLegacyCredentialsMixedRowsAndRestart(t *testing.T) {
 	if err := MigrateLegacyCredentials(db); err != nil {
 		t.Fatal(err)
 	}
+	if got := credentialMigrationMarkerCount(t, db); got != 1 {
+		t.Fatalf("completion markers = %d, want 1", got)
+	}
 	if tokenBefore != readCredentialColumn(t, db, "github_build_configs", "token", 1) ||
 		customBefore != readCredentialColumn(t, db, "custom_builds", "custom_json", 1) ||
 		oauthBefore != readCredentialColumn(t, db, "oauths", "client_secret", 1) ||
@@ -90,6 +102,20 @@ func TestMigrateLegacyCredentialsMixedRowsAndRestart(t *testing.T) {
 		db.First(&build, 1).Error != nil || build.CustomJson != legacyJSON ||
 		db.First(&preset, 1).Error != nil || preset.CustomJson != legacyJSON {
 		t.Fatal("migration lost a credential or changed legacy JSON")
+	}
+	// A completed migration must short-circuit before touching stored
+	// credentials, even when the key is absent and a row would fail a scan.
+	t.Setenv(utils.SecretEncryptionKeyEnv, "")
+	if err := db.Table("github_build_configs").Where("id = ?", 1).
+		UpdateColumn("token", "late-plaintext").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateLegacyCredentials(db); err != nil {
+		t.Fatalf("completed migration rescanned credentials: %v", err)
+	}
+	if readCredentialColumn(t, db, "github_build_configs", "token", 1) != "late-plaintext" ||
+		credentialMigrationMarkerCount(t, db) != 1 {
+		t.Fatal("completed migration rescanned or changed stored credentials")
 	}
 }
 
@@ -129,7 +155,7 @@ func TestMigrateLegacyCredentialsFailuresRollback(t *testing.T) {
 					t.Fatal("seed LDAP")
 				}
 			case "database failure":
-				if err := db.Exec("CREATE TRIGGER reject_update BEFORE UPDATE ON custom_builds BEGIN SELECT RAISE(ABORT, 'database failure'); END").Error; err != nil {
+				if err := db.Exec("CREATE TRIGGER reject_marker BEFORE INSERT ON data_migrations BEGIN SELECT RAISE(ABORT, 'database failure'); END").Error; err != nil {
 					t.Fatal(err)
 				}
 				build = `{"permanent_password":"secret"}`
@@ -156,6 +182,27 @@ func TestMigrateLegacyCredentialsFailuresRollback(t *testing.T) {
 			}
 			if build != "" && readCredentialColumn(t, db, "custom_builds", "custom_json", 1) != build {
 				t.Fatal("failed migration changed stored build")
+			}
+			if got := credentialMigrationMarkerCount(t, db); got != 0 {
+				t.Fatalf("failed migration recorded %d completion marker(s)", got)
+			}
+			if name != "database failure" {
+				return
+			}
+			if err := db.Exec("DROP TRIGGER reject_marker").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := MigrateLegacyCredentials(db); err != nil {
+				t.Fatalf("retry after rollback failed: %v", err)
+			}
+			if stored := readCredentialColumn(t, db, "github_build_configs", "token", cfg.Id); !utils.IsEncryptedSecret(stored) {
+				t.Fatal("retry did not encrypt the legacy credential")
+			}
+			if stored := readCredentialColumn(t, db, "custom_builds", "custom_json", 1); !utils.IsEncryptedSecret(stored) {
+				t.Fatal("retry did not encrypt the legacy custom JSON")
+			}
+			if got := credentialMigrationMarkerCount(t, db); got != 1 {
+				t.Fatalf("completion markers = %d, want 1 after retry", got)
 			}
 		})
 	}
