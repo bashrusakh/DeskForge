@@ -469,6 +469,14 @@
   min-height: 520px;
 }
 
+// Keep the existing advanced catalog actions reachable at narrow widths.
+:deep(.list-body .page-section__actions) {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+:deep(.list-body .page-section__actions .el-button + .el-button) { margin-left: 0; }
+
 :deep(.command-result textarea) {
   min-height: 260px !important;
   border-color: transparent;
@@ -496,6 +504,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
   padding: 10px 12px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface-2);
