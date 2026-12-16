@@ -30,8 +30,10 @@ sudo sh -c 'cd /opt/stacks/deskforge && docker compose up -d'
 ```
 
 Set remote `RUSTDESK_API_RUSTDESK_*` addresses in `.env` to values clients can reach;
-`RELAY` may remain blank or name the externally reachable relay. Use `https://`/`wss://`
-only when TLS is configured. Keep the existing JWT on subsequent deployments.
+`RELAY` may remain blank or name the externally reachable address of the same HBBR
+that runs with HBBS (a relay on another node cannot be correlated for admission,
+see below). Use `https://`/`wss://` only when TLS is configured. Keep the existing JWT
+on subsequent deployments.
 Persistent directories are `data/server` (`/data`),
 `data/api` (`/app/data`), and `data/uploads` (`/app/resources/public/upload`). Admin panel:
 `http://<host>:21114/admin/`, login `admin`. The generated password is printed once in
@@ -49,6 +51,20 @@ defined in the root [`compose.yaml`](../compose.yaml); allow the required TCP/UD
 through the host firewall and any upstream firewall. The default publishes TCP 21114,
 21115–21119 and UDP 21116. TCP 21118/21119 are the ID/relay WebSocket ports;
 existing Compose files must be updated manually if direct WebSocket access is needed.
+
+Relay authorization is delivered locally: HBBS pushes a short-lived grant to
+the local HBBR command port over loopback before a relay can pair. The
+advertised relay address is only what clients are told; the grant always goes
+to `127.0.0.1` on the chosen relay entry's port (or `HBBR_PORT`, default 21117
+when the entry has no port). Grants are create-once and expire after 30
+seconds; a parked relay leg is bounded by the same lifetime.
+
+The supported topology for relay admission is HBBS and HBBR sharing a host and
+loopback namespace, as in the shipped single-image deployment. With HBBR on
+another node the grant reaches only the local command port, so the remote HBBR
+denies the pair (or HBBS refuses the attempt when no local command port is
+reachable). A split relay deployment is a proven boundary, not a silently
+broken configuration, and correlating it would need a wire/contract change.
 
 Keep the deployment directory and `.env` accessible only to trusted administrators.
 Docker access is root-equivalent for a standard rootful daemon. New deployment and data

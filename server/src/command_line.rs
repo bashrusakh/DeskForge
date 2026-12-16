@@ -31,6 +31,9 @@
 //! - `rate`: non-negative decimal (digits, optionally `.` and digits), at most
 //!   16 characters and at most [`MAX_RATE`] (Mb/s).
 //! - `seconds`: decimal digits, at most [`MAX_SECONDS`].
+//! - `uuid`: 1..=[`MAX_RELAY_UUID_BYTES`] printable non-space ASCII bytes
+//!   (relay session uuid; a lookup key, not a credential).
+//! - `subject-id`: decimal digits, value at most `u32::MAX` (operator id).
 //! - `Y/N`: `Y` or `N`, case-insensitive.
 //!
 //! hbbs (ID server) commands:
@@ -69,7 +72,13 @@
 //! limit-speed | ls                       [rate]
 //! total-bandwidth | tb                   [rate]
 //! single-bandwidth | sb                  [rate]
+//! relay-grant <uuid> <guid> <subject-id>
 //! ```
+//!
+//! `relay-grant` is internal: HBBS pushes it to the relay command port after it
+//! authorized a relay attempt, and HBBR consumes the grant when the two legs
+//! pair. It is not an admin or API command and is answered with exactly `OK`
+//! or `ERROR`.
 
 use std::net::IpAddr;
 
@@ -81,6 +90,8 @@ pub const MAX_COMMAND_BYTES: usize = 64;
 pub const MAX_PEER_ID_BYTES: usize = 128;
 /// Longest accepted host name in a relay-server list entry.
 pub const MAX_HOST_BYTES: usize = 253;
+/// Longest accepted relay session uuid.
+pub const MAX_RELAY_UUID_BYTES: usize = 64;
 /// Largest accepted list/offset index.
 pub const MAX_INDEX: u32 = 10_000_000;
 /// Length of a textual GUID: 16 bytes as hexadecimal.
@@ -263,6 +274,28 @@ pub fn parse_peer_guid(value: &str) -> Result<[u8; 16], ParseError> {
         *byte = (high << 4) | low;
     }
     Ok(guid)
+}
+
+/// Parse a relay session uuid: 1..=[`MAX_RELAY_UUID_BYTES`] printable
+/// non-space ASCII bytes. The uuid is only a lookup key and is never echoed,
+/// but rejecting spaces and control bytes keeps one command on one line and
+/// cannot inject another command token.
+pub fn parse_relay_uuid(value: &str) -> Result<&str, ParseError> {
+    if value.is_empty()
+        || value.len() > MAX_RELAY_UUID_BYTES
+        || !value.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err(ParseError::InvalidArgument);
+    }
+    Ok(value)
+}
+
+/// Parse a decimal subject (operator) id in `0..=u32::MAX`.
+pub fn parse_subject_id(value: &str) -> Result<u32, ParseError> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ParseError::InvalidNumber);
+    }
+    value.parse().map_err(|_| ParseError::InvalidNumber)
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {
@@ -539,11 +572,26 @@ pub enum RelayCommand<'a> {
     LimitSpeed(Option<f64>),
     TotalBandwidth(Option<f64>),
     SingleBandwidth(Option<f64>),
+    /// Internal HBBS push: authorize one relay session uuid for a target
+    /// registration and subject. Answered with `OK` or `ERROR`.
+    RelayGrant {
+        uuid: &'a str,
+        target_guid: [u8; 16],
+        subject_id: u32,
+    },
 }
 
 /// Parse an hbbr control line into its typed command.
 pub fn parse_relay_command(line: &str) -> Result<RelayCommand<'_>, ParseError> {
     let line = CommandLine::parse(line)?;
+    if line.name() == "relay-grant" {
+        let args = line.expect_args(3, 3)?;
+        return Ok(RelayCommand::RelayGrant {
+            uuid: parse_relay_uuid(args[0])?,
+            target_guid: parse_peer_guid(args[1])?,
+            subject_id: parse_subject_id(args[2])?,
+        });
+    }
     let arg = single_arg(&line)?;
     let command = match line.name() {
         "h" => {
@@ -1087,6 +1135,41 @@ mod tests {
     }
 
     #[test]
+    fn validates_relay_uuids_and_subject_ids() {
+        for value in [
+            "a",
+            "relay-uuid",
+            "0123456789abcdef",
+            &"x".repeat(MAX_RELAY_UUID_BYTES),
+        ] {
+            assert!(parse_relay_uuid(value).is_ok(), "{value:?} rejected");
+        }
+        for value in ["", "a b", "a\tb", "a\nb", "\u{7f}", "é"] {
+            assert_eq!(
+                parse_relay_uuid(value).unwrap_err(),
+                ParseError::InvalidArgument,
+                "{value:?} accepted"
+            );
+        }
+        let long = "x".repeat(MAX_RELAY_UUID_BYTES + 1);
+        assert_eq!(
+            parse_relay_uuid(&long).unwrap_err(),
+            ParseError::InvalidArgument
+        );
+
+        for value in ["0", "7", "4294967295"] {
+            assert!(parse_subject_id(value).is_ok(), "{value:?} rejected");
+        }
+        for value in ["", "-1", "+1", "1.5", "4294967296", "99999999999999999999"] {
+            assert_eq!(
+                parse_subject_id(value).unwrap_err(),
+                ParseError::InvalidNumber,
+                "{value:?} accepted"
+            );
+        }
+    }
+
+    #[test]
     fn parses_relay_commands() {
         assert_eq!(parse_relay_command("h").unwrap(), RelayCommand::Help);
         assert_eq!(parse_relay_command("u").unwrap(), RelayCommand::Usage);
@@ -1126,6 +1209,20 @@ mod tests {
             parse_relay_command("ls 100").unwrap(),
             RelayCommand::LimitSpeed(Some(100.0))
         );
+        assert_eq!(
+            parse_relay_command(
+                "relay-grant relay-uuid 0123456789abcdef0123456789abcdef 4294967295"
+            )
+            .unwrap(),
+            RelayCommand::RelayGrant {
+                uuid: "relay-uuid",
+                target_guid: [
+                    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89,
+                    0xab, 0xcd, 0xef,
+                ],
+                subject_id: u32::MAX,
+            }
+        );
     }
 
     #[test]
@@ -1149,6 +1246,16 @@ mod tests {
             "sb 1000000.5",
             "unknown a b",
             "ba  1.2.3.4",
+            "relay-grant",
+            "relay-grant relay-uuid 0123456789abcdef0123456789abcdef",
+            "relay-grant relay-uuid 0123456789abcdef0123456789abcdef 1 extra",
+            "relay-grant relay-uuid 0123456789abcdef0123456789abcde 1",
+            "relay-grant relay-uuid 0123456789abcdef0123456789abcdef -1",
+            "relay-grant relay-uuid 0123456789abcdef0123456789abcdef 1.5",
+            "relay-grant relay-uuid 0123456789abcdef0123456789abcdef 4294967296",
+            "relay-grant relay uuid 0123456789abcdef0123456789abcdef 1",
+            "relay-grant relay-uuid\t0123456789abcdef0123456789abcdef 1",
+            "relay-grant relay-uuid 0123456789abcdef0123456789abcdef 1\nblacklist-add all",
         ] {
             assert!(parse_relay_command(line).is_err(), "{line:?} accepted");
         }
