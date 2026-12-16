@@ -41,7 +41,7 @@ func failCustomBuildRead(c *gin.Context, err error) {
 		return
 	}
 	if global.Logger != nil {
-		global.Logger.Errorf("custom build read failed: %s", service.GithubErrorDetail(err))
+		global.Logger.Error(fmt.Sprintf("custom build read failed: %s", service.GithubErrorDetail(err)))
 	}
 	response.FailStatus(c, http.StatusInternalServerError, 101, "custom build is unavailable")
 }
@@ -209,7 +209,7 @@ func runScheduledGithubPollRetry(buildID uint, runID int64, start func() bool) {
 	if !activeGithubPolls.wait(buildID, 2*time.Minute) {
 		clearScheduledGithubPollRetry(buildID, runID)
 		if global.Logger != nil {
-			global.Logger.Warnf("poll retry for build %d/run %d was not started because the active poll did not release", buildID, runID)
+			global.Logger.Warn(fmt.Sprintf("poll retry for build %d/run %d was not started because the active poll did not release", buildID, runID))
 		}
 		return
 	}
@@ -219,7 +219,7 @@ func runScheduledGithubPollRetry(buildID uint, runID int64, start func() bool) {
 	clearScheduledGithubPollRetry(buildID, runID)
 	defer clearScheduledGithubPollRetry(buildID, runID)
 	if !start() && global.Logger != nil {
-		global.Logger.Debugf("poll retry for build %d/run %d was skipped because another poll is active", buildID, runID)
+		global.Logger.Debug(fmt.Sprintf("poll retry for build %d/run %d was skipped because another poll is active", buildID, runID))
 	}
 }
 
@@ -252,7 +252,7 @@ func persistBuildMutation(buildID uint, operation string, mutation func() error)
 		}
 	}
 	if global.Logger != nil {
-		global.Logger.Errorf("build %d: %s persistence exhausted after %d attempts; row remains recoverable and non-done: %s", buildID, operation, buildPersistenceAttempts, service.GithubErrorDetail(lastErr))
+		global.Logger.Error(fmt.Sprintf("build %d: %s persistence exhausted after %d attempts; row remains recoverable and non-done: %s", buildID, operation, buildPersistenceAttempts, service.GithubErrorDetail(lastErr)))
 	}
 	return fmt.Errorf("build %d %s persistence retries exhausted: %w", buildID, operation, lastErr)
 }
@@ -388,7 +388,7 @@ func failActiveGithubBuild(buildID uint, expectedRunID int64, reason string) {
 	b, err := service.AllService.CustomBuildService.Info(buildID)
 	if err != nil {
 		if global.Logger != nil {
-			global.Logger.Errorf("custom build %d read failed while persisting terminal poll state: %s", buildID, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("custom build %d read failed while persisting terminal poll state: %s", buildID, service.GithubErrorDetail(err)))
 		}
 		return
 	}
@@ -398,7 +398,7 @@ func failActiveGithubBuild(buildID uint, expectedRunID int64, reason string) {
 	b.Status = model.CustomBuildStatusFailed
 	b.BuildLog = boundedBuildLog(b.BuildLog, reason)
 	if persistErr := persistBuildProgress(b, expectedRunID); persistErr != nil && global.Logger != nil {
-		global.Logger.Errorf("custom build %d failed to persist terminal poll state: %s", buildID, service.GithubErrorDetail(persistErr))
+		global.Logger.Error(fmt.Sprintf("custom build %d failed to persist terminal poll state: %s", buildID, service.GithubErrorDetail(persistErr)))
 	}
 }
 
@@ -435,7 +435,7 @@ func cleanupArtifactArchive(buildID uint, archivePath string) {
 		return
 	} else {
 		if global.Logger != nil {
-			global.Logger.Errorf("custom build %d failed to remove temporary archive: %s", buildID, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("custom build %d failed to remove temporary archive: %s", buildID, service.GithubErrorDetail(err)))
 		}
 		scheduleArtifactCleanupRetry(buildID, archivePath)
 	}
@@ -451,7 +451,7 @@ func scheduleArtifactCleanupRetryDefault(buildID uint, archivePath string) {
 				return
 			}
 			if global.Logger != nil {
-				global.Logger.Errorf("custom build %d temporary archive cleanup retry %d/%d failed: %s", buildID, attempt, artifactCleanupRetryAttempts, service.GithubErrorDetail(err))
+				global.Logger.Error(fmt.Sprintf("custom build %d temporary archive cleanup retry %d/%d failed: %s", buildID, attempt, artifactCleanupRetryAttempts, service.GithubErrorDetail(err)))
 			}
 		}
 	}()
@@ -532,7 +532,7 @@ func (ct *CustomBuild) Versions(c *gin.Context) {
 	defer cancel()
 	versions, err := service.AllService.GithubBuildConfigService.GetAvailableVersions(ctx)
 	if err != nil {
-		global.Logger.Warnf("GetAvailableVersions failed: %s", service.GithubErrorDetail(err))
+		global.Logger.Warn(fmt.Sprintf("GetAvailableVersions failed: %s", service.GithubErrorDetail(err)))
 		response.Success(c, versionsResponse{Versions: []versionOption{}, Error: true})
 		return
 	}
@@ -592,7 +592,7 @@ func (ct *CustomBuild) Manifest(c *gin.Context) {
 			return
 		}
 		if global.Logger != nil {
-			global.Logger.Warnf("custom build %d handoff unavailable", parsedID)
+			global.Logger.Warn(fmt.Sprintf("custom build %d handoff unavailable", parsedID))
 		}
 		response.FailStatus(c, http.StatusConflict, 101, "custom build handoff is unavailable")
 		return
@@ -694,7 +694,7 @@ func (ct *CustomBuild) Create(c *gin.Context) {
 			return
 		}
 		if global.Logger != nil {
-			global.Logger.Errorf("custom build preset provenance resolution failed: %s", service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("custom build preset provenance resolution failed: %s", service.GithubErrorDetail(err)))
 		}
 		response.FailStatus(c, http.StatusInternalServerError, 101, "custom build could not be queued")
 		return
@@ -813,7 +813,7 @@ func (ct *CustomBuild) Delete(c *gin.Context) {
 		var cleanupPending *service.CustomBuildCleanupPending
 		if errors.As(err, &cleanupPending) {
 			if global.Logger != nil {
-				global.Logger.Warnf("custom build %d deleted from database; artifact cleanup remains pending: %s", ex.Id, service.GithubErrorDetail(err))
+				global.Logger.Warn(fmt.Sprintf("custom build %d deleted from database; artifact cleanup remains pending: %s", ex.Id, service.GithubErrorDetail(err)))
 			}
 			// Preserve HTTP/UI deletion success after the irreversible DB delete,
 			// but expose the filesystem warning without requiring a new API shape.
@@ -869,7 +869,7 @@ func (ct *CustomBuild) DetailByKey(c *gin.Context) {
 	}
 	if _, _, err := service.ValidateCompletedPublishedOutput(build); err != nil {
 		if global.Logger != nil {
-			global.Logger.Warnf("DetailByKey: build %d is not publicly ready: %s", build.Id, service.GithubErrorDetail(err))
+			global.Logger.Warn(fmt.Sprintf("DetailByKey: build %d is not publicly ready: %s", build.Id, service.GithubErrorDetail(err)))
 		}
 		c.JSON(http.StatusConflict, gin.H{
 			"code":    http.StatusConflict,
@@ -977,7 +977,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	}
 	if _, _, err := service.ValidateCompletedPublishedOutput(build); err != nil {
 		if global.Logger != nil {
-			global.Logger.Warnf("%s: build %d has invalid completion provenance: %s", operation, build.Id, service.GithubErrorDetail(err))
+			global.Logger.Warn(fmt.Sprintf("%s: build %d has invalid completion provenance: %s", operation, build.Id, service.GithubErrorDetail(err)))
 		}
 		c.JSON(http.StatusConflict, gin.H{
 			"code":    http.StatusConflict,
@@ -995,7 +995,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	}
 	if _, err := service.ValidatePublishedOutputDigest(build); err != nil {
 		if global.Logger != nil {
-			global.Logger.Errorf("%s: published output is not immutable for build %d: %s", operation, build.Id, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("%s: published output is not immutable for build %d: %s", operation, build.Id, service.GithubErrorDetail(err)))
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code":    http.StatusInternalServerError,
@@ -1006,7 +1006,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	archivePath, archiveSize, err := buildDownloadArchive(c.Request.Context(), build)
 	if err != nil {
 		if global.Logger != nil {
-			global.Logger.Errorf("%s: package build %d: %s", operation, build.Id, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("%s: package build %d: %s", operation, build.Id, service.GithubErrorDetail(err)))
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code":    http.StatusInternalServerError,
@@ -1020,7 +1020,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	// without committing response headers.
 	if _, err := service.ValidatePublishedOutputDigest(build); err != nil {
 		if global.Logger != nil {
-			global.Logger.Errorf("%s: published output changed for build %d: %s", operation, build.Id, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("%s: published output changed for build %d: %s", operation, build.Id, service.GithubErrorDetail(err)))
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code":    http.StatusInternalServerError,
@@ -1032,7 +1032,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	archive, err := os.Open(archivePath)
 	if err != nil {
 		if global.Logger != nil {
-			global.Logger.Errorf("%s: open completed archive: %s", operation, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("%s: open completed archive: %s", operation, service.GithubErrorDetail(err)))
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code":    http.StatusInternalServerError,
@@ -1044,7 +1044,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	if err != nil {
 		_ = archive.Close()
 		if global.Logger != nil {
-			global.Logger.Errorf("%s: hash completed archive for build %d: %s", operation, build.Id, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("%s: hash completed archive for build %d: %s", operation, build.Id, service.GithubErrorDetail(err)))
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code":    http.StatusInternalServerError,
@@ -1055,7 +1055,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		_ = archive.Close()
 		if global.Logger != nil {
-			global.Logger.Errorf("%s: rewind completed archive for build %d: %s", operation, build.Id, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("%s: rewind completed archive for build %d: %s", operation, build.Id, service.GithubErrorDetail(err)))
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code":    http.StatusInternalServerError,
@@ -1067,7 +1067,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	appName := build.AppName
 	if err := service.ValidateOutputAppName(appName); err != nil {
 		if global.Logger != nil {
-			global.Logger.Errorf("%s: invalid output app name for build %d: %s", operation, build.Id, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("%s: invalid output app name for build %d: %s", operation, build.Id, service.GithubErrorDetail(err)))
 		}
 		_ = archive.Close()
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -1087,7 +1087,7 @@ func (ct *CustomBuild) downloadCompletedBuild(c *gin.Context, build *model.Custo
 	c.Header("X-DeskForge-Archive-SHA256-Scope", downloadArchiveDigestScope)
 	http.ServeContent(c.Writer, c.Request, filepath.Base(archivePath), time.Now(), archive)
 	if err := archive.Close(); err != nil && global.Logger != nil {
-		global.Logger.Warnf("%s: close served archive: %s", operation, service.GithubErrorDetail(err))
+		global.Logger.Warn(fmt.Sprintf("%s: close served archive: %s", operation, service.GithubErrorDetail(err)))
 	}
 }
 
@@ -1489,7 +1489,7 @@ func (ct *CustomBuild) tryGithubDispatch(b *model.CustomBuild, config service.Gi
 	}
 	identity, err := service.VersionIdentityFromRecord(b)
 	if err != nil {
-		global.Logger.Errorf("tryGithubDispatch: build %d has no immutable version identity: %s", b.Id, service.GithubErrorDetail(err))
+		global.Logger.Error(fmt.Sprintf("tryGithubDispatch: build %d has no immutable version identity: %s", b.Id, service.GithubErrorDetail(err)))
 		b.Status = model.CustomBuildStatusFailed
 		b.BuildLog = boundedBuildLog("", "immutable GitHub build identity is unavailable")
 		if persistErr := persistPendingFailure(b); persistErr != nil {
@@ -1510,8 +1510,8 @@ func (ct *CustomBuild) tryGithubDispatch(b *model.CustomBuild, config service.Gi
 	// b.Version попадает в env VERSION через безопасную запись workflow env-файла
 	// и в download URL (`offline-assets-${VERSION}/...`) — shell metacharacters опасны.
 	if !utils.ValidateBuildVersion(b.Version) {
-		global.Logger.Warnf("tryGithubDispatch: invalid version format %q for build %d — failing build",
-			b.Version, b.Id)
+		global.Logger.Warn(fmt.Sprintf("tryGithubDispatch: invalid version format %q for build %d — failing build",
+			b.Version, b.Id))
 		b.Status = model.CustomBuildStatusFailed
 		b.BuildLog = boundedBuildLog("", "invalid version format: "+b.Version)
 		if persistErr := persistPendingFailure(b); persistErr != nil {
@@ -1525,7 +1525,7 @@ func (ct *CustomBuild) tryGithubDispatch(b *model.CustomBuild, config service.Gi
 		AppName:  b.AppName,
 		Version:  b.Version,
 	}); err != nil {
-		global.Logger.Warnf("invalid build context for build %d: %s", b.Id, service.GithubErrorDetail(err))
+		global.Logger.Warn(fmt.Sprintf("invalid build context for build %d: %s", b.Id, service.GithubErrorDetail(err)))
 		b.Status = model.CustomBuildStatusFailed
 		b.BuildLog = boundedBuildLog("", "invalid build context")
 		if persistErr := persistPendingFailure(b); persistErr != nil {
@@ -1550,7 +1550,7 @@ func (ct *CustomBuild) tryGithubDispatch(b *model.CustomBuild, config service.Gi
 	// DispatchBuild owns immutable version propagation.
 	dispatch, err := service.AllService.GithubBuildConfigService.DispatchBuild(ctx, config.ProviderConfig(), identity, b.Platform, dispatchParams)
 	if err != nil {
-		global.Logger.Errorf("github dispatch failed for build %d: %s", b.Id, service.GithubErrorDetail(err))
+		global.Logger.Error(fmt.Sprintf("github dispatch failed for build %d: %s", b.Id, service.GithubErrorDetail(err)))
 		b.Status = model.CustomBuildStatusFailed
 		b.BuildLog = boundedBuildLog("", "github dispatch error: "+service.GithubSafeErrorMessage(err))
 		if persistErr := persistPendingFailure(b); persistErr != nil {
@@ -1584,11 +1584,11 @@ func (ct *CustomBuild) tryGithubDispatch(b *model.CustomBuild, config service.Gi
 		// A distributed outbox or transactional provider cancellation is impossible
 		// here and remains an explicit later lifecycle limitation; never guess a run.
 		providerErr := fmt.Errorf("github dispatch run %d was accepted but provenance persistence failed; polling was not started: %w", dispatch.WorkflowRunID, err)
-		global.Logger.Errorf("tryGithubDispatch: %s", service.GithubErrorDetail(providerErr))
+		global.Logger.Error(fmt.Sprintf("tryGithubDispatch: %s", service.GithubErrorDetail(providerErr)))
 		b.Status = model.CustomBuildStatusFailed
 		b.BuildLog = boundedBuildLog("", service.GithubErrorDetail(providerErr))
 		if terminalErr := persistPendingFailure(b); terminalErr != nil {
-			global.Logger.Errorf("tryGithubDispatch: terminal failure status was not durable for build %d; provider run remains an orphan requiring manual recovery: %s", b.Id, service.GithubErrorDetail(terminalErr))
+			global.Logger.Error(fmt.Sprintf("tryGithubDispatch: terminal failure status was not durable for build %d; provider run remains an orphan requiring manual recovery: %s", b.Id, service.GithubErrorDetail(terminalErr)))
 		}
 		return providerErr
 	}
@@ -1618,7 +1618,7 @@ func (ct *CustomBuild) tryGithubDispatch(b *model.CustomBuild, config service.Gi
 func ResumePendingPolls() {
 	defer func() {
 		if r := recover(); r != nil {
-			global.Logger.Errorf("ResumePendingPolls panic: %s", service.GithubErrorDetail(fmt.Errorf("background poll panic: %v", r)))
+			global.Logger.Error(fmt.Sprintf("ResumePendingPolls panic: %s", service.GithubErrorDetail(fmt.Errorf("background poll panic: %v", r))))
 		}
 	}()
 	ct := &CustomBuild{}
@@ -1629,7 +1629,7 @@ func ResumePendingPolls() {
 		model.CustomBuildStatusExtracting,
 	}).
 		Find(&builds).Error; err != nil {
-		global.Logger.Warnf("ResumePendingPolls: query failed: %s", service.GithubErrorDetail(err))
+		global.Logger.Warn(fmt.Sprintf("ResumePendingPolls: query failed: %s", service.GithubErrorDetail(err)))
 		return
 	}
 	activeBuildIDs := make(map[uint]struct{}, len(builds))
@@ -1638,10 +1638,10 @@ func ResumePendingPolls() {
 	}
 	outputRoot := filepath.Dir(customBuildOutputDir(0))
 	if err := service.SweepBuildOutputTemps(outputRoot, time.Now(), buildOutputTempTTL, activeBuildIDs); err != nil {
-		global.Logger.Warnf("ResumePendingPolls: stale build output cleanup failed: %s", service.GithubErrorDetail(err))
+		global.Logger.Warn(fmt.Sprintf("ResumePendingPolls: stale build output cleanup failed: %s", service.GithubErrorDetail(err)))
 	}
 	if err := service.SweepGithubArtifactTemps(os.TempDir(), time.Now(), buildOutputTempTTL); err != nil {
-		global.Logger.Warnf("ResumePendingPolls: stale GitHub artifact temp cleanup failed: %s", service.GithubErrorDetail(err))
+		global.Logger.Warn(fmt.Sprintf("ResumePendingPolls: stale GitHub artifact temp cleanup failed: %s", service.GithubErrorDetail(err)))
 	}
 	for _, b := range builds {
 		provenance, err := service.BuildProvenanceFromRecord(b)
@@ -1650,7 +1650,7 @@ func ResumePendingPolls() {
 			if b.GithubRunId == 0 {
 				reason = "legacy/partial GitHub build has no provider run id; refusing to resume: " + service.GithubErrorDetail(err)
 			}
-			global.Logger.Errorf("ResumePendingPolls: build %d failed closed: %s", b.Id, reason)
+			global.Logger.Error(fmt.Sprintf("ResumePendingPolls: build %d failed closed: %s", b.Id, reason))
 			b.Status = model.CustomBuildStatusFailed
 			b.BuildLog = boundedBuildLog(b.BuildLog, reason)
 			persistFailure := persistBuildProgress
@@ -1658,20 +1658,20 @@ func ResumePendingPolls() {
 				persistFailure = func(build *model.CustomBuild, _ int64) error { return persistNoRunFailure(build) }
 			}
 			if persistErr := persistFailure(b, b.GithubRunId); persistErr != nil {
-				global.Logger.Errorf("ResumePendingPolls: failed to persist closed state for build %d: %s", b.Id, service.GithubErrorDetail(persistErr))
+				global.Logger.Error(fmt.Sprintf("ResumePendingPolls: failed to persist closed state for build %d: %s", b.Id, service.GithubErrorDetail(persistErr)))
 			}
 			continue
 		}
 		if provenance.GithubRunID != b.GithubRunId {
-			global.Logger.Errorf("ResumePendingPolls: build %d run identity mismatch; refusing to resume", b.Id)
+			global.Logger.Error(fmt.Sprintf("ResumePendingPolls: build %d run identity mismatch; refusing to resume", b.Id))
 			b.Status = model.CustomBuildStatusFailed
 			b.BuildLog = boundedBuildLog(b.BuildLog, "immutable GitHub provenance run identity mismatch; refusing to resume")
 			if persistErr := persistBuildProgress(b, b.GithubRunId); persistErr != nil {
-				global.Logger.Errorf("ResumePendingPolls: failed to persist mismatch state for build %d: %s", b.Id, service.GithubErrorDetail(persistErr))
+				global.Logger.Error(fmt.Sprintf("ResumePendingPolls: failed to persist mismatch state for build %d: %s", b.Id, service.GithubErrorDetail(persistErr)))
 			}
 			continue
 		}
-		global.Logger.Infof("ResumePendingPolls: resuming build %d (run %d)", b.Id, b.GithubRunId)
+		global.Logger.Info(fmt.Sprintf("ResumePendingPolls: resuming build %d (run %d)", b.Id, b.GithubRunId))
 		startGithubPoll(ct, b.Id, b.GithubRunId)
 	}
 }
@@ -1716,7 +1716,7 @@ func loadGithubPollConfig(buildID uint, provenance service.BuildProvenance, dead
 		currentTime := now()
 		if !currentTime.Before(deadline) {
 			if global.Logger != nil {
-				global.Logger.Errorf("pollAndDownload: GitHub credentials/configuration remained unavailable for build %d until the bounded polling deadline; resume polling after provider configuration is restored", buildID)
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: GitHub credentials/configuration remained unavailable for build %d until the bounded polling deadline; resume polling after provider configuration is restored", buildID))
 			}
 			return nil, false
 		}
@@ -1728,9 +1728,9 @@ func loadGithubPollConfig(buildID uint, provenance service.BuildProvenance, dead
 		}
 		if global.Logger != nil {
 			if err != nil {
-				global.Logger.Errorf("pollAndDownload: current GitHub configuration unavailable for build %d; retrying until the bounded polling deadline: %s", buildID, service.GithubErrorDetail(err))
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: current GitHub configuration unavailable for build %d; retrying until the bounded polling deadline: %s", buildID, service.GithubErrorDetail(err)))
 			} else {
-				global.Logger.Errorf("pollAndDownload: current GitHub PAT is unavailable for build %d; retrying until the bounded polling deadline", buildID)
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: current GitHub PAT is unavailable for build %d; retrying until the bounded polling deadline", buildID))
 			}
 		}
 		remaining := deadline.Sub(currentTime)
@@ -1753,13 +1753,13 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 	// Паника в фоновой горутине роняет весь процесс — гасим её здесь.
 	defer func() {
 		if r := recover(); r != nil {
-			global.Logger.Errorf("pollAndDownload panic for build %d: %s", buildId, service.GithubErrorDetail(fmt.Errorf("background poll panic: %v", r)))
+			global.Logger.Error(fmt.Sprintf("pollAndDownload panic for build %d: %s", buildId, service.GithubErrorDetail(fmt.Errorf("background poll panic: %v", r))))
 		}
 	}()
 	b, err := service.AllService.CustomBuildService.Info(buildId)
 	if err != nil {
 		if global.Logger != nil {
-			global.Logger.Errorf("pollAndDownload: failed to read build %d: %s", buildId, service.GithubErrorDetail(err))
+			global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to read build %d: %s", buildId, service.GithubErrorDetail(err)))
 		}
 		return
 	}
@@ -1771,28 +1771,28 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 		b.Status = model.CustomBuildStatusFailed
 		b.BuildLog = boundedBuildLog(b.BuildLog, reason)
 		if persistErr := persistNoRunFailure(b); persistErr != nil && global.Logger != nil {
-			global.Logger.Errorf("pollAndDownload: failed to persist no-run terminal state for build %d: %s", buildId, service.GithubErrorDetail(persistErr))
+			global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to persist no-run terminal state for build %d: %s", buildId, service.GithubErrorDetail(persistErr)))
 		}
 		return
 	}
 	provenance, err := service.BuildProvenanceFromRecord(b)
 	if err != nil {
 		reason := fmt.Sprintf("immutable GitHub provenance is missing; refusing to poll run %d: %s", runId, service.GithubErrorDetail(err))
-		global.Logger.Errorf("pollAndDownload: build %d failed closed: %s", buildId, reason)
+		global.Logger.Error(fmt.Sprintf("pollAndDownload: build %d failed closed: %s", buildId, reason))
 		b.Status = model.CustomBuildStatusFailed
 		b.BuildLog = boundedBuildLog(b.BuildLog, reason)
 		if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-			global.Logger.Errorf("pollAndDownload: failed to persist closed state for build %d: %s", buildId, service.GithubErrorDetail(persistErr))
+			global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to persist closed state for build %d: %s", buildId, service.GithubErrorDetail(persistErr)))
 		}
 		return
 	}
 	if provenance.GithubRunID != runId || b.GithubRunId != runId {
 		reason := fmt.Sprintf("immutable GitHub provenance run identity mismatch (stored=%d requested=%d); refusing to poll", provenance.GithubRunID, runId)
-		global.Logger.Errorf("pollAndDownload: build %d failed closed: %s", buildId, reason)
+		global.Logger.Error(fmt.Sprintf("pollAndDownload: build %d failed closed: %s", buildId, reason))
 		b.Status = model.CustomBuildStatusFailed
 		b.BuildLog = boundedBuildLog(b.BuildLog, reason)
 		if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-			global.Logger.Errorf("pollAndDownload: failed to persist mismatch state for build %d: %s", buildId, service.GithubErrorDetail(persistErr))
+			global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to persist mismatch state for build %d: %s", buildId, service.GithubErrorDetail(persistErr)))
 		}
 		return
 	}
@@ -1818,7 +1818,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 		current, currentErr := service.AllService.CustomBuildService.Info(buildId)
 		if currentErr != nil {
 			if global.Logger != nil {
-				global.Logger.Errorf("pollAndDownload: failed to refresh build %d: %s", buildId, service.GithubErrorDetail(currentErr))
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to refresh build %d: %s", buildId, service.GithubErrorDetail(currentErr)))
 			}
 			return
 		}
@@ -1829,7 +1829,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 			recovered, recoveryErr := recoverRecordedPublishedBuild(buildId, runId)
 			if recovered {
 				if recoveryErr != nil && global.Logger != nil {
-					global.Logger.Errorf("pollAndDownload: failed to finalize recorded publication for build %d: %s", buildId, service.GithubErrorDetail(recoveryErr))
+					global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to finalize recorded publication for build %d: %s", buildId, service.GithubErrorDetail(recoveryErr)))
 				}
 				return
 			}
@@ -1864,7 +1864,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 			b, readErr := service.AllService.CustomBuildService.Info(buildId)
 			if readErr != nil {
 				if global.Logger != nil {
-					global.Logger.Errorf("custom build %d read failed after GitHub status error: %s", buildId, service.GithubErrorDetail(readErr))
+					global.Logger.Error(fmt.Sprintf("custom build %d read failed after GitHub status error: %s", buildId, service.GithubErrorDetail(readErr)))
 				}
 				return
 			}
@@ -1872,28 +1872,28 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 				b.Status = model.CustomBuildStatusFailed
 				b.BuildLog = boundedBuildLog(b.BuildLog, "github status error: "+service.GithubSafeErrorMessage(err))
 				if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-					global.Logger.Errorf("custom build %d failed to persist status error: %s", buildId, service.GithubErrorDetail(persistErr))
+					global.Logger.Error(fmt.Sprintf("custom build %d failed to persist status error: %s", buildId, service.GithubErrorDetail(persistErr)))
 				}
 			}
 			return
 		}
 		if details.SourceSHA == "" {
 			reason := "provider run status omitted head_sha; refusing to continue without execution identity"
-			global.Logger.Errorf("pollAndDownload: build %d failed closed: %s", buildId, reason)
+			global.Logger.Error(fmt.Sprintf("pollAndDownload: build %d failed closed: %s", buildId, reason))
 			b.Status = model.CustomBuildStatusFailed
 			b.BuildLog = boundedBuildLog(b.BuildLog, reason)
 			if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-				global.Logger.Errorf("pollAndDownload: failed to persist missing head_sha for build %d: %s", buildId, service.GithubErrorDetail(persistErr))
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to persist missing head_sha for build %d: %s", buildId, service.GithubErrorDetail(persistErr)))
 			}
 			return
 		}
 		if !strings.EqualFold(details.SourceSHA, provenance.WorkflowSHA) {
 			reason := fmt.Sprintf("provider run head SHA %q does not match stored workflow execution SHA; refusing to continue", details.SourceSHA)
-			global.Logger.Errorf("pollAndDownload: build %d failed closed: %s", buildId, reason)
+			global.Logger.Error(fmt.Sprintf("pollAndDownload: build %d failed closed: %s", buildId, reason))
 			b.Status = model.CustomBuildStatusFailed
 			b.BuildLog = boundedBuildLog(b.BuildLog, reason)
 			if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-				global.Logger.Errorf("pollAndDownload: failed to persist workflow execution SHA mismatch for build %d: %s", buildId, service.GithubErrorDetail(persistErr))
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to persist workflow execution SHA mismatch for build %d: %s", buildId, service.GithubErrorDetail(persistErr)))
 			}
 			return
 		}
@@ -1902,7 +1902,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 				return service.AllService.CustomBuildService.SetSourceSha(buildId, runId, details.SourceSHA)
 			})
 			if shaErr != nil {
-				global.Logger.Errorf("pollAndDownload: run head SHA persistence exhausted for build %d; leaving building row resume-eligible: %s", buildId, service.GithubErrorDetail(shaErr))
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: run head SHA persistence exhausted for build %d; leaving building row resume-eligible: %s", buildId, service.GithubErrorDetail(shaErr)))
 				return
 			}
 			b.GithubSourceSha = details.SourceSHA
@@ -1914,7 +1914,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 		b, err = service.AllService.CustomBuildService.Info(buildId)
 		if err != nil {
 			if global.Logger != nil {
-				global.Logger.Errorf("pollAndDownload: failed to refresh completed build %d: %s", buildId, service.GithubErrorDetail(err))
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to refresh completed build %d: %s", buildId, service.GithubErrorDetail(err)))
 			}
 			return
 		}
@@ -1927,7 +1927,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 			b.Status = model.CustomBuildStatusFailed
 			b.BuildLog = boundedBuildLog(b.BuildLog, fmt.Sprintf("run %d completed with conclusion=%s", runId, details.Conclusion))
 			if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-				global.Logger.Errorf("custom build %d failed to persist conclusion: %s", buildId, service.GithubErrorDetail(persistErr))
+				global.Logger.Error(fmt.Sprintf("custom build %d failed to persist conclusion: %s", buildId, service.GithubErrorDetail(persistErr)))
 			}
 			return
 		}
@@ -1938,15 +1938,15 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 		_, outputExists, inspectErr := inspectPublishedArtifact(customBuildOutputDir(b.Id), b)
 		if outputExists && global.Logger != nil {
 			if inspectErr != nil {
-				global.Logger.Warnf("custom build %d has an unproven/invalid final output; redownloading exact artifact: %s", buildId, service.GithubErrorDetail(inspectErr))
+				global.Logger.Warn(fmt.Sprintf("custom build %d has an unproven/invalid final output; redownloading exact artifact: %s", buildId, service.GithubErrorDetail(inspectErr)))
 			} else {
-				global.Logger.Warnf("custom build %d has an unproven final output; redownloading exact artifact", buildId)
+				global.Logger.Warn(fmt.Sprintf("custom build %d has an unproven final output; redownloading exact artifact", buildId))
 			}
 		}
 		b.Status = model.CustomBuildStatusDownloading
 		b.BuildLog = boundedBuildLog(b.BuildLog, "artifact download started")
 		if persistErr := persistBuildProgressWithRun(service.AllService.CustomBuildService.UpdateProgress, b, runId); persistErr != nil {
-			global.Logger.Errorf("custom build %d failed to persist downloading state: %s", buildId, service.GithubErrorDetail(persistErr))
+			global.Logger.Error(fmt.Sprintf("custom build %d failed to persist downloading state: %s", buildId, service.GithubErrorDetail(persistErr)))
 			return
 		}
 		dlCtx, dlCancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -1962,7 +1962,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 			b.Status = model.CustomBuildStatusFailed
 			b.BuildLog = boundedBuildLog(b.BuildLog, "download artifact: "+service.GithubSafeErrorMessage(err))
 			if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-				global.Logger.Errorf("custom build %d failed to persist artifact error: %s", buildId, service.GithubErrorDetail(persistErr))
+				global.Logger.Error(fmt.Sprintf("custom build %d failed to persist artifact error: %s", buildId, service.GithubErrorDetail(persistErr)))
 			}
 			return
 		}
@@ -1978,7 +1978,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 		b.Status = model.CustomBuildStatusExtracting
 		b.BuildLog = boundedBuildLog(b.BuildLog, "artifact download complete; extracting")
 		if persistErr := persistBuildProgressWithRun(service.AllService.CustomBuildService.UpdateProgress, b, runId); persistErr != nil {
-			global.Logger.Errorf("custom build %d failed to persist extracting state: %s", buildId, service.GithubErrorDetail(persistErr))
+			global.Logger.Error(fmt.Sprintf("custom build %d failed to persist extracting state: %s", buildId, service.GithubErrorDetail(persistErr)))
 			return
 		}
 		if storedArtifactID == 0 {
@@ -1991,12 +1991,12 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 				// never select a different artifact or infer one from a list.
 				latest, latestReadErr := service.AllService.CustomBuildService.Info(buildId)
 				if latestReadErr != nil {
-					global.Logger.Errorf("pollAndDownload: failed to reread build %d after artifact ID persistence: %s", buildId, service.GithubErrorDetail(latestReadErr))
+					global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to reread build %d after artifact ID persistence: %s", buildId, service.GithubErrorDetail(latestReadErr)))
 					return
 				}
 				latestProvenance, latestErr := service.BuildProvenanceFromRecord(latest)
 				if latestErr != nil || latestProvenance.GithubArtifactID != download.ArtifactID {
-					global.Logger.Errorf("pollAndDownload: artifact ID persistence exhausted for build %d; leaving building row resume-eligible: %s", buildId, service.GithubErrorDetail(setErr))
+					global.Logger.Error(fmt.Sprintf("pollAndDownload: artifact ID persistence exhausted for build %d; leaving building row resume-eligible: %s", buildId, service.GithubErrorDetail(setErr)))
 					return
 				}
 				provenance = latestProvenance
@@ -2006,7 +2006,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 			b.Status = model.CustomBuildStatusFailed
 			b.BuildLog = boundedBuildLog(b.BuildLog, "provider returned an artifact identity different from stored provenance")
 			if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-				global.Logger.Errorf("custom build %d failed to persist artifact identity mismatch: %s", buildId, service.GithubErrorDetail(persistErr))
+				global.Logger.Error(fmt.Sprintf("custom build %d failed to persist artifact identity mismatch: %s", buildId, service.GithubErrorDetail(persistErr)))
 			}
 			return
 		}
@@ -2019,7 +2019,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 		latest, latestErr := service.AllService.CustomBuildService.Info(buildId)
 		if latestErr != nil {
 			if global.Logger != nil {
-				global.Logger.Errorf("pollAndDownload: failed to reread build %d before publication: %s", buildId, service.GithubErrorDetail(latestErr))
+				global.Logger.Error(fmt.Sprintf("pollAndDownload: failed to reread build %d before publication: %s", buildId, service.GithubErrorDetail(latestErr)))
 			}
 			return
 		}
@@ -2036,7 +2036,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 			b.Status = model.CustomBuildStatusFailed
 			b.BuildLog = boundedBuildLog(b.BuildLog, "artifact validation/publication: "+service.GithubErrorDetail(publishErr))
 			if persistErr := persistBuildProgress(b, runId); persistErr != nil {
-				global.Logger.Errorf("custom build %d failed to persist artifact publication error: %s", buildId, service.GithubErrorDetail(persistErr))
+				global.Logger.Error(fmt.Sprintf("custom build %d failed to persist artifact publication error: %s", buildId, service.GithubErrorDetail(persistErr)))
 			}
 			return
 		}
@@ -2048,7 +2048,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 		b.BuildLog = boundedBuildLog(b.BuildLog, "artifact downloaded and extracted")
 		if publishErr := recordPublishedOutputWithManifest(b.Id, runId, b.GithubArtifactID, producerManifest); publishErr != nil {
 			if global.Logger != nil {
-				global.Logger.Errorf("custom build %d failed to record publication: %s", buildId, service.GithubErrorDetail(publishErr))
+				global.Logger.Error(fmt.Sprintf("custom build %d failed to record publication: %s", buildId, service.GithubErrorDetail(publishErr)))
 			}
 			return
 		}
@@ -2056,7 +2056,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 			// UpdateProgress is the only operation that can claim completion. If all
 			// bounded retries fail, the database row remains building and resume can
 			// retry the exact artifact identity; never report or leave a false done.
-			global.Logger.Errorf("custom build %d failed to persist completion; leaving row resume-eligible and non-done: %s", buildId, service.GithubErrorDetail(persistErr))
+			global.Logger.Error(fmt.Sprintf("custom build %d failed to persist completion; leaving row resume-eligible and non-done: %s", buildId, service.GithubErrorDetail(persistErr)))
 			// The output is already validated and published. Keep it intact: a
 			// later poll can idempotently reuse it after the guarded DB write
 			// recovers, and cleanup here could destroy the only valid artifact.

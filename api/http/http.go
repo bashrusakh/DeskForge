@@ -1,14 +1,16 @@
-﻿package http
+package http
 
 import (
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/http/router"
-	"github.com/sirupsen/logrus"
-	"net/http"
-	"os"
-	"strings"
+	apilogger "rustdesk-server/api/lib/logger"
 )
 
 func ApiInit() {
@@ -33,7 +35,7 @@ func ApiInit() {
 	if global.Config.Gin.Mode == gin.ReleaseMode {
 		//gin Recovery logger
 		if global.Logger != nil {
-			gin.DefaultErrorWriter = global.Logger.WriterLevel(logrus.ErrorLevel)
+			gin.DefaultErrorWriter = apilogger.ErrorWriter(global.Logger)
 		}
 	}
 	g.NoRoute(func(c *gin.Context) {
@@ -45,7 +47,8 @@ func ApiInit() {
 	router.ApiInit(g)
 	if domain := os.Getenv("DESKFORGE_DOMAIN"); domain != "" {
 		if err := runACME(g, domain); err != nil {
-			global.Logger.Fatalf("standalone HTTPS: %v", err)
+			global.Logger.Error(fmt.Sprintf("standalone HTTPS: %v", err))
+			os.Exit(1)
 		}
 		return
 	}

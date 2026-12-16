@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -240,7 +241,7 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 	// Запоминаем применённую set-команду, чтобы восстановить её после
 	// рестарта (PersistCmd сам игнорирует read-команды без option).
 	if perr := service.AllService.ServerCmdService.PersistCmd(rc.Target, rc.Cmd, rc.Option); perr != nil {
-		global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr)
+		global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr))
 		response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
 		return
 	}
@@ -257,7 +258,7 @@ func ReplayServerCmds() {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				global.Logger.Errorf("ReplayServerCmds panic: %v", r)
+				global.Logger.Error(fmt.Sprintf("ReplayServerCmds panic: %v", r))
 			}
 		}()
 		time.Sleep(3 * time.Second)
@@ -275,7 +276,7 @@ func ReplayServerCmds() {
 				continue
 			}
 			if _, err := service.AllService.ServerCmdService.SendCmd(port, st.Cmd, st.Option); err != nil {
-				global.Logger.Warnf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err)
+				global.Logger.Warn(fmt.Sprintf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err))
 			}
 		}
 	}()

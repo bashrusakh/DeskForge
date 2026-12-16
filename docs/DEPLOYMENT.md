@@ -66,6 +66,40 @@ Persistent storage: `data/server`, `data/api`, `data/uploads`, and the named
 The installer creates directories with mode 770, Compose with 640, and
 `.env` with 600; when using sudo, new files belong to the invoking user/group.
 
+### Logging
+
+The Go API writes its text logs (`time="[2006-01-02 15:04:05]" level=... msg=...`,
+plus structured attributes and, when `report-caller` is enabled, the source
+location) to stdout and, when a log path is configured, also to that file. The
+shipped Compose files set `RUSTDESK_API_LOGGER_PATH=/app/data/log/api.log`, so
+the file appears on the host as `./data/api/log/api.log` through the
+`./data/api:/app/data` volume. With no configured path the API logs to stdout
+only.
+
+The startup 2FA security banner is a single log record: its line breaks are
+escaped as `\n` in the text output, so the record metadata stays outside the
+banner and the whole warning is one log entry.
+
+The file writer rotates at 10 MB, keeps at most 10 gzip-compressed backups, and
+does not delete backups by age. Docker additionally caps the container's stdout
+with the `json-file` driver (`max-size: 10m`, `max-file: 5`) in the shipped
+Compose files. That cap covers the combined stdout of hbbs, hbbr and the API in
+the one container, and pins the driver so it does not inherit another Docker
+default; raise the values in Compose for longer stdout retention. The API's own
+file log under `data/api/log/` is bounded separately by the rotation settings.
+
+Local maintenance subcommands (`reset-admin-pwd`, `reset-pwd`, `reset-2fa`,
+`unlock-2fa`) log to stdout only and never open the server's log file: they run
+as a separate process, and sharing the rotating file with a running server could
+lose lines on concurrent rotation.
+
+The level is set by `RUSTDESK_API_LOGGER_LEVEL` (the `logger.level` setting,
+default `info` in `api/conf/config.yaml`). Accepted names, case-insensitively,
+are `trace` (below `debug`), `debug`, `info`, `warn`/`warning`, and `error`
+(`fatal` and `panic` also map to `error`). An unknown level falls back to
+`debug` and logs a warning naming the value, so fix the typo and recreate the
+container to restore the intended level.
+
 ## Standalone HTTPS
 
 For automatic Let's Encrypt certificates without a reverse proxy, use

@@ -1,24 +1,25 @@
-﻿package global
+package global
 
 import (
 	"github.com/gin-gonic/gin"
 	ut "github.com/go-playground/universal-translator"
 	"github.com/go-playground/validator/v10"
+	"log/slog"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/cache"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
 	"rustdesk-server/api/lib/upload"
 	"rustdesk-server/api/utils"
+
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
 )
 
 var (
 	DB         *gorm.DB
-	Logger     *logrus.Logger
+	Logger     *slog.Logger
 	ConfigPath string = ""
 	Config     config.Config
 	Viper      *viper.Viper

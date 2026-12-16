@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
+	"rustdesk-server/api/global"
 )
 
 const acmeCacheDir = "/app/data/acme"
@@ -55,13 +57,15 @@ func runACME(handler http.Handler, rawDomain string) error {
 		Cache:      autocert.DirCache(acmeCacheDir),
 	}
 	httpServer := &http.Server{
-		Handler: manager.HTTPHandler(httpsRedirect(domain)),
+		Handler:           manager.HTTPHandler(httpsRedirect(domain)),
 		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
 	}
 	tlsServer := &http.Server{
-		Handler: handler,
-		TLSConfig: manager.TLSConfig(),
+		Handler:           handler,
+		TLSConfig:         manager.TLSConfig(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
 	}
 	tlsServer.TLSConfig.MinVersion = tls.VersionTLS12
 	getCertificate := tlsServer.TLSConfig.GetCertificate

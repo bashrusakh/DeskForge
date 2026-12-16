@@ -1,20 +1,21 @@
-﻿package service
+package service
 
 import (
 	"context"
 	crand "crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/rand"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"rustdesk-server/api/model"
-	"rustdesk-server/api/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 type UserService struct {
@@ -27,28 +28,28 @@ func (us *UserService) InfoById(id uint) *model.User {
 	return u
 }
 
-// InfoByUsername 
+// InfoByUsername
 func (us *UserService) InfoByUsername(un string) *model.User {
 	u := &model.User{}
 	DB.Where("username = ?", un).First(u)
 	return u
 }
 
-// InfoByEmail 
+// InfoByEmail
 func (us *UserService) InfoByEmail(email string) *model.User {
 	u := &model.User{}
 	DB.Where("email = ?", email).First(u)
 	return u
 }
 
-// InfoByUsernamePassword 
+// InfoByUsernamePassword
 func (us *UserService) InfoByUsernamePassword(username, password string) *model.User {
 	if Config.Ldap.Enable {
 		u, err := AllService.LdapService.Authenticate(username, password)
 		if err == nil {
 			return u
 		}
-		Logger.Errorf("LDAP authentication failed, %v", err)
+		Logger.Error(fmt.Sprintf("LDAP authentication failed, %v", err))
 		Logger.Warn("Fallback to local database")
 	}
 	u := &model.User{}
@@ -116,7 +117,7 @@ func (us *UserService) GenerateToken(u *model.User) string {
 	return hex.EncodeToString(b)
 }
 
-// Login 
+// Login
 func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserToken {
 	// Legacy callers (e.g. registration) must never bypass an enabled factor.
 	token, challenge, err := us.BeginLogin(u, llog)
@@ -126,7 +127,7 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 	return token
 }
 
-// CurUser 
+// CurUser
 func (us *UserService) CurUser(c *gin.Context) *model.User {
 	user, _ := c.Get("curUser")
 	u, ok := user.(*model.User)
@@ -178,12 +179,12 @@ func (us *UserService) ListIdAndNameByGroupId(groupId uint) (res []*model.User) 
 	return res
 }
 
-// CheckUserEnable 
+// CheckUserEnable
 func (us *UserService) CheckUserEnable(u *model.User) bool {
 	return u.Status == model.COMMON_STATUS_ENABLE
 }
 
-// Create 
+// Create
 func (us *UserService) Create(u *model.User) error {
 	// The initial username should be formatted, and the username should be unique
 	if us.IsUsernameExists(u.Username) {
@@ -265,7 +266,7 @@ func (us *UserService) Delete(u *model.User) error {
 	return nil
 }
 
-// Update 
+// Update
 // UpdateProfile обновляет поля профиля, которые пользователь правит сам
 // (nickname, email). Явный Select — чтобы очистка nickname сохранялась
 // (Updates(struct) пропускает zero-value).
@@ -374,7 +375,7 @@ func (us *UserService) FlushTokenByUuidsTx(tx *gorm.DB, uuids []string) error {
 	return tx.Where("device_uuid in (?)", uuids).Delete(&model.UserToken{}).Error
 }
 
-// UpdatePassword 
+// UpdatePassword
 func (us *UserService) UpdatePassword(u *model.User, password string) error {
 	var err error
 	u.Password, err = utils.EncryptPassword(password)
@@ -420,7 +421,7 @@ func (us *UserService) ChangeCurrentPassword(u *model.User, token, password stri
 	})
 }
 
-// IsAdmin 
+// IsAdmin
 func (us *UserService) IsAdmin(u *model.User) bool {
 	return u != nil && u.IsAdmin != nil && *u.IsAdmin
 }
@@ -495,7 +496,7 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 	return u
 }
 
-// RegisterByOauth 
+// RegisterByOauth
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
 	Lock.Lock("registerByOauth")
 	defer Lock.UnLock("registerByOauth")
@@ -562,7 +563,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	return nil, user
 }
 
-// GenerateUsernameByOauth 
+// GenerateUsernameByOauth
 func (us *UserService) GenerateUsernameByOauth(name string) string {
 	for us.IsUsernameExists(name) {
 		name += strconv.Itoa(rand.Intn(10)) // Append a random digit (0-9)

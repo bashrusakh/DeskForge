@@ -3,7 +3,8 @@ package http
 import (
 	"context"
 	"errors"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"rustdesk-server/api/global"
 )
 
 // gracefulShutdownTimeout bounds connection draining after SIGINT/SIGTERM.
@@ -22,7 +24,12 @@ func Run(g *gin.Engine, addr string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	srv := &http.Server{Addr: addr, Handler: g, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           g,
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
 
@@ -31,7 +38,7 @@ func Run(g *gin.Engine, addr string) {
 		// Preserve the previous caller contract: Run has no return value
 		// and ApiInit discards failures, so only log here.
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("http server: %v", err)
+			global.Logger.Error(fmt.Sprintf("http server: %v", err))
 		}
 	case <-ctx.Done():
 		// Restore default signal disposition so a second SIGINT/SIGTERM
@@ -40,7 +47,7 @@ func Run(g *gin.Engine, addr string) {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), gracefulShutdownTimeout)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
-			log.Printf("http server shutdown: %v", err)
+			global.Logger.Error(fmt.Sprintf("http server shutdown: %v", err))
 			_ = srv.Close()
 		}
 		<-errCh

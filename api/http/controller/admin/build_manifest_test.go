@@ -13,10 +13,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -30,7 +30,7 @@ func TestCustomBuildManifestRequiresAdminPrivilege(t *testing.T) {
 		global.Localizer = previousLocalizer
 	})
 	global.Localizer = testManifestLocalizer
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.AllService = &service.Service{UserService: &service.UserService{}}
 
 	for _, tc := range []struct {
@@ -78,7 +78,7 @@ func TestCustomBuildManifestEndpointReturnsVerifiedRedactedManifest(t *testing.T
 	})
 	global.DB = db
 	service.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	global.Localizer = testManifestLocalizer
 	service.AllService = &service.Service{
 		UserService:        &service.UserService{},
@@ -149,7 +149,7 @@ func TestCustomBuildManifestEndpointFailsClosedForPartialBuild(t *testing.T) {
 	})
 	global.DB = db
 	service.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	global.Localizer = testManifestLocalizer
 	service.AllService = &service.Service{
 		UserService:        &service.UserService{},

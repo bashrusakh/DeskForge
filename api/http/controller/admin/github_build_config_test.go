@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"rustdesk-server/api/lib/logger"
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
@@ -294,7 +294,7 @@ func TestWorkflowRefApprovalEndpointRequiresAdminAndReturnsSafeStatus(t *testing
 		GithubBuildConfigService: &service.GithubBuildConfigService{},
 	}
 	global.Localizer = testManifestLocalizer
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		service.DB = previousDB
 		service.AllService = previousServices

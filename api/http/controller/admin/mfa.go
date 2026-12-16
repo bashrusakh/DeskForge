@@ -73,7 +73,7 @@ func (m *MFA) Enable(c *gin.Context) {
 		response.Fail(c, 101, "Invalid or expired setup; sign in again if necessary")
 		return
 	}
-	global.Logger.WithField("user_id", u.Id).Info("Account 2FA enabled; sessions revoked")
+	global.Logger.Info("Account 2FA enabled; sessions revoked", "user_id", u.Id)
 	response.Success(c, adResp.MFARecoveryPayload{RecoveryCodes: codes})
 }
 
@@ -95,7 +95,7 @@ func (m *MFA) Disable(c *gin.Context) {
 		response.Fail(c, 101, "Sign in again before changing two-factor authentication")
 		return
 	}
-	global.Logger.WithField("user_id", u.Id).Info("Account 2FA disabled; sessions revoked")
+	global.Logger.Info("Account 2FA disabled; sessions revoked", "user_id", u.Id)
 	response.Success(c, nil)
 }
 
@@ -115,6 +115,6 @@ func (m *MFA) RegenerateRecovery(c *gin.Context) {
 		response.Fail(c, 101, "Sign in again before changing two-factor authentication")
 		return
 	}
-	global.Logger.WithField("user_id", u.Id).Info("Account recovery codes replaced; sessions revoked")
+	global.Logger.Info("Account recovery codes replaced; sessions revoked", "user_id", u.Id)
 	response.Success(c, adResp.MFARecoveryPayload{RecoveryCodes: codes})
 }

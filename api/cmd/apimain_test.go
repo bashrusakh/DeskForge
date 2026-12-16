@@ -3,17 +3,16 @@ package main
 import (
 	"bytes"
 	"errors"
-	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
+	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 
-	nested "github.com/antonfisher/nested-logrus-formatter"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -374,10 +373,8 @@ func runStartupGate(t *testing.T, seed func(*gorm.DB)) error {
 	seed(db)
 
 	prevDB, prevLogger, prevGormType := global.DB, global.Logger, global.Config.Gorm.Type
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
 	global.DB = db
-	global.Logger = logger
+	global.Logger = apilogger.Discard()
 	global.Config.Gorm.Type = config.TypeSqlite
 	t.Cleanup(func() {
 		global.DB = prevDB
@@ -579,11 +576,11 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 		global.Logger, global.Config.App.RequireAdminMFA = oldLogger, oldPolicy
 	})
 	for _, tc := range []struct {
-		name string
-		required bool
-		key string
+		name          string
+		required      bool
+		key           string
 		policyWarning bool
-		keyWarning bool
+		keyWarning    bool
 	}{
 		{"fresh default", false, "", true, true},
 		{"optional with key", false, "test-secret", true, false},
@@ -593,23 +590,17 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SECRET_ENCRYPTION_KEY", tc.key)
 			var output bytes.Buffer
-			global.Logger = logrus.New()
-			global.Logger.SetOutput(&output)
-			global.Logger.SetFormatter(&nested.Formatter{
-				TimestampFormat: "[2006-01-02 15:04:05]",
-				NoColors: true,
-				NoFieldsColors: true,
-			})
+			global.Logger = slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			global.Config.App.RequireAdminMFA = tc.required
 			logMFAPolicy()
 			got := output.String()
 			if tc.policyWarning && !strings.Contains(got,
-				"\n============================================================\n"+
-					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\n"+
-					"Administrator accounts without an enrolled factor may sign in without 2FA.\n"+
-					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\n"+
+				"\\n============================================================\\n"+
+					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\\n"+
+					"Administrator accounts without an enrolled factor may sign in without 2FA.\\n"+
+					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\\n"+
 					"============================================================") {
-				t.Fatal("startup warning banner must have no per-line log prefixes")
+				t.Fatal("startup warning banner must appear as a single log record")
 			}
 			if strings.Contains(got, "SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.policyWarning ||
 				strings.Contains(got, "ACTION REQUIRED:") != tc.policyWarning ||

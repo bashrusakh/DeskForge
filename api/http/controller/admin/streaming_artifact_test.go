@@ -20,9 +20,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -444,7 +444,7 @@ func TestDownloadByKeyBuildsArchiveBeforeSendingSuccessHeaders(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -551,7 +551,7 @@ func TestDetailByKeyRedactsCapabilityKey(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -744,7 +744,7 @@ func TestDownloadByKeyRejectsDoneLegacyBuildBeforePackaging(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -786,7 +786,7 @@ func TestDetailByKeyRejectsUnmarkedDoneBuild(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -831,7 +831,7 @@ func TestDetailByKeyRejectsDoneBuildAfterPublishedOutputMutation(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -893,7 +893,7 @@ func TestDownloadByKeyReturnsServerErrorBeforeHeadersWhenPackagingFails(t *testi
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -1218,7 +1218,7 @@ func TestPollPublishesOnlyValidatedArtifactBeforeDone(t *testing.T) {
 			previousServiceDB, previousLogger := service.DB, global.Logger
 			previousTransport := http.DefaultTransport
 			global.DB = db
-			global.Logger = logrus.New()
+			global.Logger = logger.Discard()
 			service.DB = db
 			service.AllService = &service.Service{
 				CustomBuildService:       &service.CustomBuildService{},
@@ -1308,7 +1308,7 @@ func TestPollCleanupFailureDoesNotFailPublishedBuild(t *testing.T) {
 	previousRemove := removeArtifactArchive
 	previousSchedule := scheduleArtifactCleanupRetry
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},
@@ -1403,7 +1403,7 @@ func TestPollRedownloadsExactArtifactForUnprovenExistingOutput(t *testing.T) {
 	previousServiceDB, previousLogger := service.DB, global.Logger
 	previousTransport := http.DefaultTransport
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},
@@ -1497,7 +1497,7 @@ func TestPollRecoversValidFinalOutputBeforeProviderRedownload(t *testing.T) {
 	previousServiceDB, previousLogger := service.DB, global.Logger
 	previousTransport := http.DefaultTransport
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},

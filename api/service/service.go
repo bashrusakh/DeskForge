@@ -1,11 +1,12 @@
-﻿package service
+package service
 
 import (
+	"log/slog"
+
+	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
-	log "github.com/sirupsen/logrus"
-	"gorm.io/gorm"
 )
 
 type Service struct {
@@ -28,13 +29,13 @@ type Service struct {
 
 var Config *config.Config
 var DB *gorm.DB
-var Logger *log.Logger
+var Logger *slog.Logger
 var Jwt *jwt.Jwt
 var Lock lock.Locker
 
 var AllService *Service
 
-func New(c *config.Config, g *gorm.DB, l *log.Logger, j *jwt.Jwt, lo lock.Locker) *Service {
+func New(c *config.Config, g *gorm.DB, l *slog.Logger, j *jwt.Jwt, lo lock.Locker) *Service {
 	Config = c
 	DB = g
 	Logger = l

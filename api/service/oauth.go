@@ -1,4 +1,4 @@
-﻿package service
+package service
 
 import (
 	"context"
@@ -6,11 +6,11 @@ import (
 	"errors"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"rustdesk-server/api/model"
-	"rustdesk-server/api/utils"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/github"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 
 	"fmt"
 	"net/http"
@@ -41,7 +41,7 @@ type OauthCacheItem struct {
 	Nonce      string `json:"nonce"`
 	// Internal-only provenance of session-derived authorization. Nil means independent authentication.
 	InheritedAuthenticatedAt *int64 `json:"-"`
-	SourceSessionID           uint   `json:"-"`
+	SourceSessionID          uint   `json:"-"`
 	binding                  bool
 }
 
@@ -330,7 +330,7 @@ func getHTTPClientWithProxy() *http.Client {
 		}
 		proxyURL, err := url.Parse(Config.Proxy.Host)
 		if err != nil {
-			Logger.Warn("Invalid proxy URL: ", err)
+			Logger.Warn("Invalid proxy URL: ", "error", err)
 			return http.DefaultClient
 		}
 		transport := &http.Transport{
@@ -353,7 +353,7 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 	token, err := oauthConfig.Exchange(ctx, code, exchangeOpts...)
 
 	if err != nil {
-		Logger.Warn("oauthConfig.Exchange() failed: ", err)
+		Logger.Warn("oauthConfig.Exchange() failed: ", "error", err)
 		return errors.New("GetOauthTokenError"), nil
 	}
 
@@ -364,7 +364,7 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 		v := provider.Verifier(&oidc.Config{ClientID: oauthConfig.ClientID})
 		idToken, err2 := v.Verify(ctx, rawIDToken)
 		if err2 != nil {
-			Logger.Warn("IdTokenVerifyError: ", err2)
+			Logger.Warn("IdTokenVerifyError: ", "error", err2)
 			return errors.New("IdTokenVerifyError"), nil
 		}
 		if nonce != "" {
@@ -373,7 +373,7 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 				Nonce string `json:"nonce"`
 			}
 			if err2 = idToken.Claims(&claims); err2 != nil {
-				Logger.Warn("Failed to parse ID Token claims: ", err)
+				Logger.Warn("Failed to parse ID Token claims: ", "error", err)
 				return errors.New("IDTokenClaimsError"), nil
 			}
 
@@ -387,17 +387,17 @@ func (os *OauthService) callbackBase(oauthConfig *oauth2.Config, provider *oidc.
 	client = oauthConfig.Client(ctx, token)
 	resp, err := client.Get(provider.UserInfoEndpoint())
 	if err != nil {
-		Logger.Warn("failed getting user info: ", err)
+		Logger.Warn("failed getting user info: ", "error", err)
 		return errors.New("GetOauthUserInfoError"), nil
 	}
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
-			Logger.Warn("failed closing response body: ", closeErr)
+			Logger.Warn("failed closing response body: ", "error", closeErr)
 		}
 	}()
 
 	if err = json.NewDecoder(resp.Body).Decode(userData); err != nil {
-		Logger.Warn("failed decoding user info: ", err)
+		Logger.Warn("failed decoding user info: ", "error", err)
 		return errors.New("DecodeOauthUserInfoError"), nil
 	}
 
@@ -562,7 +562,7 @@ func (os *OauthService) GetTypeByOp(op string) (error, string) {
 	return nil, oauthInfo.OauthType
 }
 
-// Create 
+// Create
 func (os *OauthService) Create(oauthInfo *model.Oauth) error {
 	err := oauthInfo.FormatOauthInfo()
 	if err != nil {
@@ -575,7 +575,7 @@ func (os *OauthService) Delete(oauthInfo *model.Oauth) error {
 	return DB.Delete(oauthInfo).Error
 }
 
-// Update 
+// Update
 func (os *OauthService) Update(oauthInfo *model.Oauth) error {
 	err := oauthInfo.FormatOauthInfo()
 	if err != nil {
