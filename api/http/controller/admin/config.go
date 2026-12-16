@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -167,7 +169,7 @@ func (co *Config) AdminConfig(c *gin.Context) {
 
 // ProductSettings reports only explicitly supported product values, including
 // their active and desired sources. Infrastructure and secret settings are not
-// part of this contract. Mutations require the separate guarded apply flow.
+// part of this contract. Writes are staged until the API restarts.
 // @Tags ADMIN
 // @Summary Read product configuration and precedence
 // @Produce json
@@ -186,4 +188,66 @@ func (co *Config) ProductSettings(c *gin.Context) {
 		return
 	}
 	response.Success(c, settings)
+}
+
+
+type productSettingChange struct {
+	Name string `json:"name"`
+	Value json.RawMessage `json:"value"`
+}
+
+// SaveProductSetting persists a validated override; it does not change the
+// running API. The operator must explicitly apply it by restarting the API.
+// @Tags ADMIN
+// @Summary Save a product configuration override
+// @Accept json
+// @Produce json
+// @Success 200 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Router /admin/config/product_settings/save [post]
+// @Security token
+func (co *Config) SaveProductSetting(c *gin.Context) {
+	co.changeProductSetting(c, false)
+}
+
+// ResetProductSetting removes an override so the current deployment fallback
+// becomes effective after restart.
+// @Tags ADMIN
+// @Summary Reset a product configuration override
+// @Accept json
+// @Produce json
+// @Success 200 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Router /admin/config/product_settings/reset [post]
+// @Security token
+func (co *Config) ResetProductSetting(c *gin.Context) {
+	co.changeProductSetting(c, true)
+}
+
+func (co *Config) changeProductSetting(c *gin.Context, reset bool) {
+	settings := service.RuntimeProductSettings
+	if settings == nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "product configuration is unavailable")
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
+	var form productSettingChange
+	if err := c.ShouldBindJSON(&form); err != nil {
+		response.FailStatus(c, http.StatusBadRequest, 400, "invalid product setting request")
+		return
+	}
+	u := service.AllService.UserService.CurUser(c)
+	err := settings.Change(u.Id, c.GetString("token"), c.ClientIP(), form.Name, form.Value, reset)
+	switch {
+	case err == nil:
+		response.Success(c, nil)
+	case errors.Is(err, service.ErrRecentLogin):
+		response.FailStatus(c, http.StatusForbidden, 403, "RecentLoginRequired")
+	case errors.Is(err, service.ErrProductSettingDenied):
+		response.FailStatus(c, http.StatusForbidden, 403, "NoAccess")
+	case errors.Is(err, service.ErrProductSettingInvalid), errors.Is(err, service.ErrProductSettingLocked):
+		response.FailStatus(c, http.StatusBadRequest, 400, err.Error())
+	default:
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to save product configuration")
+	}
 }
