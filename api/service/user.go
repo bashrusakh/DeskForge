@@ -1,6 +1,7 @@
 ﻿package service
 
 import (
+	"context"
 	crand "crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -73,24 +74,38 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 	return u
 }
 
-// InfoByAccesstoken accesstoken
+// InfoByAccessToken preserves the native client's existing fail-closed contract.
 func (us *UserService) InfoByAccessToken(token string) (*model.User, *model.UserToken) {
+	u, ut, _ := us.InfoByAccessTokenChecked(context.Background(), token)
+	return u, ut
+}
+
+// InfoByAccessTokenChecked distinguishes an invalid session from a failed
+// database query. Neither outcome grants access.
+func (us *UserService) InfoByAccessTokenChecked(ctx context.Context, token string) (*model.User, *model.UserToken, error) {
 	u := &model.User{}
 	ut := &model.UserToken{}
-	DB.Where("token = ?", token).First(ut)
-	if ut.Id == 0 {
-		return u, ut
+	if err := DB.WithContext(ctx).Where("token = ?", token).First(ut).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return u, &model.UserToken{}, nil
+		}
+		return u, &model.UserToken{}, err
 	}
-	if ut.ExpiredAt < time.Now().Unix() {
-		return u, ut
+	if ut.Id == 0 || ut.ExpiredAt < time.Now().Unix() {
+		return u, ut, nil
 	}
-	DB.Where("id = ?", ut.UserId).First(u)
+	if err := DB.WithContext(ctx).Where("id = ?", ut.UserId).First(u).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return &model.User{}, ut, nil
+		}
+		return &model.User{}, &model.UserToken{}, err
+	}
 	// Block pre-policy sessions and sessions of newly promoted, unenrolled
 	// administrators across both web and native API authentication.
 	if us.AdminMFAEnrollmentRequired(u) {
-		return &model.User{}, &model.UserToken{}
+		return &model.User{}, &model.UserToken{}, nil
 	}
-	return u, ut
+	return u, ut, nil
 }
 
 // GenerateToken token

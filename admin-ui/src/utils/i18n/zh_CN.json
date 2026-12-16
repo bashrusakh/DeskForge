@@ -1421,6 +1421,21 @@
   "DashboardViewHistory": {
     "One": "查看历史"
   },
+  "DashboardHealthReachable": {
+    "One": "可访问"
+  },
+  "DashboardHealthUnreachable": {
+    "One": "不可访问"
+  },
+  "DashboardHealthDatabase": {
+    "One": "数据库"
+  },
+  "DashboardHealthApiHelp": {
+    "One": "通过已认证的健康检查请求判断浏览器能否访问 API。"
+  },
+  "DashboardHealthDatabaseHelp": {
+    "One": "检查 API 所配置的数据库可用性，包括身份验证查询。"
+  },
   "DashboardServerHealth": {
     "One": "服务器状态"
   },
