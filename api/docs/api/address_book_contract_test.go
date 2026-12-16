@@ -39,18 +39,18 @@ func TestModernAddressBookSwaggerContract(t *testing.T) {
 			t.Fatal("legacy snapshot form is documented")
 		}
 		for path, method := range map[string]string{
-			"/ab/personal":              "post",
-			"/ab/settings":              "post",
-			"/ab/shared/profiles":       "post",
-			"/ab/peers":                 "post",
-			"/ab/tags/{guid}":           "post",
-			"/ab/peer/add/{guid}":       "post",
-			"/ab/peer/update/{guid}":    "put",
-			"/ab/peer/{guid}":           "delete",
-			"/ab/tag/add/{guid}":        "post",
-			"/ab/tag/rename/{guid}":     "put",
-			"/ab/tag/update/{guid}":     "put",
-			"/ab/tag/{guid}":            "delete",
+			"/ab/personal":           "post",
+			"/ab/settings":           "post",
+			"/ab/shared/profiles":    "post",
+			"/ab/peers":              "post",
+			"/ab/tags/{guid}":        "post",
+			"/ab/peer/add/{guid}":    "post",
+			"/ab/peer/update/{guid}": "put",
+			"/ab/peer/{guid}":        "delete",
+			"/ab/tag/add/{guid}":     "post",
+			"/ab/tag/rename/{guid}":  "put",
+			"/ab/tag/update/{guid}":  "put",
+			"/ab/tag/{guid}":         "delete",
 		} {
 			if doc.Paths[path][method] == nil {
 				t.Fatalf("missing modern route %s %s", method, path)
