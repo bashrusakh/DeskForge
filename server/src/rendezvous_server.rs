@@ -2036,8 +2036,9 @@ mod tests {
         }
 
         // The test socket is its own client, so the rejections sent on it can
-        // be read back in order.
-        let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        // be read back in order. A dedicated loopback IP keeps this test's
+        // IP-limiter window independent of the other tests' 127.0.0.1 traffic.
+        let mut socket = FramedSocket::new("127.0.0.9:0".parse::<SocketAddr>().unwrap())
             .await
             .unwrap();
         let addr = socket.local_addr().unwrap();
@@ -2112,7 +2113,7 @@ mod tests {
 
     /// TCP/WS registrations are bounded by the same slots as UDP even without
     /// a pre-acquired permit: at the limit the next request is answered
-    /// TOO_FREQUENT on its first poll instead of waiting for a slot.
+    /// TOO_FREQUENT instead of waiting for a slot.
     #[tokio::test]
     async fn tcp_registration_overload_is_bounded_and_answered_immediately() {
         const LIMIT: usize = 1;
@@ -2130,6 +2131,14 @@ mod tests {
         // A dedicated IP keeps the process-wide IP limiter independent of the
         // other tests running in parallel.
         let addr: SocketAddr = "10.9.9.8:12345".parse().unwrap();
+        // A poll can come back Pending before reaching the slot or the
+        // decision under test: the IP limiter is one process-wide async mutex
+        // shared with every test in this binary, so the first poll may wait
+        // for another test to release it. Re-poll with a hard bound instead
+        // of assuming the first poll gets past the limiter. The loop exits on
+        // the first poll that observes the expected state, so it costs
+        // nothing when uncontended.
+        const POLL_BOUND: usize = 100_000;
         let mut accepted = server.clone();
         let mut first = Box::pin(accepted.handle_register_pk(
             register_pk_with("tcp-overload-0", b"uuid", b"pk"),
@@ -2137,24 +2146,55 @@ mod tests {
             false,
             None,
         ));
-        // Drive it to the database wait: the first poll takes the only slot
-        // and parks on the pool.
-        assert!(poll!(first.as_mut()).is_pending());
-        assert_eq!(server.registration_slots.available_permits(), 0);
+        // Drive it to the database wait: once past the limiter the poll takes
+        // the only slot and parks on the pool.
+        let mut polls = 0;
+        loop {
+            assert!(
+                poll!(first.as_mut()).is_pending(),
+                "the accepted registration must stay in flight while the pool is held"
+            );
+            if server.registration_slots.available_permits() == 0 {
+                break;
+            }
+            polls += 1;
+            assert!(
+                polls < POLL_BOUND,
+                "the accepted registration never took its slot after {POLL_BOUND} polls"
+            );
+            tokio::task::yield_now().await;
+        }
 
-        // Over the limit: the next TCP/WS registration is rejected on its
-        // first poll, so it neither waits for a slot nor reaches the database.
+        // Over the limit: the next TCP/WS registration is rejected as soon as
+        // it gets past the limiter, so it neither waits for a slot nor reaches
+        // the database.
         let mut second = Box::pin(server.handle_register_pk(
             register_pk_with("tcp-overload-1", b"uuid", b"pk"),
             addr,
             true,
             None,
         ));
-        assert_eq!(
-            poll!(second.as_mut()),
-            Poll::Ready(Err(TOO_FREQUENT)),
-            "an over-limit TCP/WS registration must be answered at once, not queued"
-        );
+        let mut polls = 0;
+        loop {
+            match poll!(second.as_mut()) {
+                Poll::Ready(result) => {
+                    assert_eq!(
+                        result,
+                        Err(TOO_FREQUENT),
+                        "an over-limit TCP/WS registration must be answered at once, not queued"
+                    );
+                    break;
+                }
+                Poll::Pending => {
+                    polls += 1;
+                    assert!(
+                        polls < POLL_BOUND,
+                        "the over-limit registration was never answered after {POLL_BOUND} polls"
+                    );
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
         drop(second);
 
         // Release the database: the accepted registration completes and
