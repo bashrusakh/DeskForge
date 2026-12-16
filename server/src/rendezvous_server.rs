@@ -121,7 +121,10 @@ static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 // command arguments fail closed instead of silently falling back. Host
 // formatting and resolution stay delegated to get_servers, matching the Go
 // validator and preserving legacy hostname behavior.
-fn resolve_startup_relay_servers(baseline: &str, commands: &[String]) -> ResultType<(String, Vec<String>)> {
+fn resolve_startup_relay_servers(
+    baseline: &str,
+    commands: &[String],
+) -> ResultType<(String, Vec<String>)> {
     let parsed = crate::startup::validate_id_commands(commands)?;
     let mut saved: Option<&str> = None;
     for (cmd, arg) in parsed {
@@ -130,7 +133,10 @@ fn resolve_startup_relay_servers(baseline: &str, commands: &[String]) -> ResultT
         }
     }
     let configured = saved.unwrap_or(baseline);
-    Ok((configured.to_owned(), get_servers(configured, "relay-servers")))
+    Ok((
+        configured.to_owned(),
+        get_servers(configured, "relay-servers"),
+    ))
 }
 
 #[derive(Clone)]
@@ -1388,7 +1394,10 @@ impl RendezvousServer {
             }
             Some("relay-servers" | "rs") => {
                 if let Some(rs) = fds.next() {
-                    if std::env::var("DESKFORGE_DOMAIN").unwrap_or_default().is_empty() {
+                    if std::env::var("DESKFORGE_DOMAIN")
+                        .unwrap_or_default()
+                        .is_empty()
+                    {
                         self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
                     } else {
                         res = "Relay configuration is managed by standalone deployment".to_owned();
@@ -2927,7 +2936,9 @@ mod tests {
         for command in ["rs 127.0.0.1:21118", "relay-servers 127.0.0.1:21118"] {
             let commands = vec![command.to_owned()];
             assert_eq!(
-                resolve_startup_relay_servers(baseline, &commands).unwrap().1,
+                resolve_startup_relay_servers(baseline, &commands)
+                    .unwrap()
+                    .1,
                 vec!["127.0.0.1:21118".to_owned()],
                 "saved policy did not override baseline for {command}"
             );
@@ -2938,7 +2949,9 @@ mod tests {
             "relay-servers 127.0.0.1:21118".to_owned(),
         ];
         assert_eq!(
-            resolve_startup_relay_servers(baseline, &commands).unwrap().1,
+            resolve_startup_relay_servers(baseline, &commands)
+                .unwrap()
+                .1,
             vec!["127.0.0.1:21118".to_owned()]
         );
         for command in ["rs", "rs ", "ml maybe"] {
