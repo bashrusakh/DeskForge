@@ -11,6 +11,7 @@ import (
 )
 
 func TestOauthUpdatePreservesRedactedSecret(t *testing.T) {
+	t.Setenv("SECRET_ENCRYPTION_KEY", "oauth-test-key")
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil { t.Fatal(err) }
 	sqlDB, err := db.DB()
@@ -33,4 +34,11 @@ func TestOauthUpdatePreservesRedactedSecret(t *testing.T) {
 	update.ClientSecret = "rotated-secret"
 	if err := svc.Update(update); err != nil { t.Fatal(err) }
 	if svc.InfoById(provider.Id).ClientSecret != "rotated-secret" { t.Fatal("secret rotation failed") }
+	var stored string
+	if err := db.Table("oauths").Select("client_secret").Where("id = ?", provider.Id).Row().Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stored, "enc:v1:") || strings.Contains(stored, "rotated-secret") {
+		t.Fatal("OAuth secret is not protected at rest")
+	}
 }

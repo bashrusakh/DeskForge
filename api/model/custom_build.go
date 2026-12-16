@@ -226,12 +226,12 @@ func (c *CustomBuild) BeforeSave(tx *gorm.DB) error {
 
 func (c *CustomBuild) AfterSave(tx *gorm.DB) error {
 	var err error
-	c.CustomJson, err = utils.DecryptSecret(c.CustomJson)
+	c.CustomJson, err = utils.DecryptCustomBuilderJSON(c.CustomJson)
 	return err
 }
 
 func (c *CustomBuild) AfterFind(tx *gorm.DB) error {
 	var err error
-	c.CustomJson, err = utils.DecryptSecret(c.CustomJson)
+	c.CustomJson, err = utils.DecryptCustomBuilderJSON(c.CustomJson)
 	return err
 }
