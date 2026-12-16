@@ -451,7 +451,16 @@
   .command-toggle-form .el-form-item { margin: 0; }
   .command-ip-list { width: 100%; max-height: 220px; overflow: auto; min-height: 48px; }
   .command-ip-list ul { margin: 0; padding: 0; list-style: none; }
-  .command-ip-list li { padding: 4px 0; border-bottom: 1px solid var(--color-border); overflow-wrap: anywhere; }
+  .command-ip-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--color-border);
+    overflow-wrap: anywhere;
+  }
   .command-ip-list code { font-family: var(--font-mono); }
 }
 

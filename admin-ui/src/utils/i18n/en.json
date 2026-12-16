@@ -1,4 +1,7 @@
 {
+  "ProductSavedValue": {
+    "One": "Saved value: {value}"
+  },
   "ProductDesiredSource": {
     "One": "Saved source: {value}"
   },

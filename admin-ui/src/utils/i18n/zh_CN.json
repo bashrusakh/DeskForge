@@ -1,4 +1,7 @@
 {
+  "ProductSavedValue": {
+    "One": "已保存值：{value}"
+  },
   "ProductDesiredSource": {
     "One": "已保存值来源：{value}"
   },

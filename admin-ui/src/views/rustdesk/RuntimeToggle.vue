@@ -12,6 +12,9 @@
         <el-switch v-if="!state.loading && state.option !== null" v-model="state.option" :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay')"
                    active-value="Y" inactive-value="N" :disabled="!canSend || state.saving"/>
       </el-form-item>
+      <el-form-item v-if="state.option !== null && state.confirmed !== null && state.option !== state.confirmed">
+        <span role="status">{{ T('ProductDraftField') }} · {{ T('ProductCurrentValue', { value: T(state.confirmed === 'Y' ? 'ProductEnabled' : 'ProductDisabled') }) }}</span>
+      </el-form-item>
       <el-form-item v-if="state.error">
         <span role="alert">{{ T('OperationFailed') }}</span>
       </el-form-item>

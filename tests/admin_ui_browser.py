@@ -497,6 +497,7 @@ def verify_product_settings(browser):
         expect(editor.get_by_role("textbox", name="Public API server")).to_be_disabled()
         editor.get_by_role("tab", name="Client connection", exact=False).click()
         expect(editor.get_by_role("textbox", name="Direct WebSocket address")).to_have_count(0)
+        editor.get_by_role("tab", name="External services", exact=False).click()
         expect(editor.get_by_role("textbox", name="Proxy address")).to_have_count(0)
         editor.get_by_role("tab", name="General", exact=False).click()
         title.fill("Changed title")
@@ -506,6 +507,7 @@ def verify_product_settings(browser):
         row.get_by_role("button", name="Save", exact=True).click()
         expect(row).to_contain_text("Pending restart")
         expect(row).to_contain_text("Current value: DeskForge")
+        expect(editor.get_by_role("tab", name=re.compile(r"^General"))).to_contain_text("(1)")
         require(writes[-1] == ("/save", {"name": "admin.title", "value": "Changed title"}), "unexpected saved setting")
         expect(apply).to_be_enabled()
         row.get_by_role("button", name="Reset", exact=True).click()
@@ -581,6 +583,8 @@ def verify_server_commands(browser):
                     entries["blocklist"].extend(option.split("|"))
                 elif option == "all":
                     entries["blocklist"].clear()
+                else:
+                    entries["blocklist"] = [ip for ip in entries["blocklist"] if ip not in option.split("|")]
                 result = ""
             else:
                 raise AssertionError(f"unexpected command: {payload}")
@@ -610,10 +614,16 @@ def verify_server_commands(browser):
         dialog.get_by_role("button", name="Confirm").click()
         expect(blocked.locator(".command-ip-list li")).to_have_count(4)
         require(writes[-1]["option"] == "192.0.2.12|192.0.2.13", "multi-IP payload changed")
+        blocked.get_by_role("button", name="Delete: 192.0.2.12", exact=True).click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_role("textbox", name="IP")).to_have_value("192.0.2.12")
+        dialog.get_by_role("button", name="Confirm").click()
+        expect(blocked.locator(".command-ip-list li")).to_have_count(3)
+        require(writes[-1]["option"] == "192.0.2.12", "row deletion changed payload")
         fail_reads[0] = True
         blocked.get_by_role("button", name="Refresh").click()
         expect(blocked.get_by_role("alert")).to_contain_text("Refresh failed")
-        expect(blocked.locator(".command-ip-list li")).to_have_count(4)
+        expect(blocked.locator(".command-ip-list li")).to_have_count(3)
         expect(blocked.get_by_role("button", name="Clear list")).to_be_disabled()
         fail_reads[0] = False
         blocked.get_by_role("button", name="Refresh").click()

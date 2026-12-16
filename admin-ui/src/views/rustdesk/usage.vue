@@ -8,7 +8,7 @@
       <el-button :loading="loading" :disabled="!canSend || loading" @click="getList">{{ T('Refresh') }}</el-button>
     </div>
     <p v-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
-    <p v-else-if="failed" role="alert">{{ T('FailedToLoad') }}</p>
+    <p v-else-if="failed" role="alert">{{ T(loaded ? 'CommandStaleList' : 'FailedToLoad') }}</p>
     <el-form :disabled="!canSend || loading">
       <el-form-item>
           <data-table
@@ -44,6 +44,7 @@
 
   const loading = ref(false)
   const failed = ref(false)
+  const loaded = ref(false)
   let generation = 0
   const form = reactive({
     get_cmd: 'u',
@@ -70,8 +71,10 @@
     try {
       const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }).catch(_ => false)
       if (current !== generation || !props.canSend) return
-      if (res?.code === 0 && typeof res.data === 'string') form.list = parseUsage(res.data)
-      else failed.value = true
+      if (res?.code === 0 && typeof res.data === 'string') {
+        form.list = parseUsage(res.data)
+        loaded.value = true
+      } else failed.value = true
     } finally {
       loading.value = false
       if (current !== generation && props.canSend) getList()
@@ -82,6 +85,7 @@
     if (v) getList()
     else {
       failed.value = false
+      loaded.value = false
       form.list = []
     }
   }, { immediate: true })

@@ -1,4 +1,7 @@
 {
+  "ProductSavedValue": {
+    "One": "Сохранённое значение: {value}"
+  },
   "ProductDesiredSource": {
     "One": "Источник сохранённого значения: {value}"
   },

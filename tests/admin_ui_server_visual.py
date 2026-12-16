@@ -148,7 +148,7 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         page.on("pageerror", lambda error: pageerrors.append(str(error)))
         page.goto(prefix + "#/admin/server/config", wait_until="domcontentloaded")
         editor = page.locator(".product-settings")
-        expect(editor.locator(".setting-row")).to_have_count(34)
+        expect(editor.locator(".setting-row")).to_have_count(len(visual_settings()["settings"]))
         page.wait_for_load_state("networkidle")
         if revision == "head":
             expect(editor.get_by_role("tab")).to_have_count(6)

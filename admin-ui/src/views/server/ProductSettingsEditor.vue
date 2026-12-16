@@ -46,6 +46,9 @@
                       <span v-if="rows[field.name].pending" class="setting-hint">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source] || 'ProductSourceDefault') }) }}</span>
                     </details>
                     <el-tag v-if="rows[field.name].pending" type="warning" size="small">{{ T('ProductPendingField') }}</el-tag>
+                    <span v-if="rows[field.name].pending && isDirty(field, rows[field.name], drafts) && !rows[field.name].redacted" class="setting-hint">
+                      {{ T('ProductSavedValue', { value: activeDisplay(field, rows[field.name].desired) }) }}
+                    </span>
                     <span v-if="rows[field.name].pending && !rows[field.name].redacted" class="setting-hint">
                       {{ T('ProductCurrentValue', { value: activeDisplay(field, rows[field.name].value) }) }}
                     </span>

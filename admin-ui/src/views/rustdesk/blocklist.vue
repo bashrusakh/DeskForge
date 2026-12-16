@@ -1,8 +1,11 @@
 <template>
   <section class="command-panel">
-    <div class="card-header">
-      <h3 class="card-title">{{ T('CommandBlocklist') }}</h3>
-      <details class="command-details"><summary :aria-label="T('CommandBlocklist') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">BLOCK_LIST</span></details>
+    <div class="command-panel-actions">
+      <div class="card-header">
+        <h3 class="card-title">{{ T('CommandBlocklist') }}</h3>
+        <details class="command-details"><summary :aria-label="T('CommandBlocklist') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">BLOCK_LIST</span></details>
+      </div>
+      <el-button :loading="loading" :disabled="!canSend || busy || loading" @click="getList">{{ T('Refresh') }}</el-button>
     </div>
     <p>{{ T('CommandBlocklistHelp') }}</p>
     <el-form :disabled="!canSend || busy || loading" @submit.prevent>
@@ -13,12 +16,15 @@
           <p v-else-if="failed" role="alert">{{ T(loaded ? 'CommandStaleList' : 'FailedToLoad') }}</p>
           <p v-else-if="loaded && !form.list.length" role="status">{{ T('CommandEmptyList') }}</p>
           <ul v-if="canSend && form.list.length">
-            <li v-for="(ip, index) in form.list" :key="index"><code>{{ ip }}</code></li>
+            <li v-for="(ip, index) in form.list" :key="index">
+              <code>{{ ip }}</code>
+              <el-button type="danger" text size="small" :disabled="failed || !loaded || busy || loading"
+                         :aria-label="T('Delete') + ': ' + ip" @click="showForm('delete', ip)">{{ T('Delete') }}</el-button>
+            </li>
           </ul>
         </div>
       </el-form-item>
       <el-form-item>
-        <el-button :loading="loading" @click="getList">{{ T('Refresh') }}</el-button>
         <el-button :disabled="!loaded || failed" @click="showForm('add')" type="primary">{{ T('Add') }}</el-button>
         <el-button :disabled="!loaded || failed || !form.list.length" @click="showForm('delete')" type="danger">{{ T('Delete') }}</el-button>
         <el-button :disabled="!loaded || failed || !form.list.length" type="danger" plain @click="clearList">{{ T('CommandClearList') }}</el-button>
@@ -32,7 +38,7 @@
     >
       <el-form label-width="100px" :disabled="busy || !canSend" @submit.prevent>
         <el-form-item label="IP">
-          <el-input v-model="form.form_input"></el-input>
+          <el-input v-model="form.form_input" aria-label="IP"></el-input>
           <div>{{ T('CommandIpSeparator') }}</div>
         </el-form-item>
       </el-form>
@@ -88,9 +94,9 @@
       if (current !== generation && props.canSend && !busy.value) getList()
     }
   }
-  const showForm = (type) => {
+  const showForm = (type, ip = '') => {
     form.form_visible = true
-    form.form_input = ''
+    form.form_input = ip
     form.form_type = type
   }
   const mutate = async (cmd, option) => {
