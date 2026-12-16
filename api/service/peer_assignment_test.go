@@ -89,7 +89,8 @@ func TestAssignDeviceSetsReplacesAndClears(t *testing.T) {
 		rows[0].ObjectId != peer.Id {
 		t.Fatalf("audit rows = %+v", rows)
 	}
-	wantContext := fmt.Sprintf("user_id=0->%d group_id=0->%d", userA.Id, group.Id)
+	wantContext := fmt.Sprintf("user_id=0->%d group_id=0->%d assignment_state=%d->%d",
+		userA.Id, group.Id, model.PeerAssignmentStateNone, model.PeerAssignmentStateVerified)
 	if rows[0].Context != wantContext {
 		t.Fatalf("audit context = %q, want %q", rows[0].Context, wantContext)
 	}
@@ -119,6 +120,12 @@ func TestAssignDeviceSetsReplacesAndClears(t *testing.T) {
 	}
 	if res.UserId != 0 || res.GroupId != group.Id || res.AssignmentState != model.PeerAssignmentStateNone {
 		t.Fatalf("unassign result = %+v", res)
+	}
+	rows = loadServerAuditRows(t, db)
+	wantUnassign := fmt.Sprintf("user_id=%d->0 assignment_state=%d->%d",
+		userB.Id, model.PeerAssignmentStateVerified, model.PeerAssignmentStateNone)
+	if len(rows) != 3 || rows[2].Context != wantUnassign {
+		t.Fatalf("unassign audit = %+v, want context %q", rows, wantUnassign)
 	}
 
 	// Repeating the same request is a no-op success without a new entry.
@@ -211,8 +218,13 @@ func TestAssignDevicePreservesLegacyAssignmentState(t *testing.T) {
 	if saved = loadPeer(t, db, peer.RowId); saved.AssignmentState != model.PeerAssignmentStateVerified {
 		t.Fatalf("owner not verified: %+v", saved)
 	}
-	if rows = loadServerAuditRows(t, db); len(rows) != 2 || rows[1].Result != model.ServerAuditResultSuccess {
-		t.Fatalf("verify owner audit = %+v", rows)
+	// The owner id did not change, so the entry is self-describing only
+	// through the assignment-state transition.
+	wantVerify := fmt.Sprintf("assignment_state=%d->%d",
+		model.PeerAssignmentStateUnverified, model.PeerAssignmentStateVerified)
+	if rows = loadServerAuditRows(t, db); len(rows) != 2 ||
+		rows[1].Result != model.ServerAuditResultSuccess || rows[1].Context != wantVerify {
+		t.Fatalf("verify owner audit = %+v, want context %q", rows, wantVerify)
 	}
 
 	// Explicit 0 unassigns: owner cleared, state none, group kept.
@@ -224,8 +236,10 @@ func TestAssignDevicePreservesLegacyAssignmentState(t *testing.T) {
 		t.Fatalf("unassign result = %+v", res)
 	}
 	rows = loadServerAuditRows(t, db)
-	if len(rows) != 3 || rows[2].Context != fmt.Sprintf("user_id=%d->0", owner.Id) {
-		t.Fatalf("unassign audit = %+v", rows)
+	wantUnassign := fmt.Sprintf("user_id=%d->0 assignment_state=%d->%d",
+		owner.Id, model.PeerAssignmentStateVerified, model.PeerAssignmentStateNone)
+	if len(rows) != 3 || rows[2].Context != wantUnassign {
+		t.Fatalf("unassign audit = %+v, want context %q", rows, wantUnassign)
 	}
 }
 

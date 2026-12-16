@@ -146,6 +146,9 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 		if targetGroupId != before.GroupId {
 			entry.Context.Ids("group_id", before.GroupId, targetGroupId)
 		}
+		if targetAssignment != before.AssignmentState {
+			entry.Context.Ids("assignment_state", uint(before.AssignmentState), uint(targetAssignment))
+		}
 		return recordServerAudit(tx, entry)
 	})
 	if outcome.txErr == nil {

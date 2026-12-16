@@ -19,13 +19,29 @@ type PeerForm struct {
 	Alias    string `json:"alias"`
 }
 
-// PeerUpdateForm distinguishes omitted optional metadata from an explicit
-// empty string. Other fields retain the existing non-zero update semantics.
+// PeerUpdateForm is the administrator-editable device metadata payload. It
+// distinguishes omitted optional metadata from an explicit empty string; other
+// fields retain the existing non-zero update semantics. Identity, owner,
+// device-group and projection state are deliberately absent: the device group
+// changes only through the audited assignment endpoint (PeerAssignForm).
 type PeerUpdateForm struct {
-	PeerForm
+	RowId    uint    `json:"row_id"`
+	Cpu      string  `json:"cpu"`
+	Memory   string  `json:"memory"`
+	Os       string  `json:"os"`
+	Version  string  `json:"version"`
 	Hostname *string `json:"hostname"`
 	Username *string `json:"username"`
 	Alias    *string `json:"alias"`
+}
+
+// ToPeer projects the editable metadata for UpdateAdmin. The row id selects the
+// row; hostname, username and alias are passed separately because their
+// pointers distinguish an omitted field from an explicit clear.
+func (f *PeerUpdateForm) ToPeer() *model.Peer {
+	return &model.Peer{
+		RowId: f.RowId, Cpu: f.Cpu, Memory: f.Memory, Os: f.Os, Version: f.Version,
+	}
 }
 
 type PeerBatchDeleteForm struct {
@@ -77,23 +93,6 @@ type PeerImportForm struct {
 type PeerStatusForm struct {
 	RowId  uint `json:"row_id"`
 	Status *int `json:"status"`
-}
-
-// ToPeer
-func (f *PeerForm) ToPeer() *model.Peer {
-	return &model.Peer{
-		RowId:    f.RowId,
-		Id:       f.Id,
-		Cpu:      f.Cpu,
-		Hostname: f.Hostname,
-		Memory:   f.Memory,
-		Os:       f.Os,
-		Username: f.Username,
-		Uuid:     f.Uuid,
-		Version:  f.Version,
-		GroupId:  f.GroupId,
-		Alias:    f.Alias,
-	}
 }
 
 type PeerQuery struct {
