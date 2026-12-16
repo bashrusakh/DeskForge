@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"rustdesk-server/api/config"
@@ -149,10 +151,20 @@ type ProductSettings struct {
 	standalone bool
 	active config.Config
 	activeSources map[string]string
+	generation string
+	domain string
+	restart chan struct{}
+	mutationMu sync.Mutex
+	restartRequested bool
 }
 
 func NewProductSettings(db *gorm.DB, baseline config.Config, getenv func(string) string) *ProductSettings {
 	s := &ProductSettings{db: db, base: baseline, sources: make(map[string]string), standalone: getenv("DESKFORGE_DOMAIN") != ""}
+	s.generation = uuid.NewString()
+	s.domain = getenv("DESKFORGE_DOMAIN")
+	if getenv("DESKFORGE_MANAGED_API") == "1" {
+		s.restart = make(chan struct{})
+	}
 	for _, f := range productCatalog {
 		s.sources[f.name] = "default"
 		// Viper's normal environment binding ignores empty variables.

@@ -41,7 +41,7 @@ func httpsRedirect(domain string) http.Handler {
 	})
 }
 
-func runACME(handler http.Handler, rawDomain string) error {
+func runACME(handler http.Handler, rawDomain string, restart <-chan struct{}) error {
 	domain, err := acmeDomain(rawDomain)
 	if err != nil {
 		return err
@@ -88,5 +88,10 @@ func runACME(handler http.Handler, rawDomain string) error {
 	go func() { errs <- tlsServer.ServeTLS(secure, "", "") }()
 	defer httpServer.Close()
 	defer tlsServer.Close()
-	return <-errs
+	select {
+	case err := <-errs:
+		return err
+	case <-restart:
+		return drainServers(httpServer, tlsServer)
+	}
 }
