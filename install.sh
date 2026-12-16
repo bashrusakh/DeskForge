@@ -148,6 +148,13 @@ printf '%s\n' "$values" | awk '
     }
     END { exit !valid }
 ' || fail "set a unique RUSTDESK_API_JWT_KEY in $INSTALL_DIR/.env before starting (existing file unchanged)"
+printf '%s\n' "$values" | awk '
+    /^SECRET_ENCRYPTION_KEY=/ {
+        v=substr($0,index($0,"=")+1)
+        valid=(v ~ /[^[:space:]]/)
+    }
+    END { exit !valid }
+' || fail "set SECRET_ENCRYPTION_KEY in $INSTALL_DIR/.env before starting (existing file unchanged); restore the original key if one was used, otherwise generate one with openssl rand -hex 32"
 domain=$(printf '%s\n' "$values" | awk '/^DESKFORGE_DOMAIN=/ {print substr($0,index($0,"=")+1)}')
 unset values
 
