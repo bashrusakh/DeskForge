@@ -11,6 +11,7 @@ import (
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/http/router"
 	apilogger "rustdesk-server/api/lib/logger"
+	"rustdesk-server/api/service"
 )
 
 func ApiInit() {
@@ -34,9 +35,20 @@ func ApiInit() {
 	router.WebInit(g)
 	router.Init(g)
 	router.ApiInit(g)
+	var restart <-chan struct{}
+	if service.RuntimeProductSettings != nil {
+		restart = service.RuntimeProductSettings.RestartSignal()
+	}
 	if domain := os.Getenv("DESKFORGE_DOMAIN"); domain != "" {
-		if err := runACME(g, domain); err != nil {
+		if err := runACME(g, domain, restart); err != nil {
 			global.Logger.Error(fmt.Sprintf("standalone HTTPS: %v", err))
+			os.Exit(1)
+		}
+		return
+	}
+	if restart != nil {
+		if err := runManagedHTTP(g, global.Config.Gin.ApiAddr, restart); err != nil {
+			global.Logger.Error(fmt.Sprintf("managed API: %v", err))
 			os.Exit(1)
 		}
 		return

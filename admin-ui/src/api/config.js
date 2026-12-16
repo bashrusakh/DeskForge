@@ -39,3 +39,24 @@ export function serverAddresses () {
     useServerErrorMessage: true,
   })
 }
+
+
+const productRequest = (path, method, data) => request({
+  url: '/config/product_settings' + path,
+  method,
+  data,
+  timeout: 5000,
+  skipErrorMessage: true,
+  skipAuthRedirect: true,
+  useServerErrorMessage: true,
+})
+
+export const productSettings = () => productRequest('', 'get')
+export const saveProductSetting = (name, value) => productRequest('/save', 'post', { name, value })
+export const resetProductSetting = name => productRequest('/reset', 'post', { name })
+export const applyProductSettings = () => productRequest('/apply', 'post')
+
+export const connectionDiagnostics = () => request({
+  url: '/config/connection_diagnostics', method: 'get', timeout: 6000,
+  skipErrorMessage: true, skipAuthRedirect: true, useServerErrorMessage: true,
+})

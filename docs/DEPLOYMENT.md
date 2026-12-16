@@ -358,6 +358,13 @@ These variables are reserved for the bundled s6 scripts; do not set them in
   manually: an unreadable or malformed snapshot fails native startup before
   listeners open, while leaving it unset keeps standalone environment and
   legacy list-file behavior.
+- `DESKFORGE_MANAGED_API=1`: set by `docker/scripts/api-run.sh`. Enables the
+  API-only supervised restart/apply path
+  (`POST /api/admin/config/product_settings/apply`): after validating and
+  auditing the staged configuration, the API drains HTTP responses and exits so
+  s6 restarts only the API service, leaving HBBS/HBBR running. Do not set it in
+  `.env`; manually supervised deployments restart the API through their
+  process manager.
 
 ## Updates and backups
 
