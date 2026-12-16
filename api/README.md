@@ -96,8 +96,8 @@ Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration
 
 - TOTP seeds are encrypted with `SECRET_ENCRYPTION_KEY`; recovery codes are
   hashed. Challenges expire in five minutes; successful codes/time steps cannot be reused.
-- Factor changes, provider add/remove and first local password setup require a
-  full login within five minutes. Sessions without a recorded login time require
+- Factor changes, recovery-code regeneration, provider add/remove and first
+  local password setup require a full login within five minutes. Sessions without a recorded login time require
   reauthentication. Delegated SSO and OAuth binding retain source login time;
   revoked source sessions cannot complete delegated login. Independent provider
   login is a new authentication.
