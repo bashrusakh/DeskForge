@@ -104,13 +104,18 @@ var rootCmd = &cobra.Command{
 		// иначе они откатываются к env/файлам при рестарте.
 		// The bundled services restore their policies before opening listeners.
 		// Keep the legacy startup behavior for manually launched API servers.
-		if os.Getenv("DESKFORGE_NATIVE_STARTUP") != "1" {
+		if replayServerCmdsEnabled() {
 			admin.ReplayServerCmds()
 		}
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 	},
+}
+
+// Legacy startup replay applies unless the bundled managed startup is active.
+func replayServerCmdsEnabled() bool {
+	return os.Getenv("DESKFORGE_NATIVE_STARTUP") != "1"
 }
 
 // Report security posture once per server start, not on local maintenance commands.

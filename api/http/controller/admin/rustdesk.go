@@ -19,6 +19,15 @@ type Rustdesk struct {
 // Keep socket mutation and its persisted state in the same execution order.
 var serverCommandMutation sync.Mutex
 
+// Test seams over the service send call and startup replay delay. The defaults
+// preserve the production service call and replay timing.
+var (
+	sendServerCommand = func(port int, cmd, option string) (string, error) {
+		return service.AllService.ServerCmdService.SendCmd(port, cmd, option)
+	}
+	replayServerCmdsDelay = 3 * time.Second
+)
+
 type RustdeskCmd struct {
 	Cmd    string `json:"cmd"`
 	Option string `json:"option"`
@@ -249,7 +258,7 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 			return
 		}
 	}
-	res, err := svc.SendCmd(port, rc.Cmd, rc.Option)
+	res, err := sendServerCommand(port, rc.Cmd, rc.Option)
 	if err != nil {
 		if managed && mutation {
 			response.Fail(c, 101, "Policy saved, but live application failed or is unknown; inspect current state before retrying")
@@ -282,7 +291,7 @@ func ReplayServerCmds() {
 				global.Logger.Errorf("ReplayServerCmds panic: %v", r)
 			}
 		}()
-		time.Sleep(3 * time.Second)
+		time.Sleep(replayServerCmdsDelay)
 		serverCommandMutation.Lock()
 		defer serverCommandMutation.Unlock()
 		states := service.AllService.ServerCmdService.AllCmdStates()
@@ -296,7 +305,7 @@ func ReplayServerCmds() {
 			default:
 				continue
 			}
-			if _, err := service.AllService.ServerCmdService.SendCmd(port, st.Cmd, st.Option); err != nil {
+			if _, err := sendServerCommand(port, st.Cmd, st.Option); err != nil {
 				global.Logger.Warnf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err)
 			}
 		}
