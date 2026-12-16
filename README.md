@@ -30,7 +30,7 @@ It can also build branded Windows and Linux clients through GitHub Actions in yo
 
 Requires `curl` and Docker Engine with Compose v2. Run with Docker access and permission
 to create missing files in `/opt/stacks/deskforge` (override with
-`DESKFORGE_INSTALL_DIR=/absolute/path`). Existing Compose and `.env` files are never changed. Reruns preserve the existing
+`DESKFORGE_INSTALL_DIR=/absolute/path`). Existing Compose files and `.env` values are preserved. After a successful rerun, missing template options are appended as comments, with a private `.env` backup. Reruns preserve the existing
 Compose project and its recorded files; ambiguous deployments are not switched automatically.
 
 ```bash

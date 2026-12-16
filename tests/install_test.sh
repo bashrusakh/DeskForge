@@ -17,7 +17,7 @@ cat >"$TMP/bin/curl" <<'EOF'
 [ "${DOWNLOAD_FAIL:-0}" = 0 ] || exit 1
 case "$2" in
     */compose.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.yaml" "$4" ;;
-    */.env.example) [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/.env.example" "$4" ;;
+    */.env.example) [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "${ENV_TEMPLATE:-$ROOT/.env.example}" "$4" ;;
     *) exit 1 ;;
 esac
 EOF
@@ -309,6 +309,42 @@ reject "$D"
 [ ! -e "$D/compose.yaml" ]
 no_start
 echo 'PASS standalone, override, existing project and ambiguous deployment selection'
+# New template options are appended inactive, with an exact private backup.
+D=$TMP/env-sync
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret
+EXISTING=custom
+# ALREADY=old
+export EXPORTED=value'
+chmod 640 "$D/.env"
+cp "$D/.env" "$TMP/original-env"
+cat >"$TMP/new-template" <<'EOF'
+EXISTING=upstream
+#ALREADY=new
+EXPORTED=default
+NEW_ACTIVE=1
+#NEW_OPTION=example
+EOF
+run "$D" "ENV_TEMPLATE=$TMP/new-template"
+set -- "$D"/.env.bak.*
+[ "$#" -eq 1 ]
+cmp "$TMP/original-env" "$1"
+[ "$(stat -c %a "$1")" = 600 ]
+[ "$(stat -c %a "$D/.env")" = 640 ]
+head -n 5 "$D/.env" | cmp "$TMP/original-env" -
+grep -Fxq '#NEW_ACTIVE=1' "$D/.env"
+grep -Fxq '#NEW_OPTION=example' "$D/.env"
+[ "$(grep -c 'ALREADY=' "$D/.env")" -eq 1 ]
+[ "$(grep -c 'EXPORTED=' "$D/.env")" -eq 1 ]
+before=$(snapshot "$D")
+run "$D" "ENV_TEMPLATE=$TMP/new-template"
+[ "$before" = "$(snapshot "$D")" ]
+set -- "$D"/.env.bak.*
+[ "$#" -eq 1 ]
+run "$D" DOWNLOAD_FAIL=1
+[ "$before" = "$(snapshot "$D")" ]
+echo 'PASS inactive env synchronization, backup, idempotence and download failure'
+
 if [ -z "$REAL_DOCKER" ]; then echo 'NOTE: Compose parsing stubbed; real CLI unavailable'; fi
  "$TMP/log"
             if grep -Fq 'keep-secret' "$TMP/secret.out" || grep -Fq 'ambient-key' "$TMP/secret.out"; then exit 1; fi ;;

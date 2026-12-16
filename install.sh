@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the published DeskForge image; existing configuration is read-only.
+# Install the published DeskForge image; preserve existing configuration values.
 set -eu
 
 INSTALL_DIR=${DESKFORGE_INSTALL_DIR:-/opt/stacks/deskforge}
@@ -158,6 +158,59 @@ printf '%s\n' "$values" | awk '
 domain=$(printf '%s\n' "$values" | awk '/^DESKFORGE_DOMAIN=/ {print substr($0,index($0,"=")+1)}')
 unset values
 
+# Append template additions as comments only, after a successful update.
+# Keep the original file byte-for-byte in a private backup before replacement.
+sync_env() (
+    umask 077
+    if [ -L .env ] || [ "$(stat -c %h .env)" != 1 ]; then
+        printf 'DeskForge installer: .env is linked; skipping template synchronization\n' >&2
+        exit 0
+    fi
+    tmp=$(mktemp -d .env-sync.XXXXXX) || exit 1
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    curl -fsSL "$BASE_URL/.env.example" -o "$tmp/template" || exit 1
+    identity=$(stat -c '%d:%i:%h:%u:%g:%a' .env) || exit 1
+    cp -p .env "$tmp/original" || exit 1
+    # Count active and commented keys as present, including exported keys and
+    # Compose's colon delimiter. Never evaluate values or uncomment defaults.
+    awk '
+        function key(line, k) {
+            sub(/^[[:space:]]*/, "", line)
+            sub(/^#[[:space:]]*/, "", line)
+            sub(/^export[[:space:]]+/, "", line)
+            if (line !~ /^[A-Za-z_][A-Za-z0-9_]*([[:space:]]*[:=]|[[:space:]]*$)/) return ""
+            k=line
+            sub(/[^A-Za-z0-9_].*$/, "", k)
+            return k
+        }
+        FNR == NR { k=key($0); if (k != "") seen[k]=1; next }
+        {
+            line=$0
+            sub(/\r$/, "", line)
+            k=key(line)
+            if (k == "" || seen[k] || line !~ /[=:]/) next
+            seen[k]=1
+            sub(/^[[:space:]]*#?[[:space:]]*/, "", line)
+            print "#" line
+        }
+    ' "$tmp/original" "$tmp/template" >"$tmp/additions" || exit 1
+    [ -s "$tmp/additions" ] || exit 0
+    cp -p "$tmp/original" "$tmp/next" || exit 1
+    printf '\n# New configuration options (inactive; see .env.example)\n' >>"$tmp/next" || exit 1
+    cat "$tmp/additions" >>"$tmp/next" || exit 1
+    cp -p "$tmp/original" "$tmp/backup" || exit 1
+    chmod 600 "$tmp/backup" || exit 1
+    # Do not overwrite an intervening edit or a replaced file.
+    [ ! -L .env ] && [ "$(stat -c '%d:%i:%h:%u:%g:%a' .env)" = "$identity" ] &&
+        cmp -s .env "$tmp/original" || exit 1
+    suffix=$(printf '%s' "$tmp" | sed 's/.*\.//')
+    backup=".env.bak.$(date -u +%Y%m%dT%H%M%SZ).$suffix"
+    ln -T "$tmp/backup" "$backup" || exit 1
+    mv -T "$tmp/next" .env || exit 1
+    printf 'New inactive .env options added; backup: %s/%s\n' "$INSTALL_DIR" "$backup"
+)
+
 # New data directories are private to the deployment owner/group.
 # Never re-own or chmod existing data.
 if [ ! -e data ]; then
@@ -166,6 +219,9 @@ if [ ! -e data ]; then
 fi
 compose pull
 compose up --no-build -d
+if [ "$jwt_status" = preserved ]; then
+    sync_env || printf 'DeskForge installer: could not synchronize .env template; existing values are unchanged\n' >&2
+fi
 printf '\nDeskForge started.\n\n'
 if [ -n "$domain" ]; then
     printf 'Admin panel (configured): https://%s/admin/\n' "$domain"
