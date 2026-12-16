@@ -351,6 +351,8 @@ printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secre
 run "$D" DOWNLOAD_FAIL=1 >"$TMP/standalone.out"
 [ ! -e "$D/compose.yaml" ]
 grep -Fq 'compose.standalone.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+grep -Fq "cd '$D' && COMPOSE_FILE='compose.standalone.yaml' COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/standalone.out"
+if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/standalone.out"; then exit 1; fi
 grep -Fq 'https://desk.example.org/admin/' "$TMP/standalone.out"
 
 # Ambiguous files must not silently switch modes.
@@ -391,10 +393,13 @@ for kind in environment dotenv; do
     if [ "$kind" = environment ]; then
         run "$D" DOWNLOAD_FAIL=1 COMPOSE_FILE=custom.yaml >"$TMP/compose-file.out"
         grep -Fq 'custom.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+        grep -Fq "cd '$D' && COMPOSE_FILE='custom.yaml' docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/compose-file.out"
     else
         run "$D" DOWNLOAD_FAIL=1 >"$TMP/compose-file.out"
         grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
+        grep -Fq "cd '$D' && docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/compose-file.out"
     fi
+    if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/compose-file.out"; then exit 1; fi
     [ ! -e "$D/compose.yaml" ]
     grep -Fq 'DeskForge started.' "$TMP/compose-file.out"
 done
@@ -409,8 +414,10 @@ printf 'services:\n  rustdesk:\n    environment:\n      TEST_OVERRIDE: "yes"\n' 
 run "$D"
 grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
 : >"$TMP/selection"
-run "$D" "DEPLOYMENT_LABELS=rustdesk|$D|custom-project|$D/compose.yaml,$D/compose.override.yaml"
+run "$D" "DEPLOYMENT_LABELS=rustdesk|$D|custom-project|$D/compose.yaml,$D/compose.override.yaml" >"$TMP/labels.out"
 grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-project up --no-build -d" "$TMP/selection"
+grep -Fq "cd '$D' && COMPOSE_FILE='$D/compose.yaml,$D/compose.override.yaml' COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env --project-directory '$D' -p 'custom-project' logs | grep \"Admin Password\"" "$TMP/labels.out"
+if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/labels.out"; then exit 1; fi
 
 # Existing containers can use non-default storage; never create replacement
 # keys even when there is no local data directory.

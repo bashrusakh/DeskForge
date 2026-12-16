@@ -206,9 +206,35 @@ if [ "$jwt_status" = generated ]; then
     printf 'Configure HTTPS before entering credentials or enrolling 2FA remotely.\n'
 fi
 printf '\nInitial admin password:\n'
-quoted_dir=$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")
+quote_sh() {
+    printf "'"
+    printf '%s' "$1" | sed "s/'/'\\\\''/g"
+    printf "'"
+}
 if [ -n "$files" ] || [ -n "${COMPOSE_FILE:-}" ] || dotenv_has COMPOSE_FILE || [ -n "$project" ]; then
-    printf '  Inspect logs using the selected Compose project and files.\n'
+    compose_env=
+    if [ -n "$files" ]; then
+        compose_env="COMPOSE_FILE=$(quote_sh "$files") COMPOSE_PATH_SEPARATOR=,"
+    elif [ -n "${COMPOSE_FILE:-}" ]; then
+        compose_env="COMPOSE_FILE=$(quote_sh "$COMPOSE_FILE")"
+        if [ -n "${COMPOSE_PATH_SEPARATOR:-}" ]; then
+            compose_env="$compose_env COMPOSE_PATH_SEPARATOR=$(quote_sh "$COMPOSE_PATH_SEPARATOR")"
+        fi
+    fi
+    compose_args="--env-file .env"
+    if [ -n "$project" ]; then
+        compose_args="$compose_args --project-directory $(quote_sh "$working_dir") -p $(quote_sh "$project")"
+    fi
+    if [ -n "$compose_env" ] && [ -n "$sudo_prefix" ]; then
+        compose_cmd="${sudo_prefix}env $compose_env "
+    elif [ -n "$compose_env" ]; then
+        compose_cmd="$compose_env "
+    else
+        compose_cmd=$sudo_prefix
+    fi
+    printf '  cd %s && %sdocker compose %s logs | grep "Admin Password"\n' \
+        "$(quote_sh "$INSTALL_DIR")" "$compose_cmd" "$compose_args"
 else
-    printf '  %sdocker compose --project-directory '\''%s'\'' logs | grep "Admin Password"\n' "$sudo_prefix" "$quoted_dir"
+    printf '  %sdocker compose --project-directory %s logs | grep "Admin Password"\n' \
+        "$sudo_prefix" "$(quote_sh "$INSTALL_DIR")"
 fi
