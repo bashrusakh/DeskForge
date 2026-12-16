@@ -74,6 +74,10 @@ once connected, the API does not replay a failed exchange because a mutation
 may already have been applied. Inspect the current server state before retrying
 an operation with an unknown outcome.
 
+## Native address books
+
+The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
+
 ## Shared-session lists
 
 The admin and personal share-record list endpoints accept `sort_by=expires_at`

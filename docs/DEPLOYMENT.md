@@ -135,6 +135,8 @@ name for subsequent operations.
 Configure native clients with the ID and relay endpoints, the public API URL and
 the public key in `data/server/id_ed25519.pub`.
 
+Existing installations may still contain the obsolete `rustdesk.personal` YAML option or `RUSTDESK_API_RUSTDESK_PERSONAL` environment variable. They are ignored and may be removed; the modern personal/shared address-book API is always enabled. Existing books, entries and tags are retained without a special data migration. See [native address books](../api/README.md#native-address-books) for the client compatibility boundary.
+
 ## Web client
 
 Open `/webclient/` on the public API origin. The web client is enabled by default.
