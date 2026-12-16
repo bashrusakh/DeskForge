@@ -7,6 +7,7 @@ Follow [PROJECT_RULES.md](PROJECT_RULES.md). See [README.md](README.md) for the 
 
 ## Documentation map
 
+- configuration and settings UI development → [CONFIGURATION_RULES.md](CONFIGURATION_RULES.md)
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - monorepo layout → [AGENTS.md](AGENTS.md)
 - schema/migration and dispatch contract → [API README](api/README.md); client builds → [Client Builder](github-build/README.md)

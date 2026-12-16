@@ -2,6 +2,8 @@
 
 These rules govern project development and documentation. They apply equally to maintainers, contributors, agents, and reviewers. Changes to these rules require explicit maintainer approval.
 
+Specialized rules: [Configuration Rules](CONFIGURATION_RULES.md) govern configuration and settings interfaces.
+
 ## Development
 
 1. **Evidence first.** Base decisions on verified requirements, current source code, primary documentation, and test results. Distinguish facts from assumptions.
