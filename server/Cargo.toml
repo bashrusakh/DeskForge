@@ -25,7 +25,7 @@ lazy_static = "1.4"
 clap = "4"
 rust-ini = "0.18"
 minreq = { version = "3.0", features = ["punycode"] }
-machine-uid = "0.2"
+machine-uid = "0.6"
 mac_address = "1.1.5"
 whoami = "2.0"
 base64 = "0.23"
