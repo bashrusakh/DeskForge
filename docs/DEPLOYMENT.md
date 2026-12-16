@@ -271,7 +271,7 @@ empty or unreadable, or either destination already exists (including symlinks).
 ```
 
 Continue only if both keys copied successfully. Set client-reachable addresses,
-start DeskForge from the new deployment directory and verify the public key.
+run `docker compose up -d` from the new deployment directory and verify the public key.
 Keep the original installation and backup until verified. To roll back, stop
 DeskForge and restart the old service with its original configuration and data.
 
@@ -292,7 +292,7 @@ mkdir -p ./data/uploads
 docker cp "${old_container}:/app/resources/public/upload/." ./data/uploads/
 ```
 
-Skip if uploads are already bind-mounted. Remove retired local builder containers
+Skip if uploads are already bind-mounted. Stop and remove retired local builder containers
 if present, retaining the `rdgen-data` volume. Pull and start with the actual
 project name and existing data directory:
 
