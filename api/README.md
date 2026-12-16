@@ -180,7 +180,10 @@ handoff, `500` internal failure.
 ### Public capability routes
 
 No admin token: possessing the opaque `key` is the capability. New keys expire after
-`download-key-ttl` (seven days when unset or invalid); legacy rows with expiry `0` never expire.
+`download-key-ttl` (seven days when unset or invalid). Nonpositive expiry is treated as expired.
+On upgrade, historical unbounded build links are retired (HTTP 410); existing bounded
+links retain their expiry. Administrators can still download completed, verified builds
+by ID and see their history. Intentional unlimited remote-session share links are unchanged.
 
 - `GET /api/admin/custom_build/public/detailByKey/{key}` returns `model.CustomBuildPublic`.
   `409`: build not ready; `410`: key expired.
@@ -231,7 +234,11 @@ required fine-grained PAT permissions.
 
 ## Secrets and schema
 
-New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
+New nonempty GitHub and OAuth credentials and secret-bearing custom-builder writes
+require `SECRET_ENCRYPTION_KEY`. Before serving requests, the API migrates legacy
+credentials and authenticates existing MFA and product-setting ciphertext. Canonical
+non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
+is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
 The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).

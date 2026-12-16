@@ -458,6 +458,9 @@ DeskForge and restart the old service with its original configuration and data.
 Back up `.env` and data. Before switching to the current root `compose.yaml`,
 retain required WS port mappings or enable the [gateway](#existing-deployments).
 Use the existing deployment directory, JWT and `SECRET_ENCRYPTION_KEY` (if set).
+Historical unbounded public build-download links are retired on upgrade; see the
+[API capability policy](../api/README.md#public-capability-routes). Restoring an older
+pre-upgrade database backup also restores those links on an older API.
 Move any settings from the old Compose file into `.env`. Keep the actual Compose
 project name to reuse named volumes (check it; an older installation may use `docker`).
 
@@ -505,12 +508,35 @@ during upgrades.
 - Legacy `oss`, `cache`, and `redis` YAML sections are ignored; remove them from
   custom configuration files. Local PNG uploads continue to use persistent
   `data/uploads`; existing files and valid external branding URLs are unchanged.
-- `SECRET_ENCRYPTION_KEY`: required for new non-empty secret writes and secret-bearing
-  Custom Builder operations and TOTP enrollment; without it those writes are rejected, not stored in
-  plaintext. Existing plaintext rows remain readable and are encrypted when saved again
-  with the key configured.
+- `SECRET_ENCRYPTION_KEY`: required for new non-empty GitHub/OAuth credentials,
+  secret-bearing Custom Builder operations, LDAP bind password overrides and TOTP enrollment.
+  Missing keys cause secret writes to fail rather than store plaintext.
+  See [credential migration](#credential-migration) for existing data.
 - `RUSTDESK_API_RUSTDESK_PUBLIC_*`: optional Custom Client Builder prefills, distinct from
   operational server addresses. Unset prefill values fall back to their operational
   values. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` also supplies the public HTTP(S)
   origin used by the build runner to fetch branding assets; it must be reachable by that
   runner and has no operational-address fallback.
+
+### Credential migration
+
+Before upgrading, stop all old API writers and back up the database and deployment
+configuration with restricted access. Keep the existing SECRET_ENCRYPTION_KEY; do
+not replace it. Startup migrates legacy GitHub credentials, OAuth client secrets
+and secret-bearing or noncanonical custom-build/preset JSON in one data transaction.
+It checks existing encrypted MFA seeds and secret product overrides without changing
+their values, identities, or sessions. The check is safe to repeat and runs before
+HTTP requests or build polling can access the data.
+
+A missing key when stored credentials require encryption or decryption, failed
+authentication of existing ciphertext, unknown encryption
+version, malformed custom JSON or database failure prevents API startup and rolls
+back credential changes. Restore the original key or repair/restore the affected
+record from a trusted backup; local recovery commands remain available. An
+installation with only legacy plaintext has no ciphertext with which to verify a
+key, so the operator must confirm the configured key is the intended one. Never
+generate a replacement automatically. Do not start old API replicas against the
+migrated database: an older OAuth reader would see ciphertext instead of the
+credential. For rollback use the pre-upgrade backup and matching configuration.
+Existing backups and database pages/logs may contain historical plaintext; protect
+and retire them according to your database's backup and sanitization procedures.

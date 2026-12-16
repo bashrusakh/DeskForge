@@ -3,10 +3,12 @@
 ## Project Context
 
 Repository: `bashrusakh/DeskForge` — default branch: `main`.
-Follow [PROJECT_RULES.md](PROJECT_RULES.md). See [README.md](README.md) for the product overview and [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues) for open work.
+Follow [PROJECT_RULES.md](rules/PROJECT_RULES.md) for all contributions and [CONFIGURATION_RULES.md](rules/CONFIGURATION_RULES.md) for configuration and settings interface changes, and [UI_RULES.md](rules/UI_RULES.md) for all changes affecting user interfaces. Compliance with the applicable rules is mandatory. See [README.md](README.md) for the product overview and [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues) for open work.
 
 ## Documentation map
 
+- UI/UX and visual development → [UI_RULES.md](rules/UI_RULES.md)
+- configuration and settings UI development → [CONFIGURATION_RULES.md](rules/CONFIGURATION_RULES.md)
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - monorepo layout → [AGENTS.md](AGENTS.md)
 - schema/migration and dispatch contract → [API README](api/README.md); client builds → [Client Builder](github-build/README.md)
@@ -136,7 +138,7 @@ Include in the PR body:
 - summary
 - why/context
 - validation/tests run
-- screenshots or manual verification steps for UI changes, when relevant
+- UI acceptance evidence required by [UI_RULES.md](rules/UI_RULES.md) for changes affecting user interfaces, including backend-driven changes
 
 Do not mark work as ready if checks are unknown or failing. AI-assisted contributions
 should include a co-author trailer when appropriate: `Co-Authored-By: opencode`.
@@ -167,7 +169,7 @@ Before opening an issue:
 
 ## Documentation Maintenance
 
-Follow [PROJECT_RULES.md](PROJECT_RULES.md) and the documentation map above.
+Follow [PROJECT_RULES.md](rules/PROJECT_RULES.md) and the documentation map above.
 Verify changed links, commands and claims against the implementation.
 
 ## Releases
