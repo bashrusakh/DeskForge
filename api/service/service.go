@@ -7,6 +7,9 @@ import (
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
+	"log/slog"
+
+	"gorm.io/gorm"
 )
 
 type Service struct {
@@ -18,6 +21,7 @@ type Service struct {
 	*OauthService
 	*LoginLogService
 	*AuditService
+	*ServerAuditService
 	*ShareRecordService
 	*ServerCmdService
 	*LdapService

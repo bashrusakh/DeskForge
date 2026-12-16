@@ -107,7 +107,7 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessions(f.RowId, u.Id)
+	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessions(f.RowId, u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -142,7 +142,7 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessionsBatch(f.RowIds, u.Id)
+	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessionsBatch(f.RowIds, u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

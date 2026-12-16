@@ -105,7 +105,7 @@ func TestDeleteUserDeviceAssignments(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{},
-		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}); err != nil {
+		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices := DB, AllService
@@ -133,7 +133,7 @@ func TestDeleteUserDeviceAssignments(t *testing.T) {
 		mustCreatePeer(t, db, peer)
 	}
 
-	if err := us.Delete(target); err == nil {
+	if err := us.Delete(target, nil); err == nil {
 		t.Fatal("deleted an account with a verified device assignment")
 	}
 	if us.InfoById(target.Id).Id == 0 {
@@ -150,7 +150,7 @@ func TestDeleteUserDeviceAssignments(t *testing.T) {
 	if err := db.Delete(verified).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := us.Delete(target); err != nil {
+	if err := us.Delete(target, nil); err != nil {
 		t.Fatalf("delete after reassignment: %v", err)
 	}
 	if us.InfoById(target.Id).Id != 0 {
@@ -184,7 +184,7 @@ func TestDeleteUserFailsClosedOnConcurrentVerifiedAssignment(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{},
-		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}); err != nil {
+		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices := DB, AllService
@@ -226,7 +226,7 @@ func TestDeleteUserFailsClosedOnConcurrentVerifiedAssignment(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Callback().Update().Remove(callbackName) })
 
-	if err := us.Delete(target); err == nil {
+	if err := us.Delete(target, nil); err == nil {
 		t.Fatal("deleted an account whose verified assignment appeared concurrently")
 	}
 	if us.InfoById(target.Id).Id == 0 {
@@ -260,7 +260,7 @@ func TestDeleteUserFailsClosedOnConcurrentVerifiedAssignment(t *testing.T) {
 
 	// Without the concurrent assignment, the account is deletable again.
 	seedConcurrent = false
-	if err := us.Delete(target); err != nil {
+	if err := us.Delete(target, nil); err != nil {
 		t.Fatalf("delete without a verified assignment: %v", err)
 	}
 	for _, peer := range []*model.Peer{unverified, none} {
@@ -335,7 +335,7 @@ func TestDeleteUserRemovesPendingMFA(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{},
-		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}); err != nil {
+		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices := DB, AllService
@@ -355,10 +355,10 @@ func TestDeleteUserRemovesPendingMFA(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := us.Delete(owner); err == nil {
+	if err := us.Delete(owner, nil); err == nil {
 		t.Fatal("last admin was deleted")
 	}
-	if err := us.Delete(target); err != nil {
+	if err := us.Delete(target, nil); err != nil {
 		t.Fatal(err)
 	}
 	var rows []model.MFAChallenge

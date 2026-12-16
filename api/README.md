@@ -210,6 +210,56 @@ is no personal audit list or export. The admin lists accept exact `guid` and
 from a new registration; it is stored as a claimed client report under the GUID
 resolved at write time and never rewrites existing rows.
 
+### Server-observed audit
+
+`server_audits` (schema 291) is the trusted counterpart: what a server process
+actually did, not what a client claimed. Each row snapshots the operator
+(`operator_user_id`, 0 for system, and the username at event time), the action,
+the object as it was at event time (`object_guid` is the device registration
+GUID when the object is a device; `object_id` is the device id, account id or
+requested row number), the observed `result` (`success`, `failure`, `unknown`,
+`partial`) and a bounded key=value `context`. Context is assembled only from
+typed server values (counts, state names, reason classes): it never contains
+tokens, keys, passwords, client IPs or raw request payloads.
+
+Recorded actions:
+
+| Action | Object | Context |
+| --- | --- | --- |
+| `peer_delete` | one entry per requested admin peer row | `reason=<class>` unless success |
+| `my_session_revoke` | one entry per requested My Devices row | `revoked=<n>` on success, `reason=<class>` otherwise |
+| `user_delete` | the deleted account id | `cleared_assignments=<n>` on success, `reason=<class>` otherwise |
+
+Entries are written in the same database transaction as the audited mutation,
+so a failed audit write rolls the mutation back. A row's `result` states what
+is actually known, not what was hoped:
+
+- `success`: the mutation and its entry committed together.
+- `failure`: either a requested object did not exist (recorded inside the
+  transaction with `reason=not_found`), or the mutation verifiably did not
+  commit after a rollback (`reason=not_found`, `mutation_failed` or
+  `audit_failed`).
+- `unknown`: the transaction outcome is ambiguous and the in-transaction row
+  may have committed. A commit can be applied even though `DB.Transaction`
+  returns its error, and GORM ignores rollback errors. The best-effort entry
+  outside the transaction says `reason=commit_unconfirmed` when the closure
+  succeeded but the commit returned an error (the acknowledgement may have
+  been lost), and `reason=rollback_unconfirmed` when the closure failed and a
+  cheap post-state check could not verify that the mutation was rolled back.
+- `partial`: reserved for a multi-object operation that only partly took
+  effect; no current action emits it.
+
+A second row never contradicts a row the transaction may have committed: an
+ambiguous outcome is always recorded as `unknown`. The post-transaction entry
+is best effort and never changes the operation's returned error.
+`GET /api/admin/server_audit/list` and the `delete`/`batchDelete` routes are
+administrator-only; there is no personal list. Deleting rows is the only
+retention mechanism, and it is not an immutability guarantee: an administrator
+can delete audit rows, including the rows of their own actions, and the
+deletion itself is not audited. Treat the table as tamper-evident only where
+the database itself enforces that, not by policy of this API.
+
+
 ## Dashboard statistics
 
 Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`
@@ -368,6 +418,8 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 298 adds the `server_audits` table for server-observed audit; it is a new table only with no data transform (see [Server-observed audit](#server-observed-audit)). The 297, 296 and 295 migrations below are not rerun by it.
 
 Schema 297 adds audit correlation and deduplication columns to `audit_conns` and `audit_files` (`registration_guid`, `source`, `nonce`, `conn_audit_ref`, `conn_id` on `audit_files`, and a unique `dedup_key`); it is a column addition only with no data transform, old rows keep a NULL `registration_guid` and are never rewritten or backfilled. The `source` column default labels those legacy rows as client reports, which is truthful because these tables were written only by the client audit endpoints. The 296 and 295 migrations below are not rerun by it.
 
