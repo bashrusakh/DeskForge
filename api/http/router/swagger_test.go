@@ -67,6 +67,9 @@ func TestSwaggerRoutes(t *testing.T) {
 				if w.Code != http.StatusOK || w.Body.Len() == 0 {
 					t.Fatalf("%s/%s: %d %s", prefix, name, w.Code, w.Body.String())
 				}
+				if name == "index.html" && w.Body.String() != "Swagger UI" {
+					t.Fatalf("wrong %s UI asset: %q", instance, w.Body.String())
+				}
 				if name == "doc.json" {
 					want, err := swag.ReadDoc(instance)
 					if err != nil || !json.Valid(w.Body.Bytes()) || w.Body.String() != want {

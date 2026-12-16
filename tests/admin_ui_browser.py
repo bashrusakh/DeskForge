@@ -276,7 +276,7 @@ def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0):
         "user/list": {"list": [], "total": 0},
         "device_group/list": {"list": [], "total": 0},
         "peer/list": peer_fixture(),
-        "my/peer/list": peer_fixture(),
+        "my/login_log/list": {"list": [], "total": 0},
     }
     if path not in fixtures:
         route.fulfill(status=404, json={"code": 404, "message": "Unexpected test API"})
@@ -309,17 +309,20 @@ def verify_api_documentation_menu(browser):
                 route, swagger=swagger, route_names=route_names, web_client=1))
             context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token'); localStorage.setItem('lang', 'en')")
             page = context.new_page()
-            page.goto(BASE + ("/admin/#/dashboard" if route_names is None else "/admin/#/my/devices"),
-                      wait_until="domcontentloaded")
+            with page.expect_response(lambda response: response.url.endswith("/api/admin/config/app")) as config_response:
+                page.goto(BASE + ("/admin/#/dashboard" if route_names is None else "/admin/#/my/login-logs"),
+                          wait_until="domcontentloaded")
+            response = config_response.value
+            assert response.ok and response.json()["data"]["show_swagger"] == swagger
             expect(page.locator(".app-header .account-trigger")).to_be_visible()
-            # Observe a real UI control driven by the same asynchronous app config.
             if route_names is None:
+                # The dashboard control confirms that the asynchronous config was applied.
                 page.locator(".quick-id-input input").fill("123456789")
                 expect(page.get_by_role("button", name="Web client", exact=True)).to_be_enabled()
             else:
-                page.locator(".row-actions__trigger").first.click()
-                expect(page.get_by_role("menuitem", name="Web client", exact=True)).to_be_visible()
-                page.keyboard.press("Escape")
+                # Isolated mocked session: all startup requests settle before the negative assertion.
+                expect(page.locator(".workspace-page .page-header")).to_be_visible()
+                page.wait_for_load_state("networkidle")
             trigger = page.get_by_role("button", name="API docs")
             if swagger != 1 or route_names is not None:
                 expect(trigger).to_have_count(0)
