@@ -110,7 +110,11 @@ HTTP uses WS; HTTPS uses WSS. Native TCP/UDP ports are unchanged.
 Leave `DESKFORGE_DOMAIN` unset. Terminate TLS at the proxy and forward the
 entire host to HTTP 21114, including WebSocket upgrades. Preserve the original
 `Host` header; a mismatching `Origin` host is rejected with HTTP 403.
-Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR.
+Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR
+(comma-separated for multiple proxies). When unset, forwarded IP headers are
+ignored; the backend uses the transport peer IP for rate limits and auditing.
+Existing reverse-proxy deployments relying on implicit trust must configure
+this setting explicitly before upgrading. Standalone HTTPS ignores it.
 Restrict backend access and keep interactive web-login middleware off the
 protocol WebSocket routes.
 
