@@ -4,6 +4,11 @@ Notable project changes, not release notes. The complete earlier history remains
 
 ## 2026-12-17
 
+- Retired redundant native current-user, OAuth callback/message and web-client
+  server configuration aliases. The supported native and bundled web-client
+  contracts are unchanged; custom integrations and external identity providers
+  should follow the [upgrade guidance](api/README.md#native-and-web-client-compatibility).
+
 - Replaced the Go Swagger UI wrappers with the official self-hosted Swagger UI
   distribution. Both existing documentation URLs remain available when enabled;
   administrators can open them from the admin header. API documentation is
