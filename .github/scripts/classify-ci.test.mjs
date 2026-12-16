@@ -204,7 +204,7 @@ test('only automatic beta shares latest-wins concurrency; stable tags are indepe
   const auto = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
   const publication = "((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))";
   assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + auto + ") }}"));
-  assert.ok(workflow.includes("(" + auto + ") && 'publish-beta-main' || github.run_id"));
+  assert.ok(workflow.includes("(" + auto + ") && 'publish-main' || github.run_id"));
   assert.ok(workflow.includes("tags: ['v[0-9]+.[0-9]+.[0-9]+']"));
   assert.ok(!workflow.includes('inputs.publish'));
   assert.ok(!workflow.includes('schedule:'));

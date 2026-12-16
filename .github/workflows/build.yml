@@ -38,9 +38,11 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded PR and automatic beta runs. Stable tags and manual runs are independent.
+# Cancel superseded PR and automatic beta runs. Keep the existing publish-main
+# group so the first beta run also supersedes any pre-transition main publisher.
+# Stable tags and manual runs are independent.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'publish-beta-main' || github.run_id }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'publish-main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
