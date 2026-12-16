@@ -219,3 +219,28 @@ test('boot leaves account state empty without localStorage', () => {
   assert.equal(store.hasAccessToken, false)
   assert.equal(store.user, null)
 })
+
+test('peer info dismisses connecting notice immediately and preserves display origin', () => {
+  const { store, sink } = setup()
+  store.beginConnect('1')
+  sink.msgbox('connecting', 'Connecting...', 'Logging in...')
+  const info = peerInfo()
+  info.displays[0].x = -1920
+  info.displays[0].y = 120
+  sink.emit({ name: 'peer_info', payload: info })
+  assert.equal(store.phase, 'session')
+  assert.equal(store.msgbox, null)
+  assert.equal(store.remoteX, -1920)
+  assert.equal(store.remoteY, 120)
+  assert.equal(store.cursorPositionKnown, false)
+  sink.emit({ name: 'cursor_position', payload: { x: -1800, y: 200 } })
+  assert.equal(store.cursorPositionKnown, true)
+  sink.emit({ name: 'switch_display', payload: { display: 1, x: 1920, y: -120, width: 1280, height: 720, cursor_embedded: false } })
+  assert.equal(store.remoteX, 1920)
+  assert.equal(store.remoteY, -120)
+  assert.equal(store.cursorPositionKnown, false)
+  store.closeSession()
+  assert.equal(store.remoteX, 0)
+  assert.equal(store.remoteY, 0)
+  assert.equal(store.cursorPositionKnown, false)
+})
