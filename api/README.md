@@ -181,7 +181,10 @@ handoff, `500` internal failure.
 ### Public capability routes
 
 No admin token: possessing the opaque `key` is the capability. New keys expire after
-`download-key-ttl` (seven days when unset or invalid); legacy rows with expiry `0` never expire.
+`download-key-ttl` (seven days when unset or invalid). Nonpositive expiry is treated as expired.
+On upgrade, historical unbounded build links are retired (HTTP 410); existing bounded
+links retain their expiry. Administrators can still download completed, verified builds
+by ID and see their history. Intentional unlimited remote-session share links are unchanged.
 
 - `GET /api/admin/custom_build/public/detailByKey/{key}` returns `model.CustomBuildPublic`.
   `409`: build not ready; `410`: key expired.
@@ -237,7 +240,7 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-Schema 289 removes the unused `github_build_configs.workflow_filename` column.
+Schema 290 removes the unused `github_build_configs.workflow_filename` column.
 The migration is idempotent and does not rewrite build history.
 The persisted `branch` selector and build provenance remain in use. The retired
 `app.api-base` YAML setting is ignored; branding asset URLs use the public API origin.

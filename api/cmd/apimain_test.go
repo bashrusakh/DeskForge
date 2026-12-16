@@ -388,25 +388,29 @@ func runStartupGate(t *testing.T, seed func(*gorm.DB)) error {
 }
 
 func TestDatabaseAutoUpdateRemovesRetiredWorkflowFilename(t *testing.T) {
-	for _, hasLegacyColumn := range []bool{true, false} {
-		name := "already-absent"
-		if hasLegacyColumn {
-			name = "legacy-column"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		startVersion    uint
+		hasLegacyColumn bool
+	}{
+		{"from-288-legacy-column", 288, true},
+		{"from-288-already-absent", 288, false},
+		{"from-289-legacy-column", 289, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			var db *gorm.DB
 			err := runStartupGate(t, func(seeded *gorm.DB) {
 				db = seeded
 				if err := db.AutoMigrate(&model.Version{}, &model.GithubBuildConfig{}, &model.CustomBuild{}); err != nil {
 					t.Fatal(err)
 				}
-				if err := db.Create(&model.Version{Version: 288}).Error; err != nil {
+				if err := db.Create(&model.Version{Version: tc.startVersion}).Error; err != nil {
 					t.Fatal(err)
 				}
 				if err := db.Exec("INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, workflow_ref_provider_verified, workflow_ref_approval_sha, token, payload_key) VALUES (1, ?, ?, ?, ?, ?, ?, ?)", "owner/repo", "refs/tags/workflow-v1.3.9", true, true, strings.Repeat("a", 40), "stored-token", "stored-key").Error; err != nil {
 					t.Fatal(err)
 				}
-				if hasLegacyColumn {
+				if tc.hasLegacyColumn {
 					if err := db.Exec("ALTER TABLE github_build_configs ADD COLUMN workflow_filename varchar(128) NOT NULL DEFAULT 'legacy.yml'").Error; err != nil {
 						t.Fatal(err)
 					}
@@ -712,5 +716,84 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 				t.Fatal("incorrect startup security posture log (values withheld)")
 			}
 		})
+	}
+}
+
+func TestDatabaseAutoUpdateRetiresLegacyBuildCapabilities(t *testing.T) {
+	var db *gorm.DB
+	builds := []model.CustomBuild{
+		{Name: "legacy", DownloadKey: "legacy", DownloadKeyExpiresAt: 0},
+		{Name: "negative", DownloadKey: "negative", DownloadKeyExpiresAt: -1},
+		{Name: "bounded", DownloadKey: "bounded", DownloadKeyExpiresAt: 2000000000},
+		{Name: "expired", DownloadKey: "expired", DownloadKeyExpiresAt: 123},
+		{Name: "no key"},
+	}
+	err := runStartupGate(t, func(seeded *gorm.DB) {
+		db = seeded
+		if err := db.AutoMigrate(&model.Version{}, &model.CustomBuild{}, &model.ShareRecord{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.Version{Version: 288}).Error; err != nil {
+			t.Fatal(err)
+		}
+		for i := range builds {
+			if err := db.Create(&builds[i]).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Create(&model.ShareRecord{ShareToken: "unlimited", Expire: 0}).Error; err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		for i, want := range []int64{1, 1, 2000000000, 123, 0} {
+			var got model.CustomBuild
+			if err := db.First(&got, builds[i].Id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if got.DownloadKeyExpiresAt != want || got.DownloadKey != builds[i].DownloadKey || got.Name != builds[i].Name {
+				t.Fatalf("unexpected migrated build %d", got.Id)
+			}
+		}
+		var share model.ShareRecord
+		if err := db.First(&share).Error; err != nil || share.Expire != 0 || share.ShareToken != "unlimited" {
+			t.Fatal("unlimited remote-session share changed")
+		}
+		var version model.Version
+		if err := db.Last(&version).Error; err != nil || version.Version != DatabaseVersion {
+			t.Fatal("migration version not recorded")
+		}
+		if err := DatabaseAutoUpdate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestBuildCapabilityMigrationRollsBackOnVersionFailure(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.CustomBuild{}); err != nil {
+		t.Fatal(err)
+	}
+	build := model.CustomBuild{DownloadKey: "legacy"}
+	if err := db.Create(&build).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TRIGGER reject_version BEFORE INSERT ON versions BEGIN SELECT RAISE(ABORT, 'test version failure'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSchemaAndRecordVersion(db, DatabaseVersion, func(*gorm.DB) error { return nil }); err == nil {
+		t.Fatal("expected version insertion failure")
+	}
+	if err := db.First(&build, build.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if build.DownloadKeyExpiresAt != 0 {
+		t.Fatal("capability migration was not rolled back")
 	}
 }

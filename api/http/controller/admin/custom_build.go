@@ -836,7 +836,7 @@ func findBuildByDownloadKey(key string) (*model.CustomBuild, int, bool) {
 	if err := global.DB.Where("download_key = ?", key).First(&build).Error; err != nil {
 		return nil, 404, false
 	}
-	if build.DownloadKeyExpiresAt > 0 && time.Now().Unix() > build.DownloadKeyExpiresAt {
+	if build.DownloadKeyExpiresAt <= time.Now().Unix() {
 		return nil, 410, false
 	}
 	return &build, 200, true
