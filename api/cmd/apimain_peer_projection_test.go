@@ -268,14 +268,14 @@ func TestPeerProjectionDoesNotRerunAfterProjectionVersion(t *testing.T) {
 	}
 }
 
-// Migration 289 is a column addition only: an install recorded at 288 gains
+// Migration 296 is a column addition only: an install recorded at 295 gains
 // peers.last_sysinfo_at with the zero default, keeps its rows, and does not
-// rerun the 288 projection.
-func TestMigration289AddsLastSysinfoAtOnUpgradeFrom288(t *testing.T) {
+// rerun the 295 projection.
+func TestMigration296AddsLastSysinfoAtOnUpgradeFrom295(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-289.db")), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-296.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -288,12 +288,12 @@ func TestMigration289AddsLastSysinfoAtOnUpgradeFrom288(t *testing.T) {
 	if err := db.Create(&peer).Error; err != nil {
 		t.Fatalf("seed peer: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: 288}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: peerProjectionMigrationVersion}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
-	// A recorded 288 install predates the column.
+	// A recorded projection install predates the column.
 	if err := db.Migrator().DropColumn(&model.Peer{}, "last_sysinfo_at"); err != nil {
-		t.Fatalf("simulate the 288 schema: %v", err)
+		t.Fatalf("simulate the projection schema: %v", err)
 	}
 	if db.Migrator().HasColumn(&model.Peer{}, "last_sysinfo_at") {
 		t.Fatal("last_sysinfo_at still present after drop; the test would not prove the migration")
@@ -303,7 +303,7 @@ func TestMigration289AddsLastSysinfoAtOnUpgradeFrom288(t *testing.T) {
 		t.Fatalf("Migrate(%d) error = %v", DatabaseVersion, err)
 	}
 	if !db.Migrator().HasColumn(&model.Peer{}, "last_sysinfo_at") {
-		t.Fatal("migration 289 did not add peers.last_sysinfo_at")
+		t.Fatal("migration 296 did not add peers.last_sysinfo_at")
 	}
 	var saved model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
@@ -313,7 +313,7 @@ func TestMigration289AddsLastSysinfoAtOnUpgradeFrom288(t *testing.T) {
 		t.Fatalf("peer after migration = %+v, want the existing row with last_sysinfo_at 0", saved)
 	}
 	if source.calls != 0 {
-		t.Fatalf("registration source called %d times on 288 -> 289", source.calls)
+		t.Fatalf("registration source called %d times on 295 -> 296", source.calls)
 	}
 	if got := latestVersion(t, db); got != DatabaseVersion {
 		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)

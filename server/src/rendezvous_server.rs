@@ -1,3 +1,4 @@
+use crate::api_policy::{RegistrationPolicy, TcpRegistrationPolicy};
 use crate::command_line::{
     parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand, PeerGetCommand,
 };
@@ -197,6 +198,7 @@ pub struct RendezvousServer {
     // handle_register_pk.
     registration_slots: Arc<Semaphore>,
     max_message: usize,
+    policy: Arc<dyn RegistrationPolicy>,
 }
 
 enum LoopFailure {
@@ -271,6 +273,7 @@ impl RendezvousServer {
             ws_map: Arc::new(Mutex::new(HashMap::new())),
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
             max_message,
+            policy: Arc::new(TcpRegistrationPolicy::from_env()),
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
@@ -924,7 +927,11 @@ impl RendezvousServer {
             }
             self.check_register_id(&rk.id, &ip, INVALID_ID_FORMAT)
                 .await?;
-            return match self.pm.rename(&rk.old_id, &rk.id, &rk.uuid).await {
+            return match self
+                .pm
+                .rename(&rk.old_id, &rk.id, &rk.uuid, self.policy.as_ref())
+                .await
+            {
                 register_pk_response::Result::OK => Ok(register_pk_response::Result::OK),
                 res => Err(res),
             };
@@ -957,19 +964,14 @@ impl RendezvousServer {
             let (changed, ip_changed) = if peer.uuid.is_empty() {
                 (true, false)
             } else {
-                if peer.uuid == rk.uuid {
-                    if peer.info.ip != ip && peer.pk != rk.pk {
-                        log::warn!(
-                            "Peer {} ip/pk mismatch: {}/{:?} vs {}/{:?}",
-                            id,
-                            ip,
-                            rk.pk,
-                            peer.info.ip,
-                            peer.pk,
-                        );
-                        return Err(UUID_MISMATCH);
-                    }
-                } else {
+                if peer.uuid != rk.uuid {
+                    // Stock behavior, kept even for a managed registration: a
+                    // UUID change (reinstall, clone) is a new registration or
+                    // an explicitly authorized recovery, not continuity of the
+                    // old one. The client rotates its own id into a fresh
+                    // registration, which gets a new GUID; the old GUID row
+                    // keeps its assignment, and no pk or id of the old
+                    // registration is served to the new UUID.
                     log::warn!(
                         "Peer {} uuid mismatch: {:?} vs {:?}",
                         id,
@@ -978,6 +980,17 @@ impl RendezvousServer {
                     );
                     return Err(UUID_MISMATCH);
                 }
+                // An ip+key change is decided in `update_pk`: the managed
+                // policy answer is checked before the stock UUID_MISMATCH
+                // rule, so a managed registration is refused without making
+                // the client rotate its identity.
+                // A changed key for the same identity is decided under the
+                // peer write lock in `update_pk`, together with the stock
+                // ip/pk rule. HBBS-local registration mutations are serialized
+                // there, but API-side assignment changes are not
+                // distributed-locked with HBBS: the policy answer is a
+                // snapshot, and the residual window is bounded and
+                // fail-closed.
                 let ip_changed = peer.info.ip != ip;
                 (
                     peer.uuid != rk.uuid || peer.pk != rk.pk || ip_changed,
@@ -1020,7 +1033,16 @@ impl RendezvousServer {
             // until the confirmed state is published.
             match self
                 .pm
-                .update_pk(id, &peer, addr, rk.uuid, rk.pk, ip, prev_socket_addr)
+                .update_pk(
+                    id,
+                    &peer,
+                    addr,
+                    rk.uuid,
+                    rk.pk,
+                    ip,
+                    self.policy.as_ref(),
+                    prev_socket_addr,
+                )
                 .await
             {
                 register_pk_response::Result::OK => Ok(register_pk_response::Result::OK),
@@ -2102,6 +2124,7 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_policy::test_support::{FakePolicy, GuidPolicy};
     use crate::database::Database;
     use hbb_common::futures::{join, poll};
     use hbb_common::tokio;
@@ -2159,6 +2182,7 @@ mod tests {
         server: RendezvousServer,
         rx: mpsc::UnboundedReceiver<Data>,
         db_path: PathBuf,
+        policy: Arc<FakePolicy>,
     }
 
     impl Drop for TestServer {
@@ -2177,9 +2201,11 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let (_, sk) = sign::KeyPair::generate().unwrap().into_tuple();
+        let policy = Arc::new(FakePolicy::unmanaged());
         TestServer {
             db_path,
             rx,
+            policy: policy.clone(),
             server: RendezvousServer {
                 tcp_punch: Arc::new(Mutex::new(HashMap::new())),
                 pm: PeerMap::with_database(db),
@@ -2201,6 +2227,7 @@ mod tests {
                     secure_tcp_sk_b,
                 }),
                 ws_map: Arc::new(Mutex::new(HashMap::new())),
+                policy,
             },
         }
     }
@@ -2488,10 +2515,8 @@ mod tests {
                 .is_peer_online("123456789", REG_TIMEOUT as u128)
                 .await
         );
-        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
-        let p = peer.read().await;
-        assert!(p.guid.is_empty());
-        assert!(p.pk.is_empty());
+        // A database failure must not cache a placeholder for the id.
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_none());
     }
 
     #[tokio::test]
@@ -2816,5 +2841,380 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn register_pk_managed_key_change_is_refused_and_keeps_the_key() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.16:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        // The first registration creates the GUID: no policy query.
+        assert_eq!(ts.policy.calls(), 0);
+        ts.policy.set(Some(true));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &Bytes::from_static(b"pk2"))
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(ts.policy.calls(), 1);
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .pk,
+            pk.to_vec()
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .get_in_memory("123456789")
+                .await
+                .unwrap()
+                .read()
+                .await
+                .pk
+                .to_vec(),
+            pk.to_vec()
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_identical_key_refresh_does_not_query_the_policy() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.17:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.policy.set(Some(true));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn register_pk_unavailable_policy_is_refused() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.18:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.policy.set(None);
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &Bytes::from_static(b"pk2"))
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .pk,
+            pk.to_vec()
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_of_a_managed_registration_is_refused() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.19:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        let guid = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        ts.policy.set(Some(true));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(ts.policy.calls(), 1);
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_some());
+        assert!(ts.server.pm.get_in_memory("987654321").await.is_none());
+        assert!(Arc::ptr_eq(
+            &ts.server.pm.get_in_memory("123456789").await.unwrap(),
+            &peer
+        ));
+
+        // Authorized recovery: clearing the assignment through the management
+        // plane lets the device rename normally.
+        ts.policy.set(Some(false));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("987654321")
+                .await
+                .unwrap()
+                .unwrap()
+                .guid,
+            guid
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_managed_ip_and_key_change_is_refused_before_uuid_mismatch() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.25:5000".parse().unwrap();
+        let moved: SocketAddr = "127.0.0.26:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.policy.set(Some(true));
+        // The stock rule answers UUID_MISMATCH for a changed ip *and* key,
+        // which makes the client rotate its identity. A managed registration
+        // is refused before that.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                moved,
+                register_pk_msg("123456789", "", &uuid, &Bytes::from_static(b"pk2"))
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(ts.policy.calls(), 1);
+        let row = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.pk, pk.to_vec());
+        let cached = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        let cached = cached.read().await;
+        assert_eq!(cached.pk, pk);
+        assert_eq!(cached.info.ip, "127.0.0.25");
+    }
+
+    #[tokio::test]
+    async fn register_pk_managed_uuid_change_keeps_the_assignment_on_the_old_guid() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK, UUID_MISMATCH};
+
+        let mut ts = test_server().await;
+        let policy = Arc::new(GuidPolicy::new());
+        ts.server.policy = policy.clone();
+        let addr: SocketAddr = "127.0.0.24:5000".parse().unwrap();
+        let old_uuid = Bytes::from_static(b"uuid-old");
+        let new_uuid = Bytes::from_static(b"uuid-new");
+        let old_pk = Bytes::from_static(b"pk-old");
+        let new_pk = Bytes::from_static(b"pk-new");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &old_uuid, &old_pk)
+            )
+            .await,
+            OK
+        );
+        let old_guid = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        policy.assign(&old_guid);
+
+        // A UUID change keeps the stock UUID_MISMATCH answer even for a
+        // managed registration: it is a new registration or an explicitly
+        // authorized recovery, not continuity of the old one.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &new_uuid, &new_pk)
+            )
+            .await,
+            UUID_MISMATCH
+        );
+        assert_eq!(policy.calls(), 0);
+        let row = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.guid, old_guid);
+        assert_eq!(row.uuid, old_uuid.to_vec());
+        assert_eq!(row.pk, old_pk.to_vec());
+        // No pk or id of the old registration is served to the new UUID.
+        let cached = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        let cached = cached.read().await;
+        assert_eq!(cached.uuid, old_uuid);
+        assert_eq!(cached.pk, old_pk);
+        drop(cached);
+
+        // The rotated client registers under a fresh id, which gets a fresh
+        // GUID: a new registration starts with no assignment of its own.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "", &new_uuid, &new_pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.calls(), 0);
+        let rotated = ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(rotated.guid, old_guid);
+        assert_eq!(rotated.uuid, new_uuid.to_vec());
+        assert_eq!(rotated.pk, new_pk.to_vec());
+        {
+            let cached = ts.server.pm.get_in_memory("987654321").await.unwrap();
+            let cached = cached.read().await;
+            assert_eq!(cached.uuid, new_uuid);
+            assert_eq!(cached.pk, new_pk);
+        }
+
+        // A later key change on the new GUID is unmanaged ...
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "", &new_uuid, &Bytes::from_static(b"pk-newer"))
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.calls(), 2);
+        // ... while the old GUID keeps its assignment.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &old_uuid, &Bytes::from_static(b"pk-other"))
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 3);
     }
 }

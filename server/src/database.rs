@@ -365,6 +365,10 @@ mod tests {
         assert_eq!(peer.user, Some(b"user-1".to_vec()));
         assert_eq!(peer.status, Some(7));
         assert!(db.get_peer("missing").await.unwrap().is_none());
+        assert!(matches!(
+            db.rename_peer(&guid, "peer-1", "peer-2").await.unwrap(),
+            super::RenamePeerOutcome::Renamed
+        ));
         db.update_pk(&guid, "peer-2", &[9, 9], "info-2")
             .await
             .unwrap();
