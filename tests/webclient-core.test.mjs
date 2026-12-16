@@ -117,3 +117,12 @@ test('cursor_id zero is a valid present oneof value', () => {
   const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
   assert.match(methodBody(connection, 'async msgLoop()'), /msg\?\.cursor_id !== undefined/);
 });
+
+test('OGV loading drops and acknowledges early frames instead of using a closed decoder', () => {
+  const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
+  const load = methodBody(connection, 'loadVideoDecoder()');
+  assert.match(load, /this\._videoDecoder = undefined/);
+  assert.match(load, /if \(generation !== this\._decoderGeneration\) \{\s*decoder\.close\(\)/);
+  const video = methodBody(connection, 'handleVideoFrame(');
+  assert.match(video, /if \(!this\._videoDecoder\) \{\s*this\._ogvAwaitingKey = true;\s*this\.sendVideoReceived\(\);\s*this\._requestRefresh\(\);\s*return;/);
+});

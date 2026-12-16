@@ -374,6 +374,7 @@ export default class Connection {
     this._attempt++;
     this._ws?.close();
     this._videoDecoder?.close();
+    this._videoDecoder = undefined;
     this._decoderGeneration++;
     this._stopWebCodecs();
     this._loginSent = false;
@@ -479,6 +480,14 @@ export default class Connection {
     if (vf.vp9s && !this._webCodecsActiveFor("vp9")) {
       const frames = vf.vp9s.frames;
       this._quality.video("vp9", frames);
+      // OGV loads asynchronously, including after a display switch. Never
+      // submit to a missing/closed decoder; recover at the next key frame.
+      if (!this._videoDecoder) {
+        this._ogvAwaitingKey = true;
+        this.sendVideoReceived();
+        this._requestRefresh();
+        return;
+      }
       let ogvFrames = frames;
       if (this._ogvAwaitingKey) {
         // Just fell back from WebCodecs mid-stream: OGV has not seen the
@@ -860,6 +869,7 @@ export default class Connection {
 
   loadVideoDecoder() {
     this._videoDecoder?.close();
+    this._videoDecoder = undefined;
     this._stopWebCodecs();
     this._probedDecoding = null;
     this._deadCodecs = new Set();
@@ -875,8 +885,12 @@ export default class Connection {
     loadVp9((decoder: any) => {
       // A display switch may have started a newer decoder load; the old
       // OGV loader callback must not overwrite its decoder.
-      if (generation !== this._decoderGeneration) return;
+      if (generation !== this._decoderGeneration) {
+        decoder.close();
+        return;
+      }
       this._videoDecoder = decoder;
+      if (this._ogvAwaitingKey) this._requestRefresh();
       console.log("vp9 loaded");
       console.log(decoder);
     });

@@ -105,7 +105,11 @@ function rendezvousHost(): string {
       <p v-if="webCodecsRequiresHttps" class="settings__help">{{ t('CodecSecureContext') }}</p>
       <div class="settings__row">
         <span>{{ t('QualityMonitor') }}</span>
-        <el-switch v-model="store.showQualityMonitor" :aria-label="t('QualityMonitor')" />
+        <el-switch
+          :model-value="store.showQualityMonitor"
+          :aria-label="t('QualityMonitor')"
+          @update:model-value="store.showQualityMonitor = $event === true"
+        />
       </div>
       <div class="settings__row">
         <span>{{ t('ShowRemoteCursor') }}</span>
