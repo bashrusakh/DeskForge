@@ -6480,6 +6480,204 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "/admin/server_audit/batchDelete": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "Delete server-observed audit events",
+                "parameters": [
+                    {
+                        "description": "Server audit row ids to delete",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.ServerAuditLogIds"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/server_audit/delete": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "Delete one server-observed audit event",
+                "parameters": [
+                    {
+                        "description": "Server audit row to delete",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.ServerAuditId"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/server_audit/list": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "List server-observed audit events",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows per page",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Exact operator account id; 0 selects system actions",
+                        "name": "operator_user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact action, for example peer_delete",
+                        "name": "action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact object registration GUID",
+                        "name": "object_guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Object id substring",
+                        "name": "object_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact result: success, failure, unknown, partial",
+                        "name": "result",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "created_at sort direction: asc, desc (default desc)",
+                        "name": "sort_order",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.ServerAuditList"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/share_record/batchDelete": {
             "post": {
                 "security": [
@@ -8584,6 +8782,28 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "admin.ServerAuditId": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "admin.ServerAuditLogIds": {
+            "type": "object",
+            "required": [
+                "ids"
+            ],
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
         "admin.ShareByWebClientForm": {
             "type": "object",
             "required": [
@@ -9721,6 +9941,69 @@ const docTemplateadmin = `{
                     "type": "integer"
                 },
                 "snapshot_at": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.ServerAudit": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is the server operation, for example peer_delete.",
+                    "type": "string"
+                },
+                "context": {
+                    "description": "Context is a bounded key=value summary built only from typed values.",
+                    "type": "string"
+                },
+                "created_at": {
+                    "description": "CreatedAt and UpdatedAt are declared here instead of embedding\nTimeModel so created_at carries an index: the default list order and\nthe time-range filters use it.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "object_guid": {
+                    "description": "ObjectGuid is the device registration GUID when the object is a device,\ncanonical 32-character lower-case hex. NULL when the object is not a\ndevice or its GUID was unknown at event time.",
+                    "type": "string"
+                },
+                "object_id": {
+                    "description": "ObjectId identifies the object at event time: a device id, account id\nor requested row number.",
+                    "type": "string"
+                },
+                "operator_name": {
+                    "description": "OperatorName is the acting account's username snapshot at event time.",
+                    "type": "string"
+                },
+                "operator_user_id": {
+                    "description": "OperatorUserId is the acting account id, 0 for a system action.",
+                    "type": "integer"
+                },
+                "result": {
+                    "description": "Result is one of the ServerAuditResult values.",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ServerAuditList": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ServerAudit"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
                     "type": "integer"
                 },
                 "total": {

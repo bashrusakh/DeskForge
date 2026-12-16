@@ -456,6 +456,20 @@ definitions:
       target:
         type: string
     type: object
+  admin.ServerAuditId:
+    properties:
+      id:
+        type: integer
+    type: object
+  admin.ServerAuditLogIds:
+    properties:
+      ids:
+        items:
+          type: integer
+        type: array
+    required:
+    - ids
+    type: object
   admin.ShareByWebClientForm:
     properties:
       expire:
@@ -1260,6 +1274,60 @@ definitions:
       presence_window_seconds:
         type: integer
       snapshot_at:
+        type: integer
+      total:
+        type: integer
+    type: object
+  model.ServerAudit:
+    properties:
+      action:
+        description: Action is the server operation, for example peer_delete.
+        type: string
+      context:
+        description: Context is a bounded key=value summary built only from typed
+          values.
+        type: string
+      created_at:
+        description: |-
+          CreatedAt and UpdatedAt are declared here instead of embedding
+          TimeModel so created_at carries an index: the default list order and
+          the time-range filters use it.
+        type: string
+      id:
+        type: integer
+      object_guid:
+        description: |-
+          ObjectGuid is the device registration GUID when the object is a device,
+          canonical 32-character lower-case hex. NULL when the object is not a
+          device or its GUID was unknown at event time.
+        type: string
+      object_id:
+        description: |-
+          ObjectId identifies the object at event time: a device id, account id
+          or requested row number.
+        type: string
+      operator_name:
+        description: OperatorName is the acting account's username snapshot at event
+          time.
+        type: string
+      operator_user_id:
+        description: OperatorUserId is the acting account id, 0 for a system action.
+        type: integer
+      result:
+        description: Result is one of the ServerAuditResult values.
+        type: string
+      updated_at:
+        type: string
+    type: object
+  model.ServerAuditList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.ServerAudit'
+        type: array
+      page:
+        type: integer
+      page_size:
         type: integer
       total:
         type: integer
@@ -5613,6 +5681,135 @@ paths:
       summary: Send a server command
       tags:
       - Rustdesk
+  /admin/server_audit/batchDelete:
+    post:
+      consumes:
+      - application/json
+      description: Permanently removes the given audit rows; unknown ids are ignored.
+        Deletion is the retention mechanism. The deletion itself is not audited.
+      parameters:
+      - description: Server audit row ids to delete
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.ServerAuditLogIds'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Delete server-observed audit events
+      tags:
+      - ServerAudit
+  /admin/server_audit/delete:
+    post:
+      consumes:
+      - application/json
+      description: 'Permanently removes one audit row. Deletion is the retention mechanism:
+        audit history is kept until an administrator deletes it. The deletion itself
+        is not audited.'
+      parameters:
+      - description: Server audit row to delete
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.ServerAuditId'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Delete one server-observed audit event
+      tags:
+      - ServerAudit
+  /admin/server_audit/list:
+    get:
+      consumes:
+      - application/json
+      description: Admin-only history of actions a trusted server process performed,
+        with the operator snapshot, object identity at event time, observed result
+        and bounded context. Deleting rows is the only retention mechanism; there
+        is no personal list or export.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page
+        in: query
+        name: page_size
+        type: integer
+      - description: Exact operator account id; 0 selects system actions
+        in: query
+        name: operator_user_id
+        type: integer
+      - description: Exact action, for example peer_delete
+        in: query
+        name: action
+        type: string
+      - description: Exact object registration GUID
+        in: query
+        name: object_guid
+        type: string
+      - description: Object id substring
+        in: query
+        name: object_id
+        type: string
+      - description: 'Exact result: success, failure, unknown, partial'
+        in: query
+        name: result
+        type: string
+      - description: Inclusive creation time (RFC3339)
+        in: query
+        name: created_from
+        type: string
+      - description: Exclusive creation time (RFC3339)
+        in: query
+        name: created_to
+        type: string
+      - description: 'created_at sort direction: asc, desc (default desc)'
+        in: query
+        name: sort_order
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.ServerAuditList'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List server-observed audit events
+      tags:
+      - ServerAudit
   /admin/share_record/batchDelete:
     post:
       consumes:
