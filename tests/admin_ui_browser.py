@@ -445,7 +445,7 @@ def verify_product_settings(browser):
         editor = page.locator(".product-settings")
         title = editor.get_by_role("textbox", name="Server title", exact=True)
         expect(title).to_have_value("DeskForge")
-        row = editor.locator(".setting-row").filter(has=title)
+        row = editor.locator(".setting-row").filter(has=page.get_by_role("textbox", name="Server title", exact=True))
         apply = editor.get_by_role("button", name="Apply and restart API")
         expect(apply).to_be_disabled()
         expect(editor.get_by_role("textbox", name="Public API server")).to_be_disabled()
