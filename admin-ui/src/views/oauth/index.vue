@@ -25,15 +25,15 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { prop: 'op', label: T('IdP'), align: 'left' },
-            { prop: 'oauth_type', label: T('Type'), align: 'left' },
-            { label: T('AutoRegister'), align: 'left', slot: 'registration' },
-            { label: T('OAuthPkce'), align: 'left', slot: 'pkce' },
-            { prop: 'pkce_method', label: T('PkceMethod'), align: 'left' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'op', label: T('IdP'), type: 'text' },
+            { prop: 'oauth_type', label: T('Type'), type: 'text' },
+            { label: T('AutoRegister'), type: 'tag', slot: 'registration' },
+            { label: T('OAuthPkce'), type: 'tag', slot: 'pkce' },
+            { prop: 'pkce_method', label: T('PkceMethod'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
       >

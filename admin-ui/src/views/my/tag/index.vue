@@ -42,13 +42,13 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
-            { prop: 'name', label: T('Name'), align: 'left' },
-            { label: T('Color'), align: 'center', slot: 'color' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('AddressBook'), type: 'text', slot: 'collection' },
+            { prop: 'name', label: T('Name'), type: 'text' },
+            { label: T('Color'), type: 'text', slot: 'color' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -181,7 +181,7 @@
 
 .colors {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 
   .colorbox {

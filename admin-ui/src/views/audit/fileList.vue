@@ -37,17 +37,17 @@
           row-key="id"
           maxHeight="750"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { label: T('Peer'), prop: 'peer_id', align: 'center', width: 120 },
-            { label: T('FromPeer'), prop: 'from_peer', align: 'center', width: 120 },
-            { label: T('FromName'), prop: 'from_name', align: 'center', width: 120 },
-            { label: T('Ip'), prop: 'ip', align: 'center', width: 120 },
-            { label: T('Type'), align: 'center', width: 200, slot: 'type' },
-            { label: T('Num'), prop: 'num', align: 'center', width: 100 },
-            { label: T('FileInfo'), align: 'center', width: 300, slot: 'fileInfo' },
-            { label: T('Path'), prop: 'path', align: 'center', width: 150, showOverflowTooltip: true },
-            { label: 'uuid', prop: 'uuid', align: 'center', width: 120, showOverflowTooltip: true },
-            { label: T('CreatedAt'), prop: 'created_at', align: 'center', minWidth: 120 }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Peer'), prop: 'peer_id', type: 'text' },
+            { label: T('FromPeer'), prop: 'from_peer', type: 'text' },
+            { label: T('FromName'), prop: 'from_name', type: 'text' },
+            { label: T('Ip'), prop: 'ip', type: 'text' },
+            { label: T('Type'), type: 'tag', slot: 'type' },
+            { label: T('Num'), prop: 'num', type: 'number' },
+            { label: T('FileInfo'), type: 'text', slot: 'fileInfo', wrap: true, minWidth: 300, showOverflowTooltip: false },
+            { label: T('Path'), prop: 'path', type: 'text' },
+            { label: 'uuid', prop: 'uuid', type: 'text' },
+            { label: T('CreatedAt'), prop: 'created_at', type: 'date' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
@@ -105,9 +105,9 @@
           maxHeight="800"
           row-key="0"
           :columns="[
-            { type: 'index', label: T('IndexNum'), width: 120, align: 'center' },
-            { prop: '0', label: T('FileName'), align: 'center' },
-            { prop: '1', label: T('Size'), align: 'center', slot: 'size' }
+            { type: 'index', label: T('IndexNum'), width: 80 },
+            { prop: '0', label: T('FileName'), type: 'text' },
+            { prop: '1', label: T('Size'), type: 'size', slot: 'size' }
           ]"
       >
         <template #size="{ row: _row }">

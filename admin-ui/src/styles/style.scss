@@ -49,6 +49,7 @@ $primaryColor: #2563eb;
   --radius-lg: 18px;
   --radius-md: 12px;
   --spacing-page: 24px;
+  --table-row-height: 44px;
   --sidebar-brand-height: 82px;
   --tag-bg-color: var(--color-surface-2);
 
@@ -223,6 +224,16 @@ body {
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
+}
+
+.el-table .cell,
+.el-table th.el-table__cell > .cell {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.row-actions-menu .row-actions__item--danger:not(.is-disabled) {
+  color: var(--color-danger);
 }
 
 .el-button {

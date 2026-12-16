@@ -46,11 +46,11 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { prop: 'owner', label: T('Owner'), align: 'center', slot: 'owner' },
-            { prop: 'name', label: T('Name'), align: 'left' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'owner', label: T('Owner'), type: 'tag', slot: 'owner' },
+            { prop: 'name', label: T('Name'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >

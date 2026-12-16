@@ -31,9 +31,9 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'name', label: T('Name'), align: 'left' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
+            { prop: 'name', label: T('Name'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >

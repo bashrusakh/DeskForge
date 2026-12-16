@@ -11,12 +11,12 @@
               :data="form.list"
               row-key="0"
               :columns="[
-                { prop: '0', label: 'IP' },
-                { prop: '1', label: 'TIME' },
-                { prop: '2', label: 'TOTAL' },
-                { prop: '3', label: 'HIGHEST' },
-                { prop: '4', label: 'AVG' },
-                { prop: '5', label: 'SPEED' }
+                { prop: '0', label: 'IP', type: 'text' },
+                { prop: '1', label: 'TIME', type: 'date' },
+                { prop: '2', label: 'TOTAL', type: 'number' },
+                { prop: '3', label: 'HIGHEST', type: 'number' },
+                { prop: '4', label: 'AVG', type: 'number' },
+                { prop: '5', label: 'SPEED', type: 'number' }
               ]"
               size="small"
           />

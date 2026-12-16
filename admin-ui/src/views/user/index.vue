@@ -49,17 +49,17 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { prop: 'username', label: T('Username'), align: 'left' },
-            { prop: 'email', label: T('Email'), align: 'left' },
-            { prop: 'nickname', label: T('Nickname'), align: 'left' },
-            { label: T('Group'), align: 'center', slot: 'group' },
-            { label: T('AccountRole'), align: 'left', slot: 'role' },
-            { label: T('Status'), align: 'left', minWidth: 180, slot: 'status' },
-            { prop: 'remark', label: T('Remark'), align: 'left' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text', width: 100 },
+            { prop: 'username', label: T('Username'), type: 'text' },
+            { prop: 'email', label: T('Email'), type: 'text' },
+            { prop: 'nickname', label: T('Nickname'), type: 'text' },
+            { label: T('Group'), type: 'tag', slot: 'group' },
+            { label: T('AccountRole'), type: 'text', slot: 'role' },
+            { label: T('Status'), type: 'status', slot: 'status' },
+            { prop: 'remark', label: T('Remark'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -71,23 +71,24 @@
           <span>{{ row.is_admin ? T('AccountAdministrator') : T('User') }}</span>
         </template>
         <template #status="{ row }">
-          <div class="account-status-cell">
-            <el-tag :type="row.status === ENABLE_STATUS ? 'success' : 'info'">
-              {{ T(row.status === ENABLE_STATUS ? 'AccountActive' : 'AccountBlocked') }}
-            </el-tag>
-            <el-button v-if="canManage(row)" link :type="row.status === ENABLE_STATUS ? 'danger' : 'primary'"
-                       :loading="pendingStatus.has(row.id)" :disabled="confirmingStatus.has(row.id)"
-                       @click="changeStatus(row)">
-              {{ T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock') }}
-            </el-button>
-          </div>
+          <el-tag :type="row.status === ENABLE_STATUS ? 'success' : 'info'">
+            {{ T(row.status === ENABLE_STATUS ? 'AccountActive' : 'AccountBlocked') }}
+          </el-tag>
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
             { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) },
             { id: 'toTag', label: T('UserTags'), run: () => toTag(row) },
             { id: 'toAddressBook', label: T('UserAddressBook'), run: () => toAddressBook(row) },
-            { id: 'changePass', label: T('ResetPassword'), run: () => changePass(row) }
+            { id: 'changePass', label: T('ResetPassword'), run: () => changePass(row) },
+            {
+              id: 'changeStatus',
+              label: T(row.status === ENABLE_STATUS ? 'AccountBlock' : 'AccountUnblock'),
+              run: () => changeStatus(row),
+              visible: canManage(row),
+              disabled: pendingStatus.has(row.id) || confirmingStatus.has(row.id),
+              danger: row.status === ENABLE_STATUS
+            }
           ]" />
         </template>
       </data-table>
@@ -120,11 +121,9 @@
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
-  import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import { remove as apiRemove } from '@/api/user'
 
-  const appStore = useAppStore()
   const route = useRoute()
   const {
     listRes,
@@ -193,12 +192,6 @@
 </script>
 
 <style scoped lang="scss">
-.account-status-cell {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .account-action-hint {
   color: var(--color-muted);
   font-size: 12px;

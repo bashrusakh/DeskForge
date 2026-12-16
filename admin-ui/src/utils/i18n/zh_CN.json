@@ -2170,5 +2170,8 @@
   },
   "ABBatchUnknownResult": {
     "One": "服务器未返回批量操作结果。重试前请刷新地址簿。"
+  },
+  "Cpu": {
+    "One": "CPU"
   }
 }

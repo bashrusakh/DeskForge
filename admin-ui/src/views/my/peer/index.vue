@@ -69,21 +69,21 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 150, slot: 'id' },
-            { label: T('Status'), align: 'left', minWidth: 140, slot: 'status' },
-            { prop: 'cpu', label: 'CPU', align: 'left', width: 100, showOverflowTooltip: true },
-            { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
-            { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
-            { prop: 'os', label: T('Os'), align: 'left', width: 120, showOverflowTooltip: true },
-            { prop: 'last_online_time', label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
-            { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'left', minWidth: 120 },
-            { prop: 'username', label: T('Username'), align: 'left', width: 120 },
-            { prop: 'uuid', label: T('Uuid'), align: 'left', width: 120, showOverflowTooltip: true },
-            { prop: 'version', label: T('Version'), align: 'left', width: 80 },
-            { prop: 'alias', label: T('Alias'), align: 'left', width: 80 },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 150 },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 },
-            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
+            { label: T('Status'), type: 'status', slot: 'status' },
+            { prop: 'cpu', label: 'CPU', type: 'text' },
+            { prop: 'hostname', label: T('Hostname'), type: 'text' },
+            { prop: 'memory', label: T('Memory'), type: 'size' },
+            { prop: 'os', label: T('Os'), type: 'text' },
+            { prop: 'last_online_time', label: T('LastOnlineTime'), type: 'date', slot: 'lastOnlineTime' },
+            { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
+            { prop: 'username', label: T('Username'), type: 'text' },
+            { prop: 'uuid', label: T('Uuid'), type: 'text' },
+            { prop: 'version', label: T('Version'), type: 'text' },
+            { prop: 'alias', label: T('Alias'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(deviceColumnWidth(column), sortFields))"
       >
         <template #status="{ row }">
@@ -491,7 +491,7 @@
 
 .last_oline_time {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 }
 
