@@ -154,11 +154,11 @@ fi
 compose() {
     if [ -n "$project" ]; then set -- --project-directory "$working_dir" -p "$project" "$@"; fi
     if [ -n "$files" ]; then
-        env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA \
+        env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN \
             COMPOSE_FILE="$files" COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env "$@"
     else
         # Compose's default discovery includes compose.override.yaml.
-        env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA \
+        env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN \
             docker compose --env-file .env "$@"
     fi
 }

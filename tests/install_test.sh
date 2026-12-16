@@ -3,7 +3,7 @@
 # for config parsing when available. Run in a disposable directory.
 set -eu
 # Run baseline cases independently of how the test harness itself was invoked.
-unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME
+unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY DESKFORGE_DOMAIN COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -101,7 +101,27 @@ case "$*" in
     *' config --quiet') exit 0 ;;
     *' config --environment')
         # Limited fallback for fixtures; not a substitute for real Compose.
-        awk '/^(RUSTDESK_API_JWT_KEY|SECRET_ENCRYPTION_KEY|DESKFORGE_DOMAIN)=/ {k=substr($0,1,index($0,"="));v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print k v}' .env ;;
+        # Ambient shell variables override .env, matching Compose precedence.
+        awk '
+            BEGIN {
+                n = split("RUSTDESK_API_JWT_KEY SECRET_ENCRYPTION_KEY DESKFORGE_DOMAIN", keys, " ")
+                for (i = 1; i <= n; i++) {
+                    k = keys[i]
+                    if (k in ENVIRON) print k "=" ENVIRON[k]
+                    else wanted[k] = 1
+                }
+            }
+            {
+                sep = index($0, "=")
+                if (!sep) next
+                k = substr($0, 1, sep - 1)
+                if (!(k in wanted)) next
+                v = substr($0, sep + 1)
+                if (v ~ /^".*"$/) v = substr(v, 2, length(v) - 2)
+                print k "=" v
+                delete wanted[k]
+            }
+        ' .env ;;
     *) exit 1 ;;
 esac
 EOF
@@ -339,6 +359,23 @@ cp "$ROOT/compose.yaml" "$D/"
 reject "$D"
 grep -Fq 'both standard and standalone Compose files exist' "$TMP/error"
 no_start
+
+# Ambient shell variables must not override .env for the reported admin URL.
+D=$TMP/ambient-domain
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret'
+run "$D" DOWNLOAD_FAIL=1 DESKFORGE_DOMAIN=ambient.example.org >"$TMP/ambient-domain.out"
+grep -Fq 'Admin panel (default): http://<server-ip>:21114/admin/' "$TMP/ambient-domain.out"
+if grep -Fq 'ambient.example.org' "$TMP/ambient-domain.out"; then exit 1; fi
+
+D=$TMP/ambient-standalone
+mkdir "$D"
+cp "$ROOT/compose.standalone.yaml" "$D/"
+printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secret' 'DESKFORGE_DOMAIN=desk.example.org' >"$D/.env"
+run "$D" DOWNLOAD_FAIL=1 DESKFORGE_DOMAIN=ambient.example.org >"$TMP/ambient-standalone.out"
+grep -Fq 'https://desk.example.org/admin/' "$TMP/ambient-standalone.out"
+if grep -Fq 'ambient.example.org' "$TMP/ambient-standalone.out"; then exit 1; fi
+echo 'PASS .env domain overrides ambient environment'
 
 # Existing project labels preserve the original project and override order.
 D=$TMP/with-override
