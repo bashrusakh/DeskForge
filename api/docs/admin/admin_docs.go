@@ -6066,6 +6066,49 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "/admin/peer/status": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer status form payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerStatusForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/peer/update": {
             "post": {
                 "security": [
@@ -8671,6 +8714,17 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "admin.PeerStatusForm": {
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "integer"
+                }
+            }
+        },
         "admin.RegisterForm": {
             "type": "object",
             "required": [
@@ -9817,6 +9871,14 @@ const docTemplateadmin = `{
                 "hbbs_online": {
                     "description": "HbbsOnline is the registration's online state in the last complete\nHBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it\nis the device presence (see PeerPresenceAt), never API HTTP activity.",
                     "type": "boolean"
+                },
+                "hbbs_status": {
+                    "description": "HbbsStatus is the registration's enabled/disabled status from the last\nconfirmed HBBS answer: 0 enabled, 1 disabled, NULL unknown. It is the\nHBBS status marker (never API HTTP activity) and uses the same 0/1\nvalues as the loopback peer command boundary. It is not a permission by\nitself. A client must treat the status as unknown when this value is\nNULL or HbbsStatusAt is 0 (see HbbsStatusKnown).",
+                    "type": "integer"
+                },
+                "hbbs_status_at": {
+                    "description": "HbbsStatusAt is the unix second when HbbsStatus was last confirmed: the\nsnapshot instant when the sync confirmed the registration status, or\nthe read-back instant of the admin status endpoint. 0 means never\nconfirmed; HbbsStatus is then NULL as well.",
+                    "type": "integer"
                 },
                 "hostname": {
                     "type": "string"

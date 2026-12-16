@@ -425,6 +425,13 @@ definitions:
     required:
     - ids
     type: object
+  admin.PeerStatusForm:
+    properties:
+      row_id:
+        type: integer
+      status:
+        type: integer
+    type: object
   admin.RegisterForm:
     properties:
       confirm_password:
@@ -1236,6 +1243,22 @@ definitions:
           HBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it
           is the device presence (see PeerPresenceAt), never API HTTP activity.
         type: boolean
+      hbbs_status:
+        description: |-
+          HbbsStatus is the registration's enabled/disabled status from the last
+          confirmed HBBS answer: 0 enabled, 1 disabled, NULL unknown. It is the
+          HBBS status marker (never API HTTP activity) and uses the same 0/1
+          values as the loopback peer command boundary. It is not a permission by
+          itself. A client must treat the status as unknown when this value is
+          NULL or HbbsStatusAt is 0 (see HbbsStatusKnown).
+        type: integer
+      hbbs_status_at:
+        description: |-
+          HbbsStatusAt is the unix second when HbbsStatus was last confirmed: the
+          snapshot instant when the sync confirmed the registration status, or
+          the read-back instant of the admin status endpoint. 0 means never
+          confirmed; HbbsStatus is then NULL as well.
+        type: integer
       hostname:
         type: string
       id:
@@ -5458,6 +5481,32 @@ paths:
       summary: Get peer version data
       tags:
       - Peer
+  /admin/peer/status:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Peer status form payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.PeerStatusForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      tags:
+      - ""
   /admin/peer/update:
     post:
       consumes:
