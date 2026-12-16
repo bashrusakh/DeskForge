@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func TestProductSettingsRejectInvalidAndLockStandalone(t *testing.T) {
 	if !status[2].Locked || status[2].Source != "deployment" { t.Fatalf("standalone source lost: %+v", status[2]) }
 	encoded, err := json.Marshal(status)
 	if err != nil { t.Fatal(err) }
-	if string(encoded) == "" { t.Fatal("empty status") }
+	if strings.Contains(string(encoded), "must-not-be-exposed") { t.Fatal("secret leaked in product status") }
 	if err := db.Create(&model.ProductSetting{Name:"app.web-client", Value:`"invalid"`}).Error; err != nil { t.Fatal(err) }
 	if err := s.Apply(&cfg); err == nil { t.Fatal("invalid stored setting silently ignored") }
 	if cfg.Rustdesk.IdServer != baseline.Rustdesk.IdServer { t.Fatal("partial configuration applied") }

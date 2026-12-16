@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -72,6 +73,10 @@ func endpoint(optional bool, schemes ...string) func(string) error {
 		u, err := url.Parse(input)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 			return errors.New("invalid endpoint")
+		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 { return errors.New("invalid endpoint port") }
 		}
 		if len(schemes) == 0 {
 			if u.Path != "" || strings.Contains(v, "/") { return errors.New("expected host or host:port") }
