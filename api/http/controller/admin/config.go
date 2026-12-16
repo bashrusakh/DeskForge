@@ -163,3 +163,27 @@ func (co *Config) AdminConfig(c *gin.Context) {
 		"hello": hello,
 	})
 }
+
+
+// ProductSettings reports only explicitly supported product values, including
+// their active and desired sources. Infrastructure and secret settings are not
+// part of this contract. Mutations require the separate guarded apply flow.
+// @Tags ADMIN
+// @Summary Read product configuration and precedence
+// @Produce json
+// @Success 200 {object} response.Response
+// @Failure 503 {object} response.Response
+// @Router /admin/config/product_settings [get]
+// @Security token
+func (co *Config) ProductSettings(c *gin.Context) {
+	if service.RuntimeProductSettings == nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "product configuration is unavailable")
+		return
+	}
+	settings, err := service.RuntimeProductSettings.Status()
+	if err != nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to read product configuration")
+		return
+	}
+	response.Success(c, settings)
+}
