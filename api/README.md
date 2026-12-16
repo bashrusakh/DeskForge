@@ -431,7 +431,18 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **293** (see `DatabaseVersion` in `cmd/apimain.go`).
+The current schema is **294** (see `DatabaseVersion` in `cmd/apimain.go`).
+Migration 294 adds the access-policy tables `access_policies` (singleton row id 1;
+`unassigned` is `any`, `logged_in` or `admin_only`), `user_group_rules`
+(directional `from_group_id` -> `to_group_id` grant, unique per pair; the row's
+existence grants and there is no allow/deny flag) and
+`device_group_grants` (a `user` or `group` grantee of one device group, unique per
+group/type/id). It is a table addition only with no data transform, and it does not
+create the singleton row: an absent or empty `unassigned` value means uninitialized
+and fails closed (unassigned devices are denied) until a later package initializes it
+from the actual MUST_LOGIN value. Deleting a user group, device group or user does
+not cascade to its rules or grants; grant cleanup is owned by the later
+grant-management package.
 Migration 293 adds the HBBS registration status projection `peers.hbbs_status`
 (NULL unknown, 0 enabled, 1 disabled) and `peers.hbbs_status_at` (the unix
 second it was confirmed); it is an addition only with no data transform, and old
@@ -489,7 +500,12 @@ outside the sync until an operator resolves them, so a new projection row for
 the same device id can coexist with one.
 Unverified assignments are not permissions: ACL must also require a matched
 registration (`guid` non-NULL, `match_state` matched) before considering any assignment
-state, so a quarantined row is denied regardless. The admin peer list accepts
+state, so a quarantined row is denied regardless. Admission reloads the requester
+account and denies a missing or non-enabled one (`operator_missing`,
+`operator_disabled`), and denies a registration whose HBBS status projection is
+unknown (`target_status_unknown`): a fresh registration has a known status from its
+HBBS read, so only never-confirmed rows are affected and unknown is never read as
+enabled. The admin peer list accepts
 `match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL
 activation review is a later gated stage. Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds

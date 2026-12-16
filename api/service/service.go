@@ -16,6 +16,7 @@ type Service struct {
 	*AddressBookService
 	*TagService
 	*PeerService
+	*AccessService
 	*GroupService
 	*OauthService
 	*LoginLogService
