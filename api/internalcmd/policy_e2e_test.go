@@ -63,7 +63,7 @@ func startPolicyServer(t *testing.T) string {
 		t.Fatalf("listen: %v", err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	server := internalcmd.NewServer(&service.PeerService{}, nil)
+	server := internalcmd.NewServer(&service.PolicyHandler{}, nil)
 	go func() { _ = server.Serve(listener) }()
 	return listener.Addr().String()
 }

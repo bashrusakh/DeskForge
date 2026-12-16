@@ -64,6 +64,18 @@ device is unassigned: there is no owner whose registration continuity must be
 protected. It does not mean continuity may be reset for an owned device; an
 assigned or grouped matched row answers `{"managed":true}`.
 
+The same listener accepts `admission <guid> <operator-id> <route> <token>`:
+the same GUID form, a decimal operator id in `0..4294967295`, a reserved route
+(`punch`, `relay`, `local` or `switch`) and a session token of 1–256 printable
+ASCII non-space characters, or `-` for none. The answer is exactly
+`{"allow":true,"reason":"<code>"}` or `{"allow":false,"reason":"<code>"}` with
+the ACL reason codes, or `ERROR` when the decision is unavailable (database
+failure or the 2-second deadline; HBBS fails closed). A presented token must
+name an existing unexpired session of exactly the claimed operator; any failure
+denies with `session_invalid` and never falls back to anonymous. A claimed
+operator without a token and a token without a claimed operator are also
+denied. The route is reserved: it does not change the current matrix.
+
 ## Shared-session lists
 
 The admin and personal share-record list endpoints accept `sort_by=expires_at`

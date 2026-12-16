@@ -200,6 +200,12 @@ const (
 	AccessReasonRegistrationQuarantined AccessReason = "registration_quarantined"
 	AccessReasonRegistrationGone        AccessReason = "registration_gone"
 	AccessReasonEvaluationError         AccessReason = "evaluation_error"
+	// AccessReasonSessionInvalid denies an admission whose session claim
+	// cannot be trusted: a token that is missing, unknown, revoked, expired or
+	// owned by another account, a claimed operator without a token, or a
+	// presented token without a claimed operator. Admission never falls back
+	// to anonymous after a failed session check.
+	AccessReasonSessionInvalid AccessReason = "session_invalid"
 )
 
 // AccessDecision is one ACL verdict. Allow false is a denial even when Reason
