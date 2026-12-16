@@ -26,7 +26,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { ref, reactive, nextTick } from 'vue'
+import { ref, reactive, toRefs, nextTick } from 'vue'
 import axios from 'axios'
 import { preparePresetDraft } from '../src/views/custom-client/builderDraft.mjs'
 
@@ -330,10 +330,11 @@ function customClientFixture (apis) {
   return context
 }
 
-// src/components/dashboard/ServerHealth.vue — the dashboard/health poll.
-const serverHealthSource = readSource('../src/components/dashboard/ServerHealth.vue')
-const serverHealthSlice = between(serverHealthSource,
-  '    const REFRESH_SECONDS = 15', '\n    onMounted(() => {')
+// The dashboard poll now lives in a composable; relay formatting is separate.
+const serverHealthSource = readSource('../src/components/dashboard/useServerHealth.js')
+const serverHealthSlice = serverHealthSource.replace(/^import .*\n/gm, '').replace('export function ', 'function ')
+const relayActivitySource = readSource('../src/components/dashboard/RelayActivity.vue')
+const relayFormattingSlice = between(relayActivitySource, '    const fmtDuration', '\n    return {\n      ...toRefs')
 const dashboardStateSource = readSource('../src/utils/dashboardState.js')
 const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateSource).toString('base64'))
 
@@ -343,10 +344,24 @@ const dashboardTranslate = (key, params = {}) => (dashboardEnglish[key]?.One || 
 
 function serverHealthFixture (fetchHealth) {
   const { calls, console } = makeConsole()
-  const context = { ref, console, calls, T: dashboardTranslate, fetchHealth, knownNumber }
+  const hooks = {}
+  const timers = new Map()
+  let timerId = 0
+  const context = {
+    reactive, toRefs, console, calls, T: dashboardTranslate, fetchHealth, knownNumber,
+    onMounted: fn => { hooks.mounted = fn },
+    onUnmounted: fn => { hooks.unmounted = fn },
+    onActivated: fn => { hooks.activated = fn },
+    onDeactivated: fn => { hooks.deactivated = fn },
+    setInterval: fn => { timers.set(++timerId, fn); return timerId },
+    clearInterval: id => { timers.delete(id) },
+  }
   vm.createContext(context)
-  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load, idOnline, relayOnline, idPort, relayPort, activeConnections, totalBW, singleBW, limitSpeed, currentTotalKbps, currentPeakKbps, usage, extraCount, loading, hasSettled, error, fmtDuration, fmtTotal, fmtSpeed };', context)
-  return context
+  // Expose the real load method and state for the existing runtime assertions.
+  const source = serverHealthSlice.replace('return { state, refreshNow }', 'return { state, refreshNow, load }')
+  vm.runInContext(source + '\n' + relayFormattingSlice + '\n' +
+    'const health = useServerHealth(); globalThis.api = { ...toRefs(health.state), load: health.load, fmtDuration, fmtTotal, fmtSpeed };', context)
+  return Object.assign(context, { hooks, timers })
 }
 
 // src/views/index/index.vue — the dashboard stats / login-log load.
@@ -584,7 +599,7 @@ test('server health preserves measured zero, clears a failed snapshot, and preve
   const pending = ctx.api.load()
   await ctx.api.load()
   assert.equal(calls, 1)
-  finish({ data: { id_server: { online: true }, active_connections: 0, usage: [] } })
+  finish({ code: 0, data: { id_server: { online: true }, active_connections: 0, usage: [] } })
   await pending
   assert.equal(ctx.api.idOnline.value, true)
   assert.equal(ctx.api.activeConnections.value, 0)
@@ -622,7 +637,7 @@ test('server health keeps the visible snapshot during refresh and the failure st
     active_connections: 2, total_bandwidth: 100, single_bandwidth: 10, limit_speed: 4,
     current_total_kbps: 5, current_peak_kbps: 3, usage: [{ ip: 'example' }],
   }
-  finish({ data })
+  finish({ code: 0, data })
   await first
   assert.equal(api.hasSettled.value, true)
   const keys = ['idOnline', 'relayOnline', 'idPort', 'relayPort', 'activeConnections', 'totalBW',
@@ -643,7 +658,7 @@ test('server health keeps the visible snapshot during refresh and the failure st
   const retry = api.load()
   assert.equal(api.error.value, true)
   assert.equal(api.hasSettled.value, true)
-  finish({ data: { id_server: { online: false }, active_connections: 0, usage: [] } })
+  finish({ code: 0, data: { id_server: { online: false }, active_connections: 0, usage: [] } })
   await retry
   assert.equal(api.error.value, false)
   assert.equal(api.idOnline.value, false)
@@ -653,12 +668,89 @@ test('server health keeps the visible snapshot during refresh and the failure st
 })
 
 test('server health does not mask or unmount the relay metrics during polling', () => {
-  const template = serverHealthSource.split('<script>')[0]
+  const template = relayActivitySource.split('<script>')[0]
   assert.doesNotMatch(template, /v-loading/)
   assert.doesNotMatch(template, /v-if="loading"|v-else-if="loading"/)
   assert.match(template, /v-else-if="!hasSettled"/)
   assert.match(template, /v-if="error"/)
   assert.match(template, /class="sessions-bw-row"/)
+})
+
+test('health distinguishes API gateway failure, auth database failure and unknown responses, then recovers', async () => {
+  let response = { code: 0, data: { id_server: { online: true }, relay_server: { online: true }, database: { online: true } } }
+  let failure
+  const ctx = serverHealthFixture(async () => {
+    if (failure) throw failure
+    return response
+  })
+  const api = ctx.api
+  await api.load()
+  assert.equal(api.apiOnline.value, true)
+  assert.equal(api.databaseOnline.value, true)
+  const httpError = (status, data) => new axios.AxiosError('HTTP failure', 'ERR_BAD_RESPONSE', {}, {}, { status, data })
+  for (const status of [502, 503, 504]) {
+    failure = httpError(status, '<html>gateway unavailable</html>')
+    await api.load()
+    assert.equal(api.apiOnline.value, false)
+    assert.equal(api.databaseOnline.value, null)
+    assert.equal(api.idOnline.value, null)
+    assert.equal(api.relayOnline.value, null)
+  }
+  failure = new axios.AxiosError('Network Error', 'ERR_NETWORK')
+  await api.load()
+  assert.equal(api.apiOnline.value, false)
+  failure = httpError(503, { code: 503, message: 'AuthDatabaseUnavailable', data: null })
+  await api.load()
+  assert.equal(api.apiOnline.value, true)
+  assert.equal(api.databaseOnline.value, false)
+  assert.equal(api.idOnline.value, null)
+  assert.equal(api.error.value, true)
+  for (const err of [httpError(401, {}), httpError(403, {}), httpError(500, {}), new axios.AxiosError('canceled', 'ERR_CANCELED')]) {
+    failure = err
+    await api.load()
+    assert.equal(api.apiOnline.value, null)
+    assert.equal(api.databaseOnline.value, null)
+  }
+  failure = undefined
+  response = { code: 0, data: { database: { online: false } } }
+  await api.load()
+  assert.equal(api.apiOnline.value, true)
+  assert.equal(api.databaseOnline.value, false)
+  response = { code: 0, data: { id_server: { online: true }, relay_server: { online: true }, database: { online: true } } }
+  await api.load()
+  assert.equal(api.databaseOnline.value, true)
+  assert.equal(api.error.value, false)
+  response = { code: 0, data: {} }
+  await api.load()
+  assert.equal(api.databaseOnline.value, null)
+  response = { code: 1, data: {} }
+  await api.load()
+  assert.equal(api.apiOnline.value, null)
+})
+
+test('dashboard health starts one timer, stops on deactivation and resumes on activation', async () => {
+  let requests = 0
+  const ctx = serverHealthFixture(async () => {
+    requests++
+    return { code: 0, data: {} }
+  })
+  const flush = async () => { await Promise.resolve(); await Promise.resolve() }
+  ctx.hooks.mounted()
+  ctx.hooks.activated()
+  await flush()
+  assert.equal(requests, 1)
+  assert.equal(ctx.timers.size, 1)
+  for (let i = 0; i < 15; i++) [...ctx.timers.values()][0]()
+  await flush()
+  assert.equal(requests, 2)
+  ctx.hooks.deactivated()
+  assert.equal(ctx.timers.size, 0)
+  ctx.hooks.activated()
+  await flush()
+  assert.equal(requests, 3)
+  assert.equal(ctx.timers.size, 1)
+  ctx.hooks.unmounted()
+  assert.equal(ctx.timers.size, 0)
 })
 
 test('the dashboard load failure does not log the raw axios error', async () => {

@@ -1726,6 +1726,21 @@
   "DashboardViewHistory": {
     "One": "View history"
   },
+  "DashboardHealthReachable": {
+    "One": "Reachable"
+  },
+  "DashboardHealthUnreachable": {
+    "One": "Unreachable"
+  },
+  "DashboardHealthDatabase": {
+    "One": "DB"
+  },
+  "DashboardHealthApiHelp": {
+    "One": "Reachability from this browser via the authenticated health request."
+  },
+  "DashboardHealthDatabaseHelp": {
+    "One": "Availability of the configured API database, including authentication queries."
+  },
   "DashboardServerHealth": {
     "One": "Server health"
   },
