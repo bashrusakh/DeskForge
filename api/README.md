@@ -228,6 +228,8 @@ malformed JSON or `confirm != true` keeps the legacy HTTP 200 error envelope.
 
 Dispatch sends only `ref` and required `inputs`. It uses GitHub API `2026-03-10`
 for the HTTP 200 run-details response; other requests use `2022-11-28`.
+The dispatch payload uses authenticated DFP1 only; decryption belongs to the
+client workflow. There is no server-side payload callback or legacy envelope decoder.
 Run identity comes from the response, not list order. Provider dispatch can
 succeed while the local `pending → building` write fails; the two are not atomic.
 
@@ -246,6 +248,11 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 292 removes the unused `github_build_configs.workflow_filename` column.
+The migration is idempotent and does not rewrite build history.
+The persisted `branch` selector and build provenance remain in use. The retired
+`app.api-base` YAML setting is ignored; branding asset URLs use the public API origin.
 
 The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
 Schema 291 adds the durable completion marker for the one-time credential migration.

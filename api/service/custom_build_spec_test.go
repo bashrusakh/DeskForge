@@ -635,9 +635,9 @@ func TestAndroidAppIDIsTypedAndroidOnlyAndRequiredBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncryptPayload() error = %v", err)
 	}
-	decrypted, err := (&GithubBuildConfigService{}).DecryptPayload("android-contract-key", encrypted)
+	decrypted, err := decryptTestPayload(encrypted, "android-contract-key")
 	if err != nil {
-		t.Fatalf("DecryptPayload() error = %v", err)
+		t.Fatalf("decryptTestPayload() error = %v", err)
 	}
 	if decrypted["android_app_id"] != "com.example.rustqs" {
 		t.Fatalf("DFP1 android_app_id = %#v, want typed package identifier", decrypted["android_app_id"])

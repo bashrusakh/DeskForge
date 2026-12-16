@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -188,9 +189,9 @@ func TestEncryptPayloadAuthenticatesNewEnvelopeBeforeDecrypting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncryptPayload() error = %v", err)
 	}
-	decoded, err := svc.DecryptPayload("payload-key", encoded)
+	decoded, err := decryptTestPayload(encoded, "payload-key")
 	if err != nil || decoded["version"] != "1.2.3" {
-		t.Fatalf("DecryptPayload() = %#v, %v", decoded, err)
+		t.Fatalf("decryptTestPayload() = %#v, %v", decoded, err)
 	}
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
@@ -200,34 +201,37 @@ func TestEncryptPayloadAuthenticatesNewEnvelopeBeforeDecrypting(t *testing.T) {
 		t.Run(fmt.Sprintf("tamper-%d", index), func(t *testing.T) {
 			mutated := append([]byte(nil), raw...)
 			mutated[index] ^= 0x01
-			if _, err := svc.DecryptPayload("payload-key", base64.StdEncoding.EncodeToString(mutated)); err == nil {
-				t.Fatal("DecryptPayload() accepted a tampered authenticated envelope")
+			if _, err := decryptTestPayload(base64.StdEncoding.EncodeToString(mutated), "payload-key"); err == nil {
+				t.Fatal("decryptTestPayload() accepted a tampered authenticated envelope")
 			}
 		})
 	}
 }
 
-func TestDecryptPayloadReadsLegacySaltedPayload(t *testing.T) {
-	const passphrase = "legacy-payload-key"
-	plaintext := []byte(`{"version":"1.2.3","server":"id.example:21116"}`)
-	salt := []byte("12345678")
-	derived := pbkdf2.Key([]byte(passphrase), salt, legacyPayloadPBKDF2Iters, 48, sha256.New)
-	padded := append(append([]byte(nil), plaintext...), bytes.Repeat([]byte{byte(aes.BlockSize - len(plaintext)%aes.BlockSize)}, aes.BlockSize-len(plaintext)%aes.BlockSize)...)
-	block, err := aes.NewCipher(derived[:32])
-	if err != nil {
-		t.Fatalf("create legacy cipher: %v", err)
+func TestDFP1KnownAnswer(t *testing.T) {
+	// Independent vector generated with Python hashlib.pbkdf2_hmac,
+	// cryptography AES-CBC/PKCS7 and hmac.digest (SHA-256).
+	const passphrase = "dfp1-test-key"
+	const plaintext = `{"server":"id.example","version":"1.2.3"}`
+	const expected = "REZQMQABAgMEBQYHCAkKCwwNDg9sDZfgb59mMNlCUQht30W2sirOOow61ecBq3o9THBtVtoALpRFFCQ/y0DdIbgyvHZGSWP31pzB62BbIc+Xt8AkYmWAHb+Fsr6h9xU34+4JGA=="
+	salt := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+	encoded, err := encodePayloadEnvelope(passphrase, []byte(plaintext), salt)
+	if err != nil || encoded != expected {
+		t.Fatalf("DFP1 encode = %q, %v; want independent vector", encoded, err)
 	}
-	ciphertext := make([]byte, len(padded))
-	cipher.NewCBCEncrypter(block, derived[32:48]).CryptBlocks(ciphertext, padded)
-	raw := append([]byte("Salted__"), salt...)
-	raw = append(raw, ciphertext...)
+	decoded, err := decryptTestPayload(expected, passphrase)
+	if err != nil || len(decoded) != 2 || decoded["server"] != "id.example" || decoded["version"] != "1.2.3" {
+		t.Fatalf("DFP1 decode = %#v, %v; want vector plaintext", decoded, err)
+	}
+}
 
-	decoded, err := (&GithubBuildConfigService{}).DecryptPayload(passphrase, base64.StdEncoding.EncodeToString(raw))
-	if err != nil {
-		t.Fatalf("DecryptPayload() legacy Salted__ error = %v", err)
-	}
-	if decoded["version"] != "1.2.3" || decoded["server"] != "id.example:21116" {
-		t.Fatalf("legacy Salted__ payload = %#v", decoded)
+func TestDecryptTestPayloadRejectsLegacySaltedEnvelope(t *testing.T) {
+	// Legacy AES-CBC payloads used an OpenSSL-style "Salted__" header with an
+	// 8-byte salt; the DFP1 consumer must reject that envelope format.
+	legacy := append([]byte("Salted__"), make([]byte, 8+aes.BlockSize)...)
+	_, err := decryptTestPayload(base64.StdEncoding.EncodeToString(legacy), "payload-key")
+	if err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("decryptTestPayload() legacy Salted__ error = %v, want unsupported envelope rejection", err)
 	}
 }
 
@@ -453,8 +457,63 @@ func TestReleaseAssetPayloadRejectsMalformedResolvedRepository(t *testing.T) {
 	}
 }
 
+// decryptTestPayload models the workflow-side DFP1 consumer for dispatch assertions.
 func decryptTestPayload(encoded, passphrase string) (map[string]any, error) {
-	return (&GithubBuildConfigService{}).DecryptPayload(passphrase, encoded)
+	if passphrase == "" {
+		return nil, errors.New("encryption passphrase is empty")
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, errors.New("encrypted payload has invalid base64")
+	}
+	if len(raw) < len(payloadEnvelopeMagic) || string(raw[:len(payloadEnvelopeMagic)]) != payloadEnvelopeMagic {
+		return nil, errors.New("encrypted payload envelope version is unsupported")
+	}
+	if len(raw) <= len(payloadEnvelopeMagic)+payloadSaltSize+payloadMACSize {
+		return nil, errors.New("encrypted payload envelope is truncated")
+	}
+	ciphertextEnd := len(raw) - payloadMACSize
+	ciphertext := raw[len(payloadEnvelopeMagic)+payloadSaltSize : ciphertextEnd]
+	if len(ciphertext) == 0 || len(ciphertext)%aes.BlockSize != 0 {
+		return nil, errors.New("encrypted payload ciphertext is invalid")
+	}
+	derived := pbkdf2.Key([]byte(passphrase), raw[len(payloadEnvelopeMagic):len(payloadEnvelopeMagic)+payloadSaltSize], payloadPBKDF2Iterations, payloadDerivedKeySize, sha256.New)
+	mac := hmac.New(sha256.New, derived[48:])
+	_, _ = mac.Write(raw[:ciphertextEnd])
+	if !hmac.Equal(mac.Sum(nil), raw[ciphertextEnd:]) {
+		return nil, errors.New("encrypted payload authentication failed")
+	}
+	plain, err := decryptPayloadCBC(derived[:32], derived[32:48], ciphertext)
+	if err != nil {
+		return nil, err
+	}
+	var data map[string]any
+	if err := json.Unmarshal(plain, &data); err != nil {
+		return nil, fmt.Errorf("decode encrypted payload JSON: %w", err)
+	}
+	return data, nil
+}
+
+func decryptPayloadCBC(key, iv, ciphertext []byte) ([]byte, error) {
+	if len(ciphertext) == 0 || len(ciphertext)%aes.BlockSize != 0 {
+		return nil, errors.New("encrypted payload ciphertext is invalid")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	plain := make([]byte, len(ciphertext))
+	cipher.NewCBCDecrypter(block, iv).CryptBlocks(plain, ciphertext)
+	padding := int(plain[len(plain)-1])
+	if padding == 0 || padding > aes.BlockSize || padding > len(plain) {
+		return nil, errors.New("encrypted payload padding is invalid")
+	}
+	for _, value := range plain[len(plain)-padding:] {
+		if int(value) != padding {
+			return nil, errors.New("encrypted payload padding is invalid")
+		}
+	}
+	return plain[:len(plain)-padding], nil
 }
 
 func TestDispatchBuildRejectsMissingWorkflowSelector(t *testing.T) {
@@ -918,9 +977,9 @@ func TestGithubRESTSuccessPathsUseExpectedStatusBeforeDecode(t *testing.T) {
 
 	s := &GithubBuildConfigService{}
 	cfg := githubConfig()
-	status, conclusion, err := s.RunStatus(context.Background(), cfg, 7)
-	if err != nil || status != "in_progress" || conclusion != "" {
-		t.Fatalf("RunStatus() = %q, %q, %v", status, conclusion, err)
+	details, err := s.RunStatusDetails(context.Background(), cfg, 7)
+	if err != nil || details.Status != "in_progress" || details.Conclusion != "" {
+		t.Fatalf("RunStatusDetails() = %#v, %v", details, err)
 	}
 	artifact, err := s.DownloadArtifact(context.Background(), cfg, 7, 0, "artifact")
 	if err != nil {
@@ -1000,7 +1059,7 @@ func TestGithubEndpointErrorsRemainTypedAcrossCallers(t *testing.T) {
 	}
 	endpoints := []endpointCase{
 		{name: "run status", call: func(s *GithubBuildConfigService, c *model.GithubBuildConfig) error {
-			_, _, err := s.RunStatus(context.Background(), c, 7)
+			_, err := s.RunStatusDetails(context.Background(), c, 7)
 			return err
 		}},
 		{name: "artifact list", call: func(s *GithubBuildConfigService, c *model.GithubBuildConfig) error {

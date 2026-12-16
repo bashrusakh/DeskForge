@@ -178,16 +178,6 @@ func (s *GithubBuildConfigService) ApproveWorkflowTag(tag string) (*model.Github
 	return config, nil
 }
 
-// ApproveWorkflowRef is retained as an internal compatibility wrapper for
-// callers that already hold the full provider selector. HTTP clients use the
-// label-only ApproveWorkflowTag contract instead.
-func (s *GithubBuildConfigService) ApproveWorkflowRef(selector string) (*model.GithubBuildConfig, error) {
-	if !strings.HasPrefix(strings.TrimSpace(selector), "refs/tags/") {
-		return nil, &WorkflowRefApprovalError{Reason: "only provider-derived tag selectors may be approved"}
-	}
-	return s.ApproveWorkflowTag(strings.TrimPrefix(strings.TrimSpace(selector), "refs/tags/"))
-}
-
 // workflowDispatchTagSelector converts the approved fully-qualified tag ref to
 // the short selector required by GitHub's workflow_dispatch REST contract.
 // GitHub does not accept a raw commit SHA here. Production dispatch therefore
@@ -1019,25 +1009,6 @@ func githubTagGlobMatches(pattern, value string) bool {
 		return matched
 	}
 	return match(0, 0)
-}
-
-func githubTagNamePatternMatches(operator, pattern, tag string) bool {
-	if !validGithubTagNamePattern(operator, pattern) {
-		return false
-	}
-	switch operator {
-	case "starts_with":
-		return strings.HasPrefix(tag, pattern)
-	case "ends_with":
-		return strings.HasSuffix(tag, pattern)
-	case "contains":
-		return strings.Contains(tag, pattern)
-	case "regex":
-		re, _ := regexp.Compile(pattern)
-		return re.MatchString(tag)
-	default:
-		return false
-	}
 }
 
 func validGithubTagNamePattern(operator, pattern string) bool {

@@ -387,6 +387,104 @@ func runStartupGate(t *testing.T, seed func(*gorm.DB)) error {
 	return DatabaseAutoUpdate()
 }
 
+func TestDatabaseAutoUpdateRemovesRetiredWorkflowFilename(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		startVersion    uint
+		hasLegacyColumn bool
+	}{
+		{"from-288-legacy-column", 288, true},
+		{"from-288-already-absent", 288, false},
+		{"from-289-legacy-column", 289, true},
+		{"from-290-legacy-column", 290, true},
+		{"from-291-legacy-column", 291, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var db *gorm.DB
+			err := runStartupGate(t, func(seeded *gorm.DB) {
+				db = seeded
+				if err := db.AutoMigrate(&model.Version{}, &model.GithubBuildConfig{}, &model.CustomBuild{}); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Create(&model.Version{Version: tc.startVersion}).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Exec("INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, workflow_ref_provider_verified, workflow_ref_approval_sha, token, payload_key) VALUES (1, ?, ?, ?, ?, ?, ?, ?)", "owner/repo", "refs/tags/workflow-v1.3.9", true, true, strings.Repeat("a", 40), "stored-token", "stored-key").Error; err != nil {
+					t.Fatal(err)
+				}
+				if tc.hasLegacyColumn {
+					if err := db.Exec("ALTER TABLE github_build_configs ADD COLUMN workflow_filename varchar(128) NOT NULL DEFAULT 'legacy.yml'").Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := db.Session(&gorm.Session{SkipHooks: true}).Create(&model.CustomBuild{UserId: 1, Name: "history", GithubRunId: 42, GithubWorkflow: "rustqs-windows.yml", GithubRef: strings.Repeat("a", 40), WorkflowSelector: "refs/tags/workflow-v1.3.9"}).Error; err != nil {
+					t.Fatal(err)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if db.Migrator().HasColumn(&model.GithubBuildConfig{}, "workflow_filename") {
+				t.Fatal("retired workflow_filename remains after upgrade")
+			}
+			var cfg model.GithubBuildConfig
+			if err := db.Session(&gorm.Session{SkipHooks: true}).First(&cfg, 1).Error; err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Repo != "owner/repo" || cfg.Branch != "refs/tags/workflow-v1.3.9" || !cfg.WorkflowRefApproved || !cfg.WorkflowRefProviderVerified || cfg.WorkflowRefApprovalSHA != strings.Repeat("a", 40) || cfg.Token != "stored-token" || cfg.PayloadKey != "stored-key" {
+				t.Fatal("provider configuration changed during migration")
+			}
+			var build model.CustomBuild
+			if err := db.Session(&gorm.Session{SkipHooks: true}).First(&build).Error; err != nil {
+				t.Fatal(err)
+			}
+			if build.GithubRunId != 42 || build.GithubWorkflow != "rustqs-windows.yml" || build.GithubRef != strings.Repeat("a", 40) || build.WorkflowSelector != "refs/tags/workflow-v1.3.9" {
+				t.Fatal("build provenance changed during migration")
+			}
+			var latest model.Version
+			if err := db.Last(&latest).Error; err != nil || latest.Version != DatabaseVersion {
+				t.Fatalf("latest schema = %d, error = %v", latest.Version, err)
+			}
+			if err := DatabaseAutoUpdate(); err != nil {
+				t.Fatalf("repeat startup: %v", err)
+			}
+			var count int64
+			if err := db.Model(&model.Version{}).Count(&count).Error; err != nil || count != 2 {
+				t.Fatalf("version records = %d, error = %v; want 2", count, err)
+			}
+		})
+	}
+}
+
+func TestMigrateSchemaAndRecordVersionFailsOnRetiredColumnDrop(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.GithubBuildConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Version{Version: 288}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("ALTER TABLE github_build_configs ADD COLUMN workflow_filename varchar(128)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE INDEX legacy_workflow_filename_idx ON github_build_configs (workflow_filename)").Error; err != nil {
+		t.Fatal(err)
+	}
+	err = migrateSchemaAndRecordVersion(db, DatabaseVersion, func(db *gorm.DB) error {
+		return db.AutoMigrate(&model.GithubBuildConfig{})
+	})
+	if err == nil || !strings.Contains(err.Error(), "drop retired builder workflow filename") {
+		t.Fatalf("expected column drop failure, got %v", err)
+	}
+	var latest model.Version
+	if err := db.Last(&latest).Error; err != nil || latest.Version != 288 {
+		t.Fatalf("failed migration recorded schema %d, error = %v", latest.Version, err)
+	}
+}
+
 // seedLegacyCustomJSON inserts one plaintext custom_json row the way a legacy
 // install would carry it: hooks skipped so the boundary/encryption layer does
 // not rewrite or reject the stored value before the preflight can inspect it.
@@ -579,11 +677,11 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 		global.Logger, global.Config.App.RequireAdminMFA = oldLogger, oldPolicy
 	})
 	for _, tc := range []struct {
-		name string
-		required bool
-		key string
+		name          string
+		required      bool
+		key           string
 		policyWarning bool
-		keyWarning bool
+		keyWarning    bool
 	}{
 		{"fresh default", false, "", true, true},
 		{"optional with key", false, "test-secret", true, false},
@@ -597,8 +695,8 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 			global.Logger.SetOutput(&output)
 			global.Logger.SetFormatter(&nested.Formatter{
 				TimestampFormat: "[2006-01-02 15:04:05]",
-				NoColors: true,
-				NoFieldsColors: true,
+				NoColors:        true,
+				NoFieldsColors:  true,
 			})
 			global.Config.App.RequireAdminMFA = tc.required
 			logMFAPolicy()
