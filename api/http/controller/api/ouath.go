@@ -162,10 +162,7 @@ func (o *Oauth) OidcAuthQuery(c *gin.Context) {
 // @Success 200 {string} string "Rendered OAuth success or failure HTML page"
 // @Success 302 {string} string "Redirect to the admin OAuth binding or app route"
 // @Header 302 {string} Location "Admin OAuth binding or app redirect target"
-// @Router /oauth/callback [get]
-// @Router /oauth/login [get]
 // @Router /oidc/callback [get]
-// @Router /oidc/login [get]
 func (o *Oauth) OauthCallback(c *gin.Context) {
 	state := c.Query("state")
 	if state == "" {
@@ -310,7 +307,6 @@ type MessageParams struct {
 // @Param title query string false "Localized title message ID"
 // @Param msg query string false "Localized body message ID"
 // @Success 200 {string} string "JavaScript response"
-// @Router /oauth/msg [get]
 // @Router /oidc/msg [get]
 func (o *Oauth) Message(c *gin.Context) {
 	mp := &MessageParams{}

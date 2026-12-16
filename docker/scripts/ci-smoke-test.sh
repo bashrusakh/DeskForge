@@ -57,7 +57,7 @@ docker exec "$proxy" sh -ec '
   test -s /app/resources/swagger/LICENSE
   test -s /app/resources/swagger/NOTICE
 '
-docker exec "$proxy" curl -fsS http://127.0.0.1:21114/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths | has("/user/info")) and (.paths | has("/admin/config/all") | not)' >/dev/null
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths["/currentUser"] | has("post")) and (.paths | has("/user/info") | not) and (.paths | has("/admin/config/all") | not)' >/dev/null
 docker exec "$proxy" curl -fsS http://127.0.0.1:21114/admin/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths | has("/admin/config/all"))' >/dev/null
 docker exec "$standalone" sh -ec '
   curl -fsS -D /tmp/headers -o /dev/null http://127.0.0.1/admin/

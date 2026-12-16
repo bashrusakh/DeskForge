@@ -502,6 +502,7 @@ during upgrades.
   `/data/id_ed25519.pub`.
 - Configure OAuth/OIDC providers in the admin panel. The historical
   `RUSTDESK_API_OAUTH_*` environment entries are not supported.
+  See [OAuth redirect compatibility](#oauth-redirect-compatibility) before upgrading.
 - Redis/cache environment settings were not loaded by the bundled YAML
   configuration and are not advertised as deployment options. This does not
   remove existing custom YAML configuration support.
@@ -514,3 +515,17 @@ during upgrades.
   values. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` also supplies the public HTTP(S)
   origin used by the build runner to fetch branding assets; it must be reachable by that
   runner and has no operational-address fallback.
+
+### OAuth redirect compatibility
+
+Register `<public API origin>/api/oidc/callback` as the redirect URI at each
+external identity provider. DeskForge already generates this canonical URI
+from its API server setting for login and account binding. Before upgrading,
+check the provider's allowed redirect URIs and reverse-proxy rules, add the
+canonical URI if necessary, and verify login and account binding with a test
+account. Remove obsolete entries after verifying the canonical flow.
+
+The obsolete `/api/oauth/callback`, `/api/oauth/login` and `/api/oidc/login`
+callback aliases and `/api/oauth/msg` message alias are no longer served.
+Restart any in-progress login after upgrading. The message script is served at
+`/api/oidc/msg`; admin OAuth provider management and binding routes are unchanged.

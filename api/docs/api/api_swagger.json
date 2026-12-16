@@ -910,110 +910,6 @@
                 }
             }
         },
-        "/oauth/callback": {
-            "get": {
-                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
-                "produces": [
-                    "text/html"
-                ],
-                "tags": [
-                    "Oauth"
-                ],
-                "summary": "Handle the OIDC provider callback",
-                "responses": {
-                    "200": {
-                        "description": "Rendered OAuth success or failure HTML page",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    "302": {
-                        "description": "Redirect to the admin OAuth binding or app route",
-                        "schema": {
-                            "type": "string"
-                        },
-                        "headers": {
-                            "Location": {
-                                "type": "string",
-                                "description": "Admin OAuth binding or app redirect target"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/oauth/login": {
-            "get": {
-                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
-                "produces": [
-                    "text/html"
-                ],
-                "tags": [
-                    "Oauth"
-                ],
-                "summary": "Handle the OIDC provider callback",
-                "responses": {
-                    "200": {
-                        "description": "Rendered OAuth success or failure HTML page",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    "302": {
-                        "description": "Redirect to the admin OAuth binding or app route",
-                        "schema": {
-                            "type": "string"
-                        },
-                        "headers": {
-                            "Location": {
-                                "type": "string",
-                                "description": "Admin OAuth binding or app redirect target"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/oauth/msg": {
-            "get": {
-                "description": "Returns JavaScript with localized title and message assignments when the corresponding query parameters are supplied.",
-                "produces": [
-                    "application/javascript"
-                ],
-                "tags": [
-                    "Oauth"
-                ],
-                "summary": "Get localized OAuth message script",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Localization language",
-                        "name": "lang",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Localized title message ID",
-                        "name": "title",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Localized body message ID",
-                        "name": "msg",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "JavaScript response",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                }
-            }
-        },
         "/oidc/auth": {
             "post": {
                 "description": "Starts OIDC authorization and returns the provider URL with the state code used by the follow-up query.",
@@ -1073,38 +969,6 @@
             }
         },
         "/oidc/callback": {
-            "get": {
-                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
-                "produces": [
-                    "text/html"
-                ],
-                "tags": [
-                    "Oauth"
-                ],
-                "summary": "Handle the OIDC provider callback",
-                "responses": {
-                    "200": {
-                        "description": "Rendered OAuth success or failure HTML page",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    "302": {
-                        "description": "Redirect to the admin OAuth binding or app route",
-                        "schema": {
-                            "type": "string"
-                        },
-                        "headers": {
-                            "Location": {
-                                "type": "string",
-                                "description": "Admin OAuth binding or app redirect target"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/oidc/login": {
             "get": {
                 "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
                 "produces": [
@@ -1268,40 +1132,6 @@
                 }
             }
         },
-        "/server-config-v2": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Returns the ID server and public key for the authenticated web-client request.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "WEBCLIENT_V2"
-                ],
-                "summary": "Get web-client server configuration v2",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    }
-                }
-            }
-        },
         "/shared-peer": {
             "post": {
                 "description": "peer",
@@ -1391,40 +1221,6 @@
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/response.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/user/info": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Returns the authenticated user for Rust client API requests.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "User"
-                ],
-                "summary": "Get the current Rust client user",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/api.UserPayload"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
                         }
                     }
                 }

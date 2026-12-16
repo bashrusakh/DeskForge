@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
 
 
-def verify(browser, prefix, operation, scheme, header, value):
+def verify(browser, prefix, operation, method, scheme, header, value):
     page = browser.new_page()
     external = []
     errors = []
@@ -29,12 +29,12 @@ def verify(browser, prefix, operation, scheme, header, value):
         page.wait_for_function("window.ui && window.ui.specSelectors.specJson().get('swagger') === '2.0'")
         # Swagger UI virtualizes operation lists with >=150 items; filter
         # through the real UI before locating an operation outside the viewport.
-        assert page.evaluate("(path) => window.ui.specSelectors.specJson().hasIn(['paths', path, 'get'])", operation)
+        assert page.evaluate("([path, method]) => window.ui.specSelectors.specJson().hasIn(['paths', path, method])", [operation, method])
         page.get_by_placeholder("Filter by tag or path").fill(operation)
         # The upstream input debounces changes by 250ms. Wait for the
         # filter to reach the layout store before interacting with the DOM.
         page.wait_for_function("(path) => window.ui.layoutSelectors.currentFilter() === path", arg=operation)
-        block = page.locator(".opblock-get").filter(
+        block = page.locator(f".opblock-{method}").filter(
             has=page.locator(f'.opblock-summary-path[data-path="{operation}"]')
         )
         expect(block).to_have_count(1)
@@ -46,6 +46,7 @@ def verify(browser, prefix, operation, scheme, header, value):
         block.get_by_role("button", name="Try it out").click()
         with page.expect_request(lambda request: request.url == BASE + "/api" + operation) as request:
             block.get_by_role("button", name="Execute", exact=True).click()
+        assert request.value.method == method.upper(), request.value.method
         assert request.value.headers.get(header) == value, request.value.headers
         expect(block.locator(".live-responses-table")).to_be_visible()
         assert not external, external
@@ -59,7 +60,7 @@ with sync_playwright() as playwright:
     channel = os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL")
     browser = playwright.chromium.launch(channel=channel or None)
     try:
-        verify(browser, "/swagger", "/user/info", "BearerAuth", "authorization", "Bearer test-token")
-        verify(browser, "/admin/swagger", "/admin/config/all", "token", "api-token", "test-token")
+        verify(browser, "/swagger", "/currentUser", "post", "BearerAuth", "authorization", "Bearer test-token")
+        verify(browser, "/admin/swagger", "/admin/config/all", "get", "token", "api-token", "test-token")
     finally:
         browser.close()

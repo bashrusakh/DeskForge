@@ -64,6 +64,23 @@ the generated `api/docs/**`; regenerate it when they change.
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
 | `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
 
+### Native and web-client compatibility
+
+The native current-user endpoint is `POST /api/currentUser` (Bearer token),
+including for RustDesk 1.2.3. The web client uses authenticated
+`POST /api/server-config`, which returns `id_server`, `key` and the user's
+peer metadata, and `POST /api/shared-peer` for share-token exchange.
+
+The redundant `GET /api/user/info` and `POST /api/server-config-v2` aliases
+are no longer supported. Custom integrations must use the corresponding
+canonical endpoint above; consumers of server-config-v2 can ignore the
+additional peer metadata. Native OIDC start/poll remain
+`POST /api/oidc/auth` and `GET /api/oidc/auth-query`.
+The provider callback and message paths are `/api/oidc/callback` and
+`/api/oidc/msg`; see [deployment guidance](../docs/DEPLOYMENT.md#oauth-redirect-compatibility)
+for upgrades. The existing `GET /api/` and `GET /api/version` endpoints remain
+available for external integrations and monitoring.
+
 ## Local server commands
 
 The API sends commands to the HBBS/HBBR loopback control ports. Responses are

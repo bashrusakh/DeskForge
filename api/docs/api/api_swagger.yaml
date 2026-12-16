@@ -757,79 +757,6 @@ paths:
       - BearerAuth: []
       tags:
       - ""
-  /oauth/callback:
-    get:
-      description: Renders the success/failure HTML result pages or redirects to the
-        admin OAuth binding/app route. The same handler is registered for all four
-        callback aliases below.
-      produces:
-      - text/html
-      responses:
-        "200":
-          description: Rendered OAuth success or failure HTML page
-          schema:
-            type: string
-        "302":
-          description: Redirect to the admin OAuth binding or app route
-          headers:
-            Location:
-              description: Admin OAuth binding or app redirect target
-              type: string
-          schema:
-            type: string
-      summary: Handle the OIDC provider callback
-      tags:
-      - Oauth
-  /oauth/login:
-    get:
-      description: Renders the success/failure HTML result pages or redirects to the
-        admin OAuth binding/app route. The same handler is registered for all four
-        callback aliases below.
-      produces:
-      - text/html
-      responses:
-        "200":
-          description: Rendered OAuth success or failure HTML page
-          schema:
-            type: string
-        "302":
-          description: Redirect to the admin OAuth binding or app route
-          headers:
-            Location:
-              description: Admin OAuth binding or app redirect target
-              type: string
-          schema:
-            type: string
-      summary: Handle the OIDC provider callback
-      tags:
-      - Oauth
-  /oauth/msg:
-    get:
-      description: Returns JavaScript with localized title and message assignments
-        when the corresponding query parameters are supplied.
-      parameters:
-      - description: Localization language
-        in: query
-        name: lang
-        type: string
-      - description: Localized title message ID
-        in: query
-        name: title
-        type: string
-      - description: Localized body message ID
-        in: query
-        name: msg
-        type: string
-      produces:
-      - application/javascript
-      responses:
-        "200":
-          description: JavaScript response
-          schema:
-            type: string
-      summary: Get localized OAuth message script
-      tags:
-      - Oauth
   /oidc/auth:
     post:
       consumes:
@@ -871,29 +798,6 @@ paths:
       tags:
       - Oauth
   /oidc/callback:
-    get:
-      description: Renders the success/failure HTML result pages or redirects to the
-        admin OAuth binding/app route. The same handler is registered for all four
-        callback aliases below.
-      produces:
-      - text/html
-      responses:
-        "200":
-          description: Rendered OAuth success or failure HTML page
-          schema:
-            type: string
-        "302":
-          description: Redirect to the admin OAuth binding or app route
-          headers:
-            Location:
-              description: Admin OAuth binding or app redirect target
-              type: string
-          schema:
-            type: string
-      summary: Handle the OIDC provider callback
-      tags:
-      - Oauth
-  /oidc/login:
     get:
       description: Renders the success/failure HTML result pages or redirects to the
         admin OAuth binding/app route. The same handler is registered for all four
@@ -1001,28 +905,6 @@ paths:
       summary: Get web-client server configuration
       tags:
       - WEBCLIENT
-  /server-config-v2:
-    post:
-      consumes:
-      - application/json
-      description: Returns the ID server and public key for the authenticated web-client
-        request.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/response.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.Response'
-      security:
-      - BearerAuth: []
-      summary: Get web-client server configuration v2
-      tags:
-      - WEBCLIENT_V2
   /shared-peer:
     post:
       consumes:
@@ -1083,27 +965,6 @@ paths:
             $ref: '#/definitions/response.ErrorResponse'
       tags:
       - System
-  /user/info:
-    get:
-      consumes:
-      - application/json
-      description: Returns the authenticated user for Rust client API requests.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/api.UserPayload'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.Response'
-      security:
-      - BearerAuth: []
-      summary: Get the current Rust client user
-      tags:
-      - User
   /users:
     get:
       consumes:
