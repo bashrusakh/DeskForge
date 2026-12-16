@@ -53,67 +53,6 @@ func (s *AddressBookService) AddAddressBook(ab *model.AddressBook) error {
 	return DB.Create(ab).Error
 }
 
-// UpdateAddressBook
-func (s *AddressBookService) UpdateAddressBook(abs []*model.AddressBook, userId uint) error {
-	//peersпјЊpeersпјЊпјЊпјЊpeersпјЊ
-
-	tx := DB.Begin()
-	//1.
-	var dbABs []*model.AddressBook
-	tx.Where("user_id = ?", userId).Find(&dbABs)
-	//2. peers
-	//2.1 peersid
-	aBIds := make(map[string]*model.AddressBook)
-	for _, ab := range abs {
-		aBIds[ab.Id] = ab
-	}
-	//2.2 id
-	dbABIds := make(map[string]*model.AddressBook)
-	for _, dbAb := range dbABs {
-		dbABIds[dbAb.Id] = dbAb
-	}
-	//2.3 peers
-	for id, ab := range aBIds {
-		dbAB, ok := dbABIds[id]
-		ab.UserId = userId
-		if !ok {
-
-			if ab.Platform == "" || ab.Username == "" || ab.Hostname == "" {
-				peer := AllService.PeerService.FindById(ab.Id)
-				if peer.RowId != 0 {
-					ab.Platform = AllService.AddressBookService.PlatformFromOs(peer.Os)
-					ab.Username = peer.Username
-					ab.Hostname = peer.Hostname
-				}
-			}
-			tx.Create(ab)
-		} else {
-			// Normal response DTOs intentionally omit stored credentials. When a
-			// client sends back such a typed address-book snapshot, preserve the
-			// existing values rather than clearing them because they were not
-			// user-authored in this update.
-			if ab.Password == "" {
-				ab.Password = dbAB.Password
-			}
-			if ab.Hash == "" {
-				ab.Hash = dbAB.Hash
-			}
-
-			tx.Model(&model.AddressBook{}).Where("row_id = ?", dbAB.RowId).Updates(ab)
-		}
-	}
-	//2.4
-	for id, dbAB := range dbABIds {
-		_, ok := aBIds[id]
-		if !ok {
-			tx.Delete(dbAB)
-		}
-	}
-	tx.Commit()
-	return nil
-
-}
-
 func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
 	res, _ := s.ListChecked(page, pageSize, where)
 	return res

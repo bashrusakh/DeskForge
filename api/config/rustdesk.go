@@ -51,7 +51,6 @@ type Rustdesk struct {
 	PublicApiServer   string `mapstructure:"public-api-server"`
 	Key               string `mapstructure:"key"`
 	KeyFile           string `mapstructure:"key-file"`
-	Personal          int    `mapstructure:"personal"`
 	WsHost            string `mapstructure:"ws-host"`
 	keyLoadErr        error
 }
