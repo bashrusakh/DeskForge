@@ -25,6 +25,7 @@ Go and Rust share the JWT contract and server public key file.
 
 - Read and follow [PROJECT_RULES.md](rules/PROJECT_RULES.md) for all work (mandatory).
 - Read and follow [CONFIGURATION_RULES.md](rules/CONFIGURATION_RULES.md) for all configuration and settings interface work (mandatory).
+- Read and follow [UI_RULES.md](rules/UI_RULES.md) for all changes affecting user interfaces, including backend-driven changes (mandatory).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for development commands and contribution rules.
 - Read [Deployment](docs/DEPLOYMENT.md) for environment and runtime behavior.
 - Read [Client Builder](github-build/README.md) for the active build flow;

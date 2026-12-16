@@ -2,6 +2,8 @@
 
 Vue 3 admin panel for [DeskForge](../README.md) — a unified, self-hosted, RustDesk-compatible server.
 
+UI changes must comply with [UI Rules](../rules/UI_RULES.md).
+
 ## Tech stack
 
 Vue 3.5 · Vite 6 · Element Plus 2.8 · Pinia · Vue Router · Axios · Sass

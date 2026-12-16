@@ -396,6 +396,7 @@ func TestDatabaseAutoUpdateRemovesRetiredWorkflowFilename(t *testing.T) {
 		{"from-288-legacy-column", 288, true},
 		{"from-288-already-absent", 288, false},
 		{"from-289-legacy-column", 289, true},
+		{"from-290-legacy-column", 290, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var db *gorm.DB

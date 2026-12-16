@@ -1339,7 +1339,7 @@ func TestApproveWorkflowTagUsesProviderLabelAndPersistsApproval(t *testing.T) {
 	}
 }
 
-func TestApproveWorkflowRefPreservesLegacyPlaintextSecretsWithoutEncryptionKey(t *testing.T) {
+func TestApproveWorkflowRefRejectsUnmigratedPlaintextSecrets(t *testing.T) {
 	db, sqlDB := newGithubConfigTestDB(t)
 	previousDB := DB
 	DB = db
@@ -1353,39 +1353,18 @@ func TestApproveWorkflowRefPreservesLegacyPlaintextSecretsWithoutEncryptionKey(t
 	const payloadKey = "legacy-payload-key"
 	if err := db.Exec(`INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, token, payload_key) VALUES (?, ?, ?, ?, ?, ?)`,
 		1, "owner/repo", defaultWorkflowExecutionRef, false, token, payloadKey).Error; err != nil {
-		t.Fatalf("seed legacy config: %v", err)
+		t.Fatal("seed legacy config")
 	}
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if strings.HasPrefix(req.URL.Path, "/repos/owner/repo/rulesets/") {
-			return testRulesetResponse(req, "workflow-*"), nil
-		}
-		if strings.HasSuffix(req.URL.Path, "/rulesets") {
-			return testRulesetResponse(req, "workflow-*"), nil
-		}
-		if strings.HasSuffix(req.URL.Path, "/git/ref/tags/workflow-v1") {
-			return githubResponse(http.StatusOK, `{"ref":"refs/tags/workflow-v1","object":{"sha":"`+strings.Repeat("b", 40)+`","type":"tag"}}`, nil), nil
-		}
-		if strings.HasSuffix(req.URL.Path, "/git/tags/"+strings.Repeat("b", 40)) {
-			return githubResponse(http.StatusOK, `{"sha":"`+strings.Repeat("b", 40)+`","object":{"sha":"`+strings.Repeat("a", 40)+`","type":"commit"},"verification":{"verified":true,"reason":"valid"}}`, nil), nil
-		}
-		if strings.Contains(req.URL.Path, "/contents/.github/workflows/") {
-			return githubResponse(http.StatusOK, testWorkflowFileResponse(windowsWorkflowFilename), nil), nil
-		}
-		if strings.Contains(req.URL.Path, "/actions/workflows/") {
-			return githubResponse(http.StatusOK, testWorkflowStateResponse(), nil), nil
-		}
-		return githubResponse(http.StatusNotFound, `{"message":"unexpected endpoint"}`, nil), nil
+		t.Error("unmigrated credentials must not reach GitHub")
+		return githubResponse(http.StatusInternalServerError, `{}`, nil), nil
 	}))
-
-	approved, err := (&GithubBuildConfigService{}).ApproveWorkflowTag("workflow-v1")
-	if err != nil {
-		t.Fatalf("ApproveWorkflowTag() legacy error = %v", err)
-	}
-	if approved.Branch != "refs/tags/workflow-v1" || !approved.WorkflowRefApproved {
-		t.Fatalf("legacy approval = %#v, want approved tag selector", approved)
+	var ciphertextErr *utils.SecretCiphertextError
+	if _, err := (&GithubBuildConfigService{}).ApproveWorkflowTag("workflow-v1"); !errors.As(err, &ciphertextErr) {
+		t.Fatal("expected unmigrated credential rejection")
 	}
 	if rawToken, rawPayloadKey := rawGithubConfigSecrets(t, db); rawToken != token || rawPayloadKey != payloadKey {
-		t.Fatalf("legacy secrets changed during approval: token preserved=%v payload key preserved=%v", rawToken == token, rawPayloadKey == payloadKey)
+		t.Fatal("rejected approval changed legacy credentials")
 	}
 }
 
@@ -1440,35 +1419,42 @@ func TestApproveWorkflowRefPreservesNewEncryptedSecrets(t *testing.T) {
 	}
 }
 
-func TestGithubConfigRepoChangePreservesLegacySecretsAndClearsApproval(t *testing.T) {
-	db, sqlDB := newGithubConfigTestDB(t)
+func TestGithubConfigRepoChangePreservesMigratedSecretsAndClearsApproval(t *testing.T) {
+	db := newCredentialMigrationDB(t)
 	previousDB := DB
 	DB = db
+	t.Cleanup(func() { DB = previousDB })
 	t.Setenv(utils.SecretEncryptionKeyEnv, "")
-	t.Cleanup(func() {
-		DB = previousDB
-		_ = sqlDB.Close()
-	})
-
 	const token = "legacy-repo-change-pat"
 	const payloadKey = "legacy-repo-change-key"
 	if err := db.Exec(`INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, token, payload_key) VALUES (?, ?, ?, ?, ?, ?)`,
 		1, "owner/old", defaultWorkflowExecutionRef, true, token, payloadKey).Error; err != nil {
-		t.Fatalf("seed legacy repo config: %v", err)
+		t.Fatal("seed legacy repo config")
 	}
 
-	if err := (&GithubBuildConfigService{}).Save(&model.GithubBuildConfig{Repo: "owner/new"}); err != nil {
-		t.Fatalf("Save() legacy repo change error = %v", err)
-	}
-	loaded, err := (&GithubBuildConfigService{}).Get()
-	if err != nil {
-		t.Fatalf("reload repo config: %v", err)
-	}
-	if loaded.Repo != "owner/new" || loaded.WorkflowRefApproved {
-		t.Fatalf("repo change result = %#v, want new repo and cleared approval", loaded)
+	svc := &GithubBuildConfigService{}
+	if err := svc.Save(&model.GithubBuildConfig{Repo: "owner/new"}); err == nil {
+		t.Fatal("repo change accepted unmigrated credentials")
 	}
 	if rawToken, rawPayloadKey := rawGithubConfigSecrets(t, db); rawToken != token || rawPayloadKey != payloadKey {
-		t.Fatalf("legacy secrets changed during repo reset: token preserved=%v payload key preserved=%v", rawToken == token, rawPayloadKey == payloadKey)
+		t.Fatal("rejected repo change altered credentials")
+	}
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	if err := MigrateLegacyCredentials(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Save(&model.GithubBuildConfig{Repo: "owner/new"}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := svc.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Repo != "owner/new" || loaded.WorkflowRefApproved || loaded.Token != token || loaded.PayloadKey != payloadKey {
+		t.Fatal("repo change failed to preserve migrated credentials and clear approval")
+	}
+	if rawToken, rawPayloadKey := rawGithubConfigSecrets(t, db); !utils.IsEncryptedSecret(rawToken) || !utils.IsEncryptedSecret(rawPayloadKey) {
+		t.Fatal("repo change did not retain encrypted storage")
 	}
 }
 

@@ -94,7 +94,7 @@ func (s *GithubBuildConfigService) Save(in *model.GithubBuildConfig) error {
 	if in.Token == "" && in.PayloadKey == "" {
 		if utils.HasSecretEncryptionKey() {
 			// Preserve the existing resave behavior when the key is available:
-			// legacy plaintext secrets are migrated to encrypted storage.
+			// existing authenticated secrets remain protected at rest.
 			return DB.Save(cur).Error
 		}
 		updates := map[string]any{"repo": in.Repo, "branch": cur.Branch}
@@ -112,8 +112,8 @@ func (s *GithubBuildConfigService) Save(in *model.GithubBuildConfig) error {
 }
 
 // updateGithubBuildConfigMetadata changes only non-secret singleton metadata.
-// UpdateColumns deliberately skips GithubBuildConfig's secret hooks so legacy
-// plaintext PATs and payload keys are not reserialized during metadata changes.
+// UpdateColumns deliberately skips GithubBuildConfig's secret hooks so
+// existing encrypted credentials are not reserialized during metadata changes.
 // An expected repository, when supplied, prevents an approval read from being
 // applied after a concurrent repository change.
 func updateGithubBuildConfigMetadata(id uint, expectedRepo string, updates map[string]any) error {

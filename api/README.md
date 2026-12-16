@@ -237,10 +237,14 @@ required fine-grained PAT permissions.
 
 ## Secrets and schema
 
-New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
+New nonempty GitHub and OAuth credentials and secret-bearing custom-builder writes
+require `SECRET_ENCRYPTION_KEY`. Before serving requests, the API migrates legacy
+credentials and authenticates existing MFA and product-setting ciphertext. Canonical
+non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
+is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-Schema 290 removes the unused `github_build_configs.workflow_filename` column.
+Schema 291 removes the unused `github_build_configs.workflow_filename` column.
 The migration is idempotent and does not rewrite build history.
 The persisted `branch` selector and build provenance remain in use. The retired
 `app.api-base` YAML setting is ignored; branding asset URLs use the public API origin.
