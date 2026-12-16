@@ -1011,25 +1011,6 @@ func githubTagGlobMatches(pattern, value string) bool {
 	return match(0, 0)
 }
 
-func githubTagNamePatternMatches(operator, pattern, tag string) bool {
-	if !validGithubTagNamePattern(operator, pattern) {
-		return false
-	}
-	switch operator {
-	case "starts_with":
-		return strings.HasPrefix(tag, pattern)
-	case "ends_with":
-		return strings.HasSuffix(tag, pattern)
-	case "contains":
-		return strings.Contains(tag, pattern)
-	case "regex":
-		re, _ := regexp.Compile(pattern)
-		return re.MatchString(tag)
-	default:
-		return false
-	}
-}
-
 func validGithubTagNamePattern(operator, pattern string) bool {
 	if pattern == "" {
 		return false

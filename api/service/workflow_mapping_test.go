@@ -184,12 +184,6 @@ func TestProviderTagPatternsPreserveWhitespace(t *testing.T) {
 			}
 		})
 	}
-	if githubTagNamePatternMatches("starts_with", " workflow-", "workflow-v1") {
-		t.Fatal("tag_name_pattern leading whitespace was normalized")
-	}
-	if !githubTagNamePatternMatches("starts_with", " workflow-", " workflow-v1") {
-		t.Fatal("tag_name_pattern leading whitespace was not treated literally")
-	}
 }
 
 func TestGithubRulesetConditionsAcceptRepositoryScopedRefName(t *testing.T) {
@@ -255,24 +249,6 @@ func TestGithubTagGlobRejectsMalformedUnsupportedAndUnsafeClasses(t *testing.T) 
 		if githubTagGlobMatches(pattern, "workflow-*") || githubTagGlobMatches(pattern, "workflow-[a]") {
 			t.Fatalf("githubTagGlobMatches(%q) matched a backslash-quoted value", pattern)
 		}
-	}
-}
-
-func TestRulesetTagNamePatternOperatorsDoNotControlRefProtection(t *testing.T) {
-	for _, operator := range []string{"starts_with", "ends_with", "contains", "regex"} {
-		t.Run(operator, func(t *testing.T) {
-			if !githubTagNamePatternMatches(operator, map[string]string{
-				"starts_with": "workflow-",
-				"ends_with":   "-v1",
-				"contains":    "flow",
-				"regex":       `^workflow-v[0-9]+$`,
-			}[operator], "workflow-v1") {
-				t.Fatalf("operator %q did not match documented pattern", operator)
-			}
-		})
-	}
-	if githubTagNamePatternMatches("fnmatch", "workflow-*", "workflow-v1") {
-		t.Fatal("unsupported fnmatch operator was accepted")
 	}
 }
 

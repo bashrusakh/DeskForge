@@ -225,6 +225,16 @@ func TestDFP1KnownAnswer(t *testing.T) {
 	}
 }
 
+func TestDecryptTestPayloadRejectsLegacySaltedEnvelope(t *testing.T) {
+	// Legacy AES-CBC payloads used an OpenSSL-style "Salted__" header with an
+	// 8-byte salt; the DFP1 consumer must reject that envelope format.
+	legacy := append([]byte("Salted__"), make([]byte, 8+aes.BlockSize)...)
+	_, err := decryptTestPayload(base64.StdEncoding.EncodeToString(legacy), "payload-key")
+	if err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("decryptTestPayload() legacy Salted__ error = %v, want unsupported envelope rejection", err)
+	}
+}
+
 // TestGetAvailableVersionsCtxCancel подтверждает, что отменённый контекст
 // возвращается моментально через select перед DoChan, не заводя singleflight
 // shared goroutine (герметично — без реального запроса к GitHub API).

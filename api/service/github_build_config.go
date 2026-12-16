@@ -693,10 +693,6 @@ func (s *GithubBuildConfigService) TestConnectionError(c *model.GithubBuildConfi
 	return nil
 }
 
-func githubErrorMessage(err error) string {
-	return GithubSafeErrorMessage(err)
-}
-
 // GithubErrorHTTPStatus returns the safe HTTP classification for a known
 // provider/workflow error. Nested errors are checked before the provider
 // configuration wrapper so a policy, capability, validation, transport, or
