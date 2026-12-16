@@ -200,8 +200,12 @@ impl PeerMap {
         };
         let mut peer = peer.write().await;
         // A RegisterPeer may have refreshed the address while the write was in
-        // flight; keep that newer address instead of reverting it.
-        if peer.socket_addr == prev_socket_addr {
+        // flight. Keep that newer address only when it belongs to the accepted
+        // registration IP (a newer port of the same device); an address of any
+        // other IP must not survive the publication, or socket_addr, info.ip
+        // and the persisted row would disagree, and later registrations from
+        // that IP would see no change and could never repair it.
+        if peer.socket_addr == prev_socket_addr || peer.socket_addr.ip() != addr.ip() {
             peer.socket_addr = addr;
         }
         peer.uuid = uuid;

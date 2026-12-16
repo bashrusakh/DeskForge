@@ -429,10 +429,11 @@ impl RendezvousServer {
                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
                     // A registration may wait on SQLite. Its IP rate limit is
                     // in-memory, so it runs before any task exists, and the
-                    // task itself is bounded; its single response is routed
-                    // through the channel instead of the UDP socket, so one
-                    // slow device cannot stall every other device.
-                    self.handle_udp_register_pk(rk, addr).await;
+                    // task itself is bounded; an immediate rejection is sent
+                    // directly on this socket while an accepted registration
+                    // answers through the channel, so one slow device cannot
+                    // stall every other device and rejections cannot pile up.
+                    self.handle_udp_register_pk(rk, addr, socket).await?;
                 }
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     if self.pm.is_in_memory(&ph.id).await {
@@ -692,11 +693,18 @@ impl RendezvousServer {
     /// The in-memory IP rate limit runs here, before any task exists, and a
     /// task is only spawned while a registration slot is free: at the limit
     /// the client is answered immediately instead of another task being
-    /// queued. Every request is answered exactly once through `tx`.
-    async fn handle_udp_register_pk(&mut self, rk: RegisterPk, addr: SocketAddr) {
+    /// queued. Immediate rejections are sent directly on `socket`; only an
+    /// accepted registration answers through `tx`, exactly once, and the
+    /// permits bound those to the configured registration limit.
+    async fn handle_udp_register_pk(
+        &mut self,
+        rk: RegisterPk,
+        addr: SocketAddr,
+        socket: &mut FramedSocket,
+    ) -> ResultType<()> {
         if !self.check_register_pk_ip(&rk, addr).await {
-            Self::send_register_pk_response(&self.tx, addr, TOO_FREQUENT);
-            return;
+            Self::send_register_pk_response_udp(socket, addr, TOO_FREQUENT).await?;
+            return Ok(());
         }
         let permit = match self.registration_slots.clone().try_acquire_owned() {
             Ok(permit) => permit,
@@ -704,8 +712,8 @@ impl RendezvousServer {
                 // Overload is transient like the IP rate limit above, so it
                 // reports TOO_FREQUENT: SERVER_ERROR is reserved for database
                 // failures, where the persisted state may be uncertain.
-                Self::send_register_pk_response(&self.tx, addr, TOO_FREQUENT);
-                return;
+                Self::send_register_pk_response_udp(socket, addr, TOO_FREQUENT).await?;
+                return Ok(());
             }
         };
         let mut me = self.clone();
@@ -719,6 +727,16 @@ impl RendezvousServer {
             };
             Self::send_register_pk_response(&tx, addr, response);
         });
+        Ok(())
+    }
+
+    fn register_pk_response_msg(result: register_pk_response::Result) -> RendezvousMessage {
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_register_pk_response(RegisterPkResponse {
+            result: result.into(),
+            ..Default::default()
+        });
+        msg_out
     }
 
     fn send_register_pk_response(
@@ -726,12 +744,26 @@ impl RendezvousServer {
         addr: SocketAddr,
         result: register_pk_response::Result,
     ) {
-        let mut msg_out = RendezvousMessage::new();
-        msg_out.set_register_pk_response(RegisterPkResponse {
-            result: result.into(),
-            ..Default::default()
-        });
-        tx.send(Data::Msg(msg_out.into(), addr)).ok();
+        tx.send(Data::Msg(
+            Self::register_pk_response_msg(result).into(),
+            addr,
+        ))
+        .ok();
+    }
+
+    /// Answer a rejection directly on the UDP socket.
+    ///
+    /// A rejection carries no registration state and does not need the
+    /// response queue: queueing it would let sustained overload grow the
+    /// unbounded channel with messages that never required a registration.
+    async fn send_register_pk_response_udp(
+        socket: &mut FramedSocket,
+        addr: SocketAddr,
+        result: register_pk_response::Result,
+    ) -> ResultType<()> {
+        socket
+            .send(&Self::register_pk_response_msg(result), addr)
+            .await
     }
 
     /// Run the IP rate limit for one RegisterPk exactly once.
@@ -1971,12 +2003,27 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    /// Registration overload must bound the work, not queue it: at the limit
-    /// the next request is answered immediately, and every accepted
-    /// registration still answers exactly once when the database unblocks.
+    /// Send one RegisterPk datagram through the real UDP entry point.
+    async fn send_udp_register_pk(
+        server: &mut RendezvousServer,
+        socket: &mut FramedSocket,
+        rk: RegisterPk,
+        addr: SocketAddr,
+    ) {
+        let mut msg = RendezvousMessage::new();
+        msg.set_register_pk(rk);
+        let bytes = BytesMut::from(&msg.write_to_bytes().unwrap()[..]);
+        server.handle_udp(&bytes, addr, socket, "").await.unwrap();
+    }
+
+    /// Registration overload must bound the work, not queue it: sustained
+    /// excess RegisterPk datagrams are answered immediately on the UDP socket,
+    /// never through the response channel, and every accepted registration
+    /// still answers exactly once when the database unblocks.
     #[tokio::test]
     async fn registration_overload_is_bounded_and_answered_immediately() {
         const LIMIT: usize = 2;
+        const EXCESS: usize = 6;
         let path = temp_db_path("registration-overload");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
         let (mut server, mut rx) = test_server_with_registration_limit(db, LIMIT).await;
@@ -1988,36 +2035,46 @@ mod tests {
             held.push(server.pm.db.pool.acquire().await.unwrap());
         }
 
-        // A dedicated IP keeps the process-wide IP limiter independent of the
-        // other tests running in parallel.
-        let addr: SocketAddr = "10.9.9.9:12345".parse().unwrap();
+        // The test socket is its own client, so the rejections sent on it can
+        // be read back in order.
+        let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            .await
+            .unwrap();
+        let addr = socket.local_addr().unwrap();
         for i in 0..LIMIT {
-            server
-                .handle_udp_register_pk(
-                    register_pk_with(&format!("overload-{i}"), b"uuid", b"pk"),
-                    addr,
-                )
-                .await;
+            send_udp_register_pk(
+                &mut server,
+                &mut socket,
+                register_pk_with(&format!("overload-{i}"), b"uuid", b"pk"),
+                addr,
+            )
+            .await;
             // The permit is taken before the task exists, so the bound is
             // observable synchronously.
             assert_eq!(server.registration_slots.available_permits(), LIMIT - 1 - i);
         }
-        // Over the limit: rejected at once, no task spawned and nothing queued.
-        server
-            .handle_udp_register_pk(register_pk_with("overload-excess", b"uuid", b"pk"), addr)
+        // Sustained excess: each is rejected at once, no task spawned and
+        // nothing queued.
+        for i in 0..EXCESS {
+            send_udp_register_pk(
+                &mut server,
+                &mut socket,
+                register_pk_with(&format!("overload-excess-{i}"), b"uuid", b"pk"),
+                addr,
+            )
             .await;
-        assert_eq!(server.registration_slots.available_permits(), 0);
-        match rx.try_recv() {
-            Ok(Data::Msg(msg, a)) => {
-                assert_eq!(a, addr);
-                assert_eq!(register_pk_result(msg), TOO_FREQUENT);
-            }
-            other => panic!("expected the immediate rejection, got {other:?}"),
         }
-        assert!(rx.try_recv().is_err());
+        assert_eq!(server.registration_slots.available_permits(), 0);
+        for _ in 0..EXCESS {
+            assert_eq!(recv_register_pk_response(&mut socket).await, TOO_FREQUENT);
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "rejections must not grow the response queue"
+        );
 
         // Release the database: each accepted registration completes and
-        // answers exactly once.
+        // answers exactly once through the channel.
         drop(held);
         for _ in 0..LIMIT {
             match rx.recv().await {
@@ -2105,6 +2162,95 @@ mod tests {
         drop(held);
         assert_eq!(first.await, Ok(register_pk_response::Result::OK));
         assert_eq!(server.registration_slots.available_permits(), LIMIT);
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A heartbeat that refreshes the peer's port while a registration is
+    /// waiting on the database must not leave socket_addr on the old IP: the
+    /// publication keeps a newer port only for the accepted registration IP,
+    /// so socket_addr, info.ip and the persisted row agree again.
+    #[tokio::test]
+    async fn concurrent_heartbeat_does_not_desync_the_registered_address() {
+        let path = temp_db_path("address-desync");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        // Dedicated IPs keep the process-wide rate limiter independent of the
+        // other tests running in parallel.
+        let a: SocketAddr = "10.8.0.1:1111".parse().unwrap();
+        let a_new_port: SocketAddr = "10.8.0.1:1112".parse().unwrap();
+        let b: SocketAddr = "10.8.0.2:2222".parse().unwrap();
+        let id = "desync-000001";
+
+        // Registered at A.
+        assert_eq!(
+            server
+                .clone()
+                .handle_register_pk(register_pk_with(id, b"uuid", b"pk"), a, false, None)
+                .await,
+            Ok(register_pk_response::Result::OK)
+        );
+        let peer = server.pm.get_in_memory(id).await.unwrap();
+        {
+            let r = peer.read().await;
+            assert_eq!(r.socket_addr, a);
+            assert_eq!(r.info.ip, "10.8.0.1");
+        }
+
+        // Hold every pool connection: B's registration passes the identity
+        // check and blocks on the database write.
+        let mut held = Vec::new();
+        for _ in 0..server.pm.db.pool.options().get_max_connections() {
+            held.push(server.pm.db.pool.acquire().await.unwrap());
+        }
+        let mut registering = server.clone();
+        let mut registration = Box::pin(registering.handle_register_pk(
+            register_pk_with(id, b"uuid", b"pk"),
+            b,
+            false,
+            None,
+        ));
+        assert!(poll!(registration.as_mut()).is_pending());
+
+        // While the write is in flight, a heartbeat from A with a changed port
+        // refreshes socket_addr. It must not survive B's publication.
+        let mut heartbeat = server.clone();
+        assert!(!heartbeat.update_addr(id.to_owned(), a_new_port).await);
+        {
+            let r = peer.read().await;
+            assert_eq!(r.socket_addr, a_new_port);
+            assert_eq!(r.info.ip, "10.8.0.1");
+        }
+
+        drop(held);
+        assert_eq!(registration.await, Ok(register_pk_response::Result::OK));
+        {
+            let r = peer.read().await;
+            assert_eq!(r.socket_addr, b);
+            assert_eq!(r.info.ip, "10.8.0.2");
+        }
+        let row = server.pm.db.get_peer(id).await.unwrap().unwrap();
+        assert!(
+            row.info.contains("10.8.0.2"),
+            "the persisted row must carry the accepted registration IP: {}",
+            row.info
+        );
+
+        // The next registration from B sees no change and must keep B, not
+        // revert to a stale address it can no longer repair.
+        assert_eq!(
+            server
+                .clone()
+                .handle_register_pk(register_pk_with(id, b"uuid", b"pk"), b, false, None)
+                .await,
+            Ok(register_pk_response::Result::OK)
+        );
+        {
+            let r = peer.read().await;
+            assert_eq!(r.socket_addr, b);
+            assert_eq!(r.info.ip, "10.8.0.2");
+        }
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
