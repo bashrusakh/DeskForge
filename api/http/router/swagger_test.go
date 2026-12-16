@@ -19,9 +19,9 @@ func TestSwaggerRoutes(t *testing.T) {
 	t.Chdir("../..")
 	resources := t.TempDir()
 	for name, content := range map[string]string{
-		"admin/index.html":           "admin SPA",
-		"swagger/index.html":         "Swagger UI",
-		"swagger/swagger-ui.css":     "body {}",
+		"admin/index.html":          "admin SPA",
+		"swagger/index.html":        "Swagger UI",
+		"swagger/swagger-ui.css":    "body {}",
 		"swagger/oauth2-redirect.js": "oauth",
 	} {
 		path := filepath.Join(resources, name)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Serve the freshly built admin-ui/dist under /admin/ on loopback and run the
-# headless Chromium smoke test against it. No Docker image or live Go API.
-# Run `npm run build` in admin-ui/ first (CI does).
+# headless Chromium smoke tests against it and the packaged Swagger UI.
+# No Docker image or live Go API. Build admin-ui and api/swagger-ui first (CI does).
 set -euo pipefail
 
 test -f admin-ui/dist/index.html || {
@@ -9,9 +9,22 @@ test -f admin-ui/dist/index.html || {
   exit 1
 }
 
+test -f api/resources/swagger/index.html || {
+  echo "Swagger UI assets missing; run npm --prefix api/swagger-ui ci and npm --prefix api/swagger-ui run build" >&2
+  exit 1
+}
+
 tmp=$(mktemp -d)
 www="$tmp/www"
-mkdir -p "$www"
+server_pid=""
+cleanup() {
+  if [[ -n "$server_pid" ]]; then
+    kill "$server_pid" 2>/dev/null || true
+  fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
 mkdir -p "$www/admin" "$www/swagger" "$www/admin/swagger"
 for entry in "$PWD"/admin-ui/dist/*; do
   ln -s "$entry" "$www/admin/"
@@ -23,14 +36,6 @@ for prefix in "$www/swagger" "$www/admin/swagger"; do
 done
 ln -s "$PWD/api/docs/api/api_swagger.json" "$www/swagger/doc.json"
 ln -s "$PWD/api/docs/admin/admin_swagger.json" "$www/admin/swagger/doc.json"
-server_pid=""
-cleanup() {
-  if [[ -n "$server_pid" ]]; then
-    kill "$server_pid" 2>/dev/null || true
-  fi
-  rm -rf "$tmp"
-}
-trap cleanup EXIT
 
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$www" >/dev/null 2>&1 &

@@ -53,13 +53,12 @@ docker exec "$proxy" sh -ec '
     for asset in index.html swagger-initializer.js swagger-ui.css swagger-ui-bundle.js swagger-ui-standalone-preset.js oauth2-redirect.html oauth2-redirect.js; do
       curl -fsS "http://127.0.0.1:21114/$prefix/$asset" >/dev/null
     done
-    curl -fsS "http://127.0.0.1:21114/$prefix/doc.json" > "/tmp/$(echo "$prefix" | tr / _).json"
   done
   test -s /app/resources/swagger/LICENSE
   test -s /app/resources/swagger/NOTICE
 '
-docker exec "$proxy" cat /tmp/swagger.json | jq -e '.swagger == "2.0" and (.paths | has("/user/info")) and (.paths | has("/admin/config/all") | not)' >/dev/null
-docker exec "$proxy" cat /tmp/admin_swagger.json | jq -e '.swagger == "2.0" and (.paths | has("/admin/config/all"))' >/dev/null
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths | has("/user/info")) and (.paths | has("/admin/config/all") | not)' >/dev/null
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/admin/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths | has("/admin/config/all"))' >/dev/null
 docker exec "$standalone" sh -ec '
   curl -fsS -D /tmp/headers -o /dev/null http://127.0.0.1/admin/
   grep -i "^Location: https://desk.example.org/admin/" /tmp/headers

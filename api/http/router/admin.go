@@ -8,8 +8,6 @@ import (
 )
 
 func Init(g *gin.Engine) {
-
-
 	adg := g.Group("/api/admin")
 	LoginBind(adg)
 	adg.POST("/user/register", (&admin.User{}).Register)

@@ -1,6 +1,5 @@
 """Exercise the packaged Swagger UI with both real DeskForge API documents."""
 import os
-import re
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -29,11 +28,11 @@ def verify(browser, prefix, operation, scheme, header, value):
         page.goto(BASE + prefix + "/index.html")
         page.wait_for_function("window.ui && window.ui.specSelectors.specJson().get('swagger') === '2.0'")
         block = page.locator(".opblock-get").filter(
-            has=page.locator(".opblock-summary-path").filter(has_text=re.compile("^" + re.escape(operation) + "$"))
+            has=page.locator(f'.opblock-summary-path[data-path="{operation}"]')
         )
         expect(block).to_have_count(1)
         page.evaluate("([scheme, value]) => window.ui.preauthorizeApiKey(scheme, value)", [scheme, value])
-        block.locator(".opblock-summary").click()
+        block.locator(".opblock-summary-control").click()
         block.get_by_role("button", name="Try it out").click()
         with page.expect_request(lambda request: request.url == BASE + "/api" + operation) as request:
             block.get_by_role("button", name="Execute", exact=True).click()
@@ -41,6 +40,7 @@ def verify(browser, prefix, operation, scheme, header, value):
         expect(block.locator(".live-responses-table")).to_be_visible()
         assert not external, external
         assert not errors, errors
+        print(f"PASS Swagger UI {prefix}: rendered, authenticated same-origin request, no external traffic")
     finally:
         page.close()
 
