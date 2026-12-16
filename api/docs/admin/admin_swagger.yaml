@@ -477,6 +477,25 @@ definitions:
       status:
         type: integer
     type: object
+  admin.PeerUpdateForm:
+    properties:
+      alias:
+        type: string
+      cpu:
+        type: string
+      hostname:
+        type: string
+      memory:
+        type: string
+      os:
+        type: string
+      row_id:
+        type: integer
+      username:
+        type: string
+      version:
+        type: string
+    type: object
   admin.RegisterForm:
     properties:
       confirm_password:
@@ -5698,7 +5717,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/admin.PeerForm'
+          $ref: '#/definitions/admin.PeerUpdateForm'
       produces:
       - application/json
       responses:

@@ -6320,7 +6320,7 @@ const docTemplateadmin = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/admin.PeerForm"
+                            "$ref": "#/definitions/admin.PeerUpdateForm"
                         }
                     }
                 ],
@@ -8972,6 +8972,35 @@ const docTemplateadmin = `{
                 },
                 "status": {
                     "type": "integer"
+                }
+            }
+        },
+        "admin.PeerUpdateForm": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "type": "string"
+                },
+                "cpu": {
+                    "type": "string"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "memory": {
+                    "type": "string"
+                },
+                "os": {
+                    "type": "string"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "username": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
                 }
             }
         },
