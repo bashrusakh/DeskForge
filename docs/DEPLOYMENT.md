@@ -12,7 +12,8 @@ for example `... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
 
 The installer creates missing configuration files, generates independent unique
 JWT and secret-encryption keys for a fresh `.env` (mode `600`), enables mandatory
-administrator 2FA by default, validates Compose, pulls the image and starts the service.
+administrator 2FA and the same-origin WebSocket gateway by default, validates Compose,
+pulls the image and starts the service.
 To opt out on a fresh install, pass `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false`
 to the installer, or set it to false in `.env` and recreate the container.
 It never rewrites existing Compose or `.env` files or changes their permissions.
@@ -47,8 +48,9 @@ the API is `http://<host>:21114`. Set the client's key to the public key in
 `sudo cat /opt/stacks/deskforge/data/server/id_ed25519.pub`). Published host ports are
 defined in the root [`compose.yaml`](../compose.yaml); allow the required TCP/UDP ports
 through the host firewall and any upstream firewall. The default publishes TCP 21114,
-21115–21119 and UDP 21116. TCP 21118/21119 are the ID/relay WebSocket ports;
-existing Compose files must be updated manually if direct WebSocket access is needed.
+21115–21117 and UDP 21116. TCP 21118/21119 are internal ID/relay WebSocket ports
+in the fresh-install gateway configuration. See [WebSocket gateway](#websocket-gateway)
+for direct WebSocket access and migration of existing deployments.
 
 Keep the deployment directory and `.env` accessible only to trusted administrators.
 Docker access is root-equivalent for a standard rootful daemon. New deployment and data
@@ -76,7 +78,54 @@ instead. Compose recreates the container when its environment changes; a simple
 container restart does not reload `.env`. The admin UI reports the server's
 current web client availability. Disabling the web client does not disable the
 native client API or the ID/relay services. Browser connectivity also requires
-reachable WebSocket endpoints; see [Standalone HTTPS](#standalone-https).
+reachable WebSocket endpoints; see [WebSocket gateway](#websocket-gateway).
+
+## WebSocket gateway
+
+Fresh installations set `DESKFORGE_WS_PROXY=1` in `.env`. The built-in web
+client uses the same origin as the web UI: `/ws/id` → local HBBS (21118)
+and `/ws/relay` → local HBBR (21119). It uses WS over HTTP or WSS over HTTPS;
+the gateway does not provide TLS by itself. Native TCP/UDP ports are unchanged.
+The gateway routes are available only when the built-in web client is enabled.
+
+### External reverse proxy
+
+For a single-node deployment, leave `DESKFORGE_DOMAIN` unset and use the gateway.
+Forward the entire public host, including `/ws/id` and `/ws/relay` with WebSocket
+upgrades, to HTTP 21114. The proxy must preserve the original `Host` header:
+the gateway rejects a mismatching `Origin` host with HTTP 403. Set
+`RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR so client IPs
+are preserved. Restrict direct access to backend HTTP/WS ports; do not apply
+interactive web-login middleware to protocol WebSocket routes.
+
+### Direct WebSocket endpoints
+
+For distributed ID/relay servers or dedicated WSS endpoints, leave
+`DESKFORGE_DOMAIN` unset and set `DESKFORGE_WS_PROXY=0`. The gateway targets only
+local HBBS/HBBR. If the local WS endpoints need direct host access, add the
+following entries under the service's existing `ports` in `compose.yaml`:
+
+```yaml
+      - 21118:21118
+      - 21119:21119
+```
+
+For HTTPS, terminate TLS in front of both WS endpoints (do not expose plaintext
+on the public WSS listener). In direct mode the browser derives endpoints from
+the configured server host and ports (default ID WS 21118, relay WS 21119).
+An HTTPS page connects using WSS; plaintext HBBS/HBBR cannot accept it directly.
+
+### Existing deployments
+
+Updates do not rewrite existing `.env` or Compose files. An unset
+`DESKFORGE_WS_PROXY` still means direct mode outside standalone HTTPS.
+To migrate an existing single-node deployment, set `DESKFORGE_WS_PROXY=1`,
+configure the reverse proxy as above if applicable, and recreate the container
+with `docker compose up -d`. After verifying browser connectivity, remove
+21118/21119 host mappings if no direct WS consumers need them. Do not replace
+an existing direct-mode Compose file with the new default without restoring any
+required WS mappings or enabling the gateway. Standalone HTTPS always enables
+the gateway, even when `DESKFORGE_WS_PROXY=0`.
 
 ## Standalone HTTPS
 
@@ -111,36 +160,6 @@ When switching an existing deployment, stop it first and use the same Compose
 project name. Use `docker compose -f compose.standalone.yaml` for subsequent logs,
 updates and restarts. Leave `DESKFORGE_DOMAIN` unset for external TLS termination;
 configure public API addresses and trusted proxy settings for your reverse proxy.
-For a single-node deployment behind Traefik or another TLS reverse proxy, the
-supported shapes are:
-
-- **Gateway mode (recommended).** Set `DESKFORGE_WS_PROXY=1` in `.env`,
-  recreate the container, and forward the entire host, including `/ws/id`
-  and `/ws/relay` with WebSocket upgrades, to HTTP 21114. The same-origin
-  gateway then proxies those paths to the local HBBS/HBBR. The proxy MUST
-  preserve the original `Host` header: the gateway returns `403` when the
-  `Origin` host does not match `Request.Host`, so rewriting `Host` to the
-  backend address breaks the WebSocket upgrade.
-- **Dedicated mode.** Leave the gateway off (`DESKFORGE_WS_PROXY` unset and
-  no `DESKFORGE_DOMAIN`) and terminate external TLS directly on ports
-  21118/21119 in front of HBBS/HBBR. With the gateway off, the web client
-  derives the WebSocket URL from the configured server host under the
-  default ports (rendezvous 21116 → ID 21118, relay 21119), with `wss://`
-  when the page is served over HTTPS.
-
-> **Warning:** an HTTPS page with the gateway off (`DESKFORGE_WS_PROXY`
-> unset, no `DESKFORGE_DOMAIN`) makes the browser dial `wss://host:21118`
-> and `wss://host:21119` directly. HBBS/HBBR serve plaintext WebSocket on
-> those ports in the default deployment, so this is broken unless TLS is
-> terminated directly on 21118/21119 (dedicated mode above).
-
-Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR so client IPs
-are preserved. Restrict direct access to backend HTTP/WS ports; do not apply
-interactive web-login middleware to protocol WebSocket routes.
-
-The same-origin gateway targets the local HBBS/HBBR only. For distributed
-ID/relay servers or existing dedicated WSS endpoints, leave the gateway off in
-external-proxy mode and configure each WebSocket endpoint separately.
 
 ## Two-factor authentication
 
