@@ -3,7 +3,7 @@
 ## Project Context
 
 Repository: `bashrusakh/DeskForge` — default branch: `main`.
-Follow [PROJECT_RULES.md](PROJECT_RULES.md). See [README.md](README.md) for the product overview and [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues) for open work.
+Follow [PROJECT_RULES.md](PROJECT_RULES.md) for all contributions and [CONFIGURATION_RULES.md](CONFIGURATION_RULES.md) for configuration and settings interface changes. Compliance with the applicable rules is mandatory. See [README.md](README.md) for the product overview and [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues) for open work.
 
 ## Documentation map
 

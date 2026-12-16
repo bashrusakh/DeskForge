@@ -1,6 +1,6 @@
 # Configuration Rules
 
-These rules supplement [PROJECT_RULES.md](PROJECT_RULES.md) and govern the design, evolution, operation, and presentation of project configuration. They apply equally to maintainers, contributors, agents, and reviewers. Changes to these rules require explicit maintainer approval.
+These rules supplement [PROJECT_RULES.md](PROJECT_RULES.md) and are mandatory for the design, evolution, operation, and presentation of project configuration and settings interfaces. They apply equally to maintainers, contributors, agents, and reviewers. Changes to these rules require explicit maintainer approval.
 
 ## Architecture
 

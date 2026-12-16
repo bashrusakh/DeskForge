@@ -23,8 +23,8 @@ Go and Rust share the JWT contract and server public key file.
 
 ## Working rules
 
-- Follow [PROJECT_RULES.md](PROJECT_RULES.md).
-- Follow [Configuration Rules](CONFIGURATION_RULES.md) when adding, changing, or removing settings or their interfaces.
+- Read and follow [PROJECT_RULES.md](PROJECT_RULES.md) for all work (mandatory).
+- Read and follow [CONFIGURATION_RULES.md](CONFIGURATION_RULES.md) for all configuration and settings interface work (mandatory).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for development commands and contribution rules.
 - Read [Deployment](docs/DEPLOYMENT.md) for environment and runtime behavior.
 - Read [Client Builder](github-build/README.md) for the active build flow;

@@ -1,8 +1,8 @@
 # Project Rules
 
-These rules govern project development and documentation. They apply equally to maintainers, contributors, agents, and reviewers. Changes to these rules require explicit maintainer approval.
+These rules are mandatory for all project development and documentation. They apply equally to maintainers, contributors, agents, and reviewers. Changes to these rules require explicit maintainer approval.
 
-Specialized rules: [Configuration Rules](CONFIGURATION_RULES.md) govern configuration and settings interfaces.
+[Configuration Rules](CONFIGURATION_RULES.md) are additionally mandatory for configuration and settings interfaces.
 
 ## Development
 

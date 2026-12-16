@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classify, changedPaths, prChangedPaths, hasReleaseInputs, releaseCurrent, dockerLane, NON_RELEASE_PATHS } from './classify-ci.mjs';
 
-const componentDocs = ['PROJECT_RULES.md', 'api/README.md', 'admin-ui/README.md', 'web-client-ui/README.md'];
+const componentDocs = ['PROJECT_RULES.md', 'CONFIGURATION_RULES.md', 'api/README.md', 'admin-ui/README.md', 'web-client-ui/README.md'];
 
 const cases = [
   ...componentDocs.map(path => ({ paths: [path], want: [] })),
