@@ -147,6 +147,7 @@ Recorded actions:
 | --- | --- | --- |
 | `peer_delete` | one entry per requested admin peer row | `reason=<class>` unless success; `reason=already_absent` when a NOT_FOUND answer was confirmed by read-back |
 | `peer_status` | one entry per requested admin peer row | `status=<0\|1>` on success, `reason=<class>` otherwise |
+| `peer_assign` | one entry per changed admin peer row assignment | `user_id=<before>-><after>` and/or `group_id=<before>-><after>` on success, `reason=<class>` otherwise; a no-op request writes no entry |
 | `my_session_revoke` | one entry per requested My Devices row | `revoked=<n>` on success, `reason=<class>` otherwise |
 | `user_delete` | the deleted account id | `cleared_assignments=<n>` on success, `reason=<class>` otherwise |
 
@@ -232,7 +233,60 @@ The admin All Devices list is the device catalog: without an explicit
 `match_state` filter it lists only matched registrations (`match_state=1`).
 Quarantined, unreconciled and registration_gone rows are reachable only through
 an explicit `match_state` filter, for operator resolution, and never count as
-catalog devices. List rows carry the computed `presence` state.
+catalog devices. List rows carry the computed `presence` state; the single-row
+detail endpoint returns the same `presence` plus `presence_snapshot_at`, the
+singleton snapshot time used to classify it.
+
+## Administrative assignment and registration import
+
+`POST /api/admin/peer/assign` (administrator) sets or clears one matched
+device's owner and device group. `user_id` and `group_id` are optional: an
+explicit `0` clears, an omitted field keeps the stored value. A non-zero owner
+must be an existing account and a non-zero group an existing device group.
+`assignment_state` is stored state, not derived from the owner: it changes only
+when `user_id` is explicit. An omitted `user_id` preserves it exactly (a
+group-only or empty request never promotes a legacy `unverified` owner), an
+explicit non-zero `user_id` sets `verified` even when it names the current
+owner, and an explicit `0` unassigns (`none`). `group_id` never changes it.
+Only `user_id`, `group_id` and `assignment_state` change - identity,
+presence, HBBS status and sessions are never touched. The row read, the update
+and one `peer_assign` success audit entry share a transaction, so a failed audit
+write changes nothing; a request that changes nothing is an idempotent success
+without a second audit entry. The response returns the updated assignment
+fields.
+
+`POST /api/admin/peer/import` (administrator) applies at most 1000
+registration-bound metadata rows. Every row's `id` is resolved against HBBS
+before the first write, within one 30 s request deadline: an unknown id is a
+per-row `not_found`, while unreachable or unusable HBBS (or an expired
+deadline) is a request-level 503 with no writes at all. An answer whose
+registration id differs from the requested id is a per-row `error` and is never
+projected. Import never creates an HBBS registration or a device identity, but
+it may create the derived projection row of a known registration, exactly as
+the claim resolver does. A row carries `alias`, `hostname`, `username`, `cpu`,
+`memory`, `os`, `version` and a `uuid` and `group_id` that are accepted for
+legacy CSV payloads and ignored (`uuid` is never written; device-group
+assignment goes through the audited `/peer/assign` only). Text fields are
+bounded like `/api/sysinfo` (`alias`, `hostname`, `username`, `os`
+255 bytes; `cpu`, `memory` 128; `version` 64) and are rejected, never truncated,
+when over the cap or containing a control character. The projection is located
+by GUID and created from the registration when absent; only metadata columns
+are written - never `id`, `uuid`, `guid`, `match_state`, `assignment_state`,
+`user_id`, `group_id` or the HBBS status/presence projection - and the update
+is conditioned on the matched projection, so a concurrently quarantined or
+removed row is reported as an error. Rows with a duplicate id in one payload
+are all rejected. The response is one
+`{index, id, result: updated|not_found|invalid|error, reason}` per row, in
+request order.
+
+`POST /api/admin/peer/create` is deprecated and kept for the legacy admin UI CSV
+flow: it is the update-only single-row alias of the import. It resolves one
+existing HBBS registration and updates its metadata; it never creates an HBBS
+registration or a device identity (the derived projection of that known
+registration may be created), and an unknown id returns the legacy error
+envelope. `row_id`, `uuid` and `group_id` in its payload are ignored; the
+legacy form has no "omitted" state, so every other field is applied as sent and
+an empty value clears that column.
 
 ## Dashboard statistics
 

@@ -19,6 +19,7 @@ const (
 const (
 	ServerAuditActionPeerDelete      = "peer_delete"
 	ServerAuditActionPeerStatus      = "peer_status"
+	ServerAuditActionPeerAssign      = "peer_assign"
 	ServerAuditActionMySessionRevoke = "my_session_revoke"
 	ServerAuditActionUserDelete      = "user_delete"
 )
