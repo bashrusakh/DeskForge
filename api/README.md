@@ -137,6 +137,10 @@ All routes are under `/api`. Swagger annotations use `/admin/...` paths and add 
 through the Swagger `basePath`. Responses use the `response.Response` envelope. For unknown
 records or keys the controllers keep a legacy HTTP 200 error envelope.
 
+DeskForge dispatches the approved workflow, polls the exact run, downloads and
+validates its artifact, then publishes locally. Build settings travel in an
+encrypted payload; the exported configuration excludes private settings and secrets.
+
 ### Digests
 
 Three different SHA-256 values exist. None of them is a signature.

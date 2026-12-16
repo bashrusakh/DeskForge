@@ -62,6 +62,10 @@ Open **Custom Client**, then:
 5. When complete, download the ZIP from the admin panel. Test the client on a clean
    target machine before distributing it.
 
+Built executables may contain configured access credentials; distribute them
+only to intended recipients. GitHub artifacts and downloaded ZIP archives are
+not digital signatures.
+
 Version choices come from matching source tags and asset releases in your configured
 repository, not from its current default-branch version. A workflow tag selects
 the build machinery; the client version selects the client source and assets.

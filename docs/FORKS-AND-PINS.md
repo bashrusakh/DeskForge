@@ -74,12 +74,6 @@ client version changes.
 - Validate a Windows and Linux build through DeskForge and test their outputs before
   distributing them.
 
-DeskForge dispatches the approved workflow, polls the exact run, downloads its artifact,
-validates it and publishes it locally. Build settings travel in an encrypted payload;
-the exported configuration excludes private settings and secrets. Build executables
-can contain the configured access credentials: distribute them only to intended recipients.
-GitHub artifacts and local download archives are not signatures.
-
 ### Import existing refs and assets
 
 From a local clone of your own client fork, with `origin` pointing at that fork and

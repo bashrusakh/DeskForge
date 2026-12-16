@@ -138,7 +138,10 @@ name for subsequent operations.
 ## Two-factor authentication
 
 2FA applies to web, native account and OIDC login, not devices using only the
-server public key. Configure HTTPS and retain the existing `SECRET_ENCRYPTION_KEY`.
+server public key. Configure HTTPS before enrollment. If `SECRET_ENCRYPTION_KEY`
+is missing, restore the original key if encrypted data depends on it; otherwise
+set a new key (`openssl rand -hex 32`) in `.env` and recreate the container
+before enabling 2FA. Never replace an existing key.
 
 ### Mandatory administrator policy
 

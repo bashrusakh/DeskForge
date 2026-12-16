@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classify, changedPaths, prChangedPaths, hasReleaseInputs, releaseCurrent, dockerLane, NON_RELEASE_PATHS } from './classify-ci.mjs';
 
+const componentDocs = ['PROJECT_RULES.md', 'api/README.md', 'admin-ui/README.md', 'web-client-ui/README.md'];
+
 const cases = [
+  ...componentDocs.map(path => ({ paths: [path], want: [] })),
+  { paths: componentDocs, want: [] },
+  { paths: [...componentDocs, 'api/service/user.go'], want: ['go', 'ui', 'amd64', 'arm64'] },
+  { paths: componentDocs, full: true, want: ['go', 'rust', 'ui', 'installer', 'amd64', 'arm64'] },
   {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
   {"paths":["renovate.json"],"want":["validate_config"]},
   {"paths":["api/http/controller/api/login.go"],"want":["go","ui","amd64","arm64"]},
@@ -73,6 +79,12 @@ test('metadata changes are not release inputs; unknown paths fail closed', () =>
   const metadata = ['LICENSE', 'NOTICE', '.gitignore', '.github/ISSUE_TEMPLATE/bug_report.yml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/triage-pr.yml', 'docs/a.md', 'docs/nested/a.md'];
   assert.equal(hasReleaseInputs(metadata), false);
+  for (const path of componentDocs) {
+    assert.equal(hasReleaseInputs([path]), false, path);
+  }
+  assert.equal(hasReleaseInputs(componentDocs), false);
+  assert.equal(hasReleaseInputs([...componentDocs, 'api/service/user.go']), true);
+  assert.equal(hasReleaseInputs([...componentDocs, 'web-client-ui/tests/session-store.test.mjs']), true);
   assert.deepEqual(Object.values(classify(metadata)), Object.values(classify(['README.md'])));
   assert.equal(hasReleaseInputs([]), false);
   assert.equal(hasReleaseInputs(null), true);
@@ -156,6 +168,11 @@ test('release freshness rejects newer release inputs, permits metadata and fails
   }
   assert.equal(releaseCurrent(sha, git([])), true);
   assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md', '.github/workflows/merge-readiness.yml'])), true);
+  for (const path of componentDocs) {
+    assert.equal(releaseCurrent(sha, git([path])), true, path);
+  }
+  assert.equal(releaseCurrent(sha, git(componentDocs)), true);
+  assert.equal(releaseCurrent(sha, git([...componentDocs, 'api/service/user.go'])), false);
   // A test-only fix must start a replacement release, even if the image is unchanged.
   for (const path of ['api/foo_test.go', 'admin-ui/tests/example.test.mjs', 'tests/admin_ui_browser.py']) {
     assert.equal(releaseCurrent(sha, git([path])), false, path);
