@@ -2415,5 +2415,8 @@
   },
   "MyLoginLog": {
     "One": "My Login History"
-  }
+  },
+  "CommandRelayConfigLocked": {"One":"The relay list is managed by standalone deployment."},
+  "CommandRelayConfigUnavailable": {"One":"The configured list is unavailable. Editing is disabled to avoid replacing it with a health-filtered list."},
+  "CommandRelayConfigUnconfirmed": {"One":"Saved command sent, but the live configuration could not be confirmed. Refresh before retrying."}
 }

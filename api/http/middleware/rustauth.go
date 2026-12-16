@@ -8,8 +8,6 @@ import (
 
 func RustAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		//fmt.Println(c.Request.URL, c.Request.Header)
-		//HTTP_AUTHORIZATION
 		token := c.GetHeader("Authorization")
 		if token == "" {
 			c.JSON(401, gin.H{
@@ -29,9 +27,6 @@ func RustAuth() gin.HandlerFunc {
 
 		token = token[7:]
 
-		//token
-
-		//jwt key
 		if len(global.Jwt.Key) > 0 {
 			uid, _ := service.AllService.UserService.VerifyJWT(token)
 			if uid == 0 {

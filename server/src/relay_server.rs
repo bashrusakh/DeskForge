@@ -1,5 +1,6 @@
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hbb_common::{
     allow_err, bail,
     bytes::{Bytes, BytesMut},
@@ -21,21 +22,28 @@ use hbb_common::{
 };
 use libsodium_rs::crypto_sign as sign;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{hash_map::Entry, HashMap, HashSet},
     io::prelude::*,
     io::Error,
     net::SocketAddr,
     sync::atomic::{AtomicUsize, Ordering},
 };
+use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
 
 lazy_static::lazy_static! {
-    static ref PEERS: Mutex<HashMap<String, Box<dyn StreamTrait>>> = Default::default();
+    // Waiting relay streams keyed by uuid: the stream plus the token of the
+    // registration that inserted it.
+    static ref PEERS: Mutex<HashMap<String, (usize, Box<dyn StreamTrait>)>> = Default::default();
     static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
 }
+
+// Distinguishes waiter registrations for one uuid, so a waiter that times out
+// cannot remove a newer registration.
+static PEER_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 static DOWNGRADE_THRESHOLD_100: AtomicUsize = AtomicUsize::new(66); // 0.66
 static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in ms
@@ -78,67 +86,149 @@ async fn write_set_to_file(file: &str, lock: &RwLock<HashSet<String>>) {
     }
 }
 
+async fn insert_ips(set: &RwLock<HashSet<String>>, ips: &str) {
+    let mut w = set.write().await;
+    for ip in ips.split('|') {
+        w.insert(ip.to_owned());
+    }
+}
+
+async fn remove_ips(set: &RwLock<HashSet<String>>, ips: &str) {
+    let mut w = set.write().await;
+    if ips == "all" {
+        w.clear();
+    } else {
+        for ip in ips.split('|') {
+            w.remove(ip);
+        }
+    }
+}
+
 // Insert IP(s) ('|'-separated) into `set`, then persist atomically. Co-locating the
 // mutation with the disk write means a new call site cannot forget to persist.
-async fn set_insert(file: &str, set: &RwLock<HashSet<String>>, ips: &str) {
-    {
-        let mut w = set.write().await;
-        for ip in ips.split('|') {
-            w.insert(ip.to_owned());
-        }
-    } // drop write guard before write_set_to_file re-locks for reading
-    write_set_to_file(file, set).await;
+async fn set_insert(file: &str, set: &RwLock<HashSet<String>>, ips: &str, persist: bool) {
+    insert_ips(set, ips).await;
+    if persist {
+        write_set_to_file(file, set).await;
+    }
 }
 
 // Remove IP(s) ('|'-separated), or clear the whole set when `ips == "all"`, then
 // persist atomically.
-async fn set_remove(file: &str, set: &RwLock<HashSet<String>>, ips: &str) {
-    {
-        let mut w = set.write().await;
-        if ips == "all" {
-            w.clear();
-        } else {
-            for ip in ips.split('|') {
-                w.remove(ip);
-            }
-        }
-    } // drop write guard before write_set_to_file re-locks for reading
-    write_set_to_file(file, set).await;
+async fn set_remove(file: &str, set: &RwLock<HashSet<String>>, ips: &str, persist: bool) {
+    remove_ips(set, ips).await;
+    if persist {
+        write_set_to_file(file, set).await;
+    }
 }
 
-#[tokio::main(flavor = "multi_thread")]
-pub async fn start(port: &str, key: &str) -> ResultType<()> {
-    let key = get_server_sk(key)?;
-    if let Ok(mut file) = std::fs::File::open(BLACKLIST_FILE) {
+fn load_list_file(file: &str) -> HashSet<String> {
+    let mut set = HashSet::new();
+    if let Ok(mut handle) = std::fs::File::open(file) {
         let mut contents = String::new();
-        if file.read_to_string(&mut contents).is_ok() {
+        if handle.read_to_string(&mut contents).is_ok() {
             for x in contents.split('\n') {
                 if let Some(ip) = x.trim().split(' ').next() {
-                    BLACKLIST.write().await.insert(ip.to_owned());
+                    set.insert(ip.to_owned());
                 }
             }
         }
     }
+    set
+}
+
+async fn apply_list_command(
+    blacklist: &RwLock<HashSet<String>>,
+    blocklist: &RwLock<HashSet<String>>,
+    cmd: &str,
+    arg: &str,
+) {
+    match cmd {
+        "blacklist-add" | "ba" => insert_ips(blacklist, arg).await,
+        "blacklist-remove" | "br" => remove_ips(blacklist, arg).await,
+        "blocklist-add" | "Ba" => insert_ips(blocklist, arg).await,
+        "blocklist-remove" | "Br" => remove_ips(blocklist, arg).await,
+        _ => {}
+    }
+}
+
+// In managed mode the validated snapshot is the complete relay-list policy:
+// ignored legacy files must not resurrect entries, and the legacy files are
+// rewritten to match the snapshot state. Without a snapshot keep reading the
+// legacy files for standalone binary compatibility.
+async fn initialize_relay_lists(
+    policy: Option<&[(&str, &str)]>,
+    blacklist_file: &str,
+    blocklist_file: &str,
+    blacklist: &RwLock<HashSet<String>>,
+    blocklist: &RwLock<HashSet<String>>,
+) {
+    match policy {
+        Some(policy) => {
+            blacklist.write().await.clear();
+            blocklist.write().await.clear();
+            for (cmd, arg) in policy {
+                apply_list_command(blacklist, blocklist, cmd, arg).await;
+            }
+            write_set_to_file(blacklist_file, blacklist).await;
+            write_set_to_file(blocklist_file, blocklist).await;
+        }
+        None => {
+            *blacklist.write().await = load_list_file(blacklist_file);
+            *blocklist.write().await = load_list_file(blocklist_file);
+        }
+    }
+}
+
+#[tokio::main(flavor = "multi_thread")]
+pub async fn start(port: &str, key: &str) -> ResultType<()> {
+    // Load and validate the managed snapshot before parsing the port, opening
+    // listeners, or mutating policy state.
+    let startup_commands = crate::startup::load_commands()?;
+    let startup_policy = match &startup_commands {
+        Some(commands) => Some(crate::startup::validate_relay_commands(commands)?),
+        None => None,
+    };
+    let key = get_server_sk(key)?;
+    check_params();
+    let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
+    initialize_relay_lists(
+        startup_policy.as_deref(),
+        BLACKLIST_FILE,
+        BLOCKLIST_FILE,
+        &BLACKLIST,
+        &BLOCKLIST,
+    )
+    .await;
     log::info!(
         "#blacklist({}): {}",
         BLACKLIST_FILE,
         BLACKLIST.read().await.len()
     );
-    if let Ok(mut file) = std::fs::File::open(BLOCKLIST_FILE) {
-        let mut contents = String::new();
-        if file.read_to_string(&mut contents).is_ok() {
-            for x in contents.split('\n') {
-                if let Some(ip) = x.trim().split(' ').next() {
-                    BLOCKLIST.write().await.insert(ip.to_owned());
-                }
-            }
-        }
-    }
     log::info!(
         "#blocklist({}): {}",
         BLOCKLIST_FILE,
         BLOCKLIST.read().await.len()
     );
+    if let Some(policy) = &startup_policy {
+        for (cmd, arg) in policy {
+            match *cmd {
+                "downgrade-threshold"
+                | "dt"
+                | "downgrade-start-check"
+                | "t"
+                | "limit-speed"
+                | "ls"
+                | "total-bandwidth"
+                | "tb"
+                | "single-bandwidth"
+                | "sb" => {
+                    check_cmd(&format!("{cmd} {arg}"), limiter.clone(), false).await;
+                }
+                _ => {}
+            }
+        }
+    }
     let port: u16 = port.parse()?;
     log::info!("Listening on tcp :{}", port);
     let port2 = port + 2;
@@ -146,7 +236,13 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     let main_task = async move {
         loop {
             log::info!("Start");
-            io_loop(listen_any(port).await?, listen_any(port2).await?, &key).await;
+            io_loop(
+                listen_any(port).await?,
+                listen_any(port2).await?,
+                &key,
+                limiter.clone(),
+            )
+            .await;
         }
     };
     let listen_signal = crate::common::listen_signal();
@@ -210,7 +306,7 @@ fn check_params() {
     )
 }
 
-async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
+async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
     use std::fmt::Write;
 
     let mut res = "".to_owned();
@@ -235,12 +331,12 @@ async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
         }
         Some("blacklist-add" | "ba") => {
             if let Some(ip) = fds.next() {
-                set_insert(BLACKLIST_FILE, &BLACKLIST, ip).await;
+                set_insert(BLACKLIST_FILE, &BLACKLIST, ip, persist_lists).await;
             }
         }
         Some("blacklist-remove" | "br") => {
             if let Some(ip) = fds.next() {
-                set_remove(BLACKLIST_FILE, &BLACKLIST, ip).await;
+                set_remove(BLACKLIST_FILE, &BLACKLIST, ip, persist_lists).await;
             }
         }
         Some("blacklist" | "b") => {
@@ -254,12 +350,12 @@ async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
         }
         Some("blocklist-add" | "Ba") => {
             if let Some(ip) = fds.next() {
-                set_insert(BLOCKLIST_FILE, &BLOCKLIST, ip).await;
+                set_insert(BLOCKLIST_FILE, &BLOCKLIST, ip, persist_lists).await;
             }
         }
         Some("blocklist-remove" | "Br") => {
             if let Some(ip) = fds.next() {
-                set_remove(BLOCKLIST_FILE, &BLOCKLIST, ip).await;
+                set_remove(BLOCKLIST_FILE, &BLOCKLIST, ip, persist_lists).await;
             }
         }
         Some("blocklist" | "B") => {
@@ -368,9 +464,7 @@ async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
     res
 }
 
-async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str) {
-    check_params();
-    let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
+async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str, limiter: Limiter) {
     loop {
         tokio::select! {
             res = listener.accept() => {
@@ -416,7 +510,7 @@ async fn handle_connection(
             let mut buffer = [0; 1024];
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                 if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
-                    let res = check_cmd(data, limiter).await;
+                    let res = check_cmd(data, limiter, true).await;
                     if let Err(e) = stream.write_all(res.as_bytes()).await {
                         log::warn!("Failed to write relay command response: {}", e);
                     }
@@ -435,6 +529,44 @@ async fn handle_connection(
     tokio::spawn(async move {
         allow_err!(make_pair(stream, addr, &key, limiter, ws).await);
     });
+}
+
+/// Outcome of atomically registering a relay stream under a uuid.
+enum PeerRegistration<V, S> {
+    /// A waiting peer was taken from the map; pair it with the newcomer.
+    Paired(V, S),
+    /// No peer was waiting; the newcomer is stored under this token.
+    Waiting(usize),
+}
+
+/// Atomically takes the waiting peer for `uuid` or stores `stream` as the new waiter.
+///
+/// Two connections with the same uuid are the normal relay pairing, so a second
+/// connection must take the first rather than overwrite it. The token identifies this
+/// registration for the later timeout removal; `into_peer` converts the newcomer only
+/// when it actually has to wait.
+fn register_peer<V, S>(
+    peers: &mut HashMap<String, (usize, V)>,
+    uuid: &str,
+    stream: S,
+    token: usize,
+    into_peer: impl FnOnce(S) -> V,
+) -> PeerRegistration<V, S> {
+    match peers.entry(uuid.to_owned()) {
+        Entry::Occupied(entry) => PeerRegistration::Paired(entry.remove().1, stream),
+        Entry::Vacant(entry) => {
+            entry.insert((token, into_peer(stream)));
+            PeerRegistration::Waiting(token)
+        }
+    }
+}
+
+/// Removes the waiter only if `uuid` is still the registration identified by `token`.
+/// A paired or newer registration must not be removed by an older waiter's timeout.
+fn unregister_peer<V>(peers: &mut HashMap<String, (usize, V)>, uuid: &str, token: usize) {
+    if peers.get(uuid).map(|(t, _)| *t) == Some(token) {
+        peers.remove(uuid);
+    }
 }
 
 async fn make_pair(
@@ -457,7 +589,13 @@ async fn make_pair(
             }
             Ok(response)
         };
-        let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
+        let ws_stream = crate::common::accept_websocket(
+            stream,
+            callback,
+            64 * 1024,
+            crate::common::WS_HANDSHAKE_TIMEOUT_MS,
+        )
+        .await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
         let ip = hbb_common::try_into_v4(addr).ip().to_string();
         if BLOCKLIST.read().await.contains(&ip) {
@@ -480,28 +618,43 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                     return;
                 }
                 if !rf.uuid.is_empty() {
-                    let mut peer = PEERS.lock().await.remove(&rf.uuid);
-                    if let Some(peer) = peer.as_mut() {
-                        log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
-                        let id = format!("{}:{}", addr.ip(), addr.port());
-                        USAGE.write().await.insert(id.clone(), Default::default());
-                        if !stream.is_ws() && !peer.is_ws() {
-                            peer.set_raw();
-                            stream.set_raw();
-                            log::info!("Both are raw");
+                    // One locked map transition decides between pairing and waiting.
+                    // Previously the check (remove) and the insert were separate lock
+                    // acquisitions: two near-simultaneous connections with the same
+                    // uuid both missed and the second insert overwrote the first,
+                    // leaving it unpaired until its timeout.
+                    let token = PEER_SEQ.fetch_add(1, Ordering::Relaxed);
+                    let registration = register_peer(
+                        &mut *PEERS.lock().await,
+                        &rf.uuid,
+                        stream,
+                        token,
+                        |stream| Box::new(stream),
+                    );
+                    match registration {
+                        PeerRegistration::Paired(mut peer, mut stream) => {
+                            log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
+                            let id = format!("{}:{}", addr.ip(), addr.port());
+                            USAGE.write().await.insert(id.clone(), Default::default());
+                            if !stream.is_ws() && !peer.is_ws() {
+                                peer.set_raw();
+                                stream.set_raw();
+                                log::info!("Both are raw");
+                            }
+                            if let Err(err) =
+                                relay(addr, &mut stream, &mut peer, limiter, id.clone()).await
+                            {
+                                log::info!("Relay of {} closed: {}", addr, err);
+                            } else {
+                                log::info!("Relay of {} closed", addr);
+                            }
+                            USAGE.write().await.remove(&id);
                         }
-                        if let Err(err) = relay(addr, &mut stream, peer, limiter, id.clone()).await
-                        {
-                            log::info!("Relay of {} closed: {}", addr, err);
-                        } else {
-                            log::info!("Relay of {} closed", addr);
+                        PeerRegistration::Waiting(token) => {
+                            log::info!("New relay request {} from {}", rf.uuid, addr);
+                            sleep(30.).await;
+                            unregister_peer(&mut *PEERS.lock().await, &rf.uuid, token);
                         }
-                        USAGE.write().await.remove(&id);
-                    } else {
-                        log::info!("New relay request {} from {}", rf.uuid, addr);
-                        PEERS.lock().await.insert(rf.uuid.clone(), Box::new(stream));
-                        sleep(30.).await;
-                        PEERS.lock().await.remove(&rf.uuid);
                     }
                 }
             }
@@ -615,20 +768,30 @@ async fn relay(
 
 fn get_server_sk(key: &str) -> ResultType<String> {
     let mut key = key.to_owned();
-    if let Ok(sk) = base64::decode(&key) {
+    let mut resolved = false;
+    if let Ok(sk) = crate::common::decode_key_b64(&key) {
         if sk.len() == sign::SECRETKEYBYTES {
             log::info!("The key is a crypto private key");
-            key = base64::encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
+            key = STANDARD.encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
+            resolved = true;
+        } else if sk.len() == sign::PUBLICKEYBYTES {
+            resolved = true;
         }
     }
 
     if key == "-" || key == "_" {
         let (pk, _) = crate::common::gen_sk(300)?;
         key = pk;
+        resolved = true;
     }
 
     if !key.is_empty() {
-        log::info!("Key: {}", key);
+        if resolved {
+            log::info!("Key: {}", key);
+        } else {
+            // Never log unverified input: it may be a private key.
+            log::info!("The key is neither a valid public nor private key");
+        }
     }
 
     Ok(key)
@@ -682,9 +845,7 @@ impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
     }
 
     async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()> {
-        Ok(self
-            .send(tungstenite::Message::Binary(bytes.to_vec()))
-            .await?) // to-do: poor performance
+        Ok(self.send(tungstenite::Message::Binary(bytes)).await?) // to-do: poor performance
     }
 
     fn is_ws(&self) -> bool {
@@ -692,4 +853,192 @@ impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
     }
 
     fn set_raw(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "deskforge-relay-{}-{}-{}",
+            std::process::id(),
+            name,
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    struct EnvGuard {
+        name: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvGuard {
+        fn set(name: &'static str, value: &std::path::Path) -> Self {
+            let previous = std::env::var_os(name);
+            std::env::set_var(name, value);
+            Self { name, previous }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(value) => std::env::set_var(self.name, value),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn managed_snapshot_replaces_legacy_lists_and_syncs_files() {
+        let dir = temp_dir("managed");
+        let blacklist_file = dir.join("blacklist.txt");
+        let blocklist_file = dir.join("blocklist.txt");
+        let blacklist_file = blacklist_file.to_str().unwrap();
+        let blocklist_file = blocklist_file.to_str().unwrap();
+        let blacklist = RwLock::new(HashSet::new());
+        let blocklist = RwLock::new(HashSet::new());
+
+        // Legacy files contain stale entries, but an empty managed snapshot
+        // must clear memory and rewrite the files without those entries.
+        fs::write(blacklist_file, "192.0.2.1\n").unwrap();
+        fs::write(blocklist_file, "192.0.2.2\n").unwrap();
+        let commands: Vec<String> = Vec::new();
+        let policy = crate::startup::validate_relay_commands(&commands).unwrap();
+        initialize_relay_lists(
+            Some(&policy),
+            blacklist_file,
+            blocklist_file,
+            &blacklist,
+            &blocklist,
+        )
+        .await;
+        assert!(blacklist.read().await.is_empty());
+        assert!(blocklist.read().await.is_empty());
+        assert_eq!(fs::read_to_string(blacklist_file).unwrap(), "");
+        assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "");
+
+        // Even if legacy files reappear, a nonempty managed snapshot is the
+        // sole source of list state and rewrites the files to match.
+        fs::write(blacklist_file, "192.0.2.1\n").unwrap();
+        fs::write(blocklist_file, "192.0.2.2\n").unwrap();
+        blacklist.write().await.insert("192.0.2.1".to_owned());
+        blocklist.write().await.insert("192.0.2.2".to_owned());
+        let commands = vec!["blocklist-add 192.0.2.3".to_owned()];
+        let policy = crate::startup::validate_relay_commands(&commands).unwrap();
+        initialize_relay_lists(
+            Some(&policy),
+            blacklist_file,
+            blocklist_file,
+            &blacklist,
+            &blocklist,
+        )
+        .await;
+        let blacklist_set = blacklist.read().await;
+        let blocklist_set = blocklist.read().await;
+        assert!(blacklist_set.is_empty());
+        assert_eq!(
+            blocklist_set.iter().cloned().collect::<Vec<_>>(),
+            vec!["192.0.2.3".to_owned()]
+        );
+        assert_eq!(fs::read_to_string(blacklist_file).unwrap(), "");
+        assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "192.0.2.3\n");
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn standalone_mode_loads_legacy_lists() {
+        let dir = temp_dir("standalone");
+        let blacklist_file = dir.join("blacklist.txt");
+        let blocklist_file = dir.join("blocklist.txt");
+        fs::write(&blacklist_file, "192.0.2.1\n192.0.2.9\n").unwrap();
+        fs::write(&blocklist_file, "192.0.2.2\n").unwrap();
+        let blacklist_file = blacklist_file.to_str().unwrap();
+        let blocklist_file = blocklist_file.to_str().unwrap();
+        let blacklist = RwLock::new(HashSet::new());
+        let blocklist = RwLock::new(HashSet::new());
+
+        initialize_relay_lists(None, blacklist_file, blocklist_file, &blacklist, &blocklist).await;
+        let blacklist_set = blacklist.read().await;
+        let blocklist_set = blocklist.read().await;
+        assert!(blacklist_set.contains("192.0.2.1"));
+        assert!(blacklist_set.contains("192.0.2.9"));
+        assert!(blocklist_set.contains("192.0.2.2"));
+        assert_eq!(
+            fs::read_to_string(blacklist_file).unwrap(),
+            "192.0.2.1\n192.0.2.9\n"
+        );
+        assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "192.0.2.2\n");
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn start_rejects_snapshot_before_port_parse() {
+        let dir = temp_dir("startup-error");
+        let state_path = dir.join("state.json");
+        let port_error = "not-a-port".parse::<u16>().unwrap_err().to_string();
+
+        {
+            let _guard = EnvGuard::set("DESKFORGE_NATIVE_STATE_FILE", &state_path);
+            let err = start("not-a-port", "").unwrap_err();
+            assert_ne!(err.to_string(), port_error);
+        }
+
+        fs::write(&state_path, "{not json").unwrap();
+        {
+            let _guard = EnvGuard::set("DESKFORGE_NATIVE_STATE_FILE", &state_path);
+            let err = start("not-a-port", "").unwrap_err();
+            assert_ne!(err.to_string(), port_error);
+        }
+
+        fs::write(&state_path, r#"["tb NaN"]"#).unwrap();
+        {
+            let _guard = EnvGuard::set("DESKFORGE_NATIVE_STATE_FILE", &state_path);
+            let err = start("not-a-port", "").unwrap_err();
+            assert_ne!(err.to_string(), port_error);
+            assert!(err.to_string().contains("invalid native limit"));
+        }
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn peer_registration_pairs_duplicates_and_is_owner_scoped() {
+        let mut peers: HashMap<String, (usize, String)> = HashMap::new();
+
+        // First connection waits under its own token.
+        assert!(matches!(
+            register_peer(&mut peers, "uuid", 10, 1, |n: u32| format!("peer-{n}")),
+            PeerRegistration::Waiting(1)
+        ));
+        assert_eq!(peers.get("uuid"), Some(&(1, "peer-10".to_owned())));
+
+        // A near-simultaneous second connection takes the waiter instead of
+        // overwriting it, and gets both streams back for pairing.
+        match register_peer(&mut peers, "uuid", 20, 2, |n: u32| format!("peer-{n}")) {
+            PeerRegistration::Paired(peer, stream) => {
+                assert_eq!((peer.as_str(), stream), ("peer-10", 20));
+            }
+            PeerRegistration::Waiting(_) => panic!("second registration must pair with the first"),
+        }
+        assert!(peers.is_empty());
+
+        // An older waiter's timeout must not remove a newer registration.
+        assert!(matches!(
+            register_peer(&mut peers, "uuid", 30, 3, |n: u32| format!("peer-{n}")),
+            PeerRegistration::Waiting(3)
+        ));
+        unregister_peer(&mut peers, "uuid", 1);
+        assert_eq!(peers.get("uuid"), Some(&(3, "peer-30".to_owned())));
+
+        // Its own timeout removes it.
+        unregister_peer(&mut peers, "uuid", 3);
+        assert!(peers.is_empty());
+    }
 }

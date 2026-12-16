@@ -115,9 +115,6 @@ type AddressBookCollectionQuery struct {
 	SortQuery
 }
 
-type AddressBookCollectionSimpleListQuery struct {
-	UserIds []uint `form:"user_ids"`
-}
 type AddressBookCollectionRuleQuery struct {
 	UserId       int `form:"user_id"`
 	CollectionId int `form:"collection_id"`

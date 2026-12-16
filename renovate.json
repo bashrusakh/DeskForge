@@ -42,16 +42,6 @@
       "groupName": "Go toolchain"
     },
     {
-      "matchManagers": [
-        "custom.regex"
-      ],
-      "matchDepNames": [
-        "go"
-      ],
-      "groupName": "Go toolchain",
-      "rangeStrategy": "auto"
-    },
-    {
       "matchDatasources": [
         "rust-version"
       ],
@@ -180,21 +170,6 @@
       "minimumReleaseAgeBehaviour": "timestamp-required",
       "internalChecksFilter": "strict",
       "automerge": true
-    }
-  ],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "go.work"
-      ],
-      "matchStrings": [
-        "(?:^|\\r?\\n)go[ \\t]+(?<currentValue>\\d+\\.\\d+\\.\\d+)(?:\\r?\\n|$)"
-      ],
-      "depNameTemplate": "go",
-      "datasourceTemplate": "golang-version",
-      "versioningTemplate": "semver",
-      "depTypeTemplate": "golang"
     }
   ],
   "postUpdateOptions": [
