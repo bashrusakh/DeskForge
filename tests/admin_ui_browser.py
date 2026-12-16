@@ -508,7 +508,7 @@ def verify_product_settings(browser):
         title.fill("New title")
         row.get_by_role("button", name="Save", exact=True).click()
         swagger_switch = editor.get_by_role("switch", name="API docs", exact=True)
-        swagger_row = editor.locator(".setting-row").filter(has=swagger_switch)
+        swagger_row = editor.locator(".setting-row").filter(has=page.get_by_role("switch", name="API docs", exact=True))
         menu = page.get_by_role("button", name="API docs", exact=True)
         expect(swagger_switch).to_be_checked()
         expect(menu).to_be_visible()
