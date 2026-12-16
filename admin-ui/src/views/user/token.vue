@@ -1,28 +1,16 @@
 <template>
   <div class="security-page">
     <page-header
-:title="T('ApiSessionsTitle')"
+        :title="T('ApiSessionsTitle')"
         :subtitle="T('ApiSessionsHelp')"
     />
-    <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="80px">
-        <el-form-item :label="T('User')">
-          <el-select v-model="listQuery.user_id" clearable>
-            <el-option
-                v-for="item in allUsers"
-                :key="item.id"
-                :label="item.username"
-                :value="item.id"
-            ></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('ApiSessionsTitle')" :subtitle="listRes.loading || listRes.error ? '—' : T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="multipleSelection">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
+        <template #actions>
+          <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+        </template>
+      </filter-bar>
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
             {{ T('RevokeSession') }} ({{ selected.length }})
@@ -40,12 +28,12 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { label: T('Owner'), align: 'center', slot: 'owner' },
-            { label: T('Token'), align: 'center', slot: 'token' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'expired_at', label: T('ExpireTime'), align: 'center', slot: 'expire' },
-            { label: T('Actions'), width: 160, slot: 'actions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
+            { label: T('Token'), type: 'text', slot: 'token' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'expired_at', label: T('ExpireTime'), type: 'date', slot: 'expire', minWidth: 200 },
+            { label: T('Actions'), type: 'actions', slot: 'actions' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">
@@ -55,34 +43,38 @@
           <span> {{ row.token || '—' }} </span>
         </template>
         <template #expire="{ row }">
-          <div>{{ sessionExpiry(row.expired_at).date?.toLocaleString() || '—' }}</div>
+          <div>{{ sessionExpiry(row.expired_at, now).date?.toLocaleString() || '—' }}</div>
           <el-tag :type="expiryTagType(row)">{{ T(expiryLabelKey(row)) }}</el-tag>
         </template>
         <template #actions="{ row }">
           <el-button type="danger" link @click="del(row)">{{ T('RevokeSession') }}</el-button>
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ (listRes.loading && !listRes.refreshing) || listRes.error ? '—' : T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
   </div>
 </template>
 
 <script setup>
-  import { onActivated, onMounted, ref, watch } from 'vue'
+  import { Refresh } from '@element-plus/icons-vue'
+  import { computed, onActivated, onMounted, ref, watch } from 'vue'
   import { loadAllUsers } from '@/global'
   import { useRepositories } from '@/views/user/token.js'
   import { T } from '@/utils/i18n'
   import { sessionExpiry } from '@/utils/sessionExpiry.mjs'
+  import { useReactiveNow } from '@/composables/useReactiveNow'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
@@ -99,6 +91,15 @@
     batchDelete,
   } = useRepositories()
 
+  const filterFields = computed(() => [
+    {
+      key: 'user_id',
+      label: T('User'),
+      component: 'el-select',
+      options: allUsers.value.map(item => ({ value: item.id, label: item.username })),
+    },
+  ])
+
   const sortFields = ["created_at","expired_at"]
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
@@ -107,12 +108,13 @@
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
+  const now = useReactiveNow()
   const expiryLabelKey = row => ({
     expired: 'SessionExpired',
     current: 'SessionNotExpired',
     unknown: 'SessionExpiryUnknown',
-  })[sessionExpiry(row.expired_at).kind]
-  const expiryTagType = row => sessionExpiry(row.expired_at).kind === 'current' ? 'success' : 'info'
+  })[sessionExpiry(row.expired_at, now.value).kind]
+  const expiryTagType = row => sessionExpiry(row.expired_at, now.value).kind === 'current' ? 'success' : 'info'
 
   const multipleSelection = ref([])
   const handleSelectionChange = (val) => {
@@ -128,18 +130,3 @@
     }
   }
 </script>
-
-<style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 160px;
-}
-
-.security-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-
-
-</style>

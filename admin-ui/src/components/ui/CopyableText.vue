@@ -48,7 +48,7 @@
   display: inline-flex;
   max-width: 100%;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   border: 0;
   border-radius: 10px;
   background: var(--color-code-bg);
@@ -57,7 +57,7 @@
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1;
-  padding: 7px 9px;
+  padding: 5px 6px;
   transition: color 0.2s ease, background 0.2s ease;
 
   &:hover,

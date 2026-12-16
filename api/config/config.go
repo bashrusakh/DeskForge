@@ -21,6 +21,7 @@ type App struct {
 	TokenExpire      time.Duration `mapstructure:"token-expire"`
 	WebSso           bool          `mapstructure:"web-sso"`
 	DisablePwdLogin  bool          `mapstructure:"disable-pwd-login"`
+	RequireAdminMFA  bool          `mapstructure:"require-admin-mfa"`
 	CaptchaThreshold int           `mapstructure:"captcha-threshold"`
 	BanThreshold     int           `mapstructure:"ban-threshold"`
 	ApiBase          string        `mapstructure:"api-base"`
@@ -71,6 +72,7 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	v.AutomaticEnv()
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.SetEnvPrefix("RUSTDESK_API")
+	v.SetDefault("app.require-admin-mfa", false)
 	v.SetConfigFile(path)
 	v.SetConfigType("yaml")
 	err := v.ReadInConfig()
@@ -95,15 +97,5 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	}
 	rowVal.Rustdesk.LoadKeyFile()
 	rowVal.Admin.Init()
-	return v
-}
-
-// ReadEnv 
-func ReadEnv(rowVal interface{}) *viper.Viper {
-	v := viper.New()
-	v.AutomaticEnv()
-	if err := v.Unmarshal(rowVal); err != nil {
-		fmt.Println(err)
-	}
 	return v
 }

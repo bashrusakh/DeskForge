@@ -62,10 +62,19 @@ self.addEventListener('message', (e) => {
   currentFrame = e.data;
 });
 
+var droppedBeforeReady = false;
 function run() {
   if (currentFrame) {
-    self.postMessage(I420ToARGB(currentFrame));
+    var out = I420ToARGB(currentFrame);
     currentFrame = undefined;
+    if (out) {
+      self.postMessage(out);
+    } else if (!droppedBeforeReady) {
+      // WASM is not initialized yet: I420ToARGB returned nothing. Drop the
+      // frame instead of posting undefined, which the canvas sink cannot draw.
+      droppedBeforeReady = true;
+      console.warn('yuv: dropped frame before wasm init');
+    }
   }
   setTimeout(run, 1);
 }

@@ -1,0 +1,71 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createClockTicker } from '../src/composables/clockTicker.mjs'
+import { sessionExpiry } from '../src/utils/sessionExpiry.mjs'
+import { shareExpiry } from '../src/utils/shareExpiry.mjs'
+import { shareDurationParts, formatShareDuration, formatShareDurationSeconds } from '../src/utils/shareDuration.mjs'
+
+test('one ticker transitions both expiry kinds and stops when inactive', () => {
+  let now = 1700000000000
+  let callback, starts = 0, stops = 0
+  const published = []
+  const ticker = createClockTicker(value => published.push(value), 1000, {
+    now: () => now,
+    schedule: fn => { starts++; callback = fn; return 0 },
+    cancel: id => { assert.equal(id, 0); stops++ },
+  })
+  const share = { expire: 3600, expires_at: 1700000000 }
+  ticker.start()
+  ticker.start()
+  assert.equal(starts, 1)
+  assert.equal(sessionExpiry(1700000000, published.at(-1)).kind, 'current')
+  assert.equal(shareExpiry(share, published.at(-1)).kind, 'active')
+  now += 1000
+  callback()
+  assert.equal(sessionExpiry(1700000000, published.at(-1)).kind, 'expired')
+  assert.equal(shareExpiry(share, published.at(-1)).kind, 'expired')
+  ticker.stop()
+  ticker.stop()
+  assert.equal(stops, 1)
+  now += 30000
+  ticker.start()
+  assert.equal(published.at(-1), now)
+  assert.equal(starts, 2)
+  ticker.stop()
+})
+
+test('duration formatting preserves all nonzero units and rejects invalid values', () => {
+  assert.deepEqual(shareDurationParts(90061), [
+    { unit: 'day', value: 1 }, { unit: 'hour', value: 1 },
+    { unit: 'minute', value: 1 }, { unit: 'second', value: 1 },
+  ])
+  assert.deepEqual(shareDurationParts(2592000), [{ unit: 'day', value: 30 }])
+  for (const value of [0, -1, null, '60', NaN, 1.1, 9223372037]) assert.equal(shareDurationParts(value), null)
+  for (const locale of ['en', 'ru', 'zh-CN']) {
+    assert.equal(typeof formatShareDuration(90061, locale), 'string')
+    assert.ok(formatShareDuration(2592000, locale).includes('30'))
+  }
+})
+
+test('expiry views depend on the reactive clock and lifecycle stops hidden timers', () => {
+  const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+  assert.match(src('views/user/token.vue'), /sessionExpiry\(row.expired_at, now.value\)/)
+  assert.match(src('views/user/token.vue'), /prop: 'expired_at'[^\n]*minWidth: 200/)
+  assert.match(src('views/share_record/index.js'), /shareExpiry\(row, now.value\)/)
+  for (const path of ['views/share_record/index.vue', 'views/my/share_record/index.vue']) {
+    assert.match(src(path), /T\(expiryStatusKey\(row\)\)/)
+    assert.match(src(path), /durationLabel\(row\)/)
+  }
+  const clock = src('composables/useReactiveNow.js')
+  assert.match(clock, /onDeactivated\(deactivate\)/)
+  assert.match(clock, /onBeforeUnmount\(deactivate\)/)
+  assert.match(clock, /!document.hidden/)
+  assert.doesNotMatch(clock, /getList|fetch\(/)
+})
+
+test('invalid persisted locale cannot crash duration cells and detail retains exact seconds', () => {
+  assert.equal(formatShareDuration(61, 'invalid_locale'), formatShareDuration(61, 'en'))
+  assert.equal(formatShareDurationSeconds(61, 'invalid_locale'), '61 seconds')
+  assert.equal(formatShareDurationSeconds(9223372037, 'en'), undefined)
+})

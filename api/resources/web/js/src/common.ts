@@ -1,6 +1,6 @@
 import * as zstd from "zstddec";
 import { KeyEvent, controlKeyFromJSON, ControlKey } from "./message";
-import { KEY_MAP, LANGS } from "./gen_js_from_hbb";
+import { KEY_MAP } from "./gen_js_from_hbb";
 
 let decompressor: zstd.ZSTDDecoder;
 
@@ -32,18 +32,6 @@ export async function decompress(compressedArray: Uint8Array) {
   }
 }
 
-const LANG = getLang();
-
-export function translate(locale: string, text: string): string {
-  const lang = LANG || locale.substring(locale.length - 2).toLowerCase();
-  let en = LANGS.en as any;
-  let dict = (LANGS as any)[lang];
-  if (!dict) dict = en;
-  let res = dict[text];
-  if (!res && lang != "en") res = en[text];
-  return res || text;
-}
-
 const zCode = "z".charCodeAt(0);
 const aCode = "a".charCodeAt(0);
 
@@ -64,14 +52,4 @@ export function mapKey(name: string, isDesktop: Boolean) {
 
 export async function sleep(ms: number) {
   await new Promise((r) => setTimeout(r, ms));
-}
-
-function getLang(): string {
-  try {
-    const queryString = window.location.search;
-    const urlParams = new URLSearchParams(queryString);
-    return urlParams.get("lang") || "";
-  } catch (e) {
-    return "";
-  }
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 
+	nested "github.com/antonfisher/nested-logrus-formatter"
 	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -569,4 +571,54 @@ func TestDatabaseAutoUpdateBrandingPreflightGate(t *testing.T) {
 
 func ptr[T any](value T) *T {
 	return &value
+}
+
+func TestMFAPolicyStartupLog(t *testing.T) {
+	oldLogger, oldPolicy := global.Logger, global.Config.App.RequireAdminMFA
+	t.Cleanup(func() {
+		global.Logger, global.Config.App.RequireAdminMFA = oldLogger, oldPolicy
+	})
+	for _, tc := range []struct {
+		name string
+		required bool
+		key string
+		policyWarning bool
+		keyWarning bool
+	}{
+		{"fresh default", false, "", true, true},
+		{"optional with key", false, "test-secret", true, false},
+		{"required with key", true, "test-secret", false, false},
+		{"required without key", true, "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SECRET_ENCRYPTION_KEY", tc.key)
+			var output bytes.Buffer
+			global.Logger = logrus.New()
+			global.Logger.SetOutput(&output)
+			global.Logger.SetFormatter(&nested.Formatter{
+				TimestampFormat: "[2006-01-02 15:04:05]",
+				NoColors: true,
+				NoFieldsColors: true,
+			})
+			global.Config.App.RequireAdminMFA = tc.required
+			logMFAPolicy()
+			got := output.String()
+			if tc.policyWarning && !strings.Contains(got,
+				"\n============================================================\n"+
+					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\n"+
+					"Administrator accounts without an enrolled factor may sign in without 2FA.\n"+
+					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\n"+
+					"============================================================") {
+				t.Fatal("startup warning banner must have no per-line log prefixes")
+			}
+			if strings.Contains(got, "SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.policyWarning ||
+				strings.Contains(got, "ACTION REQUIRED:") != tc.policyWarning ||
+				(strings.Count(got, "============================================================") == 2) != tc.policyWarning ||
+				strings.Contains(got, "SECRET_ENCRYPTION_KEY is not configured") != tc.keyWarning ||
+				strings.Contains(got, "Administrator 2FA enforcement enabled") != tc.required ||
+				strings.Contains(got, "test-secret") {
+				t.Fatal("incorrect startup security posture log (values withheld)")
+			}
+		})
+	}
 }

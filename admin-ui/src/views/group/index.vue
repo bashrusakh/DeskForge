@@ -9,10 +9,11 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-body" :title="T('Group')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="selectedRows">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled" @click="bulkDel">
+          <el-button type="danger" :disabled="disabled || removing" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
           </el-button>
         </template>
@@ -30,12 +31,12 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { prop: 'name', label: T('Name'), align: 'left' },
-            { label: T('Type'), align: 'center', slot: 'type' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'name', label: T('Name'), type: 'text' },
+            { label: T('Type'), type: 'text', slot: 'type' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -49,15 +50,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -67,7 +69,7 @@
         :confirm-text="T(formData.id ? 'Save' : 'Create')"
         @confirm="submit"
     >
-      <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-position="top">
+      <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-position="top" @submit.prevent="submit">
         <el-form-item :label="T('Name')" prop="name" required>
           <el-input v-model="formData.name"></el-input>
         </el-form-item>
@@ -85,17 +87,19 @@
 </template>
 
 <script setup>
-  import { onMounted, reactive, watch, ref, onActivated } from 'vue'
+  import { onMounted, reactive, watch, ref, onActivated, computed } from 'vue'
   import { list, create, update, detail, remove } from '@/api/group'
-  import { ElMessage, ElMessageBox } from 'element-plus'
+  import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { useBulkRemove } from '@/composables/useBulkRemove'
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
@@ -103,10 +107,14 @@
   const listQuery = reactive({
     page: 1,
     page_size: 10,
+    name: '',
     sort_by: "name", sort_order: "asc",
   })
 
   const sortFields = ["name"]
+  const filterFields = computed(() => [
+    { key: 'name', label: T('Name'), component: 'el-input' },
+  ])
   const getList = createLatestListLoader(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "name")
   const handlerQuery = () => {
@@ -117,44 +125,12 @@
     }
   }
 
-  const del = async (row) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
-      confirmButtonText: T('Confirm'),
-      cancelButtonText: T('Cancel'),
-      type: 'warning',
-    }).catch(_ => false)
-    if (!cf) {
-      return false
-    }
-
-    const res = await remove({ id: row.id }).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      selectedRows.value = selectedRows.value.filter(r => r.id !== row.id)
-      getList()
-    }
-  }
-
-  const selectedRows = ref([])
-
-  const bulkDel = async () => {
-    if (!selectedRows.value.length) return
-    const count = selectedRows.value.length
-    const cf = await ElMessageBox.confirm(
-      T('Confirm?', { param: `${T('Delete')} (${count})` }),
-      { confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning' }
-    ).catch(_ => false)
-    if (!cf) return
-    const results = await Promise.all(
-      selectedRows.value.map(r => remove({ id: r.id }).catch(() => false))
-    )
-    const ok = results.filter(Boolean).length
-    selectedRows.value = []
-    if (ok) {
-      ElMessage.success(T('OperationSuccess'))
-      getList()
-    }
-  }
+  const { selectedRows, bulkRemove: bulkDel, removing } = useBulkRemove({
+    removeApi: remove,
+    getList,
+    label: T('Group'),
+    warningMessage: T('DeletingUserGroupsWarning'),
+  })
 
   onMounted(getList)
   onActivated(getList)
@@ -211,10 +187,4 @@
 .group-type-options { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .group-type-options :deep(.el-radio) { height: auto; margin-right: 0; white-space: normal; }
 .group-type-note { display: block; color: var(--color-muted); font-size: 12px; }
-.security-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
 </style>

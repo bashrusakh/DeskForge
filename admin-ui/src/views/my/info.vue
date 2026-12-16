@@ -36,9 +36,9 @@
       <data-table v-else :data="oidcData" row-key="op"
                   :empty-title="T('ProfileNoProviders')" :empty-description="T('ProfileNoProvidersHelp')"
                   :columns="[
-                    { prop: 'op', label: T('IdP'), align: 'left' },
-                    { label: T('Status'), align: 'left', slot: 'status' },
-                    { label: T('Actions'), align: 'right', minWidth: 140, slot: 'actions' }
+                    { prop: 'op', label: T('IdP'), type: 'text' },
+                    { label: T('Status'), type: 'status', slot: 'status' },
+                    { label: T('Actions'), type: 'actions', slot: 'actions' }
                   ]">
         <template #status="{ row }">
           <el-tag :type="row.status === 1 ? 'success' : 'info'">

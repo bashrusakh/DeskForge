@@ -7,13 +7,11 @@ export function getToken () {
 }
 
 export function setToken (token) {
-  localStorage.setItem(`wc-option:local:access_token`, token)
   return localStorage.setItem(TokenKey, token)
 }
 
 export function removeToken () {
-  localStorage.removeItem(TokenKey)
-  return localStorage.removeItem('wc-option:local:access_token')
+  return localStorage.removeItem(TokenKey)
 }
 
 // 设置 code，并存储当前时间戳（单位：毫秒）

@@ -1,0 +1,303 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import RemoteCanvas from './RemoteCanvas.vue'
+import SessionToolbar from './SessionToolbar.vue'
+import QualityMonitor from './QualityMonitor.vue'
+import { useSessionStore } from '../store/session'
+import { remoteSession } from '../session/remote-session'
+import { useI18n } from '../i18n'
+import {
+  buttonToButtons,
+  fitDisplayRect,
+  mapPointer,
+  modifiersFrom,
+  pointerMask,
+  wheelDelta,
+} from '../session/pointer'
+import { keyDownFlags, keyNameForCode, mapKeyEvent } from '../session/keymap'
+import { canCaptureKey, compositionInput, releasesCapture } from '../session/capture'
+
+const store = useSessionStore()
+const { t } = useI18n()
+const shellEl = ref<HTMLDivElement>()
+const rootEl = ref<HTMLDivElement>()
+const focused = ref(false)
+// Set after the Escape release: the canvas leaves the tab order so Tab can
+// reach the toolbar, until a click captures the keyboard again.
+const released = ref(false)
+const composing = ref(false)
+const forwarded = new Set<string>()
+
+function editableTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    !!target.closest('input, textarea, select, [contenteditable="true"]')
+  )
+}
+
+// Dialogs and drawers own the keyboard while focus is inside them: without
+// this guard Escape would close the overlay and also reach the peer, and
+// Enter/Space on an overlay button would be forwarded as remote input.
+function inOverlay(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    !!target.closest('.el-overlay, .el-dialog, .el-drawer, [role="dialog"]')
+  )
+}
+
+function canCapture(e: KeyboardEvent | CompositionEvent): boolean {
+  return canCaptureKey({
+    phase: store.phase,
+    focused: focused.value,
+    released: released.value,
+    composing: ('isComposing' in e && !!e.isComposing) || composing.value,
+    hasMsgbox: !!store.msgbox,
+    inOverlay: inOverlay(e.target),
+    editable: editableTarget(e.target),
+  })
+}
+
+function onKeyDown(e: KeyboardEvent): void {
+  // In fullscreen, Esc is the browser's exit gesture: leave it alone instead
+  // of forwarding it or closing a drawer.
+  if (e.key === 'Escape' && document.fullscreenElement) return
+  if (!canCapture(e)) return
+  const key = mapKeyEvent(e)
+  if (!key) return
+  e.preventDefault()
+  forwarded.add(e.code)
+  // First key-down is a state change, auto-repeat is a click (press); the
+  // key-up is a plain release. Mirrors the desktop client's legacy mode.
+  const flags = keyDownFlags(e)
+  remoteSession.inputKey(key.name, flags.down, flags.press, key.alt, key.ctrl, key.shift, key.command)
+  if (releasesCapture(e.code, !!document.fullscreenElement)) releaseKeyboard()
+}
+
+function onKeyUp(e: KeyboardEvent): void {
+  // Only release keys whose keydown was forwarded; otherwise the peer would
+  // receive a spurious key-up (e.g. after a browser-reserved chord).
+  if (!forwarded.has(e.code)) return
+  forwarded.delete(e.code)
+  const name = keyNameForCode(e.code)
+  if (!name) return
+  e.preventDefault()
+  remoteSession.inputKey(name, false, false, e.altKey, e.ctrlKey, e.shiftKey, e.metaKey)
+}
+
+function onFocus(): void {
+  if (!released.value) focused.value = true
+}
+
+function onBlur(): void {
+  focused.value = false
+  releaseForwarded()
+}
+
+function captureKeyboard(): void {
+  released.value = false
+  rootEl.value?.focus({ preventScroll: true })
+}
+
+// Escape has just been forwarded to the peer; now hand the keyboard back to
+// the local UI. Releasing forwarded keys keeps the peer from seeing a stuck
+// modifier or Escape.
+function releaseKeyboard(): void {
+  released.value = true
+  focused.value = false
+  rootEl.value?.blur()
+  releaseForwarded()
+}
+
+function onCompositionStart(): void {
+  composing.value = true
+}
+
+function onCompositionEnd(e: CompositionEvent): void {
+  composing.value = false
+  const text = compositionInput(e.data, canCapture(e))
+  if (text) remoteSession.inputString(text)
+}
+
+function releaseForwarded(): void {
+  for (const code of forwarded) {
+    const name = keyNameForCode(code)
+    if (name) remoteSession.inputKey(name, false, false, false, false, false, false)
+  }
+  forwarded.clear()
+}
+
+function remoteCoords(e: PointerEvent | WheelEvent): { x: number; y: number } | null {
+  const el = rootEl.value
+  if (!el || !store.remoteWidth || !store.remoteHeight) return null
+  const remote = { width: store.remoteWidth, height: store.remoteHeight }
+  const rect = fitDisplayRect(el.getBoundingClientRect(), remote)
+  return mapPointer(e.clientX, e.clientY, rect, remote, { x: store.remoteX, y: store.remoteY })
+}
+
+function onPointerDown(e: PointerEvent): void {
+  if (e.button > 2 || !store.permissions.keyboard) return
+  const pos = remoteCoords(e)
+  if (!pos) return
+  // A click always recaptures, including after the Escape release.
+  released.value = false
+  rootEl.value?.focus({ preventScroll: true })
+  try {
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  } catch {
+    // Pointer already released.
+  }
+  e.preventDefault()
+  // The host applies button events at the last absolute move, not at their
+  // x/y fields. A click after using the local toolbar needs a fresh move.
+  store.recordLocalCursorPosition(pos)
+  remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
+  remoteSession.inputMouse(pointerMask('down', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
+}
+
+function onPointerUp(e: PointerEvent): void {
+  const pos = remoteCoords(e)
+  if (!pos) return
+  remoteSession.inputMouse(pointerMask('up', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
+}
+
+function onPointerMove(e: PointerEvent): void {
+  if (!store.permissions.keyboard) return
+  const pos = remoteCoords(e)
+  if (!pos) return
+  store.recordLocalCursorPosition(pos)
+  remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
+}
+
+function onWheel(e: WheelEvent): void {
+  if (!store.permissions.keyboard) return
+  const pos = remoteCoords(e)
+  if (!pos) return
+  store.recordLocalCursorPosition(pos)
+  remoteSession.inputMouse(pointerMask('move', 0), pos.x, pos.y, modifiersFrom(e))
+  const delta = wheelDelta(e.deltaX, e.deltaY)
+  remoteSession.inputMouse(pointerMask('wheel', 0), delta.x, delta.y, modifiersFrom(e))
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+  if (!store.msgbox) rootEl.value?.focus({ preventScroll: true })
+})
+
+// The success dialog can be open when the session screen mounts; restore
+// keyboard capture once it closes unless the user already focused an editor.
+watch(
+  () => store.msgbox,
+  (value) => {
+    if (value || released.value) return
+    const active = document.activeElement
+    if (!active || active === document.body || active === rootEl.value) {
+      rootEl.value?.focus({ preventScroll: true })
+    }
+  }
+)
+
+onBeforeUnmount(() => {
+  releaseForwarded()
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keyup', onKeyUp)
+})
+</script>
+
+<template>
+  <div ref="shellEl" class="session-shell">
+    <div
+      ref="rootEl"
+      class="session-screen"
+      :tabindex="released ? -1 : 0"
+      role="application"
+      :aria-label="t('RemoteDesktopSession')"
+      @focus="onFocus"
+      @blur="onBlur"
+      @pointerdown="onPointerDown"
+      @pointerup="onPointerUp"
+      @pointermove="onPointerMove"
+      @wheel.prevent="onWheel"
+      @compositionstart="onCompositionStart"
+      @compositionend="onCompositionEnd"
+      @contextmenu.prevent
+    >
+      <RemoteCanvas />
+    </div>
+    <button
+      v-if="!focused && !store.msgbox"
+      type="button"
+      class="session-shell__hint"
+      @click="captureKeyboard"
+    >
+      {{ t('ClickToCaptureKeyboard') }}
+    </button>
+    <p v-else-if="focused && !store.msgbox" class="session-shell__escape-hint">
+      {{ t('EscapeReleasesKeyboard') }}
+    </p>
+    <QualityMonitor v-if="store.showQualityMonitor" />
+    <SessionToolbar :container="shellEl" />
+  </div>
+</template>
+
+<style scoped>
+.session-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.session-screen {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.session-screen:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.session-shell__hint {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 8px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+}
+
+.session-shell__hint:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Non-interactive while captured: keeps the hint visible without stealing
+   pointer events from the remote canvas. */
+.session-shell__escape-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 5;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+</style>

@@ -3,10 +3,9 @@
 ## Project Context
 
 Repository: `bashrusakh/DeskForge` — default branch: `main`.
-Project purpose: [README.md](README.md). Current behavior is defined by the code and
-its tests; open work is tracked in [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues).
+Follow [PROJECT_RULES.md](PROJECT_RULES.md). See [README.md](README.md) for the product overview and [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues) for open work.
 
-## Where facts live (cross-link, do not copy)
+## Documentation map
 
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - monorepo layout → [AGENTS.md](AGENTS.md)
@@ -18,7 +17,6 @@ its tests; open work is tracked in [GitHub Issues](https://github.com/bashrusakh
 - `main` is the protected default branch: direct push, force-pushes, and branch deletion are disabled.
 - Every change goes through a Pull Request; one approving review is required when the repository policy requires review.
 - Emergency hotfixes may temporarily change branch protection only via GitHub UI/admin action.
-- This protects against accidental pushes to the wrong branch and keeps a clean history.
 
 ## Workflow
 
@@ -46,8 +44,7 @@ Go (`api/go.mod`), Node (`admin-ui/package.json`). Working directories: reposito
 
 ## Dev Commands
 
-For the root Compose commands, first create `.env` from `.env.example` and set a
-unique nonempty `RUSTDESK_API_JWT_KEY`; see [deployment setup](docs/DEPLOYMENT.md).
+For root Compose commands, prepare `.env` with independent JWT and secret-encryption keys; see [manual setup](docs/DEPLOYMENT.md#manual-setup).
 
 Published image (from repository root):
 
@@ -70,98 +67,47 @@ Rust (from repository root):
 (cd libs/hbb_common && cargo test)
 ```
 
-Go (from repository root):
+Local Rust build metadata: `SOURCE_DATE_EPOCH` (default: `unknown`).
+Wall-clock metadata is opt-in via `RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
 
-```bash
-(cd api && go build -o release/apimain cmd/apimain.go)
-(cd api && GOWORK=off go vet ./...)
-(cd api && GOWORK=off go test ./...)
-```
+Rust SQLx uses runtime queries, so offline metadata is not required to build.
+`server/schema.sql` is the canonical peer schema: `create_tables` loads it at
+runtime, and the Docker build embeds it in the binary.
 
-Admin UI (install/build, from repository root):
+For component-specific development and tests:
 
-```bash
-(cd admin-ui && npm install && npm run build)
-```
-
-After installing dependencies, run the development server instead of the build command:
-
-```bash
-(cd admin-ui && npm run dev)
-```
-
-Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
+- [Go API](api/README.md#build-and-test)
+- [Admin UI](admin-ui/README.md#development)
+- [Web Client UI](web-client-ui/README.md#development)
 
 ## CI build order and cache
 
-Pull requests classify changed paths and run the applicable Go, Rust, Admin UI,
-installer and native Docker checks in parallel. Unknown paths or unavailable
-history select full CI. Documentation-only changes do not build application
-images. Known repository metadata is excluded by the same tested policy as
-the push trigger and latest freshness check. Browser assets use AMD64 integration
-checks; Go/Rust native changes,
-npm build-tool changes and Docker/Compose changes retain both architectures.
-Test-only Go changes run Go checks. Go and Rust source suites do not trigger
-one another; native image checks retain runtime integration coverage. The
-classifier uses the actual PR merge commit's first parent and has regression tests.
+PR checks select jobs by changed paths; unknown paths or history require full CI.
+Documentation-only changes skip image builds. Native image jobs run after
+applicable source checks pass. The required `CI gate` reports the result.
 
-PR source checks run in parallel. Native Docker AMD64 and ARM64 jobs start
-only after all applicable source checks succeed; failed source checks skip
-both image builds. Native architectures still run in parallel with each other.
-Across PRs, heavy Docker builds have one active job per architecture and a FIFO
-queue of up to 100 pending jobs per architecture. This preserves slots for
-short checks on the shared runner pool; different PRs never supersede one
-another. Workflow-level cancellation still removes obsolete runs of the same
-PR. No-op checks and manual validation bypass the PR Docker queues. Release
-builds use their own latest-wins workflow group. This trades individual PR
-Docker latency for shared CI responsiveness; if a queue fills, GitHub cancels
-additional arrivals and those PR checks need a fresh run.
+Main publishes images tested on both architectures in external-proxy and
+standalone modes. A newer release supersedes older runs; `latest` remains on
+the previous tested image until promotion succeeds.
 
-The existing required check names are preserved during rollout. CI gate verifies
-the classification and each applicable job, including explicit platform no-ops.
-After this workflow is merged and validated, use CI gate as the required status
-check. Do not remove the existing requirements before the new gate is available.
+Maintainer tasks:
 
-Main pushes (except known metadata/Renovate-only changes) retain full source
-checks on the merged commit, then build and test
-each native image by digest, including AMD64 browser tests, before promoting
-the multi-platform manifest. Latest wins: a newer release run cancels the
-previous running/pending release, including compilation and publication steps.
-The previous tested latest remains available until a verified multi-platform
-manifest replaces it. Intermediate commits need not receive SHA tags. After
-source checks, a freshness guard skips superseded native builds; metadata-only
-commits do not trigger a replacement release. Freshness is checked again before
-latest promotion. Cancellation can leave staged digests or a verified SHA tag
-without latest promotion; continuous merges can delay releases and interrupt
-cache exports. To retry, dispatch Build on main with publish=true, not an old
-run's re-run button. Manual dispatch defaults to validation without publication;
-publication is rejected outside main. Scheduled CI is disabled.
+- Rerun PR checks if the build queue overflows.
+- Set a 3-minute wait timer on the `release-debounce` GitHub environment.
+- To retry publication, dispatch Build on main with `publish=true`; manual
+  dispatch defaults to validation only.
+- Set GHCR package visibility for the intended audience. Verify anonymous pulls
+  for public packages; GitHub does not allow making them private again.
 
-Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
-suite). Both server/target and libs/hbb_common/target are cached by rust-cache;
-workspace crates are not intentionally reused. Admin UI uses the npm download
-cache. Docker reads the existing per-platform registry and Actions layer caches;
-PRs read caches but do not export full intermediate layers; main alone updates
-the registry cache. In #273 the ARM64 cache upload took 253 seconds after the
-image was built. Rust Docker dependencies use a cargo-chef recipe plus the external hbb_common
-manifest; real local crates and generated protobuf/version sources are rebuilt.
-Go Docker caches are keyed by architecture, Go build instructions, module
-manifests, Go version and the complete installed apk package inventory. They
-are restored into BuildKit mounts by buildkit-cache-dance. Cold exports use the
-BuildKit tar exporter, unpack with runner ownership and writable directories,
-and validate both mounts before saving. A partial or failed export is not saved. Cold or incomplete
-caches receive a fresh build seed, and only populated mounts are exported and
-saved after the image tests. Warm hits reuse the seed and skip cache upload.
-PR caches are scoped to the PR merge ref; the first main run seeds main caches.
-The AMD64 browser test uses Chrome and nginx already installed on the hosted
-runner, logs the browser version, and caches Python package downloads. Local
-browser tests still default to Playwright's bundled Chromium; CI pins Playwright
-but follows the hosted runner's Chrome version. No browser/CDN or apt download
-is needed in CI.
-Docker excludes Go unit tests, Admin UI tests and known non-build files from
-its context. Vite copies its explicit config, public assets and source.
-Cache hits are not a substitute for tests. Compare cold and warm
-runs before estimating performance gains.
+Beta images are the manual exception: dispatching Build with `beta=true` from
+any branch publishes `ghcr.io/bashrusakh/deskforge:beta`. Beta is not a required
+check and never moves `latest`, which still advances only from main. Concurrent
+beta and main promotions share one serialized queue, so a shared tag is not
+overwritten between promotion and digest verification.
+
+See the [Build workflow](.github/workflows/build.yml) for job selection,
+concurrency, cache policy and publication. Compare cold and warm runs before
+claiming cache performance gains.
 
 ## Before Submitting
 
@@ -171,23 +117,21 @@ runs before estimating performance gains.
 
 ## Code Style
 
-- Keep changes focused; prefer clear, simple code over clever code; avoid unrelated refactors.
-- Do not silently change behavior outside the task scope; reuse existing project style and architecture.
-- Do not introduce new dependencies, frameworks, tooling, generated files, or large artifacts unless the change explicitly requires it.
+- Keep changes within the task scope and follow local code conventions. Discuss intentional behavior changes or unrelated refactors separately.
 - Do not commit secrets, tokens, credentials, local-only config, logs, cache files, benchmark outputs, or generated runtime artifacts unless explicitly required.
 
 ## Commit Messages
 
 Convention: `scope: short imperative summary` — English only, lowercase scope, short
-imperative summary, no trailing period, one logical change per commit. Observed scopes:
-`admin-ui`, `api`, `server`, `docker`, `workflow`, `docs`, `chore` (7), `fix` (3).
+imperative summary, no trailing period, one logical change per commit. Example scopes:
+`admin-ui`, `api`, `server`, `docker`, `workflow`, `docs`, `chore`, `fix`.
 
 ## Pull Requests
 
 PR titles follow the same scoped template as commit messages (`<scope>: <imperative summary>`),
 e.g. `admin-ui: remove remaining legacy table and dialog remnants`,
 `docker: build admin-ui inside production image`, `workflow: switch packer to single-binary output`.
-The PR body should include, at minimum:
+Include in the PR body:
 
 - summary
 - why/context
@@ -223,19 +167,15 @@ Before opening an issue:
 
 ## Documentation Maintenance
 
-Project structure changes over time: AGENTS.md and CONTRIBUTING.md are guidance, not a
-replacement for checking the actual tree. When structure, commands, architecture, test
-flow, contribution rules, release flow, or entry points change, update the relevant
-Markdown file in the same PR; keep updates small and do not duplicate the full file tree.
+Follow [PROJECT_RULES.md](PROJECT_RULES.md) and the documentation map above.
+Verify changed links, commands and claims against the implementation.
 
 ## Releases
 
-Every release must include meaningful release notes:
-
-- Before publishing, check previous notes and review changes since the previous tag; use actual commits, merged PRs, linked issues, and final code changes.
-- Do not invent features, fixes, impact, or breaking changes; call out user-visible, breaking, migration, compatibility, security, benchmark/default, and data-format changes when relevant.
-- If a release is created automatically by GitHub Actions, its body must still be reviewed and updated before completion: a GitHub Release with an empty, placeholder, too-thin, or unreviewed auto-generated-only body is considered unfinished even if the tag and assets were created successfully.
-- Before marking release work as done, verify the GitHub Release page contains the correct tag, title, body, and assets.
+Write release notes from the actual changes since the previous tag. Include relevant
+user-visible, breaking, migration, compatibility, security, performance, default
+and data-format changes. Review and complete automatically generated notes too.
+Verify the published release's tag, title, notes and assets before completion.
 
 <!-- carry-forward: bashrusakh/DeskForge@9017b71340563bced7ea6571f271087ceb4d692c; section: License & attribution (AGPL-3.0) -->
 ## License & attribution (AGPL-3.0)
@@ -243,19 +183,10 @@ Every release must include meaningful release notes:
 See [LICENSE](LICENSE) and [NOTICE](NOTICE). The covered DeskForge distribution is
 identified as **AGPL-3.0** because `server/` is AGPL-3.0 and is the strongest copyleft in
 the covered bundle — this does not relicense separate or independent components, and the
-inventory is incomplete with no signatures, attestations, or full-sovereignty claim
-(canonical wording: [README.md](README.md) "License"). When you add new files derived from
-upstream sources:
+recorded inventory is incomplete. See the [README license section](README.md#license). When adding files derived from upstream sources:
 
 - **Keep** the upstream copyright header at the top of the file.
 - **Append** your modification line below it, don't replace.
 - New original files: standard AGPL header is fine; add yours.
 
 See [NOTICE](NOTICE) for the recorded bundled components and their copyrights.
-
-<!-- carry-forward: bashrusakh/DeskForge@9017b71340563bced7ea6571f271087ceb4d692c; section: Local development -->
-## Local development
-
-Tracked `.gitattributes` files currently apply under `api/` and
-`api/resources/web/js/`; there is no repository-root `.gitattributes`. To run
-the server stack, see "Dev Commands" above.

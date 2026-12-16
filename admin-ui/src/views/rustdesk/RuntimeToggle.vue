@@ -1,0 +1,48 @@
+<template>
+  <el-card class="simple-card" shadow="never">
+    <template #header>
+      <div class="card-header">
+        <span class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</span>
+        <span class="card-tech">{{ name }}</span>
+      </div>
+    </template>
+    <p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p>
+    <el-form @submit.prevent="save">
+      <el-form-item>
+        <span v-if="state.loading" role="status">{{ T('DashboardLoading') }}</span>
+        <span v-else-if="state.option === null" role="status">{{ T('DashboardUnknown') }}</span>
+        <el-switch v-else v-model="state.option" :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay')"
+                   active-value="Y" inactive-value="N" :disabled="!canSend || state.saving"/>
+      </el-form-item>
+      <el-form-item v-if="state.error">
+        <span role="alert">{{ T('OperationFailed') }}</span>
+      </el-form-item>
+      <el-form-item>
+        <el-button :loading="state.loading" :disabled="!canSend || state.saving" @click="controller.refresh">{{ T('Refresh') }}</el-button>
+        <el-button :loading="state.saving" :disabled="!canSend || state.loading || state.option === null || state.option === state.confirmed"
+                   type="primary" @click="save">{{ T('Save') }}</el-button>
+      </el-form-item>
+    </el-form>
+  </el-card>
+</template>
+
+<script setup>
+  import { reactive, watch } from 'vue'
+  import { ElMessage } from 'element-plus'
+  import { T } from '@/utils/i18n'
+  import { sendCmd } from '@/api/rustdesk'
+  import { ID_TARGET } from './options'
+  import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.mjs'
+
+  const props = defineProps({
+    canSend: Boolean,
+    command: { type: String, required: true },
+    name: { type: String, required: true },
+  })
+  const state = reactive(runtimeToggleState())
+  const controller = createRuntimeToggle(state, sendCmd, props.command, props.name, ID_TARGET)
+  watch(() => props.canSend, controller.setAvailable, { immediate: true })
+  const save = async () => {
+    if (await controller.save()) ElMessage.success(T('OperationSuccess'))
+  }
+</script>

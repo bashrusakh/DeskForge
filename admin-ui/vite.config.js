@@ -32,12 +32,12 @@ const conf = {
   },
   build: {
     target: 'es2020',
-    minify: 'esbuild', // 是否进行压缩,boolean | 'terser' | 'esbuild',默认使用 esbuild
+
     manifest: false, // 是否产出maifest.json
     sourcemap: false, // 是否产出soucemap.json
     emptyOutDir: true,
     outDir: 'dist', // 产出目录
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         manualChunks (id) {
           if (id.includes('node_modules')) {
@@ -52,9 +52,6 @@ const conf = {
               default :
                 return '__vendor'
             }
-          }else if(id.includes('Gwen-admin/src')){
-            //src 下的都打包到一起 不然很多小文件
-            return 'gwen'
           }
         },
         chunkFileNames: 'static/chunk/[name]-[hash].js',

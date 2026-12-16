@@ -1,0 +1,55 @@
+export const defaultPeerColumnSettings = Object.freeze([
+  { name: 'id', visible: true, label: 'Id' },
+  { name: 'hostname', visible: true, label: 'Hostname' },
+  { name: 'os', visible: true, label: 'Os' },
+  { name: 'username', visible: true, label: 'Username' },
+  { name: 'last_online_time', visible: true, label: 'LastOnlineTime' },
+  { name: 'cpu', visible: false, label: 'Cpu' },
+  { name: 'memory', visible: false, label: 'Memory' },
+  { name: 'last_online_ip', visible: false, label: 'LastOnlineIp' },
+  { name: 'group_id', visible: false, label: 'Group' },
+  { name: 'uuid', visible: false, label: 'Uuid' },
+  { name: 'version', visible: false, label: 'Version' },
+  { name: 'alias', visible: false, label: 'Alias' },
+  { name: 'created_at', visible: false, label: 'CreatedAt' },
+  { name: 'updated_at', visible: false, label: 'UpdatedAt' },
+])
+
+export function cloneColumnSettings(columns) {
+  return columns.map(column => ({ ...column }))
+}
+
+// Stored preferences cannot introduce unknown columns, invalid visibility
+// flags or duplicates. Preserve known ordering and include new defaults.
+export function readColumnSettings(read, defaults) {
+  try {
+    const saved = JSON.parse(read())
+    if (!Array.isArray(saved)) return cloneColumnSettings(defaults)
+    const byName = new Map(defaults.map(column => [column.name, column]))
+    const result = []
+    for (const column of saved) {
+      const known = byName.get(column?.name)
+      if (!known || typeof column.visible !== 'boolean') continue
+      result.push({ ...known, visible: column.visible })
+      byName.delete(known.name)
+    }
+    return [...result, ...cloneColumnSettings([...byName.values()])]
+  } catch {
+    return cloneColumnSettings(defaults)
+  }
+}
+
+export function moveColumn(columns, index, delta) {
+  const next = index + delta
+  if (!Number.isInteger(index) || ![-1, 1].includes(delta) || index < 0 ||
+      index >= columns.length || next < 0 || next >= columns.length) return false
+  const [column] = columns.splice(index, 1)
+  columns.splice(next, 0, column)
+  return true
+}
+
+export function persistColumnSettings(draft, write) {
+  const snapshot = cloneColumnSettings(draft)
+  write(JSON.stringify(snapshot))
+  return snapshot
+}

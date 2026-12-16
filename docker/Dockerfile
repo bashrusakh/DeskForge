@@ -2,9 +2,9 @@
 # Multi-stage build: Rust server + Go API + Web Admin + s6-overlay
 
 # Stage 1: Cache Rust dependencies separately from both local crates.
-FROM rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2 AS rust-chef
+FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS rust-chef
 ARG TARGETARCH
-RUN apt-get update && apt-get install -y --no-install-recommends musl-tools sqlite3 perl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar
 # Keep the existing pinned Rust toolchain; cargo-chef is a build-only tool.
 RUN cargo install cargo-chef --version 0.1.73 --locked
@@ -23,6 +23,17 @@ RUN mkdir -p /build/libs/hbb_common/src && \
     touch /build/libs/hbb_common/src/lib.rs && \
     printf 'fn main() {}\n' > /build/libs/hbb_common/build.rs
 
+# Export the local compiler cache from the active builder, outside image layers.
+FROM rust-chef AS sccache-collect
+ARG SCCACHE_EXPORT_ID
+RUN --mount=type=cache,target=/var/cache/sccache \
+    test -n "$SCCACHE_EXPORT_ID" && \
+    test -n "$(find /var/cache/sccache -type f -size +0c -print -quit)" && \
+    tar -cf /sccache.tar -C /var/cache/sccache .
+
+FROM scratch AS sccache-export
+COPY --from=sccache-collect /sccache.tar /sccache.tar
+
 FROM rust-chef AS rust-planner
 COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
@@ -30,23 +41,26 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM rust-chef AS rust-builder
 ARG SOURCE_DATE_EPOCH
+ARG SCCACHE_ENABLED=false
+COPY docker/scripts/rust-sccache.sh /usr/local/bin/rust-sccache.sh
 COPY --from=rust-planner /build/server/recipe.json ./recipe.json
-RUN case "${TARGETARCH}" in \
+RUN --mount=type=cache,target=/var/cache/sccache \
+    case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) exit 1 ;; \
     esac && \
-    cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
+    sh /usr/local/bin/rust-sccache.sh "$TARGETARCH" "$SCCACHE_ENABLED" \
+      cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
 
 # Remove skeleton sources, then restore the actual manifests and source.
-# The real build uses the committed lockfile, protobuf and SQLx schema.
+# The real build uses the committed lockfile, protobuf and canonical schema.
 RUN rm -rf src tests /build/libs/hbb_common
 COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
 COPY libs/hbb_common /build/libs/hbb_common
-RUN sqlite3 /tmp/dummy.db "CREATE TABLE IF NOT EXISTS peer (guid blob primary key not null, id varchar(100) not null, uuid blob not null, pk blob not null, created_at datetime not null default(current_timestamp), user blob, status tinyint, note varchar(300), info text not null);"
+COPY server/schema.sql ./
 ARG RUST_BUILD_EPOCH
-ENV DATABASE_URL=sqlite:///tmp/dummy.db
 RUN case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
@@ -54,15 +68,10 @@ RUN case "${TARGETARCH}" in \
     esac && \
     if [ -n "${RUST_BUILD_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH="$RUST_BUILD_EPOCH"; \
     elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi && \
-    # Discard both target and host artifacts of local dummy crates (hbb_common
-    # is also a build-dependency). Third-party dependencies remain cached.
-    for dir in target/release "target/$RUST_TARGET/release"; do \
-      rm -rf "$dir"/.fingerprint/hbb_common-* "$dir"/.fingerprint/hbbs-* \
-        "$dir"/build/hbb_common-* "$dir"/build/hbbs-* \
-        "$dir"/deps/libhbb_common-* "$dir"/deps/hbb_common-* \
-        "$dir"/deps/hbbs-* "$dir"/deps/hbbr-* "$dir"/deps/rustdesk_utils-* \
-        "$dir"/hbbs "$dir"/hbbr "$dir"/rustdesk-utils; \
-    done && \
+    # Clean local skeleton packages using Cargo, including host build-dependencies.
+    # Keep third-party dependency artifacts without relying on Cargo's internal layout.
+    cargo clean --release --locked -p hbb_common -p hbbs && \
+    cargo clean --release --locked --target "$RUST_TARGET" -p hbb_common -p hbbs && \
     cargo build --locked --release --target "$RUST_TARGET" --bin hbbs --bin hbbr --bin rustdesk-utils && \
     mkdir -p /build/server/release && \
     cp "/build/server/target/$RUST_TARGET/release/hbbs" /build/server/release/hbbs && \
@@ -70,7 +79,7 @@ RUN case "${TARGETARCH}" in \
     cp "/build/server/target/$RUST_TARGET/release/rustdesk-utils" /build/server/release/rustdesk-utils
 
 # Stage 2: Build Go API
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS go-toolchain
 
 ENV GOTOOLCHAIN=local
 RUN apk add --no-cache gcc musl-dev
@@ -131,8 +140,23 @@ COPY admin-ui/src ./src
 COPY admin-ui/public ./public
 RUN npm run build
 
+# Stage 3b: Web Client UI (Vue 3 + Element Plus on-demand subset) - build from source inside Docker
+FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS web-client-ui-builder
+WORKDIR /build/web-client-ui
+COPY web-client-ui/package*.json ./
+RUN npm ci
+COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
+COPY web-client-ui/src ./src
+# vite.config.ts aliases @core to <repo>/api/resources/web/js/src. Mirror the
+# checkout layout there so the shared sources resolve their own dependencies
+# from api/resources/web/js/node_modules instead of duplicating them here.
+COPY api/resources/web/js/package.json api/resources/web/js/package-lock.json /build/api/resources/web/js/
+RUN cd /build/api/resources/web/js && npm ci
+COPY api/resources/web/js/src /build/api/resources/web/js/src
+RUN npm run build
+
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS s6-stage
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS s6-stage
 
 ARG S6_OVERLAY_VERSION=3.2.3.0
 # s6-overlay arch differs from Docker TARGETARCH naming (x86_64 vs amd64)
@@ -170,7 +194,7 @@ RUN case "${TARGETARCH}" in \
 SHELL ["/bin/sh", "-c"]
 
 # Stage 5: Final image
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 ARG BUILDARCH
 ARG VERSION=dev
@@ -194,6 +218,9 @@ COPY api/resources /app/resources
 
 # Copy Web Admin files LAST so they always overwrite any stale admin files from api/resources
 COPY --from=admin-ui-builder /build/admin-ui/dist /app/resources/admin/
+
+# Copy Web Client UI files after api/resources so they overwrite any stale local build output
+COPY --from=web-client-ui-builder /build/api/resources/web/ui /app/resources/web/ui/
 
 
 # Copy s6-overlay from GitHub release (no upstream docker.io/rustdesk)

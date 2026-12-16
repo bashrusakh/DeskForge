@@ -2,21 +2,19 @@
   "name": "web_hbb",
   "version": "1.0.0",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "proto:generate": "python3 ts_proto.py"
   },
   "devDependencies": {
-    "typescript": "4.4.4",
-    "vite": "2.8"
+    "@bufbuild/buf": "^1.76.0",
+    "ts-proto": "^2.0.0",
+    "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "^2.14.1",
     "fast-sha256": "^1.3.0",
-    "libsodium": "^0.8.0",
     "libsodium-wrappers": "^0.8.0",
     "pcm-player": "^0.0.18",
-    "ts-proto": "^1.141.1",
     "wasm-feature-detect": "^1.2.11",
-    "zstddec": "^0.0.2"
+    "zstddec": "^0.3.0"
   }
 }

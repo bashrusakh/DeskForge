@@ -18,14 +18,22 @@ export function sortableColumn(column, allowed) {
 }
 
 // A late response may neither overwrite newer rows nor change loading state.
-export function createLatestListLoader(query, state, fetchList, normalize = rows => rows) {
+export function createLatestListLoader(query, state, fetchList, normalize = rows => rows, onLoaded = () => {}) {
   let generation = 0
-  return async () => {
+  let displayedQuery = null
+  const load = async () => {
     const current = ++generation
     const params = { ...query }
+    const queryKey = JSON.stringify(params)
+    // Only the last successful result for this exact query may remain visible.
+    // A changed scope, filter, page or sort must never display unrelated rows.
+    state.refreshing = displayedQuery !== null && displayedQuery === queryKey
     state.loading = true
     state.error = false
-    state.list = []
+    if (!state.refreshing) {
+      displayedQuery = null
+      state.list = []
+    }
     try {
       const res = await fetchList(params)
       if (current !== generation) return
@@ -35,15 +43,27 @@ export function createLatestListLoader(query, state, fetchList, normalize = rows
       if (!Array.isArray(rows) || (res.data.total > offset && res.data.list == null)) throw new Error('Invalid list rows')
       const normalized = await normalize(rows)
       if (current !== generation) return
+      onLoaded(res.data)
       state.list = normalized
       state.total = res.data.total
+      displayedQuery = queryKey
     } catch {
       if (current !== generation) return
+      displayedQuery = null
       state.error = true
       state.list = []
       state.total = 0
     } finally {
-      if (current === generation) state.loading = false
+      if (current === generation) {
+        state.loading = false
+        state.refreshing = false
+      }
     }
   }
+  load.reset = () => {
+    generation++
+    displayedQuery = null
+    Object.assign(state, { list: [], total: 0, loading: false, error: false, refreshing: false })
+  }
+  return load
 }

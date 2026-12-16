@@ -42,6 +42,15 @@ func (uf *UserForm) ToUser() *model.User {
 	return user
 }
 
+// UserUpdateForm distinguishes omitted optional fields from explicit clears.
+// The JSON shape is unchanged for existing callers.
+type UserUpdateForm struct {
+	UserForm
+	Email    *string `json:"email"`
+	Nickname *string `json:"nickname"`
+	Remark   *string `json:"remark"`
+}
+
 // CreateUserForm accepts a local password only when creating an account.
 // Omitting it preserves pre-provisioned SSO accounts and leaves no local credential.
 type CreateUserForm struct {
@@ -65,6 +74,7 @@ type UserQuery struct {
 	PageQuery
 	SortQuery
 	Username string `form:"username"`
+	Email string `form:"email"`
 }
 type UserStatusForm struct {
 	Id     uint             `json:"id"`
@@ -86,11 +96,6 @@ type UpdateCurrentForm struct {
 	Nickname string `json:"nickname" validate:"omitempty,lte=128"`
 	Email    string `json:"email" validate:"omitempty,email,lte=128"`
 }
-type GroupUsersQuery struct {
-	IsMy   int  `json:"is_my"`
-	UserId uint `json:"user_id"`
-}
-
 type RegisterForm struct {
 	Username        string `json:"username" validate:"required,gte=2,lte=32"`
 	Email           string `json:"email"` // validate:"required,email"
@@ -105,6 +110,7 @@ type UserTokenBatchDeleteForm struct {
 type MFAVerifyForm struct {
 	Challenge string `json:"challenge"`
 	Code      string `json:"code"`
+	Proof     string `json:"proof,omitempty"`
 }
 
 type MFAEnableForm struct {

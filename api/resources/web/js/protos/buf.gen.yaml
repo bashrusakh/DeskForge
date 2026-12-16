@@ -1,0 +1,12 @@
+version: v2
+plugins:
+  - local: protoc-gen-ts_proto
+    out: ../.proto-gen-out
+    opt:
+      - esModuleInterop=true
+      - snakeToCamel=false
+      - protoJsonFormat=false
+      - oneof=properties
+      - forceLong=number
+managed:
+  enabled: true

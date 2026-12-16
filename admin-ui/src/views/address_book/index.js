@@ -7,6 +7,9 @@ import { T } from '@/utils/i18n'
 import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
 import { useRepositories as useTagRepositories } from '@/views/tag/index'
 import { simpleData } from '@/api/peer'
+import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
+import { createContactDraft, contactDraftFromPeer } from './contactDraft.mjs'
+import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from './contactDirectoryScope.mjs'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },
@@ -17,9 +20,10 @@ export function useRepositories (api_type = 'my') {
   const {
     listRes: collectionListRes,
     listQuery: collectionListQuery,
-    getList: getCollectionList,
+    getList: loadCollections,
   } = useCollectionRepositories(api_type)
   collectionListQuery.page_size = 9999
+  const getCollectionList = () => reloadScopedOptions(loadCollections, api_type === 'my' || ownerId(collectionListQuery.user_id) !== null)
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
@@ -44,6 +48,7 @@ export function useRepositories (api_type = 'my') {
     return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.id === item.id) }))
   })
   const handlerQuery = () => {
+    listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
       getList()
     } else {
@@ -76,38 +81,29 @@ export function useRepositories (api_type = 'my') {
     { label: 'Android', value: 'Android', icon: 'android' },
   ]
   const formVisible = ref(false)
-  const formData = reactive({
-    'row_id': 0,
-    'alias': '',
-    'forceAlwaysRelay': false,
-    'hash': '',
-    'hostname': '',
-    'id': '',
-    'loginName': '',
-    'online': false,
-    'password': '',
-    'platform': '',
-    'rdpPort': '',
-    'rdpUsername': '',
-    'sameServer': false,
-    'tags': [],
-    'user_id': null,
-    user_ids: [],
-    'username': '',
-    collection_id: null,
-  })
+  const formData = reactive(createContactDraft())
+  const submitting = ref(false)
   const {
     listRes: collectionListResForUpdate,
     listQuery: collectionListQueryForUpdate,
-    getList: getCollectionListForUpdate,
+    getList: loadFormCollections,
   } = useCollectionRepositories(api_type)
   collectionListQueryForUpdate.page_size = 9999
+  const getCollectionListForUpdate = () => reloadScopedOptions(loadFormCollections, api_type === 'my' || ownerId(collectionListQueryForUpdate.user_id) !== null)
   const {
     listRes: tagListRes,
     listQuery: tagListQuery,
-    getList: getTagList,
+    getList: loadFormTags,
   } = useTagRepositories(api_type)
   tagListQuery.page_size = 9999
+  const getTagList = () => reloadScopedOptions(loadFormTags, collectionId(tagListQuery.collection_id) !== null && (api_type === 'my' || ownerId(tagListQuery.user_id) !== null))
+  const resetFormOptions = () => {
+    collectionListQueryForUpdate.user_id = null
+    tagListQuery.user_id = null
+    tagListQuery.collection_id = null
+    loadFormCollections.reset()
+    loadFormTags.reset()
+  }
 
   const toEdit = (row) => {
     formVisible.value = true
@@ -115,89 +111,86 @@ export function useRepositories (api_type = 'my') {
     Object.keys(formData).forEach(key => {
       formData[key] = key === 'hash' || key === 'password' ? '' : row[key]
     })
-    collectionListQueryForUpdate.user_id = row.user_id
-    tagListQuery.collection_id = row.collection_id
+    collectionListQueryForUpdate.user_id = ownerId(row.user_id)
+    tagListQuery.user_id = ownerId(row.user_id)
+    tagListQuery.collection_id = collectionId(row.collection_id)
     getCollectionListForUpdate()
     getTagList()
 
   }
   const toAdd = () => {
+    Object.assign(formData, createContactDraft())
+    resetFormOptions()
+    if (api_type === 'my') {
+      formData.collection_id = 0
+      getCollectionListForUpdate()
+      changeCollectionForUpdate(0)
+    }
     formVisible.value = true
-    //重置formData
-    formData.row_id = 0
-    formData.alias = ''
-    formData.forceAlwaysRelay = false
-    formData.hash = ''
-    formData.hostname = ''
-    formData.id = ''
-    formData.loginName = ''
-    formData.online = false
-    formData.password = ''
-    formData.platform = ''
-    formData.rdpPort = ''
-    formData.rdpUsername = ''
-    formData.sameServer = false
-    formData.tags = []
-    formData.user_id = null
-    formData.user_ids = []
-    formData.collection_id = null
-    formData.username = ''
-
   }
   const submit = async () => {
-    const api = formData.row_id ? apis[api_type].update : apis[api_type].create
-    const res = await api(formData).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      formVisible.value = false
-      getList()
+    if (submitting.value) return
+    const issue = directoryIssue(collectionListResForUpdate, tagListRes)
+    if (issue) {
+      ElMessage.warning(T(issue))
+      return
+    }
+    if (!formData.id?.trim()) {
+      ElMessage.warning(T('ParamRequired', { param: 'ID' }))
+      return
+    }
+    if (api_type === 'admin' && ownerId(formData.user_id) === null) {
+      ElMessage.warning(T('ParamRequired', { param: T('Owner') }))
+      return
+    }
+    if (collectionId(formData.collection_id) === null) {
+      ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
+      return
+    }
+    submitting.value = true
+    try {
+      const api = formData.row_id ? apis[api_type].update : apis[api_type].create
+      const res = await api({ ...formData }).catch(() => false)
+      if (res?.code === 0) {
+        ElMessage.success(T('OperationSuccess'))
+        formVisible.value = false
+        getList()
+      }
+    } finally {
+      submitting.value = false
     }
   }
 
-  const changeQueryUser = async (val) => {
-    tagListRes.list = []
+  const changeQueryUser = (val) => {
     listQuery.collection_id = null
-    if (!val) {
-      collectionListRes.list = []
-    } else {
-      collectionListQuery.user_id = val
-      getCollectionList()
-    }
+    collectionListQuery.user_id = ownerId(val)
+    return getCollectionList()
   }
-  const changeUserForUpdate = async (val) => {
-    tagListRes.list = []
+  const changeUserForUpdate = (val) => {
+    const owner = ownerId(val)
+    resetFormOptions()
+    formData.user_id = owner
     formData.tags = []
-    formData.collection_id = 0
-    if (!val) {
-      collectionListResForUpdate.list = []
-    } else {
-      collectionListQueryForUpdate.user_id = val
-      getCollectionListForUpdate()
-    }
+    formData.collection_id = owner === null ? null : 0
+    collectionListQueryForUpdate.user_id = owner
+    getCollectionListForUpdate()
+    return changeCollectionForUpdate(formData.collection_id)
   }
-  const changeCollectionForUpdate = async (val) => {
-    tagListRes.list = []
+  const changeCollectionForUpdate = (val) => {
     formData.tags = []
-    tagListQuery.user_id = formData.user_id
-    tagListQuery.collection_id = val
-    getTagList()
+    tagListQuery.user_id = ownerId(formData.user_id)
+    tagListQuery.collection_id = collectionId(val)
+    return getTagList()
   }
 
   const fromPeer = (peer) => {
-    formData.id = peer.id
-    formData.username = peer.username
-    formData.hostname = peer.hostname
-    //匹配os
-    if (peer.os.indexOf('windows') !== -1) {
-      formData.platform = platformList.find(item => item.label === 'Windows').value
-    } else if (peer.os.indexOf('linux') !== -1) {
-      formData.platform = platformList.find(item => item.label === 'Linux').value
-    } else if (peer.os.indexOf('android') !== -1) {
-      formData.platform = platformList.find(item => item.label === 'Android').value
-    } else if (peer.os.indexOf('mac') !== -1) {
-      formData.platform = platformList.find(item => item.label === 'Mac OS').value
+    Object.assign(formData, contactDraftFromPeer(peer))
+    resetFormOptions()
+    if (api_type === 'my') {
+      formData.collection_id = 0
+      getCollectionListForUpdate()
+      changeCollectionForUpdate(0)
     }
-    formData.uuid = peer.uuid
   }
 
   return {
@@ -216,6 +209,7 @@ export function useRepositories (api_type = 'my') {
 
     formVisible,
     formData,
+    submitting,
     toEdit,
     toAdd,
     submit,

@@ -3,7 +3,6 @@
     <page-header
         :title="T('BuilderPageTitle')"
         :subtitle="T('BuilderPageHelp')"
-        :eyebrow="T('ClientBuilder')"
         pulse="warning"
     />
     <page-section class="mb-20" :title="T('NewBuild')" :subtitle="T('BuilderNewBuildHelp')">
@@ -14,17 +13,17 @@
               <el-alert v-if="presetsError" :title="T('BuilderPresetsLoadFailed')" type="warning" :closable="false" />
               <el-button v-if="presetsError" @click="loadPresets">{{ T('Retry') }}</el-button>
               <div class="preset-controls">
-                <el-select ref="presetSelectRef" v-model="selectedPresetId" class="preset-select" :placeholder="T('BuilderSelectPreset')" clearable @change="onPresetSelect">
+                <el-select ref="presetSelectRef" v-model="presetChoice" :disabled="submitting || savingPreset || switchingPreset" class="preset-select" :placeholder="T('BuilderSelectPreset')" clearable @change="onPresetSelect">
                 <el-option v-for="p in presets" :key="p.id" :label="p.name + ' (' + p.platform + ')'" :value="p.id">
                   <span style="float:left">{{ p.name }} <el-tag size="small" effect="plain" style="margin-left:6px">{{ p.platform }}</el-tag></span>
                 </el-option>
                 </el-select>
                 <div class="preset-actions">
                   <div class="preset-action-group preset-action-group--save">
-                    <el-button type="primary" plain size="small" :loading="savingPreset" @click="saveCurrentAsPreset">{{ T('SaveAsPreset') }}</el-button>
+                    <el-button type="primary" plain size="small" :loading="savingPreset" :disabled="submitting || switchingPreset" @click="saveCurrentAsPreset">{{ T('SaveAsPreset') }}</el-button>
                   </div>
                   <div v-if="selectedPreset" class="preset-action-group preset-action-group--danger">
-                    <el-button type="danger" plain size="small" :aria-label="`${T('Delete')}: ${selectedPreset.name}`" @click="deletePreset(selectedPreset)">{{ T('Delete') }}</el-button>
+                    <el-button type="danger" plain size="small" :aria-label="`${T('Delete')}: ${selectedPreset.name}`" :disabled="submitting || savingPreset || switchingPreset" @click="deletePreset(selectedPreset)">{{ T('Delete') }}</el-button>
                   </div>
                 </div>
               </div>
@@ -610,20 +609,32 @@
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item>
+            <el-form-item prop="android_app_id" :error="serverFieldError('android_app_id') || undefined">
               <template #label>
                 <el-tooltip :content="T('BuilderAndroidAppIdHint')" placement="top">
                   <span>{{ T('AndroidAppId') }}</span>
                 </el-tooltip>
               </template>
-              <el-input v-model="form.android_app_id" placeholder="com.carriez.flutter_hbb" />
+              <el-input
+                v-model="form.android_app_id"
+                placeholder="com.carriez.flutter_hbb"
+                :id="fieldInputId('android_app_id')"
+                :aria-required="isRequiredField('android_app_id')"
+                :aria-invalid="isFieldInvalid('android_app_id')"
+                :aria-describedby="isFieldInvalid('android_app_id') ? fieldErrorId('android_app_id') : undefined"
+                :validate-event="false"
+                @input="clearFieldError('android_app_id')"
+              />
+              <template #error="{ error }">
+                <span :id="fieldErrorId('android_app_id')" aria-live="polite">{{ error }}</span>
+              </template>
             </el-form-item>
           </el-col>
         </el-row>
 
         <el-form-item>
-          <el-button type="primary" @click="submitBuild" :loading="submitting" :disabled="!versionsReady || (!!form.platform && !productionPlatformReady) || submitting">{{ T('StartBuild') }}</el-button>
-          <el-button @click="resetForm">{{ T('Reset') }}</el-button>
+          <el-button type="primary" @click="submitBuild" :loading="submitting" :disabled="!versionsReady || (!!form.platform && !productionPlatformReady) || submitting || savingPreset || switchingPreset">{{ T('StartBuild') }}</el-button>
+          <el-button :disabled="submitting || savingPreset || switchingPreset" @click="requestResetForm">{{ T('Reset') }}</el-button>
           <span class="version-status" role="status" aria-live="polite" aria-atomic="true">
             <span v-if="versionsState === 'loading'" class="version-hint version-hint--loading">{{ T('VersionListLoading') }}</span>
             <span v-else-if="versionsState === 'empty'" class="version-hint version-hint--empty">{{ T('VersionListEmpty') }}</span>
@@ -644,14 +655,14 @@
           @sort-change="changeBuildSort"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', width: 60, align: 'center' },
-            { label: T('Platform'), prop: 'platform', width: 120, align: 'center' },
-            { label: T('Version'), prop: 'version', width: 100, align: 'center' },
-            { label: T('AppName'), prop: 'app_name', minWidth: 140 },
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Platform'), prop: 'platform', type: 'text' },
+            { label: T('Version'), prop: 'version', type: 'text' },
+            { label: T('AppName'), prop: 'app_name', type: 'text' },
             { label: T('PresetTemplate'), minWidth: 140, slot: 'preset' },
-            { label: T('BuildStatus'), width: 120, align: 'center', slot: 'status' },
-            { label: T('CreatedAt'), prop: 'created_at', width: 160, align: 'center', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
-            { label: T('Actions'), width: 200, align: 'center', slot: 'actions' }
+            { label: T('BuildStatus'), type: 'status', slot: 'status' },
+            { label: T('CreatedAt'), prop: 'created_at', type: 'date', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
+            { label: T('Actions'), type: 'actions', slot: 'actions' }
           ]"
       >
         <template #preset="{ row }">
@@ -676,17 +687,21 @@
           <el-tag v-else :class="['build-status-tag', `build-status-tag--${statusType(row.status)}`]" :type="statusType(row.status)" size="small">{{ T(statusLabel(row.status)) }}</el-tag>
         </template>
         <template #actions="{ row }">
-          <el-button v-if="row.status === 'done'" type="primary" plain size="small" :disabled="downloadingBuildId !== null && downloadingBuildId !== row.id" :loading="downloadingBuildId === row.id" @click="downloadBuild(row)">{{ T('Download') }}</el-button>
-          <el-button type="danger" size="small" @click="deleteBuild(row)">{{ T('Delete') }}</el-button>
+          <row-actions :actions="[
+            { id: 'download', label: T('Download'), run: () => downloadBuild(row), visible: row.status === 'done', disabled: downloadingBuildId !== null && downloadingBuildId !== row.id, loading: downloadingBuildId === row.id },
+            { id: 'delete', label: T('Delete'), run: () => deleteBuild(row), danger: true }
+          ]" />
         </template>
       </data-table>
       <p class="build-history-status" role="status" aria-live="polite" aria-atomic="true">{{ buildHistoryStatus }}</p>
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="pageSize"
-                      v-model:current-page="page"
-                      :total="total" />
+      <template #footer>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="pageSize"
+                       v-model:current-page="page"
+                       :total="total" />
+      </template>
     </page-section>
 
     <el-dialog
@@ -731,6 +746,9 @@
 
 <script>
 import { defineComponent, ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from './builderDraft.mjs'
 import { list, create, remove, download, getVersions } from '@/api/custom_client'
 import { list as listPresets, create as createPreset, remove as removePreset } from '@/api/custom_preset'
 import { all as fetchConfig, serverAddresses as fetchServerAddresses } from '@/api/config'
@@ -743,6 +761,7 @@ import { InfoFilled, Key, Loading, Location } from '@element-plus/icons-vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import RowActions from '@/components/ui/RowActions.vue'
 import ImageAttachField from '@/components/ui/ImageAttachField.vue'
 
 // Версии загружаются с API (GET /admin/custom_build/versions) при монтировании.
@@ -763,7 +782,7 @@ const extractApiError = (error, fallbackKey) => {
 
 export default defineComponent({
   name: 'CustomClientBuilds',
-  components: { PageHeader, PageSection, DataTable, ImageAttachField, InfoFilled, Key, Loading, Location },
+  components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, InfoFilled, Key, Loading, Location },
   setup () {
     const formRef = ref(null)
     const showPermanentPassword = ref(false)
@@ -819,7 +838,7 @@ export default defineComponent({
     })
     const presetPasswordClearIntent = ref(false)
 
-    const requiredFieldNames = ['platform', 'version', 'app_name', 'server_ip', 'key', 'api_server', 'relay_server', 'permanent_password']
+    const requiredFieldNames = ['platform', 'version', 'app_name', 'server_ip', 'key', 'api_server', 'relay_server', 'permanent_password', 'android_app_id']
     const requiredMessageKeys = {
       platform: 'CustomClientPlatformRequired',
       version: 'CustomClientVersionRequired',
@@ -829,6 +848,7 @@ export default defineComponent({
       api_server: 'CustomClientApiServerRequired',
       relay_server: 'CustomClientRelayServerRequired',
       permanent_password: 'CustomClientPermanentPasswordRequired',
+      android_app_id: 'CustomClientAndroidAppIdRequired',
     }
     const invalidFields = ref({})
     // Per-field validation messages owned by the server. Populated only from the
@@ -851,6 +871,7 @@ export default defineComponent({
           fields.add(field)
         }
       }
+      if (form.platform === 'android') fields.add('android_app_id')
       if (form.hide_cm) fields.add('permanent_password')
       return fields
     })
@@ -1506,6 +1527,8 @@ export default defineComponent({
 
     const presets = ref([])
     const selectedPresetId = ref(null)
+    const presetChoice = ref(null)
+    const switchingPreset = ref(false)
     const presetSelectRef = ref(null)
     const selectedPreset = computed(() => presets.value.find((preset) => preset.id === selectedPresetId.value) || null)
     const clearSavedPresetPassword = () => {
@@ -1538,11 +1561,23 @@ export default defineComponent({
     // platform/version/app_name are stored on the preset record itself, not in custom_json.
     const PRESET_FIELDS = ['server_ip','key','api_server','relay_server','company_name','download_url','website_url','privacy_policy_url','direction','pass_approve_mode','permanent_password','deny_lan','enable_direct_ip','auto_close','hide_cm','theme','remove_wallpaper','remove_new_version_notif','permissions_type','enable_keyboard','enable_clipboard','enable_file_transfer','enable_audio','enable_tcp','enable_remote_restart','enable_recording','enable_blocking_input','enable_remote_modi','enable_printer','enable_camera','enable_terminal','cycle_monitor','x_offline','android_app_id','app_icon_url','app_logo_url','privacy_screen_url']
 
-    const applyServerConfigDefaults = () => {
+    const captureDraft = () => builderDraftSnapshot(form, submittedFieldNames(), selectedPresetId.value, presetPasswordClearIntent.value)
+    const draftBaseline = ref(captureDraft())
+    const markDraftClean = () => { draftBaseline.value = captureDraft() }
+    const dirty = computed(() => !builderDraftEqual(draftBaseline.value, captureDraft()))
+    const confirmDraftReplacement = () => !dirty.value ? Promise.resolve(true) :
+      ElMessageBox.confirm(T('UnsavedChanges'), {
+        confirmButtonText: T('DiscardChanges'), cancelButtonText: T('Cancel'), type: 'warning',
+      }).then(() => true, () => false)
+
+    const applyServerConfigDefaults = (updateBaseline = true) => {
       for (const field of Object.keys(serverConfigDefaults)) {
-        if (!explicitPresetFields.value.has(field) && !form[field]) {
-          form[field] = serverConfigDefaults[field]
-        }
+        if (explicitPresetFields.value.has(field) || form[field]) continue
+        // Late defaults are not user edits and must not overwrite an
+        // intentionally cleared value from a loaded/saved draft.
+        if (updateBaseline && form[field] !== draftBaseline.value.values[field]) continue
+        form[field] = serverConfigDefaults[field]
+        if (updateBaseline) draftBaseline.value.values[field] = form[field]
       }
     }
 
@@ -1554,63 +1589,67 @@ export default defineComponent({
     // cannot become public build links.
     const publicApiServerMissing = ref(false)
 
-    const loadPresetIntoForm = async (preset) => {
-      if (!preset) return
-      try {
-        const parsedConfig = JSON.parse(preset.custom_json || '{}')
-        const cfg = parsedConfig && typeof parsedConfig === 'object' && !Array.isArray(parsedConfig)
-          ? parsedConfig
-          : {}
-        const explicitFields = new Set()
-        // A partial/legacy preset starts from the same blank/default state as a
-        // new form. Never let values from the previously edited form leak into it.
-        resetFormFields()
-        for (const f of PRESET_FIELDS) {
-          if (Object.prototype.hasOwnProperty.call(cfg, f) && cfg[f] !== undefined) {
-            form[f] = cfg[f]
-            explicitFields.add(f)
-          }
-        }
-        // platform/version/app_name live on the preset record, not in custom_json.
-        // Restore only explicit stored values; a preset must never invent a value
-        // when its record is empty or its version is not in the current catalog.
-        for (const field of ['platform', 'version', 'app_name']) {
-          if (Object.prototype.hasOwnProperty.call(preset, field)) {
-            form[field] = preset[field] ?? ''
-            explicitFields.add(field)
-          }
-        }
-        explicitPresetFields.value = explicitFields
-        applyServerConfigDefaults()
-        invalidFields.value = {}
-        serverFieldErrors.value = {}
-        formRef.value?.clearValidate?.()
-        // Format validity is server-owned, so a loaded preset is not
-        // pre-highlighted locally; the create response highlights the exact
-        // fields whose server validation fails. Presence/required state (which
-        // can differ by platform) is still reflected through rules/ARIA.
-        syncFieldAria()
-        ElMessage.success(T('OperationSuccess'))
-      } catch (e) {
-        // The V8 JSON.parse message quotes an excerpt of the offending input,
-        // and preset.custom_json can contain permanent_password/key. Log the
-        // error type only — never the message, never the object.
-        console.error('preset custom_json parse error:', e?.name || 'Error')
-      }
+    const loadPresetIntoForm = (preset, prepared) => {
+      // The entire candidate was parsed before touching live fields or
+      // provenance. Only known persisted fields are copied.
+      resetFormFields()
+      Object.assign(form, prepared.values)
+      explicitPresetFields.value = new Set(prepared.explicitFields)
+      applyServerConfigDefaults(false)
+      selectedPresetId.value = preset.id
+      presetChoice.value = preset.id
+      markDraftClean()
+      syncFieldAria()
+      ElMessage.success(T('OperationSuccess'))
     }
 
-    const onPresetSelect = (id) => {
-      if (!id) {
-        resetForm()
+    const onPresetSelect = async (id) => {
+      const restoreChoice = () => { presetChoice.value = selectedPresetId.value }
+      if (switchingPreset.value || submitting.value || savingPreset.value) {
+        restoreChoice()
         return
       }
-      const preset = presets.value.find(p => p.id === id)
-      if (preset) loadPresetIntoForm(preset)
+      const nextId = id || null
+      if (nextId === selectedPresetId.value) {
+        restoreChoice()
+        return
+      }
+      const preset = nextId ? presets.value.find(p => p.id === nextId) : null
+      let prepared
+      try {
+        if (nextId) prepared = preparePresetDraft(preset, FORM_DEFAULTS, PRESET_FIELDS, SUBMITTED_RECORD_FIELDS)
+      } catch (e) {
+        // The parser message can contain credentials; retain only a fixed
+        // class label, never the message, input, or raw exception.
+        console.error('preset custom_json parse error:', e?.name === 'SyntaxError' ? 'SyntaxError' : 'Error')
+        ElMessage.error(T('BuilderPresetInvalid'))
+        restoreChoice()
+        return
+      }
+      switchingPreset.value = true
+      try {
+        if (!await confirmDraftReplacement() || !lifecycleGuard.mounted) return
+        if (preset) {
+          if (presets.value.find(p => p.id === nextId) !== preset) {
+            ElMessage.error(T('BuilderPresetInvalid'))
+            return
+          }
+          loadPresetIntoForm(preset, prepared)
+        } else {
+          resetForm()
+        }
+      } finally {
+        restoreChoice()
+        switchingPreset.value = false
+      }
     }
 
     const savingPreset = ref(false)
+    const { allowLeave } = useUnsavedChanges(dirty, computed(() => submitting.value || savingPreset.value || switchingPreset.value))
+    onBeforeRouteLeave(allowLeave)
+
     const saveCurrentAsPreset = async () => {
-      if (savingPreset.value) return
+      if (savingPreset.value || submitting.value || switchingPreset.value) return
       savingPreset.value = true
       // A preset payload is exactly PRESET_FIELDS + the record columns, so a
       // rejected save carries the same data.fields contract as a build create.
@@ -1629,6 +1668,7 @@ export default defineComponent({
         for (const f of PRESET_FIELDS) customPayload[f] = form[f]
         const customJson = JSON.stringify(customPayload)
         submittedSnapshot = snapshotSubmittedFields()
+        const submittedClearIntent = presetPasswordClearIntent.value
         await createPreset({
           name: name.value,
           platform: form.platform,
@@ -1638,6 +1678,7 @@ export default defineComponent({
           preserve_permanent_password: canPreservePresetPassword(name.value),
         })
         ElMessage.success(T('OperationSuccess'))
+        if (isSubmittedSnapshotCurrent(submittedSnapshot) && presetPasswordClearIntent.value === submittedClearIntent) markDraftClean()
         await loadPresets()
       } catch (e) {
         // Prompt cancellation stays silent. Reuse the build-create failure
@@ -1653,10 +1694,17 @@ export default defineComponent({
     }
 
     const deletePreset = async (preset) => {
+      if (submitting.value || savingPreset.value || switchingPreset.value) return
+      switchingPreset.value = true
       try {
-        await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), { type: 'warning' })
+        await ElMessageBox.confirm(T('Confirm?', { param: `${T('Delete')} — ${preset.name || ''} (#${preset.id})` }), { type: 'warning' })
+        if (!lifecycleGuard.mounted) return
         await removePreset({ id: preset.id })
-        if (selectedPresetId.value === preset.id) selectedPresetId.value = null
+        if (!lifecycleGuard.mounted) return
+        if (selectedPresetId.value === preset.id) {
+          selectedPresetId.value = null
+          presetChoice.value = null
+        }
         ElMessage.success(T('OperationSuccess'))
         await loadPresets()
         await nextTick()
@@ -1665,12 +1713,14 @@ export default defineComponent({
         // Errors are toasted globally by the axios interceptor; log a bounded
         // diagnostic only. The raw AxiosError carries config.headers['api-token']
         // and the request body.
-        if (e !== 'cancel') console.error('Failed to delete custom preset:', e?.message || String(e))
+        if (e !== 'cancel' && e !== 'close') console.error('Failed to delete custom preset:', e?.message || String(e))
+      } finally {
+        switchingPreset.value = false
       }
     }
 
     const submitBuild = async () => {
-      if (submitting.value) return
+      if (submitting.value || savingPreset.value || switchingPreset.value) return
       submitting.value = true
       try {
       if (!await validateBuildForm()) return
@@ -1734,7 +1784,7 @@ export default defineComponent({
 
     const deleteBuild = async (row) => {
       try {
-        await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), { type: 'warning' })
+        await ElMessageBox.confirm(T('Confirm?', { param: `${T('Delete')} — #${row.id}` }), { type: 'warning' })
         await remove({ id: row.id })
         ElMessage.success(T('OperationSuccess'))
         loadBuilds()
@@ -1747,9 +1797,21 @@ export default defineComponent({
       }
     }
 
+    // Internal reset after a successful, unchanged build is not a discard.
     const resetForm = () => {
       selectedPresetId.value = null
+      presetChoice.value = null
       resetFormFields()
+      markDraftClean()
+    }
+    const requestResetForm = async () => {
+      if (submitting.value || savingPreset.value || switchingPreset.value) return
+      switchingPreset.value = true
+      try {
+        if (await confirmDraftReplacement() && lifecycleGuard.mounted) resetForm()
+      } finally {
+        switchingPreset.value = false
+      }
     }
 
     const downloadBuild = async (row) => {
@@ -1892,9 +1954,9 @@ export default defineComponent({
       page, pageSize, total, versions, changeBuildSort,
       versionsError, loadVersions, loadBuilds, loadPresets, buildHistoryError, presetsError, savingPreset,
       publicApiServerMissing,
-       submitBuild, deleteBuild, resetForm, downloadBuild,
+       submitBuild, deleteBuild, requestResetForm, downloadBuild,
        statusType, statusLabel, T,
-        presets, selectedPresetId, selectedPreset, presetSelectRef, onPresetSelect, saveCurrentAsPreset, deletePreset, uploadImage,
+        presets, presetChoice, switchingPreset, selectedPreset, presetSelectRef, onPresetSelect, saveCurrentAsPreset, deletePreset, uploadImage,
        showPermanentPassword,
        clearSavedPresetPassword,
        useServerKey,
@@ -2120,7 +2182,6 @@ export default defineComponent({
 
   :deep(.el-pagination) {
     justify-content: flex-end;
-    margin-top: 16px;
   }
 }
 

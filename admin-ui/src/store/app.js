@@ -6,10 +6,11 @@ import ru from 'element-plus/es/locale/lang/ru'
 import { admin, app, server } from '@/api/config'
 
 const SIDEBAR_WIDTH = '240px'
+const RU_SIDEBAR_WIDTH = '264px'
 const langs = {
   'zh-CN': { name: '中文', value: zhCn, sideBarWidth: SIDEBAR_WIDTH },
   'en': { name: 'English', value: en, sideBarWidth: SIDEBAR_WIDTH },
-  'ru': { name: 'Русский', value: ru, sideBarWidth: SIDEBAR_WIDTH },
+  'ru': { name: 'Русский', value: ru, sideBarWidth: RU_SIDEBAR_WIDTH },
 }
 const defaultLang = localStorage.getItem('lang') || 'en'
 const defaultThemeMode = localStorage.getItem('theme-mode') || 'auto'
@@ -124,10 +125,6 @@ export const useAppStore = defineStore('App', {
       const res = await server().catch(_ => false)
       if (!res || !res.data) return
       this.setting.rustdeskConfig = res.data
-      const prefix = 'wc-'
-      if (res.data.id_server) localStorage.setItem(`${prefix}custom-rendezvous-server`, res.data.id_server)
-      if (res.data.key) localStorage.setItem(`${prefix}key`, res.data.key)
-      if (res.data.api_server) localStorage.setItem(`${prefix}api-server`, res.data.api_server)
     },
   },
 })

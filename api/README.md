@@ -1,24 +1,31 @@
 # DeskForge API
 
-Go REST API server of [DeskForge](../README.md). Gin + GORM; serves the admin UI and
-web client as static files. The default HTTP listener is on port 21114; standalone HTTPS
-uses Go ACME on ports 80/443 when `DESKFORGE_DOMAIN` is set (see [Deployment](../docs/DEPLOYMENT.md#standalone-https)). The production image copies the Vue build
-from `admin-ui/dist` into `/app/resources/admin`; Gin serves it at `/admin/`.
-
-**Stack:** Go 1.25 · Gin 1.9 · GORM 1.25 · JWT · LDAP · OIDC · Swagger.
-**Databases:** SQLite, MySQL, PostgreSQL (`RUSTDESK_API_GORM_TYPE`). Migrations are only
-tested on SQLite.
+REST API and static UI server for [DeskForge](../README.md), built with Go, Gin
+and GORM. Supports SQLite, MySQL and PostgreSQL (`RUSTDESK_API_GORM_TYPE`);
+see [Secrets and schema](#secrets-and-schema) for migration coverage.
+The production image serves `admin-ui/dist` from `/app/resources/admin`.
+See [Deployment](../docs/DEPLOYMENT.md) for listeners and HTTPS.
 
 ## Build and test
 
 ```bash
 cd api
 go build -o release/apimain cmd/apimain.go
-GOWORK=off go vet ./...
-GOWORK=off go test ./...
+go vet ./...
+go test ./...
 ```
 
 Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR` is set.
+
+## Layout
+
+- `http/controller/`: parse the request, call a service, return the response
+- `service/`: business logic and validation
+- `model/`: GORM schema
+- `lib/`: cache, JWT, ORM, logger, lock, upload
+
+More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
+the generated `api/docs/**`; regenerate it when they change.
 
 ## Endpoints
 
@@ -28,8 +35,8 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged administrator routes |
 | `/api/*` | PC client API (login, address book, peers) |
 | `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
-| `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default) |
-| `/ws/id`, `/ws/relay` | Same-origin WebSocket gateway to local HBBS/HBBR; enabled by standalone HTTPS or `DESKFORGE_WS_PROXY=1` |
+| `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
+| `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
 
 ## Local server commands
 
@@ -71,19 +78,39 @@ The shared server public key does not identify a user or organization.
 
 ## Account 2FA
 
-The same account factor is checked before issuing sessions from password and OIDC
-login, regardless of UI/client. Admin login returns `mfa_required` and a short-lived
-`challenge` instead of a token; complete it with `POST /api/admin/login/2fa`.
-Native login uses the existing RustDesk `email_check` / `tfa_check` response and
-`email_code` request with `tfaCode` and opaque `secret`. The native challenge
-includes an empty `access_token` string for the Rust client decoder.
+Password and OIDC login enforce the same account factor for all clients.
 
-Authenticated setup endpoints are under `/api/admin/user/2fa`;
-`POST /api/admin/user/2fa/recovery` replaces backup codes after recent full login.
-TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.
-Challenges expire after five minutes, and successful time steps/codes cannot be
-reused. Enabling or disabling the factor revokes all API session records; the
-stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication)).
+| Flow | Contract |
+| --- | --- |
+| Admin login | `mfa_required` and short-lived `challenge` instead of a token; complete via `POST /api/admin/login/2fa`. |
+| Native login | RustDesk `email_check` / `tfa_check`, then `email_code` with `tfaCode` and opaque `secret`. Challenge includes an empty `access_token` for the Rust decoder. |
+| Required admin enrollment | With `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`, independent password/OIDC login in the admin panel returns `mfa_required`, enrollment-only `challenge` and `enrollment` (QR, manual secret, encrypted proof). Submit `challenge`, `proof` and six-digit `code` to the same endpoint. Only recovery codes are returned; sign in again for a token. |
+
+Unenrolled administrators under mandatory policy cannot use password-only API
+sessions or delegated SSO; native login directs them to admin-panel enrollment.
+Status returns `required`, disabling required MFA is rejected, and local reset
+requires fresh enrollment.
+
+Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration:
+`POST /api/admin/user/2fa/recovery`.
+
+- TOTP seeds are encrypted with `SECRET_ENCRYPTION_KEY`; recovery codes are
+  hashed. Challenges expire in five minutes; successful codes/time steps cannot be reused.
+- Factor changes, recovery-code regeneration, provider add/remove and first
+  local password setup require a full login within five minutes. Sessions without a recorded login time require
+  reauthentication. Delegated SSO and OAuth binding retain source login time;
+  revoked source sessions cannot complete delegated login. Independent provider
+  login is a new authentication.
+- After five failed factor attempts, lockouts escalate through 5 min, 15 min,
+  1 h, 6 h and 24 h. Successful verification or local unlock/reset clears escalation.
+- Factor changes and recovery-code regeneration revoke API sessions; regeneration
+  invalidates old codes. Mandatory enrollment also revokes pending challenges
+  and old sessions, without affecting already enrolled accounts.
+- Disabling enforcement leaves factors intact; password-only sessions blocked
+  solely by policy may become usable until expiry. API session revocation does
+  not revoke stateless HBBS JWTs or close active remote-control sessions.
+
+Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication).
 
 ## CLI
 
@@ -94,25 +121,20 @@ stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLO
 ./apimain -h                            # help
 ```
 
-`unlock-2fa` is a local operator command that clears only the account's failed-factor counter and lockout, preserving 2FA enrollment, recovery codes, replay protection, pending challenges and existing API sessions. The user must still pass 2FA when signing in.
-
-`reset-2fa` is a local operator recovery command for any account, including the main administrator. It removes the TOTP secret and recovery codes, clears the replay state and failed-attempt lockout, and revokes existing API sessions. It does not change the password or account role. Re-enroll 2FA after recovery.
-
-## Layout
-
-- `http/controller/`: parse the request, call a service, return the response
-- `service/`: business logic and validation
-- `model/`: GORM schema
-- `lib/`: cache, JWT, ORM, logger, lock, upload
-
-More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
-the generated `api/docs/**`; regenerate it when they change.
+| Local recovery command | Effect |
+| --- | --- |
+| `unlock-2fa` | Clears failed-factor counter and lockout only; preserves enrollment, recovery codes, replay protection, pending challenges and API sessions. 2FA remains required at login. |
+| `reset-2fa` | Removes factor and recovery codes, clears replay and lockout state, revokes API sessions. Works for any account; password and role stay unchanged. Re-enroll after recovery. |
 
 ## Custom-build API
 
 All routes are under `/api`. Swagger annotations use `/admin/...` paths and add `/api`
 through the Swagger `basePath`. Responses use the `response.Response` envelope. For unknown
 records or keys the controllers keep a legacy HTTP 200 error envelope.
+
+DeskForge dispatches the approved workflow, polls the exact run, downloads and
+validates its artifact, then publishes locally. Build settings travel in an
+encrypted payload; the exported configuration excludes private settings and secrets.
 
 ### Digests
 
@@ -172,10 +194,10 @@ is not atomically bound to that SHA, so the verified tag and the ruleset are com
 Success returns the secret-free `model.GithubBuildConfigSafe`. Invalid selectors give `400`;
 malformed JSON or `confirm != true` keeps the legacy HTTP 200 error envelope.
 
-Dispatch sends only `ref` and the required `inputs`, uses GitHub API version
-`2026-03-10` for the HTTP 200 run-details contract, and does not infer a run from
-list order. Other GitHub requests use `2022-11-28`. Known limitation: a provider dispatch can succeed while
-the local `pending → building` write fails, because there is no outbox or distributed lease.
+Dispatch sends only `ref` and required `inputs`. It uses GitHub API `2026-03-10`
+for the HTTP 200 run-details response; other requests use `2022-11-28`.
+Run identity comes from the response, not list order. Provider dispatch can
+succeed while the local `pending → building` write fails; the two are not atomic.
 
 ### GitHub fine-grained PAT permissions
 
@@ -187,12 +209,9 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **287** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
-283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
-preset provenance snapshots; 285 validates existing branding fields before migration;
-286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration.
-Sessions issued before migration require a new login to change 2FA settings.
-SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
-coverage is not established by those tests.
+The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
+Resolve duplicate preset owner/name rows and OAuth identities before migration;
+stored branding fields must pass validation. SQLite migration tests exist;
+equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
 
 User setup: [Client Builder](../github-build/README.md).

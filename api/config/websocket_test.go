@@ -11,6 +11,8 @@ func TestWebsocketProxyEnabled(t *testing.T) {
 		{"", "0", false},
 		{"", "1", true},
 		{"desk.example.org", "", true},
+		{"desk.example.org", "0", true},
+		{"desk.example.org", "1", true},
 	} {
 		t.Setenv("DESKFORGE_DOMAIN", tc.domain)
 		t.Setenv("DESKFORGE_WS_PROXY", tc.proxy)

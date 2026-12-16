@@ -37,7 +37,15 @@ for file in compose.yaml .env; do
 done
 
 jwt_status=preserved
-[ -e .env ] || jwt_status=generated
+if [ ! -e .env ]; then
+    # Never generate replacement keys for an existing deployment.
+    if [ -e data ] || [ -L data ]; then
+        fail "existing data without .env; restore the original .env and encryption keys before starting"
+    fi
+    jwt_status=generated
+    mfa_policy=${RUSTDESK_API_APP_REQUIRE_ADMIN_MFA:-true}
+    case "$mfa_policy" in true|false) ;; *) fail "RUSTDESK_API_APP_REQUIRE_ADMIN_MFA must be true or false" ;; esac
+fi
 
 # Stage downloads privately and publish only new files, never overwrite.
 if [ ! -e compose.yaml ] || [ ! -e .env ]; then
@@ -56,8 +64,10 @@ if [ ! -e compose.yaml ] || [ ! -e .env ]; then
             curl -fsSL "$BASE_URL/.env.example" -o "$tmp/template"
             jwt=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
             [ "${#jwt}" -eq 64 ] || fail "could not generate JWT key"
-            sed '/^RUSTDESK_API_JWT_KEY=/d' "$tmp/template" >"$tmp/.env"
-            printf '\nRUSTDESK_API_JWT_KEY=%s\n' "$jwt" >>"$tmp/.env"
+            secret=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+            [ "${#secret}" -eq 64 ] && [ "$secret" != "$jwt" ] || fail "could not generate independent encryption key"
+            sed -e '/^RUSTDESK_API_JWT_KEY=/d' -e '/^SECRET_ENCRYPTION_KEY=/d' -e '/^RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=/d' "$tmp/template" >"$tmp/.env"
+            printf '\nRUSTDESK_API_JWT_KEY=%s\nSECRET_ENCRYPTION_KEY=%s\nRUSTDESK_API_APP_REQUIRE_ADMIN_MFA=%s\n' "$jwt" "$secret" "$mfa_policy" >>"$tmp/.env"
             chmod 600 "$tmp/.env"
             own_new "$tmp/.env"
             ln -T "$tmp/.env" .env
@@ -67,7 +77,7 @@ fi
 
 # Check the .env value using Compose's own dotenv parser; custom service
 # overrides are the administrator's responsibility, not an installer policy.
-compose() { env -u RUSTDESK_API_JWT_KEY docker compose --env-file .env -f compose.yaml "$@"; }
+compose() { env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA docker compose --env-file .env -f compose.yaml "$@"; }
 compose config --quiet
 values=$(compose config --environment) || fail "cannot read Compose environment"
 printf '%s\n' "$values" | awk '
@@ -77,6 +87,13 @@ printf '%s\n' "$values" | awk '
     }
     END { exit !valid }
 ' || fail "set a unique RUSTDESK_API_JWT_KEY in $INSTALL_DIR/.env before starting (existing file unchanged)"
+printf '%s\n' "$values" | awk '
+    /^SECRET_ENCRYPTION_KEY=/ {
+        v=substr($0,index($0,"=")+1)
+        valid=(v ~ /[^[:space:]]/)
+    }
+    END { exit !valid }
+' || fail "set SECRET_ENCRYPTION_KEY in $INSTALL_DIR/.env before starting (existing file unchanged); restore the original key if one was used, otherwise generate one with openssl rand -hex 32"
 unset values
 
 # New data directories are private to the deployment owner/group.
@@ -92,6 +109,11 @@ printf 'Admin panel (default): http://<server-ip>:21114/admin/\n'
 printf 'Login (default):       admin\n'
 printf 'Install directory:     %s\n' "$INSTALL_DIR"
 printf 'JWT secret:            %s in .env\n' "$jwt_status"
+if [ "$jwt_status" = generated ]; then
+    printf 'Secret encryption key: generated in .env (back up; do not rotate)\n'
+    printf 'Administrator 2FA:    %s (set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA in .env)\n' "$mfa_policy"
+    printf 'Configure HTTPS before entering credentials or enrolling 2FA remotely.\n'
+fi
 printf '\nInitial admin password:\n'
 quoted_dir=$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")
 printf '  %sdocker compose --project-directory '\''%s'\'' logs | grep "Admin Password"\n' "$sudo_prefix" "$quoted_dir"

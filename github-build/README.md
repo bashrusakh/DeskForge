@@ -8,7 +8,7 @@ result to your server.
 | --- | --- |
 | Windows x64 | Enabled |
 | Linux x64 | Enabled |
-| Android | Enabled |
+| Android arm64 | Enabled (requires a persistent signing key in the client workflow) |
 
 ## 1. Prepare GitHub (once)
 
@@ -53,7 +53,7 @@ use **Test connection** for a read-only check.
 
 Open **Custom Client**, then:
 
-1. Select Windows x64, Linux x64 or Android and a version from the available list.
+1. Select Windows x64, Linux x64 or Android arm64 and a version from the available list. For Android, enter the application ID and configure a persistent release signing key in the client fork before building.
 2. Enter the application name, ID server, relay server, API URL and server public key.
    Use addresses that your clients can actually reach, not container-local addresses.
 3. Set branding, connection options and permissions as needed. Save a preset if
@@ -61,6 +61,10 @@ Open **Custom Client**, then:
 4. Start the build. Follow its status in the build list.
 5. When complete, download the ZIP from the admin panel. Test the client on a clean
    target machine before distributing it.
+
+Built executables may contain configured access credentials; distribute them
+only to intended recipients. GitHub artifacts and downloaded ZIP archives are
+not digital signatures.
 
 Version choices come from matching source tags and asset releases in your configured
 repository, not from its current default-branch version. A workflow tag selects
@@ -83,58 +87,8 @@ See [Deployment](../docs/DEPLOYMENT.md#environment-notes).
 
 ## Maintaining the build repository
 
-This section is for the person maintaining the client fork, not for each build.
-
-- Keep executable workflows in the client fork. Review the workflow version you intend
-  to trust; the workflow must declare `workflow_dispatch` and contain the
-  `# deskforge-workflow-identity-guard: v1` marker.
-- Publish a **signed annotated tag** (for example `workflow-v1.2.3`) pointing at that
-  reviewed workflow commit. GitHub must report the tag signature as verified and valid.
-  If importing an existing trusted signed tag, preserve the original tag object rather than re-creating it.
-  Do not reuse the same name for a branch. If using a configured Git signing key:
-  `git tag -s workflow-v1.2.3 <reviewed-commit>`, then
-  `git push origin refs/tags/workflow-v1.2.3`. Use a new tag for each workflow revision.
-- In the fork's GitHub Settings → Rules → Rulesets, create an active tag ruleset
-  matching the workflow tag(s), with **Restrict updates**, **Restrict deletions**,
-  and no bypass actors. The token must be subject to the rules. Select and approve
-  the new tag in DeskForge after publishing it.
-- Publish the client source tag and a matching `offline-assets-<version>` release
-  with these exact files (and provider SHA-256 digests):
-  `windows-x64-release.zip`, `usbmmidd_v2.zip`,
-  `rustdesk_printer_driver_v4-1.4.zip`, `printer_driver_adapter.zip`.
-  [Existing asset releases](https://github.com/bashrusakh/rustdesk/releases) show the
-  expected layout. Copy only trusted, version-matched assets into your own repository.
-  Releases are repository-specific: copying a Git tag alone does not copy its assets.
-- Validate a Windows, Linux and Android build through DeskForge and test their outputs before
-  distributing them.
-
-DeskForge dispatches the approved workflow, polls the exact run, downloads its artifact,
-validates it and publishes it locally. Build settings travel in an encrypted payload;
-the exported configuration excludes private settings and secrets. Build executables
-can contain the configured access credentials: distribute them only to intended recipients.
-GitHub artifacts and local download archives are not signatures.
-
-### Example: import a working set of refs and assets
-
-From a local clone of your own client fork, with `origin` pointing at that fork and
-an authenticated `gh` CLI, the following example imports existing refs without changing
-the signed workflow tag. Replace `owner/rustdesk` with your fork. These are example
-versions, not a required or automatically selected pin.
-
-```bash
-src=https://github.com/bashrusakh/rustdesk.git
-for tag in workflow-v1.3.8 1.5.0 offline-assets-1.5.0; do
-  git fetch "$src" "refs/tags/$tag:refs/tags/$tag" || exit 1
-  git push origin "refs/tags/$tag" || exit 1
-done
-
-gh release download offline-assets-1.5.0 -R bashrusakh/rustdesk --pattern '*.zip' -D assets
-# Verify the downloaded files against the source release's digests before upload.
-gh release create offline-assets-1.5.0 -R owner/rustdesk --verify-tag assets/*.zip
-```
-
-Apply the tag protection described above, then approve the workflow in DeskForge.
-Do not overwrite existing tags/releases; use this example only for missing refs/assets.
+See [Maintaining the build repository](../docs/FORKS-AND-PINS.md#maintaining-the-build-repository)
+for preparing signed workflow tags, source tags, protected refs and asset releases.
 
 Technical API and approval contract: [API README](../api/README.md).
 Project fork and shared-library maintenance: [Maintaining the forks](../docs/FORKS-AND-PINS.md).

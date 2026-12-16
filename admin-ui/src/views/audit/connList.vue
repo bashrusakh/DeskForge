@@ -4,18 +4,13 @@
         :title="T('ConnectionHistory')"
         :subtitle="T('ConnectionHistoryHelp')"
     />
-    <filter-bar
-        :title="T('Filters')"
-        :fields="filterFields"
-        :filters="listQuery"
-        @filter="handlerQuery"
-    >
-      <template #actions>
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
-      </template>
-    </filter-bar>
-    <page-section class="list-body" :title="T('ConnectionHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="multipleSelection">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
+        <template #actions>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
+        </template>
+      </filter-bar>
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
             {{ T('DeleteSelected') }} ({{ selected.length }})
@@ -36,15 +31,15 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { prop: 'peer_id', label: T('Peer'), align: 'center', width: 120 },
-            { prop: 'from_peer', label: T('FromPeer'), align: 'center', width: 120 },
-            { prop: 'from_name', label: T('FromName'), align: 'center', width: 120 },
-            { prop: 'ip', label: T('Ip'), align: 'center', width: 120 },
-            { label: T('Type'), align: 'center', width: 120, slot: 'type' },
-            { prop: 'uuid', label: 'uuid', align: 'center', width: 120, showOverflowTooltip: true },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('CloseTime'), prop: 'close_time', align: 'center' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'peer_id', label: T('Peer'), type: 'text' },
+            { prop: 'from_peer', label: T('FromPeer'), type: 'text' },
+            { prop: 'from_name', label: T('FromName'), type: 'text' },
+            { prop: 'ip', label: T('Ip'), type: 'text' },
+            { label: T('Type'), type: 'tag', slot: 'type' },
+            { prop: 'uuid', label: 'uuid', type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date', minWidth: 330 },
+            { prop: 'close_time', label: T('CloseTime'), type: 'date', minWidth: 190 }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
@@ -52,23 +47,25 @@
           <el-tag v-else>{{ T('Common') }}</el-tag>
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
   </div>
 </template>
 
 <script setup>
-import { onActivated, onMounted, ref, watch } from 'vue'
+import { onActivated, onMounted, ref, watch, computed } from 'vue'
 import { useRepositories } from '@/views/audit/reponsitories'
 import { T } from '@/utils/i18n'
+import { historyRangeField } from '@/utils/historyRange.mjs'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import FilterBar from '@/components/ui/FilterBar.vue'
@@ -108,24 +105,21 @@ const toBatchDelete = async () => {
   }
 }
 
-const filterFields = [
+const filterFields = computed(() => [
+    historyRangeField(T),
   {
     key: 'peer_id',
-    label: 'Peer',
+    label: T('Peer'),
     component: 'el-input',
     clearable: true,
-    placeholder: 'Peer ID',
+    placeholder: T('PeerId'),
   },
   {
     key: 'from_peer',
-    label: 'From Peer',
+    label: T('FromPeer'),
     component: 'el-input',
     clearable: true,
-    placeholder: 'From Peer ID',
+    placeholder: T('FromPeerId'),
   },
-]
+])
 </script>
-
-<style scoped lang="scss">
-
-</style>

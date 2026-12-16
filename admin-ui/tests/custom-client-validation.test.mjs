@@ -18,6 +18,7 @@ import vm from 'node:vm'
 import { reactive, ref, computed, nextTick, watch } from 'vue'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import axios from 'axios'
+import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from '../src/views/custom-client/builderDraft.mjs'
 
 const sfc = readFileSync(new URL('../src/views/custom-client/index.vue', import.meta.url), 'utf8')
 const between = (start, end) => {
@@ -175,15 +176,24 @@ function presetSaveFixture() {
     document: { getElementById: () => null },
     axios,
     presetPasswordClearIntent: ref(false),
-    ElMessageBox: { prompt: async (message, title, options) => {
+    submitting: ref(false),
+    FORM_DEFAULTS,
+    preparePresetDraft,
+    markDraftClean: () => { calls.clean = (calls.clean || 0) + 1 },
+    confirmDraftReplacement: async () => true,
+    dirty: ref(false),
+    useUnsavedChanges: () => ({ allowLeave: async () => true }),
+    onBeforeRouteLeave: () => {},
+    ElMessageBox: { confirm: async () => true, prompt: async (message, title, options) => {
       calls.prompts.push({ message, title, options })
       return { value: context.editedName ?? options.inputValue ?? '' }
     } },
-    ElMessage: { success: () => {} },
+    ElMessage: { success: () => {}, error: () => { calls.invalid = (calls.invalid || 0) + 1 } },
     createPreset: async payload => { calls.payloads.push(payload) },
+    removePreset: async () => {},
     loadPresets: async () => { calls.refreshes++ },
-    loadPresetIntoForm: () => {},
-    resetForm: () => { context.api.selectedPresetId.value = null },
+    loadPresetIntoForm: preset => { context.api.selectedPresetId.value = preset.id; context.api.presetChoice.value = preset.id },
+    resetForm: () => { context.api.selectedPresetId.value = null; context.api.presetChoice.value = null },
     fetchServerAddresses: async () => ({ data: { addresses: [] } }),
     console: { error: (...args) => logs.push(args) },
     logs,
@@ -195,8 +205,9 @@ function presetSaveFixture() {
     between('    const isFieldInvalid', '    const resetFormFields') +
     between('    const requestGenerations = Object.create(null)', '    // при silent=true') +
     between('    const presets = ref([])', '    const clearSavedPresetPassword') +
-    between('    const onPresetSelect', '    const deletePreset') + `
-    globalThis.api = { presets, selectedPresetId, onPresetSelect, saveCurrentAsPreset,
+    between('    const onPresetSelect', '    const submitBuild') + `
+    lifecycleGuard.mounted = true;
+    globalThis.api = { presets, selectedPresetId, presetChoice, onPresetSelect, saveCurrentAsPreset, deletePreset, switchingPreset,
       form, rules, requiredFieldSet, invalidFields, serverFieldErrors,
       serverFieldError, serverFieldMessage, applyServerFieldErrors,
       snapshotSubmittedFields, isSubmittedSnapshotCurrent, reportCreateBuildFailure,
@@ -214,8 +225,8 @@ function presetSaveFixture() {
 
 test('Save preset initially fills the selected preset name', async () => {
   const ctx = presetSaveFixture()
-  ctx.api.selectedPresetId.value = 1
-  ctx.api.onPresetSelect(1)
+  ctx.api.presetChoice.value = 1
+  await ctx.api.onPresetSelect(1)
   await ctx.api.saveCurrentAsPreset()
   assert.equal(ctx.calls.prompts[0].options.inputValue, 'First preset')
   assert.equal(ctx.calls.payloads[0].name, 'First preset')
@@ -225,8 +236,8 @@ test('Save preset initially fills the selected preset name', async () => {
 test('Save preset reads the latest selection and clears the initial name after deselection', async () => {
   const ctx = presetSaveFixture()
   for (const id of [1, 2, null]) {
-    ctx.api.selectedPresetId.value = id
-    ctx.api.onPresetSelect(id)
+    ctx.api.presetChoice.value = id
+    await ctx.api.onPresetSelect(id)
     await ctx.api.saveCurrentAsPreset()
   }
   assert.deepEqual(ctx.calls.prompts.map(call => call.options.inputValue), ['First preset', 'Second preset', ''])
@@ -375,6 +386,8 @@ function successFixture(platform = 'linux') {
     ElMessage: { success: () => { calls.success++ }, warning: () => {}, error: () => {} },
     create: async () => ({ data: {} }),
     submitting: ref(false),
+    savingPreset: ref(false),
+    switchingPreset: ref(false),
     selectedPresetId: ref(null),
     versionsState: ref('ready'),
     productionPlatformReady: computed(() => true),
@@ -707,7 +720,6 @@ test('a non-password approve mode without hide_cm still submits and the wipe cle
 test('unknown or non-displayable server fields are ignored', async () => {
   const ctx = fixture('windows')
   const applied = await ctx.api.applyServerFieldErrors([
-    { field: 'android_app_id', code: 'invalid_format' },
     { field: '__internal', code: 'required' },
   ])
   assert.equal(applied, false)
@@ -910,6 +922,7 @@ test('required policy matches the server contract per platform', () => {
     assert.ok(ctx.api.isRequiredField('version'), `${platform} version required`)
     assert.ok(ctx.api.isRequiredField('app_name'), `${platform} app_name required`)
     assert.ok(ctx.api.isRequiredField('key'), `${platform} key required`)
+    assert.equal(ctx.api.isRequiredField('android_app_id'), platform === 'android')
   }
   // Windows-only endpoint fields.
   const windows = fixture('windows')
@@ -1073,6 +1086,7 @@ function configDefaultsFixture(cfg) {
     form: reactive(formState()),
     serverConfigDefaults: reactive({ server_ip: '', key: '', api_server: '', relay_server: '' }),
     explicitPresetFields: ref(new Set()),
+    draftBaseline: ref({ values: formState() }),
     fetchConfig: async () => ({ data: cfg }),
     lifecycleGuard: { mounted: true, start: () => 1, isCurrent: () => true },
     console,
@@ -1576,4 +1590,82 @@ test('preset save locks before opening the prompt and unlocks on cancellation', 
   ctx.ElMessageBox.prompt = async () => ({ value: 'New preset' })
   await ctx.api.saveCurrentAsPreset()
   assert.equal(ctx.calls.payloads.length, 1)
+})
+
+
+test('invalid or cancelled preset selection cannot change committed provenance', async () => {
+  const ctx = presetSaveFixture()
+  ctx.api.selectedPresetId.value = 1
+  ctx.api.presetChoice.value = 1
+  ctx.api.presets.value.push({ id: 3, name: 'Broken', custom_json: '{bad' })
+  ctx.api.presetChoice.value = 3
+  await ctx.api.onPresetSelect(3)
+  assert.equal(ctx.api.selectedPresetId.value, 1)
+  assert.equal(ctx.api.presetChoice.value, 1)
+  assert.equal(ctx.calls.invalid, 1)
+  ctx.confirmDraftReplacement = async () => false
+  ctx.api.presetChoice.value = 2
+  await ctx.api.onPresetSelect(2)
+  assert.equal(ctx.api.selectedPresetId.value, 1)
+  assert.equal(ctx.api.presetChoice.value, 1)
+})
+
+test('preset save only marks unchanged submitted values clean', async () => {
+  const ctx = presetSaveFixture()
+  ctx.editedName = 'New preset'
+  await ctx.api.saveCurrentAsPreset()
+  assert.equal(ctx.calls.clean, 1)
+  let release
+  ctx.createPreset = () => new Promise(resolve => { release = resolve })
+  const pending = ctx.api.saveCurrentAsPreset()
+  while (!release) await Promise.resolve()
+  ctx.form.company_name = 'new edit'
+  release({})
+  await pending
+  assert.equal(ctx.calls.clean, 1)
+})
+
+test('late server defaults do not mark a changed field clean or overwrite a cleared baseline field', async () => {
+  const ctx = configDefaultsFixture({ id_server: 'new-host', key: 'new-key' })
+  ctx.draftBaseline.value.values.server_ip = 'old-host'
+  ctx.form.server_ip = ''
+  ctx.form.company_name = 'edited'
+  await ctx.api.loadConfig()
+  assert.equal(ctx.form.server_ip, '')
+  assert.equal(ctx.form.key, 'new-key')
+  assert.equal(ctx.draftBaseline.value.values.key, 'new-key')
+  assert.notEqual(ctx.draftBaseline.value.values.company_name, ctx.form.company_name)
+})
+
+
+test('preset deletion prevents concurrent selection or save and releases the lock', async () => {
+  const ctx = presetSaveFixture()
+  ctx.api.selectedPresetId.value = 1
+  ctx.api.presetChoice.value = 1
+  let release
+  ctx.removePreset = () => new Promise(resolve => { release = resolve })
+  const pending = ctx.api.deletePreset(ctx.api.presets.value[0])
+  while (!release) await Promise.resolve()
+  assert.equal(ctx.api.switchingPreset.value, true)
+  ctx.api.presetChoice.value = 2
+  await ctx.api.onPresetSelect(2)
+  await ctx.api.saveCurrentAsPreset()
+  assert.equal(ctx.api.selectedPresetId.value, 1)
+  assert.equal(ctx.api.presetChoice.value, 1)
+  assert.equal(ctx.calls.payloads.length, 0)
+  release({})
+  await pending
+  assert.equal(ctx.api.selectedPresetId.value, null)
+  assert.equal(ctx.api.presetChoice.value, null)
+  assert.equal(ctx.api.switchingPreset.value, false)
+})
+
+test('Android application ID uses required rules and server-owned format errors', async () => {
+  const ctx = fixture('android')
+  assert.ok(ctx.api.rules.value.android_app_id.some(rule => rule.required))
+  assert.equal(ctx.api.rules.value.android_app_id.some(rule => rule.validator), false)
+  assert.equal(await ctx.api.applyServerFieldErrors([{ field: 'android_app_id', code: 'invalid_format' }]), true)
+  assert.equal(ctx.api.serverFieldError('android_app_id'), 'CustomClientFieldInvalidFormat')
+  ctx.form.platform = 'linux'
+  assert.equal(ctx.api.isRequiredField('android_app_id'), false)
 })

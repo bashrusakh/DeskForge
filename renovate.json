@@ -42,16 +42,6 @@
       "groupName": "Go toolchain"
     },
     {
-      "matchManagers": [
-        "custom.regex"
-      ],
-      "matchDepNames": [
-        "go"
-      ],
-      "groupName": "Go toolchain",
-      "rangeStrategy": "auto"
-    },
-    {
       "matchDatasources": [
         "rust-version"
       ],
@@ -180,29 +170,6 @@
       "minimumReleaseAgeBehaviour": "timestamp-required",
       "internalChecksFilter": "strict",
       "automerge": true
-    },
-    {
-      "description": "Temporary Renovate pause; preserve existing PRs and branches",
-      "matchPackageNames": [
-        "*"
-      ],
-      "enabled": false,
-      "automerge": false
-    }
-  ],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "go.work"
-      ],
-      "matchStrings": [
-        "(?:^|\\r?\\n)go[ \\t]+(?<currentValue>\\d+\\.\\d+\\.\\d+)(?:\\r?\\n|$)"
-      ],
-      "depNameTemplate": "go",
-      "datasourceTemplate": "golang-version",
-      "versioningTemplate": "semver",
-      "depTypeTemplate": "golang"
     }
   ],
   "postUpdateOptions": [
@@ -215,11 +182,7 @@
   "internalChecksAsSuccess": false,
   "separateMinorPatch": true,
   "lockFileMaintenance": {
-    "enabled": false,
+    "enabled": true,
     "automerge": false
-  },
-  "pruneStaleBranches": false,
-  "vulnerabilityAlerts": {
-    "enabled": false
   }
 }

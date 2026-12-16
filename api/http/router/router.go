@@ -1,11 +1,11 @@
-﻿package router
+package router
 
 import (
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/web"
-	"net/http"
 )
 
 func WebInit(g *gin.Engine) {
@@ -22,7 +22,31 @@ func WebInit(g *gin.Engine) {
 	}
 
 	if global.Config.App.WebClient == 1 {
-		g.StaticFS("/webclient", http.Dir(global.Config.Gin.ResourcesPath+"/web"))
+		// The Vue web client is served from /webclient/ui/. /webclient/ is the
+		// canonical entry point and must redirect instead of listing the shared
+		// media root. The exact /webclient/ path cannot be registered next to
+		// StaticFS's /webclient/*filepath route, so the group middleware covers
+		// it while the bare /webclient path gets its own route.
+		g.GET("/webclient", redirectWebClientUI)
+		webclient := g.Group("/webclient")
+		webclient.Use(redirectWebClientRoot)
+		webclient.StaticFS("/", http.Dir(global.Config.Gin.ResourcesPath+"/web"))
 	}
 	g.StaticFS("/admin", http.Dir(global.Config.Gin.ResourcesPath+"/admin"))
+}
+
+func redirectWebClientUI(c *gin.Context) {
+	c.Redirect(http.StatusFound, "/webclient/ui/")
+}
+
+// redirectWebClientRoot sends the static root to the Vue entry point; every
+// other path (media workers, /webclient/ui/ assets) keeps being served by
+// StaticFS.
+func redirectWebClientRoot(c *gin.Context) {
+	if c.Request.URL.Path == "/webclient/" {
+		redirectWebClientUI(c)
+		c.Abort()
+		return
+	}
+	c.Next()
 }

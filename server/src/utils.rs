@@ -1,5 +1,7 @@
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dns_lookup::{lookup_addr, lookup_host};
 use hbb_common::{bail, ResultType};
+use hbbs::common::decode_key_b64;
 use libsodium_rs::crypto_sign as sign;
 use std::{
     env,
@@ -26,15 +28,15 @@ fn error_then_help(msg: &str) {
 
 fn gen_keypair() -> ResultType<()> {
     let (pk, sk) = sign::KeyPair::generate()?.into_tuple();
-    let public_key = base64::encode(pk.as_bytes());
-    let secret_key = base64::encode(sk.as_bytes());
+    let public_key = STANDARD.encode(pk.as_bytes());
+    let secret_key = STANDARD.encode(sk.as_bytes());
     println!("Public Key:  {public_key}");
     println!("Secret Key:  {secret_key}");
     Ok(())
 }
 
 fn validate_keypair(pk: &str, sk: &str) -> ResultType<()> {
-    let sk1 = base64::decode(sk);
+    let sk1 = decode_key_b64(sk);
     if sk1.is_err() {
         bail!("Invalid secret key");
     }
@@ -46,7 +48,7 @@ fn validate_keypair(pk: &str, sk: &str) -> ResultType<()> {
     }
     let secret_key = secret_key.unwrap();
 
-    let pk1 = base64::decode(pk);
+    let pk1 = decode_key_b64(pk);
     if pk1.is_err() {
         bail!("Invalid public key");
     }
@@ -130,7 +132,7 @@ fn doctor(server_address_unclean: &str) {
         doctor_ip(server_ipaddr, None);
     } else {
         // the passed string is not an ip address
-        let ips: Vec<std::net::IpAddr> = lookup_host(server_address).unwrap();
+        let ips: Vec<std::net::IpAddr> = lookup_host(server_address).unwrap().collect();
         println!("Found {} IP addresses: ", ips.len());
 
         ips.iter().for_each(|ip| println!(" - {ip}"));

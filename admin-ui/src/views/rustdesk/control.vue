@@ -4,6 +4,14 @@
         :title="T('ServerCommands')"
         :subtitle="T('CommandPageHelp')"
     />
+    <div class="mb-15" role="status">
+      <el-space wrap>
+        <el-tag :type="capabilityType(checkingCapabilities ? 'DashboardLoading' : idStatus)">{{ targetLabel(ID_TARGET) }}: {{ T(checkingCapabilities ? 'DashboardLoading' : idStatus) }}</el-tag>
+        <el-tag :type="capabilityType(checkingCapabilities ? 'DashboardLoading' : relayStatus)">{{ targetLabel(RELAY_TARGET) }}: {{ T(checkingCapabilities ? 'DashboardLoading' : relayStatus) }}</el-tag>
+        <el-button :loading="checkingCapabilities" @click="refreshCapabilities">{{ T('CommandCheckAvailability') }}</el-button>
+      </el-space>
+      <p v-if="canSendIdServerCmd && !canControlMustLogin">{{ T('CommandMustLoginUnsupported') }}</p>
+    </div>
     <el-tabs
         v-model="activeName"
         type="card"
@@ -16,14 +24,14 @@
               {{ T('RuntimeSettingsWarning') }}
             </template>
           </el-alert>
-          <el-space wrap>
-            <RelayServers ref="rs" :can-send="canSendIdServerCmd"/>
-            <alwaysUseRelay :can-send="canSendIdServerCmd" @success="handleAlwaysUseRelaySuccess"/>
+          <div class="command-card-grid" :aria-busy="checkingCapabilities">
+            <RelayServers :can-send="canSendIdServerCmd"/>
+            <alwaysUseRelay :can-send="canSendIdServerCmd"/>
             <mustLogin :can-send="canControlMustLogin&&canSendIdServerCmd"/>
             <usage :can-send="canSendRelayServerCmd"/>
             <blocklist :can-send="canSendRelayServerCmd"/>
             <blacklist :can-send="canSendRelayServerCmd"/>
-          </el-space>
+          </div>
         </page-section>
 
 
@@ -43,21 +51,23 @@
               :loading="listRes.loading"
               row-key="commandKey"
               :columns="[
-                { prop: 'cmd', label: T('CommandName'), align: 'left' },
-                { prop: 'alias', label: T('Alias'), align: 'left' },
-                { prop: 'option', label: T('CommandArguments'), align: 'left' },
-                { label: T('CommandTarget'), align: 'left', slot: 'target' },
-                { prop: 'explain', label: T('CommandDescription'), align: 'left' },
-                { label: T('Actions'), align: 'left', slot: 'actions' }
+                { prop: 'cmd', label: T('CommandName'), type: 'text' },
+                { prop: 'alias', label: T('Alias'), type: 'text' },
+                { prop: 'option', label: T('CommandArguments'), type: 'text' },
+                { label: T('CommandTarget'), type: 'text', slot: 'target' },
+                { prop: 'explain', label: T('CommandDescription'), type: 'text' },
+                { label: T('Actions'), type: 'actions', slot: 'actions' }
               ]"
           >
             <template #target="{ row }">
               {{ targetLabel(row.target) }}
             </template>
             <template #actions="{ row }">
-              <el-button link type="primary" :disabled="!canSendCmd(row.target)" @click="showCmd(row)">{{ T('Send') }}</el-button>
-              <el-button v-if="row.id" link type="primary" @click="toUpdate(row)">{{ T('Edit') }}</el-button>
-              <el-button v-if="row.id" link type="danger" @click="del(row)">{{ T('Delete') }}</el-button>
+              <row-actions :actions="[
+                { id: 'send', label: T('Send'), run: () => showCmd(row), disabled: !canSendCmd(row.target) },
+                { id: 'edit', label: T('Edit'), run: () => toUpdate(row), visible: !!row.id },
+                { id: 'delete', label: T('Delete'), run: () => del(row), visible: !!row.id, danger: true }
+              ]" />
             </template>
           </data-table>
 
@@ -147,7 +157,7 @@
 
 <script setup>
   import { create, list, remove, sendCmd, update } from '@/api/rustdesk'
-  import { onMounted, reactive, ref } from 'vue'
+  import { computed, onMounted, reactive, ref } from 'vue'
   import { T } from '@/utils/i18n'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { ID_TARGET, RELAY_TARGET } from '@/views/rustdesk/options'
@@ -161,40 +171,41 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import DangerZone from '@/components/ui/DangerZone.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const activeName = ref('Simple')
 
-  const canSendIdServerCmd = ref(false)
-  const checkCanSendIdServerCmd = async () => {
-    const res = await sendCmd({ cmd: 'h', target: ID_TARGET }).catch(_ => false)
-    canSendIdServerCmd.value = typeof res?.data === 'string' && res.data.length > 0
-    canControlMustLogin.value = canSendIdServerCmd.value && res.data.split('\n').some(i => i.includes('must-login'))
-  }
-
+  const idStatus = ref('DashboardLoading')
+  const relayStatus = ref('DashboardLoading')
+  const checkingCapabilities = ref(false)
+  const canSendIdServerCmd = computed(() => idStatus.value === 'CommandAvailable')
+  const canSendRelayServerCmd = computed(() => relayStatus.value === 'CommandAvailable')
   const canControlMustLogin = ref(false)
-  const refreshCanSendIdServerCmd = () => {
-    checkCanSendIdServerCmd()
+  const capabilityType = status => status === 'CommandAvailable' ? 'success' :
+    status === 'DashboardLoading' ? 'info' : 'warning'
+  const probe = async (target, status) => {
+    const res = await sendCmd({ cmd: 'h', target }).catch(() => false)
+    const available = res?.code === 0 && typeof res.data === 'string' && res.data.trim().length > 0
+    status.value = available ? 'CommandAvailable' :
+      res?.code === 0 ? 'CommandHelpMissing' : 'CommandProbeFailed'
+    if (target === ID_TARGET) {
+      canControlMustLogin.value = available && res.data.split('\n').some(line => line.includes('must-login'))
+    }
   }
-  onMounted(refreshCanSendIdServerCmd)
-
-  const canSendRelayServerCmd = ref(false)
-
-  const checkCanSendRelayServerCmd = async () => {
-    const res = await sendCmd({ cmd: 'h', target: RELAY_TARGET }).catch(_ => false)
-    canSendRelayServerCmd.value = typeof res?.data === 'string' && res.data.length > 0
+  const refreshCapabilities = async () => {
+    if (checkingCapabilities.value) return
+    checkingCapabilities.value = true
+    try {
+      await Promise.all([probe(ID_TARGET, idStatus), probe(RELAY_TARGET, relayStatus)])
+    } finally {
+      checkingCapabilities.value = false
+    }
   }
-  const refreshCanSendRelayServerCmd = () => {
-    checkCanSendRelayServerCmd()
-  }
-  onMounted(refreshCanSendRelayServerCmd)
-
-  const rs = ref(null)
-  const handleAlwaysUseRelaySuccess = () => {
-    rs.value.save()
-  }
+  onMounted(refreshCapabilities)
 
   const canSendCmd = (target) => {
+    if (checkingCapabilities.value) return false
     if (target === ID_TARGET) {
       return canSendIdServerCmd.value
     }
@@ -317,10 +328,10 @@
     commandCompleted.value = false
     showCmdForm.value = true
     customCmd.cmd = row.cmd
-    customCmd.option = ''
+    customCmd.option = row.id ? (row.option ?? '') : ''
     customCmd.res = ''
     customCmd.target = row.target
-    customCmd.example = `${row.cmd} ${row.option}`
+    customCmd.example = !row.id && row.option ? `${row.cmd} ${row.option}` : ''
   }
   const submitCmd = async () => {
     if (sending.value || !canSendCmd(customCmd.target) || !customCmd.cmd.trim()) return
@@ -363,10 +374,13 @@
 </script>
 
 <style scoped lang="scss">
-.simple-card {
-  min-width: 300px;
-  margin: 10px;
-  min-height: 300px;
+.command-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 16px;
+  align-items: stretch;
+  min-width: 0;
 }
 
 .server-command-tabs {
@@ -377,8 +391,8 @@
 :deep(.command-result textarea) {
   min-height: 260px !important;
   border-color: transparent;
-  background: #0b1020;
-  color: #d1e7ff;
+  background: var(--color-code-bg);
+  color: var(--color-text);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;
@@ -393,7 +407,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 14px;
-  background: var(--bg-tertiary);
+  background: var(--color-surface);
 }
 
 .command-result-toolbar {
@@ -402,10 +416,9 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border-secondary);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  color: var(--color-muted);
   font-size: 12px;
 }
 

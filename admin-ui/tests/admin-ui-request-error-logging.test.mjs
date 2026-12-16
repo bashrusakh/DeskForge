@@ -26,8 +26,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { ref, reactive, nextTick } from 'vue'
+import { ref, reactive, toRefs, nextTick } from 'vue'
 import axios from 'axios'
+import { preparePresetDraft } from '../src/views/custom-client/builderDraft.mjs'
 
 // Canary secrets. These values appear nowhere else in the repository: if one of
 // them shows up in a console log, an axios error object reached the console.
@@ -263,7 +264,9 @@ const customClientSlices = {
   loadConfig: between(customClientSource,
     '    const loadConfig = async () => {', '\n    onMounted(async () => {'),
   loadPresetIntoForm: between(customClientSource,
-    '    const loadPresetIntoForm = async (preset) => {', '\n    const onPresetSelect = (id) => {'),
+    '    const loadPresetIntoForm = (preset, prepared) => {', '\n    const onPresetSelect = async (id) => {'),
+  onPresetSelect: between(customClientSource,
+    '    const onPresetSelect = async (id) => {', '\n    const savingPreset = ref(false)'),
 }
 
 function customClientFixture (apis) {
@@ -273,7 +276,8 @@ function customClientFixture (apis) {
     console, calls,
     T: value => value,
     onUnmounted: () => {},
-    ElMessage: { success: () => {} },
+    errors: [],
+    ElMessage: { success: () => {}, error: key => context.errors.push(key) },
     ElMessageBox: { confirm: async () => true },
     list: apis.list,
     listPresets: apis.listPresets,
@@ -288,7 +292,17 @@ function customClientFixture (apis) {
     loading: ref(false),
     presets: ref([]),
     selectedPresetId: ref(null),
+    presetChoice: ref(null),
+    switchingPreset: ref(false),
+    submitting: ref(false),
+    savingPreset: ref(false),
     presetSelectRef: ref(null),
+    preparePresetDraft,
+    FORM_DEFAULTS: {},
+    SUBMITTED_RECORD_FIELDS: [],
+    confirmDraftReplacement: async () => true,
+    markDraftClean: () => {},
+    resetForm: () => {},
     serverConfigDefaults: reactive({ key: '' }),
     publicApiServerMissing: ref(false),
     page: ref(1),
@@ -309,23 +323,18 @@ function customClientFixture (apis) {
   }
   vm.createContext(context)
   vm.runInContext(
-    customClientSlices.lifecycleGuard +
-    customClientSlices.loadBuilds +
-    customClientSlices.loadPresets +
-    customClientSlices.deletePreset +
-    customClientSlices.deleteBuild +
-    customClientSlices.loadConfig +
-    customClientSlices.loadPresetIntoForm + `
+    Object.values(customClientSlices).join('\n') + `
     lifecycleGuard.mounted = true;
-    globalThis.api = { lifecycleGuard, loadBuilds, loadPresets, deletePreset, deleteBuild, loadConfig, loadPresetIntoForm };
+    globalThis.api = { lifecycleGuard, loadBuilds, loadPresets, deletePreset, deleteBuild, loadConfig, onPresetSelect };
   `, context)
   return context
 }
 
-// src/components/dashboard/ServerHealth.vue — the dashboard/health poll.
-const serverHealthSource = readSource('../src/components/dashboard/ServerHealth.vue')
-const serverHealthSlice = between(serverHealthSource,
-  '    const REFRESH_SECONDS = 15', '\n    onMounted(() => {')
+// The dashboard poll now lives in a composable; relay formatting is separate.
+const serverHealthSource = readSource('../src/components/dashboard/useServerHealth.js')
+const serverHealthSlice = serverHealthSource.replace(/^import .*\n/gm, '').replace('export function ', 'function ')
+const relayActivitySource = readSource('../src/components/dashboard/RelayActivity.vue')
+const relayFormattingSlice = between(relayActivitySource, '    const fmtDuration', '\n    return {\n      ...toRefs')
 const dashboardStateSource = readSource('../src/utils/dashboardState.js')
 const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateSource).toString('base64'))
 
@@ -335,36 +344,50 @@ const dashboardTranslate = (key, params = {}) => (dashboardEnglish[key]?.One || 
 
 function serverHealthFixture (fetchHealth) {
   const { calls, console } = makeConsole()
-  const context = { ref, console, calls, T: dashboardTranslate, fetchHealth, knownNumber }
+  const hooks = {}
+  const timers = new Map()
+  let timerId = 0
+  const context = {
+    reactive, toRefs, console, calls, T: dashboardTranslate, fetchHealth, knownNumber,
+    onMounted: fn => { hooks.mounted = fn },
+    onUnmounted: fn => { hooks.unmounted = fn },
+    onActivated: fn => { hooks.activated = fn },
+    onDeactivated: fn => { hooks.deactivated = fn },
+    setInterval: fn => { timers.set(++timerId, fn); return timerId },
+    clearInterval: id => { timers.delete(id) },
+  }
   vm.createContext(context)
-  vm.runInContext(serverHealthSlice + '\n    globalThis.api = { load, idOnline, relayOnline, idPort, relayPort, activeConnections, totalBW, singleBW, limitSpeed, currentTotalKbps, currentPeakKbps, usage, extraCount, loading, hasSettled, error, fmtDuration, fmtTotal, fmtSpeed };', context)
-  return context
+  // Expose the real load method and state for the existing runtime assertions.
+  const source = serverHealthSlice.replace('return { state, refreshNow }', 'return { state, refreshNow, load }')
+  vm.runInContext(source + '\n' + relayFormattingSlice + '\n' +
+    'const health = useServerHealth(); globalThis.api = { ...toRefs(health.state), load: health.load, fmtDuration, fmtTotal, fmtSpeed };', context)
+  return Object.assign(context, { hooks, timers })
 }
 
 // src/views/index/index.vue — the dashboard stats / login-log load.
 const dashboardSource = readSource('../src/views/index/index.vue')
 const dashboardSlice = between(dashboardSource,
-  '    const loadStats = async () => {', '\n    const connectNative = () => {')
+  '    const loadStats = createSnapshotLoader(', '\n    const connectNative = () => {')
+const dashboardSnapshotsSource = readSource('../src/utils/dashboardSnapshots.mjs')
 
 function dashboardFixture (fetchStats, fetchLoginLogs) {
   const { calls, console } = makeConsole()
   const context = {
     ref, console, calls, T: value => value,
     fetchStats, fetchLoginLogs,
-    stats: ref({}),
-    recentLogs: ref([]),
-    statsLoading: ref(true), logsLoading: ref(true),
-    statsError: ref(false), logsError: ref(false),
+    statsSnapshot: reactive({ data: {}, loading: false, error: false, receivedAt: null }),
+    logsSnapshot: reactive({ data: [], loading: false, error: false, receivedAt: null }),
   }
   vm.createContext(context)
-  vm.runInContext(dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
+  vm.runInContext(dashboardSnapshotsSource.replace(/^export /gm, '') + '\n' +
+    dashboardSlice + '\n    globalThis.api = { loadStats, loadLogs };', context)
   return context
 }
 
 // src/views/server/config.vue — the /config/all load.
 const serverConfigSource = readSource('../src/views/server/config.vue')
 const serverConfigSlice = between(serverConfigSource,
-  '    const loadData = async () => {', '\n    onMounted(loadData)')
+  '    const cfg = ref(', '\n    onMounted(loadData)')
 
 function serverConfigFixture (fetchAllConfig) {
   const { calls, console } = makeConsole()
@@ -372,11 +395,9 @@ function serverConfigFixture (fetchAllConfig) {
     ref, console, calls, T: value => value,
     onMounted: () => {},
     fetchAllConfig,
-    cfg: ref({}),
-    loading: ref(true), error: ref(false),
   }
   vm.createContext(context)
-  vm.runInContext(serverConfigSlice + '\n    globalThis.api = { loadData };', context)
+  vm.runInContext(serverConfigSlice + '\n    globalThis.api = { loadData, cfg, loading, error };', context)
   return context
 }
 
@@ -481,7 +502,15 @@ test('a malformed preset custom_json never logs the secret or any fragment of it
   })
   // The unquoted value makes V8 quote an excerpt of it in the SyntaxError.
   const malformed = `{"permanent_password":${PRESET_SECRET_CANARY}}`
-  await ctx.api.loadPresetIntoForm({ id: 1, custom_json: malformed })
+  ctx.selectedPresetId.value = 2
+  ctx.presetChoice.value = 1
+  ctx.form.key = 'existing draft'
+  ctx.presets.value = [{ id: 1, custom_json: malformed }, { id: 2, custom_json: '{}' }]
+  await ctx.api.onPresetSelect(1)
+  assert.deepEqual(ctx.errors, ['BuilderPresetInvalid'])
+  assert.equal(ctx.selectedPresetId.value, 2)
+  assert.equal(ctx.presetChoice.value, 2)
+  assert.equal(ctx.form.key, 'existing draft')
 
   const rendered = serializedLogs(ctx.calls)
   assert.equal(rendered.includes(PRESET_SECRET_CANARY), false,
@@ -501,7 +530,7 @@ test('a malformed preset custom_json never logs the secret or any fragment of it
         `console.${method} must not receive a raw error object`)
     }
   }
-  assertNoRawErrorArgument(customClientSlices.loadPresetIntoForm, 'preset custom_json parse')
+  assertNoRawErrorArgument(customClientSlices.onPresetSelect, 'preset custom_json parse')
 })
 
 test('a malformed preset custom_json is diagnosed without the input-derived message', async () => {
@@ -516,7 +545,15 @@ test('a malformed preset custom_json is diagnosed without the input-derived mess
     fetchConfig: async () => ({}),
   })
   const malformed = `{"permanent_password":${PRESET_SECRET_CANARY}}`
-  await ctx.api.loadPresetIntoForm({ id: 1, custom_json: malformed })
+  ctx.selectedPresetId.value = 2
+  ctx.presetChoice.value = 1
+  ctx.form.key = 'existing draft'
+  ctx.presets.value = [{ id: 1, custom_json: malformed }, { id: 2, custom_json: '{}' }]
+  await ctx.api.onPresetSelect(1)
+  assert.deepEqual(ctx.errors, ['BuilderPresetInvalid'])
+  assert.equal(ctx.selectedPresetId.value, 2)
+  assert.equal(ctx.presetChoice.value, 2)
+  assert.equal(ctx.form.key, 'existing draft')
 
   const rendered = serializedLogs(ctx.calls)
   assert.equal(rendered.includes('Unexpected token'), false,
@@ -562,7 +599,7 @@ test('server health preserves measured zero, clears a failed snapshot, and preve
   const pending = ctx.api.load()
   await ctx.api.load()
   assert.equal(calls, 1)
-  finish({ data: { id_server: { online: true }, active_connections: 0, usage: [] } })
+  finish({ code: 0, data: { id_server: { online: true }, active_connections: 0, usage: [] } })
   await pending
   assert.equal(ctx.api.idOnline.value, true)
   assert.equal(ctx.api.activeConnections.value, 0)
@@ -600,7 +637,7 @@ test('server health keeps the visible snapshot during refresh and the failure st
     active_connections: 2, total_bandwidth: 100, single_bandwidth: 10, limit_speed: 4,
     current_total_kbps: 5, current_peak_kbps: 3, usage: [{ ip: 'example' }],
   }
-  finish({ data })
+  finish({ code: 0, data })
   await first
   assert.equal(api.hasSettled.value, true)
   const keys = ['idOnline', 'relayOnline', 'idPort', 'relayPort', 'activeConnections', 'totalBW',
@@ -621,7 +658,7 @@ test('server health keeps the visible snapshot during refresh and the failure st
   const retry = api.load()
   assert.equal(api.error.value, true)
   assert.equal(api.hasSettled.value, true)
-  finish({ data: { id_server: { online: false }, active_connections: 0, usage: [] } })
+  finish({ code: 0, data: { id_server: { online: false }, active_connections: 0, usage: [] } })
   await retry
   assert.equal(api.error.value, false)
   assert.equal(api.idOnline.value, false)
@@ -631,12 +668,89 @@ test('server health keeps the visible snapshot during refresh and the failure st
 })
 
 test('server health does not mask or unmount the relay metrics during polling', () => {
-  const template = serverHealthSource.split('<script>')[0]
+  const template = relayActivitySource.split('<script>')[0]
   assert.doesNotMatch(template, /v-loading/)
   assert.doesNotMatch(template, /v-if="loading"|v-else-if="loading"/)
   assert.match(template, /v-else-if="!hasSettled"/)
   assert.match(template, /v-if="error"/)
   assert.match(template, /class="sessions-bw-row"/)
+})
+
+test('health distinguishes API gateway failure, auth database failure and unknown responses, then recovers', async () => {
+  let response = { code: 0, data: { id_server: { online: true }, relay_server: { online: true }, database: { online: true } } }
+  let failure
+  const ctx = serverHealthFixture(async () => {
+    if (failure) throw failure
+    return response
+  })
+  const api = ctx.api
+  await api.load()
+  assert.equal(api.apiOnline.value, true)
+  assert.equal(api.databaseOnline.value, true)
+  const httpError = (status, data) => new axios.AxiosError('HTTP failure', 'ERR_BAD_RESPONSE', {}, {}, { status, data })
+  for (const status of [502, 503, 504]) {
+    failure = httpError(status, '<html>gateway unavailable</html>')
+    await api.load()
+    assert.equal(api.apiOnline.value, false)
+    assert.equal(api.databaseOnline.value, null)
+    assert.equal(api.idOnline.value, null)
+    assert.equal(api.relayOnline.value, null)
+  }
+  failure = new axios.AxiosError('Network Error', 'ERR_NETWORK')
+  await api.load()
+  assert.equal(api.apiOnline.value, false)
+  failure = httpError(503, { code: 503, message: 'AuthDatabaseUnavailable', data: null })
+  await api.load()
+  assert.equal(api.apiOnline.value, true)
+  assert.equal(api.databaseOnline.value, false)
+  assert.equal(api.idOnline.value, null)
+  assert.equal(api.error.value, true)
+  for (const err of [httpError(401, {}), httpError(403, {}), httpError(500, {}), new axios.AxiosError('canceled', 'ERR_CANCELED')]) {
+    failure = err
+    await api.load()
+    assert.equal(api.apiOnline.value, null)
+    assert.equal(api.databaseOnline.value, null)
+  }
+  failure = undefined
+  response = { code: 0, data: { database: { online: false } } }
+  await api.load()
+  assert.equal(api.apiOnline.value, true)
+  assert.equal(api.databaseOnline.value, false)
+  response = { code: 0, data: { id_server: { online: true }, relay_server: { online: true }, database: { online: true } } }
+  await api.load()
+  assert.equal(api.databaseOnline.value, true)
+  assert.equal(api.error.value, false)
+  response = { code: 0, data: {} }
+  await api.load()
+  assert.equal(api.databaseOnline.value, null)
+  response = { code: 1, data: {} }
+  await api.load()
+  assert.equal(api.apiOnline.value, null)
+})
+
+test('dashboard health starts one timer, stops on deactivation and resumes on activation', async () => {
+  let requests = 0
+  const ctx = serverHealthFixture(async () => {
+    requests++
+    return { code: 0, data: {} }
+  })
+  const flush = async () => { await Promise.resolve(); await Promise.resolve() }
+  ctx.hooks.mounted()
+  ctx.hooks.activated()
+  await flush()
+  assert.equal(requests, 1)
+  assert.equal(ctx.timers.size, 1)
+  for (let i = 0; i < 15; i++) [...ctx.timers.values()][0]()
+  await flush()
+  assert.equal(requests, 2)
+  ctx.hooks.deactivated()
+  assert.equal(ctx.timers.size, 0)
+  ctx.hooks.activated()
+  await flush()
+  assert.equal(requests, 3)
+  assert.equal(ctx.timers.size, 1)
+  ctx.hooks.unmounted()
+  assert.equal(ctx.timers.size, 0)
 })
 
 test('the dashboard load failure does not log the raw axios error', async () => {
@@ -645,31 +759,75 @@ test('the dashboard load failure does not log the raw axios error', async () => 
     async () => ({}),
   )
   await ctx.api.loadStats()
-  assert.equal(ctx.statsError.value, true)
-  assert.equal(ctx.statsLoading.value, false)
+  assert.equal(ctx.statsSnapshot.error, true)
+  assert.equal(ctx.statsSnapshot.loading, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/stats')
-  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/stats')
-  assertNoRawErrorArgument(dashboardSlice, 'dashboard/stats')
+  assert.ok(serializedLogs(ctx.calls).includes('Dashboard snapshot refresh failed'))
+  assertNoRawErrorArgument(dashboardSnapshotsSource, 'dashboard/stats')
 })
 
 test('dashboard history failure is independent and does not log secrets', async () => {
-  const ctx = dashboardFixture(async () => ({ data: { total_users: 0 } }), async () => { throw axiosErrorWithSecrets() })
+  const ctx = dashboardFixture(async () => ({ code: 0, data: {
+    online_ids: null, registered_ids: null, online_peers: 0, total_peers: 0,
+    total_users: 0, total_groups: 0, recent_logins: 0, total_logins: 0,
+  } }), async () => { throw axiosErrorWithSecrets() })
   await Promise.all([ctx.api.loadStats(), ctx.api.loadLogs()])
-  assert.equal(ctx.stats.value.total_users, 0)
-  assert.equal(ctx.statsError.value, false)
-  assert.equal(ctx.logsError.value, true)
-  assert.equal(ctx.logsLoading.value, false)
+  assert.equal(ctx.statsSnapshot.data.total_users, 0)
+  assert.equal(ctx.statsSnapshot.error, false)
+  assert.equal(ctx.logsSnapshot.error, true)
+  assert.equal(ctx.logsSnapshot.loading, false)
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/login_log')
-  assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/login_log')
-  assertNoRawErrorArgument(dashboardSlice, 'dashboard/login_log')
+  assert.ok(serializedLogs(ctx.calls).includes('Dashboard snapshot refresh failed'))
+  assertNoRawErrorArgument(dashboardSnapshotsSource, 'dashboard/login_log')
 })
 
 test('the server-config load failure does not log the raw axios error', async () => {
   const ctx = serverConfigFixture(async () => { throw axiosErrorWithSecrets() })
   await ctx.api.loadData()
+  assert.equal(ctx.api.error.value, true)
+  assert.equal(ctx.api.loading.value, false)
   assertNoRequestSecretsLogged(ctx.calls, 'config/all')
   assertBoundedDiagnosticLogged(ctx.calls, 'config/all')
   assertNoRawErrorArgument(serverConfigSlice, 'config/all')
+})
+
+test('server-config retains accepted values while refreshing and prevents overlapping loads', async () => {
+  const requests = []
+  const ctx = serverConfigFixture(() => new Promise((resolve, reject) => requests.push({ resolve, reject })))
+  const { loadData, cfg, loading, error } = ctx.api
+
+  const initial = loadData()
+  assert.equal(requests.length, 1)
+  assert.equal(loading.value, true)
+  requests[0].resolve({ data: { id_server: 'old.example' } })
+  await initial
+  assert.equal(cfg.value.id_server, 'old.example')
+
+  const refresh = loadData()
+  await loadData()
+  assert.equal(requests.length, 2)
+  assert.equal(loading.value, true)
+  assert.equal(cfg.value.id_server, 'old.example')
+  requests[1].resolve({ data: { id_server: 'new.example' } })
+  await refresh
+  assert.equal(cfg.value.id_server, 'new.example')
+  assert.equal(loading.value, false)
+
+  const failed = loadData()
+  requests[2].reject(axiosErrorWithSecrets())
+  await failed
+  assert.equal(error.value, true)
+  assert.equal(loading.value, false)
+  assert.equal(cfg.value.id_server, undefined)
+  assertNoRequestSecretsLogged(ctx.calls, 'config/all')
+  assertBoundedDiagnosticLogged(ctx.calls, 'config/all')
+
+  const retry = loadData()
+  assert.equal(error.value, false)
+  requests[3].resolve({ data: { id_server: 'recovered.example' } })
+  await retry
+  assert.equal(cfg.value.id_server, 'recovered.example')
+  assert.equal(loading.value, false)
 })
 
 test('the admin-config store load failure does not log the raw axios error', async () => {

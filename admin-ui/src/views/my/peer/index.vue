@@ -8,32 +8,17 @@
         <el-button @click="toExport">{{ T('Export') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="150px">
-        <el-form-item label="ID">
-          <el-input v-model="listQuery.id" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('Hostname')">
-          <el-input v-model="listQuery.hostname" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('LastOnlineTime')">
-          <el-select v-model="listQuery.time_ago" clearable>
-            <el-option
-                v-for="item in timeFilters"
-                :key="item.value"
-                :label="item.text"
-                :value="item.value"
-                :disabled="item.value === 0"
-            ></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handlerQuery">{{ T('Filter') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('MyDevices')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="multipleSelection">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
+        <template #actions>
+          <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+        </template>
+      </filter-bar>
+      <div v-if="!listRes.error" class="peer-snapshot">
+        {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel || '—' }) }}
+        <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+      </div>
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }} ({{ selected.length }})
@@ -57,29 +42,32 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 150, slot: 'id' },
-            { prop: 'cpu', label: 'CPU', align: 'left', width: 100, showOverflowTooltip: true },
-            { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
-            { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
-            { prop: 'os', label: T('Os'), align: 'left', width: 120, showOverflowTooltip: true },
-            { prop: 'last_online_time', label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
-            { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'left', minWidth: 120 },
-            { prop: 'username', label: T('Username'), align: 'left', width: 120 },
-            { prop: 'uuid', label: T('Uuid'), align: 'left', width: 120, showOverflowTooltip: true },
-            { prop: 'version', label: T('Version'), align: 'left', width: 80 },
-            { prop: 'alias', label: T('Alias'), align: 'left', width: 80 },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 150 },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 },
-            { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }
-          ].map(column => sortableColumn(column, sortFields))"
+            { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
+            { label: T('Status'), type: 'status', slot: 'status' },
+            { prop: 'cpu', label: 'CPU', type: 'text' },
+            { prop: 'hostname', label: T('Hostname'), type: 'text' },
+            { prop: 'memory', label: T('Memory'), type: 'size' },
+            { prop: 'os', label: T('Os'), type: 'text' },
+            { prop: 'last_online_time', label: T('LastOnlineTime'), type: 'date', slot: 'lastOnlineTime' },
+            { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
+            { prop: 'username', label: T('Username'), type: 'text' },
+            { prop: 'uuid', label: T('Uuid'), type: 'text' },
+            { prop: 'version', label: T('Version'), type: 'text' },
+            { prop: 'alias', label: T('Alias'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
+          ].map(column => sortableColumn(deviceColumnWidth(column), sortFields))"
       >
+        <template #status="{ row }">
+          <peer-presence :status="presence(row)"/>
+        </template>
         <template #id="{ row }">
           <copyable-text :text="row.id" />
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span> {{ row.last_online_time ? timeAgo(row.last_online_time * 1000) : '-' }}</span>
-            <span class="dot" :class="{red: timeDis(row.last_online_time) >= 60, green: timeDis(row.last_online_time)< 60}"></span>
+            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #rowActions="{ row }">
@@ -92,15 +80,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -138,16 +127,20 @@
 
     <app-dialog
         v-model="ABFormVisible"
+        :loading="ABSubmitting"
         :title="T('Create')"
         width="800"
         @confirm="ABSubmit"
     >
-      <el-form class="dialog-form" ref="form" :model="ABFormData" label-width="120px">
+      <el-form class="dialog-form" ref="form" :model="ABFormData" label-width="120px" :disabled="ABSubmitting" @submit.prevent="ABSubmit">
         <el-form-item :label="T('Name')" required prop="collection_id">
-          <el-select v-model="ABFormData.collection_id" clearable @change="changeCollectionForUpdate">
+          <el-select v-model="ABFormData.collection_id" filterable clearable :value-on-clear="null"
+                     :loading="collectionListResForUpdate.loading" :disabled="collectionListResForUpdate.loading || collectionListResForUpdate.error"
+                     @change="changeCollectionForUpdate">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
+          <directory-feedback :state="collectionListResForUpdate" @retry="getCollectionListForUpdate"/>
         </el-form-item>
         <el-form-item label="ID" prop="id" required>
           <el-input v-model="ABFormData.id"></el-input>
@@ -173,7 +166,8 @@
         </el-form-item>
 
         <el-form-item :label="T('Tags')" prop="tags">
-          <el-select v-model="ABFormData.tags" multiple>
+          <el-select v-model="ABFormData.tags" filterable multiple :loading="tagListRes.loading"
+                     :disabled="tagListRes.loading || tagListRes.error || ABFormData.collection_id == null">
             <el-option
                 v-for="item in tagListRes.list"
                 :key="item.name"
@@ -181,6 +175,7 @@
                 :value="item.name"
             ></el-option>
           </el-select>
+          <directory-feedback :state="tagListRes" @retry="getTagList"/>
         </el-form-item>
       </el-form>
     </app-dialog>
@@ -193,13 +188,17 @@
     >
       <el-form class="dialog-form" ref="form" :model="batchABFormData" label-width="120px">
         <el-form-item :label="T('Name')" required prop="collection_id">
-          <el-select v-model="batchABFormData.collection_id" clearable @change="changeCollectionForBatchCreateAB">
+          <el-select v-model="batchABFormData.collection_id" filterable clearable :value-on-clear="null"
+                     :loading="collectionListResForUpdate.loading" :disabled="collectionListResForUpdate.loading || collectionListResForUpdate.error"
+                     @change="changeCollectionForBatchCreateAB">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
             <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
+          <directory-feedback :state="collectionListResForUpdate" @retry="getCollectionListForUpdate"/>
         </el-form-item>
         <el-form-item :label="T('Tags')" prop="tags">
-          <el-select v-model="batchABFormData.tags" multiple>
+          <el-select v-model="batchABFormData.tags" filterable multiple :loading="tagListRes.loading"
+                     :disabled="tagListRes.loading || tagListRes.error || batchABFormData.collection_id == null">
             <el-option
                 v-for="item in tagListRes.list"
                 :key="item.name"
@@ -207,6 +206,7 @@
                 :value="item.name"
             ></el-option>
           </el-select>
+          <directory-feedback :state="tagListRes" @retry="getTagList"/>
         </el-form-item>
       </el-form>
     </app-dialog>
@@ -214,26 +214,33 @@
 </template>
 
 <script setup>
+  import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { list, remove, batchRemove } from '@/api/my/peer'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
-  import { timeAgo } from '@/utils/time'
-  import { jsonToCsv, downBlob } from '@/utils/file'
+  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
+  import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import PeerPresence from '@/components/ui/PeerPresence.vue'
+  import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
+  import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
   import { batchCreateFromPeers } from '@/api/my/address_book'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
 
   const appStore = useAppStore()
   const listRes = reactive({
@@ -244,14 +251,16 @@
     page_size: 10,
     sort_by: "", sort_order: "",
     time_ago: null,
+    presence: null,
     id: '',
     hostname: '',
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const getList = createLatestListLoader(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
+    listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
       getList()
     } else {
@@ -319,12 +328,6 @@
     })
   }
 
-  const timeDis = (time) => {
-    let now = new Date().getTime()
-    let after = new Date(time * 1000).getTime()
-    return (now - after) / 1000
-  }
-
   const timeFilters = computed(() => [
     { text: T('MinutesLess', { param: 1 }, 1), value: -60 },
     { text: T('HoursLess', { param: 1 }, 1), value: -3600 },
@@ -337,20 +340,47 @@
     // { text: T('YearsAgo', { param: 1 }, 1), value: 31536000 },
   ])
 
+  const filterFields = computed(() => [
+    { key: 'id', label: T('Id'), component: 'el-input' },
+    { key: 'hostname', label: T('Hostname'), component: 'el-input' },
+    {
+      key: 'presence',
+      label: T('Status'),
+      component: 'el-select',
+      props: { valueOnClear: null },
+      options: [
+        { value: 'online', label: T('DeviceOnline') },
+        { value: 'offline', label: T('DeviceOffline') },
+        { value: 'unknown', label: T('DashboardUnknown') },
+      ],
+    },
+    {
+      key: 'time_ago',
+      label: T('LastOnlineTime'),
+      component: 'el-select',
+      advanced: true,
+      options: timeFilters.value.map(item => ({
+        value: item.value,
+        label: item.text,
+        disabled: item.value === 0,
+      })),
+    },
+  ])
+
   const toExport = async () => {
     const q = { ...listQuery }
     q.page_size = 10000
     q.page = 1
     const res = await list(q).catch(_ => false)
-    if (res) {
-      const data = res.data.list.map(item => {
+    const rows = csvResponseRows(res)
+    if (rows !== null) {
+      const data = rows.map(item => {
         item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
         delete item.user_id
         delete item.user
         return item
       })
-      const csv = jsonToCsv(data)
-      downBlob(csv, 'peers.csv')
+      downloadCsvRows(data, 'peers.csv', res.data.total)
     }
   }
 
@@ -358,14 +388,15 @@
     platformList: ABPlatformList,
     formVisible: ABFormVisible,
     formData: ABFormData,
+    submitting: ABSubmitting,
     collectionListResForUpdate,
     getCollectionListForUpdate,
     tagListRes,
+    getTagList,
     changeCollectionForUpdate,
     submit: ABSubmit,
     fromPeer,
   } = useABRepositories('my')
-  onMounted(getCollectionListForUpdate)
   const toAddressBook = (peer) => {
     fromPeer(peer)
     ABFormVisible.value = true
@@ -405,6 +436,9 @@
 
   const batchABFormVisible = ref(false)
   const toBatchAddToAB = () => {
+    batchABFormData.value = { collection_id: 0, tags: [], peer_ids: [] }
+    getCollectionListForUpdate()
+    changeCollectionForUpdate(0)
     batchABFormVisible.value = true
   }
   const batchABFormData = ref({
@@ -427,6 +461,15 @@
       return false
     }
 
+    const issue = directoryIssue(collectionListResForUpdate, tagListRes)
+    if (issue) {
+      ElMessage.warning(T(issue))
+      return false
+    }
+    if (collectionId(batchABFormData.value.collection_id) === null) {
+      ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
+      return false
+    }
     const res = await batchCreateFromPeers(batchABFormData.value).catch(_ => false)
     if (res) {
       ElMessage.success(T('OperationSuccess'))
@@ -437,36 +480,12 @@
 </script>
 
 <style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 180px;
-}
-
-.workspace-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
+.peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
 
 .last_oline_time {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 }
 
-.dot {
-  width: 6px;
-  height: 6px;
-  display: block;
-  border-radius: 50%;
-  margin-left: 10px;
-
-  &.red {
-    background-color: red;
-  }
-
-  &.green {
-    background-color: green;
-  }
-}
 </style>

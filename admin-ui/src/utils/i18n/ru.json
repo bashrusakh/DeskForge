@@ -179,6 +179,9 @@
   "PlatformLinux": {
     "One": "Linux x64"
   },
+  "CustomClientAndroidAppIdRequired": {
+    "One": "Укажите идентификатор приложения Android"
+  },
   "PlatformAndroid": {
     "One": "Android arm64"
   },
@@ -326,6 +329,18 @@
   "RuntimeSettingsWarning": {
     "One": "Эти настройки применяются только во время выполнения и сбрасываются к значениям по умолчанию при перезапуске сервера — на диск они не сохраняются."
   },
+  "PeerImportSummary": {
+    "One": "Записей CSV: {total}; импортировано: {ok}; пропущено: {skipped}; не подтверждено: {failed}."
+  },
+  "PeerImportSkipped": {
+    "One": "Нет ID устройства в записях CSV: {rows}."
+  },
+  "PeerImportUnconfirmed": {
+    "One": "Импорт не подтверждён для записей: {rows}. Перед повтором проверьте список устройств."
+  },
+  "PeerImportReadFailed": {
+    "One": "Не удалось прочитать или обработать CSV-файл."
+  },
   "CsvNoData": {
     "One": "В CSV-файле нет строк с данными."
   },
@@ -343,6 +358,9 @@
   },
   "UpdatedAt": {
     "One": "Обновлено"
+  },
+  "Cpu": {
+    "One": "CPU"
   },
   "Memory": {
     "One": "Память"
@@ -469,35 +487,51 @@
   },
   "MinutesAgo": {
     "One": "{param} минуту назад",
-    "Other": "{param} минут назад"
+    "Few": "{param} минуты назад",
+    "Many": "{param} минут назад",
+    "Other": "{param} минуты назад"
   },
   "HoursAgo": {
     "One": "{param} час назад",
-    "Other": "{param} часов назад"
+    "Few": "{param} часа назад",
+    "Many": "{param} часов назад",
+    "Other": "{param} часа назад"
   },
   "DaysAgo": {
     "One": "{param} день назад",
-    "Other": "{param} дней назад"
+    "Few": "{param} дня назад",
+    "Many": "{param} дней назад",
+    "Other": "{param} дня назад"
   },
   "MonthsAgo": {
     "One": "{param} месяц назад",
-    "Other": "{param} месяцев назад"
+    "Few": "{param} месяца назад",
+    "Many": "{param} месяцев назад",
+    "Other": "{param} месяца назад"
   },
   "YearsAgo": {
     "One": "{param} год назад",
-    "Other": "{param} лет назад"
+    "Few": "{param} года назад",
+    "Many": "{param} лет назад",
+    "Other": "{param} года назад"
   },
   "MinutesLess": {
     "One": "Менее {param} минуты",
-    "Other": "Менее {param} минут"
+    "Few": "Менее {param} минут",
+    "Many": "Менее {param} минут",
+    "Other": "Менее {param} минуты"
   },
   "HoursLess": {
     "One": "Менее {param} часа",
-    "Other": "Менее {param} часов"
+    "Few": "Менее {param} часов",
+    "Many": "Менее {param} часов",
+    "Other": "Менее {param} часа"
   },
   "DaysLess": {
     "One": "Менее {param} дня",
-    "Other": "Менее {param} дней"
+    "Few": "Менее {param} дней",
+    "Many": "Менее {param} дней",
+    "Other": "Менее {param} дня"
   },
   "Export": {
     "One": "Экспорт"
@@ -526,27 +560,43 @@
   "ExpireTime": {
     "One": "Время истечения"
   },
+  "Contacts": {
+    "One": "Контакты"
+  },
+  "ShareCreationUnconfirmed": {
+    "One": "Создание ссылки не подтверждено. Перед повтором проверьте свои общие сеансы."
+  },
   "ShareByWebClient": {
     "One": "Поделиться через веб-клиент"
   },
   "Minutes": {
     "One": "{param} минута",
+    "Few": "{param} минуты",
+    "Many": "{param} минут",
     "Other": "{param} минуты"
   },
   "Hours": {
     "One": "{param} час",
+    "Few": "{param} часа",
+    "Many": "{param} часов",
     "Other": "{param} часа"
   },
   "Days": {
     "One": "{param} день",
+    "Few": "{param} дня",
+    "Many": "{param} дней",
     "Other": "{param} дня"
   },
   "Weeks": {
     "One": "{param} неделя",
+    "Few": "{param} недели",
+    "Many": "{param} недель",
     "Other": "{param} недели"
   },
   "Months": {
     "One": "{param} месяц",
+    "Few": "{param} месяца",
+    "Many": "{param} месяцев",
     "Other": "{param} месяца"
   },
   "Forever": {
@@ -589,8 +639,17 @@
   "FromPeer": {
     "One": "От партнера"
   },
+  "PeerId": {
+    "One": "ID устройства"
+  },
+  "FromPeerId": {
+    "One": "ID исходного устройства"
+  },
   "FromName": {
     "One": "От имени"
+  },
+  "AuditUnknownTimezone": {
+    "One": "часовой пояс неизвестен"
   },
   "CloseTime": {
     "One": "Время закрытия"
@@ -700,6 +759,9 @@
   "SelectRowsToAction": {
     "One": "Выберите строки для массовых действий"
   },
+  "NoRowsSelected": {
+    "One": "Строки не выбраны"
+  },
   "DeleteSelected": {
     "One": "Удалить выбранные"
   },
@@ -786,6 +848,9 @@
   },
   "ExportPageFailed": {
     "One": "Ошибка экспорта: не удалось загрузить все страницы. Попробуйте ещё раз."
+  },
+  "RustDeskClientLaunchHint": {
+    "One": "Если RustDesk не открылся, проверьте, установлен ли клиент и разрешён ли запуск ссылки в браузере. Если доступен веб-клиент, можно подключиться через него."
   },
   "RustDeskClientNotFound": {
     "One": "Клиент RustDesk не найден. Установите RustDesk для подключения."
@@ -1084,6 +1149,21 @@
     "One": "Учётная запись"
   }
 ,
+  "UnsavedChanges": {
+    "One": "Отменить несохранённые изменения?"
+  },
+  "DiscardChanges": {
+    "One": "Отменить изменения"
+  },
+  "SaveInProgress": {
+    "One": "Выполняется сохранение."
+  },
+  "DashboardReceivedAt": {
+    "One": "Получено (часы браузера, UTC): {time}"
+  },
+  "DashboardRefreshFailedPrevious": {
+    "One": "Не удалось обновить. Показан предыдущий снимок, а не текущие данные."
+  },
   "DashboardLoading": {
     "One": "Загрузка…"
   },
@@ -1215,6 +1295,9 @@
   },
   "ConfigEndpointsHelp": {
     "One": "Адреса подключения и публичный ключ."
+  },
+  "ConfigEndpointsTitle": {
+    "One": "Точки подключения"
   },
   "ConfigPublicKey": {
     "One": "Публичный ключ"
@@ -1354,6 +1437,21 @@
   "DashboardViewHistory": {
     "One": "Вся история"
   },
+  "DashboardHealthReachable": {
+    "One": "Доступен"
+  },
+  "DashboardHealthUnreachable": {
+    "One": "Недоступен"
+  },
+  "DashboardHealthDatabase": {
+    "One": "БД"
+  },
+  "DashboardHealthApiHelp": {
+    "One": "Доступность API из браузера по авторизованному запросу состояния."
+  },
+  "DashboardHealthDatabaseHelp": {
+    "One": "Доступность базы данных API, включая запросы авторизации."
+  },
   "DashboardServerHealth": {
     "One": "Состояние сервера"
   },
@@ -1444,6 +1542,15 @@
   "Filters": {
     "One": "Фильтры"
   },
+  "MoreFilters": {
+    "One": "Больше фильтров"
+  },
+  "FewerFilters": {
+    "One": "Меньше фильтров"
+  },
+  "Dashboard": {
+    "One": "Панель управления"
+  },
   "RecordCount": {
     "One": "Записей: {count}"
   },
@@ -1451,7 +1558,7 @@
     "One": "История подключений"
   },
   "FileTransferHistory": {
-    "One": "История передачи файлов"
+    "One": "Передача файлов"
   },
   "LoginHistory": {
     "One": "История входов"
@@ -1468,8 +1575,26 @@
   "LoginPlatform": {
     "One": "Платформа / User-Agent"
   },
+  "UngroupedDevices": {
+    "One": "Без группы"
+  },
   "DeviceGroup": {
     "One": "Группа устройств"
+  },
+  "BulkDeleteResult": {
+    "One": "Удаление подтверждено для {done} из {total} выбранных записей."
+  },
+  "BulkDeleteUnconfirmed": {
+    "One": "Не подтверждено удаление: {items}. Проверьте обновлённый список и перед повтором выберите только оставшиеся записи."
+  },
+  "DeletingUsersWarning": {
+    "One": "При удалении пользователей также удаляются их контакты, коллекции адресной книги, принадлежащие им правила доступа и привязанные учётные записи. Устройства отвязываются; сами устройства не удаляются."
+  },
+  "DeletingUserGroupsWarning": {
+    "One": "При удалении групп пользователей сбрасывается принадлежность их участников к группе. Учётные записи не удаляются."
+  },
+  "DeletingDeviceGroupsWarning": {
+    "One": "При удалении групп устройств сбрасывается принадлежность устройств к группе. Сами устройства не удаляются."
   },
   "DeletingCollectionsWarning": {
     "One": "При удалении коллекции также удаляются её устройства и правила доступа."
@@ -1488,6 +1613,12 @@
   },
   "View": {
     "One": "Просмотр"
+  },
+  "MoveColumnUp": {
+    "One": "Переместить «{param}» вверх"
+  },
+  "MoveColumnDown": {
+    "One": "Переместить «{param}» вниз"
   },
   "ColumnSetting": {
     "One": "Настройки столбцов"
@@ -1548,6 +1679,12 @@
   },
   "DeviceListHelp": {
     "One": "Состояние устройств, владельцы и подключение."
+  },
+  "DeviceSnapshotAt": {
+    "One": "Снимок активности (UTC): {time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "Данные устарели или недоступны; обновите для проверки статуса."
   },
   "DeviceOnline": {
     "One": "В сети"
@@ -1639,6 +1776,9 @@
   "GithubDispatchTest": {
     "One": "Запустить тестовую сборку"
   },
+  "BuilderPresetInvalid": {
+    "One": "Не удалось загрузить пресет. Текущий черновик и выбранный пресет не изменены."
+  },
   "BuilderPresetsLoadFailed": {
     "One": "Не удалось обновить пресеты."
   },
@@ -1725,6 +1865,9 @@
   },
   "Theme": {
     "One": "Тема"
+  },
+  "ThemeAuto": {
+    "One": "Авто"
   },
   "Light": {
     "One": "Светлая"
@@ -1826,7 +1969,7 @@
     "One": "Сборки GitHub"
   },
   "BuilderPageTitle": {
-    "One": "Конструктор клиента"
+    "One": "Сборка клиента"
   },
   "BuilderPageHelp": {
     "One": "Создавайте брендированные клиенты, совместимые с RustDesk, с заданными параметрами сервера, безопасности и разрешений."
@@ -1936,8 +2079,68 @@
   "MFARegenerateNotice": {
     "One": "Заменить все резервные коды? Все сеансы API будут отозваны."
   },
+  "CommandAvailable": {
+    "One": "Доступно"
+  },
+  "CommandHelpMissing": {
+    "One": "Справка команд не получена"
+  },
+  "CommandProbeFailed": {
+    "One": "Не удалось проверить доступность"
+  },
+  "CommandCheckAvailability": {
+    "One": "Проверить доступность"
+  },
+  "CommandMustLoginUnsupported": {
+    "One": "ID-сервер не объявляет поддержку must-login."
+  },
+  "CommandBlocklist": {
+    "One": "Блокировка IP"
+  },
+  "CommandBlacklist": {
+    "One": "Ограничение скорости IP"
+  },
+  "CommandUsage": {
+    "One": "Использование"
+  },
+  "CommandBlocklistHelp": {
+    "One": "Запрещает подключения через relay с этих IP."
+  },
+  "CommandBlacklistHelp": {
+    "One": "Применяет ограниченную скорость relay для этих IP."
+  },
+  "CommandClearList": {
+    "One": "Очистить список"
+  },
+  "CommandIpSeparator": {
+    "One": "Разделяйте IP символом |."
+  },
+  "CommandIpRequired": {
+    "One": "Укажите IP; для удаления всех записей используйте очистку списка."
+  },
+  "CommandClearListConfirm": {
+    "One": "Удалить все записи из списка «{list}»?"
+  },
+  "CommandRelayServers": {
+    "One": "Серверы ретрансляции"
+  },
+  "CommandRelayServersHelp": {
+    "One": "Адреса relay-серверов, сообщаемые ID-сервером."
+  },
+  "CommandMustLogin": {
+    "One": "Обязательный вход"
+  },
+  "CommandMustLoginHelp": {
+    "One": "Требовать вход в учётную запись перед подключением."
+  },
+  "CommandAlwaysRelay": {
+    "One": "Всегда через relay"
+  },
+  "CommandAlwaysRelayHelp": {
+    "One": "Использовать ретрансляцию вместо прямого подключения."
+  },
   "ProfileSettings": {
-    "One": "Мой профиль"
+    "One": "Настройки профиля"
   },
   "ProfileDetails": {
     "One": "Учётная запись"
@@ -1992,5 +2195,254 @@
   },
   "ProfilePopupBlocked": {
     "One": "Разрешите всплывающие окна для этого сайта и повторите подключение."
+  },
+  "HistoryCreatedRange": {
+    "One": "Создано (местное время)"
+  },
+  "HistoryRangeFrom": {
+    "One": "С (включительно)"
+  },
+  "HistoryRangeTo": {
+    "One": "До (не включая)"
+  },
+  "MFAAdminRequired": {
+    "One": "Для администраторов двухфакторная аутентификация обязательна."
+  },
+  "MFAManualSecret": {
+    "One": "Секрет для ручного ввода в аутентификатор"
+  },
+  "MFASecurityWarning": {
+    "One": "Безопасность двухфакторной аутентификации"
+  },
+  "MFAAdminPolicyOff": {
+    "One": "Обязательная 2FA для администраторов отключена. Чтобы включить её для всех администраторов, настройте HTTPS и ключ шифрования, затем задайте RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true на сервере."
+  },
+  "MFAAccountNotEnabled": {
+    "One": "В вашей учётной записи администратора не включена 2FA. Настройте её в профиле."
+  },
+  "MFAStatusUnavailable": {
+    "One": "Не удалось проверить состояние двухфакторной аутентификации."
+  },
+  "LoginOptionsFailed": {
+    "One": "Не удалось загрузить способы входа. Повторите попытку."
+  },
+  "LoginOptionsLoading": {
+    "One": "Загрузка способов входа…"
+  },
+  "LoginCaptchaFailed": {
+    "One": "Не удалось загрузить капчу. Повторите попытку."
+  },
+  "LoginCaptchaRefresh": {
+    "One": "Обновить капчу"
+  },
+  "LoginNoMethods": {
+    "One": "Нет доступных способов входа."
+  },
+  "ABSelectedDevices": {
+    "One": "Выбрано устройств: {count}"
+  },
+  "ABMultipleOwnersDestination": {
+    "One": "Устройство будет добавлено в личную адресную книгу каждого из выбранных пользователей ({count}), без тегов."
+  },
+  "ABBatchResult": {
+    "One": "Создано: {created}; уже существует: {skipped}; ошибок: {failed}."
+  },
+  "ABBatchUnknownResult": {
+    "One": "Сервер не сообщил результат пакетной операции. Обновите адресную книгу перед повтором."
+  },
+  "ServerCommands": {
+    "One": "Команды сервера"
+  },
+  "UserGroups": {
+    "One": "Группы пользователей"
+  },
+  "AddressBookCollections": {
+    "One": "Коллекции"
+  },
+  "SSOProviders": {
+    "One": "Провайдеры SSO"
+  },
+  "APITokens": {
+    "One": "API-токены"
+  },
+  "OauthProviders": {
+    "One": "Провайдеры OAuth"
+  },
+  "UserTokens": {
+    "One": "Токены пользователей"
+  },
+  "LoginLogs": {
+    "One": "Журналы входов"
+  },
+  "ConnectionLogs": {
+    "One": "Журналы подключений"
+  },
+  "FileTransferLogs": {
+    "One": "Журналы передачи файлов"
+  },
+  "ShareRecords": {
+    "One": "Записи обмена"
+  },
+  "CustomClient": {
+    "One": "Пользовательский клиент"
+  },
+  "CustomClientBuilds": {
+    "One": "Сборки"
+  },
+  "ServerConfig": {
+    "One": "Настройки сервера"
+  },
+  "MyAddressBooks": {
+    "One": "Мои адресные книги"
+  },
+  "MyAddressBookCollection": {
+    "One": "Мои коллекции"
+  },
+  "MyShareRecords": {
+    "One": "Мои записи обмена"
+  },
+  "MyLoginLogs": {
+    "One": "Мои журналы входов"
+  },
+  "TotalPeers": {
+    "One": "Всего устройств"
+  },
+  "OnlinePeers": {
+    "One": "Устройства онлайн"
+  },
+  "ViewAll": {
+    "One": "Показать все"
+  },
+  "NoData": {
+    "One": "Нет недавней активности"
+  },
+  "ExeName": {
+    "One": "Имя EXE"
+  },
+  "DisableInstallation": {
+    "One": "Отключить установку"
+  },
+  "DisableSettings": {
+    "One": "Отключить настройки"
+  },
+  "Nightly": {
+    "One": "nightly (последняя)"
+  },
+  "Pending": {
+    "One": "Ожидание"
+  },
+  "Building": {
+    "One": "Сборка"
+  },
+  "Done": {
+    "One": "Готово"
+  },
+  "OauthLogin": {
+    "One": "Вход через OAuth"
+  },
+  "OauthBind": {
+    "One": "Привязка OAuth"
+  },
+  "DangerZone": {
+    "One": "Опасная зона"
+  },
+  "DangerousActions": {
+    "One": "Опасные действия"
+  },
+  "FilterActive": {
+    "One": "фильтр активен"
+  },
+  "FiltersActive": {
+    "One": "фильтры активны"
+  },
+  "ShowFilters": {
+    "One": "Показать фильтры"
+  },
+  "HideFilters": {
+    "One": "Скрыть фильтры"
+  },
+  "ClearFilters": {
+    "One": "Очистить фильтры"
+  },
+  "ID": {
+    "One": "ID"
+  },
+  "Op": {
+    "One": "Провайдер"
+  },
+  "Bind": {
+    "One": "Привязать"
+  },
+  "X": {
+    "One": "X"
+  },
+  "or login in with": {
+    "One": "или войдите через"
+  },
+  "AddressBookCollection": {
+    "One": "Коллекция адресной книги"
+  },
+  "For OIDC login without a password, enter any 4-20 letters": {
+    "One": "Для входа через OIDC без пароля введите произвольные 4–20 символов."
+  },
+  "DashboardHome": {
+    "One": "Панель управления"
+  },
+  "AdminDevices": {
+    "One": "Устройства"
+  },
+  "AdminUsers": {
+    "One": "Пользователи"
+  },
+  "UserList": {
+    "One": "Пользователи"
+  },
+  "AdminGroups": {
+    "One": "Группы"
+  },
+  "UserGroup": {
+    "One": "Группы"
+  },
+  "AdminAddressBook": {
+    "One": "Адресная книга"
+  },
+  "UserAddressBookName": {
+    "One": "Коллекции"
+  },
+  "UserTag": {
+    "One": "Теги"
+  },
+  "AdminSecurity": {
+    "One": "Безопасность"
+  },
+  "AdminMonitoring": {
+    "One": "Мониторинг"
+  },
+  "AuditConn": {
+    "One": "История подключений"
+  },
+  "AuditFile": {
+    "One": "История передачи файлов"
+  },
+  "AdminCustomClient": {
+    "One": "Конструктор клиента"
+  },
+  "AdminServer": {
+    "One": "Сервер"
+  },
+  "MyInfo": {
+    "One": "Учётная запись"
+  },
+  "MyAddressBookList": {
+    "One": "Мои контакты"
+  },
+  "MyTagList": {
+    "One": "Мои теги"
+  },
+  "MyShareRecordList": {
+    "One": "Мои общие сеансы"
+  },
+  "MyLoginLog": {
+    "One": "История моих входов"
   }
 }

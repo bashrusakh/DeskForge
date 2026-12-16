@@ -8,31 +8,9 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="120px">
-        <el-form-item :label="T('Owner')">
-          <el-select v-model="listQuery.user_id" clearable @change="changeUser">
-            <el-option
-                v-for="item in allUsers"
-                :key="item.id"
-                :label="item.username"
-                :value="item.id"
-            ></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="T('AddressBook')">
-          <el-select v-model="listQuery.collection_id" clearable>
-            <el-option :value="0" :label="T('MyAddressBook')"></el-option>
-            <el-option v-for="c in collectionListRes.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('Tags')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="selectedRows">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
             {{ T('DeleteSelected') }} ({{ selected.length }})
@@ -52,14 +30,14 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { label: T('Owner'), align: 'center', slot: 'owner' },
-            { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
-            { prop: 'name', label: T('Name'), align: 'left' },
-            { label: T('Color'), align: 'center', slot: 'color' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
+            { label: T('AddressBook'), type: 'text', slot: 'collection' },
+            { prop: 'name', label: T('Name'), type: 'text' },
+            { label: T('Color'), type: 'text', slot: 'color' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -83,15 +61,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -133,7 +112,7 @@
 </template>
 
 <script setup>
-  import { onMounted, reactive, watch, ref, onActivated } from 'vue'
+  import { onMounted, reactive, watch, ref, onActivated, computed } from 'vue'
   import { useRepositories } from '@/views/tag/index'
   import { T } from '@/utils/i18n'
   import { loadAllUsers } from '@/global'
@@ -141,6 +120,7 @@
   import { remove as apiRemove } from '@/api/tag'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
@@ -165,7 +145,7 @@
 
     collectionListRes,
     changeUser,
-    // getCollectionList,
+    initFilterCollections,
 
     collectionListResForUpdate,
     changeUserForUpdate,
@@ -173,6 +153,24 @@
   } = useRepositories('admin')
 
   const selectedRows = ref([])
+  const filterFields = computed(() => [
+    {
+      key: 'user_id',
+      label: T('Owner'),
+      component: 'el-select',
+      props: { onChange: changeUser },
+      options: allUsers.value.map(item => ({ value: item.id, label: item.username })),
+    },
+    {
+      key: 'collection_id',
+      label: T('AddressBook'),
+      component: 'el-select',
+      options: [
+        { value: 0, label: T('MyAddressBook') },
+        ...collectionListRes.list.map(c => ({ value: c.id, label: c.name })),
+      ],
+    },
+  ])
 
   const { bulkRemove: bulkDel } = useBulkRemove({
     removeApi: apiRemove,
@@ -185,6 +183,7 @@
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
 
   onMounted(getList)
+  onMounted(initFilterCollections)
   onActivated(getList)
 
   watch(() => listQuery.page, getList)
@@ -195,20 +194,9 @@
 </script>
 
 <style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 160px;
-}
-
-.access-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-
 .colors {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 
   .colorbox {

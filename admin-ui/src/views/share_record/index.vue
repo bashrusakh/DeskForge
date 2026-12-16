@@ -4,15 +4,13 @@
         :title="T('SharedSessions')"
         :subtitle="T('SharedSessionsHelp')"
     />
-    <filter-bar
-        :title="T('Filters')"
-        :fields="filterFields"
-        :filters="listQuery"
-        @filter="handlerQuery"
-    >
-    </filter-bar>
-    <page-section class="list-body" :title="T('SharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="multipleSelection">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
+        <template #actions>
+          <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+        </template>
+      </filter-bar>
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
             {{ T('DeleteSelected') }} ({{ selected.length }})
@@ -33,41 +31,45 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { label: T('User'), align: 'center', width: 120, slot: 'user' },
-            { prop: 'peer_id', label: T('Peer'), align: 'center' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'expires_at', label: T('ExpireTime'), align: 'center', minWidth: 200, slot: 'expire' },
-            { label: T('ShareDuration') + ' (' + T('Second') + ')', align: 'center', slot: 'duration' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('User'), type: 'tag', slot: 'user' },
+            { prop: 'peer_id', label: T('Peer'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'expires_at', label: T('ExpireTime'), type: 'date', slot: 'expire' },
+            { label: T('ShareDuration'), type: 'text', slot: 'duration' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #user="{ row }">
           <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
         </template>
         <template #expire="{ row }">
-          <el-tag :type="expiryTagType(row)">{{ expiryLabel(row) }}</el-tag>
+          <div>{{ expiryLabel(row) }}</div>
+          <el-tag :type="expiryTagType(row)">{{ T(expiryStatusKey(row)) }}</el-tag>
         </template>
         <template #duration="{ row }">
-          {{ row.expire === 0 ? T('Forever') : row.expire }}
+          <span :title="durationDetail(row)">{{ durationLabel(row) }}</span>
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
   </div>
 </template>
 
 <script setup>
-  import { onActivated, onMounted, ref, watch, reactive } from 'vue'
+  import { Refresh } from '@element-plus/icons-vue'
+  import { onActivated, onMounted, ref, watch, reactive, computed } from 'vue'
   import { loadAllUsers } from '@/global'
   import { T } from '@/utils/i18n'
+import { historyRangeField } from '@/utils/historyRange.mjs'
   import { remove, list, batchDelete } from '@/api/share_record'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { useRepositories } from '@/views/share_record/index'
@@ -91,6 +93,9 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     toBatchDelete,
     expiryLabel,
     expiryTagType,
+    expiryStatusKey,
+    durationLabel,
+    durationDetail,
   } = useRepositories('admin')
 
   const sortFields = ["created_at", "expires_at"]
@@ -105,10 +110,11 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     multipleSelection.value = val
   }
 
-  const filterFields = [
+  const filterFields = computed(() => [
+    historyRangeField(T),
     {
       key: 'user_id',
-      label: 'User',
+      label: T('User'),
       component: 'el-select',
       clearable: true,
       get options() {
@@ -118,13 +124,5 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
         }))
       }
     },
-  ]
+  ])
 </script>
-
-<style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 160px;
-}
-
-
-</style>

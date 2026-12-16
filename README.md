@@ -19,10 +19,8 @@ It can also build branded Windows, Linux and Android clients through GitHub Acti
 - Users, groups, tags, personal/shared address books, guest sharing, and audit log
 - JWT, OAuth (GitHub, Google, OIDC), LDAP, [account-wide TOTP 2FA](docs/DEPLOYMENT.md#two-factor-authentication), captcha, and brute-force protection
 - English, Russian, and Chinese admin UI with light/dark themes
-- Custom Windows x64, Linux x64 and Android client builder
-
-Not implemented compared with RustDesk Pro: RBAC, session recording, device policy,
-remote scripts, HA, and backup/restore.
+- Browser-based remote control with a same-origin WebSocket gateway
+- Custom Windows x64, Linux x64 and Android arm64 client builder
 
 | Dashboard | Custom Client Builder |
 |---|---|
@@ -48,13 +46,12 @@ for configuration, upgrades, and migration from RustDesk OSS or SCTGDesk.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development and contribution guidance.
+See [PROJECT_RULES.md](PROJECT_RULES.md) for project principles and [CONTRIBUTING.md](CONTRIBUTING.md) for development and contribution guidance.
 
 ## License
 
 AGPL-3.0 for the covered DeskForge distribution (see [LICENSE](LICENSE)). Bundled and
-derived components keep their own licenses; see [NOTICE](NOTICE). This is not a claim
-that the component inventory is complete or that the distribution is fully sovereign.
+derived components retain their own licenses; see [NOTICE](NOTICE) for the recorded components.
 Based on [rustdesk-server](https://github.com/rustdesk/rustdesk-server) (AGPL-3.0),
 [rustdesk-api](https://github.com/lejianwen/rustdesk-api), and
 [rustdesk-api-web](https://github.com/lejianwen/rustdesk-api-web) (MIT).

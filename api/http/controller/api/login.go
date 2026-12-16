@@ -120,6 +120,10 @@ func (l *Login) Login(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, service.ErrMFAEnrollmentRequired) || errors.Is(err, service.ErrMFAEnrollmentUnavailable) {
+			response.Error(c, err.Error())
+			return
+		}
 		if errors.Is(err, service.ErrMFABlocked) {
 			response.Error(c, response.TranslateMsg(c, "MFATemporarilyBlocked"))
 			return
@@ -195,6 +199,10 @@ func (l *Login) Logout(c *gin.Context) {
 
 func writeMFAChallenge(c *gin.Context, u *model.User, challenge string) {
 	c.Header("Cache-Control", "no-store")
+	if service.IsMFAEnrollmentChallenge(challenge) {
+		response.Error(c, service.ErrMFAEnrollmentRequired.Error())
+		return
+	}
 	c.JSON(http.StatusOK, apiResp.LoginRes{
 		Type: "email_check", TfaType: "tfa_check", Secret: challenge,
 		User: *(&apiResp.UserPayload{}).FromUser(u),

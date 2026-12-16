@@ -2,9 +2,17 @@ import Websock from "./websock";
 import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
 import { loadVp9 } from "./codec";
+import { probeDecoding, buildSupportedDecoding, CODEC_STRINGS, CODEC_PREFERENCE, WebCodecsPipeline } from "./webcodecs";
 import * as sha256 from "fast-sha256";
-import * as globals from "./globals";
+import { SessionSink } from "./session-sink";
+import { toDecodePath } from "./decode-path";
+import type { YuvFrame } from "./frame-sink";
+import { QualityMonitor } from "./quality-monitor";
 import { decompress, mapKey, sleep } from "./common";
+import { getPeers, setPeer } from "./peers-store";
+import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from "./peer-options";
+import { verify, genBoxKeyPair, genSecretKey, seal } from "./crypto";
+import { isDesktop } from "./platform";
 
 const PORT = 21116;
 // Use server from config instead of hardcoded public servers
@@ -14,39 +22,68 @@ let HOST = localStorage.getItem("rendezvous-server") || localStorage.getItem("cu
 //根据协议设置为ws或wss
 const SCHEMA=location.protocol=="https:"?"wss://":"ws://";
 
-type MsgboxCallback = (type: string, title: string, text: string) => void;
-type DrawCallback = (data: Uint8Array) => void;
 //const cursorCanvas = document.createElement("canvas");
 
 export default class Connection {
-  _msgs: any[];
   _ws: Websock | undefined;
-  _interval: any;
   _id: string;
   _hash: message.Hash | undefined;
-  _msgbox: MsgboxCallback;
-  _draw: DrawCallback;
+  _sink: SessionSink;
   _peerInfo: message.PeerInfo | undefined;
   _firstFrame: Boolean | undefined;
   _videoDecoder: any;
+  _webcodecs: any;
+  _probedDecoding: any;
+  _deadCodecs: Set<string>;
+  _usedCodecs: Set<string>;
+  _warnedCodecs: Set<string>;
+  _supportedDecoding: any;
+  _loginSent: boolean;
+  _webcodecsFailureLogged: boolean;
+  _decodePathLogged: boolean;
+  _ogvAwaitingKey: boolean;
+  _decoderGeneration: number;
+  _lastRefreshMs: number;
   _password: Uint8Array | undefined;
   _options: any;
   _videoTestSpeed: number[];
+  private _quality = new QualityMonitor();
+  _closed: boolean;
+  _attempt: number;
   //_cursors: { [name: number]: any };
 
-  constructor() {
-    this._msgbox = globals.msgbox;
-    this._draw = globals.draw;
-    this._msgs = [];
+  constructor(sink: SessionSink) {
+    this._sink = sink;
     this._id = "";
+    this._probedDecoding = null;
+    this._deadCodecs = new Set();
+    this._usedCodecs = new Set();
+    this._warnedCodecs = new Set();
+    this._supportedDecoding = buildSupportedDecoding(null, []);
+    this._loginSent = false;
+    this._webcodecsFailureLogged = false;
+    this._decodePathLogged = false;
+    this._ogvAwaitingKey = false;
+    this._decoderGeneration = 0;
+    this._lastRefreshMs = 0;
     this._videoTestSpeed = [0, 0];
+    this._closed = false;
+    this._attempt = 0;
     //this._cursors = {};
   }
 
   async start(id: string) {
+    // Each start (including reconnect) owns its attempt: a pending message
+    // loop from a closed socket must not report into a newer session.
+    const attempt = ++this._attempt;
+    this._closed = false;
     try {
       await this._start(id);
     } catch (e: any) {
+      // User close() / reconnect: the pending open()/next() rejects with the
+      // socket status. That is not a peer error, so no dialog and no phase
+      // flip. A genuine remote close keeps the original reporting.
+      if (this._closed || attempt !== this._attempt) return;
       this.msgbox(
         "error",
         "Connection Error",
@@ -57,7 +94,7 @@ export default class Connection {
 
   async _start(id: string) {
     if (!this._options) {
-      this._options = globals.getPeers()[id] || {};
+      this._options = getPeers()[id] || {};
     }
     if (!this._password) {
       const p = this.getOption("password");
@@ -69,12 +106,6 @@ export default class Connection {
         }
       }
     }
-    this._interval = setInterval(() => {
-      while (this._msgs.length) {
-        this._ws?.sendMessage(this._msgs[0]);
-        this._msgs.splice(0, 1);
-      }
-    }, 1);
     this.loadVideoDecoder();
     const uri = getDefaultUri();
     const ws = new Websock(uri, true);
@@ -150,7 +181,7 @@ export default class Connection {
     });
     ws.sendRendezvous({ request_relay });
     const secure = (await this.secure(pk)) || false;
-    globals.pushEvent("connection_ready", { secure, direct: false });
+    this._sink.emit({ name: "connection_ready", payload: { secure, direct: false } });
     await this.msgLoop();
   }
 
@@ -158,7 +189,7 @@ export default class Connection {
     if (pk) {
       const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
       try {
-        pk = await globals.verify(pk, localStorage.getItem("key") || RS_PK);
+        pk = await verify(pk, localStorage.getItem("key") || RS_PK);
         if (pk) {
           const idpk = message.IdPk.decode(pk);
           if (idpk.id == this._id) {
@@ -192,7 +223,7 @@ export default class Connection {
       return;
     }
     try {
-      signedId = await globals.verify(signedId.id, Uint8Array.from(pk!));
+      signedId = await verify(signedId.id, Uint8Array.from(pk!));
     } catch (e) {
       console.error(e);
       // fall back to non-secure connection in case pk mismatch
@@ -218,9 +249,9 @@ export default class Connection {
       this._ws?.sendMessage({ public_key });
       return;
     }
-    const [mySk, asymmetric_value] = globals.genBoxKeyPair();
-    const secret_key = globals.genSecretKey();
-    const symmetric_value = globals.seal(secret_key, theirPk, mySk);
+    const [mySk, asymmetric_value] = genBoxKeyPair();
+    const secret_key = genSecretKey();
+    const symmetric_value = seal(secret_key, theirPk, mySk);
     const public_key = message.PublicKey.fromPartial({
       asymmetric_value,
       symmetric_value,
@@ -247,9 +278,11 @@ export default class Connection {
         this.login();
       } else if (msg?.test_delay) {
         const test_delay = msg?.test_delay;
-        console.log(test_delay);
         if (!test_delay.from_client) {
           this._ws?.sendMessage({ test_delay });
+          this._sink.emit({ name: "quality_status", payload: this._quality.sample(
+            performance.now(), test_delay.last_delay, test_delay.target_bitrate
+          ) });
         }
       } else if (msg?.login_response) {
         const r = msg?.login_response;
@@ -276,18 +309,21 @@ export default class Connection {
           if (!c) continue;
           cb.content = c;
         }
+        const text = new TextDecoder().decode(cb.content);
         try {
-          globals.copyToClipboard(new TextDecoder().decode(cb.content));
+          this._sink.copyToClipboard(text);
         } catch (e) {
           console.error(e);
         }
-        // globals.pushEvent("clipboard", cb);
+        // Dart's "clipboard" handler reads payload.content as the clipboard
+        // text string (Flutter Clipboard.setData), not the raw bytes.
+        this._sink.emit({ name: "clipboard", payload: text });
       } else if (msg?.cursor_data) {
         const cd = msg?.cursor_data;
         const c = await decompress(cd.colors);
         if (!c) continue;
         cd.colors = c;
-        globals.pushEvent("cursor_data", cd);
+        this._sink.emit({ name: "cursor_data", payload: cd });
         /*
         let ctx = cursorCanvas.getContext("2d");
         cursorCanvas.width = cd.width;
@@ -311,45 +347,45 @@ export default class Connection {
           "url(" + url + ")" + cd.hotx + " " + cd.hoty + ", default";
         console.log(document.body.style.cursor);
         */
-      } else if (msg?.cursor_id) {
-        globals.pushEvent("cursor_id", { id: msg?.cursor_id });
+      } else if (msg?.cursor_id !== undefined) {
+        this._sink.emit({ name: "cursor_id", payload: { id: msg.cursor_id! } });
       } else if (msg?.cursor_position) {
-        globals.pushEvent("cursor_position", msg?.cursor_position);
+        this._sink.emit({ name: "cursor_position", payload: msg.cursor_position! });
       } else if (msg?.misc) {
         if (!this.handleMisc(msg?.misc)) break;
       } else if (msg?.audio_frame) {
-        globals.playAudio(msg?.audio_frame.data);
+        this._sink.playAudio(msg?.audio_frame.data);
       }
     }
   }
 
   msgbox(type_: string, title: string, text: string) {
-    this._msgbox?.(type_, title, text);
+    this._sink.msgbox(type_, title, text);
   }
 
-  draw(frame: any) {
-    this._draw?.(frame);
-    globals.draw(frame);
+  draw(frame: YuvFrame) {
+    this._sink.drawFrame(frame);
+    this._quality.decoded();
   }
 
   close() {
-    this._msgs = [];
-    clearInterval(this._interval);
+    this._closed = true;
+    this._quality = new QualityMonitor();
+    this._attempt++;
     this._ws?.close();
     this._videoDecoder?.close();
+    this._videoDecoder = undefined;
+    this._decoderGeneration++;
+    this._stopWebCodecs();
+    this._loginSent = false;
+    // A reconnect starts a new session state: let it report its decode
+    // path again instead of inheriting this session's logged label.
+    this._decodePathLogged = false;
   }
 
   refresh() {
     const misc = message.Misc.fromPartial({ refresh_video: true });
     this._ws?.sendMessage({ misc });
-  }
-
-  setMsgbox(callback: MsgboxCallback) {
-    this._msgbox = callback;
-  }
-
-  setDraw(callback: DrawCallback) {
-    this._draw = callback;
   }
 
   login(password: string | undefined = undefined) {
@@ -386,6 +422,7 @@ export default class Connection {
       video_ack_required: true,
     });
     this._ws?.sendMessage({ login_request });
+    this._loginSent = true;
   }
 
   getOptionMessage(): message.OptionMessage | undefined {
@@ -397,10 +434,9 @@ export default class Connection {
       msg.image_quality = q;
       n += 1;
     }
-    if (this._options["show-remote-cursor"]) {
-      msg.show_remote_cursor = yes;
-      n += 1;
-    }
+    msg.show_remote_cursor = peerOptionFlag(this._options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT)
+      ? yes : message.OptionMessage_BoolOption.No;
+    n += 1;
     if (this._options["lock-after-session-end"]) {
       msg.lock_after_session_end = yes;
       n += 1;
@@ -417,6 +453,12 @@ export default class Connection {
       msg.disable_clipboard = yes;
       n += 1;
     }
+    // Wire advertisement: LoginRequest.option.supported_decoding
+    // (OptionMessage field 10). Always present: ability_vp9 is
+    // guaranteed by the OGV fallback, other abilities reflect the
+    // WebCodecs probe minus codecs dead this session.
+    msg.supported_decoding = message.SupportedDecoding.fromPartial(this._supportedDecoding);
+    n += 1;
     return n > 0 ? msg : undefined;
   }
 
@@ -430,16 +472,49 @@ export default class Connection {
       this.msgbox("", "", "");
       this._firstFrame = true;
     }
-    if (vf.vp9s) {
+    // Codec carrier is the VideoFrame oneof field (regenerated types
+    // have no per-frame codec field): vp9s/h264s/h265s/vp8s/av1s, all
+    // EncodedVideoFrames {frames:[{data,key,pts}]}.
+    // VP9 takes the legacy OGV path whenever WebCodecs VP9 is not
+    // active (probe pending/unsupported/dead); OGV block unchanged.
+    if (vf.vp9s && !this._webCodecsActiveFor("vp9")) {
+      const frames = vf.vp9s.frames;
+      this._quality.video("vp9", frames);
+      // OGV loads asynchronously, including after a display switch. Never
+      // submit to a missing/closed decoder; recover at the next key frame.
+      if (!this._videoDecoder) {
+        this._ogvAwaitingKey = true;
+        this.sendVideoReceived();
+        this._requestRefresh();
+        return;
+      }
+      let ogvFrames = frames;
+      if (this._ogvAwaitingKey) {
+        // Just fell back from WebCodecs mid-stream: OGV has not seen the
+        // frames WebCodecs dropped/decoded, so resync on a key frame.
+        const keyIdx = frames.findIndex((f) => f.key);
+        if (keyIdx < 0) {
+          this.sendVideoReceived();
+          this._requestRefresh();
+          return;
+        }
+        this._ogvAwaitingKey = false;
+        ogvFrames = frames.slice(keyIdx);
+      }
       const dec = this._videoDecoder;
+      const generation = this._decoderGeneration;
+      const attempt = this._attempt;
       var tm = new Date().getTime();
       var i = 0;
-      const n = vf.vp9s?.frames.length;
-      vf.vp9s.frames.forEach((f) => {
+      const n = ogvFrames.length;
+      ogvFrames.forEach((f) => {
         dec.processFrame(f.data.slice(0).buffer, (ok: any) => {
+          // Ack pending frames on the same connection even if the display
+          // changed; never ack or draw callbacks from a closed attempt.
+          if (attempt !== this._attempt) return;
           i++;
           if (i == n) this.sendVideoReceived();
-          if (ok && dec.frameBuffer && n == i) {
+          if (generation === this._decoderGeneration && ok && dec.frameBuffer && n == i) {
             this.draw(dec.frameBuffer);
             const now = new Date().getTime();
             var elapsed = now - tm;
@@ -457,7 +532,49 @@ export default class Connection {
           }
         });
       });
+      return;
     }
+    const carriers: Array<[string, string]> = [
+      ["av1s", "av1"],
+      ["vp9s", "vp9"],
+      ["h264s", "h264"],
+      ["h265s", "h265"],
+      ["vp8s", "vp8"],
+    ];
+    for (const [carrier, codec] of carriers) {
+      const framed: any = (vf as any)[carrier];
+      if (!framed) continue;
+      this._quality.video(codec, framed.frames);
+      if (this._webcodecs && this._webCodecsActiveFor(codec)) {
+        // Ack on receipt, mirroring cortendesk's WebCodecs mode: acking
+        // only on rendered output would stall the peer whenever the
+        // worker drops frames (key-wait/backpressure), since those
+        // outputs never arrive. decode() only enqueues, so this never
+        // blocks msgLoop.
+        this._usedCodecs.add(codec);
+        this._webcodecs.pushFrames(codec, framed.frames);
+      } else {
+        // Frame arrived in a codec the probe rejected, not yet probed,
+        // or dead this session (VP9 never reaches here: OGV above).
+        // Drop + ack (ack-on-receipt) + refresh; no OGV equivalent.
+        this._warnUnsupportedCodec(codec);
+        this._requestRefresh();
+      }
+      this.sendVideoReceived();
+      return;
+    }
+  }
+
+  _webCodecsActiveFor(codec: string): boolean {
+    return !!this._webcodecs && !!this._probedDecoding?.[codec] && !this._deadCodecs.has(codec);
+  }
+
+  _warnUnsupportedCodec(codec: string) {
+    if (this._warnedCodecs.has(codec)) return;
+    this._warnedCodecs.add(codec);
+    console.warn(
+      "[DeskForge] dropping " + codec + " frames: codec not available via WebCodecs probe"
+    );
   }
 
   handlePeerInfo(pi: message.PeerInfo) {
@@ -466,8 +583,9 @@ export default class Connection {
       this.msgbox("error", "Remote Error", "No Display");
       return;
     }
-    this.msgbox("success", "Successful", "Connected, waiting for image...");
-    globals.pushEvent("peer_info", pi);
+    // PeerInfo establishes the session. Do not cover live controls with a
+    // fixed-duration success modal; the session screen owns the viewport.
+    this._sink.emit({ name: "peer_info", payload: pi });
     const p = this.shouldAutoLogin();
     if (p) this.inputOsPassword(p);
     const username = this.getOption("info")?.username;
@@ -498,12 +616,12 @@ export default class Connection {
 
   handleMisc(misc: message.Misc) {
     if (misc.audio_format) {
-      globals.initAudio(
+      this._sink.initAudio(
         misc.audio_format.channels,
         misc.audio_format.sample_rate
       );
     } else if (misc.chat_message) {
-      globals.pushEvent("chat", { text: misc.chat_message.text });
+      this._sink.emit({ name: "chat_client_mode", payload: misc.chat_message.text });
     } else if (misc.permission_info) {
       const p = misc.permission_info;
       console.info("Change permission " + p.permission + " -> " + p.enabled);
@@ -521,10 +639,10 @@ export default class Connection {
         default:
           return;
       }
-      globals.pushEvent("permission", { [name]: p.enabled });
+      this._sink.emit({ name: "permission", payload: { [name]: p.enabled } });
     } else if (misc.switch_display) {
       this.loadVideoDecoder();
-      globals.pushEvent("switch_display", misc.switch_display);
+      this._sink.emit({ name: "switch_display", payload: misc.switch_display });
     } else if (misc.close_reason) {
       this.msgbox("error", "Connection Error", misc.close_reason);
       this.close();
@@ -552,9 +670,7 @@ export default class Connection {
       this._options[name] = value;
     }
     this._options["tm"] = new Date().getTime();
-    const peers = globals.getPeers();
-    peers[this._id] = this._options;
-    localStorage.setItem("peers", JSON.stringify(peers));
+    setPeer(this._id, this._options);
   }
 
   inputKey(
@@ -566,7 +682,7 @@ export default class Connection {
     shift: Boolean,
     command: Boolean
   ) {
-    const key_event = mapKey(name, globals.isDesktop());
+    const key_event = mapKey(name, isDesktop());
     if (!key_event) return;
     if (alt && (name == "VK_MENU" || name == "RAlt")) {
       alt = false;
@@ -605,6 +721,13 @@ export default class Connection {
   switchDisplay(display: number) {
     const switch_display = message.SwitchDisplay.fromPartial({ display });
     const misc = message.Misc.fromPartial({ switch_display });
+    this._ws?.sendMessage({ misc });
+  }
+
+  sendChat(text: string) {
+    if (!text) return;
+    const chat_message = message.ChatMessage.fromPartial({ text });
+    const misc = message.Misc.fromPartial({ chat_message });
     this._ws?.sendMessage({ misc });
   }
 
@@ -656,7 +779,7 @@ export default class Connection {
   }
 
   toggleOption(name: string) {
-    const v = !this._options[name];
+    const v = !peerOptionFlag(this._options, name, name === "show-remote-cursor" && SHOW_REMOTE_CURSOR_DEFAULT);
     const option = message.OptionMessage.fromPartial({});
     const v2 = v
       ? message.OptionMessage_BoolOption.Yes
@@ -687,6 +810,9 @@ export default class Connection {
         return;
     }
     if (name.indexOf("block-input") < 0) this.setOption(name, v);
+    // Keep current advertisement attached so option updates cannot be
+    // misread by the host as a decoding-ability reset.
+    option.supported_decoding = message.SupportedDecoding.fromPartial(this._supportedDecoding);
     const misc = message.Misc.fromPartial({ option });
     this._ws?.sendMessage({ misc });
   }
@@ -715,18 +841,197 @@ export default class Connection {
     this.setOption("image-quality", value);
     const image_quality = this.getImageQualityEnum(value, false);
     if (image_quality == undefined) return;
-    const option = message.OptionMessage.fromPartial({ image_quality });
+    const option = message.OptionMessage.fromPartial({
+      image_quality,
+      supported_decoding: message.SupportedDecoding.fromPartial(this._supportedDecoding),
+    });
     const misc = message.Misc.fromPartial({ option });
     this._ws?.sendMessage({ misc });
   }
 
+  setCodecPreference(value: string) {
+    if (value !== "auto" && !this._availableCodecs().includes(value)) return;
+    this.setOption("codec-preference", value);
+    this._updateSupportedDecoding();
+    if (this._loginSent) this._sendSupportedDecodingUpdate();
+  }
+
+  _availableCodecs(): string[] {
+    return CODEC_PREFERENCE.filter((codec: string) => !!this._supportedDecoding["ability_" + codec]);
+  }
+
+  _updateSupportedDecoding() {
+    this._supportedDecoding = buildSupportedDecoding(
+      this._probedDecoding, this._deadCodecs, this._options?.["codec-preference"]
+    );
+    this._sink.emit({ name: "available_codecs", payload: this._availableCodecs() });
+  }
+
   loadVideoDecoder() {
     this._videoDecoder?.close();
+    this._videoDecoder = undefined;
+    this._stopWebCodecs();
+    this._probedDecoding = null;
+    this._deadCodecs = new Set();
+    this._usedCodecs = new Set();
+    this._warnedCodecs = new Set();
+    this._updateSupportedDecoding();
+    this._webcodecsFailureLogged = false;
+    // A new decoder generation (reconnect or display switch) probes
+    // again and may end on a different path: report it afresh.
+    this._decodePathLogged = false;
+    this._ogvAwaitingKey = false;
+    const generation = ++this._decoderGeneration;
     loadVp9((decoder: any) => {
+      // A display switch may have started a newer decoder load; the old
+      // OGV loader callback must not overwrite its decoder.
+      if (generation !== this._decoderGeneration) {
+        decoder.close();
+        return;
+      }
       this._videoDecoder = decoder;
+      if (this._ogvAwaitingKey) this._requestRefresh();
       console.log("vp9 loaded");
       console.log(decoder);
     });
+    // Probe once (result cached in webcodecs.js). Until it resolves,
+    // VP9 frames take the OGV path exactly as before and the login
+    // advertisement is the VP9-only OGV baseline.
+    probeDecoding().then((probed: any) => {
+      if (generation !== this._decoderGeneration) return;
+      this._probedDecoding = probed;
+      const wanted = CODEC_PREFERENCE.filter((c: string) => probed[c] && !this._deadCodecs.has(c));
+      if (wanted.length === 0) {
+        this._updateSupportedDecoding();
+        this._logDecodePath("ogv-vp9");
+        if (this._loginSent) this._sendSupportedDecodingUpdate();
+        return;
+      }
+      try {
+        const pipeline = new WebCodecsPipeline({
+          onYuvFrame: (frame: any) => {
+            if (generation === this._decoderGeneration) this.draw(frame);
+          },
+          onNeedKey: (_codec: string) => {
+            if (generation === this._decoderGeneration) this._requestRefresh();
+          },
+          onError: (codec: string, err: any) => {
+            if (generation === this._decoderGeneration) this._onCodecDead(codec, err);
+          },
+        });
+        const codecs: any = {};
+        for (const c of wanted) codecs[c] = (CODEC_STRINGS as any)[c];
+        pipeline.start(codecs);
+        this._webcodecs = pipeline;
+        this._updateSupportedDecoding();
+        this._logDecodePath("webcodecs(" + wanted.join("+") + ")+ogv-vp9");
+      } catch (e) {
+        this._onCodecDead("unknown", e);
+        return;
+      }
+      // If login already sent the baseline advertisement, push the
+      // probed one now (Misc{option.supported_decoding}).
+      if (this._loginSent) this._sendSupportedDecodingUpdate();
+    });
+  }
+
+  _sendSupportedDecodingUpdate() {
+    try {
+      const option = message.OptionMessage.fromPartial({
+        supported_decoding: message.SupportedDecoding.fromPartial(this._supportedDecoding),
+      });
+      const misc = message.Misc.fromPartial({ option });
+      this._ws?.sendMessage({ misc });
+    } catch {
+      // socket going away; next login re-advertises
+    }
+  }
+
+  _logDecodePath(path: string) {
+    if (this._decodePathLogged) return;
+    this._decodePathLogged = true;
+    console.info("[DeskForge] video decode path: " + path);
+    this._sink.onDecodePath?.(toDecodePath(path));
+  }
+
+  _stopWebCodecs() {
+    try {
+      this._webcodecs?.close();
+    } catch {
+      // worker already gone
+    }
+    this._webcodecs = undefined;
+  }
+
+  // Fallback matrix per codec (fatal decoder error):
+  //   vp9  -> OGV software decode (key-resync if it had consumed frames)
+  //   else -> codec dead for this session: drop its frames + refresh +
+  //           re-advertise without it (no OGV equivalent exists)
+  // 'unknown' (worker-level failure): all probed codecs die.
+  //
+  // Recovery path for non-VP9 codecs: this client can only mark the codec
+  // dead, ask for a refresh and re-advertise supported_decoding
+  // (Misc{option}). Whether the session actually recovers is host
+  // behavior: it depends on the host honoring that re-advertisement and
+  // switching to a codec this client still advertises (or VP9, which
+  // always has the OGV fallback). The client cannot force that switch.
+  _onCodecDead(codec: string, err: any) {
+    const targets = codec === "unknown"
+      ? CODEC_PREFERENCE.filter((c: string) => this._probedDecoding?.[c])
+      : [codec];
+    let newlyDead = false;
+    for (const c of targets) {
+      if (!this._deadCodecs.has(c)) newlyDead = true;
+      this._deadCodecs.add(c);
+    }
+    // Per-codec death keeps the worker for surviving codecs (the
+    // worker tears down only that decoder); worker-level failure ends it.
+    if (codec === "unknown") {
+      this._stopWebCodecs();
+    }
+    if (!this._webcodecsFailureLogged) {
+      this._webcodecsFailureLogged = true;
+      console.warn(
+        "[DeskForge] WebCodecs " + targets.join("+") + " decode failed (" +
+          String((err && err.message) || err) +
+          "); vp9 falls back to OGV, other dead codecs are dropped with re-advertisement"
+      );
+    }
+    if (!newlyDead) return;
+    // VP9 resync only if WebCodecs VP9 actually consumed frames: a
+    // failure before the first frame leaves OGV pristine, and a
+    // refresh this early could hit the rendezvous socket.
+    if (this._usedCodecs.has("vp9")) {
+      this._ogvAwaitingKey = true;
+    }
+    if (targets.some((c: string) => this._usedCodecs.has(c))) {
+      this._requestRefresh();
+    }
+    this._updateSupportedDecoding();
+    if (this._loginSent) this._sendSupportedDecodingUpdate();
+    // A codec leaving the WebCodecs set changes the effective path (VP9
+    // death leaves OGV only, another codec leaves the rest alive):
+    // re-report it so the display tracks the session instead of keeping
+    // the path logged at start.
+    this._decodePathLogged = false;
+    const alive = CODEC_PREFERENCE.filter(
+      (c: string) =>
+        !!this._webcodecs && this._probedDecoding?.[c] && !this._deadCodecs.has(c)
+    );
+    this._logDecodePath(
+      alive.length > 0 ? "webcodecs(" + alive.join("+") + ")+ogv-vp9" : "ogv-vp9"
+    );
+  }
+
+  _requestRefresh() {
+    const now = Date.now();
+    if (now - this._lastRefreshMs < 1000) return;
+    this._lastRefreshMs = now;
+    try {
+      this.refresh();
+    } catch {
+      // socket going away; the next key wait retries
+    }
   }
 }
 
