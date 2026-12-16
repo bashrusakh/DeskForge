@@ -55,3 +55,120 @@ docker exec "$standalone" sh -ec '
   grep -i "^Location: https://desk.example.org/admin/" /tmp/headers
   if nc -z 127.0.0.1 21114; then exit 1; fi
 '
+
+
+# Verify the actual managed API restart and a persisted override through
+# the published image, not just the service-level restart signal.
+docker exec "$proxy" /app/apimain reset-admin-pwd product-settings-test-password >/dev/null
+token="$(docker exec "$proxy" curl -fsS -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"product-settings-test-password"}' \
+  http://127.0.0.1:21114/api/admin/login |
+  jq -er 'select(.code == 0) | .data.token | select(type == "string" and length > 0)')"
+
+product_api() {
+  local path=$1
+  shift
+  docker exec "$proxy" curl -fsS --max-time 5 -H "api-token: $token" \
+    -H 'Content-Type: application/json' "$@" \
+    "http://127.0.0.1:21114/api/admin/config/product_settings$path" |
+    jq -c 'if .code == 0 then .data else error("product settings API rejected request") end'
+}
+native_pid() {
+  docker exec "$proxy" /command/s6-svstat -o pid "/run/service/$1"
+}
+hbbs_pid=$(native_pid hbbs)
+hbbr_pid=$(native_pid hbbr)
+before=$(product_api '')
+old_generation=$(jq -er '.generation' <<<"$before")
+old_title=$(jq -er '.settings[] | select(.name == "admin.title") | .value' <<<"$before")
+test "$(jq -er '.restart_available' <<<"$before")" = true
+product_api /save -d '{"name":"admin.title","value":"CI product override"}' >/dev/null
+staged=$(product_api '')
+test "$(jq -er '.settings[] | select(.name == "admin.title") | .desired' <<<"$staged")" = 'CI product override'
+test "$(jq -er '.settings[] | select(.name == "admin.title") | .value' <<<"$staged")" = "$old_title"
+product_api /apply -X POST >/dev/null
+wait_product_generation() {
+  local previous=$1 result generation
+  for attempt in $(seq 1 80); do
+    if result=$(product_api '' 2>/dev/null); then
+      generation=$(jq -er '.generation' <<<"$result")
+      if [[ "$generation" != "$previous" ]]; then
+        printf '%s\n' "$result"
+        return 0
+      fi
+    fi
+    sleep 0.25
+  done
+  echo 'managed API did not return with a new generation' >&2
+  return 1
+}
+applied=$(wait_product_generation "$old_generation")
+test "$(jq -er '.settings[] | select(.name == "admin.title") | .value' <<<"$applied")" = 'CI product override'
+test "$(native_pid hbbs)" = "$hbbs_pid"
+test "$(native_pid hbbr)" = "$hbbr_pid"
+product_api /reset -d '{"name":"admin.title"}' >/dev/null
+product_api /apply -X POST >/dev/null
+restored=$(wait_product_generation "$(jq -er '.generation' <<<"$applied")")
+test "$(jq -er '.settings[] | select(.name == "admin.title") | .value' <<<"$restored")" = "$old_title"
+test "$(native_pid hbbs)" = "$hbbs_pid"
+test "$(native_pid hbbr)" = "$hbbr_pid"
+unset token
+echo "$platform: managed API restart, persistence and native PID isolation verified"
+
+# Verify the saved policy on the first successful query after an independent
+# native-service restart. Do not restart the API or wait for its legacy replay.
+docker exec "$proxy" /app/apimain reset-admin-pwd native-policy-test-password >/dev/null
+token="$(docker exec "$proxy" curl -fsS -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"native-policy-test-password"}' \
+  http://127.0.0.1:21114/api/admin/login |
+  jq -er 'select(.code == 0) | .data.token | select(type == "string" and length > 0)')"
+
+native_cmd() {
+  local target=$1 cmd=$2 option=$3
+  docker exec "$proxy" curl -fsS -H 'Content-Type: application/json' \
+    -H "api-token: $token" \
+    -d "$(jq -cn --arg target "$target" --arg cmd "$cmd" --arg option "$option" \
+      '{target:$target,cmd:$cmd,option:$option}')" \
+    http://127.0.0.1:21114/api/admin/rustdesk/sendCmd |
+    jq -er 'select(.code == 0) | .data'
+}
+
+restart_native() {
+  local service=$1 port=$2
+  docker exec "$proxy" /command/s6-svc -d "/run/service/$service"
+  for attempt in $(seq 1 50); do
+    if ! docker exec "$proxy" nc -z 127.0.0.1 "$port"; then
+      docker exec "$proxy" /command/s6-svc -u "/run/service/$service"
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "$service did not stop" >&2
+  return 1
+}
+
+first_native_response() {
+  local target=$1 cmd=$2 option=$3 result
+  for attempt in $(seq 1 60); do
+    if result="$(native_cmd "$target" "$cmd" "$option")"; then
+      # Assert the first successful response, not an eventually correct one.
+      printf '%s\n' "$result"
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+
+native_cmd 21115 ml Y >/dev/null
+native_cmd 21115 aur Y >/dev/null
+native_cmd 21117 tb 128 >/dev/null
+native_cmd 21117 Ba 192.0.2.8 >/dev/null
+restart_native hbbs 21116
+test "$(first_native_response 21115 ml '')" = 'MUST_LOGIN: true'
+test "$(first_native_response 21115 aur '')" = 'ALWAYS_USE_RELAY: true'
+restart_native hbbr 21117
+test "$(first_native_response 21117 tb '')" = '128Mb/s'
+test "$(first_native_response 21117 B 192.0.2.8)" = 'true'
+unset token
+echo "$platform: native restart policies verified"

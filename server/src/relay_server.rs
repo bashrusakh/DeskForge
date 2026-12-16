@@ -80,19 +80,21 @@ async fn write_set_to_file(file: &str, lock: &RwLock<HashSet<String>>) {
 
 // Insert IP(s) ('|'-separated) into `set`, then persist atomically. Co-locating the
 // mutation with the disk write means a new call site cannot forget to persist.
-async fn set_insert(file: &str, set: &RwLock<HashSet<String>>, ips: &str) {
+async fn set_insert(file: &str, set: &RwLock<HashSet<String>>, ips: &str, persist: bool) {
     {
         let mut w = set.write().await;
         for ip in ips.split('|') {
             w.insert(ip.to_owned());
         }
     } // drop write guard before write_set_to_file re-locks for reading
-    write_set_to_file(file, set).await;
+    if persist {
+        write_set_to_file(file, set).await;
+    }
 }
 
 // Remove IP(s) ('|'-separated), or clear the whole set when `ips == "all"`, then
 // persist atomically.
-async fn set_remove(file: &str, set: &RwLock<HashSet<String>>, ips: &str) {
+async fn set_remove(file: &str, set: &RwLock<HashSet<String>>, ips: &str, persist: bool) {
     {
         let mut w = set.write().await;
         if ips == "all" {
@@ -103,7 +105,9 @@ async fn set_remove(file: &str, set: &RwLock<HashSet<String>>, ips: &str) {
             }
         }
     } // drop write guard before write_set_to_file re-locks for reading
-    write_set_to_file(file, set).await;
+    if persist {
+        write_set_to_file(file, set).await;
+    }
 }
 
 #[tokio::main(flavor = "multi_thread")]
@@ -139,6 +143,37 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
         BLOCKLIST_FILE,
         BLOCKLIST.read().await.len()
     );
+    check_params();
+    let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
+    // Persisted lists already live in the API DB. Apply them to memory without
+    // rewriting the native list files on every startup.
+    for command in crate::startup::load_commands()? {
+        match command.trim().split(' ').next() {
+            Some(
+                "blacklist-add"
+                | "ba"
+                | "blacklist-remove"
+                | "br"
+                | "blocklist-add"
+                | "Ba"
+                | "blocklist-remove"
+                | "Br"
+                | "downgrade-threshold"
+                | "dt"
+                | "downgrade-start-check"
+                | "t"
+                | "limit-speed"
+                | "ls"
+                | "total-bandwidth"
+                | "tb"
+                | "single-bandwidth"
+                | "sb",
+            ) => {
+                check_cmd(&command, limiter.clone(), false).await;
+            }
+            _ => bail!("invalid relay server startup policy"),
+        }
+    }
     let port: u16 = port.parse()?;
     log::info!("Listening on tcp :{}", port);
     let port2 = port + 2;
@@ -146,7 +181,13 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     let main_task = async move {
         loop {
             log::info!("Start");
-            io_loop(listen_any(port).await?, listen_any(port2).await?, &key).await;
+            io_loop(
+                listen_any(port).await?,
+                listen_any(port2).await?,
+                &key,
+                limiter.clone(),
+            )
+            .await;
         }
     };
     let listen_signal = crate::common::listen_signal();
@@ -210,7 +251,7 @@ fn check_params() {
     )
 }
 
-async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
+async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
     use std::fmt::Write;
 
     let mut res = "".to_owned();
@@ -235,12 +276,12 @@ async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
         }
         Some("blacklist-add" | "ba") => {
             if let Some(ip) = fds.next() {
-                set_insert(BLACKLIST_FILE, &BLACKLIST, ip).await;
+                set_insert(BLACKLIST_FILE, &BLACKLIST, ip, persist_lists).await;
             }
         }
         Some("blacklist-remove" | "br") => {
             if let Some(ip) = fds.next() {
-                set_remove(BLACKLIST_FILE, &BLACKLIST, ip).await;
+                set_remove(BLACKLIST_FILE, &BLACKLIST, ip, persist_lists).await;
             }
         }
         Some("blacklist" | "b") => {
@@ -254,12 +295,12 @@ async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
         }
         Some("blocklist-add" | "Ba") => {
             if let Some(ip) = fds.next() {
-                set_insert(BLOCKLIST_FILE, &BLOCKLIST, ip).await;
+                set_insert(BLOCKLIST_FILE, &BLOCKLIST, ip, persist_lists).await;
             }
         }
         Some("blocklist-remove" | "Br") => {
             if let Some(ip) = fds.next() {
-                set_remove(BLOCKLIST_FILE, &BLOCKLIST, ip).await;
+                set_remove(BLOCKLIST_FILE, &BLOCKLIST, ip, persist_lists).await;
             }
         }
         Some("blocklist" | "B") => {
@@ -368,9 +409,7 @@ async fn check_cmd(cmd: &str, limiter: Limiter) -> String {
     res
 }
 
-async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str) {
-    check_params();
-    let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
+async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str, limiter: Limiter) {
     loop {
         tokio::select! {
             res = listener.accept() => {
@@ -416,7 +455,7 @@ async fn handle_connection(
             let mut buffer = [0; 1024];
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                 if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
-                    let res = check_cmd(data, limiter).await;
+                    let res = check_cmd(data, limiter, true).await;
                     if let Err(e) = stream.write_all(res.as_bytes()).await {
                         log::warn!("Failed to write relay command response: {}", e);
                     }

@@ -7,7 +7,12 @@ Variable defaults are in [`.env.example`](../.env.example).
 Run the [installer](../README.md#quick-start) with Docker access. It creates
 missing files in `/opt/stacks/deskforge` (override with `DESKFORGE_INSTALL_DIR`),
 generates independent JWT and secret-encryption keys, and starts the published image.
-Existing configuration and permissions are preserved. Fresh installs enable the
+Existing configuration values and permissions are preserved. On a rerun, the installer
+reuses the project name and ordered Compose files recorded by existing containers.
+Without containers it uses normal Compose discovery (including overrides), or the
+standalone file if it is the only base file. When both variants exist, specify
+`COMPOSE_FILE` explicitly; ambiguous existing deployments require a manual update.
+Fresh installs enable the
 WebSocket gateway and administrator 2FA.
 
 The default admin panel is `http://<host>:21114/admin/`. Sign in as `admin`
@@ -32,7 +37,7 @@ standalone HTTPS, complete the respective setup below before the first start.
 If restoring an existing deployment, restore its original keys and configuration
 rather than generating replacements. The installer refuses to start with existing
 `data/` but no `.env`, or with an existing `.env` missing a nonblank
-`SECRET_ENCRYPTION_KEY`. It never rewrites existing configuration. Restore the
+`SECRET_ENCRYPTION_KEY`. It never changes existing configuration values. Restore the
 original key if one was used; only if no previous key was used, generate a new
 one with `openssl rand -hex 32` and set it in `.env` before rerunning.
 
@@ -48,7 +53,10 @@ Use sudo if required. A container restart does not reload environment changes.
 For standalone deployments, add `-f compose.standalone.yaml` to Compose commands.
 
 Set `RUSTDESK_API_RUSTDESK_*` addresses to client-reachable endpoints.
-`RELAY` can be empty or specify the externally reachable relay.
+RELAY specifies comma-separated client-reachable relay servers announced by
+HBBS. The bundled launcher passes nonempty RELAY as an explicit argument,
+taking precedence over RELAY-SERVERS / RELAY_SERVERS. RENDEZVOUS_SERVERS and
+SOFTWARE_URL are portable aliases; explicit CLI/INI and hyphenated values win.
 
 | Purpose | Default endpoint |
 | --- | --- |
@@ -68,8 +76,21 @@ The installer creates directories with mode 770, Compose with 640, and
 
 ## Standalone HTTPS
 
-For automatic Let's Encrypt certificates without a reverse proxy, use
-[`compose.standalone.yaml`](../compose.standalone.yaml).
+For a fresh installation with automatic Let's Encrypt certificates:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh -s -- --domain desk.example.org
+```
+
+Use a bare DNS hostname, not a URL, IP address or port. The installer downloads
+`compose.standalone.yaml` and stores the hostname in the new `.env`. Public DNS
+must point to the host and TCP 80/443 must be reachable for certificate issuance.
+The installer does not claim that ACME has already succeeded. Run the installer
+without arguments to update an existing deployment; `--domain` never switches
+an existing configuration. If only the standalone Compose download completed
+during an interrupted fresh installation, retry the same command.
+
+For manual setup, use [`compose.standalone.yaml`](../compose.standalone.yaml).
 
 1. Prepare `.env` as in [Manual setup](#manual-setup) or keep the existing one.
 2. Set `DESKFORGE_DOMAIN=desk.example.org` and point public DNS to the server.
@@ -113,7 +134,11 @@ HTTP uses WS; HTTPS uses WSS. Native TCP/UDP ports are unchanged.
 Leave `DESKFORGE_DOMAIN` unset. Terminate TLS at the proxy and forward the
 entire host to HTTP 21114, including WebSocket upgrades. Preserve the original
 `Host` header; a mismatching `Origin` host is rejected with HTTP 403.
-Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR.
+Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR
+(comma-separated for multiple proxies). When unset, forwarded IP headers are
+ignored; the backend uses the transport peer IP for rate limits and auditing.
+Existing reverse-proxy deployments relying on implicit trust must configure
+this setting explicitly before upgrading. Standalone HTTPS ignores it.
 Restrict backend access and keep interactive web-login middleware off the
 protocol WebSocket routes.
 
@@ -198,6 +223,29 @@ applicable. Reset removes the factor and revokes API sessions, not the password
 or role. Sign in again and enroll a new factor. Keep the encryption key with
 backups. Rolling back to a version without 2FA enforcement removes that protection.
 
+## Native runtime policies
+
+ID and relay settings saved in the admin panel are stored in the API database.
+The bundled s6 services initialize the database before starting HBBS/HBBR and
+read the saved settings again before each native process starts, including an
+independent service restart. Saved settings override the corresponding startup
+environment settings. A failed database read prevents the affected native
+service from opening listeners instead of falling back to weaker defaults.
+
+If an admin command is saved but live delivery fails, the API reports an
+application failure; verify the active state before retrying. The saved
+settings are restored at the next native service start.
+
+## Product settings
+
+Use Server configuration in the administration panel for supported product
+settings. Explicit saved overrides take precedence over deployment fallbacks;
+reset removes the override. Changes are staged until the API restarts. The
+bundled supervisor can restart the API from the panel without restarting HBBS
+or HBBR. Browser gateway sessions can disconnect. Deployment topology, domain,
+ACME, database and infrastructure secrets remain host-managed. For recovery
+and the exact precedence rules, see the [API settings documentation](../api/README.md#product-configuration-storage).
+
 ## Updates and backups
 
 The published image supports Linux amd64 and arm64. Before updating, back up:
@@ -220,7 +268,13 @@ docker compose logs --tail=100
 ```
 
 Check container health, the admin panel and client connectivity. Review upstream
-Compose changes separately; rerunning the installer preserves your files.
+Compose changes separately. After a successful installer rerun, missing keys
+from the current `.env.example` are appended to `.env` as comments only.
+Existing active and commented keys are not replaced or activated. A private
+mode-600 `.env.bak.*` copy is created only when options are added. If the
+template cannot be downloaded or the file cannot be safely updated, the
+installer reports that synchronization was skipped. Linked `.env` files are
+not rewritten.
 For a fixed image version, use a published `sha-<full commit SHA>` tag instead of `latest`.
 
 For rollback after a database migration, stop the new deployment and restore the
@@ -318,6 +372,14 @@ the published image. Build and run the local source image using
 during upgrades.
 
 ## Environment notes
+
+- HBBS/HBBR always require the server key in the bundled deployment; legacy
+  ENCRYPTED_ONLY and raw KEY do not control it.
+- RUSTDESK_API_RUSTDESK_KEY_FILE is the public-key file setting; the older
+  RUSTDESK_API_KEY_FILE spelling was not read by Viper.
+- OAuth/OIDC providers are managed in the admin panel; historical
+  RUSTDESK_API_OAUTH_* entries are not supported.
+- Redis/cache ENV entries were not loaded by bundled YAML; custom YAML remains supported.
 
 - `SECRET_ENCRYPTION_KEY`: required for new non-empty secret writes and secret-bearing
   Custom Builder operations and TOTP enrollment; without it those writes are rejected, not stored in

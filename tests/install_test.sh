@@ -3,7 +3,7 @@
 # for config parsing when available. Run in a disposable directory.
 set -eu
 # Run baseline cases independently of how the test harness itself was invoked.
-unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY
+unset SUDO_UID SUDO_GID RUSTDESK_API_APP_REQUIRE_ADMIN_MFA SECRET_ENCRYPTION_KEY COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -17,18 +17,23 @@ cat >"$TMP/bin/curl" <<'EOF'
 [ "${DOWNLOAD_FAIL:-0}" = 0 ] || exit 1
 case "$2" in
     */compose.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.yaml" "$4" ;;
-    */.env.example) [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/.env.example" "$4" ;;
+    */compose.standalone.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.standalone.yaml" "$4" ;;
+    */.env.example) [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "${ENV_TEMPLATE:-$ROOT/.env.example}" "$4" ;;
     *) exit 1 ;;
 esac
 EOF
 cat >"$TMP/bin/docker" <<'EOF'
 #!/bin/sh
 printf '%s|%s|%s\n' "$PWD" "${RUSTDESK_API_JWT_KEY-<unset>}" "$*" >>"$TMP/log"
+printf '%s|%s\n' "${COMPOSE_FILE-<unset>}" "$*" >>"$TMP/selection"
 # The installer must not let an exported encryption key mask a missing .env key.
 case "$*" in
     'compose --env-file '*) [ "${SECRET_ENCRYPTION_KEY+x}" != x ] || exit 1 ;;
 esac
 case "$*" in
+    'ps -a --filter '*)
+        printf '%s\n' "${DEPLOYMENT_LABELS:-}"
+        exit 0 ;;
     info) [ "${DAEMON_FAIL:-0}" = 0 ]; exit ;;
     'compose version') exit 0 ;;
     *' pull') [ "${PULL_FAIL:-0}" = 0 ]; exit ;;
@@ -40,7 +45,7 @@ case "$*" in
     *' config --quiet') exit 0 ;;
     *' config --environment')
         # Limited fallback for fixtures; not a substitute for real Compose.
-        awk '/^(RUSTDESK_API_JWT_KEY|SECRET_ENCRYPTION_KEY)=/ {k=substr($0,1,index($0,"=")); v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print k v}' .env ;;
+        awk '/^(RUSTDESK_API_JWT_KEY|SECRET_ENCRYPTION_KEY|DESKFORGE_DOMAIN)=/ {k=substr($0,1,index($0,"="));v=substr($0,index($0,"=")+1); if(v ~ /^".*"$/) v=substr(v,2,length(v)-2); print k v}' .env ;;
     *) exit 1 ;;
 esac
 EOF
@@ -146,7 +151,7 @@ mkdir -p "$D/data/api"
 printf 'preserve\n' >"$D/data/api/existing"
 : >"$TMP/log"
 reject "$D"
-grep -Fq 'existing data without .env' "$TMP/error"
+grep -Fq 'existing data or container without .env' "$TMP/error"
 [ ! -e "$D/.env" ]
 [ "$(cat "$D/data/api/existing")" = preserve ]
 no_start
@@ -260,4 +265,127 @@ reject "$D"
 [ -L "$D/.env" ]
 [ ! -e "$TMP/absent" ]
 echo 'PASS invalid path untouched'
+# Standalone rerun without an existing container must select its file and
+# never download the HTTP variant.
+D=$TMP/standalone
+mkdir "$D"
+cp "$ROOT/compose.standalone.yaml" "$D/"
+printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secret' 'DESKFORGE_DOMAIN=desk.example.org' >"$D/.env"
+: >"$TMP/selection"
+run "$D" DOWNLOAD_FAIL=1 >"$TMP/standalone.out"
+[ ! -e "$D/compose.yaml" ]
+grep -Fq 'compose.standalone.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+grep -Fq 'https://desk.example.org/admin/' "$TMP/standalone.out"
+
+# Ambiguous files must not silently switch modes.
+cp "$ROOT/compose.yaml" "$D/"
+: >"$TMP/log"
+reject "$D"
+grep -Fq 'both standard and standalone Compose files exist' "$TMP/error"
+no_start
+
+# Existing project labels preserve the original project and override order.
+D=$TMP/with-override
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret'
+printf 'services:\n  rustdesk:\n    environment:\n      TEST_OVERRIDE: "yes"\n' >"$D/compose.override.yaml"
+: >"$TMP/selection"
+run "$D"
+grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
+: >"$TMP/selection"
+run "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml,$D/compose.override.yaml"
+grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-project up --no-build -d" "$TMP/selection"
+
+# Existing containers can use non-default storage; never create replacement
+# keys even when there is no local data directory.
+D=$TMP/missing-container-env
+mkdir "$D"
+cp "$ROOT/compose.yaml" "$D/"
+: >"$TMP/log"
+reject "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml"
+grep -Fq 'existing data or container without .env' "$TMP/error"
+[ ! -e "$D/.env" ]
+no_start
+
+D=$TMP/with-override
+# More than one recorded configuration is unsafe to guess.
+: >"$TMP/log"
+reject "$D" "DEPLOYMENT_LABELS=one|$D/compose.yaml
+two|$D/compose.yaml"
+no_start
+
+# A missing Compose configuration with an existing standalone env must not
+# produce a new HTTP Compose file.
+D=$TMP/missing-standalone
+mkdir "$D"
+printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secret' 'DESKFORGE_DOMAIN=desk.example.org' >"$D/.env"
+: >"$TMP/log"
+reject "$D"
+[ ! -e "$D/compose.yaml" ]
+no_start
+echo 'PASS standalone, override, existing project and ambiguous deployment selection'
+# Fresh standalone installation uses the standalone Compose file and stores
+# the requested hostname, independent of an ambient DESKFORGE_DOMAIN.
+D=$TMP/domain
+env DESKFORGE_INSTALL_DIR="$D" DESKFORGE_DOMAIN=wrong.example.org sh "$ROOT/install.sh" --domain Desk.Example.org >"$TMP/domain.out"
+[ ! -e "$D/compose.yaml" ]
+cmp "$ROOT/compose.standalone.yaml" "$D/compose.standalone.yaml"
+grep -Fxq 'DESKFORGE_DOMAIN=desk.example.org' "$D/.env"
+grep -Fq 'https://desk.example.org/admin/' "$TMP/domain.out"
+grep -Fq 'compose.standalone.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+before=$(cksum "$D/.env" "$D/compose.standalone.yaml")
+run "$D" DOWNLOAD_FAIL=1
+[ "$before" = "$(cksum "$D/.env" "$D/compose.standalone.yaml")" ]
+: >"$TMP/log"
+if env DESKFORGE_INSTALL_DIR="$D" sh "$ROOT/install.sh" --domain other.example.org >"$TMP/error" 2>&1; then exit 1; fi
+[ "$before" = "$(cksum "$D/.env" "$D/compose.standalone.yaml")" ]
+no_start
+for invalid in '' localhost 127.0.0.1 https://desk.example.org desk.example.org:443 '*.example.org' '-bad.example.org' 'a..example.org' 'desk.example.org/' 'bad name.example.org'; do
+    D=$TMP/invalid-domain
+    if env DESKFORGE_INSTALL_DIR="$D" sh "$ROOT/install.sh" --domain "$invalid" >"$TMP/error" 2>&1; then exit 1; fi
+    [ ! -e "$D" ]
+done
+D=$TMP/partial-domain
+if env DESKFORGE_INSTALL_DIR="$D" ENV_DOWNLOAD_FAIL=1 sh "$ROOT/install.sh" --domain desk.example.org >"$TMP/error" 2>&1; then exit 1; fi
+[ -f "$D/compose.standalone.yaml" ] && [ ! -e "$D/.env" ]
+env DESKFORGE_INSTALL_DIR="$D" COMPOSE_DOWNLOAD_FAIL=1 sh "$ROOT/install.sh" --domain desk.example.org
+grep -Fxq 'DESKFORGE_DOMAIN=desk.example.org' "$D/.env"
+echo 'PASS standalone installer domain validation, retry and unchanged existing deployment'
+
+# New template options are appended inactive, with an exact private backup.
+D=$TMP/env-sync
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret
+EXISTING=custom
+# ALREADY=old
+export EXPORTED=value'
+chmod 640 "$D/.env"
+cp "$D/.env" "$TMP/original-env"
+cat >"$TMP/new-template" <<'EOF'
+EXISTING=upstream
+#ALREADY=new
+EXPORTED=default
+NEW_ACTIVE=1
+#NEW_OPTION=example
+EOF
+run "$D" "ENV_TEMPLATE=$TMP/new-template"
+set -- "$D"/.env.bak.*
+[ "$#" -eq 1 ]
+cmp "$TMP/original-env" "$1"
+[ "$(stat -c %a "$1")" = 600 ]
+[ "$(stat -c %a "$D/.env")" = 640 ]
+head -n 5 "$D/.env" | cmp "$TMP/original-env" -
+grep -Fxq '#NEW_ACTIVE=1' "$D/.env"
+grep -Fxq '#NEW_OPTION=example' "$D/.env"
+[ "$(grep -c 'ALREADY=' "$D/.env")" -eq 1 ]
+[ "$(grep -c 'EXPORTED=' "$D/.env")" -eq 1 ]
+before=$(snapshot "$D")
+run "$D" "ENV_TEMPLATE=$TMP/new-template"
+[ "$before" = "$(snapshot "$D")" ]
+set -- "$D"/.env.bak.*
+[ "$#" -eq 1 ]
+run "$D" DOWNLOAD_FAIL=1
+[ "$before" = "$(snapshot "$D")" ]
+echo 'PASS inactive env synchronization, backup, idempotence and download failure'
+
 if [ -z "$REAL_DOCKER" ]; then echo 'NOTE: Compose parsing stubbed; real CLI unavailable'; fi

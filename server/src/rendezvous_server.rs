@@ -149,7 +149,6 @@ impl RendezvousServer {
         log::info!("Listening on tcp/udp :{}", port);
         log::info!("Listening on tcp :{}, extra port for NAT test", nat_port);
         log::info!("Listening on websocket :{}", ws_port);
-        let mut socket = create_udp_listener(port, rmem).await?;
         let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
         let software_url = get_arg("software-url");
         let version = hbb_common::get_version_from_url(&software_url);
@@ -192,9 +191,6 @@ impl RendezvousServer {
         log::info!("local-ip: {:?}", rs.inner.local_ip);
         std::env::set_var("PORT_FOR_API", port.to_string());
         rs.parse_relay_servers(&get_arg("relay-servers"));
-        let mut listener = create_tcp_listener(port).await?;
-        let mut listener2 = create_tcp_listener(nat_port).await?;
-        let mut listener3 = create_tcp_listener(ws_port).await?;
         let test_addr = std::env::var("TEST_HBBS").unwrap_or_default();
         if std::env::var("ALWAYS_USE_RELAY")
             .unwrap_or_default()
@@ -203,14 +199,6 @@ impl RendezvousServer {
         {
             ALWAYS_USE_RELAY.store(true, Ordering::SeqCst);
         }
-        log::info!(
-            "ALWAYS_USE_RELAY={}",
-            if ALWAYS_USE_RELAY.load(Ordering::SeqCst) {
-                "Y"
-            } else {
-                "N"
-            }
-        );
 
         let must_login = get_arg("must-login");
         log::debug!("must_login={}", must_login);
@@ -224,6 +212,32 @@ impl RendezvousServer {
             MUST_LOGIN.store(true, Ordering::SeqCst);
         }
 
+        // Restore durable settings before opening any public listener.
+        // Relay list commands normally enqueue an update; apply directly here
+        // because the I/O loop is not yet running.
+        for command in crate::startup::load_commands()? {
+            let mut fields = command.trim().split(' ');
+            match fields.next() {
+                Some("relay-servers" | "rs") => {
+                    if let Some(relays) = fields.next() {
+                        rs.parse_relay_servers(relays);
+                    }
+                }
+                Some("always-use-relay" | "aur" | "must-login" | "ml") => {
+                    rs.check_cmd(&command).await;
+                }
+                _ => bail!("invalid ID server startup policy"),
+            }
+        }
+
+        log::info!(
+            "ALWAYS_USE_RELAY={}",
+            if ALWAYS_USE_RELAY.load(Ordering::SeqCst) {
+                "Y"
+            } else {
+                "N"
+            }
+        );
         log::info!(
             "MUST_LOGIN={}",
             if MUST_LOGIN.load(Ordering::SeqCst) {
@@ -232,6 +246,10 @@ impl RendezvousServer {
                 "N"
             }
         );
+        let mut socket = create_udp_listener(port, rmem).await?;
+        let mut listener = create_tcp_listener(port).await?;
+        let mut listener2 = create_tcp_listener(nat_port).await?;
+        let mut listener3 = create_tcp_listener(ws_port).await?;
         if test_addr.to_lowercase() != "no" {
             let test_addr = if test_addr.is_empty() {
                 listener.local_addr()?

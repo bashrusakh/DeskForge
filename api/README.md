@@ -215,3 +215,63 @@ stored branding fields must pass validation. SQLite migration tests exist;
 equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
 
 User setup: [Client Builder](../github-build/README.md).
+
+
+### Product configuration storage
+
+Schema 288 adds `product_settings` for explicitly saved product overrides.
+Startup resolves a supported setting as saved override, environment, then
+the bundled (or operator-supplied) YAML configuration. No baseline is imported
+into the database. Standalone deployment-managed ID, relay and API endpoints
+ignore saved overrides. The administrator-only
+`GET /api/admin/config/product_settings` reports active and desired values,
+their sources, fallback, lock and restart-pending state for the catalog.
+Infrastructure and secrets are excluded. Existing endpoints are unchanged.
+
+The initial catalog includes panel title, web client availability, connection
+and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
+thresholds and API session lifetime. The catalog also supports the same-origin WebSocket gateway, trusted reverse proxy addresses, and outgoing OAuth HTTP proxy configuration without credentials. Standalone locks the gateway, direct WebSocket endpoint, reverse-proxy trust and deployment-managed API address. Legacy authenticated outbound proxy URLs are deployment-managed and redacted. Native policy, LDAP and OAuth provider editing remain in their separate mechanisms.
+
+Administrators can stage a single override with
+`POST /api/admin/config/product_settings/save` (JSON `name`, `value`), or remove
+one with `POST /api/admin/config/product_settings/reset` (JSON `name`). Both
+require a full login within the existing five-minute re-authentication window.
+The current account role and session are checked in the write transaction;
+the existing server-command audit table records the actor, action and catalog
+key in that same transaction, without values or credentials. A failed audit
+rolls back the write. Neither endpoint mutates the running configuration.
+In the bundled s6 API service, a fresh admin login can request an API-only restart via `POST /api/admin/config/product_settings/apply`. It validates the complete staged configuration, audits the request and stops accepting new writes while HTTP responses drain. HBBS/HBBR are not restarted. Browser gateway sessions may disconnect. The product settings read response includes `settings`, API `generation`, `restart_available` and configured standalone `domain`; clients can confirm the new generation and active values after reconnecting. For manually supervised APIs, restart through the operator's process manager.
+
+For local recovery, remove an override with
+`/app/apimain reset-product-setting app.require-admin-mfa` (or explicitly
+`reset-product-setting all`) in the API container working directory, then
+restart the API. Reset restores the current deployment fallback; it never
+writes or changes deployment secrets. Invalid stored settings prevent API
+startup; the recovery command does not apply saved overrides.
+
+The server settings panel presents this catalog in product-oriented sections, saves individual overrides, and applies saved changes together. It distinguishes pending and active values and offers a fresh-login path. The browser check tests same-origin WebSocket handshakes. For standalone HTTPS, the admin-only connection diagnostic resolves the configured domain from the container and performs a verified TLS handshake to the local listener with that domain as SNI, reporting expiry when available. It accepts no request-supplied target. The check can trigger normal ACME issuance if no certificate is cached. These checks do not prove external DNS or reachability; external reverse-proxy certificates remain managed outside DeskForge.
+
+
+### LDAP product settings
+
+The LDAP integration can be configured through the same staged settings
+mechanism, including directory address, bind identity, base DNs, allowed/admin
+groups, synchronization and attribute mapping. The bind password is write-only;
+the read API returns only whether a password is configured. Saved passwords
+are encrypted with the existing SECRET_ENCRYPTION_KEY, including an explicit
+empty override; reset removes the stored override and restores deployment
+fallback. No deployment passwords are imported. The TLS CA file and
+verification policy remain deployment settings.
+
+New UI-managed enabled LDAP configurations require verified LDAPS. Existing
+deployment-only LDAP configurations keep their behavior; the LDAP client
+does not implement StartTLS. Disable LDAP before staging incompatible
+connection changes, configure the endpoint and credentials, then enable it.
+A saved change that would make startup configuration invalid is rejected.
+Local-password accounts are protected against username collisions during
+LDAP account mapping; LDAP authentication falls back to local password
+authentication for these accounts. This intentionally disallows implicit
+LDAP takeover of a local account, including the recovery administrator.
+Use a distinct directory identity for LDAP accounts.
+
+The CLI reset is available even if a stored secret cannot be decrypted.

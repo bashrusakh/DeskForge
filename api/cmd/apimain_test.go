@@ -607,7 +607,7 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 				"\n============================================================\n"+
 					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\n"+
 					"Administrator accounts without an enrolled factor may sign in without 2FA.\n"+
-					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\n"+
+					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then enable administrator 2FA in the effective product configuration.\n"+
 					"============================================================") {
 				t.Fatal("startup warning banner must have no per-line log prefixes")
 			}

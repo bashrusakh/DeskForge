@@ -20,7 +20,17 @@ func WebsocketProxyEnabled() bool {
 	return os.Getenv("DESKFORGE_DOMAIN") != "" || os.Getenv("DESKFORGE_WS_PROXY") == "1"
 }
 
+// GatewayEnabled resolves the startup snapshot while preserving the original
+// environment-only behavior for callers without a product configuration.
+func (rd Rustdesk) GatewayEnabled() bool {
+	if rd.WsProxy != nil {
+		return *rd.WsProxy
+	}
+	return WebsocketProxyEnabled()
+}
+
 type Rustdesk struct {
+	WsProxy *bool `mapstructure:"-"`
 	IdServer        string `mapstructure:"id-server"`
 	IdServerPort    int    `mapstructure:"-"`
 	RelayServer     string `mapstructure:"relay-server"`
