@@ -13,9 +13,13 @@ import (
 )
 
 func peerJSON(guid, id, uuid string, status int, online bool, createdAt int64) string {
+	return peerJSONLastSeen(guid, id, uuid, status, online, createdAt, 0)
+}
+
+func peerJSONLastSeen(guid, id, uuid string, status int, online bool, createdAt, lastSeen int64) string {
 	return fmt.Sprintf(
-		`{"guid":%q,"id":%q,"uuid":%q,"status":%d,"online":%t,"created_at":%d}`,
-		guid, id, uuid, status, online, createdAt,
+		`{"guid":%q,"id":%q,"uuid":%q,"status":%d,"online":%t,"created_at":%d,"last_seen":%d}`,
+		guid, id, uuid, status, online, createdAt, lastSeen,
 	)
 }
 
@@ -95,6 +99,13 @@ func TestPeerGetResponses(t *testing.T) {
 		{name: "by id", response: valid, want: want},
 		{name: "by guid", response: valid, byGuid: true, want: want},
 		{
+			name:     "last seen",
+			response: peerJSONLastSeen(guid, "123456789", "", 0, true, 0, 1700000001),
+			want: &PeerRegistration{
+				Guid: guid, Id: "123456789", Online: true, LastSeen: 1700000001,
+			},
+		},
+		{
 			name:     "disabled offline",
 			response: peerJSON(strings.Repeat("f", 32), "abc-def_1", "", 1, false, 0),
 			want: &PeerRegistration{
@@ -123,6 +134,8 @@ func TestPeerGetResponses(t *testing.T) {
 		},
 		{name: "bad status", response: peerJSON(guid, "123456789", "", 2, true, 0), wantErr: ErrPeerResponseMalformed},
 		{name: "negative created at", response: peerJSON(guid, "123456789", "", 0, true, -1), wantErr: ErrPeerResponseMalformed},
+		{name: "negative last seen", response: peerJSONLastSeen(guid, "123456789", "", 0, true, 0, -1), wantErr: ErrPeerResponseMalformed},
+		{name: "missing last seen", response: strings.Replace(valid, `,"last_seen":0`, "", 1), wantErr: ErrPeerResponseMalformed},
 		{name: "missing field", response: `{"guid":"` + guid + `"}`, wantErr: ErrPeerResponseMalformed},
 		{
 			name:     "unknown field",

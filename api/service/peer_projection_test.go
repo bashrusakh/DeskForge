@@ -27,7 +27,7 @@ func newPeerProjectionDB(t *testing.T) *gorm.DB {
 		t.Fatalf("get sqlite handle: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Peer{}); err != nil {
+	if err := db.AutoMigrate(&model.Peer{}, &model.PresenceSnapshot{}); err != nil {
 		t.Fatalf("migrate peer table: %v", err)
 	}
 	return db

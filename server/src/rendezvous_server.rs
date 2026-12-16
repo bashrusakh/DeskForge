@@ -63,6 +63,9 @@ enum Data {
     RelayServers(Arc<RelayServers>, RelayServers),
 }
 
+/// Freshness window of an in-memory registration. The API derives device
+/// presence from the same window: keep `PeerPresenceWindowSeconds` in
+/// `api/model/peer.go` equal to it.
 const REG_TIMEOUT: i32 = 30_000;
 // Match the upstream HBBS default and ceiling. The limit covers wire payload,
 // including encryption overhead, not the TCP or WebSocket frame header.
@@ -1078,6 +1081,9 @@ impl RendezvousServer {
             // A persisted Disable/Enable must reach the cached registration
             // within the bound, without a query per registration packet.
             self.pm.refresh_status_locked(&id, &mut old).await;
+            // A RegisterPeer is evidence the device is alive even when it is
+            // disabled: presence is the registration contact, not admission.
+            self.pm.touch_last_seen(&id, &mut old).await;
             let ip = socket_addr.ip();
             let ip_change = if old.socket_addr.port() != 0 {
                 ip != old.socket_addr.ip()
@@ -1977,7 +1983,7 @@ impl RendezvousServer {
 }
 
 /// One `peer-get`/`peer-list` registration item. `status`: 0 = enabled,
-/// 1 = disabled.
+/// 1 = disabled. `last_seen` is unix seconds, 0 when unknown.
 #[derive(serde_derive::Serialize)]
 struct PeerRegistrationJson {
     guid: String,
@@ -1986,6 +1992,7 @@ struct PeerRegistrationJson {
     status: i64,
     online: bool,
     created_at: i64,
+    last_seen: i64,
 }
 
 #[derive(serde_derive::Serialize)]
@@ -2023,6 +2030,7 @@ fn peer_registration_json(record: &PeerRecord, online: bool) -> PeerRegistration
         status: peer_status(record.status),
         online,
         created_at: record.created_at,
+        last_seen: record.last_seen,
     }
 }
 
@@ -2148,6 +2156,7 @@ mod tests {
             uuid: vec![0x01, 0xfe],
             status: None,
             created_at: 42,
+            last_seen: 1700000042,
         };
         let value = serde_json::to_value(peer_registration_json(&record, true)).unwrap();
         assert_eq!(value["guid"], "abababababababababababababababab");
@@ -2156,6 +2165,7 @@ mod tests {
         assert_eq!(value["status"], 0);
         assert_eq!(value["online"], true);
         assert_eq!(value["created_at"], 42);
+        assert_eq!(value["last_seen"], 1700000042);
         for secret in ["pk", "user", "note", "info"] {
             assert!(value.get(secret).is_none(), "{secret} leaked");
         }
@@ -2176,6 +2186,7 @@ mod tests {
         );
         assert_eq!(value["guid"], "");
         assert_eq!(value["created_at"], 0);
+        assert_eq!(value["last_seen"], 0);
     }
 
     struct TestServer {
@@ -2755,6 +2766,61 @@ mod tests {
             .read()
             .await
             .is_disabled());
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
+    }
+
+    #[tokio::test]
+    async fn register_peer_touches_last_seen_for_a_disabled_registration() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.16:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.server
+            .pm
+            .db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        ts.server
+            .pm
+            .db
+            .set_peer_last_seen_for_test("123456789", 0)
+            .await
+            .unwrap();
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        {
+            let mut p = peer.write().await;
+            p.status_checked = get_expired_time();
+            p.last_seen_written = get_expired_time();
+        }
+
+        ts.server.update_addr("123456789".to_owned(), addr).await;
+
+        // Presence records contact with a disabled registration; admission
+        // still refuses it.
+        assert!(peer.read().await.is_disabled());
+        assert!(
+            ts.server
+                .pm
+                .db
+                .get_peer_record("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen
+                > 0
+        );
         assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
     }
 

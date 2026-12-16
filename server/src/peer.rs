@@ -48,6 +48,10 @@ pub(crate) struct Peer {
     pub(crate) status_checked: Instant,
     pub(crate) info: PeerInfo,
     pub(crate) reg_pk: (u32, Instant), // how often register_pk
+    /// When the persisted `last_seen` was last written. The database
+    /// conditional update enforces the actual bound; this only keeps a
+    /// registration packet from running that statement every time.
+    pub(crate) last_seen_written: Instant,
 }
 
 impl Default for Peer {
@@ -62,6 +66,7 @@ impl Default for Peer {
             status_checked: get_expired_time(),
             info: Default::default(),
             reg_pk: (0, get_expired_time()),
+            last_seen_written: get_expired_time(),
         }
     }
 }
@@ -212,6 +217,37 @@ impl PeerMap {
         self.refresh_status_locked(id, &mut p).await;
     }
 
+    /// Record `last_seen` for a persisted registration at the current time.
+    /// The caller holds the peer write lock.
+    pub(crate) async fn touch_last_seen(&self, id: &str, peer: &mut Peer) -> bool {
+        self.touch_last_seen_at(id, peer, hbb_common::get_time() / 1000)
+            .await
+    }
+
+    /// Record `last_seen` for a persisted registration at `now` (unix
+    /// seconds). The database statement is conditional, so this writes at most
+    /// once per [`database::LAST_SEEN_WRITE_INTERVAL_SECONDS`] per device; the
+    /// cached instant only avoids running it per packet. Returns whether the
+    /// row was written.
+    pub(crate) async fn touch_last_seen_at(&self, id: &str, peer: &mut Peer, now: i64) -> bool {
+        if peer.guid.is_empty()
+            || peer.last_seen_written.elapsed()
+                < Duration::from_secs(database::LAST_SEEN_WRITE_INTERVAL_SECONDS as u64)
+        {
+            return false;
+        }
+        // Advance before the write so a failing database is retried at the
+        // same bounded rate instead of on every packet.
+        peer.last_seen_written = Instant::now();
+        match self.db.touch_peer_last_seen(id, now).await {
+            Ok(written) => written,
+            Err(err) => {
+                log::error!("db.touch_peer_last_seen({}) failed: {}", id, err);
+                false
+            }
+        }
+    }
+
     /// Insert a new registration for `id` and publish it in memory. The
     /// caller holds the id's registration guard, so no other registration of
     /// this id can interleave between the identity decision and this write.
@@ -241,6 +277,7 @@ impl PeerMap {
                 w.info = info;
                 w.socket_addr = addr;
                 w.last_reg_time = Instant::now();
+                self.touch_last_seen(id, w).await;
                 OK
             }
             Ok(database::InsertPeerOutcome::IdExists) => {
@@ -398,6 +435,7 @@ impl PeerMap {
                 w.status_checked = Instant::now();
                 w.info = info;
                 w.last_reg_time = Instant::now();
+                self.touch_last_seen(&id, &mut w).await;
                 OK
             }
             Ok(database::UpdatePkOutcome::NotFound) => {
@@ -1670,6 +1708,95 @@ mod tests {
         assert_map_matches_db(&pm).await;
         drop(pm);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn last_seen_is_written_on_registration_paths_and_bounded() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let stored = stored_last_seen(&pm).await;
+        assert!(stored > 0);
+
+        // The cached instant keeps a second registration from running the
+        // statement at all.
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        {
+            let mut p = peer.write().await;
+            assert!(
+                !pm.touch_last_seen_at("123456789", &mut p, stored + 31)
+                    .await
+            );
+        }
+        assert_eq!(stored_last_seen(&pm).await, stored);
+
+        // The database condition bounds the write even when the cached
+        // instant is old: inside the interval nothing is written ...
+        {
+            let mut p = peer.write().await;
+            p.last_seen_written = get_expired_time();
+            assert!(
+                !pm.touch_last_seen_at("123456789", &mut p, stored + 10)
+                    .await
+            );
+        }
+        assert_eq!(stored_last_seen(&pm).await, stored);
+        // ... and past it the row is written once.
+        {
+            let mut p = peer.write().await;
+            p.last_seen_written = get_expired_time();
+            assert!(
+                pm.touch_last_seen_at("123456789", &mut p, stored + 31)
+                    .await
+            );
+        }
+        assert_eq!(stored_last_seen(&pm).await, stored + 31);
+
+        // A placeholder has no persisted registration to touch.
+        let placeholder = pm.get_or("987654321").await;
+        {
+            let mut p = placeholder.write().await;
+            assert!(
+                !pm.touch_last_seen_at("987654321", &mut p, stored + 100)
+                    .await
+            );
+        }
+
+        // The RegisterPk update path touches as well.
+        pm.db
+            .set_peer_last_seen_for_test("123456789", 0)
+            .await
+            .unwrap();
+        {
+            let mut p = peer.write().await;
+            p.last_seen_written = get_expired_time();
+        }
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                peer.clone(),
+                "127.0.0.1:1001".parse().unwrap(),
+                uuid,
+                pk,
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert!(stored_last_seen(&pm).await > 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    async fn stored_last_seen(pm: &PeerMap) -> i64 {
+        pm.db
+            .get_peer_record("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .last_seen
     }
 
     #[tokio::test]

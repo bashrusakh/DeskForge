@@ -9,11 +9,9 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"strconv"
-	"time"
 )
 
-type Peer struct {
-}
+type Peer struct{}
 
 // Detail
 // @Tags
@@ -78,7 +76,7 @@ func (ct *Peer) Create(c *gin.Context) {
 // @Param page query int false "Page number for the peer list"
 // @Param page_size query int false "Number of peers per page"
 // @Param time_ago query int false "Last-online time offset filter"
-// @Param presence query string false "Heartbeat status: online, offline, unknown"
+// @Param presence query string false "HBBS presence state: online, offline, unknown"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
 // @Param alias query string false "Alias filter"
@@ -103,15 +101,27 @@ func (ct *Peer) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	snapshot := time.Now().Unix()
+	snapshot, err := model.PresenceSyncedAt(global.DB)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
+	now := model.PeerPresenceNow()
 	res, err := service.AllService.PeerService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
-		query.ApplyPresence(tx, snapshot)
+		// All Devices is the catalog: only matched registrations, unless an
+		// operator asks for one explicit match state to resolve rows.
+		if query.MatchState != nil {
+			tx.Where("match_state = ?", *query.MatchState)
+		} else {
+			model.PeerCatalogScope()(tx)
+		}
+		query.ApplyPresence(tx, snapshot, now)
 		if query.TimeAgo > 0 {
-			lt := snapshot - int64(query.TimeAgo)
+			lt := now - int64(query.TimeAgo)
 			tx.Where("last_online_time < ?", lt)
 		}
 		if query.TimeAgo < 0 {
-			lt := snapshot + int64(query.TimeAgo)
+			lt := now + int64(query.TimeAgo)
 			tx.Where("last_online_time > ?", lt)
 		}
 		if query.Id != "" {
@@ -135,9 +145,6 @@ func (ct *Peer) List(c *gin.Context) {
 		if query.GroupId != nil {
 			tx.Where("group_id = ?", *query.GroupId)
 		}
-		if query.MatchState != nil {
-			tx.Where("match_state = ?", *query.MatchState)
-		}
 		if query.AssignmentState != nil {
 			tx.Where("assignment_state = ?", *query.AssignmentState)
 		}
@@ -146,6 +153,9 @@ func (ct *Peer) List(c *gin.Context) {
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
+	}
+	for _, peer := range res.Peers {
+		peer.Presence = model.PeerPresenceAt(*peer, snapshot, now)
 	}
 	res.SnapshotAt = snapshot
 	res.PresenceWindowSeconds = model.PeerPresenceWindowSeconds

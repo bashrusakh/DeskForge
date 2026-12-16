@@ -313,6 +313,7 @@ func forEachPeerProjectionBatch(db *gorm.DB, visit func([]model.Peer) error) err
 		if err := db.Select(
 			"row_id", "id", "uuid", "user_id", "guid",
 			"match_state", "quarantine_reason", "assignment_state",
+			"hbbs_online", "last_hbbs_seen",
 		).
 			Where("row_id > ?", lastRowId).
 			Order("row_id ASC").

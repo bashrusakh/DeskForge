@@ -50,6 +50,7 @@ import (
 // below 295 and the migration is retried on the next start while a later
 // schema bump never reruns it. A fresh install with an empty peer table skips
 // the projection entirely.
+
 //
 // 293 widens protocol-bound credentials for authenticated encryption at rest.
 // 292 drops the unused Builder workflow_filename configuration column.
@@ -102,6 +103,7 @@ import (
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
 	DatabaseVersion                         = 298
+
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
@@ -715,7 +717,8 @@ func syncPeerProjectionOnce() {
 		global.Logger.Error("peer projection sync", "error", err)
 		return
 	}
-	// A steady state tick writes nothing; keep it out of the info log.
+	// A steady state tick performs one presence-snapshot update and no
+	// peer-row writes; keep it out of the info log.
 	if report.Created+report.Updated+report.Gone > 0 {
 		global.Logger.Info("peer projection sync", "log", report.Log)
 		return
@@ -802,6 +805,8 @@ func Migrate(version uint) error {
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},
 			&model.ProductSetting{},
+			&model.PresenceSnapshot{},
+
 		); err != nil {
 			return err
 		}

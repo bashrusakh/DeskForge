@@ -119,13 +119,18 @@ func TestPeerAdminListFiltersProjectionState(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Peer{}); err != nil {
+	if err := db.AutoMigrate(&model.Peer{}, &model.PresenceSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousServices := service.DB, service.AllService
-	t.Cleanup(func() { service.DB, service.AllService = previousDB, previousServices })
+	previousGlobalDB := global.DB
+	t.Cleanup(func() {
+		service.DB, service.AllService = previousDB, previousServices
+		global.DB = previousGlobalDB
+	})
 	service.DB = db
 	service.AllService = &service.Service{PeerService: &service.PeerService{}}
+	global.DB = db
 
 	matchedGuid := strings.Repeat("a", 32)
 	for _, peer := range []model.Peer{
@@ -144,6 +149,7 @@ func TestPeerAdminListFiltersProjectionState(t *testing.T) {
 		Guid            *string `json:"guid"`
 		MatchState      int     `json:"match_state"`
 		AssignmentState int     `json:"assignment_state"`
+		Presence        string  `json:"presence"`
 	}
 	list := func(query string) []item {
 		t.Helper()
@@ -167,18 +173,26 @@ func TestPeerAdminListFiltersProjectionState(t *testing.T) {
 		return payload.Data.List
 	}
 
-	if rows := list(""); len(rows) != 4 {
-		t.Fatalf("unfiltered rows = %d, want 4", len(rows))
+	// All Devices is the catalog: only matched registrations. Other states are
+	// reachable through an explicit match_state filter.
+	if rows := list(""); len(rows) != 2 {
+		t.Fatalf("unfiltered rows = %d, want the 2 matched registrations", len(rows))
 	}
 	if rows := list("match_state=2"); len(rows) != 2 {
 		t.Fatalf("quarantined rows = %d, want 2", len(rows))
 	}
-	if rows := list("assignment_state=1"); len(rows) != 2 {
-		t.Fatalf("unverified rows = %d, want 2", len(rows))
+	if rows := list("assignment_state=1"); len(rows) != 1 || rows[0].Id != "1" {
+		t.Fatalf("unverified catalog rows = %+v, want only the matched peer", rows)
+	}
+	if rows := list("match_state=2&assignment_state=1"); len(rows) != 1 || rows[0].Id != "2" {
+		t.Fatalf("explicit quarantined unverified rows = %+v, want the quarantined peer", rows)
 	}
 	rows := list("match_state=1&assignment_state=1")
 	if len(rows) != 1 || rows[0].Id != "1" || rows[0].Guid == nil || *rows[0].Guid != matchedGuid ||
 		rows[0].MatchState != model.PeerMatchStateMatched || rows[0].AssignmentState != model.PeerAssignmentStateUnverified {
 		t.Fatalf("combined filter rows = %+v, want the matched unverified peer with projection fields", rows)
+	}
+	if rows[0].Presence != model.PeerPresenceUnknown {
+		t.Fatalf("presence = %q, want unknown without an HBBS snapshot", rows[0].Presence)
 	}
 }

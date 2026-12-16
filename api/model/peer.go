@@ -15,8 +15,19 @@ type Peer struct {
 	LastOnlineTime int64  `json:"last_online_time"  gorm:"default:0;not null;"`
 	LastOnlineIp   string `json:"last_online_ip"  gorm:"default:'';not null;"`
 	LastSysinfoAt  int64  `json:"last_sysinfo_at" gorm:"default:0;not null"`
-	GroupId        uint   `json:"group_id"  gorm:"default:0;not null;index"`
-	Alias          string `json:"alias" gorm:"default:'';not null;index"`
+	// HbbsOnline is the registration's online state in the last complete
+	// HBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it
+	// is the device presence (see PeerPresenceAt), never API HTTP activity.
+	HbbsOnline bool `json:"hbbs_online" gorm:"default:false;not null"`
+	// LastHbbsSeen is the HBBS registration last_seen (unix seconds): when
+	// HBBS last accepted a registration from the device, 0 when unknown or
+	// gone. It is a derived diagnostic, not the freshness source.
+	LastHbbsSeen int64 `json:"last_hbbs_seen" gorm:"default:0;not null"`
+	// Presence is the computed presence state of this row at the list
+	// snapshot. It is not persisted; see the PeerPresence* values.
+	Presence string `json:"presence,omitempty" gorm:"-"`
+	GroupId  uint   `json:"group_id"  gorm:"default:0;not null;index"`
+	Alias    string `json:"alias" gorm:"default:'';not null;index"`
 
 	// Guid is the derived HBBS registration GUID in canonical 32-character
 	// lower-case hex. It stays NULL until the projection reconciles the row.
@@ -79,13 +90,16 @@ const (
 	PeerAssignmentStateVerified = 2
 )
 
-// PeerPresenceWindowSeconds matches the device directory's existing
-// 60-second last-seen threshold, not the dashboard's five-minute metric.
-const PeerPresenceWindowSeconds int64 = 60
+// PeerPresenceWindowSeconds is the single presence freshness window: the HBBS
+// registration timeout. A presence snapshot at least this old is unknown, so a
+// registration reported online stays online at most this long past the
+// snapshot. It does not describe API HTTP activity (last_online_time) or
+// inventory reports (last_sysinfo_at); those are separate diagnostics.
+const PeerPresenceWindowSeconds int64 = 30
 
 type PeerList struct {
 	Peers []*Peer `json:"list"`
 	Pagination
-	SnapshotAt int64 `json:"snapshot_at,omitempty"`
+	SnapshotAt            int64 `json:"snapshot_at,omitempty"`
 	PresenceWindowSeconds int64 `json:"presence_window_seconds,omitempty"`
 }
