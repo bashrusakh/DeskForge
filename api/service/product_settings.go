@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm/clause"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 // RuntimeProductSettings is initialized once, before the HTTP server starts.
@@ -26,6 +27,7 @@ var RuntimeProductSettings *ProductSettings
 type productField struct {
 	name, env, group string
 	standaloneLocked bool
+	secret bool
 	get func(*config.Config) any
 	set func(*config.Config, json.RawMessage) error
 }
@@ -135,8 +137,8 @@ func gatewayField() productField {
 }
 
 // Native policies remain in ServerCmdState; OAuth providers retain their
-// existing storage. LDAP credentials are not part of this nonsecret catalog.
-var productCatalog = []productField{
+// existing storage. LDAP credentials use encrypted, write-only catalog entries.
+var productCatalog = append([]productField{
 	field("admin.title", "RUSTDESK_API_ADMIN_TITLE", "general", false, func(c *config.Config) *string { return &c.Admin.Title }, plainText(256, false)),
 	field("app.web-client", "RUSTDESK_API_APP_WEB_CLIENT", "general", false, func(c *config.Config) *int { return &c.App.WebClient }, intRange(0, 1)),
 	field("rustdesk.id-server", "RUSTDESK_API_RUSTDESK_ID_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.IdServer }, endpoint(false)),
@@ -155,7 +157,7 @@ var productCatalog = []productField{
 	field("proxy.enable", "RUSTDESK_API_PROXY_ENABLE", "integration", false, func(c *config.Config) *bool { return &c.Proxy.Enable }, nil),
 	field("proxy.host", "RUSTDESK_API_PROXY_HOST", "integration", false, func(c *config.Config) *string { return &c.Proxy.Host }, endpoint(true, "http", "https", "socks5", "socks5h")),
 	field("rustdesk.public-api-server", "RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER", "builder", true, func(c *config.Config) *string { return &c.Rustdesk.PublicApiServer }, endpoint(true, "http", "https")),
-}
+}, ldapProductFields()...)
 
 type ProductSettingStatus struct {
 	Name string `json:"name"`
@@ -170,6 +172,7 @@ type ProductSettingStatus struct {
 	Saved bool `json:"saved"`
 	Locked bool `json:"locked"`
 	Redacted bool `json:"redacted"`
+	Secret bool `json:"secret"`
 	Pending bool `json:"pending"`
 }
 
@@ -221,7 +224,7 @@ func validateProductConnection(c config.Config, sources map[string]string) error
 	if c.Proxy.Enable && c.Proxy.Host == "" && (sources["proxy.enable"] == "override" || sources["proxy.host"] == "override") {
 		return errors.New("enabled outgoing proxy requires an address")
 	}
-	return nil
+	return validateProductLDAP(c.Ldap, sources)
 }
 
 func findProductField(name string) (productField, bool) {
@@ -247,6 +250,14 @@ func (s *ProductSettings) resolveWithDB(db *gorm.DB) (config.Config, map[string]
 	for _, f := range productCatalog {
 		sources[f.name] = s.sources[f.name]
 		if raw, ok := values[f.name]; ok && !s.isLocked(f) {
+			if f.secret {
+				if !utils.IsEncryptedSecret(raw) {
+					return config.Config{}, nil, nil, fmt.Errorf("unencrypted stored product setting %s", f.name)
+				}
+				decrypted, err := utils.DecryptSecret(raw)
+				if err != nil { return config.Config{}, nil, nil, fmt.Errorf("cannot decrypt product setting %s", f.name) }
+				raw = decrypted
+			}
 			if err := f.set(&resolved, json.RawMessage(raw)); err != nil {
 				return config.Config{}, nil, nil, fmt.Errorf("invalid stored product setting %s: %w", f.name, err)
 			}
@@ -279,12 +290,13 @@ func (s *ProductSettings) Status() ([]ProductSettingStatus, error) {
 		redacted := s.redact(f)
 		pending := active != next || s.activeSources[f.name] != sources[f.name]
 		if redacted { active, next, fallback = nil, nil, nil }
+		if f.secret { active, next, fallback = active != "", next != "", fallback != "" }
 		out = append(out, ProductSettingStatus{
 			Name: f.name, Group: f.group, Environment: f.env,
 			Value: active, Source: s.activeSources[f.name],
 			Fallback: fallback, FallbackSource: s.sources[f.name],
 			Desired: next, DesiredSource: sources[f.name], Saved: hasSaved,
-			Locked: s.isLocked(f), Redacted: redacted,
+			Locked: s.isLocked(f), Redacted: redacted, Secret: f.secret,
 			Pending: pending,
 		})
 	}
@@ -292,7 +304,7 @@ func (s *ProductSettings) Status() ([]ProductSettingStatus, error) {
 }
 
 // Save validates and canonicalizes a single explicit override. The guarded
-// HTTP mutation/audit flow will call this boundary; it is not exposed yet.
+// HTTP mutation/audit flow uses the transaction-aware boundary below.
 func (s *ProductSettings) Save(name string, value json.RawMessage) error {
 	return s.saveWithDB(s.db, name, value)
 }
@@ -305,7 +317,12 @@ func (s *ProductSettings) saveWithDB(db *gorm.DB, name string, value json.RawMes
 	if err := f.set(&next, value); err != nil { return err }
 	canonical, err := json.Marshal(f.get(&next))
 	if err != nil { return err }
-	row := model.ProductSetting{Name: name, Value: string(canonical)}
+	stored := string(canonical)
+	if f.secret {
+		stored, err = utils.EncryptSecret(stored)
+		if err != nil { return fmt.Errorf("cannot encrypt product setting %s: %w", name, err) }
+	}
+	row := model.ProductSetting{Name: name, Value: stored}
 	return db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"})}).Create(&row).Error
 }
 
