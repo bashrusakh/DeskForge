@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RemoteCanvas from './RemoteCanvas.vue'
 import SessionToolbar from './SessionToolbar.vue'
+import QualityMonitor from './QualityMonitor.vue'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
 import { useI18n } from '../i18n'
@@ -234,6 +235,7 @@ onBeforeUnmount(() => {
     <p v-else-if="focused && !store.msgbox" class="session-shell__escape-hint">
       {{ t('EscapeReleasesKeyboard') }}
     </p>
+    <QualityMonitor v-if="store.showQualityMonitor" />
     <SessionToolbar :container="shellEl" />
   </div>
 </template>

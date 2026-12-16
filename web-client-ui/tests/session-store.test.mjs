@@ -260,3 +260,21 @@ test('local cursor moves retain a position without requiring a peer echo', () =>
   assert.equal(store.cursorPositionKnown, false)
   assert.equal(store.cursorPositionLocal, false)
 })
+
+
+test('quality statistics and codec capabilities reset with the session', () => {
+  const { store, sink } = setup()
+  store.beginConnect('123456')
+  store.showQualityMonitor = true
+  sink.emit({ name: 'available_codecs', payload: ['av1', 'vp9'] })
+  const quality = { codec: 'av1', decodedFps: 25, videoKbps: 1200, delayMs: 40, targetKbps: 2000 }
+  sink.emit({ name: 'quality_status', payload: quality })
+  assert.deepEqual(store.qualityStatus, quality)
+  assert.deepEqual(store.availableCodecs, ['av1', 'vp9'])
+  store.beginConnect('123456')
+  assert.equal(store.qualityStatus, null)
+  assert.deepEqual(store.availableCodecs, ['vp9'])
+  assert.equal(store.showQualityMonitor, true)
+  store.closeSession()
+  assert.equal(store.qualityStatus, null)
+})
