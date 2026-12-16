@@ -14,7 +14,8 @@ npm run dev     # local dev server
 npm run build   # production build → dist/, served by the Go API at /admin/
 ```
 
-The dev server proxies API calls to the Go backend; see `vite.config.js` for the proxy target.
+The dev server proxies API calls and both Swagger URL prefixes to the Go backend;
+see `vite.config.js` for the proxy target.
 
 The API documentation menu links to the API's own Swagger pages rather than
 embedding another UI. See [Deployment](../docs/DEPLOYMENT.md#interactive-api-documentation)
