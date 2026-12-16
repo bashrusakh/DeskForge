@@ -397,6 +397,7 @@ func TestDatabaseAutoUpdateRemovesRetiredWorkflowFilename(t *testing.T) {
 		{"from-288-already-absent", 288, false},
 		{"from-289-legacy-column", 289, true},
 		{"from-290-legacy-column", 290, true},
+		{"from-291-legacy-column", 291, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var db *gorm.DB
@@ -676,11 +677,11 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 		global.Logger, global.Config.App.RequireAdminMFA = oldLogger, oldPolicy
 	})
 	for _, tc := range []struct {
-		name string
-		required bool
-		key string
+		name          string
+		required      bool
+		key           string
 		policyWarning bool
-		keyWarning bool
+		keyWarning    bool
 	}{
 		{"fresh default", false, "", true, true},
 		{"optional with key", false, "test-secret", true, false},
@@ -694,8 +695,8 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 			global.Logger.SetOutput(&output)
 			global.Logger.SetFormatter(&nested.Formatter{
 				TimestampFormat: "[2006-01-02 15:04:05]",
-				NoColors: true,
-				NoFieldsColors: true,
+				NoColors:        true,
+				NoFieldsColors:  true,
 			})
 			global.Config.App.RequireAdminMFA = tc.required
 			logMFAPolicy()

@@ -5,10 +5,8 @@ import (
 	ut "github.com/go-playground/universal-translator"
 	"github.com/go-playground/validator/v10"
 	"rustdesk-server/api/config"
-	"rustdesk-server/api/lib/cache"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
-	"rustdesk-server/api/lib/upload"
 	"rustdesk-server/api/utils"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/sirupsen/logrus"
@@ -22,7 +20,6 @@ var (
 	ConfigPath string = ""
 	Config     config.Config
 	Viper      *viper.Viper
-	Cache      cache.Handler
 	Validator  struct {
 		Validate    *validator.Validate
 		UT          *ut.UniversalTranslator
@@ -30,7 +27,6 @@ var (
 		ValidStruct func(*gin.Context, interface{}) []string
 		ValidVar    func(ctx *gin.Context, field interface{}, tag string) []string
 	}
-	Oss          *upload.Oss
 	Jwt          *jwt.Jwt
 	Lock         lock.Locker
 	Localizer    func(lang string) *i18n.Localizer

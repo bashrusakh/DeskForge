@@ -5,7 +5,7 @@ Notable project changes, not release notes. The complete earlier history remains
 ## 2026-12-17
 
 - Removed obsolete Client Builder configuration and server-side payload decoding
-  contracts. Schema 291 drops the unused `workflow_filename` column while
+  contracts. Schema 292 drops the unused `workflow_filename` column while
   preserving workflow approval and build provenance. The DFP1 dispatch format
   remains unchanged.
 

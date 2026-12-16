@@ -57,6 +57,9 @@ func TestLDAPProductValidation(t *testing.T) {
 	if err := validateProductLDAP(cfg,sources); err == nil { t.Fatal("plaintext LDAP accepted") }
 	cfg.Url = "ldaps://ldap.example.org"
 	if err := validateProductLDAP(cfg,sources); err != nil { t.Fatal(err) }
+	cfg.TlsSkipVerify = nil
+	if err := validateProductLDAP(cfg, sources); err != nil { t.Fatal("default verification rejected", err) }
+	cfg.TlsSkipVerify = &skip
 	skip = true
 	if err := validateProductLDAP(cfg,sources); err == nil { t.Fatal("unverified TLS accepted") }
 	skip = false
