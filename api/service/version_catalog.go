@@ -384,23 +384,6 @@ func applyWorkflowIdentity(entries []AvailableVersion, identity WorkflowExecutio
 	return entries
 }
 
-// ResolveVersion resolves only a display version from the current configured
-// repository. The caller persists the returned identity before dispatch.
-func (s *GithubBuildConfigService) ResolveVersion(ctx context.Context, displayVersion string) (VersionIdentity, error) {
-	if !utils.ValidateBuildVersion(displayVersion) {
-		return VersionIdentity{}, &ClientValidationError{Err: errors.New("invalid display version")}
-	}
-	gcfg, err := s.Get()
-	if err != nil {
-		return VersionIdentity{}, fmt.Errorf("get GitHub build config: %w", err)
-	}
-	workflowIdentity, err := s.resolveWorkflowExecution(ctx, gcfg)
-	if err != nil {
-		return VersionIdentity{}, err
-	}
-	return s.resolveVersionWithConfig(ctx, gcfg, displayVersion, workflowIdentity)
-}
-
 func (s *GithubBuildConfigService) resolveVersionWithConfig(ctx context.Context, gcfg *model.GithubBuildConfig, displayVersion string, workflowIdentity WorkflowExecutionIdentity) (VersionIdentity, error) {
 	if !utils.ValidateBuildVersion(displayVersion) {
 		return VersionIdentity{}, &ClientValidationError{Err: errors.New("invalid display version")}

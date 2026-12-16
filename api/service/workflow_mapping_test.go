@@ -1274,7 +1274,7 @@ func TestWorkflowDispatchTagSelectorRejectsNonTagSelectors(t *testing.T) {
 	}
 }
 
-func TestApproveWorkflowRefUsesClosedDomainAndOptionalEffectiveSelector(t *testing.T) {
+func TestApproveWorkflowTagUsesProviderLabelAndPersistsApproval(t *testing.T) {
 	db, sqlDB := newGithubConfigTestDB(t)
 	previousDB := DB
 	DB = db
@@ -1306,9 +1306,6 @@ func TestApproveWorkflowRefUsesClosedDomainAndOptionalEffectiveSelector(t *testi
 		}
 	}))
 	svc := &GithubBuildConfigService{}
-	if _, err := svc.ApproveWorkflowRef(""); err == nil {
-		t.Fatal("ApproveWorkflowRef(\"\") accepted mutable/default selector")
-	}
 	approved, err := svc.ApproveWorkflowTag("workflow-v1")
 	if err != nil {
 		t.Fatalf("ApproveWorkflowTag() error = %v", err)
@@ -1320,22 +1317,22 @@ func TestApproveWorkflowRefUsesClosedDomainAndOptionalEffectiveSelector(t *testi
 	if err := db.Model(&model.GithubBuildConfig{}).Where("id = 1").Updates(map[string]any{"workflow_ref_approved": false}).Error; err != nil {
 		t.Fatalf("reset approval: %v", err)
 	}
-	approved, err = svc.ApproveWorkflowRef("refs/tags/workflow-v1")
+	approved, err = svc.ApproveWorkflowTag("workflow-v1")
 	if err != nil {
-		t.Fatalf("ApproveWorkflowRef(tag) error = %v", err)
+		t.Fatalf("ApproveWorkflowTag() reapproval error = %v", err)
 	}
 	if approved.Branch != "refs/tags/workflow-v1" || !approved.WorkflowRefApproved {
 		t.Fatalf("tag approval = %#v, want approved tag selector", approved)
 	}
 
-	for _, selector := range []string{"main", strings.Repeat("a", 40), "refs/heads/main", "refs/tags/" + strings.Repeat("b", 40)} {
+	for _, selector := range []string{"", strings.Repeat("a", 40), "refs/tags/workflow-v1", "refs/tags/" + strings.Repeat("b", 40)} {
 		t.Run(selector, func(t *testing.T) {
-			if _, err := svc.ApproveWorkflowRef(selector); err == nil {
-				t.Fatalf("ApproveWorkflowRef(%q) error = nil, want closed-domain rejection", selector)
+			if _, err := svc.ApproveWorkflowTag(selector); err == nil {
+				t.Fatalf("ApproveWorkflowTag(%q) error = nil, want closed-domain rejection", selector)
 			} else {
 				var approvalErr *WorkflowRefApprovalError
 				if !errors.As(err, &approvalErr) {
-					t.Fatalf("ApproveWorkflowRef(%q) error = %T %v, want WorkflowRefApprovalError", selector, err, err)
+					t.Fatalf("ApproveWorkflowTag(%q) error = %T %v, want WorkflowRefApprovalError", selector, err, err)
 				}
 			}
 		})
@@ -1382,7 +1379,7 @@ func TestApproveWorkflowRefPreservesLegacyPlaintextSecretsWithoutEncryptionKey(t
 
 	approved, err := (&GithubBuildConfigService{}).ApproveWorkflowTag("workflow-v1")
 	if err != nil {
-		t.Fatalf("ApproveWorkflowRef() legacy error = %v", err)
+		t.Fatalf("ApproveWorkflowTag() legacy error = %v", err)
 	}
 	if approved.Branch != "refs/tags/workflow-v1" || !approved.WorkflowRefApproved {
 		t.Fatalf("legacy approval = %#v, want approved tag selector", approved)
@@ -1436,7 +1433,7 @@ func TestApproveWorkflowRefPreservesNewEncryptedSecrets(t *testing.T) {
 	}
 
 	if _, err := (&GithubBuildConfigService{}).ApproveWorkflowTag("workflow-v1"); err != nil {
-		t.Fatalf("ApproveWorkflowRef() encrypted error = %v", err)
+		t.Fatalf("ApproveWorkflowTag() encrypted error = %v", err)
 	}
 	if gotToken, gotPayloadKey := rawGithubConfigSecrets(t, db); gotToken != rawToken || gotPayloadKey != rawPayloadKey {
 		t.Fatalf("encrypted secrets were reserialized during approval: token preserved=%v payload key preserved=%v", gotToken == rawToken, gotPayloadKey == rawPayloadKey)

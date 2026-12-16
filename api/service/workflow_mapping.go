@@ -178,16 +178,6 @@ func (s *GithubBuildConfigService) ApproveWorkflowTag(tag string) (*model.Github
 	return config, nil
 }
 
-// ApproveWorkflowRef is retained as an internal compatibility wrapper for
-// callers that already hold the full provider selector. HTTP clients use the
-// label-only ApproveWorkflowTag contract instead.
-func (s *GithubBuildConfigService) ApproveWorkflowRef(selector string) (*model.GithubBuildConfig, error) {
-	if !strings.HasPrefix(strings.TrimSpace(selector), "refs/tags/") {
-		return nil, &WorkflowRefApprovalError{Reason: "only provider-derived tag selectors may be approved"}
-	}
-	return s.ApproveWorkflowTag(strings.TrimPrefix(strings.TrimSpace(selector), "refs/tags/"))
-}
-
 // workflowDispatchTagSelector converts the approved fully-qualified tag ref to
 // the short selector required by GitHub's workflow_dispatch REST contract.
 // GitHub does not accept a raw commit SHA here. Production dispatch therefore

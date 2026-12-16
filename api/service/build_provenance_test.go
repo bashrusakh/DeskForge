@@ -210,10 +210,11 @@ func TestCatalogResolvedIdentityDispatchesAndRejectsMismatchedRepo(t *testing.T)
 		return githubResponse(http.StatusOK, `{"ref":"refs/tags/1.4.8","object":{"sha":"`+buildRef+`","type":"commit"}}`, nil), nil
 	}))
 
-	identity, err := (&GithubBuildConfigService{}).ResolveVersion(context.Background(), "1.4.8")
-	if err != nil {
-		t.Fatalf("ResolveVersion() error = %v", err)
+	entries, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+	if err != nil || len(entries) != 1 || entries[0].DisplayVersion != "1.4.8" {
+		t.Fatalf("GetAvailableVersions() = %#v, %v; want version 1.4.8", entries, err)
 	}
+	identity := entries[0].VersionIdentity
 	build := &model.CustomBuild{
 		Status:     model.CustomBuildStatusPending,
 		Platform:   "windows",
