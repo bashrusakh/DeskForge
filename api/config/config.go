@@ -24,7 +24,6 @@ type App struct {
 	RequireAdminMFA  bool          `mapstructure:"require-admin-mfa"`
 	CaptchaThreshold int           `mapstructure:"captcha-threshold"`
 	BanThreshold     int           `mapstructure:"ban-threshold"`
-	ApiBase          string        `mapstructure:"api-base"`
 	// DownloadKeyTTL — время жизни capability-ссылки на скачивание билда
 	// <=0 => дефолт 7 дней (см. CustomBuild.Create).
 	DownloadKeyTTL time.Duration `mapstructure:"download-key-ttl"`

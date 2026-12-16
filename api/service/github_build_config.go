@@ -55,8 +55,7 @@ func (s *GithubBuildConfigService) Get() (*model.GithubBuildConfig, error) {
 }
 
 // Save обновляет только глобальную конфигурацию, разрешённую оператору:
-// repository, PAT и payload key. Legacy workflow/ref columns remain untouched;
-// Branch is read only as the pre-existing execution-ref configuration.
+// repository, PAT и payload key. Branch remains the execution-ref configuration.
 func (s *GithubBuildConfigService) Save(in *model.GithubBuildConfig) error {
 	if in == nil {
 		return errors.New("GitHub build config is missing")
@@ -133,7 +132,6 @@ func updateGithubBuildConfigMetadata(id uint, expectedRepo string, updates map[s
 }
 
 // GeneratePayloadKey — 32 случайных байта → base64-URL без padding (≈43 char).
-// Совместимо с тем, как ключ был выпущен в PowerShell на этапе (5).
 func (s *GithubBuildConfigService) GeneratePayloadKey() (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -148,8 +146,6 @@ const (
 	payloadMACSize           = sha256.Size
 	payloadPBKDF2Iterations  = 100000
 	payloadDerivedKeySize    = 32 + aes.BlockSize + sha256.Size
-	legacyPayloadSaltSize    = 8
-	legacyPayloadPBKDF2Iters = 10000
 )
 
 // EncryptPayload emits a versioned encrypt-then-MAC envelope. The AES-CBC
@@ -199,73 +195,6 @@ func (s *GithubBuildConfigService) EncryptPayload(passphrase string, data map[st
 	out.Write(signed.Bytes())
 	out.Write(tag.Sum(nil))
 	return base64.StdEncoding.EncodeToString(out.Bytes()), nil
-}
-
-// DecryptPayload verifies and decrypts a new DFP1 envelope. Salted__ payloads
-// are retained only as a clearly distinguishable legacy compatibility path;
-// new payloads never fall back to unauthenticated CBC after a MAC failure.
-func (s *GithubBuildConfigService) DecryptPayload(passphrase, encoded string) (map[string]any, error) {
-	if passphrase == "" {
-		return nil, errors.New("encryption passphrase is empty")
-	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, errors.New("encrypted payload has invalid base64")
-	}
-	var plain []byte
-	switch {
-	case len(raw) >= len(payloadEnvelopeMagic) && string(raw[:len(payloadEnvelopeMagic)]) == payloadEnvelopeMagic:
-		if len(raw) <= len(payloadEnvelopeMagic)+payloadSaltSize+payloadMACSize {
-			return nil, errors.New("encrypted payload envelope is truncated")
-		}
-		ciphertextEnd := len(raw) - payloadMACSize
-		ciphertext := raw[len(payloadEnvelopeMagic)+payloadSaltSize : ciphertextEnd]
-		if len(ciphertext) == 0 || len(ciphertext)%aes.BlockSize != 0 {
-			return nil, errors.New("encrypted payload ciphertext is invalid")
-		}
-		derived := pbkdf2.Key([]byte(passphrase), raw[len(payloadEnvelopeMagic):len(payloadEnvelopeMagic)+payloadSaltSize], payloadPBKDF2Iterations, payloadDerivedKeySize, sha256.New)
-		mac := hmac.New(sha256.New, derived[48:])
-		_, _ = mac.Write(raw[:ciphertextEnd])
-		if !hmac.Equal(mac.Sum(nil), raw[ciphertextEnd:]) {
-			return nil, errors.New("encrypted payload authentication failed")
-		}
-		plain, err = decryptPayloadCBC(derived[:32], derived[32:48], ciphertext)
-	case len(raw) >= len("Salted__")+legacyPayloadSaltSize && string(raw[:len("Salted__")]) == "Salted__":
-		derived := pbkdf2.Key([]byte(passphrase), raw[len("Salted__"):len("Salted__")+legacyPayloadSaltSize], legacyPayloadPBKDF2Iters, 48, sha256.New)
-		plain, err = decryptPayloadCBC(derived[:32], derived[32:48], raw[len("Salted__")+legacyPayloadSaltSize:])
-	default:
-		return nil, errors.New("encrypted payload envelope version is unsupported")
-	}
-	if err != nil {
-		return nil, err
-	}
-	var data map[string]any
-	if err := json.Unmarshal(plain, &data); err != nil {
-		return nil, fmt.Errorf("decode encrypted payload JSON: %w", err)
-	}
-	return data, nil
-}
-
-func decryptPayloadCBC(key, iv, ciphertext []byte) ([]byte, error) {
-	if len(ciphertext) == 0 || len(ciphertext)%aes.BlockSize != 0 {
-		return nil, errors.New("encrypted payload ciphertext is invalid")
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	plain := make([]byte, len(ciphertext))
-	cipher.NewCBCDecrypter(block, iv).CryptBlocks(plain, ciphertext)
-	padding := int(plain[len(plain)-1])
-	if padding == 0 || padding > aes.BlockSize || padding > len(plain) {
-		return nil, errors.New("encrypted payload padding is invalid")
-	}
-	for _, value := range plain[len(plain)-padding:] {
-		if int(value) != padding {
-			return nil, errors.New("encrypted payload padding is invalid")
-		}
-	}
-	return plain[:len(plain)-padding], nil
 }
 
 // --- GitHub REST API helpers ---
@@ -1196,15 +1125,6 @@ func (s *GithubBuildConfigService) RunStatusDetails(ctx context.Context, c *mode
 		return GithubRunStatusDetails{}, &GithubContractError{Operation: "run status", Cause: errors.New("head_sha must be 40-64 hexadecimal characters")}
 	}
 	return GithubRunStatusDetails{Status: data.Status, Conclusion: data.Conclusion, SourceSHA: data.HeadSHA}, nil
-}
-
-// RunStatus preserves the existing status-only caller contract.
-func (s *GithubBuildConfigService) RunStatus(ctx context.Context, c *model.GithubBuildConfig, runId int64) (status, conclusion string, err error) {
-	details, err := s.RunStatusDetails(ctx, c, runId)
-	if err != nil {
-		return "", "", err
-	}
-	return details.Status, details.Conclusion, nil
 }
 
 func (s *GithubBuildConfigService) listRunArtifacts(ctx context.Context, c *model.GithubBuildConfig, runId int64) ([]githubArtifactMetadata, error) {

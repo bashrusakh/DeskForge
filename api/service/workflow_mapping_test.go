@@ -1678,23 +1678,32 @@ func TestGithubBuildConfigSafeAndSaveExposeOnlyProviderContract(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
+	// Existing installations may retain the retired column. AutoMigrate must
+	// leave it intact and normal config saves must not read or overwrite it.
+	if err := db.Exec("ALTER TABLE github_build_configs ADD COLUMN workflow_filename varchar(128) NOT NULL DEFAULT ''").Error; err != nil {
+		t.Fatalf("add legacy column: %v", err)
+	}
 	stored := &model.GithubBuildConfig{
-		IdModel:          model.IdModel{Id: 1},
-		Repo:             "owner/old",
-		WorkflowFilename: "legacy.yml",
-		Branch:           "legacy-ref",
-		Token:            "old-token",
-		PayloadKey:       "old-key",
+		IdModel:    model.IdModel{Id: 1},
+		Repo:       "owner/old",
+		Branch:     "legacy-ref",
+		Token:      "old-token",
+		PayloadKey: "old-key",
 	}
 	if err := db.Create(stored).Error; err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
+	if err := db.Exec("UPDATE github_build_configs SET workflow_filename = ? WHERE id = ?", "legacy.yml", 1).Error; err != nil {
+		t.Fatalf("seed legacy column: %v", err)
+	}
+	if err := db.AutoMigrate(&model.GithubBuildConfig{}); err != nil {
+		t.Fatalf("migrate existing config: %v", err)
+	}
 	if err := (&GithubBuildConfigService{}).Save(&model.GithubBuildConfig{
-		Repo:             "owner/new",
-		WorkflowFilename: "attacker.yml",
-		Branch:           "attacker-ref",
-		Token:            "new-token",
-		PayloadKey:       "new-key",
+		Repo:       "owner/new",
+		Branch:     "attacker-ref",
+		Token:      "new-token",
+		PayloadKey: "new-key",
 	}); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
@@ -1706,8 +1715,15 @@ func TestGithubBuildConfigSafeAndSaveExposeOnlyProviderContract(t *testing.T) {
 	if loaded.Repo != "owner/new" || loaded.Token != "new-token" || loaded.PayloadKey != "new-key" {
 		t.Fatalf("saved provider contract = %#v", loaded)
 	}
-	if loaded.WorkflowFilename != "legacy.yml" || loaded.Branch != "legacy-ref" {
-		t.Fatalf("legacy workflow/ref columns were rewritten: %#v", loaded)
+	if loaded.Branch != "legacy-ref" {
+		t.Fatalf("workflow selector was rewritten: %q", loaded.Branch)
+	}
+	var legacyFilename string
+	if err := db.Table("github_build_configs").Select("workflow_filename").Where("id = ?", 1).Scan(&legacyFilename).Error; err != nil {
+		t.Fatalf("read retained legacy column: %v", err)
+	}
+	if legacyFilename != "legacy.yml" {
+		t.Fatalf("legacy workflow column was rewritten: %q", legacyFilename)
 	}
 
 	encoded, err := json.Marshal(loaded.Safe())

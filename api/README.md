@@ -222,6 +222,8 @@ malformed JSON or `confirm != true` keeps the legacy HTTP 200 error envelope.
 
 Dispatch sends only `ref` and required `inputs`. It uses GitHub API `2026-03-10`
 for the HTTP 200 run-details response; other requests use `2022-11-28`.
+The dispatch payload uses authenticated DFP1 only; decryption belongs to the
+client workflow. There is no server-side payload callback or legacy envelope decoder.
 Run identity comes from the response, not list order. Provider dispatch can
 succeed while the local `pending → building` write fails; the two are not atomic.
 
@@ -234,6 +236,11 @@ required fine-grained PAT permissions.
 
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Existing Builder databases may still contain the unused `workflow_filename` column.
+It is not mapped by the application; startup does not drop it or rewrite build history.
+The persisted `branch` selector and build provenance remain in use. The retired
+`app.api-base` YAML setting is ignored; branding asset URLs use the public API origin.
 
 The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
 Resolve duplicate preset owner/name rows and OAuth identities before migration;

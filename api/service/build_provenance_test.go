@@ -596,9 +596,9 @@ func TestLegacyMutableWorkflowRefFailsClosed(t *testing.T) {
 
 func TestGithubConfigFromProvenanceIgnoresMutableGlobalIdentity(t *testing.T) {
 	provenance := testBuildProvenance(303, "owner/repo-a", "workflow-a.yml", "ref-a", "artifact-a")
-	globalConfig := &model.GithubBuildConfig{Repo: "owner/repo-b", WorkflowFilename: "workflow-b.yml", Branch: "ref-b", Token: "new-token"}
+	globalConfig := &model.GithubBuildConfig{Repo: "owner/repo-b", Branch: "ref-b", Token: "new-token"}
 	requestConfig := GithubConfigFromProvenance(provenance, globalConfig.Token)
-	if requestConfig.Repo != provenance.GithubRepo || requestConfig.WorkflowFilename != "" || requestConfig.Branch != provenance.WorkflowRef {
+	if requestConfig.Repo != provenance.GithubRepo || requestConfig.Branch != provenance.WorkflowRef {
 		t.Fatalf("request config = %#v, want stored repository and workflow selector identity", requestConfig)
 	}
 	if requestConfig.Token != globalConfig.Token {
@@ -608,7 +608,7 @@ func TestGithubConfigFromProvenanceIgnoresMutableGlobalIdentity(t *testing.T) {
 
 func TestStoredProvenanceTargetsOriginalRepoAndArtifactAfterConfigMutation(t *testing.T) {
 	provenance := testBuildProvenance(404, "owner/repo-a", "workflow-a.yml", "ref-a", "artifact-a")
-	mutableGlobalConfig := &model.GithubBuildConfig{Repo: "owner/repo-b", WorkflowFilename: "workflow-b.yml", Branch: "ref-b", Token: "current-token"}
+	mutableGlobalConfig := &model.GithubBuildConfig{Repo: "owner/repo-b", Branch: "ref-b", Token: "current-token"}
 	requestConfig := GithubConfigFromProvenance(provenance, mutableGlobalConfig.Token)
 	artifactPayload := serviceArtifactZip(t, "artifact-a-bytes")
 	var requestedArtifact string
@@ -647,7 +647,7 @@ func TestStoredProvenanceTargetsOriginalRepoAndArtifactAfterConfigMutation(t *te
 func TestStoredArtifactIDSkipsNameFallbackAfterConfigMutation(t *testing.T) {
 	provenance := testBuildProvenance(505, "owner/repo-a", "workflow-a.yml", "ref-a", "artifact-a")
 	provenance.GithubArtifactID = 909
-	mutableGlobalConfig := &model.GithubBuildConfig{Repo: "owner/repo-b", WorkflowFilename: "workflow-b.yml", Branch: "ref-b", Token: "current-token"}
+	mutableGlobalConfig := &model.GithubBuildConfig{Repo: "owner/repo-b", Branch: "ref-b", Token: "current-token"}
 	requestConfig := GithubConfigFromProvenance(provenance, mutableGlobalConfig.Token)
 	artifactPayload := serviceArtifactZip(t, "stored-artifact")
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
