@@ -1,3 +1,23 @@
+// The API classifies presence from the last HBBS registration snapshot and
+// returns it on each row. The UI only maps that value: it never infers
+// transport presence from HTTP activity (last_online_time) or a local window.
+const presenceValues = ['online', 'offline', 'unknown']
+
+export function peerPresenceValue(value) {
+  return presenceValues.includes(value) ? value : 'unknown'
+}
+
+const matchStateKeys = [
+  'PeerMatchStateUnreconciled',
+  'PeerMatchStateMatched',
+  'PeerMatchStateQuarantined',
+  'PeerMatchStateRegistrationGone',
+]
+
+export function peerMatchStateKey(value) {
+  return Number.isInteger(value) && matchStateKeys[value] ? matchStateKeys[value] : 'DashboardUnknown'
+}
+
 export function peerInstant(seconds) {
   if (!Number.isSafeInteger(seconds) || seconds <= 0) return null
   const date = new Date(seconds * 1000)
@@ -10,11 +30,4 @@ export function validPeerSnapshot(snapshot, window) {
 
 export function peerSnapshotStale(snapshot, window, elapsed) {
   return !validPeerSnapshot(snapshot, window) || !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= window * 1000
-}
-
-export function peerPresence(heartbeat, snapshot, window, elapsed) {
-  if (peerSnapshotStale(snapshot, window, elapsed) || !peerInstant(heartbeat) || heartbeat > snapshot) return 'unknown'
-  // At the snapshot instant, a recent heartbeat is evidence of activity;
-  // never infer an offline transition from a stale row without polling.
-  return heartbeat > snapshot - window ? 'online' : 'offline'
 }

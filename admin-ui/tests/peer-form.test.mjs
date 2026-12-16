@@ -17,3 +17,15 @@ test('first edit loads alias; a new form never inherits previous metadata', () =
   assert.equal(form.alias, '')
   assert.equal(form.row_id, 43)
 })
+
+test('projection fields are copied for display; ownership is never part of the form', () => {
+  const row = {
+    row_id: 7, id: 'abc', uuid: 'u-1', match_state: 2, guid: 'g-1', quarantine_reason: 'duplicate-guid',
+    last_hbbs_seen: 10, last_online_time: 11, last_sysinfo_at: 12, presence: 'unknown', user_id: 9,
+  }
+  const form = createPeerForm(row)
+  for (const key of ['match_state', 'guid', 'quarantine_reason', 'last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'presence']) {
+    assert.equal(form[key], row[key], key)
+  }
+  assert.equal('user_id' in form, false)
+})

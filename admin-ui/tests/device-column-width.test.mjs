@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import { deviceColumnWidth } from '../src/views/peer/deviceColumnWidth.mjs'
 
 test('descriptive columns absorb surplus while status and time metadata stay bounded', () => {
-  for (const prop of ['alias', 'os', 'hostname', 'cpu', 'username', 'uuid', 'group_id']) {
+  for (const prop of ['alias', 'os', 'hostname', 'cpu', 'username', 'uuid', 'group_id', 'match_state', 'guid']) {
     const column = deviceColumnWidth({ prop, width: 80 })
     assert.ok(column.minWidth >= 150)
     assert.equal(column.width, undefined)
     assert.equal(column.showOverflowTooltip, true)
   }
-  for (const prop of ['last_online_time', 'last_online_ip']) {
+  for (const prop of ['last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'last_online_ip']) {
     const column = deviceColumnWidth({ prop, minWidth: 120 })
     assert.ok(column.width >= 170)
     assert.equal(column.minWidth, undefined)

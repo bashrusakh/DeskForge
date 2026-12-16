@@ -20,14 +20,19 @@
             <el-option v-for="group in groupListRes.list" :key="group.id" :value="group.id" :label="group.name"/>
           </el-select>
         </el-form-item>
-        <el-form-item :label="T('Status')" label-width="auto">
+        <el-form-item :label="T('DashboardPresence')" label-width="auto">
           <el-select v-model="listQuery.presence" clearable :value-on-clear="null">
             <el-option value="online" :label="T('DeviceOnline')"/>
             <el-option value="offline" :label="T('DeviceOffline')"/>
             <el-option value="unknown" :label="T('DashboardUnknown')"/>
           </el-select>
         </el-form-item>
-        <el-form-item :label="T('DeviceLastOnline')">
+        <el-form-item :label="T('DeviceRegistrationState')" label-width="auto">
+          <el-select v-model="listQuery.match_state" clearable :value-on-clear="null">
+            <el-option v-for="item in matchStateOptions" :key="item.value" :value="item.value" :label="item.label"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('DeviceHttpActivity')">
           <el-select v-model="listQuery.time_ago" clearable>
             <el-option
                 v-for="item in timeFilters"
@@ -89,14 +94,16 @@
           <div class="device-table-subtitle">{{ T('DeviceListHelp') }}</div>
         </div>
         <div class="device-table-actions">
-          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
           <el-button @click="toExport">{{ T('Export') }}</el-button>
           <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
         </div>
       </div>
       <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotLabel">
+          {{ T('DeviceSnapshotAt', { time: snapshotLabel }) }}
+          <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+        </template>
+        <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
@@ -122,18 +129,39 @@
           size="small"
           selectable
           @selection-change="handleSelectionChange"
-          row-key="id"
+          row-key="row_id"
           :columns="tableColumns"
       >
         <template #status="{ row }">
           <peer-presence :status="presence(row)"/>
         </template>
         <template #id="{ row }">
-          <copyable-text :text="row.id" />
+          <copyable-text v-if="row.id" :text="row.id" />
+          <span v-else class="device-muted">—</span>
+        </template>
+        <template #registration="{ row }">
+          <div class="device-registration">
+            <el-tag size="small" :type="matchStateTagType(row.match_state)">{{ matchStateLabel(row.match_state) }}</el-tag>
+            <span v-if="row.quarantine_reason" class="device-quarantine" :title="row.quarantine_reason">{{ row.quarantine_reason }}</span>
+          </div>
+        </template>
+        <template #guid="{ row }">
+          <copyable-text v-if="row.guid" :text="row.guid" />
+          <span v-else class="device-muted">—</span>
+        </template>
+        <template #lastHbbsSeen="{ row }">
+          <div class="last_oline_time">
+            <span :title="hbbsSeenLabel(row) || undefined">{{ hbbsSeenLabel(row) || '—' }}</span>
+          </div>
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
             <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
+          </div>
+        </template>
+        <template #lastSysinfoAt="{ row }">
+          <div class="last_oline_time">
+            <span :title="inventoryLabel(row) || undefined">{{ inventoryLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #group="{ row }">
@@ -162,13 +190,35 @@
     <app-dialog
         v-model="formVisible"
         :loading="submitting"
-        :title="!formData.row_id ? T('Create') : T('Update')"
+        :title="T('Update')"
         width="800"
         @confirm="submit"
     >
       <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-width="120px">
-        <el-form-item label="ID" prop="id" required>
-          <el-input v-model="formData.id"></el-input>
+        <p class="dialog-hint">{{ T('DeviceIdentityReadOnly') }}</p>
+        <el-form-item label="ID" prop="id">
+          <el-input :model-value="formData.id || '—'" disabled/>
+        </el-form-item>
+        <el-form-item :label="T('Uuid')" prop="uuid">
+          <el-input :model-value="formData.uuid || '—'" disabled/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceRegistrationState')">
+          <el-input :model-value="matchStateLabel(formData.match_state)" disabled/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceGuid')">
+          <el-input :model-value="formData.guid || '—'" disabled/>
+        </el-form-item>
+        <el-form-item v-if="formData.quarantine_reason" :label="T('DeviceQuarantineReason')">
+          <el-input :model-value="formData.quarantine_reason" disabled/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceHbbsSeen')">
+          <el-input :model-value="hbbsSeenLabel(formData) || '—'" disabled/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceHttpActivity')">
+          <el-input :model-value="lastSeenAbsolute(formData) || '—'" disabled/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceInventoryUpdated')">
+          <el-input :model-value="inventoryLabel(formData) || '—'" disabled/>
         </el-form-item>
         <el-form-item :label="T('Group')" prop="group_id">
           <el-select v-model="formData.group_id" filterable :loading="groupListRes.loading" :disabled="groupListRes.error || groupListRes.loading">
@@ -200,9 +250,6 @@
         </el-form-item>
         <el-form-item :label="T('Os')" prop="os">
           <el-input v-model="formData.os"></el-input>
-        </el-form-item>
-        <el-form-item :label="T('Uuid')" prop="uuid">
-          <el-input v-model="formData.uuid"></el-input>
         </el-form-item>
         <el-form-item :label="T('Version')" prop="version">
           <el-input v-model="formData.version"></el-input>
@@ -287,6 +334,7 @@
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
+  import { peerMatchStateKey } from '@/utils/peerPresence.mjs'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { parseCsvRows } from '@/utils/file'
@@ -350,6 +398,7 @@
     sort_by: "", sort_order: "",
     time_ago: null,
     presence: null,
+    match_state: null,
     id: '',
     hostname: '',
     alias: '',
@@ -359,7 +408,10 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel } = usePeerSnapshot(listQuery, listRes, list)
+  const matchStateOptions = computed(() => [0, 1, 2, 3].map(value => ({ value, label: T(peerMatchStateKey(value)) })))
+  const matchStateLabel = value => T(peerMatchStateKey(value))
+  const matchStateTagType = value => value === 1 ? 'success' : value === 2 ? 'danger' : value === 3 ? 'warning' : 'info'
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
@@ -402,17 +454,14 @@
     Object.assign(formData, createPeerForm(row))
     formVisible.value = true
   }
-  const toAdd = () => {
-    Object.assign(formData, createPeerForm())
-    formVisible.value = true
-  }
   const submit = async () => {
     if (submitting.value) return
     submitting.value = true
     try {
       if (!await form.value?.validate().catch(() => false)) return
-      const api = formData.row_id ? update : create
-      const res = await api({ ...formData }).catch(() => false)
+      // Identity fields stay in the payload unchanged: the update endpoint
+      // writes id/uuid unconditionally, so omitting them would clear them.
+      const res = await update({ ...formData }).catch(() => false)
       if (res?.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
@@ -622,11 +671,15 @@
   const columnSettingVisible = ref(false)
   const allColumns = ref([
     { name: 'id', visible: true, label: 'Id' },
+    { name: 'match_state', visible: true, label: 'DeviceRegistrationState' },
+    { name: 'guid', visible: true, label: 'DeviceGuid' },
     { name: 'cpu', visible: true, label: 'Cpu' },
     { name: 'hostname', visible: true, label: 'Hostname' },
     { name: 'memory', visible: true, label: 'Memory' },
     { name: 'os', visible: true, label: 'Os' },
-    { name: 'last_online_time', visible: true, label: 'LastOnlineTime' },
+    { name: 'last_hbbs_seen', visible: true, label: 'DeviceHbbsSeen' },
+    { name: 'last_online_time', visible: true, label: 'DeviceHttpActivity' },
+    { name: 'last_sysinfo_at', visible: true, label: 'DeviceInventoryUpdated' },
     { name: 'last_online_ip', visible: true, label: 'LastOnlineIp' },
     { name: 'username', visible: true, label: 'Username' },
     { name: 'group_id', visible: true, label: 'Group' },
@@ -641,11 +694,15 @@
 
   const columnProps = {
     id: { prop: 'id', label: 'ID', align: 'left', width: 160, slot: 'id' },
+    match_state: { prop: 'match_state', label: T('DeviceRegistrationState'), align: 'left', minWidth: 140, slot: 'registration' },
+    guid: { prop: 'guid', label: T('DeviceGuid'), align: 'left', minWidth: 220, showOverflowTooltip: true, slot: 'guid' },
     cpu: { prop: 'cpu', label: 'CPU', align: 'left', width: 100, showOverflowTooltip: true },
     hostname: { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
     memory: { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
     os: { prop: 'os', label: T('Os'), align: 'left', width: 120, showOverflowTooltip: true },
-    last_online_time: { prop: 'last_online_time', label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
+    last_hbbs_seen: { prop: 'last_hbbs_seen', label: T('DeviceHbbsSeen'), align: 'center', minWidth: 170, slot: 'lastHbbsSeen' },
+    last_online_time: { prop: 'last_online_time', label: T('DeviceHttpActivity'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
+    last_sysinfo_at: { prop: 'last_sysinfo_at', label: T('DeviceInventoryUpdated'), align: 'center', minWidth: 170, slot: 'lastSysinfoAt' },
     last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'left', minWidth: 120 },
     username: { prop: 'username', label: T('Username'), align: 'left', width: 120 },
     group_id: { prop: 'group_id', label: T('Group'), align: 'center', width: 120, slot: 'group' },
@@ -741,6 +798,29 @@
   display: flex;
   justify-content: center;
   align-items: center;
+}
+
+.device-registration {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.device-quarantine {
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-muted { color: var(--color-muted); }
+
+.dialog-hint {
+  margin: 0 0 12px;
+  color: var(--color-muted);
+  font-size: 13px;
 }
 
 </style>

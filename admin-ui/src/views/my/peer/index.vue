@@ -42,8 +42,11 @@
     </page-section>
     <page-section class="list-body" :title="T('MyDevices')" :subtitle="T('RecordCount', { count: listRes.total })">
       <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotLabel">
+          {{ T('DeviceSnapshotAt', { time: snapshotLabel }) }}
+          <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+        </template>
+        <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">

@@ -1639,7 +1639,7 @@
     "One": "Состояние устройств, владельцы и подключение."
   },
   "DeviceSnapshotAt": {
-    "One": "Снимок активности (UTC): {time}"
+    "One": "Снимок присутствия (UTC): {time}"
   },
   "DeviceSnapshotStale": {
     "One": "Данные устарели или недоступны; обновите для проверки статуса."
@@ -2213,5 +2213,53 @@
   },
   "ABBatchUnknownResult": {
     "One": "Сервер не сообщил результат пакетной операции. Обновите адресную книгу перед повтором."
+  },
+  "DashboardPresence": {
+    "One": "Присутствие устройств"
+  },
+  "DashboardPresenceHelp": {
+    "One": "По последнему снимку регистраций HBBS. «В сети», «не в сети» и «неизвестно» — разные состояния."
+  },
+  "DashboardTotalDevices": {
+    "One": "Всего устройств"
+  },
+  "DashboardPresenceSnapshotAt": {
+    "One": "Снимок присутствия (UTC): {time}"
+  },
+  "DashboardPresenceSnapshotUnavailable": {
+    "One": "Снимок присутствия недоступен"
+  },
+  "DeviceHbbsSeen": {
+    "One": "Последняя активность в HBBS"
+  },
+  "DeviceHttpActivity": {
+    "One": "Активность по HTTP"
+  },
+  "DeviceInventoryUpdated": {
+    "One": "Обновление инвентаря"
+  },
+  "DeviceRegistrationState": {
+    "One": "Состояние регистрации"
+  },
+  "DeviceGuid": {
+    "One": "GUID"
+  },
+  "DeviceQuarantineReason": {
+    "One": "Причина карантина"
+  },
+  "DeviceIdentityReadOnly": {
+    "One": "ID устройства и UUID регистрируются клиентом и не редактируются здесь."
+  },
+  "PeerMatchStateUnreconciled": {
+    "One": "Не сопоставлено"
+  },
+  "PeerMatchStateMatched": {
+    "One": "Сопоставлено"
+  },
+  "PeerMatchStateQuarantined": {
+    "One": "Карантин"
+  },
+  "PeerMatchStateRegistrationGone": {
+    "One": "Регистрация исчезла"
   }
 }

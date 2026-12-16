@@ -34,30 +34,27 @@
     <div v-else-if="statsSnapshot.loading" role="status" class="dashboard-load-state">{{ T('DashboardLoading') }}</div>
     <section class="overview-grid" :aria-label="T('DashboardOverview')" :aria-busy="statsSnapshot.loading">
       <el-card shadow="never" class="overview-card">
-        <h2>{{ T('DashboardIdInventory') }}</h2>
-        <p>{{ T('DashboardIdInventoryHelp') }}</p>
+        <h2>{{ T('DashboardPresence') }}</h2>
+        <p>{{ T('DashboardPresenceHelp') }}</p>
         <div class="metric-grid">
           <div class="metric metric-primary">
-            <strong>{{ stats.online_ids ?? '—' }}</strong><span>{{ T('HBBSOnlineIDs') }}</span>
+            <strong>{{ stats.total_peers ?? '—' }}</strong><span>{{ T('DashboardTotalDevices') }}</span>
           </div>
           <div class="metric">
-            <strong>{{ stats.registered_ids ?? '—' }}</strong><span>{{ T('HBBSRegisteredIDs') }}</span>
+            <strong>{{ stats.online_peers ?? '—' }}</strong><span>{{ T('DeviceOnline') }}</span>
+          </div>
+          <div class="metric">
+            <strong>{{ stats.offline_peers ?? '—' }}</strong><span>{{ T('DeviceOffline') }}</span>
+          </div>
+          <div class="metric">
+            <strong>{{ stats.unknown_peers ?? '—' }}</strong><span>{{ T('DashboardUnknown') }}</span>
           </div>
         </div>
+        <p class="overview-snapshot">
+          {{ presenceSnapshotAt ? T('DashboardPresenceSnapshotAt', { time: presenceSnapshotAt }) : T('DashboardPresenceSnapshotUnavailable') }}
+        </p>
       </el-card>
       <el-card shadow="never" class="overview-card">
-        <h2>{{ T('DashboardApiInventory') }}</h2>
-        <p>{{ T('DashboardApiInventoryHelp') }}</p>
-        <div class="metric-grid">
-          <div class="metric metric-primary">
-            <strong>{{ stats.online_peers ?? '—' }}</strong><span>{{ T('APIOnlineDevices') }}</span>
-          </div>
-          <div class="metric">
-            <strong>{{ stats.total_peers ?? '—' }}</strong><span>{{ T('APIDevices') }}</span>
-          </div>
-        </div>
-      </el-card>
-      <el-card shadow="never" class="overview-card overview-secondary">
         <h2>{{ T('DashboardAccountActivity') }}</h2>
         <div class="metric-grid metric-grid-secondary">
           <div class="metric"><strong>{{ stats.total_users ?? '—' }}</strong><span>{{ T('TotalUsers') }}</span></div>
@@ -125,6 +122,7 @@ import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
+import { peerInstant } from '@/utils/peerPresence.mjs'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '@/utils/dashboardSnapshots.mjs'
 
@@ -140,6 +138,7 @@ export default defineComponent({
     const statsSnapshot = reactive({ data: {}, loading: false, error: false, receivedAt: null })
     const logsSnapshot = reactive({ data: [], loading: false, error: false, receivedAt: null })
     const stats = computed(() => statsSnapshot.data)
+    const presenceSnapshotAt = computed(() => peerInstant(stats.value.snapshot_at))
     const recentLogs = computed(() => logsSnapshot.data)
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
@@ -169,6 +168,7 @@ export default defineComponent({
 
     return {
       stats,
+      presenceSnapshotAt,
       recentLogs,
       accountLabel, loginMethod, loginClient,
       statsSnapshot, logsSnapshot, loadStats, loadLogs,
@@ -279,9 +279,9 @@ export default defineComponent({
   }
   .overview-card h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--color-text); }
   .overview-card p { margin: 4px 0 16px; font-size: 13px; }
-  .overview-secondary { grid-column: 1 / -1; }
+  .overview-card .overview-snapshot { margin: 16px 0 0; color: var(--color-muted); overflow-wrap: anywhere; }
   .metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-  .metric-grid-secondary { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 16px; }
+  .metric-grid-secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; }
   .metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .metric strong { font-size: 24px; color: var(--color-text); font-variant-numeric: tabular-nums; }
   .metric-primary strong { font-size: 32px; }

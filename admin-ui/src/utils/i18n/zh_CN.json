@@ -1608,7 +1608,7 @@
     "One": "设备状态、所有者和连接操作."
   },
   "DeviceSnapshotAt": {
-    "One": "心跳快照（UTC）：{time}"
+    "One": "在线状态快照（UTC）：{time}"
   },
   "DeviceSnapshotStale": {
     "One": "数据已过时或不可用；请刷新以查看当前状态。"
@@ -2182,5 +2182,53 @@
   },
   "ABBatchUnknownResult": {
     "One": "服务器未返回批量操作结果。重试前请刷新地址簿。"
+  },
+  "DashboardPresence": {
+    "One": "设备在线状态"
+  },
+  "DashboardPresenceHelp": {
+    "One": "来自最新的 HBBS 注册快照。在线、离线和未知是不同状态。"
+  },
+  "DashboardTotalDevices": {
+    "One": "设备总数"
+  },
+  "DashboardPresenceSnapshotAt": {
+    "One": "在线状态快照（UTC）：{time}"
+  },
+  "DashboardPresenceSnapshotUnavailable": {
+    "One": "在线状态快照不可用"
+  },
+  "DeviceHbbsSeen": {
+    "One": "HBBS 最后可见"
+  },
+  "DeviceHttpActivity": {
+    "One": "HTTP 活动"
+  },
+  "DeviceInventoryUpdated": {
+    "One": "清单更新"
+  },
+  "DeviceRegistrationState": {
+    "One": "注册状态"
+  },
+  "DeviceGuid": {
+    "One": "GUID"
+  },
+  "DeviceQuarantineReason": {
+    "One": "隔离原因"
+  },
+  "DeviceIdentityReadOnly": {
+    "One": "设备 ID 和 UUID 由客户端注册，不能在此编辑。"
+  },
+  "PeerMatchStateUnreconciled": {
+    "One": "未核对"
+  },
+  "PeerMatchStateMatched": {
+    "One": "已匹配"
+  },
+  "PeerMatchStateQuarantined": {
+    "One": "已隔离"
+  },
+  "PeerMatchStateRegistrationGone": {
+    "One": "注册已消失"
   }
 }

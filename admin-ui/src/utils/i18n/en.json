@@ -1889,7 +1889,7 @@
     "One": "Device status, ownership and connection actions."
   },
   "DeviceSnapshotAt": {
-    "One": "Heartbeat snapshot (UTC): {time}"
+    "One": "Presence snapshot (UTC): {time}"
   },
   "DeviceSnapshotStale": {
     "One": "Out of date or unavailable; refresh for current status."
@@ -2301,5 +2301,53 @@
   },
   "ABBatchUnknownResult": {
     "One": "The server did not report batch results. Refresh the address book before retrying."
+  },
+  "DashboardPresence": {
+    "One": "Device presence"
+  },
+  "DashboardPresenceHelp": {
+    "One": "From the last HBBS registration snapshot. Online, offline and unknown are separate states."
+  },
+  "DashboardTotalDevices": {
+    "One": "Total devices"
+  },
+  "DashboardPresenceSnapshotAt": {
+    "One": "Presence snapshot (UTC): {time}"
+  },
+  "DashboardPresenceSnapshotUnavailable": {
+    "One": "Presence snapshot unavailable"
+  },
+  "DeviceHbbsSeen": {
+    "One": "Last HBBS seen"
+  },
+  "DeviceHttpActivity": {
+    "One": "HTTP activity"
+  },
+  "DeviceInventoryUpdated": {
+    "One": "Inventory update"
+  },
+  "DeviceRegistrationState": {
+    "One": "Registration state"
+  },
+  "DeviceGuid": {
+    "One": "GUID"
+  },
+  "DeviceQuarantineReason": {
+    "One": "Quarantine reason"
+  },
+  "DeviceIdentityReadOnly": {
+    "One": "Device ID and UUID are registered by the client and cannot be edited here."
+  },
+  "PeerMatchStateUnreconciled": {
+    "One": "Unreconciled"
+  },
+  "PeerMatchStateMatched": {
+    "One": "Matched"
+  },
+  "PeerMatchStateQuarantined": {
+    "One": "Quarantined"
+  },
+  "PeerMatchStateRegistrationGone": {
+    "One": "Registration gone"
   }
 }
