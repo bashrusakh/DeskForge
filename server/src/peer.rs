@@ -482,8 +482,18 @@ mod tests {
         // The held entry survived: the waiter is still serialized instead of
         // locking a fresh mutex for the same id.
         assert!(poll!(waiting.as_mut()).is_pending());
+        // A new attempt must also queue behind the held lock. The waiter above
+        // cannot prove that on its own: it holds its own Arc, so it stays
+        // pending even when the map entry was pruned. A fresh attempt would
+        // lock a newly created mutex and complete immediately.
+        let mut fresh = Box::pin(pm.lock_registration("held-id"));
+        assert!(
+            poll!(fresh.as_mut()).is_pending(),
+            "a held registration lock must survive the prune sweep"
+        );
         drop(held);
-        waiting.await;
+        drop(waiting.await);
+        drop(fresh.await);
         pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }

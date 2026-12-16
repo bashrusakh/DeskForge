@@ -26,7 +26,7 @@ use hbb_common::{
         self,
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
-        sync::{mpsc, Mutex, Semaphore},
+        sync::{mpsc, Mutex, OwnedSemaphorePermit, Semaphore},
         time::{interval, Duration},
     },
     tokio_util::codec::Framed,
@@ -139,7 +139,8 @@ pub struct RendezvousServer {
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
     ws_map: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
-    // Registration tasks allowed at once; see handle_udp_register_pk.
+    // Registration work allowed at once, across UDP, TCP and WS; see
+    // handle_register_pk.
     registration_slots: Arc<Semaphore>,
 }
 
@@ -597,7 +598,9 @@ impl RendezvousServer {
                     Self::send_to_sink(sink, msg_out).await;
                 }
                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
-                    let response = self.handle_register_pk(rk, addr, ws).await;
+                    // TCP/WS have no pre-acquired slot: handle_register_pk
+                    // takes one itself, or answers TOO_FREQUENT at once.
+                    let response = self.handle_register_pk(rk, addr, ws, None).await;
                     match response {
                         Err(err) => {
                             let mut msg_out = RendezvousMessage::new();
@@ -708,10 +711,9 @@ impl RendezvousServer {
         let mut me = self.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            // Held for the whole registration, including its database wait,
-            // and released when the task ends.
-            let _permit = permit;
-            let response = match me.register_pk(rk, addr, false).await {
+            // The permit is held for the whole registration, including its
+            // database wait, and released when the task ends.
+            let response = match me.handle_register_pk(rk, addr, false, Some(permit)).await {
                 Ok(res) => res,
                 Err(err) => err,
             };
@@ -744,15 +746,39 @@ impl RendezvousServer {
         self.check_ip_blocker(&addr.ip().to_string(), &rk.id).await
     }
 
+    /// Handle one RegisterPk on a connection path.
+    ///
+    /// `permit` is a registration slot the caller already acquired after
+    /// applying the IP rate limit (the UDP loop). TCP/WS pass None: the IP
+    /// rate limit runs here exactly once, then a slot is try-acquired without
+    /// waiting, so at the limit the request is answered immediately instead of
+    /// being queued. The slot is held for the whole registration, including
+    /// its database wait.
     async fn handle_register_pk(
         &mut self,
         rk: RegisterPk,
         addr: SocketAddr,
         ws: bool,
+        permit: Option<OwnedSemaphorePermit>,
     ) -> Result<register_pk_response::Result, register_pk_response::Result> {
-        if !self.check_register_pk_ip(&rk, addr).await {
-            return Err(TOO_FREQUENT);
-        }
+        let _permit = match permit {
+            Some(permit) => permit,
+            None => {
+                if !self.check_register_pk_ip(&rk, addr).await {
+                    return Err(TOO_FREQUENT);
+                }
+                match self.registration_slots.clone().try_acquire_owned() {
+                    Ok(permit) => permit,
+                    Err(_) => {
+                        // Overload is transient like the IP rate limit, so it
+                        // reports TOO_FREQUENT: SERVER_ERROR is reserved for
+                        // database failures, where the persisted state may be
+                        // uncertain.
+                        return Err(TOO_FREQUENT);
+                    }
+                }
+            }
+        };
         self.register_pk(rk, addr, ws).await
     }
 
@@ -1747,6 +1773,7 @@ mod tests {
     use crate::database::Database;
     use hbb_common::futures::{join, poll};
     use sqlx::Connection as _;
+    use std::task::Poll;
 
     async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
         test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
@@ -2026,6 +2053,63 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// TCP/WS registrations are bounded by the same slots as UDP even without
+    /// a pre-acquired permit: at the limit the next request is answered
+    /// TOO_FREQUENT on its first poll instead of waiting for a slot.
+    #[tokio::test]
+    async fn tcp_registration_overload_is_bounded_and_answered_immediately() {
+        const LIMIT: usize = 1;
+        let path = temp_db_path("tcp-registration-overload");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server_with_registration_limit(db, LIMIT).await;
+
+        // Hold every pool connection: the accepted registration reaches the
+        // database boundary and stays in flight, holding its slot.
+        let mut held = Vec::new();
+        for _ in 0..server.pm.db.pool.options().get_max_connections() {
+            held.push(server.pm.db.pool.acquire().await.unwrap());
+        }
+
+        // A dedicated IP keeps the process-wide IP limiter independent of the
+        // other tests running in parallel.
+        let addr: SocketAddr = "10.9.9.8:12345".parse().unwrap();
+        let mut accepted = server.clone();
+        let mut first = Box::pin(accepted.handle_register_pk(
+            register_pk_with("tcp-overload-0", b"uuid", b"pk"),
+            addr,
+            false,
+            None,
+        ));
+        // Drive it to the database wait: the first poll takes the only slot
+        // and parks on the pool.
+        assert!(poll!(first.as_mut()).is_pending());
+        assert_eq!(server.registration_slots.available_permits(), 0);
+
+        // Over the limit: the next TCP/WS registration is rejected on its
+        // first poll, so it neither waits for a slot nor reaches the database.
+        let mut second = Box::pin(server.handle_register_pk(
+            register_pk_with("tcp-overload-1", b"uuid", b"pk"),
+            addr,
+            true,
+            None,
+        ));
+        assert_eq!(
+            poll!(second.as_mut()),
+            Poll::Ready(Err(TOO_FREQUENT)),
+            "an over-limit TCP/WS registration must be answered at once, not queued"
+        );
+        drop(second);
+
+        // Release the database: the accepted registration completes and
+        // returns its slot.
+        drop(held);
+        assert_eq!(first.await, Ok(register_pk_response::Result::OK));
+        assert_eq!(server.registration_slots.available_permits(), LIMIT);
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
     /// A registration blocked on the database must not keep the peer's state
     /// lock, otherwise other work for the same device (e.g. RegisterPeer's
     /// address update) would still be stalled behind the write.
@@ -2048,6 +2132,7 @@ mod tests {
             register_pk_with("111111111", b"uuid-a", b"pk-a1"),
             "127.0.0.1:12345".parse().unwrap(),
             false,
+            None,
         ));
         // Drive it to the database wait: the first poll runs through every
         // uncontended in-memory step and parks on the pool.
@@ -2087,8 +2172,10 @@ mod tests {
         }
         let mut a = server.clone();
         let mut b = server.clone();
-        let mut fa = Box::pin(a.handle_register_pk(register_pk("123456789", b"pk1"), addr, false));
-        let mut fb = Box::pin(b.handle_register_pk(register_pk("123456789", b"pk2"), addr, false));
+        let mut fa =
+            Box::pin(a.handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None));
+        let mut fb =
+            Box::pin(b.handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None));
         assert!(poll!(fa.as_mut()).is_pending());
         assert!(poll!(fb.as_mut()).is_pending());
         drop(held);
@@ -2129,11 +2216,13 @@ mod tests {
             register_pk_with("123456789", b"uuid-a", b"pk"),
             addr,
             false,
+            None,
         ));
         let mut fb = Box::pin(b.handle_register_pk(
             register_pk_with("123456789", b"uuid-b", b"pk"),
             addr,
             false,
+            None,
         ));
         assert!(poll!(fa.as_mut()).is_pending());
         assert!(poll!(fb.as_mut()).is_pending());
@@ -2181,7 +2270,7 @@ mod tests {
         let lock = exclusive_lock(&path).await;
         assert_eq!(
             server
-                .handle_register_pk(register_pk("123456789", b"pk1"), addr, false)
+                .handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None)
                 .await,
             Err(register_pk_response::Result::SERVER_ERROR)
         );
@@ -2202,7 +2291,7 @@ mod tests {
         // The same server instance (no restart) recovers once the lock is gone.
         assert_eq!(
             server
-                .handle_register_pk(register_pk("123456789", b"pk1"), addr, false)
+                .handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None)
                 .await,
             Ok(register_pk_response::Result::OK)
         );
@@ -2222,7 +2311,7 @@ mod tests {
         let lock = exclusive_lock(&path).await;
         assert_eq!(
             server
-                .handle_register_pk(register_pk("123456789", b"pk2"), addr, false)
+                .handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None)
                 .await,
             Err(register_pk_response::Result::SERVER_ERROR)
         );
@@ -2238,7 +2327,7 @@ mod tests {
         // Same instance again: the retry succeeds and cache and row agree.
         assert_eq!(
             server
-                .handle_register_pk(register_pk("123456789", b"pk2"), addr, false)
+                .handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None)
                 .await,
             Ok(register_pk_response::Result::OK)
         );
