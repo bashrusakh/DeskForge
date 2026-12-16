@@ -3,6 +3,7 @@ package http
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -18,7 +19,9 @@ func TestConfigureTrustedProxies(t *testing.T) {
 		{"untrusted peer", "", "10.0.0.0/24", "192.0.2.10:12345", "192.0.2.10"},
 		{"trusted proxy", "", "10.0.0.0/24", "10.0.0.2:12345", "203.0.113.8"},
 		{"multiple proxies", "", "192.0.2.5, 10.0.0.0/24", "10.0.0.2:12345", "203.0.113.8"},
+		{"ipv6 trusted proxy", "", "2001:db8::/32", "[2001:db8::1]:12345", "203.0.113.8"},
 		{"standalone ignores proxy", "desk.example.org", "10.0.0.0/24", "10.0.0.2:12345", "10.0.0.2"},
+		{"standalone ignores invalid proxy", "desk.example.org", "not-an-ip", "10.0.0.2:12345", "10.0.0.2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := gin.New()
@@ -37,7 +40,13 @@ func TestConfigureTrustedProxies(t *testing.T) {
 			}
 		})
 	}
-	if err := configureTrustedProxies(gin.New(), "", "not-an-ip"); err == nil {
-		t.Fatal("invalid proxy configuration accepted")
+	for _, configured := range []string{"not-an-ip", "10.0.0.0/24,"} {
+		err := configureTrustedProxies(gin.New(), "", configured)
+		if err == nil {
+			t.Fatalf("invalid proxy configuration %q accepted", configured)
+		}
+		if !strings.Contains(err.Error(), "RUSTDESK_API_GIN_TRUST_PROXY") {
+			t.Fatalf("invalid proxy configuration %q error = %q, want setting name", configured, err)
+		}
 	}
 }
