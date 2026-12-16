@@ -181,7 +181,10 @@ handoff, `500` internal failure.
 ### Public capability routes
 
 No admin token: possessing the opaque `key` is the capability. New keys expire after
-`download-key-ttl` (seven days when unset or invalid); legacy rows with expiry `0` never expire.
+`download-key-ttl` (seven days when unset or invalid). Nonpositive expiry is treated as expired.
+On upgrade, historical unbounded build links are retired (HTTP 410); existing bounded
+links retain their expiry. Administrators can still download completed, verified builds
+by ID and see their history. Intentional unlimited remote-session share links are unchanged.
 
 - `GET /api/admin/custom_build/public/detailByKey/{key}` returns `model.CustomBuildPublic`.
   `409`: build not ready; `410`: key expired.
