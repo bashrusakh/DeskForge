@@ -30,17 +30,91 @@ if [ ! -e "$INSTALL_DIR" ]; then
     own_new "$INSTALL_DIR"
 fi
 cd "$INSTALL_DIR" || fail "cannot enter $INSTALL_DIR"
-for file in compose.yaml .env; do
+for file in compose.yaml compose.yml docker-compose.yaml docker-compose.yml compose.standalone.yaml .env; do
     if [ -e "$file" ] || [ -L "$file" ]; then
         [ -f "$file" ] && [ -r "$file" ] || fail "cannot read regular file $file"
     fi
 done
 
+# Existing containers record the actual project directory, project and ordered
+# Compose files. Match directories by identity so deployments started through
+# a symlink are found from the physical path or another symlink too. Reuse the
+# recorded values, including overrides and manually chosen project names.
+# Refuse ambiguous deployments rather than creating another project and volumes.
+project=
+files=
+need_compose=0
+physical_dir=$(pwd -P)
+working_dir=$physical_dir
+containers=$(docker ps -a \
+    --filter "label=com.docker.compose.service=rustdesk" \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.config_files"}}') ||
+    fail "cannot inspect existing Compose deployments"
+newline='
+'
+deployments=$(
+    printf '%s\n' "$containers" |
+    while IFS= read -r container; do
+        recorded_dir=${container%%|*}
+        rest=${container#*|}
+        project_name=${rest%%|*}
+        config_files=${rest#*|}
+        case "$recorded_dir" in /*) ;; *) continue ;; esac
+        if [ "$recorded_dir" != "$physical_dir" ]; then
+            resolved_dir=$(CDPATH= cd -P "$recorded_dir" 2>/dev/null && pwd -P) || continue
+            [ "$resolved_dir" = "$physical_dir" ] || continue
+        fi
+        printf '%s|%s|%s\n' "$recorded_dir" "$project_name" "$config_files"
+    done
+)
+deployments=$(printf '%s\n' "$deployments" | sort -u)
+case "$deployments" in
+    *"$newline"*) fail "multiple existing Compose configurations; update the intended project manually" ;;
+    ?*)
+        recorded_dir=${deployments%%|*}
+        rest=${deployments#*|}
+        project=${rest%%|*}
+        files=${rest#*|}
+        [ "$deployments" != "$recorded_dir" ] &&
+        [ "$rest" != "$project" ] &&
+        [ "$rest" != "$files" ] &&
+        [ -n "$recorded_dir" ] && [ -n "$project" ] && [ -n "$files" ] ||
+            fail "incomplete Compose deployment labels; update manually"
+        working_dir=$recorded_dir
+        ;;
+esac
+
+# Let Compose parse explicit COMPOSE_FILE settings itself, including from
+# .env. This check recognizes the assignment only, never evaluates dotenv.
+dotenv_has() {
+    [ -f .env ] && grep -Eq "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" .env
+}
+if [ -z "$files" ]; then
+    if [ -n "${COMPOSE_FILE:-}" ] || dotenv_has COMPOSE_FILE; then
+        : # explicit selection is handled by Compose
+    else
+        standard=0
+        for file in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+            if [ -f "$file" ]; then standard=1; fi
+        done
+        if [ -f compose.standalone.yaml ]; then
+            [ "$standard" = 0 ] ||
+                fail "both standard and standalone Compose files exist; set COMPOSE_FILE to select the deployment"
+            files=compose.standalone.yaml
+        elif [ "$standard" = 0 ]; then
+            if [ -e .env ] && { [ -e data ] || [ -L data ] || dotenv_has DESKFORGE_DOMAIN; }; then
+                fail "existing deployment configuration is missing; restore its Compose files"
+            fi
+            need_compose=1
+        fi
+    fi
+fi
+
 jwt_status=preserved
 if [ ! -e .env ]; then
     # Never generate replacement keys for an existing deployment.
-    if [ -e data ] || [ -L data ]; then
-        fail "existing data without .env; restore the original .env and encryption keys before starting"
+    if [ -n "$project" ] || [ -e data ] || [ -L data ]; then
+        fail "existing data or container without .env; restore the original .env and encryption keys before starting"
     fi
     jwt_status=generated
     mfa_policy=${RUSTDESK_API_APP_REQUIRE_ADMIN_MFA:-true}
@@ -48,13 +122,13 @@ if [ ! -e .env ]; then
 fi
 
 # Stage downloads privately and publish only new files, never overwrite.
-if [ ! -e compose.yaml ] || [ ! -e .env ]; then
+if [ "$need_compose" = 1 ] || [ ! -e .env ]; then
     (
         umask 077
         tmp=$(mktemp -d .install.XXXXXX)
         trap 'rm -rf "$tmp"' EXIT
         trap 'exit 1' HUP INT TERM
-        if [ ! -e compose.yaml ]; then
+        if [ "$need_compose" = 1 ]; then
             curl -fsSL "$BASE_URL/compose.yaml" -o "$tmp/compose.yaml"
             chmod 640 "$tmp/compose.yaml"
             own_new "$tmp/compose.yaml"
@@ -77,7 +151,17 @@ fi
 
 # Check the .env value using Compose's own dotenv parser; custom service
 # overrides are the administrator's responsibility, not an installer policy.
-compose() { env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA docker compose --env-file .env -f compose.yaml "$@"; }
+compose() {
+    if [ -n "$project" ]; then set -- --project-directory "$working_dir" -p "$project" "$@"; fi
+    if [ -n "$files" ]; then
+        env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN \
+            COMPOSE_FILE="$files" COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env "$@"
+    else
+        # Compose's default discovery includes compose.override.yaml.
+        env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN \
+            docker compose --env-file .env "$@"
+    fi
+}
 compose config --quiet
 values=$(compose config --environment) || fail "cannot read Compose environment"
 printf '%s\n' "$values" | awk '
@@ -94,6 +178,7 @@ printf '%s\n' "$values" | awk '
     }
     END { exit !valid }
 ' || fail "set SECRET_ENCRYPTION_KEY in $INSTALL_DIR/.env before starting (existing file unchanged); restore the original key if one was used, otherwise generate one with openssl rand -hex 32"
+domain=$(printf '%s\n' "$values" | awk '/^DESKFORGE_DOMAIN=/ {print substr($0,index($0,"=")+1)}')
 unset values
 
 # New data directories are private to the deployment owner/group.
@@ -105,7 +190,13 @@ fi
 compose pull
 compose up --no-build -d
 printf '\nDeskForge started.\n\n'
-printf 'Admin panel (default): http://<server-ip>:21114/admin/\n'
+if [ -n "$domain" ]; then
+    printf 'Admin panel (configured): https://%s/admin/\n' "$domain"
+else
+    printf 'Admin panel (default): http://<server-ip>:21114/admin/\n'
+fi
+if [ -n "$project" ]; then printf 'Compose project:       %s\n' "$project"; fi
+if [ -n "$files" ]; then printf 'Compose files:         %s\n' "$files"; fi
 printf 'Login (default):       admin\n'
 printf 'Install directory:     %s\n' "$INSTALL_DIR"
 printf 'JWT secret:            %s in .env\n' "$jwt_status"
@@ -115,5 +206,35 @@ if [ "$jwt_status" = generated ]; then
     printf 'Configure HTTPS before entering credentials or enrolling 2FA remotely.\n'
 fi
 printf '\nInitial admin password:\n'
-quoted_dir=$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")
-printf '  %sdocker compose --project-directory '\''%s'\'' logs | grep "Admin Password"\n' "$sudo_prefix" "$quoted_dir"
+quote_sh() {
+    printf "'"
+    printf '%s' "$1" | sed "s/'/'\\\\''/g"
+    printf "'"
+}
+if [ -n "$files" ] || [ -n "${COMPOSE_FILE:-}" ] || dotenv_has COMPOSE_FILE || [ -n "$project" ]; then
+    compose_env=
+    if [ -n "$files" ]; then
+        compose_env="COMPOSE_FILE=$(quote_sh "$files") COMPOSE_PATH_SEPARATOR=,"
+    elif [ -n "${COMPOSE_FILE:-}" ]; then
+        compose_env="COMPOSE_FILE=$(quote_sh "$COMPOSE_FILE")"
+        if [ -n "${COMPOSE_PATH_SEPARATOR:-}" ]; then
+            compose_env="$compose_env COMPOSE_PATH_SEPARATOR=$(quote_sh "$COMPOSE_PATH_SEPARATOR")"
+        fi
+    fi
+    compose_args="--env-file .env"
+    if [ -n "$project" ]; then
+        compose_args="$compose_args --project-directory $(quote_sh "$working_dir") -p $(quote_sh "$project")"
+    fi
+    if [ -n "$compose_env" ] && [ -n "$sudo_prefix" ]; then
+        compose_cmd="${sudo_prefix}env $compose_env "
+    elif [ -n "$compose_env" ]; then
+        compose_cmd="$compose_env "
+    else
+        compose_cmd=$sudo_prefix
+    fi
+    printf '  cd %s && %sdocker compose %s logs | grep "Admin Password"\n' \
+        "$(quote_sh "$INSTALL_DIR")" "$compose_cmd" "$compose_args"
+else
+    printf '  %sdocker compose --project-directory %s logs | grep "Admin Password"\n' \
+        "$sudo_prefix" "$(quote_sh "$INSTALL_DIR")"
+fi
