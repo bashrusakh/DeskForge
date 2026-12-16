@@ -18,25 +18,54 @@ import (
 // aliases and commands submitted with an inline argument.
 func NativeStartupMutation(target, cmd, option string) (string, string, bool) {
 	parts := strings.SplitN(strings.TrimSpace(cmd+" "+option), " ", 2)
-	if len(parts) != 2 {
+	if len(parts) != 2 || !nativeStartupCommand(target, parts[0]) {
 		return "", "", false
 	}
+	return parts[0], parts[1], true
+}
+
+func nativeStartupCommand(target, name string) bool {
 	switch target {
 	case model.ServerCmdTargetIdServer:
-		switch parts[0] {
+		switch name {
 		case "relay-servers", "rs", "always-use-relay", "aur", "must-login", "ml":
-			return parts[0], parts[1], true
+			return true
 		}
 	case model.ServerCmdTargetRelayServer:
-		switch parts[0] {
+		switch name {
 		case "blacklist-add", "ba", "blacklist-remove", "br",
 			"blocklist-add", "Ba", "blocklist-remove", "Br",
 			"downgrade-threshold", "dt", "downgrade-start-check", "t",
 			"limit-speed", "ls", "total-bandwidth", "tb", "single-bandwidth", "sb":
-			return parts[0], parts[1], true
+			return true
 		}
 	}
-	return "", "", false
+	return false
+}
+
+func nativeStartupCommandName(target, cmd, option string) (string, bool) {
+	name, _, _ := strings.Cut(strings.TrimSpace(cmd+" "+option), " ")
+	if !nativeStartupCommand(target, name) {
+		return "", false
+	}
+	return name, true
+}
+
+// Rust's f64 parser only accepts decimal/scientific literals. Reject Go-only
+// forms such as underscores and hexadecimal floats before ParseFloat so the
+// API and native startup validators agree on accepted syntax.
+func isDecimalFloatLiteral(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-' || c == 'e' || c == 'E' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // ValidateNativeStartupMutation prevents a malformed no-op from replacing a
@@ -57,6 +86,9 @@ func ValidateNativeStartupMutation(cmd, option string) error {
 			return errors.New("invalid native delay")
 		}
 	case "downgrade-threshold", "dt", "limit-speed", "ls", "total-bandwidth", "tb", "single-bandwidth", "sb":
+		if !isDecimalFloatLiteral(arg) {
+			return errors.New("invalid native limit")
+		}
 		v, err := strconv.ParseFloat(arg, 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 			return errors.New("invalid native limit")
@@ -77,9 +109,19 @@ func (is *ServerCmdService) NativeStartupCommands(target string) ([]string, erro
 	}
 	commands := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if cmd, option, ok := NativeStartupMutation(row.Target, row.Cmd, row.Option); ok {
-			commands = append(commands, cmd+" "+option)
+		cmd, option, ok := NativeStartupMutation(row.Target, row.Cmd, row.Option)
+		if !ok {
+			if name, recognized := nativeStartupCommandName(row.Target, row.Cmd, row.Option); recognized {
+				if err := ValidateNativeStartupMutation(name, ""); err != nil {
+					return nil, fmt.Errorf("invalid saved native startup policy (id %d, %s): %w", row.Id, name, err)
+				}
+			}
+			continue
 		}
+		if err := ValidateNativeStartupMutation(cmd, option); err != nil {
+			return nil, fmt.Errorf("invalid saved native startup policy (id %d, %s %s): %w", row.Id, cmd, option, err)
+		}
+		commands = append(commands, cmd+" "+option)
 	}
 	return commands, nil
 }
