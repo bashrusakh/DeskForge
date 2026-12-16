@@ -26,7 +26,7 @@ use hbb_common::{
         self,
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
-        sync::{mpsc, Mutex},
+        sync::{mpsc, Mutex, Semaphore},
         time::{interval, Duration},
     },
     tokio_util::codec::Framed,
@@ -58,6 +58,13 @@ enum Data {
 }
 
 const REG_TIMEOUT: i32 = 30_000;
+// Upper bound on UDP RegisterPk registrations in flight at once. Registrations
+// are short and mostly wait on SQLite, whose pool defaults to one connection
+// (MAX_DATABASE_CONNECTIONS), so a larger in-flight set only queues: 64 leaves
+// headroom for bursts while the IP limiter (30 registrations/min per IP) and
+// the database stay the real throughput limits. Over the bound the client is
+// answered immediately with TOO_FREQUENT instead of another queued task.
+const DEFAULT_MAX_CONCURRENT_REGISTRATIONS: usize = 64;
 type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
 type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
 struct SafeWsSink {
@@ -132,6 +139,8 @@ pub struct RendezvousServer {
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
     ws_map: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
+    // Registration tasks allowed at once; see handle_udp_register_pk.
+    registration_slots: Arc<Semaphore>,
 }
 
 enum LoopFailure {
@@ -191,6 +200,7 @@ impl RendezvousServer {
                 secure_tcp_sk_b,
             }),
             ws_map: Arc::new(Mutex::new(HashMap::new())),
+            registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
@@ -416,24 +426,12 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
-                    // A registration may wait on SQLite. Handle it off the
-                    // shared network loop and route its single response
+                    // A registration may wait on SQLite. Its IP rate limit is
+                    // in-memory, so it runs before any task exists, and the
+                    // task itself is bounded; its single response is routed
                     // through the channel instead of the UDP socket, so one
                     // slow device cannot stall every other device.
-                    let mut me = self.clone();
-                    let tx = self.tx.clone();
-                    tokio::spawn(async move {
-                        let response = match me.handle_register_pk(rk, addr, false).await {
-                            Ok(res) => res,
-                            Err(err) => err,
-                        };
-                        let mut msg_out = RendezvousMessage::new();
-                        msg_out.set_register_pk_response(RegisterPkResponse {
-                            result: response.into(),
-                            ..Default::default()
-                        });
-                        tx.send(Data::Msg(msg_out.into(), addr)).ok();
-                    });
+                    self.handle_udp_register_pk(rk, addr).await;
                 }
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     if self.pm.is_in_memory(&ph.id).await {
@@ -686,7 +684,81 @@ impl RendezvousServer {
         states
     }
 
+    /// Handle one UDP RegisterPk without letting registrations pile up.
+    ///
+    /// The in-memory IP rate limit runs here, before any task exists, and a
+    /// task is only spawned while a registration slot is free: at the limit
+    /// the client is answered immediately instead of another task being
+    /// queued. Every request is answered exactly once through `tx`.
+    async fn handle_udp_register_pk(&mut self, rk: RegisterPk, addr: SocketAddr) {
+        if !self.check_register_pk_ip(&rk, addr).await {
+            Self::send_register_pk_response(&self.tx, addr, TOO_FREQUENT);
+            return;
+        }
+        let permit = match self.registration_slots.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                // Overload is transient like the IP rate limit above, so it
+                // reports TOO_FREQUENT: SERVER_ERROR is reserved for database
+                // failures, where the persisted state may be uncertain.
+                Self::send_register_pk_response(&self.tx, addr, TOO_FREQUENT);
+                return;
+            }
+        };
+        let mut me = self.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            // Held for the whole registration, including its database wait,
+            // and released when the task ends.
+            let _permit = permit;
+            let response = match me.register_pk(rk, addr, false).await {
+                Ok(res) => res,
+                Err(err) => err,
+            };
+            Self::send_register_pk_response(&tx, addr, response);
+        });
+    }
+
+    fn send_register_pk_response(
+        tx: &Sender,
+        addr: SocketAddr,
+        result: register_pk_response::Result,
+    ) {
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_register_pk_response(RegisterPkResponse {
+            result: result.into(),
+            ..Default::default()
+        });
+        tx.send(Data::Msg(msg_out.into(), addr)).ok();
+    }
+
+    /// Run the IP rate limit for one RegisterPk exactly once.
+    ///
+    /// Requests the registration body rejects first (empty uuid/pk, short id)
+    /// never touched the limiter, so they still do not: the counter semantics
+    /// are unchanged.
+    async fn check_register_pk_ip(&self, rk: &RegisterPk, addr: SocketAddr) -> bool {
+        if rk.uuid.is_empty() || rk.pk.is_empty() || rk.id.len() < 6 {
+            return true;
+        }
+        self.check_ip_blocker(&addr.ip().to_string(), &rk.id).await
+    }
+
     async fn handle_register_pk(
+        &mut self,
+        rk: RegisterPk,
+        addr: SocketAddr,
+        ws: bool,
+    ) -> Result<register_pk_response::Result, register_pk_response::Result> {
+        if !self.check_register_pk_ip(&rk, addr).await {
+            return Err(TOO_FREQUENT);
+        }
+        self.register_pk(rk, addr, ws).await
+    }
+
+    /// The registration body, after the IP rate limit has been applied by the
+    /// caller (the UDP loop, or `handle_register_pk` for TCP/WS and tests).
+    async fn register_pk(
         &mut self,
         rk: RegisterPk,
         addr: SocketAddr,
@@ -699,8 +771,6 @@ impl RendezvousServer {
         let ip = addr.ip().to_string();
         if id.len() < 6 {
             return Err(UUID_MISMATCH);
-        } else if !self.check_ip_blocker(&ip, &id).await {
-            return Err(TOO_FREQUENT);
         }
         // Registration is one operation per id: serialize it on a per-id guard
         // held across the identity check, persistence and publication. Different
@@ -1679,6 +1749,13 @@ mod tests {
     use sqlx::Connection as _;
 
     async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
+        test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
+    }
+
+    async fn test_server_with_registration_limit(
+        db: Database,
+        limit: usize,
+    ) -> (RendezvousServer, Receiver) {
         let (tx, rx) = mpsc::unbounded_channel();
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let server = RendezvousServer {
@@ -1699,6 +1776,7 @@ mod tests {
                 secure_tcp_sk_b,
             }),
             ws_map: Default::default(),
+            registration_slots: Arc::new(Semaphore::new(limit)),
         };
         (server, rx)
     }
@@ -1771,6 +1849,15 @@ mod tests {
             .expect("rendezvous socket closed")
             .expect("rendezvous socket error");
         match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
+            Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
+                r.result.enum_value_or_default()
+            }
+            other => panic!("unexpected rendezvous response: {other:?}"),
+        }
+    }
+
+    fn register_pk_result(msg: Box<RendezvousMessage>) -> register_pk_response::Result {
+        match (*msg).union {
             Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
                 r.result.enum_value_or_default()
             }
@@ -1853,6 +1940,88 @@ mod tests {
 
         loop_task.abort();
         let _ = loop_task.await;
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Registration overload must bound the work, not queue it: at the limit
+    /// the next request is answered immediately, and every accepted
+    /// registration still answers exactly once when the database unblocks.
+    #[tokio::test]
+    async fn registration_overload_is_bounded_and_answered_immediately() {
+        const LIMIT: usize = 2;
+        let path = temp_db_path("registration-overload");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, mut rx) = test_server_with_registration_limit(db, LIMIT).await;
+
+        // Hold every pool connection: accepted registrations reach the
+        // database boundary and stay in flight.
+        let mut held = Vec::new();
+        for _ in 0..server.pm.db.pool.options().get_max_connections() {
+            held.push(server.pm.db.pool.acquire().await.unwrap());
+        }
+
+        // A dedicated IP keeps the process-wide IP limiter independent of the
+        // other tests running in parallel.
+        let addr: SocketAddr = "10.9.9.9:12345".parse().unwrap();
+        for i in 0..LIMIT {
+            server
+                .handle_udp_register_pk(
+                    register_pk_with(&format!("overload-{i}"), b"uuid", b"pk"),
+                    addr,
+                )
+                .await;
+            // The permit is taken before the task exists, so the bound is
+            // observable synchronously.
+            assert_eq!(server.registration_slots.available_permits(), LIMIT - 1 - i);
+        }
+        // Over the limit: rejected at once, no task spawned and nothing queued.
+        server
+            .handle_udp_register_pk(register_pk_with("overload-excess", b"uuid", b"pk"), addr)
+            .await;
+        assert_eq!(server.registration_slots.available_permits(), 0);
+        match rx.try_recv() {
+            Ok(Data::Msg(msg, a)) => {
+                assert_eq!(a, addr);
+                assert_eq!(register_pk_result(msg), TOO_FREQUENT);
+            }
+            other => panic!("expected the immediate rejection, got {other:?}"),
+        }
+        assert!(rx.try_recv().is_err());
+
+        // Release the database: each accepted registration completes and
+        // answers exactly once.
+        drop(held);
+        for _ in 0..LIMIT {
+            match rx.recv().await {
+                Some(Data::Msg(msg, a)) => {
+                    assert_eq!(a, addr);
+                    assert_eq!(register_pk_result(msg), register_pk_response::Result::OK);
+                }
+                other => panic!("expected an accepted registration response, got {other:?}"),
+            }
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "every registration answers exactly once"
+        );
+
+        // The permits come back when the tasks end.
+        for _ in 0..1000 {
+            if server.registration_slots.available_permits() == LIMIT {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(server.registration_slots.available_permits(), LIMIT);
+
+        // Completed registrations do not accumulate registration locks: the
+        // amortized prune keeps the map bounded independently of the count.
+        for i in 0..(REGISTRATION_LOCK_PRUNE_EVERY * 3) {
+            drop(server.pm.lock_registration(&format!("prune-{i}")).await);
+        }
+        assert!(server.pm.registration_lock_count().await <= REGISTRATION_LOCK_PRUNE_EVERY);
+
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }

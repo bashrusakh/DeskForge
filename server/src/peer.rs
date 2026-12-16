@@ -59,11 +59,26 @@ pub(crate) type LockPeer = Arc<RwLock<Peer>>;
 
 type RegistrationLock = Arc<Mutex<()>>;
 
+/// How many acquisitions pass between registration-lock prune sweeps.
+///
+/// A sweep is a full map scan, so running it on every registration made the
+/// cost grow with the number of ids. Between two sweeps at most this many
+/// entries are added, and a sweep removes every entry that no registration
+/// holds or waits on: the map stays bounded by the registrations in flight
+/// plus this interval, and cleanup is O(1) amortized.
+pub(crate) const REGISTRATION_LOCK_PRUNE_EVERY: usize = 64;
+
+#[derive(Default)]
+struct RegistrationLocks {
+    map: HashMap<String, RegistrationLock>,
+    since_prune: usize,
+}
+
 #[derive(Clone)]
 pub(crate) struct PeerMap {
     map: Arc<RwLock<HashMap<String, LockPeer>>>,
     // Serializes registrations per id; see `lock_registration`.
-    registration_locks: Arc<Mutex<HashMap<String, RegistrationLock>>>,
+    registration_locks: Arc<Mutex<RegistrationLocks>>,
     pub(crate) db: database::Database,
 }
 
@@ -72,9 +87,15 @@ impl PeerMap {
     pub(crate) fn with_db(db: database::Database) -> Self {
         Self {
             map: Default::default(),
-            registration_locks: Arc::new(Mutex::new(HashMap::new())),
+            registration_locks: Default::default(),
             db,
         }
+    }
+
+    /// Number of registration-lock entries, for tests of the prune bound.
+    #[cfg(test)]
+    pub(crate) async fn registration_lock_count(&self) -> usize {
+        self.registration_locks.lock().await.map.len()
     }
 
     /// Serialize registrations of one id without a global registration lock.
@@ -82,19 +103,25 @@ impl PeerMap {
     /// Hold the returned guard for the whole registration transaction
     /// (identity check, persistence, publication of the confirmed state).
     /// Different ids get different guards and stay independent. Entries are
-    /// pruned as soon as no registration holds or waits on them, so the map
-    /// stays bounded by the registrations actually in flight.
+    /// pruned every [`REGISTRATION_LOCK_PRUNE_EVERY`] acquisitions once no
+    /// registration holds or waits on them, so the map stays bounded by the
+    /// registrations actually in flight plus that interval.
     #[inline]
     pub(crate) async fn lock_registration(&self, id: &str) -> OwnedMutexGuard<()> {
         let lock = {
-            let mut locks = self.registration_locks.lock().await;
-            let lock = locks
+            let mut state = self.registration_locks.lock().await;
+            let lock = state
+                .map
                 .entry(id.to_owned())
                 .or_insert_with(|| Arc::new(Mutex::new(())))
                 .clone();
-            // `lock` keeps this id's entry alive. An entry whose only owner is
-            // the map has no holder and no waiter left.
-            locks.retain(|_, v| Arc::strong_count(v) > 1);
+            state.since_prune += 1;
+            if state.since_prune >= REGISTRATION_LOCK_PRUNE_EVERY {
+                state.since_prune = 0;
+                // `lock` keeps this id's entry alive. An entry whose only owner
+                // is the map has no holder and no waiter left.
+                state.map.retain(|_, v| Arc::strong_count(v) > 1);
+            }
             lock
         };
         lock.lock_owned().await
@@ -118,7 +145,7 @@ impl PeerMap {
         log::info!("DB_URL={}", db);
         let pm = Self {
             map: Default::default(),
-            registration_locks: Arc::new(Mutex::new(HashMap::new())),
+            registration_locks: Default::default(),
             db: database::Database::new(&db).await?,
         };
         Ok(pm)
@@ -261,7 +288,7 @@ fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hbb_common::tokio;
+    use hbb_common::{futures::poll, tokio};
     use std::time::Duration;
 
     #[tokio::test]
@@ -275,7 +302,7 @@ mod tests {
             .unwrap();
         let pm = PeerMap {
             map: Default::default(),
-            registration_locks: Arc::new(Mutex::new(HashMap::new())),
+            registration_locks: Default::default(),
             db,
         };
         let peer = pm.get_or("123456789").await.unwrap();
@@ -331,7 +358,7 @@ mod tests {
             .unwrap();
         let pm = PeerMap {
             map: Default::default(),
-            registration_locks: Arc::new(Mutex::new(HashMap::new())),
+            registration_locks: Default::default(),
             db,
         };
         // Both loads miss the cache and race to populate it: the second must
@@ -363,7 +390,7 @@ mod tests {
             .unwrap();
         let pm = PeerMap {
             map: Default::default(),
-            registration_locks: Arc::new(Mutex::new(HashMap::new())),
+            registration_locks: Default::default(),
             db,
         };
         // The registered peer is loaded from the database into the cache.
@@ -411,6 +438,53 @@ mod tests {
         assert_eq!(row.uuid, b"uuid".to_vec());
         assert_eq!(row.pk, b"pk".to_vec());
         db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn registration_locks_do_not_grow_with_completed_registrations() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-lock-prune-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let pm = PeerMap::with_db(db);
+        for i in 0..(REGISTRATION_LOCK_PRUNE_EVERY * 3) {
+            drop(pm.lock_registration(&format!("peer-{i}")).await);
+        }
+        // Every registration completed, so all but the amortized interval's
+        // tail has been pruned: the map does not grow with the count.
+        assert!(pm.registration_lock_count().await <= REGISTRATION_LOCK_PRUNE_EVERY);
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn pruning_keeps_a_lock_that_is_held_or_awaited() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-lock-held-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let pm = PeerMap::with_db(db);
+        let held = pm.lock_registration("held-id").await;
+        // A second registration of the same id waits behind the guard.
+        let mut waiting = Box::pin(pm.lock_registration("held-id"));
+        assert!(poll!(waiting.as_mut()).is_pending());
+        // Enough unrelated registrations to run several prune sweeps.
+        for i in 0..(REGISTRATION_LOCK_PRUNE_EVERY * 2) {
+            drop(pm.lock_registration(&format!("other-{i}")).await);
+        }
+        // The held entry survived: the waiter is still serialized instead of
+        // locking a fresh mutex for the same id.
+        assert!(poll!(waiting.as_mut()).is_pending());
+        drop(held);
+        waiting.await;
+        pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
 }
