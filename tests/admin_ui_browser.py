@@ -244,6 +244,7 @@ def product_fixture(id_server="old.example", generation="generation-1"):
         "settings": [
             setting("admin.title", "DeskForge"),
             setting("app.web-client", 1),
+            setting("app.show-swagger", 1),
             setting("rustdesk.id-server", id_server),
             setting("rustdesk.ws-proxy", True),
             setting("rustdesk.ws-host", ""),
@@ -471,13 +472,15 @@ def verify_product_settings(browser):
             elif path == "/apply":
                 for row in data["settings"]:
                     row.update(value=row["desired"], source=row["desired_source"], pending=False)
-                data["generation"] = "generation-2"
+                data["generation"] = f"generation-{int(data['generation'].split('-')[-1]) + 1}"
             else:
                 raise AssertionError(f"unexpected mutation {path}")
             route.fulfill(json={"code": 0, "data": None})
 
         context.route("**/api/admin/**", mock_sidebar_api)
         context.route(re.compile(r"/api/admin/config/product_settings(?:/[^?]*)?(?:\?.*)?$"), settings_api)
+        context.route("**/api/admin/config/app", lambda route: mock_sidebar_api(
+            route, swagger=next(row["value"] for row in data["settings"] if row["name"] == "app.show-swagger"), web_client=1))
         context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
         page = context.new_page()
         pageerrors = []
@@ -504,10 +507,28 @@ def verify_product_settings(browser):
         expect(apply).to_be_disabled()
         title.fill("New title")
         row.get_by_role("button", name="Save", exact=True).click()
+        swagger_switch = editor.get_by_role("switch", name="API docs", exact=True)
+        swagger_row = editor.locator(".setting-row").filter(has=swagger_switch)
+        menu = page.get_by_role("button", name="API docs", exact=True)
+        expect(swagger_switch).to_be_checked()
+        expect(menu).to_be_visible()
+        swagger_switch.click()
+        swagger_row.get_by_role("button", name="Save", exact=True).click()
+        expect(swagger_row).to_contain_text("Pending restart")
+        expect(menu).to_be_visible()
         expect(apply).to_be_enabled()
         apply.click()
         page.locator(".el-message-box__btns .el-button--primary").click()
         expect(editor).to_contain_text("API restarted and saved settings are active.")
+        expect(apply).to_be_disabled()
+        expect(menu).to_have_count(0)
+        swagger_row.get_by_role("button", name="Reset", exact=True).click()
+        page.locator(".el-message-box__btns .el-button--primary").click()
+        expect(swagger_switch).to_be_checked()
+        expect(menu).to_have_count(0)
+        apply.click()
+        page.locator(".el-message-box__btns .el-button--primary").click()
+        expect(menu).to_be_visible()
         expect(apply).to_be_disabled()
         denied[0] = True
         title.fill("Denied title")

@@ -156,6 +156,7 @@ var productCatalog = append([]productField{
 	field("proxy.enable", "RUSTDESK_API_PROXY_ENABLE", "integration", false, func(c *config.Config) *bool { return &c.Proxy.Enable }, nil),
 	field("proxy.host", "RUSTDESK_API_PROXY_HOST", "integration", false, func(c *config.Config) *string { return &c.Proxy.Host }, endpoint(true, "http", "https", "socks5", "socks5h")),
 	field("rustdesk.public-api-server", "RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER", "builder", true, func(c *config.Config) *string { return &c.Rustdesk.PublicApiServer }, endpoint(true, "http", "https")),
+	field("app.show-swagger", "RUSTDESK_API_APP_SHOW_SWAGGER", "general", false, func(c *config.Config) *int { return &c.App.ShowSwagger }, intRange(0, 1)),
 }, ldapProductFields()...)
 
 type ProductSettingStatus struct {

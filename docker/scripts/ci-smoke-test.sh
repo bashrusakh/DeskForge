@@ -25,7 +25,7 @@ DESKFORGE_DOMAIN=desk.example.org docker compose -f compose.standalone.yaml conf
 
 # Start both isolated containers in parallel so the Docker health interval is
 # paid once. IDs rather than fixed names also keep cleanup scoped to this run.
-proxy="$(docker run --detach --network none -e DESKFORGE_DOMAIN= -e RUSTDESK_API_APP_SHOW_SWAGGER=1 "$image")"
+proxy="$(docker run --detach --network none -e DESKFORGE_DOMAIN= "$image")"
 containers+=("$proxy")
 standalone="$(docker run --detach --network none -e DESKFORGE_DOMAIN=desk.example.org "$image")"
 containers+=("$standalone")
@@ -216,7 +216,11 @@ old_generation=$(jq -er '.generation' <<<"$before")
 old_title=$(jq -er '.settings[] | select(.name == "admin.title") | .value' <<<"$before")
 test "$(jq -er '.restart_available' <<<"$before")" = true
 product_api /save -d '{"name":"admin.title","value":"CI product override"}' >/dev/null
+test "$(jq -er '.settings[] | select(.name == "app.show-swagger") | .value' <<<"$before")" = 1
+product_api /save -d '{"name":"app.show-swagger","value":0}' >/dev/null
 staged=$(product_api '')
+jq -e '.settings[] | select(.name == "app.show-swagger") | .value == 1 and .desired == 0 and .pending' <<<"$staged" >/dev/null
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/admin/swagger/doc.json >/dev/null
 test "$(jq -er '.settings[] | select(.name == "admin.title") | .desired' <<<"$staged")" = 'CI product override'
 test "$(jq -er '.settings[] | select(.name == "admin.title") | .value' <<<"$staged")" = "$old_title"
 product_api /apply -X POST >/dev/null
@@ -239,10 +243,22 @@ applied=$(wait_product_generation "$old_generation")
 test "$(jq -er '.settings[] | select(.name == "admin.title") | .value' <<<"$applied")" = 'CI product override'
 test "$(native_pid hbbs)" = "$hbbs_pid"
 test "$(native_pid hbbr)" = "$hbbr_pid"
+jq -e '.settings[] | select(.name == "app.show-swagger") | .value == 0 and (.pending | not)' <<<"$applied" >/dev/null
+for prefix in swagger admin/swagger; do
+  for asset in index.html doc.json swagger-ui-bundle.js; do
+    test "$(docker exec "$proxy" curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:21114/$prefix/$asset")" = 404
+  done
+done
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/admin/ >/dev/null
 product_api /reset -d '{"name":"admin.title"}' >/dev/null
+product_api /reset -d '{"name":"app.show-swagger"}' >/dev/null
 product_api /apply -X POST >/dev/null
 restored=$(wait_product_generation "$(jq -er '.generation' <<<"$applied")")
 test "$(jq -er '.settings[] | select(.name == "admin.title") | .value' <<<"$restored")" = "$old_title"
+jq -e '.settings[] | select(.name == "app.show-swagger") | .value == 1 and (.saved | not)' <<<"$restored" >/dev/null
+for prefix in swagger admin/swagger; do
+  docker exec "$proxy" curl -fsS "http://127.0.0.1:21114/$prefix/doc.json" >/dev/null
+done
 test "$(native_pid hbbs)" = "$hbbs_pid"
 test "$(native_pid hbbr)" = "$hbbr_pid"
 unset token

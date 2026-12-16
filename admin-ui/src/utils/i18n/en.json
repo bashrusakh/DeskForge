@@ -1,4 +1,7 @@
 {
+  "ProductSwaggerHelp": {
+    "One": "Expose interactive API documentation without login when enabled. API authorization is unchanged."
+  },
   "ApiDocumentation": {
     "One": "API docs"
   },

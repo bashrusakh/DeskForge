@@ -60,7 +60,7 @@ the generated `api/docs/**`; regenerate it when they change.
 | `/admin/` | Admin UI (SPA) |
 | `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged administrator routes |
 | `/api/*` | PC client API (login, address book, peers) |
-| `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
+| `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when the effective `app.show-swagger` setting is 1 (on by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
 | `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
 
@@ -254,7 +254,7 @@ ignore saved overrides. The administrator-only
 their sources, fallback, lock and restart-pending state for the catalog.
 Infrastructure and secrets are excluded. Existing endpoints are unchanged.
 
-The initial catalog includes panel title, web client availability, connection
+The catalog includes panel title, web client and API documentation availability, connection
 and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
 thresholds and API session lifetime. The catalog also supports the same-origin WebSocket gateway, trusted reverse proxy addresses, and outgoing OAuth HTTP proxy configuration without credentials. Standalone locks the gateway, direct WebSocket endpoint, reverse-proxy trust and deployment-managed API address. Legacy authenticated outbound proxy URLs are deployment-managed and redacted. Native policy, LDAP and OAuth provider editing remain in their separate mechanisms.
 

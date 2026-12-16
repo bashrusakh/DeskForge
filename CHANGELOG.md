@@ -6,7 +6,9 @@ Notable project changes, not release notes. The complete earlier history remains
 
 - Replaced the Go Swagger UI wrappers with the official self-hosted Swagger UI
   distribution. Both existing documentation URLs remain available when enabled;
-  administrators can open them from the admin header. Added an operation filter
+  administrators can open them from the admin header. API documentation is
+  enabled by default and managed through the staged server settings editor;
+  explicit disabled fallbacks remain supported. Added an operation filter
   and browser coverage for both API specifications.
 
 ## 2026-12-15
