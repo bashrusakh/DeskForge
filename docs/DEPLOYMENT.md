@@ -366,6 +366,11 @@ Wall-clock metadata is limited to local debug builds with
   values. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` also supplies the public HTTP(S)
   origin used by the build runner to fetch branding assets; it must be reachable by that
   runner and has no operational-address fallback.
+- `RUSTDESK_API_ADMIN_INTERNAL_PORT` (default `21120`): loopback-only internal
+  command channel between hbbs and the API in the same container/host, used for
+  registration-continuity policy. It binds `127.0.0.1` only; never publish or
+  port-map it. If the port cannot be bound, the API keeps running and HBBS
+  policy queries fail closed.
 
 ### GHCR publication (maintainers)
 
