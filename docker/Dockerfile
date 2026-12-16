@@ -293,7 +293,6 @@ RUN mkdir -p /data /app/data /app/runtime/log
 
 # Set environment variables
 ENV RELAY=relay.example.com
-ENV ENCRYPTED_ONLY=0
 ENV MUST_LOGIN=N
 ENV TZ=UTC
 

@@ -97,7 +97,52 @@ pub fn get_arg(name: &str) -> String {
 #[allow(dead_code)]
 #[inline]
 pub fn get_arg_or(name: &str, default: String) -> String {
-    std::env::var(arg_name(name)).unwrap_or(default)
+    resolve_arg(name, default, |key| std::env::var(key).ok())
+}
+
+// Preserve CLI/INI and existing hyphenated environment names. The portable
+// underscore spellings are fallbacks for the documented deployment options.
+fn resolve_arg(
+    name: &str,
+    default: String,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
+    let canonical = arg_name(name);
+    let alias = match canonical.as_str() {
+        "RELAY-SERVERS" => Some("RELAY_SERVERS"),
+        "RENDEZVOUS-SERVERS" => Some("RENDEZVOUS_SERVERS"),
+        "SOFTWARE-URL" => Some("SOFTWARE_URL"),
+        _ => None,
+    };
+    lookup(&canonical)
+        .or_else(|| alias.and_then(lookup))
+        .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod arg_env_tests {
+    use super::*;
+
+    #[test]
+    fn portable_env_aliases_preserve_canonical_precedence() {
+        for (name, canonical, alias) in [
+            ("relay-servers", "RELAY-SERVERS", "RELAY_SERVERS"),
+            ("rendezvous-servers", "RENDEZVOUS-SERVERS", "RENDEZVOUS_SERVERS"),
+            ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
+        ] {
+            let from_alias = resolve_arg(name, "default".into(), |key| {
+                (key == alias).then(|| "alias".into())
+            });
+            assert_eq!(from_alias, "alias");
+            let from_canonical = resolve_arg(name, "default".into(), |key| match key {
+                k if k == canonical => Some(String::new()),
+                k if k == alias => Some("alias".into()),
+                _ => None,
+            });
+            assert_eq!(from_canonical, "");
+            assert_eq!(resolve_arg(name, "default".into(), |_| None), "default");
+        }
+    }
 }
 
 #[allow(dead_code)]
