@@ -42,7 +42,7 @@ test('simple tab command cards use a responsive equal-height grid', () => {
 
 test('command card headers pair localized titles with muted technical identifiers', () => {
   const cards = [
-    ['views/rustdesk/relay_servers.vue', /T\('CommandRelayServers'\)/, /RELAY_SERVERS/],
+    ['views/rustdesk/relay_servers.vue', /T\('CommandRelayServers'\)/, /class="card-tech">RELAY</],
     ['views/rustdesk/RuntimeToggle.vue', /T\(name === 'MUST_LOGIN' \? 'CommandMustLogin' : 'CommandAlwaysRelay'\)/, /\{\{\s*name\s*\}\}/],
     ['views/rustdesk/usage.vue', /T\('CommandUsage'\)/, /USAGE/],
     ['views/rustdesk/blocklist.vue', /T\('CommandBlocklist'\)/, /BLOCK_LIST/],

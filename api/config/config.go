@@ -99,13 +99,3 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	rowVal.Admin.Init()
 	return v
 }
-
-// ReadEnv 
-func ReadEnv(rowVal interface{}) *viper.Viper {
-	v := viper.New()
-	v.AutomaticEnv()
-	if err := v.Unmarshal(rowVal); err != nil {
-		fmt.Println(err)
-	}
-	return v
-}

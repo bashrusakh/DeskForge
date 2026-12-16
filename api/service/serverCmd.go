@@ -13,12 +13,6 @@ import (
 
 type ServerCmdService struct{}
 
-// List
-func (is *ServerCmdService) List(page, pageSize uint) *model.ServerCmdList {
-	res, _ := is.ListChecked(page, pageSize)
-	return res
-}
-
 func (is *ServerCmdService) ListChecked(page, pageSize uint) (*model.ServerCmdList, error) {
 	res := &model.ServerCmdList{ServerCmds: []*model.ServerCmd{}}
 	res.Page = int64(page)
@@ -61,6 +55,14 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 	if cmd == "" || option == "" {
 		return nil
 	}
+	if target == model.ServerCmdTargetIdServer && (cmd == "rs" || cmd == "relay-servers") {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("target = ? AND cmd IN ?", target, []string{"rs", "relay-servers"}).Delete(&model.ServerCmdState{}).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.ServerCmdState{Target: target, Cmd: "rs", Option: option}).Error
+		})
+	}
 	if target == model.ServerCmdTargetRelayServer {
 		if list, add, ok := relayListCommand(cmd); ok {
 			return persistRelayList(target, list, add, option)
@@ -80,11 +82,13 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 		}
 		return DB.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
 	default:
-		if err := DB.Where("target = ? AND cmd = ?", target, cmd).
-			Delete(&model.ServerCmdState{}).Error; err != nil {
-			return err
-		}
-		return DB.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("target = ? AND cmd = ?", target, cmd).
+				Delete(&model.ServerCmdState{}).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
+		})
 	}
 }
 
@@ -203,20 +207,6 @@ func sendServerCommand(port int, cmd string, dial serverCommandDial) (string, er
 		if err != nil {
 			return "", fmt.Errorf("connect to server command port: %w", err)
 		}
-	}
-	defer conn.Close()
-	return exchangeServerCommand(conn, cmd, serverCommandTimeout)
-}
-
-// SendSocketCmd sends a command on the specified loopback address family.
-func (is *ServerCmdService) SendSocketCmd(ty string, port int, cmd string) (string, error) {
-	network, addr := "tcp6", "[::1]"
-	if ty == "v4" {
-		network, addr = "tcp4", "127.0.0.1"
-	}
-	conn, err := net.DialTimeout(network, fmt.Sprintf("%s:%d", addr, port), serverCommandTimeout)
-	if err != nil {
-		return "", fmt.Errorf("connect to server command port: %w", err)
 	}
 	defer conn.Close()
 	return exchangeServerCommand(conn, cmd, serverCommandTimeout)

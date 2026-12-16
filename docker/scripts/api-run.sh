@@ -2,7 +2,7 @@
 # DeskForge api longrun: Go REST API.
 #
 # Depends on hbbs being up (because the API reads the ID server's public key
-# from /data/id_ed25519.pub via RUSTDESK_API_KEY_FILE).
+# from /data/id_ed25519.pub via RUSTDESK_API_RUSTDESK_KEY_FILE).
 #
 # s6-overlay v3 stores operator -e vars in /run/s6/container_environment/
 # (filename = name, content = value), but s6-svscan does NOT auto-load this
@@ -16,4 +16,4 @@
 # environment, matching the pattern used by hbbs-run.sh.
 set -eu
 cd /app
-exec /command/s6-envdir /run/s6/container_environment ./apimain
+exec /command/s6-envdir /run/s6/container_environment env DESKFORGE_NATIVE_STARTUP=1 ./apimain
