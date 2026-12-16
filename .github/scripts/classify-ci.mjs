@@ -10,7 +10,7 @@ export const METADATA_PATHS = [
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "AGENTS.md",
-  "PROJECT_RULES.md",
+  "rules/**/*.md",
   "api/README.md",
   "admin-ui/README.md",
   "web-client-ui/README.md",
