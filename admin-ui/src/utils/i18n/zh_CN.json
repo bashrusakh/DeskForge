@@ -1434,7 +1434,7 @@
     "One": "通过已认证的健康检查请求判断浏览器能否访问 API。"
   },
   "DashboardHealthDatabaseHelp": {
-    "One": "检查 API 所配置的数据库连接。"
+    "One": "检查 API 所配置的数据库可用性，包括身份验证查询。"
   },
   "DashboardServerHealth": {
     "One": "服务器状态"

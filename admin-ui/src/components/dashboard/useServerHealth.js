@@ -48,8 +48,18 @@ export function useServerHealth () {
     } catch (e) {
       console.error('Failed to load server health:', e?.message || String(e))
       clearSnapshot()
-      // A transport failure means unreachable from this browser, not necessarily stopped.
-      if (e?.isAxiosError && !e.response && e.code !== 'ERR_CANCELED') state.apiOnline = false
+      const status = e?.response?.status
+      const body = e?.response?.data
+      if (status === 503 && body?.code === 503 && body?.message === 'AuthDatabaseUnavailable') {
+        // The API answered, but its authentication database lookup failed.
+        // No authenticated metrics were returned; other probes remain unknown.
+        state.apiOnline = true
+        state.databaseOnline = false
+      } else if ([502, 503, 504].includes(status) ||
+        (e?.isAxiosError && !e.response && e.code !== 'ERR_CANCELED')) {
+        // Browser transport or upstream gateway unavailable; not proof of process death.
+        state.apiOnline = false
+      }
       state.error = true
     } finally {
       state.hasSettled = true

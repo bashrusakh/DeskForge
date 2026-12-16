@@ -129,7 +129,7 @@ func TestDashboardRequiresServerAdmin(t *testing.T) {
 	group.Use(middleware.BackendUserAuth())
 	DashboardBind(group)
 	for _, endpoint := range []string{"stats", "health"} {
-		for _, token := range []string{"", "ordinary", "admin"} {
+		for _, token := range []string{"", "invalid", "ordinary", "admin"} {
 			w := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/api/admin/dashboard/"+endpoint, nil)
 			if token != "" {
@@ -162,4 +162,37 @@ func TestDashboardRequiresServerAdmin(t *testing.T) {
 			}
 		}
 	}
+
+	// A database failure must not look like token expiration or disclose
+	// authenticated dashboard data. Missing credentials still fail normally.
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, endpoint := range []string{"stats", "health"} {
+		for _, token := range []string{"admin", "ordinary", "invalid", ""} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/dashboard/"+endpoint, nil)
+			if token != "" {
+				req.Header.Set("api-token", token)
+			}
+			r.ServeHTTP(w, req)
+			var body struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+				Data    any    `json:"data"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if token == "" {
+				if body.Code != 403 || body.Data != nil {
+					t.Fatalf("%s missing credentials: %s", endpoint, w.Body.String())
+				}
+			} else if w.Code != http.StatusServiceUnavailable || body.Code != http.StatusServiceUnavailable ||
+				body.Message != "AuthDatabaseUnavailable" || body.Data != nil {
+				t.Fatalf("%s infrastructure failure for %q: HTTP %d %s", endpoint, token, w.Code, w.Body.String())
+			}
+		}
+	}
+
 }

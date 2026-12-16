@@ -1739,7 +1739,7 @@
     "One": "Reachability from this browser via the authenticated health request."
   },
   "DashboardHealthDatabaseHelp": {
-    "One": "Connectivity to the configured API database."
+    "One": "Availability of the configured API database, including authentication queries."
   },
   "DashboardServerHealth": {
     "One": "Server health"
