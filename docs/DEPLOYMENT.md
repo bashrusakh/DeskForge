@@ -247,9 +247,10 @@ Compose changes separately. After a successful installer rerun, missing keys
 from the current `.env.example` are appended to `.env` as comments only.
 Existing active and commented keys are not replaced or activated. A private
 mode-600 `.env.bak.*` copy is created only when options are added. If the
-template cannot be downloaded or the file cannot be safely updated, the
-installer reports that synchronization was skipped. Linked `.env` files are
-not rewritten.
+template cannot be downloaded or `.env` cannot be safely inspected or updated,
+the installer reports that synchronization could not complete and existing
+values remain unchanged; symlinked or hardlinked `.env` files are skipped
+without changes.
 For a fixed image version, use a published `sha-<full commit SHA>` tag instead of `latest`.
 
 For rollback after a database migration, stop the new deployment and restore the
