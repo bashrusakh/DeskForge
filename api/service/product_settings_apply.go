@@ -31,6 +31,7 @@ func (s *ProductSettings) RequestRestart(userID uint, token, ip string) error {
 		if err != nil { return err }
 		desired, sources, _, err := s.resolveWithDB(tx)
 		if err != nil { return err }
+		if err := validateProductConnection(desired, sources); err != nil { return err }
 		pending := false
 		for _, f := range productCatalog {
 			if f.get(&s.active) != f.get(&desired) || s.activeSources[f.name] != sources[f.name] {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -106,17 +107,44 @@ func sessionLifetime() productField {
 	}
 }
 
-// Initial catalog: general, connection, security and builder prefill settings.
-// Native policies remain in ServerCmdState; OAuth providers remain in OAuth
-// storage. LDAP credentials, outbound proxy and gateway edits require their
-// own validation and guarded mutation integration before joining this catalog.
+func trustedProxyList(value string) error {
+	if strings.TrimSpace(value) == "" { return nil }
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		if net.ParseIP(item) != nil { continue }
+		_, network, err := net.ParseCIDR(item)
+		if err != nil { return errors.New("expected comma-separated proxy IP addresses or CIDRs") }
+		if bits, _ := network.Mask.Size(); bits == 0 { return errors.New("trusting all proxies is not allowed") }
+	}
+	return nil
+}
+
+func gatewayField() productField {
+	return productField{
+		name: "rustdesk.ws-proxy", env: "DESKFORGE_WS_PROXY", group: "connection", standaloneLocked: true,
+		get: func(c *config.Config) any { return c.Rustdesk.GatewayEnabled() },
+		set: func(c *config.Config, raw json.RawMessage) error {
+			var value bool
+			if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &value) != nil {
+				return errors.New("invalid gateway setting")
+			}
+			c.Rustdesk.WsProxy = &value
+			return nil
+		},
+	}
+}
+
+// Native policies remain in ServerCmdState; OAuth providers retain their
+// existing storage. LDAP credentials are not part of this nonsecret catalog.
 var productCatalog = []productField{
 	field("admin.title", "RUSTDESK_API_ADMIN_TITLE", "general", false, func(c *config.Config) *string { return &c.Admin.Title }, plainText(256, false)),
 	field("app.web-client", "RUSTDESK_API_APP_WEB_CLIENT", "general", false, func(c *config.Config) *int { return &c.App.WebClient }, intRange(0, 1)),
 	field("rustdesk.id-server", "RUSTDESK_API_RUSTDESK_ID_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.IdServer }, endpoint(false)),
 	field("rustdesk.relay-server", "RUSTDESK_API_RUSTDESK_RELAY_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.RelayServer }, endpoint(true)),
 	field("rustdesk.api-server", "RUSTDESK_API_RUSTDESK_API_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.ApiServer }, endpoint(false, "http", "https")),
-	field("rustdesk.ws-host", "RUSTDESK_API_RUSTDESK_WS_HOST", "connection", false, func(c *config.Config) *string { return &c.Rustdesk.WsHost }, endpoint(true, "ws", "wss")),
+	gatewayField(),
+	field("gin.trust-proxy", "RUSTDESK_API_GIN_TRUST_PROXY", "connection", true, func(c *config.Config) *string { return &c.Gin.TrustProxy }, trustedProxyList),
+	field("rustdesk.ws-host", "RUSTDESK_API_RUSTDESK_WS_HOST", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.WsHost }, endpoint(true, "ws", "wss")),
 	field("app.register", "RUSTDESK_API_APP_REGISTER", "security", false, func(c *config.Config) *bool { return &c.App.Register }, nil),
 	field("app.require-admin-mfa", "RUSTDESK_API_APP_REQUIRE_ADMIN_MFA", "security", false, func(c *config.Config) *bool { return &c.App.RequireAdminMFA }, nil),
 	field("app.captcha-threshold", "RUSTDESK_API_APP_CAPTCHA_THRESHOLD", "security", false, func(c *config.Config) *int { return &c.App.CaptchaThreshold }, intRange(-1, 1000000)),
@@ -124,7 +152,9 @@ var productCatalog = []productField{
 	sessionLifetime(),
 	field("rustdesk.public-id-server", "RUSTDESK_API_RUSTDESK_PUBLIC_ID_SERVER", "builder", false, func(c *config.Config) *string { return &c.Rustdesk.PublicIdServer }, endpoint(true)),
 	field("rustdesk.public-relay-server", "RUSTDESK_API_RUSTDESK_PUBLIC_RELAY_SERVER", "builder", false, func(c *config.Config) *string { return &c.Rustdesk.PublicRelayServer }, endpoint(true)),
-	field("rustdesk.public-api-server", "RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER", "builder", false, func(c *config.Config) *string { return &c.Rustdesk.PublicApiServer }, endpoint(true, "http", "https")),
+	field("proxy.enable", "RUSTDESK_API_PROXY_ENABLE", "integration", false, func(c *config.Config) *bool { return &c.Proxy.Enable }, nil),
+	field("proxy.host", "RUSTDESK_API_PROXY_HOST", "integration", false, func(c *config.Config) *string { return &c.Proxy.Host }, endpoint(true, "http", "https", "socks5", "socks5h")),
+	field("rustdesk.public-api-server", "RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER", "builder", true, func(c *config.Config) *string { return &c.Rustdesk.PublicApiServer }, endpoint(true, "http", "https")),
 }
 
 type ProductSettingStatus struct {
@@ -139,6 +169,7 @@ type ProductSettingStatus struct {
 	DesiredSource string `json:"desired_source"`
 	Saved bool `json:"saved"`
 	Locked bool `json:"locked"`
+	Redacted bool `json:"redacted"`
 	Pending bool `json:"pending"`
 }
 
@@ -160,6 +191,8 @@ type ProductSettings struct {
 
 func NewProductSettings(db *gorm.DB, baseline config.Config, getenv func(string) string) *ProductSettings {
 	s := &ProductSettings{db: db, base: baseline, sources: make(map[string]string), standalone: getenv("DESKFORGE_DOMAIN") != ""}
+	gateway := s.standalone || getenv("DESKFORGE_WS_PROXY") == "1"
+	s.base.Rustdesk.WsProxy = &gateway
 	s.generation = uuid.NewString()
 	s.domain = getenv("DESKFORGE_DOMAIN")
 	if getenv("DESKFORGE_MANAGED_API") == "1" {
@@ -169,9 +202,26 @@ func NewProductSettings(db *gorm.DB, baseline config.Config, getenv func(string)
 		s.sources[f.name] = "default"
 		// Viper's normal environment binding ignores empty variables.
 		if getenv(f.env) != "" { s.sources[f.name] = "env" }
-		if s.standalone && f.standaloneLocked { s.sources[f.name] = "deployment" }
+		if s.isLocked(f) { s.sources[f.name] = "deployment" }
 	}
 	return s
+}
+
+// A legacy authenticated/malformed proxy URL stays deployment-owned and is
+// never returned by the product settings endpoint or copied into the DB.
+func (s *ProductSettings) redact(f productField) bool {
+	return f.name == "proxy.host" && endpoint(true, "http", "https", "socks5", "socks5h")(s.base.Proxy.Host) != nil
+}
+
+func (s *ProductSettings) isLocked(f productField) bool {
+	return (s.standalone && f.standaloneLocked) || s.redact(f)
+}
+
+func validateProductConnection(c config.Config, sources map[string]string) error {
+	if c.Proxy.Enable && c.Proxy.Host == "" && (sources["proxy.enable"] == "override" || sources["proxy.host"] == "override") {
+		return errors.New("enabled outgoing proxy requires an address")
+	}
+	return nil
 }
 
 func findProductField(name string) (productField, bool) {
@@ -196,7 +246,7 @@ func (s *ProductSettings) resolveWithDB(db *gorm.DB) (config.Config, map[string]
 	sources := make(map[string]string, len(productCatalog))
 	for _, f := range productCatalog {
 		sources[f.name] = s.sources[f.name]
-		if raw, ok := values[f.name]; ok && !(s.standalone && f.standaloneLocked) {
+		if raw, ok := values[f.name]; ok && !s.isLocked(f) {
 			if err := f.set(&resolved, json.RawMessage(raw)); err != nil {
 				return config.Config{}, nil, nil, fmt.Errorf("invalid stored product setting %s: %w", f.name, err)
 			}
@@ -210,6 +260,7 @@ func (s *ProductSettings) resolveWithDB(db *gorm.DB) (config.Config, map[string]
 func (s *ProductSettings) Apply(cfg *config.Config) error {
 	resolved, sources, _, err := s.resolve()
 	if err != nil { return err }
+	if err := validateProductConnection(resolved, sources); err != nil { return err }
 	*cfg = resolved
 	s.active = resolved
 	s.activeSources = sources
@@ -224,13 +275,17 @@ func (s *ProductSettings) Status() ([]ProductSettingStatus, error) {
 	for _, f := range productCatalog {
 		active, next := f.get(&s.active), f.get(&desired)
 		_, hasSaved := saved[f.name]
+		fallback := f.get(&s.base)
+		redacted := s.redact(f)
+		pending := active != next || s.activeSources[f.name] != sources[f.name]
+		if redacted { active, next, fallback = nil, nil, nil }
 		out = append(out, ProductSettingStatus{
 			Name: f.name, Group: f.group, Environment: f.env,
 			Value: active, Source: s.activeSources[f.name],
-			Fallback: f.get(&s.base), FallbackSource: s.sources[f.name],
+			Fallback: fallback, FallbackSource: s.sources[f.name],
 			Desired: next, DesiredSource: sources[f.name], Saved: hasSaved,
-			Locked: s.standalone && f.standaloneLocked,
-			Pending: active != next || s.activeSources[f.name] != sources[f.name],
+			Locked: s.isLocked(f), Redacted: redacted,
+			Pending: pending,
 		})
 	}
 	return out, nil
@@ -245,7 +300,7 @@ func (s *ProductSettings) Save(name string, value json.RawMessage) error {
 func (s *ProductSettings) saveWithDB(db *gorm.DB, name string, value json.RawMessage) error {
 	f, ok := findProductField(name)
 	if !ok { return errors.New("unknown product setting") }
-	if s.standalone && f.standaloneLocked { return errors.New("setting is deployment-managed") }
+	if s.isLocked(f) { return errors.New("setting is deployment-managed") }
 	next := s.base
 	if err := f.set(&next, value); err != nil { return err }
 	canonical, err := json.Marshal(f.get(&next))
