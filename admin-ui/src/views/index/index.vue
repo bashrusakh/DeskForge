@@ -75,6 +75,7 @@
           <div class="activity-header">
             <span class="card-title">{{ T('LoginHistory') }}</span>
             <router-link :to="{ name: 'LoginLog' }">{{ T('DashboardViewHistory') }}</router-link>
+
           </div>
         </template>
         <div class="dashboard-snapshot-controls">
@@ -91,6 +92,7 @@
             <div class="activity-user">
               <strong>{{ accountLabel(log) }}</strong>
               <span>{{ loginMethod(log) }} · {{ loginClient(log) }}<template v-if="log.device_id"> · {{ log.device_id }}</template></span>
+
             </div>
             <span class="activity-time">{{ log.created_at || '—' }}</span>
           </div>
@@ -111,6 +113,7 @@ import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
+import { peerInstant } from '@/utils/peerPresence.mjs'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import RelayActivity from '@/components/dashboard/RelayActivity.vue'
 import { useServerHealth } from '@/components/dashboard/useServerHealth'
@@ -129,6 +132,7 @@ export default defineComponent({
     const statsSnapshot = reactive({ data: {}, loading: false, error: false, receivedAt: null })
     const logsSnapshot = reactive({ data: [], loading: false, error: false, receivedAt: null })
     const stats = computed(() => statsSnapshot.data)
+    const presenceSnapshotAt = computed(() => peerInstant(stats.value.snapshot_at))
     const recentLogs = computed(() => logsSnapshot.data)
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
@@ -160,6 +164,7 @@ export default defineComponent({
       Refresh,
       health, refreshHealth,
       stats,
+      presenceSnapshotAt,
       recentLogs,
       accountLabel, loginMethod, loginClient,
       statsSnapshot, logsSnapshot, loadStats, loadLogs,
@@ -230,6 +235,7 @@ export default defineComponent({
     .el-button {
       margin-left: 0;
     }
+
   }
 
   .quick-actions {

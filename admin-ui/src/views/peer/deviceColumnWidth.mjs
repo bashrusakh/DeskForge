@@ -5,6 +5,7 @@ const dimensions = {
   id: { width: 140, showOverflowTooltip: true },
   hostname: { minWidth: 108, showOverflowTooltip: true },
   last_online_ip: { minWidth: 160, showOverflowTooltip: true },
+
 }
 
 export function deviceColumnWidth(column) {

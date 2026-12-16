@@ -373,6 +373,31 @@ def verify_navigation_modes(page):
             page.set_viewport_size(original_viewport)
 
 
+def mock_sidebar_api(route):
+    # All requests are intercepted in this isolated browser context only.
+    path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+    fixtures = {
+        "user/current": {"id": 1, "username": "sidebar-test", "token": "sidebar-test-token",
+                         "route_names": ["*"], "role": "admin"},
+        "config/admin": {"title": "DeskForge"},
+        "config/app": {"web_client": 0},
+        "config/server": {},
+        "config/all": {},
+        "user/2fa": {"enabled": True, "required": True, "configured": True},
+        "dashboard/stats": {"snapshot_at": 0, "presence_window_seconds": 30,
+                            "total_peers": 0, "online_peers": 0, "offline_peers": 0,
+                            "unknown_peers": 0, "total_users": 0, "total_groups": 0,
+                            "recent_logins": 0, "total_logins": 0},
+        "dashboard/health": {"active_connections": 0, "usage": []},
+        "login_log/list": {"list": [], "total": 0},
+        "user/list": {"list": [], "total": 0},
+    }
+    if path not in fixtures:
+        route.fulfill(status=404, json={"code": 404, "message": "Unexpected test API"})
+        return
+    route.fulfill(json={"code": 0, "data": fixtures[path]})
+
+
 def verify_authenticated_sidebar(browser):
     with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
         context.set_default_timeout(20000)

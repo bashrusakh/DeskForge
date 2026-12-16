@@ -22,6 +22,7 @@ test('device columns use content bounds, tooltips and single-line metadata width
     assert.ok(column.minWidth >= 108, prop)
     assert.equal(column.width, undefined, prop)
     assert.equal(column.showOverflowTooltip, true, prop)
+
   }
   assert.equal(pipeline({ prop: 'hostname', width: 80 }).minWidth, 108)
   const os = pipeline({ prop: 'os' })

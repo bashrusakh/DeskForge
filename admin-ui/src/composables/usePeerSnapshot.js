@@ -1,6 +1,6 @@
 import { computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { peerInstant, peerPresence, peerSnapshotStale } from '@/utils/peerPresence.mjs'
+import { peerInstant, peerPresenceValue, peerSnapshotStale } from '@/utils/peerPresence.mjs'
 import { timeAgo } from '@/utils/time'
 
 export function usePeerSnapshot(query, state, fetchList) {
@@ -57,10 +57,16 @@ export function usePeerSnapshot(query, state, fetchList) {
   const presence = row => state.error || (state.loading && !state.refreshing) ? 'unknown' :
     peerPresence(row.last_online_time, snapshot.value, windowSeconds.value, elapsed.value)
   const lastSeenAbsolute = row => peerInstant(row.last_online_time)
+
   const lastSeenLabel = row => {
     const absolute = lastSeenAbsolute(row)
     if (!absolute || snapshotStale.value || row.last_online_time > snapshot.value) return absolute
     return timeAgo(row.last_online_time * 1000, snapshot.value * 1000)
   }
-  return { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute }
+  const hbbsSeenLabel = row => peerInstant(row?.last_hbbs_seen)
+  const inventoryLabel = row => peerInstant(row?.last_sysinfo_at)
+  return {
+    getList, presence, snapshotLabel, snapshotStale,
+    lastSeenLabel, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel,
+  }
 }
