@@ -208,74 +208,55 @@ body {
   box-shadow: var(--shadow-card);
 }
 
-.simple-card {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  width: auto;
+.command-panel {
   min-width: 0;
   margin: 0;
 }
 
-.simple-card .el-card__header {
-  min-width: 0;
-}
-
-.simple-card .el-card__body {
+.command-panel .card-header {
   display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
   min-width: 0;
+  margin-bottom: 8px;
 }
 
-.simple-card .el-card__body > p {
-  margin: 0 0 12px;
+.command-panel .card-title {
+  margin: 0;
+  font-size: var(--font-size-section);
+  line-height: var(--line-height-section);
+  font-weight: 600;
+}
+
+.command-panel > p,
+.command-panel .command-details,
+.command-ip-list > p {
+  margin: 0 0 8px;
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
   line-height: var(--line-height-secondary);
 }
 
-.simple-card .el-form {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
+.command-details > summary { cursor: pointer; }
+.command-details .card-tech { font-family: var(--font-mono); overflow-wrap: anywhere; }
+
+.command-panel .el-form-item__content {
   min-width: 0;
-}
-
-.simple-card .el-form-item {
-  min-width: 0;
-}
-
-.simple-card .el-form-item:last-child {
-  margin-top: auto;
-  margin-bottom: 0;
-}
-
-.simple-card .el-form-item__content,
-.simple-card .data-table {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.simple-card .card-header {
-  display: flex;
+  gap: 8px;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  min-width: 0;
 }
 
-.simple-card .card-title {
-  font-weight: 600;
-}
-
-.simple-card .card-tech {
-  color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.4;
-  overflow-wrap: break-word;
-}
+.command-panel .el-form-item { margin-bottom: 10px; min-width: 0; }
+.command-panel .el-form-item:last-child { margin-bottom: 0; }
+.command-panel .el-button + .el-button { margin-left: 0; }
+.command-panel .data-table { width: 100%; min-width: 0; }
+.command-toggle-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.command-toggle-form .el-form-item { margin: 0; }
+.command-ip-list { width: 100%; max-height: 220px; overflow: auto; min-height: 48px; }
+.command-ip-list ul { margin: 0; padding: 0; list-style: none; }
+.command-ip-list li { padding: 4px 0; border-bottom: 1px solid var(--color-border); overflow-wrap: anywhere; }
+.command-ip-list code { font-family: var(--font-mono); }
 
 .el-loading-mask {
   background-color: transparent;

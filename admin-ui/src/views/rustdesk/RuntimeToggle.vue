@@ -1,13 +1,11 @@
 <template>
-  <el-card class="simple-card" shadow="never">
-    <template #header>
-      <div class="card-header">
-        <span class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</span>
-        <span class="card-tech">{{ name }}</span>
-      </div>
-    </template>
+  <section class="command-panel">
+    <div class="card-header">
+        <h3 class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</h3>
+        <details class="command-details"><summary>{{ T('ProductFieldDetails') }}</summary><span class="card-tech">{{ name }}</span></details>
+    </div>
     <p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p>
-    <el-form @submit.prevent="save">
+    <el-form class="command-toggle-form" @submit.prevent="save">
       <el-form-item>
         <span v-if="state.loading" role="status">{{ T('DashboardLoading') }}</span>
         <span v-else-if="state.option === null" role="status">{{ T('DashboardUnknown') }}</span>
@@ -23,7 +21,7 @@
                    type="primary" @click="save">{{ T('Save') }}</el-button>
       </el-form-item>
     </el-form>
-  </el-card>
+  </section>
 </template>
 
 <script setup>

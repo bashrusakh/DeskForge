@@ -18,23 +18,25 @@
         class="server-command-tabs"
     >
       <el-tab-pane :label="T('Simple')" name="Simple">
-        <page-section :title="T('CommandSimpleTitle')" :subtitle="T('CommandSimpleHelp')">
-          <el-alert type="warning" :closable="false" show-icon class="mb-15">
-            <template #title>
-              {{ T('RuntimeSettingsWarning') }}
-            </template>
-          </el-alert>
-          <div class="command-card-grid" :aria-busy="checkingCapabilities">
-            <RelayServers :can-send="canSendIdServerCmd"/>
-            <alwaysUseRelay :can-send="canSendIdServerCmd"/>
-            <mustLogin :can-send="canControlMustLogin&&canSendIdServerCmd"/>
+        <el-alert type="info" :closable="false" show-icon class="mb-15" :title="T('CommandRuntimeHelp')" />
+        <div class="command-groups" :aria-busy="checkingCapabilities">
+          <page-section :title="T('CommandConnectionPolicies')">
+            <div class="command-policies">
+              <RelayServers :can-send="canSendIdServerCmd"/>
+              <alwaysUseRelay :can-send="canSendIdServerCmd"/>
+              <mustLogin :can-send="canControlMustLogin&&canSendIdServerCmd"/>
+            </div>
+          </page-section>
+          <page-section :title="T('CommandIPPolicies')">
+            <div class="command-list-grid">
+              <blocklist :can-send="canSendRelayServerCmd"/>
+              <blacklist :can-send="canSendRelayServerCmd"/>
+            </div>
+          </page-section>
+          <page-section>
             <usage :can-send="canSendRelayServerCmd"/>
-            <blocklist :can-send="canSendRelayServerCmd"/>
-            <blacklist :can-send="canSendRelayServerCmd"/>
-          </div>
-        </page-section>
-
-
+          </page-section>
+        </div>
       </el-tab-pane>
       <el-tab-pane :label="T('Advanced')" name="Advanced">
         <danger-zone :title="T('CommandAdvancedTitle')" :subtitle="T('CommandAdvancedHelp')">
@@ -374,14 +376,23 @@
 </script>
 
 <style scoped lang="scss">
-.command-card-grid {
+.command-groups {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  grid-auto-rows: 1fr;
-  gap: 16px;
-  align-items: stretch;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  align-items: start;
   min-width: 0;
 }
+
+.command-policies, .command-list-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+.command-policies :deep(.command-panel:first-child) { grid-column: 1 / -1; }
+.command-policies :deep(.command-panel:first-child .el-input) { max-width: 560px; }
 
 .server-command-tabs {
   margin-top: 18px;

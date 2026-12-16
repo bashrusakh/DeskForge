@@ -7,9 +7,9 @@
     </el-alert>
     <div v-if="loading && !snapshot" role="status">{{ T('DashboardLoading') }}</div>
     <template v-if="snapshot">
-      <page-section :title="T('ProductChanges')" :subtitle="T('ProductChangesHelp')">
+      <page-section :title="T('ProductChanges')" class="product-change-bar">
         <div class="product-actions">
-          <span>{{ T(pending ? 'ProductPending' : 'ProductNoPending') }}</span>
+          <span role="status">{{ T(pending ? 'ProductPending' : 'ProductNoPending') }}</span>
           <el-button v-if="dirty" :disabled="busy" @click="discardDrafts">{{ T('ProductDiscardDrafts') }}</el-button>
           <el-button type="primary" :disabled="busy || dirty || !pending || !snapshot.restart_available"
                      :loading="applying" @click="apply">{{ T('ProductApply') }}</el-button>
@@ -18,7 +18,73 @@
         <p v-if="dirty" class="setting-hint">{{ T('ProductUnsaved') }}</p>
       </page-section>
 
-      <page-section :title="T('ProductDiagnostics')" :subtitle="T('ProductDiagnosticsHelp')">
+      <el-tabs v-model="activeGroup" class="product-settings-tabs" :aria-label="T('ServerConfig')">
+        <el-tab-pane v-for="group in tabs" :key="group.title" :name="group.title" :label="tabLabel(group)">
+          <page-section :subtitle="T(group.help)">
+            <template v-for="section in group.sections" :key="section.title">
+              <component :is="section.title === 'ProductLDAPMapping' ? 'details' : 'div'"
+                         :class="section.title === 'ProductLDAPMapping' ? 'settings-mapping' : 'settings-fields'"
+                         :open="section.title === 'ProductLDAPMapping' && attention(section.fields) > 0 ? true : undefined">
+                <summary v-if="section.title === 'ProductLDAPMapping'">{{ sectionLabel(section) }}</summary>
+                <p v-if="section.title === 'ProductLDAPMapping'" class="setting-hint">{{ T(section.help) }}</p>
+        <div v-for="field in section.fields.filter(item => visibleField(item, rows[item.name], drafts))"
+             :key="field.name" class="setting-row">
+          <div class="setting-copy">
+            <label :for="'product-' + field.name" class="setting-label">{{ T(field.label) }}</label>
+            <span v-if="criticalHelp.has(field.name)" class="setting-hint">{{ T(field.help) }}</span>
+            <span v-if="rows[field.name].locked" class="setting-hint">{{ T('ProductSourceLocked') }}</span>
+            <span v-if="isDirty(field, rows[field.name], drafts)" class="setting-hint">{{ T('ProductDraftField') }}</span>
+            <details class="setting-details">
+              <summary>{{ T('ProductFieldDetails') }}</summary>
+              <span v-if="!criticalHelp.has(field.name)" class="setting-hint">{{ T(field.help) }}</span>
+              <span class="setting-hint">{{ T(sourceLabels[rows[field.name].desired_source] || 'ProductSourceDefault') }}</span>
+              <span v-if="rows[field.name].pending" class="setting-hint">{{ T(sourceLabels[rows[field.name].source] || 'ProductSourceDefault') }}</span>
+            </details>
+            <el-tag v-if="rows[field.name].pending" type="warning" size="small">{{ T('ProductPendingField') }}</el-tag>
+            <span v-if="rows[field.name].pending && !rows[field.name].redacted" class="setting-hint">
+              {{ T('ProductCurrentValue', { value: activeDisplay(field, rows[field.name].value) }) }}
+            </span>
+          </div>
+          <div class="setting-control">
+            <div class="setting-value">
+            <span v-if="rows[field.name].redacted" class="setting-hint">{{ T('ProductRedacted') }}</span>
+            <el-switch v-else-if="field.type === 'switch' || field.type === 'flag'" :id="'product-' + field.name"
+                       v-model="drafts[field.name]" :active-value="field.type === 'flag' ? 1 : true"
+                       :inactive-value="field.type === 'flag' ? 0 : false" :aria-label="T(field.label)"
+                       :disabled="busy || rows[field.name].locked" />
+            <el-select v-else-if="field.type === 'gateway'" :id="'product-' + field.name"
+                       v-model="drafts[field.name]" :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked">
+              <el-option :label="T('ProductGateway')" :value="true" />
+              <el-option :label="T('ProductDirect')" :value="false" />
+            </el-select>
+            <el-input-number v-else-if="field.type === 'number' || field.type === 'duration'" :id="'product-' + field.name"
+                             v-model="drafts[field.name]" :min="field.min" :max="field.type === 'duration' ? 525600 : 1000000"
+                             :step="1" :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked" />
+            <template v-else-if="field.type === 'secret'">
+              <span class="setting-hint">{{ T(rows[field.name].desired ? 'ProductSecretConfigured' : 'ProductSecretNotConfigured') }}</span>
+              <el-input :id="'product-' + field.name" v-model="drafts[field.name]" type="password"
+                        autocomplete="new-password" :placeholder="T('ProductSecretReplacement')" :aria-label="T(field.label)"
+                        :disabled="busy || rows[field.name].locked" />
+            </template>
+            <el-input v-else :id="'product-' + field.name" v-model="drafts[field.name]"
+                      :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked" />
+            </div>
+            <div v-if="!rows[field.name].locked" class="setting-buttons">
+              <el-button v-if="isDirty(field, rows[field.name], drafts)" size="small" type="primary" :disabled="busy || !validDraft(field, drafts[field.name])"
+                         @click="save(field)">{{ T('Save') }}</el-button>
+              <el-button v-if="field.type === 'secret' && rows[field.name].desired" size="small" text :disabled="busy"
+                         @click="mutate(field, false, true)">{{ T('ProductSecretClear') }}</el-button>
+              <el-button v-if="rows[field.name].saved" size="small" text :disabled="busy" @click="reset(field)">{{ T('Reset') }}</el-button>
+            </div>
+          </div>
+        </div>
+
+              </component>
+            </template>
+          </page-section>
+          <template v-if="group.title === 'ProductConnection'">
+            <slot name="public-key" />
+            <page-section :title="T('ProductDiagnostics')" :subtitle="T('ProductDiagnosticsHelp')">
         <div class="diagnostic-grid">
           <div><span class="setting-hint">{{ T('ProductHttpsMode') }}</span>
             <strong>{{ T(snapshot.domain ? 'ProductStandalone' : 'ProductExternalMode') }}</strong></div>
@@ -47,51 +113,9 @@
           <span v-if="probe" role="status">{{ T(probe) }}</span>
         </div>
       </page-section>
-
-      <page-section v-for="group in settingGroups" :key="group.title" :title="T(group.title)" :subtitle="T(group.help)">
-        <div v-for="field in group.fields.filter(item => visibleField(item, rows[item.name], drafts))"
-             :key="field.name" class="setting-row">
-          <div class="setting-copy">
-            <label :for="'product-' + field.name" class="setting-label">{{ T(field.label) }}</label>
-            <span class="setting-hint">{{ T(field.help) }}</span>
-            <span class="setting-hint">{{ T(sourceLabels[rows[field.name].desired_source] || 'ProductSourceDefault') }}</span>
-            <el-tag v-if="rows[field.name].pending" type="warning" size="small">{{ T('ProductPendingField') }}</el-tag>
-            <span v-if="rows[field.name].pending && !rows[field.name].redacted" class="setting-hint">
-              {{ T('ProductCurrentValue', { value: activeDisplay(field, rows[field.name].value) }) }}
-            </span>
-          </div>
-          <div class="setting-control">
-            <span v-if="rows[field.name].redacted" class="setting-hint">{{ T('ProductRedacted') }}</span>
-            <el-switch v-else-if="field.type === 'switch' || field.type === 'flag'" :id="'product-' + field.name"
-                       v-model="drafts[field.name]" :active-value="field.type === 'flag' ? 1 : true"
-                       :inactive-value="field.type === 'flag' ? 0 : false" :aria-label="T(field.label)"
-                       :disabled="busy || rows[field.name].locked" />
-            <el-select v-else-if="field.type === 'gateway'" :id="'product-' + field.name"
-                       v-model="drafts[field.name]" :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked">
-              <el-option :label="T('ProductGateway')" :value="true" />
-              <el-option :label="T('ProductDirect')" :value="false" />
-            </el-select>
-            <el-input-number v-else-if="field.type === 'number' || field.type === 'duration'" :id="'product-' + field.name"
-                             v-model="drafts[field.name]" :min="field.min" :max="field.type === 'duration' ? 525600 : 1000000"
-                             :step="1" :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked" />
-            <template v-else-if="field.type === 'secret'">
-              <span class="setting-hint">{{ T(rows[field.name].desired ? 'ProductSecretConfigured' : 'ProductSecretNotConfigured') }}</span>
-              <el-input :id="'product-' + field.name" v-model="drafts[field.name]" type="password"
-                        autocomplete="new-password" :placeholder="T('ProductSecretReplacement')" :aria-label="T(field.label)"
-                        :disabled="busy || rows[field.name].locked" />
-            </template>
-            <el-input v-else :id="'product-' + field.name" v-model="drafts[field.name]"
-                      :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked" />
-            <div v-if="!rows[field.name].locked" class="setting-buttons">
-              <el-button size="small" :disabled="busy || !isDirty(field, rows[field.name], drafts) || !validDraft(field, drafts[field.name])"
-                         @click="save(field)">{{ T('Save') }}</el-button>
-              <el-button v-if="field.type === 'secret' && rows[field.name].desired" size="small" text :disabled="busy"
-                         @click="mutate(field, false, true)">{{ T('ProductSecretClear') }}</el-button>
-              <el-button v-if="rows[field.name].saved" size="small" text :disabled="busy" @click="reset(field)">{{ T('Reset') }}</el-button>
-            </div>
-          </div>
-        </div>
-      </page-section>
+          </template>
+        </el-tab-pane>
+      </el-tabs>
     </template>
   </div>
 </template>
@@ -106,10 +130,32 @@ import { productSettings, saveProductSetting, resetProductSetting, applyProductS
 import PageSection from '@/components/ui/PageSection.vue'
 import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField } from './productSettings.mjs'
 
+// Tabs are presentation only: all drafts, pending state and API operations retain one owner.
+const tabs = settingGroups.filter(group => group.title !== 'ProductLDAPMapping').map(group => ({
+  ...group,
+  sections: group.title === 'ProductLDAP'
+    ? [group, settingGroups.find(item => item.title === 'ProductLDAPMapping')]
+    : [group],
+}))
+const activeGroup = ref(tabs[0].title)
+const criticalHelp = new Set([
+  'rustdesk.ws-host', 'gin.trust-proxy', 'app.show-swagger', 'app.register',
+  'app.require-admin-mfa', 'app.captcha-threshold', 'app.ban-threshold', 'proxy.host',
+  'ldap.enable', 'ldap.url', 'ldap.bind-password', 'ldap.user.allow-group',
+  'ldap.user.admin-group', 'ldap.user.sync', 'ldap.user.enable-attr-value',
+  'rustdesk.public-relay-server',
+])
 const snapshot = ref(null)
 const drafts = reactive({})
 const rows = computed(() => Object.fromEntries((snapshot.value?.settings || []).map(row => [row.name, row])))
 const dirty = computed(() => settingFields.some(field => isDirty(field, rows.value[field.name], drafts)))
+const attention = fields => fields.filter(field => rows.value[field.name]?.pending || isDirty(field, rows.value[field.name], drafts)).length
+const withAttention = (title, fields) => {
+  const count = attention(fields)
+  return T(title) + (count ? ' (' + count + ')' : '')
+}
+const tabLabel = group => withAttention(group.title, group.sections.flatMap(section => section.fields))
+const sectionLabel = section => withAttention(section.title, section.fields)
 const pending = computed(() => (snapshot.value?.settings || []).some(row => row.pending))
 const activeGateway = computed(() => rows.value['rustdesk.ws-proxy']?.value === true)
 const activeWebClient = computed(() => rows.value['app.web-client']?.value === 1)
@@ -305,16 +351,29 @@ async function probeGateway () {
 </script>
 
 <style scoped>
-.product-settings { display: flex; flex-direction: column; gap: 16px; }
+.product-settings { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .product-actions, .setting-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .product-actions { justify-content: flex-start; }
-.setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--color-border); }
+.product-change-bar .product-actions > span { flex: 1 1 240px; }
+.product-settings-tabs { min-width: 0; }
+.product-settings-tabs :deep(.el-tab-pane) { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; padding: 12px 0; border-top: 1px solid var(--color-border); }
 .setting-row:first-child { border-top: 0; padding-top: 0; }
-.setting-copy, .setting-control, .diagnostic-grid > div { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
-.setting-control :deep(.el-input), .setting-control :deep(.el-select) { width: 100%; }
-.setting-label { font-weight: 600; color: var(--color-text); }
+.setting-copy, .setting-value, .diagnostic-grid > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.setting-control { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.setting-value { flex: 1 1 220px; max-width: 480px; }
+.setting-value :deep(.el-input), .setting-value :deep(.el-select) { width: 100%; }
+.setting-buttons { flex: 0 1 auto; }
+.setting-buttons :deep(.el-button + .el-button), .product-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.setting-label { font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
 .setting-hint { color: var(--color-muted); font-size: var(--font-size-secondary); overflow-wrap: anywhere; }
-.diagnostic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+.setting-details { color: var(--color-muted); font-size: var(--font-size-secondary); max-width: 100%; }
+.setting-details > summary, .settings-mapping > summary { cursor: pointer; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
+.setting-details > span { display: block; margin-top: 4px; }
+.settings-mapping { border-top: 1px solid var(--color-border); padding-top: 12px; }
+.settings-mapping > summary { font-weight: 600; }
+.settings-mapping[open] > summary { margin-bottom: 12px; }
+.diagnostic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 16px; }
 .diagnostic-grid strong { overflow-wrap: anywhere; }
-@media (max-width: 720px) { .setting-row { grid-template-columns: 1fr; gap: 8px; } }
+@media (max-width: 1000px) { .setting-row { grid-template-columns: 1fr; gap: 8px; } }
 </style>

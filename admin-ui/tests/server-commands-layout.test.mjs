@@ -11,53 +11,41 @@ const rule = (text, selector) => {
 }
 const count = (text, needle) => (text.match(needle) || []).length
 
-test('simple tab command cards use a responsive equal-height grid', () => {
+test('simple tab groups independent controls and gives usage full width', () => {
   const control = src('views/rustdesk/control.vue')
   const usage = src('views/rustdesk/usage.vue')
-  const styles = src('styles/style.scss')
-  const gridMarkup = control.match(/<div class="command-card-grid"[\s\S]*?<\/div>/)?.[0] || ''
-  for (const tag of ['<RelayServers', '<alwaysUseRelay', '<mustLogin', '<usage', '<blocklist', '<blacklist']) {
-    assert.match(gridMarkup, new RegExp(tag), tag)
-  }
-  assert.doesNotMatch(control, /<el-space wrap :aria-busy="checkingCapabilities">/)
-  const grid = rule(control.slice(control.indexOf('<style')), '.command-card-grid')
-  assert.match(grid, /display:\s*grid/)
-  assert.match(grid, /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(320px,\s*1fr\)\)/)
-  assert.match(grid, /gap:\s*16px/)
-  assert.match(grid, /align-items:\s*stretch/)
-  assert.match(grid, /grid-auto-rows:\s*1fr/)
-
-  assert.doesNotMatch(usage, /width:\s*500px|\.simple-card\s*\{/)
-  assert.doesNotMatch(control.slice(control.indexOf('<style')), /\.simple-card\s*\{/)
-  const card = rule(styles, '.simple-card')
-  assert.match(card, /display:\s*flex/)
-  assert.match(card, /flex-direction:\s*column/)
-  assert.match(card, /height:\s*100%/)
-  assert.match(card, /min-width:\s*0/)
-  assert.match(card, /width:\s*auto/)
-  assert.match(card, /margin:\s*0/)
-  assert.match(rule(styles, '.simple-card .el-card__body'), /flex:\s*1 1 auto/)
-  assert.match(rule(styles, '.simple-card .el-form'), /flex:\s*1 1 auto/)
+  assert.match(control, /class="command-policies"[\s\S]*?<RelayServers[\s\S]*?<alwaysUseRelay[\s\S]*?<mustLogin/)
+  assert.match(control, /class="command-list-grid"[\s\S]*?<blocklist[\s\S]*?<blacklist/)
+  assert.match(control, /<page-section>\s*<usage/)
+  assert.doesNotMatch(control, /grid-auto-rows:\s*1fr/)
+  assert.match(rule(control, '.command-groups'), /grid-template-columns:\s*1fr/)
+  assert.match(rule(control, '.command-groups'), /align-items:\s*start/)
+  assert.doesNotMatch(usage, /width:\s*500px/)
 })
-
-test('command card headers pair localized titles with muted technical identifiers', () => {
-  const cards = [
-    ['views/rustdesk/relay_servers.vue', /T\('CommandRelayServers'\)/, /class="card-tech">RELAY</],
-    ['views/rustdesk/RuntimeToggle.vue', /T\(name === 'MUST_LOGIN' \? 'CommandMustLogin' : 'CommandAlwaysRelay'\)/, /\{\{\s*name\s*\}\}/],
-    ['views/rustdesk/usage.vue', /T\('CommandUsage'\)/, /USAGE/],
-    ['views/rustdesk/blocklist.vue', /T\('CommandBlocklist'\)/, /BLOCK_LIST/],
-    ['views/rustdesk/blacklist.vue', /T\('CommandBlacklist'\)/, /BLACK_LIST/],
-  ]
-  for (const [path, title, tech] of cards) {
-    const text = src(path)
-    assert.match(text, /class="card-header"/, path)
-    assert.match(text, /class="card-title"[^>]*>[\s\S]*?class="card-tech"/, path)
-    assert.match(text, title, path)
-    assert.match(text, tech, path)
+test('simple command panels disclose technical names and render readable IP lists', () => {
+  for (const file of ['relay_servers', 'RuntimeToggle', 'usage', 'blocklist', 'blacklist']) {
+    const markup = src('views/rustdesk/' + file + '.vue')
+    assert.match(markup, /<section class="command-panel">/)
+    assert.match(markup, /<h3 class="card-title">/)
+    assert.match(markup, /<details class="command-details"><summary>/)
   }
-  const tech = rule(src('styles/style.scss'), '.simple-card .card-tech')
-  assert.match(tech, /color:\s*var\(--color-muted\)/)
-  assert.match(tech, /font-size:\s*11px/)
+  for (const file of ['blocklist', 'blacklist']) {
+    const markup = src('views/rustdesk/' + file + '.vue')
+    assert.match(markup, /<li v-for="\(ip, index\) in form.list"/)
+    assert.match(markup, /CommandEmptyList/)
+    assert.match(markup, /FailedToLoad/)
+    assert.doesNotMatch(markup, /form.list.join\('\|'\)/)
+  }
+})
+test('configuration tabs keep a single settings owner and nest LDAP mapping', () => {
+  const editor = src('views/server/ProductSettingsEditor.vue')
+  assert.match(editor, /<el-tabs v-model="activeGroup"/)
+  assert.match(editor, /settingGroups.filter\(group => group.title !== 'ProductLDAPMapping'\)/)
+  assert.match(editor, /<slot name="public-key"/)
+  assert.match(editor, /const drafts = reactive\(\{\}\)/)
+  assert.match(editor, /group.sections.flatMap/)
+  assert.match(editor, /<details class="setting-details">/)
+  assert.match(editor, /visibleField\(item, rows\[item.name\], drafts\)/)
 })
 
 test('localized command titles omit parenthesized aliases and define usage in all locales', () => {

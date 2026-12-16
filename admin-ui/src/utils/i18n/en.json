@@ -1,4 +1,22 @@
 {
+  "ProductFieldDetails": {
+    "One": "Details"
+  },
+  "ProductDraftField": {
+    "One": "Unsaved change"
+  },
+  "CommandConnectionPolicies": {
+    "One": "Connection policies"
+  },
+  "CommandIPPolicies": {
+    "One": "IP access and speed limits"
+  },
+  "CommandEmptyList": {
+    "One": "No entries"
+  },
+  "CommandRuntimeHelp": {
+    "One": "Changes are sent to the running server. Persistence depends on the command and deployment; inspect the current state before retrying an unconfirmed change."
+  },
   "ProductSwaggerHelp": {
     "One": "Expose interactive API documentation without login when enabled. API authorization is unchanged."
   },

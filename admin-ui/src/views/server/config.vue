@@ -8,7 +8,8 @@
         <el-button :icon="Refresh" :loading="loading || refreshing" :disabled="loading || refreshing" @click="refreshAll">{{ T('Refresh') }}</el-button>
       </template>
     </page-header>
-    <product-settings-editor ref="editor" />
+    <product-settings-editor ref="editor">
+      <template #public-key>
     <page-section :title="T('ConfigPublicKey')" :subtitle="T('ProductPublicKeyHelp')">
       <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
       <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
@@ -18,6 +19,8 @@
       </div>
       <span v-else>—</span>
     </page-section>
+      </template>
+    </product-settings-editor>
   </div>
 </template>
 

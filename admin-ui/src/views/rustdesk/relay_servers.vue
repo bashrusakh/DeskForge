@@ -1,11 +1,9 @@
 <template>
-  <el-card class="simple-card" shadow="never">
-    <template #header>
-      <div class="card-header">
-        <span class="card-title">{{ T('CommandRelayServers') }}</span>
-        <span class="card-tech">RELAY</span>
-      </div>
-    </template>
+  <section class="command-panel">
+    <div class="card-header">
+        <h3 class="card-title">{{ T('CommandRelayServers') }}</h3>
+        <details class="command-details"><summary>{{ T('ProductFieldDetails') }}</summary><span class="card-tech">RELAY</span></details>
+    </div>
     <p>{{ T('CommandRelayServersHelp') }}</p>
     <p v-if="locked" role="status">{{ T('CommandRelayConfigLocked') }}</p>
     <p v-else-if="unavailable" role="status">{{ T('CommandRelayConfigUnavailable') }}</p>
@@ -18,7 +16,7 @@
         <el-button native-type="submit" type="primary" :loading="saving" :disabled="locked || !ready || !form.option.trim()">{{ T('Save') }}</el-button>
       </el-form-item>
     </el-form>
-  </el-card>
+  </section>
 </template>
 <script setup>
 

@@ -1,4 +1,22 @@
 {
+  "ProductFieldDetails": {
+    "One": "详情"
+  },
+  "ProductDraftField": {
+    "One": "未保存的更改"
+  },
+  "CommandConnectionPolicies": {
+    "One": "连接策略"
+  },
+  "CommandIPPolicies": {
+    "One": "IP 访问与限速"
+  },
+  "CommandEmptyList": {
+    "One": "无条目"
+  },
+  "CommandRuntimeHelp": {
+    "One": "更改将发送到运行中的服务器。重启后是否保留取决于命令和部署方式；重试未确认的操作前请检查当前状态。"
+  },
   "ProductSwaggerHelp": {
     "One": "启用后无需登录即可访问交互式 API 文档。API 请求的授权规则保持不变。"
   },

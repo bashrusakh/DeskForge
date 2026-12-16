@@ -1,18 +1,24 @@
 <template>
-  <el-card class="simple-card" shadow="never">
-    <template #header>
-      <div class="card-header">
-        <span class="card-title">{{ T('CommandBlocklist') }}</span>
-        <span class="card-tech">BLOCK_LIST</span>
-      </div>
-    </template>
+  <section class="command-panel">
+    <div class="card-header">
+        <h3 class="card-title">{{ T('CommandBlocklist') }}</h3>
+        <details class="command-details"><summary>{{ T('ProductFieldDetails') }}</summary><span class="card-tech">BLOCK_LIST</span></details>
+    </div>
     <p>{{ T('CommandBlocklistHelp') }}</p>
-    <el-form :disabled="!canSend || busy" @submit.prevent>
+    <el-form :disabled="!canSend || busy || loading" @submit.prevent>
       <el-form-item>
-        <el-input type="textarea" :model-value="form.list.join('|')" :rows="5" readonly></el-input>
+        <div class="command-ip-list" :aria-busy="loading">
+          <p v-if="loading && !loaded" role="status">{{ T('DashboardLoading') }}</p>
+          <p v-else-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
+          <p v-else-if="failed" role="alert">{{ T('FailedToLoad') }}</p>
+          <p v-else-if="loaded && !form.list.length" role="status">{{ T('CommandEmptyList') }}</p>
+          <ul v-if="canSend && form.list.length">
+            <li v-for="(ip, index) in form.list" :key="index"><code>{{ ip }}</code></li>
+          </ul>
+        </div>
       </el-form-item>
       <el-form-item>
-        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button :loading="loading" @click="getList">{{ T('Refresh') }}</el-button>
         <el-button @click="showForm('add')" type="primary">{{ T('Add') }}</el-button>
         <el-button @click="showForm('delete')" type="danger">{{ T('Delete') }}</el-button>
         <el-button type="danger" plain @click="clearList">{{ T('CommandClearList') }}</el-button>
@@ -31,7 +37,7 @@
         </el-form-item>
       </el-form>
     </app-dialog>
-  </el-card>
+  </section>
 </template>
 <script setup>
 
@@ -47,6 +53,10 @@
   })
 
   const busy = ref(false)
+  const loading = ref(false)
+  const loaded = ref(false)
+  const failed = ref(false)
+  let generation = 0
   const form = reactive({
     get_cmd: 'blocklist',
     add_cmd: 'blocklist-add',
@@ -58,9 +68,22 @@
     form_type: '',
   })
   const getList = async () => {
-    const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }).catch(_ => false)
-    if (res?.code === 0 && typeof res.data === 'string') {
-      form.list = res.data.split('\n').filter(i => i)
+    if (!props.canSend || loading.value) return
+    const current = generation
+    loading.value = true
+    failed.value = false
+    try {
+      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }).catch(_ => false)
+      if (current !== generation || !props.canSend) return
+      if (res?.code === 0 && typeof res.data === 'string') {
+        form.list = res.data.split(/\r?\n/).filter(i => i)
+        loaded.value = true
+      } else {
+        failed.value = true
+      }
+    } finally {
+      loading.value = false
+      if (current !== generation && props.canSend) getList()
     }
   }
   const showForm = (type) => {
@@ -69,7 +92,7 @@
     form.form_type = type
   }
   const mutate = async (cmd, option) => {
-    if (!props.canSend || busy.value || !option) return
+    if (!props.canSend || busy.value || loading.value || !option) return
     busy.value = true
     try {
       const res = await sendCmd({ cmd, option, target: RELAY_TARGET }).catch(() => false)
@@ -78,6 +101,8 @@
         form.form_input = ''
         ElMessage.success(T('OperationSuccess'))
         await getList()
+      } else {
+        ElMessage.error(T('OperationFailed'))
       }
     } finally {
       busy.value = false
@@ -94,17 +119,21 @@
   const add = () => submit(form.add_cmd)
   const remove = () => submit(form.remove_cmd)
   const clearList = async () => {
-    if (!props.canSend || busy.value) return
+    if (!props.canSend || busy.value || loading.value) return
     const confirmed = await ElMessageBox.confirm(T('CommandClearListConfirm', { list: T('CommandBlocklist') }), {
       type: 'warning', confirmButtonText: T('CommandClearList'), cancelButtonText: T('Cancel'),
     }).catch(() => false)
     if (confirmed) await mutate(form.remove_cmd, 'all')
   }
   watch(() => props.canSend, (v) => {
-    if (v) {
-      getList()
+    generation++
+    if (v) getList()
+    else {
+      loaded.value = false
+      failed.value = false
+      form.list = []
     }
-  })
+  }, { immediate: true })
 
 
 </script>

@@ -1,15 +1,16 @@
 <template>
-  <el-card class="simple-card" shadow="never">
-    <template #header>
-      <div class="card-header">
-        <span class="card-title">{{ T('CommandUsage') }}</span>
-        <span class="card-tech">USAGE</span>
-      </div>
-    </template>
-    <el-form :disabled="!canSend">
+  <section class="command-panel">
+    <div class="card-header">
+        <h3 class="card-title">{{ T('CommandUsage') }}</h3>
+        <details class="command-details"><summary>{{ T('ProductFieldDetails') }}</summary><span class="card-tech">USAGE</span></details>
+    </div>
+    <p v-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
+    <p v-else-if="failed" role="alert">{{ T('FailedToLoad') }}</p>
+    <el-form :disabled="!canSend || loading">
       <el-form-item>
           <data-table
               :data="form.list"
+              :loading="loading"
               row-key="0"
               :columns="[
                 { prop: '0', label: 'IP', type: 'text' },
@@ -23,15 +24,15 @@
           />
       </el-form-item>
       <el-form-item>
-        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+        <el-button :loading="loading" @click="getList">{{ T('Refresh') }}</el-button>
       </el-form-item>
     </el-form>
-  </el-card>
+  </section>
 </template>
 <script setup>
 
   import { T } from '@/utils/i18n'
-  import { reactive, watch } from 'vue'
+  import { reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
@@ -40,6 +41,9 @@
     canSend: Boolean,
   })
 
+  const loading = ref(false)
+  const failed = ref(false)
+  let generation = 0
   const form = reactive({
     get_cmd: 'u',
     list: [],
@@ -58,16 +62,28 @@
       .map(line => line.split(/\s+/))
   }
   const getList = async () => {
-    const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }).catch(_ => false)
-    if (res) {
-      form.list = parseUsage(res.data)
+    if (!props.canSend || loading.value) return
+    const current = generation
+    loading.value = true
+    failed.value = false
+    try {
+      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }).catch(_ => false)
+      if (current !== generation || !props.canSend) return
+      if (res?.code === 0 && typeof res.data === 'string') form.list = parseUsage(res.data)
+      else failed.value = true
+    } finally {
+      loading.value = false
+      if (current !== generation && props.canSend) getList()
     }
   }
   watch(() => props.canSend, (v) => {
-    if (v) {
-      getList()
+    generation++
+    if (v) getList()
+    else {
+      failed.value = false
+      form.list = []
     }
-  })
+  }, { immediate: true })
 
 
 </script>
