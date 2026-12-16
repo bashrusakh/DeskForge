@@ -1675,11 +1675,6 @@ func TestGithubBuildConfigSafeAndSaveExposeOnlyProviderContract(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	// Existing installations may retain the retired column. AutoMigrate must
-	// leave it intact and normal config saves must not read or overwrite it.
-	if err := db.Exec("ALTER TABLE github_build_configs ADD COLUMN workflow_filename varchar(128) NOT NULL DEFAULT ''").Error; err != nil {
-		t.Fatalf("add legacy column: %v", err)
-	}
 	stored := &model.GithubBuildConfig{
 		IdModel:    model.IdModel{Id: 1},
 		Repo:       "owner/old",
@@ -1689,12 +1684,6 @@ func TestGithubBuildConfigSafeAndSaveExposeOnlyProviderContract(t *testing.T) {
 	}
 	if err := db.Create(stored).Error; err != nil {
 		t.Fatalf("seed config: %v", err)
-	}
-	if err := db.Exec("UPDATE github_build_configs SET workflow_filename = ? WHERE id = ?", "legacy.yml", 1).Error; err != nil {
-		t.Fatalf("seed legacy column: %v", err)
-	}
-	if err := db.AutoMigrate(&model.GithubBuildConfig{}); err != nil {
-		t.Fatalf("migrate existing config: %v", err)
 	}
 	if err := (&GithubBuildConfigService{}).Save(&model.GithubBuildConfig{
 		Repo:       "owner/new",
@@ -1715,19 +1704,11 @@ func TestGithubBuildConfigSafeAndSaveExposeOnlyProviderContract(t *testing.T) {
 	if loaded.Branch != "legacy-ref" {
 		t.Fatalf("workflow selector was rewritten: %q", loaded.Branch)
 	}
-	var legacyFilename string
-	if err := db.Table("github_build_configs").Select("workflow_filename").Where("id = ?", 1).Scan(&legacyFilename).Error; err != nil {
-		t.Fatalf("read retained legacy column: %v", err)
-	}
-	if legacyFilename != "legacy.yml" {
-		t.Fatalf("legacy workflow column was rewritten: %q", legacyFilename)
-	}
-
 	encoded, err := json.Marshal(loaded.Safe())
 	if err != nil {
 		t.Fatalf("marshal safe config: %v", err)
 	}
-	for _, forbidden := range []string{"workflow_filename", "branch", "legacy.yml", "legacy-ref"} {
+	for _, forbidden := range []string{"workflow_filename", "branch", "legacy-ref"} {
 		if strings.Contains(string(encoded), forbidden) {
 			t.Fatalf("safe config exposes forbidden value %q: %s", forbidden, encoded)
 		}

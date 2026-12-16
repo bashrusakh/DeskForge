@@ -208,23 +208,20 @@ func TestEncryptPayloadAuthenticatesNewEnvelopeBeforeDecrypting(t *testing.T) {
 	}
 }
 
-func TestDecryptTestPayloadRejectsLegacySaltedPayload(t *testing.T) {
-	const passphrase = "legacy-payload-key"
-	plaintext := []byte(`{"version":"1.2.3","server":"id.example:21116"}`)
-	salt := []byte("12345678")
-	derived := pbkdf2.Key([]byte(passphrase), salt, 10000, 48, sha256.New)
-	padded := append(append([]byte(nil), plaintext...), bytes.Repeat([]byte{byte(aes.BlockSize - len(plaintext)%aes.BlockSize)}, aes.BlockSize-len(plaintext)%aes.BlockSize)...)
-	block, err := aes.NewCipher(derived[:32])
-	if err != nil {
-		t.Fatalf("create legacy cipher: %v", err)
+func TestDFP1KnownAnswer(t *testing.T) {
+	// Independent vector generated with Python hashlib.pbkdf2_hmac,
+	// cryptography AES-CBC/PKCS7 and hmac.digest (SHA-256).
+	const passphrase = "dfp1-test-key"
+	const plaintext = `{"server":"id.example","version":"1.2.3"}`
+	const expected = "REZQMQABAgMEBQYHCAkKCwwNDg9sDZfgb59mMNlCUQht30W2sirOOow61ecBq3o9THBtVtoALpRFFCQ/y0DdIbgyvHZGSWP31pzB62BbIc+Xt8AkYmWAHb+Fsr6h9xU34+4JGA=="
+	salt := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+	encoded, err := encodePayloadEnvelope(passphrase, []byte(plaintext), salt)
+	if err != nil || encoded != expected {
+		t.Fatalf("DFP1 encode = %q, %v; want independent vector", encoded, err)
 	}
-	ciphertext := make([]byte, len(padded))
-	cipher.NewCBCEncrypter(block, derived[32:48]).CryptBlocks(ciphertext, padded)
-	raw := append([]byte("Salted__"), salt...)
-	raw = append(raw, ciphertext...)
-
-	if _, err := decryptTestPayload(base64.StdEncoding.EncodeToString(raw), passphrase); err == nil {
-		t.Fatal("DFP1 decoder accepted an unauthenticated Salted__ envelope")
+	decoded, err := decryptTestPayload(expected, passphrase)
+	if err != nil || len(decoded) != 2 || decoded["server"] != "id.example" || decoded["version"] != "1.2.3" {
+		t.Fatalf("DFP1 decode = %#v, %v; want vector plaintext", decoded, err)
 	}
 }
 

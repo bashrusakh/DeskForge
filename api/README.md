@@ -237,8 +237,8 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-Existing Builder databases may still contain the unused `workflow_filename` column.
-It is not mapped by the application; startup does not drop it or rewrite build history.
+Schema 289 removes the unused `github_build_configs.workflow_filename` column.
+The migration is idempotent and does not rewrite build history.
 The persisted `branch` selector and build provenance remain in use. The retired
 `app.api-base` YAML setting is ignored; branding asset URLs use the public API origin.
 

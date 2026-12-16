@@ -165,6 +165,10 @@ func (s *GithubBuildConfigService) EncryptPayload(passphrase string, data map[st
 		return "", err
 	}
 
+	return encodePayloadEnvelope(passphrase, plain, salt)
+}
+
+func encodePayloadEnvelope(passphrase string, plain, salt []byte) (string, error) {
 	// PBKDF2-HMAC-SHA256 derives AES key, IV, and an independent MAC key.
 	derived := pbkdf2.Key([]byte(passphrase), salt, payloadPBKDF2Iterations, payloadDerivedKeySize, sha256.New)
 	key := derived[:32]
