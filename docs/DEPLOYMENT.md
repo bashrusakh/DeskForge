@@ -71,7 +71,11 @@ Use sudo if required. A container restart does not reload environment changes.
 For standalone deployments, add `-f compose.standalone.yaml` to Compose commands.
 
 Set `RUSTDESK_API_RUSTDESK_*` addresses to client-reachable endpoints.
-`RELAY` can be empty or specify the externally reachable relay.
+`RELAY` specifies the comma-separated, client-reachable relay servers announced
+by HBBS. The bundled launcher passes a nonempty `RELAY` as an explicit argument,
+which takes precedence over the legacy `RELAY-SERVERS` / `RELAY_SERVERS` names.
+`RENDEZVOUS_SERVERS` and `SOFTWARE_URL` are accepted as portable aliases for their
+hyphenated Rust arguments; explicit CLI/INI and existing hyphenated settings win.
 
 | Purpose | Default endpoint |
 | --- | --- |
@@ -370,6 +374,17 @@ during upgrades.
 
 ## Environment notes
 
+- The bundled HBBS/HBBR launchers always require the server key (`-k _`).
+  `ENCRYPTED_ONLY` and raw `KEY` do not control this deployment and are no
+  longer advertised in the environment template.
+- `RUSTDESK_API_RUSTDESK_KEY_FILE` is the API public-key file setting; the older
+  `RUSTDESK_API_KEY_FILE` spelling was not read by Viper. The default remains
+  `/data/id_ed25519.pub`.
+- Configure OAuth/OIDC providers in the admin panel. The historical
+  `RUSTDESK_API_OAUTH_*` environment entries are not supported.
+- Redis/cache environment settings were not loaded by the bundled YAML
+  configuration and are not advertised as deployment options. This does not
+  remove existing custom YAML configuration support.
 - `SECRET_ENCRYPTION_KEY`: required for new non-empty secret writes and secret-bearing
   Custom Builder operations and TOTP enrollment; without it those writes are rejected, not stored in
   plaintext. Existing plaintext rows remain readable and are encrypted when saved again
