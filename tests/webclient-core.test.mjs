@@ -111,3 +111,9 @@ test('login and toggle share the effective remote-cursor default', () => {
   assert.match(methodBody(connection, 'getOptionMessage()'), /peerOptionFlag\(this\._options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT\)/);
   assert.match(methodBody(connection, 'toggleOption('), /peerOptionFlag\(this\._options, name, name === "show-remote-cursor" && SHOW_REMOTE_CURSOR_DEFAULT\)/);
 });
+
+
+test('cursor_id zero is a valid present oneof value', () => {
+  const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
+  assert.match(methodBody(connection, 'async msgLoop()'), /msg\?\.cursor_id !== undefined/);
+});

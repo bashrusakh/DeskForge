@@ -244,3 +244,19 @@ test('peer info dismisses connecting notice immediately and preserves display or
   assert.equal(store.remoteY, 0)
   assert.equal(store.cursorPositionKnown, false)
 })
+
+
+test('local cursor moves retain a position without requiring a peer echo', () => {
+  const { store, sink } = setup()
+  store.beginConnect('123456')
+  store.recordLocalCursorPosition({ x: -1800, y: 200 })
+  assert.equal(store.cursorPositionKnown, true)
+  assert.equal(store.cursorPositionLocal, true)
+  assert.deepEqual({ x: store.cursor.x, y: store.cursor.y }, { x: -1800, y: 200 })
+  sink.emit({ name: 'cursor_position', payload: { x: 25, y: 50 } })
+  assert.equal(store.cursorPositionLocal, false)
+  assert.deepEqual({ x: store.cursor.x, y: store.cursor.y }, { x: 25, y: 50 })
+  store.closeSession()
+  assert.equal(store.cursorPositionKnown, false)
+  assert.equal(store.cursorPositionLocal, false)
+})

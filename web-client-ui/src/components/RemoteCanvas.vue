@@ -17,6 +17,7 @@ const container = ref<HTMLDivElement>()
 const remoteCanvas = ref<HTMLCanvasElement>()
 const frameSize = ref({ width: 0, height: 0 })
 const hostSize = ref({ width: 0, height: 0 })
+const pointerInside = ref(false)
 
 let detachFormat: (() => void) | undefined
 let resizeObserver: ResizeObserver | undefined
@@ -37,7 +38,10 @@ const pointerStyle = computed(() =>
 )
 const peerCursor = computed(() => {
   const image = shape.value
+  // The native CSS pointer represents our own move while inside the canvas.
+  // When it leaves for local chrome, retain the remote cursor at that position.
   if (!image || cursorEmbedded.value || !store.cursorPositionKnown ||
+      (store.cursorPositionLocal && pointerInside.value && store.permissions.keyboard) ||
       !peerOptionFlag(store.settings, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT)) return
   const display = fitDisplayRect({ left: 0, top: 0, ...hostSize.value }, displaySize.value)
   const rect = remoteCursorRect(
@@ -80,7 +84,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" class="remote-canvas">
+  <div ref="container" class="remote-canvas" @pointerenter="pointerInside = true" @pointerleave="pointerInside = false">
     <canvas ref="remoteCanvas" class="remote-canvas__video" :style="{ cursor: pointerStyle }" :aria-label="t('RemoteScreen')"></canvas>
     <img v-if="peerCursor" class="remote-canvas__cursor" :src="peerCursor.url" :style="peerCursor.style" alt="" aria-hidden="true" draggable="false">
   </div>

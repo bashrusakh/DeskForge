@@ -343,7 +343,7 @@ export default class Connection {
           "url(" + url + ")" + cd.hotx + " " + cd.hoty + ", default";
         console.log(document.body.style.cursor);
         */
-      } else if (msg?.cursor_id) {
+      } else if (msg?.cursor_id !== undefined) {
         this._sink.emit({ name: "cursor_id", payload: { id: msg.cursor_id! } });
       } else if (msg?.cursor_position) {
         this._sink.emit({ name: "cursor_position", payload: msg.cursor_position! });

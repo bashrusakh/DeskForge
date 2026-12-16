@@ -148,7 +148,7 @@ function onPointerDown(e: PointerEvent): void {
   e.preventDefault()
   // The host applies button events at the last absolute move, not at their
   // x/y fields. A click after using the local toolbar needs a fresh move.
-  store.cursorPositionKnown = false
+  store.recordLocalCursorPosition(pos)
   remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
   remoteSession.inputMouse(pointerMask('down', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
 }
@@ -163,7 +163,7 @@ function onPointerMove(e: PointerEvent): void {
   if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
-  store.cursorPositionKnown = false
+  store.recordLocalCursorPosition(pos)
   remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
 }
 
@@ -171,7 +171,7 @@ function onWheel(e: WheelEvent): void {
   if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
-  store.cursorPositionKnown = false
+  store.recordLocalCursorPosition(pos)
   remoteSession.inputMouse(pointerMask('move', 0), pos.x, pos.y, modifiersFrom(e))
   const delta = wheelDelta(e.deltaX, e.deltaY)
   remoteSession.inputMouse(pointerMask('wheel', 0), delta.x, delta.y, modifiersFrom(e))
