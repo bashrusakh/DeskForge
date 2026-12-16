@@ -103,6 +103,12 @@ jobs:
     if: ${{ !cancelled() }}
     name: Go checks
     runs-on: ubuntu-26.04
+    env:
+      GOTOOLCHAIN: local
+    outputs:
+      tests: ${{ steps.go-tests.outcome }}
+      vet: ${{ steps.go-vet.outcome }}
+      build: ${{ steps.go-build.outcome }}
     defaults:
       run:
         working-directory: api
@@ -135,9 +141,20 @@ jobs:
         run: |
           set -eu
           expected=$(cat .node-version)
-          image=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.* AS admin-ui-builder$/\1/p' docker/Dockerfile)
+          admin=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.* AS admin-ui-builder$/\1/p' docker/Dockerfile)
+          webclient=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.* AS web-client-ui-builder$/\1/p' docker/Dockerfile)
+          if [ -z "$expected" ] || [ "$admin" != "$expected" ] || [ "$webclient" != "$expected" ]; then
+            printf 'Node.js versions differ: .node-version=%s admin-ui=%s web-client-ui=%s\n' "$expected" "$admin" "$webclient"
+            exit 1
+          fi
+      - name: Check Rust toolchain version consistency
+        working-directory: .
+        run: |
+          set -eu
+          expected=$(sed -n 's/^channel = "\([0-9][0-9.]*\)"$/\1/p' rust-toolchain.toml)
+          image=$(sed -n 's/^FROM rust:\([0-9][0-9.]*\)-.* AS rust-chef$/\1/p' docker/Dockerfile)
           if [ -z "$expected" ] || [ "$image" != "$expected" ]; then
-            printf 'Node.js versions differ: .node-version=%s Dockerfile=%s\n' "$expected" "$image"
+            printf 'Rust versions differ: rust-toolchain.toml=%s Dockerfile=%s\n' "$expected" "$image"
             exit 1
           fi
       - name: Validate Renovate configuration
@@ -183,11 +200,15 @@ jobs:
         run: |
           set -euo pipefail
           bash ../.github/scripts/go-ci-cache.sh plan "$MOD" "$BUILD" ../.ci-go-cache/manifest "$PREFIX" "$MATCHED" >> "$GITHUB_OUTPUT"
-      - run: go test ./...
+      # Retain the compilation cache, but execute tests for every selected PR.
+      - run: go test -count=1 ./...
+        id: go-tests
         if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go vet ./...
+        id: go-vet
         if: ${{ needs.changes.outputs.go == 'true' }}
       - run: go build -o /tmp/deskforge-apimain ./cmd/apimain.go
+        id: go-build
         if: ${{ needs.changes.outputs.go == 'true' }}
       - name: Validate populated Go CI cache
         if: ${{ needs.changes.outputs.go == 'true' }}
@@ -304,6 +325,8 @@ jobs:
         run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      - name: Check WS proxy marker in web client bundle
+        run: grep -rq 'deskforgeWsProxy' ../api/resources/web/ui/assets
       - run: npm test
       - run: node --test ../tests/webcodecs.test.mjs
       - run: node --test ../tests/webclient-core.test.mjs
@@ -433,6 +456,9 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           GO: ${{ needs.go.result }}
+          GO_TESTS: ${{ needs.go.outputs.tests }}
+          GO_VET: ${{ needs.go.outputs.vet }}
+          GO_BUILD: ${{ needs.go.outputs.build }}
           INSTALLER: ${{ needs.installer.result }}
           UI: ${{ needs.admin-ui.result }}
           WEBCLIENT_UI: ${{ needs.web-client-ui.result }}
@@ -456,6 +482,12 @@ jobs:
           check_result() {
             if [ "$1" = true ]; then test "$2" = success; else test "$2" = skipped; fi
           }
+          # A successful Go job alone is insufficient: it also runs metadata checks.
+          if [ "$RUN_GO" = true ]; then
+            test "$GO_TESTS" = success
+            test "$GO_VET" = success
+            test "$GO_BUILD" = success
+          fi
           check_result "$RUN_INSTALLER" "$INSTALLER"
           check_result "$RUN_UI" "$UI"
           check_result "$RUN_UI" "$WEBCLIENT_UI"

@@ -51,6 +51,7 @@ test('duration formatting preserves all nonzero units and rejects invalid values
 test('expiry views depend on the reactive clock and lifecycle stops hidden timers', () => {
   const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
   assert.match(src('views/user/token.vue'), /sessionExpiry\(row.expired_at, now.value\)/)
+  assert.match(src('views/user/token.vue'), /prop: 'expired_at'[^\n]*minWidth: 200/)
   assert.match(src('views/share_record/index.js'), /shareExpiry\(row, now.value\)/)
   for (const path of ['views/share_record/index.vue', 'views/my/share_record/index.vue']) {
     assert.match(src(path), /T\(expiryStatusKey\(row\)\)/)

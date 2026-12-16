@@ -8,7 +8,13 @@ const cases = [
   {"paths":["renovate.json"],"want":["validate_config"]},
   {"paths":["api/http/controller/api/login.go"],"want":["go","ui","amd64","arm64"]},
   {"paths":["api/http/router/mfa_test.go"],"want":["go"]},
-  {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64"]},
+  {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64","arm64"]},
+  {"paths":["api/resources/web/js/.npmrc"],"want":["go","ui","amd64","arm64"]},
+  {"paths":["api/resources/web/js/src/example.ts"],"want":["go","ui","amd64"]},
+  {"paths":["go.mod"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":["go.work"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":[".node-version"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":["rust-toolchain.toml"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
   {"paths":["admin-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
   {"paths":["web-client-ui/src/App.vue"],"want":["ui","amd64"]},
@@ -237,7 +243,7 @@ test('Go CI cache is isolated from UI and saved only after full checks', () => {
   assert.ok(go.includes('actions/cache/restore@') && go.includes('actions/cache/save@'));
   assert.ok(go.includes('steps.go-ci-cache.outputs.toolchain-prefix'));
   assert.ok(go.includes("steps.go-ci-final.outputs.save == 'true'"));
-  assert.ok(go.indexOf('go test ./...') < go.indexOf('go vet ./...'));
+  assert.ok(go.indexOf('go test -count=1 ./...') < go.indexOf('go vet ./...'));
   assert.ok(go.indexOf('go vet ./...') < go.indexOf('go build -o'));
   assert.ok(go.indexOf('go build -o') < go.indexOf('Validate populated Go CI cache'));
   assert.ok(go.indexOf('Validate populated Go CI cache') < go.indexOf('Save populated Go CI cache'));
@@ -280,4 +286,29 @@ test('SQLx uses generated offline metadata and validates against the canonical s
   assert.ok(docker.includes('ENV SQLX_OFFLINE=true'));
   assert.ok(!docker.includes('DATABASE_URL=sqlite:///tmp/dummy.db'));
   assert.ok(!workflow.includes('SQLX_DATA_BEGIN'));
+});
+
+test('selected Go checks require real test execution, vet and build before CI gate succeeds', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const go = workflow.split('\n  go:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const gate = workflow.split('\n  ci-gate:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(go?.includes('go test -count=1 ./...'));
+  assert.ok(go.includes('GOTOOLCHAIN: local'));
+  for (const [step, output] of [['go-tests', 'tests'], ['go-vet', 'vet'], ['go-build', 'build']]) {
+    assert.ok(go.includes('id: ' + step));
+    assert.ok(go.includes(output + ': $' + '{{ steps.' + step + '.outcome }}'));
+    assert.ok(gate?.includes('needs.go.outputs.' + output));
+  }
+  assert.ok(gate.includes('if [ "$RUN_GO" = true ]; then\n            test "$GO_TESTS" = success\n            test "$GO_VET" = success\n            test "$GO_BUILD" = success'));
+});
+
+test('toolchain consistency covers every language and both Node.js image stages', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const go = workflow.split('\n  go:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(go?.includes('Check Go toolchain version consistency'));
+  assert.ok(go.includes('Check Node.js toolchain version consistency'));
+  assert.ok(go.includes('AS admin-ui-builder$/'));
+  assert.ok(go.includes('AS web-client-ui-builder$/'));
+  assert.ok(go.includes('Check Rust toolchain version consistency'));
+  assert.ok(go.includes('AS rust-chef$/'));
 });

@@ -356,6 +356,9 @@
   "UpdatedAt": {
     "One": "Обновлено"
   },
+  "Cpu": {
+    "One": "CPU"
+  },
   "Memory": {
     "One": "Память"
   },
@@ -633,6 +636,12 @@
   "FromPeer": {
     "One": "От партнера"
   },
+  "PeerId": {
+    "One": "ID устройства"
+  },
+  "FromPeerId": {
+    "One": "ID исходного устройства"
+  },
   "FromName": {
     "One": "От имени"
   },
@@ -746,6 +755,9 @@
   },
   "SelectRowsToAction": {
     "One": "Выберите строки для массовых действий"
+  },
+  "NoRowsSelected": {
+    "One": "Строки не выбраны"
   },
   "DeleteSelected": {
     "One": "Удалить выбранные"
@@ -1281,6 +1293,9 @@
   "ConfigEndpointsHelp": {
     "One": "Адреса подключения и публичный ключ."
   },
+  "ConfigEndpointsTitle": {
+    "One": "Точки подключения"
+  },
   "ConfigPublicKey": {
     "One": "Публичный ключ"
   },
@@ -1509,6 +1524,15 @@
   "Filters": {
     "One": "Фильтры"
   },
+  "MoreFilters": {
+    "One": "Больше фильтров"
+  },
+  "FewerFilters": {
+    "One": "Меньше фильтров"
+  },
+  "Dashboard": {
+    "One": "Панель управления"
+  },
   "RecordCount": {
     "One": "Записей: {count}"
   },
@@ -1516,7 +1540,7 @@
     "One": "История подключений"
   },
   "FileTransferHistory": {
-    "One": "История передачи файлов"
+    "One": "Передача файлов"
   },
   "LoginHistory": {
     "One": "История входов"
@@ -1824,6 +1848,9 @@
   "Theme": {
     "One": "Тема"
   },
+  "ThemeAuto": {
+    "One": "Авто"
+  },
   "Light": {
     "One": "Светлая"
   },
@@ -1924,7 +1951,7 @@
     "One": "Сборки GitHub"
   },
   "BuilderPageTitle": {
-    "One": "Конструктор клиента"
+    "One": "Сборка клиента"
   },
   "BuilderPageHelp": {
     "One": "Создавайте брендированные клиенты, совместимые с RustDesk, с заданными параметрами сервера, безопасности и разрешений."
@@ -2050,10 +2077,13 @@
     "One": "ID-сервер не объявляет поддержку must-login."
   },
   "CommandBlocklist": {
-    "One": "Блокировка IP (BLOCK_LIST)"
+    "One": "Блокировка IP"
   },
   "CommandBlacklist": {
-    "One": "Ограничение скорости IP (BLACK_LIST)"
+    "One": "Ограничение скорости IP"
+  },
+  "CommandUsage": {
+    "One": "Использование"
   },
   "CommandBlocklistHelp": {
     "One": "Запрещает подключения через relay с этих IP."
@@ -2074,25 +2104,25 @@
     "One": "Удалить все записи из списка «{list}»?"
   },
   "CommandRelayServers": {
-    "One": "Серверы ретрансляции (RELAY_SERVERS)"
+    "One": "Серверы ретрансляции"
   },
   "CommandRelayServersHelp": {
     "One": "Адреса relay-серверов, сообщаемые ID-сервером."
   },
   "CommandMustLogin": {
-    "One": "Обязательный вход (MUST_LOGIN)"
+    "One": "Обязательный вход"
   },
   "CommandMustLoginHelp": {
     "One": "Требовать вход в учётную запись перед подключением."
   },
   "CommandAlwaysRelay": {
-    "One": "Всегда через relay (ALWAYS_USE_RELAY)"
+    "One": "Всегда через relay"
   },
   "CommandAlwaysRelayHelp": {
     "One": "Использовать ретрансляцию вместо прямого подключения."
   },
   "ProfileSettings": {
-    "One": "Мой профиль"
+    "One": "Настройки профиля"
   },
   "ProfileDetails": {
     "One": "Учётная запись"
@@ -2201,5 +2231,200 @@
   },
   "ABBatchUnknownResult": {
     "One": "Сервер не сообщил результат пакетной операции. Обновите адресную книгу перед повтором."
+  },
+  "ServerCommands": {
+    "One": "Команды сервера"
+  },
+  "UserGroups": {
+    "One": "Группы пользователей"
+  },
+  "AddressBookCollections": {
+    "One": "Коллекции"
+  },
+  "SSOProviders": {
+    "One": "Провайдеры SSO"
+  },
+  "APITokens": {
+    "One": "API-токены"
+  },
+  "OauthProviders": {
+    "One": "Провайдеры OAuth"
+  },
+  "UserTokens": {
+    "One": "Токены пользователей"
+  },
+  "LoginLogs": {
+    "One": "Журналы входов"
+  },
+  "ConnectionLogs": {
+    "One": "Журналы подключений"
+  },
+  "FileTransferLogs": {
+    "One": "Журналы передачи файлов"
+  },
+  "ShareRecords": {
+    "One": "Записи обмена"
+  },
+  "CustomClient": {
+    "One": "Пользовательский клиент"
+  },
+  "CustomClientBuilds": {
+    "One": "Сборки"
+  },
+  "ServerConfig": {
+    "One": "Настройки сервера"
+  },
+  "MyAddressBooks": {
+    "One": "Мои адресные книги"
+  },
+  "MyAddressBookCollection": {
+    "One": "Мои коллекции"
+  },
+  "MyShareRecords": {
+    "One": "Мои записи обмена"
+  },
+  "MyLoginLogs": {
+    "One": "Мои журналы входов"
+  },
+  "TotalPeers": {
+    "One": "Всего устройств"
+  },
+  "OnlinePeers": {
+    "One": "Устройства онлайн"
+  },
+  "ViewAll": {
+    "One": "Показать все"
+  },
+  "NoData": {
+    "One": "Нет недавней активности"
+  },
+  "ExeName": {
+    "One": "Имя EXE"
+  },
+  "DisableInstallation": {
+    "One": "Отключить установку"
+  },
+  "DisableSettings": {
+    "One": "Отключить настройки"
+  },
+  "Nightly": {
+    "One": "nightly (последняя)"
+  },
+  "Pending": {
+    "One": "Ожидание"
+  },
+  "Building": {
+    "One": "Сборка"
+  },
+  "Done": {
+    "One": "Готово"
+  },
+  "OauthLogin": {
+    "One": "Вход через OAuth"
+  },
+  "OauthBind": {
+    "One": "Привязка OAuth"
+  },
+  "DangerZone": {
+    "One": "Опасная зона"
+  },
+  "DangerousActions": {
+    "One": "Опасные действия"
+  },
+  "FilterActive": {
+    "One": "фильтр активен"
+  },
+  "FiltersActive": {
+    "One": "фильтры активны"
+  },
+  "ShowFilters": {
+    "One": "Показать фильтры"
+  },
+  "HideFilters": {
+    "One": "Скрыть фильтры"
+  },
+  "ClearFilters": {
+    "One": "Очистить фильтры"
+  },
+  "ID": {
+    "One": "ID"
+  },
+  "Op": {
+    "One": "Провайдер"
+  },
+  "Bind": {
+    "One": "Привязать"
+  },
+  "X": {
+    "One": "X"
+  },
+  "or login in with": {
+    "One": "или войдите через"
+  },
+  "AddressBookCollection": {
+    "One": "Коллекция адресной книги"
+  },
+  "For OIDC login without a password, enter any 4-20 letters": {
+    "One": "Для входа через OIDC без пароля введите произвольные 4–20 символов."
+  },
+  "DashboardHome": {
+    "One": "Панель управления"
+  },
+  "AdminDevices": {
+    "One": "Устройства"
+  },
+  "AdminUsers": {
+    "One": "Пользователи"
+  },
+  "UserList": {
+    "One": "Пользователи"
+  },
+  "AdminGroups": {
+    "One": "Группы"
+  },
+  "UserGroup": {
+    "One": "Группы"
+  },
+  "AdminAddressBook": {
+    "One": "Адресная книга"
+  },
+  "UserAddressBookName": {
+    "One": "Коллекции"
+  },
+  "UserTag": {
+    "One": "Теги"
+  },
+  "AdminSecurity": {
+    "One": "Безопасность"
+  },
+  "AdminMonitoring": {
+    "One": "Мониторинг"
+  },
+  "AuditConn": {
+    "One": "История подключений"
+  },
+  "AuditFile": {
+    "One": "История передачи файлов"
+  },
+  "AdminCustomClient": {
+    "One": "Конструктор клиента"
+  },
+  "AdminServer": {
+    "One": "Сервер"
+  },
+  "MyInfo": {
+    "One": "Учётная запись"
+  },
+  "MyAddressBookList": {
+    "One": "Мои контакты"
+  },
+  "MyTagList": {
+    "One": "Мои теги"
+  },
+  "MyShareRecordList": {
+    "One": "Мои общие сеансы"
+  },
+  "MyLoginLog": {
+    "One": "История моих входов"
   }
 }

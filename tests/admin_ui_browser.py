@@ -224,6 +224,17 @@ def verify_navigation_modes(page):
             page.set_viewport_size(original_viewport)
 
 
+def peer_fixture():
+    return {
+        "list": [
+            {"id": str(123456780 + i), "row_id": i + 1, "hostname": f"peer-{i}",
+             "last_online_time": 990, "group_id": 0, "os": "Linux"}
+            for i in range(3)
+        ],
+        "total": 3, "snapshot_at": 1000, "presence_window_seconds": 60,
+    }
+
+
 def mock_sidebar_api(route):
     # All requests are intercepted in this isolated browser context only.
     path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
@@ -233,7 +244,7 @@ def mock_sidebar_api(route):
         "config/admin": {"title": "DeskForge"},
         "config/app": {"web_client": 0},
         "config/server": {},
-        "config/all": {},
+        "config/all": {"id_server": "old.example"},
         "user/2fa": {"enabled": True, "required": True, "configured": True},
         "dashboard/stats": dict.fromkeys(("online_ids", "registered_ids", "online_peers",
                                          "total_peers", "total_users", "total_groups",
@@ -241,6 +252,8 @@ def mock_sidebar_api(route):
         "dashboard/health": {"active_connections": 0, "usage": []},
         "login_log/list": {"list": [], "total": 0},
         "user/list": {"list": [], "total": 0},
+        "device_group/list": {"list": [], "total": 0},
+        "peer/list": peer_fixture(),
     }
     if path not in fixtures:
         route.fulfill(status=404, json={"code": 404, "message": "Unexpected test API"})
@@ -262,6 +275,110 @@ def verify_authenticated_sidebar(browser):
         verify_navigation_modes(page)
         require(not pageerrors, f"pageerror during sidebar scenarios: {pageerrors}")
     print("PASS authenticated sidebar layout, independent scrolling and navigation modes", flush=True)
+
+
+def require_stable_geometry(before, after, label):
+    require(before is not None and after is not None, f"{label} disappeared during refresh")
+    require(all(abs(before[key] - after[key]) <= 1 for key in ("x", "y", "width", "height")),
+            f"{label} shifted during refresh: {before} -> {after}")
+
+
+def verify_delayed_refresh(page, endpoint, button, content, response, during=None):
+    pattern = re.compile(r"/api/admin/" + re.escape(endpoint) + r"(?:\?.*)?$")
+    pending = []
+    handler = lambda route: pending.append(route)
+    page.route(pattern, handler)
+    try:
+        expect(button).to_be_enabled()
+        expect(content).to_be_visible()
+        button.scroll_into_view_if_needed()
+        before = content.bounding_box()
+        button_before = button.bounding_box()
+        with page.expect_request(pattern):
+            button.click()
+        expect(button).to_be_disabled()
+        # Flush Vue's DOM update and browser layout while the request is held.
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        require(len(pending) == 1, f"{endpoint}: expected one pending refresh")
+        require_stable_geometry(before, content.bounding_box(), endpoint)
+        require_stable_geometry(button_before, button.bounding_box(), endpoint + " button")
+        if during:
+            during()
+        pending[0].fulfill(json={"code": 0, "data": response})
+        pending.clear()
+        expect(button).to_be_enabled()
+    finally:
+        for route in pending:
+            route.abort()
+        page.unroute(pattern, handler)
+
+
+def verify_refresh_stability(browser):
+    with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
+        context.set_default_timeout(20000)
+        context.route("**/api/admin/**", mock_sidebar_api)
+        context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/dashboard", wait_until="domcontentloaded")
+
+        kpi = page.locator(".kpi-grid")
+        expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0")
+        stats = dict.fromkeys(("online_ids", "registered_ids", "online_peers", "total_peers",
+                               "total_users", "total_groups", "recent_logins", "total_logins"), 0)
+        stats.update(online_ids=2, registered_ids=3)
+        verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta button"),
+                               kpi, stats,
+                               lambda: expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0"))
+        expect(kpi.locator(".kpi-value").first).to_have_text("2 / 3")
+
+        login = page.locator(".login-card")
+        empty = login.locator(".el-empty")
+        expect(empty).to_be_visible()
+        verify_delayed_refresh(page, "login_log/list", login.locator(".dashboard-snapshot-controls button"),
+                               empty, {"list": [], "total": 0})
+
+        page.evaluate("location.hash = '#/admin/devices'")
+        devices = page.locator(".devices-page")
+        rows = devices.locator(".el-table__body-wrapper tbody tr")
+        expect(rows).to_have_count(3)
+        expect(devices.locator(".peer-snapshot")).to_contain_text("1970-01-01")
+        rows.first.locator(".el-checkbox").click()
+        actions = devices.locator(".actions-toolbar .el-button")
+        expect(actions.first).to_be_enabled()
+        footer = devices.locator(".page-section__footer")
+        devices.locator(".filter-bar__actions button").first.scroll_into_view_if_needed()
+        footer_before = footer.bounding_box()
+        snapshot_before = devices.locator(".peer-snapshot").inner_text()
+        def during_devices():
+            expect(rows).to_have_count(3)
+            require(devices.locator(".data-table__scroller").evaluate("element => element.inert"),
+                    "pending rows remain interactive")
+            for action in actions.all():
+                expect(action).to_be_disabled()
+            require_stable_geometry(footer_before, footer.bounding_box(), "device pagination")
+            require(devices.locator(".peer-snapshot").inner_text() == snapshot_before,
+                    "accepted device snapshot label disappeared during refresh")
+        next_peers = peer_fixture()
+        next_peers["list"][0]["id"] = "987654321"
+        verify_delayed_refresh(page, "peer/list", devices.locator(".filter-bar__actions button").first,
+                               devices.locator(".data-table"), next_peers, during_devices)
+        expect(rows.first).to_contain_text("987654321")
+        expect(actions).to_have_count(0)
+        require(not devices.locator(".data-table__scroller").evaluate("element => element.inert"),
+                "successful refresh left the table blocked")
+
+        page.evaluate("location.hash = '#/admin/server/config'")
+        config = page.locator(".server-config")
+        content = config.locator(":scope > .el-row")
+        expect(content).to_contain_text("old.example")
+        verify_delayed_refresh(page, "config/all", config.locator(".page-header button"),
+                               content, {"id_server": "new.example"},
+                               lambda: expect(content).to_contain_text("old.example"))
+        expect(content).to_contain_text("new.example")
+        require(not pageerrors, f"pageerror during refresh scenarios: {pageerrors}")
+    print("PASS delayed dashboard, device table and server-config refresh geometry", flush=True)
 
 
 def main():
@@ -315,6 +432,7 @@ def main():
             require(not pageerrors, f"pageerror during /admin/ load: {pageerrors}")
 
         verify_authenticated_sidebar(browser)
+        verify_refresh_stability(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)
 

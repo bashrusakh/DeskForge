@@ -1,3 +1,20 @@
+export const defaultPeerColumnSettings = Object.freeze([
+  { name: 'id', visible: true, label: 'Id' },
+  { name: 'hostname', visible: true, label: 'Hostname' },
+  { name: 'os', visible: true, label: 'Os' },
+  { name: 'username', visible: true, label: 'Username' },
+  { name: 'last_online_time', visible: true, label: 'LastOnlineTime' },
+  { name: 'cpu', visible: false, label: 'Cpu' },
+  { name: 'memory', visible: false, label: 'Memory' },
+  { name: 'last_online_ip', visible: false, label: 'LastOnlineIp' },
+  { name: 'group_id', visible: false, label: 'Group' },
+  { name: 'uuid', visible: false, label: 'Uuid' },
+  { name: 'version', visible: false, label: 'Version' },
+  { name: 'alias', visible: false, label: 'Alias' },
+  { name: 'created_at', visible: false, label: 'CreatedAt' },
+  { name: 'updated_at', visible: false, label: 'UpdatedAt' },
+])
+
 export function cloneColumnSettings(columns) {
   return columns.map(column => ({ ...column }))
 }

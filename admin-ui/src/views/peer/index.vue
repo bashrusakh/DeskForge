@@ -1,52 +1,22 @@
 <template>
   <div class="devices-page">
-    <el-card class="list-query device-filter-card" shadow="hover">
-      <el-form inline label-position="top" @submit.prevent="handlerQuery">
-        <el-form-item label="ID">
-          <el-input v-model="listQuery.id" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('Hostname')">
-          <el-input v-model="listQuery.hostname" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('Alias')">
-          <el-input v-model="listQuery.alias" clearable/>
-        </el-form-item>
-        <el-form-item :label="T('DeviceGroup')">
-          <el-select v-model="listQuery.group_id" filterable clearable :value-on-clear="null"
-                     :loading="groupListRes.loading">
-            <el-option :value="0" :label="T('UngroupedDevices')"/>
-            <el-option v-if="listQuery.group_id > 0 && !groupListRes.list.some(group => group.id === listQuery.group_id)"
-                       :value="listQuery.group_id" :label="'#' + listQuery.group_id"/>
-            <el-option v-for="group in groupListRes.list" :key="group.id" :value="group.id" :label="group.name"/>
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="T('Status')" label-width="auto">
-          <el-select v-model="listQuery.presence" clearable :value-on-clear="null">
-            <el-option value="online" :label="T('DeviceOnline')"/>
-            <el-option value="offline" :label="T('DeviceOffline')"/>
-            <el-option value="unknown" :label="T('DashboardUnknown')"/>
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="T('DeviceLastOnline')">
-          <el-select v-model="listQuery.time_ago" clearable>
-            <el-option
-                v-for="item in timeFilters"
-                :key="item.value"
-                :label="item.text"
-                :value="item.value"
-                :disabled="item.value === 0"
-            ></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="T('Username')">
-          <el-input v-model="listQuery.username" clearable/>
-        </el-form-item>
-        <el-form-item label="IP">
-          <el-input v-model="listQuery.ip" clearable/>
-        </el-form-item>
-        <el-form-item>
-          <el-button native-type="submit" type="primary">{{ T('Filter') }}</el-button>
-          <el-button :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
+    <page-header
+        class="device-table-toolbar"
+        :title="T('AllDevices')"
+        :subtitle="T('DeviceListHelp')"
+    >
+      <template #actions>
+        <div class="device-table-actions">
+          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
+          <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
+        </div>
+      </template>
+    </page-header>
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">
+        <template #actions>
+          <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">{{ T('Refresh') }}</el-button>
           <el-popover :visible="showImport" placement="bottom" :width="600">
             <el-upload
                 class="upload-demo"
@@ -75,30 +45,17 @@
               <el-button :loading="importing" @click="showImport=true">{{ T('Import') }}</el-button>
             </template>
           </el-popover>
-        </el-form-item>
-      </el-form>
+        </template>
+      </filter-bar>
       <div v-if="groupListRes.error" role="alert">
         {{ T('DeviceGroup') }}: {{ T('FailedToLoad') }}
         <el-button text @click="getGroupList">{{ T('Refresh') }}</el-button>
       </div>
-    </el-card>
-    <el-card class="list-body device-table-card" shadow="hover">
-      <div class="device-table-toolbar">
-        <div>
-          <div class="device-table-title">{{ T('AllDevices') }}</div>
-          <div class="device-table-subtitle">{{ T('DeviceListHelp') }}</div>
-        </div>
-        <div class="device-table-actions">
-          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
-          <el-button @click="toExport">{{ T('Export') }}</el-button>
-          <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
-        </div>
+      <div v-if="!listRes.error" class="peer-snapshot">
+        {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel || '—' }) }}
+        <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
       </div>
-      <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
-      </div>
-      <actions-toolbar :selected="multipleSelection">
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }} ({{ selected.length }})
@@ -149,15 +106,16 @@
           ]" />
         </template>
       </data-table>
-    </el-card>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -297,13 +255,15 @@
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
   import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
-  import { ArrowUp, ArrowDown, Setting } from '@element-plus/icons-vue'
+  import { ArrowUp, ArrowDown, Setting, Refresh } from '@element-plus/icons-vue'
   import { batchCreateFromPeers } from '@/api/address_book'
   import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
   import createABForm from '@/views/peer/createABForm.vue'
   import { UploadFilled } from '@element-plus/icons-vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
+  import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
@@ -312,7 +272,7 @@
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
   import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
-  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings } from './columnSettings.mjs'
+  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings } from './columnSettings.mjs'
   import { createPeerForm } from './peerForm.mjs'
 
   const appStore = useAppStore()
@@ -433,6 +393,56 @@
     { text: T('DaysAgo', { param: 1 }, 1), value: 86400 },
     { text: T('MonthsAgo', { param: 1 }, 1), value: 2592000 },
     // { text: T('YearsAgo', { param: 1 }, 1), value: 31536000 },
+  ])
+
+  const filterFields = computed(() => [
+    { key: 'id', label: T('Id'), component: 'el-input' },
+    { key: 'hostname', label: T('Hostname'), component: 'el-input' },
+    { key: 'alias', label: T('Alias'), component: 'el-input' },
+    {
+      key: 'group_id',
+      label: T('DeviceGroup'),
+      component: 'el-select',
+      props: {
+        filterable: true,
+        valueOnClear: null,
+        loading: groupListRes.loading,
+      },
+      get options() {
+        const options = [{ value: 0, label: T('UngroupedDevices') }]
+        if (listQuery.group_id > 0 && !groupListRes.list.some(group => group.id === listQuery.group_id)) {
+          options.push({ value: listQuery.group_id, label: '#' + listQuery.group_id })
+        }
+        for (const group of groupListRes.list) {
+          options.push({ value: group.id, label: group.name })
+        }
+        return options
+      },
+    },
+    {
+      key: 'presence',
+      label: T('Status'),
+      component: 'el-select',
+      props: { valueOnClear: null },
+      options: [
+        { value: 'online', label: T('DeviceOnline') },
+        { value: 'offline', label: T('DeviceOffline') },
+        { value: 'unknown', label: T('DashboardUnknown') },
+      ],
+    },
+    { key: 'username', label: T('Username'), component: 'el-input' },
+    {
+      key: 'time_ago',
+      label: T('DeviceLastOnline'),
+      component: 'el-select',
+      advanced: true,
+      options: timeFilters.value.map(item => ({
+        value: item.value,
+        label: item.text,
+        disabled: item.value === 0,
+      })),
+    },
+    { key: 'ip', label: T('Ip'), component: 'el-input', advanced: true },
   ])
 
   const toExport = async () => {
@@ -620,48 +630,33 @@
   // 批量添加到地址簿 end
 
   const columnSettingVisible = ref(false)
-  const allColumns = ref([
-    { name: 'id', visible: true, label: 'Id' },
-    { name: 'cpu', visible: true, label: 'Cpu' },
-    { name: 'hostname', visible: true, label: 'Hostname' },
-    { name: 'memory', visible: true, label: 'Memory' },
-    { name: 'os', visible: true, label: 'Os' },
-    { name: 'last_online_time', visible: true, label: 'LastOnlineTime' },
-    { name: 'last_online_ip', visible: true, label: 'LastOnlineIp' },
-    { name: 'username', visible: true, label: 'Username' },
-    { name: 'group_id', visible: true, label: 'Group' },
-    { name: 'uuid', visible: true, label: 'Uuid' },
-    { name: 'version', visible: true, label: 'Version' },
-    { name: 'alias', visible: true, label: 'Alias' },
-    { name: 'created_at', visible: true, label: 'CreatedAt' },
-    { name: 'updated_at', visible: true, label: 'UpdatedAt' },
-  ])
+  const allColumns = ref(cloneColumnSettings(defaultPeerColumnSettings))
   const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
   const columnDraft = ref([])
 
   const columnProps = {
-    id: { prop: 'id', label: 'ID', align: 'left', width: 160, slot: 'id' },
-    cpu: { prop: 'cpu', label: 'CPU', align: 'left', width: 100, showOverflowTooltip: true },
-    hostname: { prop: 'hostname', label: T('Hostname'), align: 'left', width: 120 },
-    memory: { prop: 'memory', label: T('Memory'), align: 'center', width: 120 },
-    os: { prop: 'os', label: T('Os'), align: 'left', width: 120, showOverflowTooltip: true },
-    last_online_time: { prop: 'last_online_time', label: T('LastOnlineTime'), align: 'center', minWidth: 120, slot: 'lastOnlineTime' },
-    last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), align: 'left', minWidth: 120 },
-    username: { prop: 'username', label: T('Username'), align: 'left', width: 120 },
-    group_id: { prop: 'group_id', label: T('Group'), align: 'center', width: 120, slot: 'group' },
-    uuid: { prop: 'uuid', label: T('Uuid'), align: 'left', width: 120, showOverflowTooltip: true },
-    version: { prop: 'version', label: T('Version'), align: 'left', width: 80 },
-    alias: { prop: 'alias', label: T('Alias'), align: 'left', width: 80 },
-    created_at: { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 150 },
-    updated_at: { prop: 'updated_at', label: T('UpdatedAt'), align: 'center', width: 150 },
+    id: { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
+    cpu: { prop: 'cpu', label: 'CPU', type: 'text' },
+    hostname: { prop: 'hostname', label: T('Hostname'), type: 'text' },
+    memory: { prop: 'memory', label: T('Memory'), type: 'size' },
+    os: { prop: 'os', label: T('Os'), type: 'text' },
+    last_online_time: { prop: 'last_online_time', label: T('LastOnlineTime'), type: 'date', slot: 'lastOnlineTime' },
+    last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
+    username: { prop: 'username', label: T('Username'), type: 'text' },
+    group_id: { prop: 'group_id', label: T('Group'), type: 'tag', slot: 'group' },
+    uuid: { prop: 'uuid', label: T('Uuid'), type: 'text' },
+    version: { prop: 'version', label: T('Version'), type: 'text' },
+    alias: { prop: 'alias', label: T('Alias'), type: 'text' },
+    created_at: { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+    updated_at: { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
   }
 
   const tableColumns = computed(() => {
-    const statusCol = { label: T('Status'), align: 'left', width: 120, slot: 'status' }
+    const statusCol = { label: T('Status'), type: 'status', slot: 'status' }
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
-    return [statusCol, ...dynamicCols, { label: T('Actions'), align: 'left', width: 170, fixed: appStore.setting.isMobile ? false : 'right', slot: 'rowActions' }].map(deviceColumnWidth)
+    return [statusCol, ...dynamicCols, { label: T('Actions'), type: 'actions', slot: 'rowActions' }].map(deviceColumnWidth)
   })
   watch(() => visibleColumns.value.filter(c => c.visible).map(c => c.name).join('|'), () => {
     if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })
@@ -701,21 +696,6 @@
 .peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.list-query .el-select {
-  --el-select-width: 180px;
-}
-
-.devices-page {
-  .device-filter-card,
-  .device-table-card {
-    border-radius: var(--radius-lg);
-  }
-
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
 
 .device-table-toolbar {
   display: flex;
@@ -725,21 +705,9 @@
   margin-bottom: 14px;
 }
 
-.device-table-title {
-  color: var(--color-text);
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.device-table-subtitle {
-  margin-top: 4px;
-  color: var(--color-muted);
-  font-size: 13px;
-}
-
 .last_oline_time {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 }
 
