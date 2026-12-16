@@ -141,11 +141,11 @@ func (s *GithubBuildConfigService) GeneratePayloadKey() (string, error) {
 }
 
 const (
-	payloadEnvelopeMagic     = "DFP1"
-	payloadSaltSize          = 16
-	payloadMACSize           = sha256.Size
-	payloadPBKDF2Iterations  = 100000
-	payloadDerivedKeySize    = 32 + aes.BlockSize + sha256.Size
+	payloadEnvelopeMagic    = "DFP1"
+	payloadSaltSize         = 16
+	payloadMACSize          = sha256.Size
+	payloadPBKDF2Iterations = 100000
+	payloadDerivedKeySize   = 32 + aes.BlockSize + sha256.Size
 )
 
 // EncryptPayload emits a versioned encrypt-then-MAC envelope. The AES-CBC
