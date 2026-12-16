@@ -331,7 +331,6 @@ during upgrades.
 - Redis/cache environment settings were not loaded by the bundled YAML
   configuration and are not advertised as deployment options. This does not
   remove existing custom YAML configuration support.
-
 - `SECRET_ENCRYPTION_KEY`: required for new non-empty secret writes and secret-bearing
   Custom Builder operations and TOTP enrollment; without it those writes are rejected, not stored in
   plaintext. Existing plaintext rows remain readable and are encrypted when saved again
