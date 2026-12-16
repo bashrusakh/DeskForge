@@ -19,6 +19,7 @@ cat >"$TMP/bin/curl" <<'EOF'
 [ "${DOWNLOAD_FAIL:-0}" = 0 ] || exit 1
 case "$2" in
     */compose.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.yaml" "$4" ;;
+    */compose.standalone.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.standalone.yaml" "$4" ;;
     */.env.example) [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "${ENV_TEMPLATE:-$ROOT/.env.example}" "$4" ;;
     *) exit 1 ;;
 esac
@@ -568,6 +569,34 @@ reject "$D"
 [ ! -e "$D/compose.yaml" ]
 no_start
 echo 'PASS standalone, override, existing project and ambiguous deployment selection'
+# Fresh standalone installation uses the standalone Compose file and stores
+# the requested hostname, independent of an ambient DESKFORGE_DOMAIN.
+D=$TMP/domain
+env DESKFORGE_INSTALL_DIR="$D" DESKFORGE_DOMAIN=wrong.example.org sh "$ROOT/install.sh" --domain Desk.Example.org >"$TMP/domain.out"
+[ ! -e "$D/compose.yaml" ]
+cmp "$ROOT/compose.standalone.yaml" "$D/compose.standalone.yaml"
+grep -Fxq 'DESKFORGE_DOMAIN=desk.example.org' "$D/.env"
+grep -Fq 'https://desk.example.org/admin/' "$TMP/domain.out"
+grep -Fq 'compose.standalone.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
+before=$(cksum "$D/.env" "$D/compose.standalone.yaml")
+run "$D" DOWNLOAD_FAIL=1
+[ "$before" = "$(cksum "$D/.env" "$D/compose.standalone.yaml")" ]
+: >"$TMP/log"
+if env DESKFORGE_INSTALL_DIR="$D" sh "$ROOT/install.sh" --domain other.example.org >"$TMP/error" 2>&1; then exit 1; fi
+[ "$before" = "$(cksum "$D/.env" "$D/compose.standalone.yaml")" ]
+no_start
+for invalid in '' localhost 127.0.0.1 https://desk.example.org desk.example.org:443 '*.example.org' '-bad.example.org' 'a..example.org' 'desk.example.org/' 'bad name.example.org'; do
+    D=$TMP/invalid-domain
+    if env DESKFORGE_INSTALL_DIR="$D" sh "$ROOT/install.sh" --domain "$invalid" >"$TMP/error" 2>&1; then exit 1; fi
+    [ ! -e "$D" ]
+done
+D=$TMP/partial-domain
+if env DESKFORGE_INSTALL_DIR="$D" ENV_DOWNLOAD_FAIL=1 sh "$ROOT/install.sh" --domain desk.example.org >"$TMP/error" 2>&1; then exit 1; fi
+[ -f "$D/compose.standalone.yaml" ] && [ ! -e "$D/.env" ]
+env DESKFORGE_INSTALL_DIR="$D" COMPOSE_DOWNLOAD_FAIL=1 sh "$ROOT/install.sh" --domain desk.example.org
+grep -Fxq 'DESKFORGE_DOMAIN=desk.example.org' "$D/.env"
+echo 'PASS standalone installer domain validation, retry and unchanged existing deployment'
+
 # New template options are appended inactive, with an exact private backup.
 D=$TMP/env-sync
 seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
