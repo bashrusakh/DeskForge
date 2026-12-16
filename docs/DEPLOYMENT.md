@@ -195,6 +195,19 @@ applicable. Reset removes the factor and revokes API sessions, not the password
 or role. Sign in again and enroll a new factor. Keep the encryption key with
 backups. Rolling back to a version without 2FA enforcement removes that protection.
 
+## Native runtime policies
+
+ID and relay settings saved in the admin panel are stored in the API database.
+The bundled s6 services initialize the database before starting HBBS/HBBR and
+read the saved settings again before each native process starts, including an
+independent service restart. Saved settings override the corresponding startup
+environment settings. A failed database read prevents the affected native
+service from opening listeners instead of falling back to weaker defaults.
+
+If an admin command is saved but live delivery fails, the API reports an
+application failure; verify the active state before retrying. The saved
+settings are restored at the next native service start.
+
 ## Updates and backups
 
 The published image supports Linux amd64 and arm64. Before updating, back up:
