@@ -150,10 +150,24 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     for command in crate::startup::load_commands()? {
         match command.trim().split(' ').next() {
             Some(
-                "blacklist-add" | "ba" | "blacklist-remove" | "br" | "blocklist-add" | "Ba"
-                | "blocklist-remove" | "Br" | "downgrade-threshold" | "dt"
-                | "downgrade-start-check" | "t" | "limit-speed" | "ls" | "total-bandwidth"
-                | "tb" | "single-bandwidth" | "sb",
+                "blacklist-add"
+                | "ba"
+                | "blacklist-remove"
+                | "br"
+                | "blocklist-add"
+                | "Ba"
+                | "blocklist-remove"
+                | "Br"
+                | "downgrade-threshold"
+                | "dt"
+                | "downgrade-start-check"
+                | "t"
+                | "limit-speed"
+                | "ls"
+                | "total-bandwidth"
+                | "tb"
+                | "single-bandwidth"
+                | "sb",
             ) => {
                 check_cmd(&command, limiter.clone(), false).await;
             }
