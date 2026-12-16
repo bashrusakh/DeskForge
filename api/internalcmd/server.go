@@ -3,12 +3,15 @@ package internalcmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"strconv"
 	"time"
+
+	"rustdesk-server/api/model"
 )
 
 // LoopbackHost is the only address the policy listener binds. The channel is
@@ -35,21 +38,30 @@ const (
 	acceptRetryMax     = time.Second
 )
 
-// Exact responses. The longest is {"managed":false} (17 bytes), far below the
-// 1 MiB response cap of the HBBS command transport.
+// Exact responses. The longest matrix answer is well below 128 bytes and the
+// managed answers are 17 bytes, far below the 1 MiB response cap of the HBBS
+// command transport.
 const (
 	responseManaged   = `{"managed":true}`
 	responseUnmanaged = `{"managed":false}`
 	// responseError tells HBBS that policy is unavailable; it must fail
-	// closed rather than treat the device as unmanaged.
+	// closed rather than treat the device as unmanaged or admitted.
 	responseError = "ERROR"
+	// maxAdmissionResponseBytes bounds one admission answer. Reason codes are
+	// short; the cap keeps an unexpected value from being echoed unbounded.
+	maxAdmissionResponseBytes = 128
 )
 
-// Handler answers the peer-policy query. Implementations must be safe for
-// concurrent use and must honor ctx cancellation. A non-nil error means the
-// policy cannot be determined and is reported to HBBS as ERROR.
+// Handler answers the loopback policy queries. Implementations must be safe
+// for concurrent use and must honor ctx cancellation. A non-nil error means
+// the policy cannot be determined and is reported to HBBS as ERROR.
 type Handler interface {
 	ManagedRegistration(ctx context.Context, guid string) (managed bool, err error)
+	// Admission decides one admission request. operatorId is the claimed
+	// account id (0 for anonymous), route the typed connection path and token
+	// the presented session token (empty for none). The token is a secret:
+	// implementations must not log it or include it in errors.
+	Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token string) (decision model.AccessDecision, err error)
 }
 
 // Logger is the subset of the application logger used here. Every message is
@@ -152,23 +164,27 @@ func (s *Server) handle(conn net.Conn) {
 		s.debug("internal command: rejected request framing")
 		return
 	}
-	policy, ok := ParsePeerPolicy(line)
-	if !ok {
-		if isPeerPolicyCommand(line) {
-			// The command is recognized but its identifiers are not: policy
-			// is undetermined, so HBBS must fail closed instead of reading
-			// silence as an empty answer.
-			s.debug("internal command: malformed peer-policy request")
-			s.respond(conn, responseError)
-			return
-		}
-		s.debug("internal command: rejected request")
+	if policy, ok := ParsePeerPolicy(line); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), s.handlerDeadline())
+		defer cancel()
+		s.respond(conn, s.answer(ctx, policy.Guid))
 		return
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), s.handlerDeadline())
-	defer cancel()
-	s.respond(conn, s.answer(ctx, policy.Guid))
+	if admission, token, ok := ParseAdmission(line); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), s.handlerDeadline())
+		defer cancel()
+		s.respond(conn, s.answerAdmission(ctx, admission, token))
+		return
+	}
+	if isPeerPolicyCommand(line) || isAdmissionCommand(line) {
+		// The command is recognized but its identifiers are not: policy is
+		// undetermined, so HBBS must fail closed instead of reading silence
+		// as an empty answer.
+		s.debug("internal command: malformed policy request")
+		s.respond(conn, responseError)
+		return
+	}
+	s.debug("internal command: rejected request")
 }
 
 // readRequestLine reads one framed request line from conn. It reads in a
@@ -261,6 +277,55 @@ func (s *Server) answer(ctx context.Context, guid string) string {
 		s.warn("internal command: policy lookup timed out")
 		return responseError
 	}
+}
+
+// answerAdmission maps one valid admission request to its exact response with
+// the same bounded handler behavior as answer: the handler runs in its own
+// goroutine and a deadline frees the connection slot even when the handler
+// ignores cancellation. A handler error or a late result answers ERROR so HBBS
+// fails closed. token is the presented session secret and is never logged.
+func (s *Server) answerAdmission(ctx context.Context, admission Admission, token string) string {
+	if s.handler == nil {
+		s.warn("internal command: policy handler unavailable")
+		return responseError
+	}
+	type result struct {
+		decision model.AccessDecision
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		decision, err := s.handler.Admission(
+			ctx, admission.Guid, admission.OperatorId, admission.Route, token,
+		)
+		done <- result{decision: decision, err: err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			s.warn("internal command: admission lookup failed")
+			return responseError
+		}
+		if ctx.Err() != nil {
+			s.warn("internal command: admission lookup timed out")
+			return responseError
+		}
+		return admissionResponse(r.decision)
+	case <-ctx.Done():
+		s.warn("internal command: admission lookup timed out")
+		return responseError
+	}
+}
+
+// admissionResponse renders one typed decision as the exact JSON answer. A
+// marshal failure or an overlong answer is ERROR (fail closed) instead of
+// unbounded output.
+func admissionResponse(decision model.AccessDecision) string {
+	data, err := json.Marshal(decision)
+	if err != nil || len(data) > maxAdmissionResponseBytes {
+		return responseError
+	}
+	return string(data)
 }
 
 // handlerDeadline is the effective per-call handler timeout.

@@ -754,7 +754,7 @@ func startInternalCmdListener() {
 		)
 		return
 	}
-	server := internalcmd.NewServer(&service.PeerService{}, global.Logger)
+	server := internalcmd.NewServer(&service.PolicyHandler{}, global.Logger)
 	go func() {
 		if err := server.Serve(listener); err != nil {
 			global.Logger.Error("internal policy listener stopped", "error", err)

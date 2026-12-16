@@ -1,32 +1,45 @@
 package internalcmd
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+
+	"rustdesk-server/api/model"
+)
 
 // Internal command grammar for the loopback-only policy channel between HBBS
 // and the API. It mirrors the strictness of the HBBS/HBBR control ports in
 // api/service/serverCmd.go and server/src/command_line.rs:
 //
-//	line     := peer-policy SP guid SP uuid    ; at most 1024 bytes
-//	guid     := 32 * lower-hex
-//	uuid     := "-" / 1*128 lower-hex
+//	line       := peer-policy SP guid SP uuid    ; at most 1024 bytes
+//	           /  admission SP guid SP operator-id SP route SP token
+//	guid       := 32 * lower-hex
+//	uuid       := "-" / 1*128 lower-hex
+//	operator-id := 1*10 decimal 0..4294967295
+//	route      := "punch" / "relay" / "local" / "switch"
+//	token      := "-" / 1*256 printable-ASCII-non-space
 //
 // Tokens are separated by exactly one ASCII space and no control character is
 // accepted within the line. Framing (one optional trailing '\n' or a
 // half-close) is handled in server.go before this grammar is applied. A
-// recognized peer-policy command with malformed identifiers is answered with
+// recognized policy command with malformed identifiers is answered with
 // ERROR so HBBS fails closed; an unknown command gets an empty response,
-// exactly like the HBBS command port. "-" denotes an empty UUID because an
-// empty token cannot be represented in a space-separated line.
+// exactly like the HBBS command port. "-" denotes an empty UUID or token
+// because an empty token cannot be represented in a space-separated line.
 const (
 	// MaxRequestBytes bounds one request line read from a connection; it is
 	// the same 1024-byte read the HBBS/HBBR command ports use.
 	MaxRequestBytes = 1024
-	// peerPolicyCommand is the only accepted command word.
+	// peerPolicyCommand is the continuity command word.
 	peerPolicyCommand = "peer-policy"
-	// peerGuidHexChars is the fixed GUID length: 16 bytes as lower-case hex.
-	peerGuidHexChars = 32
+	// admissionCommand is the admission command word.
+	admissionCommand = "admission"
+	// guidHexChars is the fixed GUID length: 16 bytes as lower-case hex.
+	guidHexChars = 32
 	// maxPeerUuidHexChars bounds the UUID argument: 64 bytes as lower-case hex.
 	maxPeerUuidHexChars = 128
+	// maxAdmissionTokenBytes bounds the session token argument.
+	maxAdmissionTokenBytes = 256
 )
 
 // PeerPolicy is one parsed peer-policy request. Uuid is the empty string when
@@ -53,7 +66,7 @@ func ParsePeerPolicy(line string) (PeerPolicy, bool) {
 	if len(tokens) != 3 || tokens[0] != peerPolicyCommand {
 		return PeerPolicy{}, false
 	}
-	if len(tokens[1]) != peerGuidHexChars || !isLowerHex(tokens[1]) {
+	if len(tokens[1]) != guidHexChars || !isLowerHex(tokens[1]) {
 		return PeerPolicy{}, false
 	}
 	uuid := tokens[2]
@@ -71,6 +84,103 @@ func ParsePeerPolicy(line string) (PeerPolicy, bool) {
 func isPeerPolicyCommand(line string) bool {
 	command, _, _ := strings.Cut(line, " ")
 	return command == peerPolicyCommand
+}
+
+// Admission is one parsed admission request. It deliberately carries no
+// session token: ParseAdmission returns the token beside it, so no formatting
+// of the parsed request can ever disclose the secret - not even fmt's
+// erroring forms, which bypass a type's formatting methods.
+type Admission struct {
+	Guid       string
+	OperatorId uint
+	Route      model.AccessRoute
+}
+
+// ParseAdmission parses exactly
+// "admission <guid> <operator-id> <route> <token>". It accepts a 32-character
+// lower-case hexadecimal GUID, a decimal operator id in the uint32 range, one
+// of the four reserved route names, and either "-" or 1..256 printable ASCII
+// non-space token characters. Exactly one ASCII space separates tokens and no
+// control character is accepted.
+//
+// The presented session token is returned separately (empty for "-") and is
+// the only secret in the request: callers must pass it to the admission
+// handler and never log or echo it. A rejected line returns no error carrying
+// any input, so a malformed token is never echoed.
+func ParseAdmission(line string) (request Admission, token string, ok bool) {
+	if len(line) == 0 || len(line) > MaxRequestBytes {
+		return Admission{}, "", false
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] < 0x20 || line[i] == 0x7f {
+			return Admission{}, "", false
+		}
+	}
+	tokens := strings.Split(line, " ")
+	if len(tokens) != 5 || tokens[0] != admissionCommand {
+		return Admission{}, "", false
+	}
+	guid := tokens[1]
+	if len(guid) != guidHexChars || !isLowerHex(guid) {
+		return Admission{}, "", false
+	}
+	if !isDecimal(tokens[2]) {
+		return Admission{}, "", false
+	}
+	operatorId, err := strconv.ParseUint(tokens[2], 10, 32)
+	if err != nil {
+		return Admission{}, "", false
+	}
+	route := model.AccessRoute(tokens[3])
+	switch route {
+	case model.AccessRoutePunch, model.AccessRouteRelay, model.AccessRouteLocal, model.AccessRouteSwitch:
+	default:
+		return Admission{}, "", false
+	}
+	token = tokens[4]
+	if token == "-" {
+		token = ""
+	} else if !validAdmissionToken(token) {
+		return Admission{}, "", false
+	}
+	return Admission{Guid: guid, OperatorId: uint(operatorId), Route: route}, token, true
+}
+
+// isAdmissionCommand reports whether line starts with the admission command
+// word, separated by a space or ending the line. Such a request is recognized
+// and must be well formed; anything else is an unknown command.
+func isAdmissionCommand(line string) bool {
+	command, _, _ := strings.Cut(line, " ")
+	return command == admissionCommand
+}
+
+// isDecimal accepts only a non-empty run of ASCII digits, so no sign, prefix
+// or separator reaches the numeric parse.
+func isDecimal(value string) bool {
+	if len(value) == 0 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// validAdmissionToken accepts 1..256 printable ASCII non-space characters.
+// Control characters are already rejected for the whole line; this also
+// rejects space and non-ASCII bytes.
+func validAdmissionToken(token string) bool {
+	if len(token) == 0 || len(token) > maxAdmissionTokenBytes {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] <= ' ' || token[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // isLowerHex accepts only 0-9 and a-f. An empty value is vacuously accepted;
