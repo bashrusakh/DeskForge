@@ -31,7 +31,10 @@ standalone HTTPS, complete the respective setup below before the first start.
 
 If restoring an existing deployment, restore its original keys and configuration
 rather than generating replacements. The installer refuses to start with existing
-`data/` but no `.env`.
+`data/` but no `.env`, or with an existing `.env` missing a nonblank
+`SECRET_ENCRYPTION_KEY`. It never rewrites existing configuration. Restore the
+original key if one was used; only if no previous key was used, generate a new
+one with `openssl rand -hex 32` and set it in `.env` before rerunning.
 
 ### Configuration and network
 

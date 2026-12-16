@@ -256,14 +256,6 @@ func InitGlobal() error {
 
 	global.InitI18n()
 
-	//redis
-	global.Redis = redis.NewClient(&redis.Options{
-		Protocol: 2,
-		Addr:     global.Config.Redis.Addr,
-		Password: global.Config.Redis.Password,
-		DB:       global.Config.Redis.Db,
-	})
-
 	//cache
 	if global.Config.Cache.Type == cache.TypeFile {
 		fc := cache.NewFileCache()
@@ -330,7 +322,6 @@ func InitGlobal() error {
 	}
 
 	//jwt
-	//fmt.Println(global.Config.Jwt.PrivateKey)
 	global.Jwt = jwt.NewJwt(global.Config.Jwt.Key, global.Config.Jwt.ExpireDuration)
 	//locker
 	global.Lock = lock.NewLocal()

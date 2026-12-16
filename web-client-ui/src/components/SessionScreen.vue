@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RemoteCanvas from './RemoteCanvas.vue'
 import SessionToolbar from './SessionToolbar.vue'
+import QualityMonitor from './QualityMonitor.vue'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
 import { useI18n } from '../i18n'
@@ -148,7 +149,7 @@ function onPointerDown(e: PointerEvent): void {
   e.preventDefault()
   // The host applies button events at the last absolute move, not at their
   // x/y fields. A click after using the local toolbar needs a fresh move.
-  store.cursorPositionKnown = false
+  store.recordLocalCursorPosition(pos)
   remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
   remoteSession.inputMouse(pointerMask('down', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
 }
@@ -163,7 +164,7 @@ function onPointerMove(e: PointerEvent): void {
   if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
-  store.cursorPositionKnown = false
+  store.recordLocalCursorPosition(pos)
   remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
 }
 
@@ -171,7 +172,7 @@ function onWheel(e: WheelEvent): void {
   if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
-  store.cursorPositionKnown = false
+  store.recordLocalCursorPosition(pos)
   remoteSession.inputMouse(pointerMask('move', 0), pos.x, pos.y, modifiersFrom(e))
   const delta = wheelDelta(e.deltaX, e.deltaY)
   remoteSession.inputMouse(pointerMask('wheel', 0), delta.x, delta.y, modifiersFrom(e))
@@ -234,6 +235,7 @@ onBeforeUnmount(() => {
     <p v-else-if="focused && !store.msgbox" class="session-shell__escape-hint">
       {{ t('EscapeReleasesKeyboard') }}
     </p>
+    <QualityMonitor v-if="store.showQualityMonitor" />
     <SessionToolbar :container="shellEl" />
   </div>
 </template>
