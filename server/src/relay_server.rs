@@ -491,10 +491,7 @@ async fn make_pair(
     ws: bool,
 ) -> ResultType<()> {
     if ws {
-        use tokio_tungstenite::tungstenite::{
-            handshake::server::{Request, Response},
-            protocol::WebSocketConfig,
-        };
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
         let callback = |req: &Request, response: Response| {
             let headers = req.headers();
             let real_ip = headers
@@ -506,15 +503,13 @@ async fn make_pair(
             }
             Ok(response)
         };
-        // Pin WebSocket size limits so upstream defaults cannot drift silently.
-        let mut config = WebSocketConfig::default();
-        config.max_message_size = Some(64 << 20);
-        config.max_frame_size = Some(16 << 20);
-        // 8 KiB read buffer: far below the 0.29 128 KiB eager default (per connection) and above
-        // 0.17's 4 KiB read chunk; 128 KiB would need measured throughput justification.
-        config.read_buffer_size = 8 * 1024;
-        let ws_stream =
-            tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)).await?;
+        let ws_stream = crate::common::accept_websocket(
+            stream,
+            callback,
+            64 * 1024,
+            crate::common::WS_HANDSHAKE_TIMEOUT_MS,
+        )
+        .await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
         let ip = hbb_common::try_into_v4(addr).ip().to_string();
         if BLOCKLIST.read().await.contains(&ip) {

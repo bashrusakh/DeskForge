@@ -59,7 +59,7 @@ These were obtained without changing the language split:
   unused deps incl. the git `reqwest` dropped, sqlx macros → runtime
   queries) → 465 (`33f197e`, tungstenite 0.29 unification + `hbb_common`
   `client` profile) → 488 (`82b6161`, Rust crate update). Git-sourced
-  packages in the server lock: 7 — see
+  packages at that snapshot: 7 — for the current inventory, see
   [Git-sourced dependencies](../FORKS-AND-PINS.md#git-sourced-dependencies-server-build).
 - **Go workspace removed:** `3a51dd6` deleted the empty root
   `go.mod`/`go.work`/`go.work.sum`; the `api` module builds standalone.
@@ -77,7 +77,7 @@ These were obtained without changing the language split:
 | Option | What it means | Benefits | Costs / risks (from the code above) |
 | --- | --- | --- | --- |
 | **A. Keep Rust + Go (status quo)** | Rust `hbbs`/`hbbr` + `hbb_common`; Go `apimain` + admin UI | Zero protocol risk: the rendezvous/relay wire format, key files, and peer DB stay exactly as upstream-compatible clients expect. Both sides already have working tests/fixtures for the seams (shared JWT fixture, server command transport tests). Optimization work (lockfile diet, feature gating) is demonstrably effective without a rewrite. | Two toolchains and two dependency ecosystems to keep current; hand-maintained cross-language contracts (JWT, key file, command socket, two DBs) remain permanent maintenance surface. |
-| **B. Go-only** | Port `hbbs`/`hbbr` + server-used `hbb_common` to Go; one binary/toolchain with the API | Single language, single module, shared types for JWT/key/command handling; removes Cargo from the image and the git-dependency inventory. | Largest protocol risk: ~13k lines of Rust (protobuf rendezvous, framed streams, relay pairing/limiting, NAT test, WebSocket endpoints incl. the `set_config` message-cap semantics, SQLite peer registry, Ed25519/SecretBox wire formats) must be reproduced byte-compatibly against released RustDesk clients or every client breaks. The `hbb_common` client-facing `websocket`/`webrtc` code is out of scope only because the server build gates it off — a Go port must not silently change that. |
+| **B. Go-only** | Port `hbbs`/`hbbr` + server-used `hbb_common` to Go; one binary/toolchain with the API | Single language, single module, shared types for JWT/key/command handling; removes Cargo from the image and the git-dependency inventory. | Largest protocol risk: ~13k lines of Rust (protobuf rendezvous, framed streams, relay pairing/limiting, NAT test, WebSocket endpoints and frame/message-cap semantics, SQLite peer registry, Ed25519/SecretBox wire formats) must be reproduced byte-compatibly against released RustDesk clients or every client breaks. The `hbb_common` client-facing `websocket`/`webrtc` code is out of scope only because the server build gates it off — a Go port must not silently change that. |
 | **C. Rust-only** | Port the Go API (admin API, native-client API, Client Builder) to Rust | Single toolchain on the side that already owns the protocol; could share `hbb_common` types directly. | Largest surface to reimplement: ~33k lines of production Go including OIDC/LDAP/MFA, GORM models over three database engines, audit/address-book services, and the GitHub Actions dispatch/polling/artifact pipeline — none of which exists in the Rust tree today. The admin UI's HTTP contract would have to be preserved or the UI ported too. |
 
 ## Effort estimate
