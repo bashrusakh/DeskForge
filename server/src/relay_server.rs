@@ -28,6 +28,7 @@ use std::{
     net::SocketAddr,
     sync::atomic::{AtomicUsize, Ordering},
 };
+use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
 
@@ -505,7 +506,7 @@ async fn make_pair(
             }
             Ok(response)
         };
-        // 0.17 defaults, unchanged in 0.29; pinned so they cannot drift silently.
+        // Pin WebSocket size limits so upstream defaults cannot drift silently.
         let mut config = WebSocketConfig::default();
         config.max_message_size = Some(64 << 20);
         config.max_frame_size = Some(16 << 20);
