@@ -247,6 +247,16 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 	// Persist before delivery in the bundled deployment. A daemon can exit
 	// immediately after replying; its replacement must see the saved policy.
 	cmd, option, mutation := service.NativeStartupMutation(rc.Target, rc.Cmd, rc.Option)
+	if mutation && (cmd == "rs" || cmd == "relay-servers") {
+		if os.Getenv("DESKFORGE_DOMAIN") != "" {
+			response.Fail(c, 101, "Relay configuration is managed by standalone deployment")
+			return
+		}
+		if err := service.ValidateRelayList(option); err != nil {
+			response.Fail(c, 101, err.Error())
+			return
+		}
+	}
 	if managed && mutation {
 		if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
 			response.Fail(c, 101, err.Error())
@@ -269,7 +279,11 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 	}
 	if !managed {
 		// Legacy manually launched API servers retain the old replay mechanism.
-		if perr := svc.PersistCmd(rc.Target, rc.Cmd, rc.Option); perr != nil {
+		persistCmd, persistOption := rc.Cmd, rc.Option
+		if mutation && (cmd == "rs" || cmd == "relay-servers") {
+			persistCmd, persistOption = cmd, option
+		}
+		if perr := svc.PersistCmd(rc.Target, persistCmd, persistOption); perr != nil {
 			global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr)
 			response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
 			return
@@ -296,6 +310,9 @@ func ReplayServerCmds() {
 		defer serverCommandMutation.Unlock()
 		states := service.AllService.ServerCmdService.AllCmdStates()
 		for _, st := range states {
+			if os.Getenv("DESKFORGE_DOMAIN") != "" && st.Target == model.ServerCmdTargetIdServer && (st.Cmd == "rs" || st.Cmd == "relay-servers") {
+				continue
+			}
 			port := 0
 			switch st.Target {
 			case model.ServerCmdTargetIdServer:

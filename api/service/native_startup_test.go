@@ -51,6 +51,7 @@ func TestNativeStartupMutation(t *testing.T) {
 }
 
 func TestNativeStartupStateExport(t *testing.T) {
+	t.Setenv("DESKFORGE_DOMAIN", "")
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +94,18 @@ func TestNativeStartupStateExport(t *testing.T) {
 	}
 	if want := []string{"ml N", "must-login Y", "rs relay.example.org"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+	t.Setenv("DESKFORGE_DOMAIN", "desk.example.org")
+	commands, err := svc.NativeStartupCommands("21115")
+	if err != nil || !reflect.DeepEqual(commands, []string{"ml N", "must-login Y"}) {
+		t.Fatalf("standalone relay override not locked: %v %v", commands, err)
+	}
+	t.Setenv("DESKFORGE_DOMAIN", "")
+	if err := svc.PersistCmd("21115", "relay-servers", "a.example:21117,b.example:21117"); err != nil { t.Fatal(err) }
+	if err := svc.PersistCmd("21115", "rs", "c.example:21117"); err != nil { t.Fatal(err) }
+	commands, err = svc.NativeStartupCommands("21115")
+	if err != nil || !reflect.DeepEqual(commands, []string{"ml N", "must-login Y", "rs c.example:21117"}) {
+		t.Fatalf("relay aliases did not resolve to one setting: %v %v", commands, err)
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0600 {

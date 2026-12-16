@@ -110,6 +110,9 @@ func (is *ServerCmdService) NativeStartupCommands(target string) ([]string, erro
 	commands := make([]string, 0, len(rows))
 	for _, row := range rows {
 		cmd, option, ok := NativeStartupMutation(row.Target, row.Cmd, row.Option)
+		if ok && os.Getenv("DESKFORGE_DOMAIN") != "" && (cmd == "rs" || cmd == "relay-servers") {
+			continue
+		}
 		if !ok {
 			if name, recognized := nativeStartupCommandName(row.Target, row.Cmd, row.Option); recognized {
 				if err := ValidateNativeStartupMutation(name, ""); err != nil {

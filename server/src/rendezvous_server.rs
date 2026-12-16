@@ -54,7 +54,7 @@ use std::{
 enum Data {
     Msg(Box<RendezvousMessage>, SocketAddr),
     RelayServers0(String),
-    RelayServers(RelayServers),
+    RelayServers(Arc<RelayServers>, RelayServers),
 }
 
 const REG_TIMEOUT: i32 = 30_000;
@@ -121,7 +121,7 @@ static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 // command arguments fail closed instead of silently falling back. Host
 // formatting and resolution stay delegated to get_servers, matching the Go
 // validator and preserving legacy hostname behavior.
-fn resolve_startup_relay_servers(baseline: &str, commands: &[String]) -> ResultType<Vec<String>> {
+fn resolve_startup_relay_servers(baseline: &str, commands: &[String]) -> ResultType<(String, Vec<String>)> {
     let parsed = crate::startup::validate_id_commands(commands)?;
     let mut saved: Option<&str> = None;
     for (cmd, arg) in parsed {
@@ -129,10 +129,8 @@ fn resolve_startup_relay_servers(baseline: &str, commands: &[String]) -> ResultT
             saved = Some(arg);
         }
     }
-    if let Some(saved) = saved {
-        return Ok(get_servers(saved, "relay-servers"));
-    }
-    Ok(get_servers(baseline, "relay-servers"))
+    let configured = saved.unwrap_or(baseline);
+    Ok((configured.to_owned(), get_servers(configured, "relay-servers")))
 }
 
 #[derive(Clone)]
@@ -154,6 +152,7 @@ pub struct RendezvousServer {
     tx: Sender,
     relay_servers: Arc<RelayServers>,
     relay_servers0: Arc<RelayServers>,
+    relay_servers_configured: String,
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
     ws_map: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
@@ -176,7 +175,7 @@ impl RendezvousServer {
         // opening listeners. Saved relay-server policy overrides the env/CLI
         // baseline (-r -> RELAY-SERVERS).
         let startup_commands = crate::startup::load_commands()?;
-        let startup_relay_servers = resolve_startup_relay_servers(
+        let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
             &get_arg("relay-servers"),
             startup_commands.as_deref().unwrap_or(&[]),
         )?;
@@ -214,6 +213,7 @@ impl RendezvousServer {
             tx: tx.clone(),
             relay_servers: Default::default(),
             relay_servers0: Default::default(),
+            relay_servers_configured: String::new(),
             rendezvous_servers: Arc::new(rendezvous_servers),
             inner: Arc::new(Inner {
                 serial,
@@ -231,6 +231,7 @@ impl RendezvousServer {
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
         std::env::set_var("PORT_FOR_API", port.to_string());
+        rs.relay_servers_configured = configured_relay_servers;
         rs.set_relay_servers(startup_relay_servers);
         let test_addr = std::env::var("TEST_HBBS").unwrap_or_default();
         if std::env::var("ALWAYS_USE_RELAY")
@@ -375,7 +376,11 @@ impl RendezvousServer {
                     match data {
                         Data::Msg(msg, addr) => { allow_err!(socket.send(msg.as_ref(), addr).await); }
                         Data::RelayServers0(rs) => { self.parse_relay_servers(&rs); }
-                        Data::RelayServers(rs) => { self.relay_servers = Arc::new(rs); }
+                        Data::RelayServers(configured, rs) => {
+                            if Arc::ptr_eq(&configured, &self.relay_servers0) {
+                                self.relay_servers = Arc::new(rs);
+                            }
+                        }
                     }
                 }
                 res = socket.next() => {
@@ -1334,6 +1339,7 @@ impl RendezvousServer {
     }
 
     fn parse_relay_servers(&mut self, relay_servers: &str) {
+        self.relay_servers_configured = relay_servers.to_owned();
         self.set_relay_servers(get_servers(relay_servers, "relay-servers"));
     }
 
@@ -1366,9 +1372,27 @@ impl RendezvousServer {
                     "peer-counts",
                 )
             }
+            Some("relay-config" | "rsc") => {
+                let servers: Vec<&str> = self
+                    .relay_servers_configured
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                res = serde_json::json!({
+                    "servers": servers,
+                    "locked": !std::env::var("DESKFORGE_DOMAIN")
+                        .unwrap_or_default()
+                        .is_empty()
+                })
+                .to_string();
+            }
             Some("relay-servers" | "rs") => {
                 if let Some(rs) = fds.next() {
-                    self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
+                    if std::env::var("DESKFORGE_DOMAIN").unwrap_or_default().is_empty() {
+                        self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
+                    } else {
+                        res = "Relay configuration is managed by standalone deployment".to_owned();
+                    }
                 } else {
                     for ip in self.relay_servers.iter() {
                         let _ = writeln!(res, "{ip}");
@@ -1782,7 +1806,7 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     log::debug!("check_relay_servers");
     let rs = std::mem::take(&mut *rs.lock().await);
     if !rs.is_empty() {
-        tx.send(Data::RelayServers(rs)).ok();
+        tx.send(Data::RelayServers(rs0, rs)).ok();
     }
 }
 
@@ -1867,6 +1891,7 @@ mod tests {
             tx,
             relay_servers: Default::default(),
             relay_servers0: Default::default(),
+            relay_servers_configured: String::new(),
             rendezvous_servers: Default::default(),
             inner: Arc::new(Inner {
                 serial: 0,
@@ -2896,13 +2921,13 @@ mod tests {
     fn saved_relay_servers_override_baseline() {
         let baseline = "127.0.0.1:21117";
         assert_eq!(
-            resolve_startup_relay_servers(baseline, &[]).unwrap(),
+            resolve_startup_relay_servers(baseline, &[]).unwrap().1,
             vec!["127.0.0.1:21117".to_owned()]
         );
         for command in ["rs 127.0.0.1:21118", "relay-servers 127.0.0.1:21118"] {
             let commands = vec![command.to_owned()];
             assert_eq!(
-                resolve_startup_relay_servers(baseline, &commands).unwrap(),
+                resolve_startup_relay_servers(baseline, &commands).unwrap().1,
                 vec!["127.0.0.1:21118".to_owned()],
                 "saved policy did not override baseline for {command}"
             );
@@ -2913,7 +2938,7 @@ mod tests {
             "relay-servers 127.0.0.1:21118".to_owned(),
         ];
         assert_eq!(
-            resolve_startup_relay_servers(baseline, &commands).unwrap(),
+            resolve_startup_relay_servers(baseline, &commands).unwrap().1,
             vec!["127.0.0.1:21118".to_owned()]
         );
         for command in ["rs", "rs ", "ml maybe"] {
@@ -2923,6 +2948,10 @@ mod tests {
                 "accepted malformed startup policy {command}"
             );
         }
+        // A DNS failure must not erase the configured list exposed to the editor.
+        let commands = vec!["rs 127.0.0.1:21117,unresolved.invalid".to_owned()];
+        let (configured, _) = resolve_startup_relay_servers(baseline, &commands).unwrap();
+        assert_eq!(configured, "127.0.0.1:21117,unresolved.invalid");
         // Nonempty hostname syntax is accepted here without DNS-dependent
         // validation; get_servers retains its existing filtering behavior.
         for command in ["rs relay.example.org", "relay-servers relay.example.org"] {
