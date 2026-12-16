@@ -118,6 +118,24 @@ const CHECK_RELAY_TIMEOUT: u64 = 3_000;
 static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 
+// A saved relay-servers policy overrides the env/CLI baseline; malformed
+// command arguments fail closed instead of silently falling back. Host
+// formatting and resolution stay delegated to get_servers, matching the Go
+// validator and preserving legacy hostname behavior.
+fn resolve_startup_relay_servers(baseline: &str, commands: &[String]) -> ResultType<Vec<String>> {
+    let parsed = crate::startup::validate_id_commands(commands)?;
+    let mut saved: Option<&str> = None;
+    for (cmd, arg) in parsed {
+        if matches!(cmd, "relay-servers" | "rs") {
+            saved = Some(arg);
+        }
+    }
+    if let Some(saved) = saved {
+        return Ok(get_servers(saved, "relay-servers"));
+    }
+    Ok(get_servers(baseline, "relay-servers"))
+}
+
 #[derive(Clone)]
 struct Inner {
     serial: i32,
@@ -155,6 +173,14 @@ enum LoopFailure {
 impl RendezvousServer {
     #[tokio::main(flavor = "multi_thread")]
     pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
+        // Load and validate the managed snapshot before creating state or
+        // opening listeners. Saved relay-server policy overrides the env/CLI
+        // baseline (-r -> RELAY-SERVERS).
+        let startup_commands = crate::startup::load_commands()?;
+        let startup_relay_servers = resolve_startup_relay_servers(
+            &get_arg("relay-servers"),
+            startup_commands.as_deref().unwrap_or(&[]),
+        )?;
         let (key, sk) = Self::get_server_sk(key)?;
         let nat_port = port - 1;
         let ws_port = port + 2;
@@ -164,7 +190,6 @@ impl RendezvousServer {
         log::info!("Listening on tcp/udp :{}", port);
         log::info!("Listening on tcp :{}, extra port for NAT test", nat_port);
         log::info!("Listening on websocket :{}", ws_port);
-        let mut socket = create_udp_listener(port, rmem).await?;
         let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
         let software_url = get_arg("software-url");
         let version = hbb_common::get_version_from_url(&software_url);
@@ -207,10 +232,7 @@ impl RendezvousServer {
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
         std::env::set_var("PORT_FOR_API", port.to_string());
-        rs.parse_relay_servers(&get_arg("relay-servers"));
-        let mut listener = create_tcp_listener(port).await?;
-        let mut listener2 = create_tcp_listener(nat_port).await?;
-        let mut listener3 = create_tcp_listener(ws_port).await?;
+        rs.set_relay_servers(startup_relay_servers);
         let test_addr = std::env::var("TEST_HBBS").unwrap_or_default();
         if std::env::var("ALWAYS_USE_RELAY")
             .unwrap_or_default()
@@ -219,14 +241,6 @@ impl RendezvousServer {
         {
             ALWAYS_USE_RELAY.store(true, Ordering::SeqCst);
         }
-        log::info!(
-            "ALWAYS_USE_RELAY={}",
-            if ALWAYS_USE_RELAY.load(Ordering::SeqCst) {
-                "Y"
-            } else {
-                "N"
-            }
-        );
 
         let must_login = get_arg("must-login");
         log::debug!("must_login={}", must_login);
@@ -240,6 +254,29 @@ impl RendezvousServer {
             MUST_LOGIN.store(true, Ordering::SeqCst);
         }
 
+        // Restore durable settings before opening any public listener.
+        // Relay-server policy was already resolved against the env/CLI baseline.
+        if let Some(commands) = &startup_commands {
+            for command in commands {
+                let (cmd, arg) = crate::startup::validate_id_command(command)?;
+                match cmd {
+                    "relay-servers" | "rs" => {}
+                    "always-use-relay" | "aur" | "must-login" | "ml" => {
+                        rs.check_cmd(&format!("{cmd} {arg}")).await;
+                    }
+                    _ => bail!("invalid ID server startup policy"),
+                }
+            }
+        }
+
+        log::info!(
+            "ALWAYS_USE_RELAY={}",
+            if ALWAYS_USE_RELAY.load(Ordering::SeqCst) {
+                "Y"
+            } else {
+                "N"
+            }
+        );
         log::info!(
             "MUST_LOGIN={}",
             if MUST_LOGIN.load(Ordering::SeqCst) {
@@ -248,6 +285,10 @@ impl RendezvousServer {
                 "N"
             }
         );
+        let mut socket = create_udp_listener(port, rmem).await?;
+        let mut listener = create_tcp_listener(port).await?;
+        let mut listener2 = create_tcp_listener(nat_port).await?;
+        let mut listener3 = create_tcp_listener(ws_port).await?;
         if test_addr.to_lowercase() != "no" {
             let test_addr = if test_addr.is_empty() {
                 listener.local_addr()?
@@ -1288,10 +1329,13 @@ impl RendezvousServer {
         true
     }
 
-    fn parse_relay_servers(&mut self, relay_servers: &str) {
-        let rs = get_servers(relay_servers, "relay-servers");
-        self.relay_servers0 = Arc::new(rs);
+    fn set_relay_servers(&mut self, relay_servers: Vec<String>) {
+        self.relay_servers0 = Arc::new(relay_servers);
         self.relay_servers = self.relay_servers0.clone();
+    }
+
+    fn parse_relay_servers(&mut self, relay_servers: &str) {
+        self.set_relay_servers(get_servers(relay_servers, "relay-servers"));
     }
 
     fn get_relay_server(&self, _pa: IpAddr, _pb: IpAddr) -> String {
@@ -2777,5 +2821,110 @@ mod tests {
         assert!(rr.pk().is_empty());
         assert_eq!(rr.relay_server, "relay.example:21117");
         let _ = std::fs::remove_file(path);
+    }
+
+    struct EnvGuard {
+        values: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvGuard {
+        fn set(values: &[(&'static str, std::ffi::OsString)]) -> Self {
+            let previous = values
+                .iter()
+                .map(|(name, value)| {
+                    let previous = std::env::var_os(name);
+                    std::env::set_var(name, value);
+                    (*name, previous)
+                })
+                .collect();
+            Self { values: previous }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (name, previous) in &self.values {
+                match previous {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn start_rejects_snapshot_before_state_or_listeners() {
+        let dir = std::env::temp_dir().join(format!(
+            "deskforge-rendezvous-startup-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state_path = dir.join("state.json");
+        let db_path = dir.join("db.sqlite3");
+        {
+            let _guard = EnvGuard::set(&[
+                (
+                    "DESKFORGE_NATIVE_STATE_FILE",
+                    state_path.clone().into_os_string(),
+                ),
+                ("DB_URL", db_path.clone().into_os_string()),
+            ]);
+            let err = RendezvousServer::start(-1, 0, "test-key", 0).unwrap_err();
+            assert!(!err.to_string().is_empty());
+            assert!(
+                !db_path.exists(),
+                "missing snapshot did not fail before opening database state"
+            );
+
+            std::fs::write(&state_path, r#"["ml maybe"]"#).unwrap();
+            let err = RendezvousServer::start(-1, 0, "test-key", 0).unwrap_err();
+            assert!(!err.to_string().is_empty());
+            assert!(
+                !db_path.exists(),
+                "invalid snapshot did not fail before opening database state"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saved_relay_servers_override_baseline() {
+        let baseline = "127.0.0.1:21117";
+        assert_eq!(
+            resolve_startup_relay_servers(baseline, &[]).unwrap(),
+            vec!["127.0.0.1:21117".to_owned()]
+        );
+        for command in ["rs 127.0.0.1:21118", "relay-servers 127.0.0.1:21118"] {
+            let commands = vec![command.to_owned()];
+            assert_eq!(
+                resolve_startup_relay_servers(baseline, &commands).unwrap(),
+                vec!["127.0.0.1:21118".to_owned()],
+                "saved policy did not override baseline for {command}"
+            );
+        }
+        let commands = vec![
+            "rs 127.0.0.1:21119".to_owned(),
+            "ml Y".to_owned(),
+            "relay-servers 127.0.0.1:21118".to_owned(),
+        ];
+        assert_eq!(
+            resolve_startup_relay_servers(baseline, &commands).unwrap(),
+            vec!["127.0.0.1:21118".to_owned()]
+        );
+        for command in ["rs", "rs ", "ml maybe"] {
+            let commands = vec![command.to_owned()];
+            assert!(
+                resolve_startup_relay_servers(baseline, &commands).is_err(),
+                "accepted malformed startup policy {command}"
+            );
+        }
+        // Nonempty hostname syntax is accepted here without DNS-dependent
+        // validation; get_servers retains its existing filtering behavior.
+        for command in ["rs relay.example.org", "relay-servers relay.example.org"] {
+            assert!(
+                crate::startup::validate_id_command(command).is_ok(),
+                "rejected nonempty relay host {command}"
+            );
+        }
     }
 }

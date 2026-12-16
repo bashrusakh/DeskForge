@@ -74,11 +74,13 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 		}
 		return DB.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
 	default:
-		if err := DB.Where("target = ? AND cmd = ?", target, cmd).
-			Delete(&model.ServerCmdState{}).Error; err != nil {
-			return err
-		}
-		return DB.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("target = ? AND cmd = ?", target, cmd).
+				Delete(&model.ServerCmdState{}).Error; err != nil {
+				return err
+			}
+			return tx.Create(&model.ServerCmdState{Target: target, Cmd: cmd, Option: option}).Error
+		})
 	}
 }
 
