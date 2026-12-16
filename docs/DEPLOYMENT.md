@@ -197,16 +197,64 @@ backups. Rolling back to a version without 2FA enforcement removes that protecti
 
 ## Native runtime policies
 
-ID and relay settings saved in the admin panel are stored in the API database.
-The bundled s6 services initialize the database before starting HBBS/HBBR and
-read the saved settings again before each native process starts, including an
-independent service restart. Saved settings override the corresponding startup
-environment settings. A failed database read prevents the affected native
-service from opening listeners instead of falling back to weaker defaults.
+ID-server and relay settings saved in the admin panel live in the API database.
+The bundled s6 `config-init` step initializes and migrates that database before
+HBBS/HBBR start. Each native service independently exports a private snapshot of
+saved policies before every process start, including independent service
+restarts. Saved settings override startup environment settings.
 
-If an admin command is saved but live delivery fails, the API reports an
-application failure; verify the active state before retrying. The saved
-settings are restored at the next native service start.
+Effective precedence for ID-server relay settings: saved admin policy > explicit
+CLI/`RELAY` argument from the bundled launcher > hyphenated Rust environment
+names (for example `RELAY-SERVERS`) > portable underscore aliases (for example
+`RELAY_SERVERS`) when supported.
+
+Relay block lists (blocklist/blacklist): admin removals and clears are persisted
+in the database. The bundled launcher restores the database snapshot as the
+complete list state on every native start (including after an unavailable
+hbbr) and rewrites the legacy `blocklist.txt`/`blacklist.txt` files to match the
+saved policy, so stale legacy entries cannot reappear. Direct standalone binary
+invocations without `DESKFORGE_NATIVE_STATE_FILE` keep the legacy environment
+and list-file behavior.
+
+Fail-closed behavior: a database read or export failure, a missing or invalid
+snapshot, or a malformed/invalid saved policy prevents the affected native
+service from opening listeners; an export failure aborts the launcher before
+exec. The bundled API persists supported native policy changes before
+delivery. If live delivery fails, it reports an application failure ("Policy
+saved, but live application failed or is unknown; inspect current state before
+retrying") and the saved policy is restored at the next native start. Export or
+validation failures do not overwrite a previous snapshot.
+
+Because `config-init` runs API database initialization and migrations before
+HBBS/HBBR, an unavailable external MySQL/PostgreSQL database or a failed
+migration prevents the native services and the API from starting. The image
+sets `S6_BEHAVIOUR_IF_STAGE2_FAILS=2`, so a failed stage2 initialization (for
+example `config-init` or `key-secret`) halts the container instead of leaving
+an unhealthy PID 1 with no listeners. Docker's restart policy then retries with
+backoff (both bundled Compose files use `restart: unless-stopped`); a standalone
+`docker run` without a restart policy exits and must be restarted after fixing
+the database or configuration. Docker restart policies react to container exit,
+not to healthcheck `unhealthy`; after startup, native longrun services retry
+independently.
+
+### Internal environment variables
+
+These variables are reserved for the bundled s6 scripts; do not set them in
+`.env`.
+
+- `DESKFORGE_NATIVE_STARTUP=1`: set by `docker/scripts/api-run.sh`. Enables
+  managed validation and persist-before-send in the API controller and disables
+  the legacy `ReplayServerCmds` startup path (native services restore the
+  snapshot themselves). Setting `DESKFORGE_NATIVE_STARTUP=1` on a standalone API
+  server without a native snapshot disables legacy `ReplayServerCmds` replay and
+  silently loses restart persistence for saved admin server commands.
+- `DESKFORGE_NATIVE_STATE_FILE`: set by `docker/scripts/hbbs-run.sh` and
+  `docker/scripts/hbbr-run.sh` to the private snapshot path
+  (`/run/deskforge-hbbs-state.json` or `/run/deskforge-hbbr-state.json`); the
+  bundled scripts export the snapshot before each native start. Do not set it
+  manually: an unreadable or malformed snapshot fails native startup before
+  listeners open, while leaving it unset keeps standalone environment and
+  legacy list-file behavior.
 
 ## Updates and backups
 
