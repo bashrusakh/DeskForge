@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/nacl/box"
 	"golang.org/x/crypto/pbkdf2"
 	"rustdesk-server/api/model"
 )
@@ -883,7 +885,11 @@ func TestGithubSafeErrorMessageExplainsRulesetBypassPermission(t *testing.T) {
 }
 
 func TestGithubRESTSuccessPathsUseExpectedStatusBeforeDecode(t *testing.T) {
-	publicKey := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	pub, _, err := box.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := base64.StdEncoding.EncodeToString(pub[:])
 	artifactPayload := serviceArtifactZip(t, "zip-bytes")
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
