@@ -15,7 +15,6 @@ go vet ./...
 go test ./...
 ```
 
-Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR` is set.
 
 ### Interactive API documentation
 
@@ -48,7 +47,7 @@ activation, URLs and access restrictions. For browser regression tests, see
 - `http/controller/`: parse the request, call a service, return the response
 - `service/`: business logic and validation
 - `model/`: GORM schema
-- `lib/`: cache, JWT, ORM, logger, lock, upload
+- `lib/`: JWT, ORM, logger, lock
 
 More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
 the generated `api/docs/**`; regenerate it when they change.

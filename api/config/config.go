@@ -45,9 +45,6 @@ type Config struct {
 	Postgresql Postgresql
 	Gin        Gin
 	Logger     Logger
-	Redis      Redis
-	Cache      Cache
-	Oss        Oss
 	Jwt        Jwt
 	Rustdesk   Rustdesk
 	Proxy      Proxy
