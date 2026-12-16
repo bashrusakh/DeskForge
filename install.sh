@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the published DeskForge image; existing configuration is read-only.
+# Install the published DeskForge image; preserve existing configuration values.
 set -eu
 
 INSTALL_DIR=${DESKFORGE_INSTALL_DIR:-/opt/stacks/deskforge}
@@ -181,6 +181,133 @@ printf '%s\n' "$values" | awk '
 domain=$(printf '%s\n' "$values" | awk '/^DESKFORGE_DOMAIN=/ {print substr($0,index($0,"=")+1)}')
 unset values
 
+# Append template additions as comments only, after a successful update.
+# Keep the original file byte-for-byte in a private backup before replacement.
+sync_env() (
+    umask 077
+    tmp=
+    backup=
+    next_id=
+    original_id=
+    current_id=
+    backup_created=0
+    committed=0
+    cleanup() {
+        status=$?
+        trap - EXIT HUP INT TERM
+        keep_backup=0
+        if [ "$committed" = 1 ]; then
+            keep_backup=1
+        else
+            current_id=$(stat -c '%d:%i' .env 2>/dev/null) || current_id=
+            if [ -L .env ] || [ ! -f .env ] ||
+                [ -z "$original_id" ] || [ -z "$current_id" ] ||
+                [ "$current_id" != "$original_id" ]; then
+                keep_backup=1
+            fi
+        fi
+        if [ -n "$backup" ] && [ "$keep_backup" != 1 ]; then
+            if [ "$backup_created" = 1 ]; then
+                rm -f "$backup" || :
+            elif [ -n "$tmp" ] && [ -e "$backup" ] && [ -e "$tmp/backup" ]; then
+                b_id=$(stat -c '%d:%i' "$backup" 2>/dev/null) || b_id=
+                t_id=$(stat -c '%d:%i' "$tmp/backup" 2>/dev/null) || t_id=
+                if [ -n "$b_id" ] && [ "$b_id" = "$t_id" ]; then rm -f "$backup" || :; fi
+            fi
+        fi
+        if [ -n "$tmp" ]; then rm -rf "$tmp" || :; fi
+        exit "$status"
+    }
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    if [ -L .env ]; then
+        printf 'DeskForge installer: .env is linked; skipping template synchronization\n' >&2
+        exit 0
+    fi
+    links=$(stat -c %h .env) || {
+        printf 'DeskForge installer: cannot inspect .env; skipping template synchronization\n' >&2
+        exit 1
+    }
+    case "$links" in
+        1) ;;
+        ''|*[!0-9]*)
+            printf 'DeskForge installer: cannot inspect .env; skipping template synchronization\n' >&2
+            exit 1 ;;
+        *)
+            printf 'DeskForge installer: .env is linked; skipping template synchronization\n' >&2
+            exit 0 ;;
+    esac
+    tmp=$(mktemp -d .env-sync.XXXXXX) || exit 1
+    curl -fsSL "$BASE_URL/.env.example" -o "$tmp/template" || exit 1
+    identity=$(stat -c '%d:%i:%h:%u:%g:%a' .env) || exit 1
+    original_id=${identity%:*:*:*:*}
+    cp -p .env "$tmp/original" || exit 1
+    # Count active and commented keys as present, including exported keys and
+    # Compose's colon delimiter. Never evaluate values or uncomment defaults.
+    # Prose comments with key-like text are not assignments.
+    awk '
+        function key(line,    commented, spaced, k, rest) {
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]+/, "", line)
+            commented=0
+            spaced=0
+            if (substr(line, 1, 1) == "#") {
+                commented=1
+                line=substr(line, 2)
+                if (line ~ /^[[:space:]]/) spaced=1
+                sub(/^[[:space:]]+/, "", line)
+            }
+            sub(/^export[[:space:]]+/, "", line)
+            if (line !~ /^[A-Za-z_][A-Za-z0-9_]*/) return ""
+            match(line, /^[A-Za-z_][A-Za-z0-9_]*/)
+            k=substr(line, 1, RLENGTH)
+            rest=substr(line, RLENGTH + 1)
+            if (rest ~ /^[[:space:]]*:/) {
+                if (commented && spaced) return ""
+            } else if (rest ~ /^[[:space:]]*=/) {
+                if (commented && spaced && rest ~ /^[[:space:]]/) return ""
+            } else {
+                return ""
+            }
+            return k
+        }
+        FNR == NR { k=key($0); if (k != "") seen[k]=1; next }
+        {
+            line=$0
+            sub(/\r$/, "", line)
+            k=key(line)
+            if (k == "" || seen[k]) next
+            seen[k]=1
+            sub(/^[[:space:]]*#?[[:space:]]*/, "", line)
+            print "#" line
+        }
+    ' "$tmp/original" "$tmp/template" >"$tmp/additions" || exit 1
+    [ -s "$tmp/additions" ] || exit 0
+    cp -p "$tmp/original" "$tmp/next" || exit 1
+    printf '\n# New configuration options (inactive; see .env.example)\n' >>"$tmp/next" || exit 1
+    cat "$tmp/additions" >>"$tmp/next" || exit 1
+    next_id=$(stat -c '%d:%i' "$tmp/next") || exit 1
+    cp -p "$tmp/original" "$tmp/backup" || exit 1
+    chmod 600 "$tmp/backup" || exit 1
+    suffix=$(printf '%s' "$tmp" | sed 's/.*\.//')
+    backup=".env.bak.$(date -u +%Y%m%dT%H%M%SZ).$suffix"
+    if ln -T "$tmp/backup" "$backup"; then
+        backup_created=1
+    else
+        backup=
+        exit 1
+    fi
+    # Best-effort recheck immediately before replacement; POSIX sh has no atomic CAS.
+    [ ! -L .env ] && [ -f .env ] && [ ! -d .env ] &&
+        [ "$(stat -c '%d:%i:%h:%u:%g:%a' .env)" = "$identity" ] &&
+        cmp -s .env "$tmp/original" || exit 1
+    mv -f "$tmp/next" .env || exit 1
+    [ ! -L .env ] && [ -f .env ] &&
+        [ "$(stat -c '%d:%i' .env)" = "$next_id" ] || exit 1
+    committed=1
+    printf 'New inactive .env options added; backup: %s/%s\n' "$INSTALL_DIR" "$backup"
+)
+
 # New data directories are private to the deployment owner/group.
 # Never re-own or chmod existing data.
 if [ ! -e data ]; then
@@ -189,6 +316,9 @@ if [ ! -e data ]; then
 fi
 compose pull
 compose up --no-build -d
+if [ "$jwt_status" = preserved ]; then
+    sync_env || printf 'DeskForge installer: could not synchronize .env template; existing values are unchanged\n' >&2
+fi
 printf '\nDeskForge started.\n\n'
 if [ -n "$domain" ]; then
     printf 'Admin panel (configured): https://%s/admin/\n' "$domain"

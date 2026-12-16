@@ -7,7 +7,7 @@ Variable defaults are in [`.env.example`](../.env.example).
 Run the [installer](../README.md#quick-start) with Docker access. It creates
 missing files in `/opt/stacks/deskforge` (override with `DESKFORGE_INSTALL_DIR`),
 generates independent JWT and secret-encryption keys, and starts the published image.
-Existing configuration and permissions are preserved. The installer selects the
+Existing configuration values and permissions are preserved. The installer selects the
 Compose configuration in this order:
 
 1. Labels of existing `rustdesk` containers (including stopped containers) take
@@ -55,7 +55,7 @@ standalone HTTPS, complete the respective setup below before the first start.
 If restoring an existing deployment, restore its original keys and configuration
 rather than generating replacements. The installer refuses to start with existing
 `data/` but no `.env`, or with an existing `.env` missing a nonblank
-`SECRET_ENCRYPTION_KEY`. It never rewrites existing configuration. Restore the
+`SECRET_ENCRYPTION_KEY`. It never changes existing configuration values. Restore the
 original key if one was used; only if no previous key was used, generate a new
 one with `openssl rand -hex 32` and set it in `.env` before rerunning.
 
@@ -243,7 +243,14 @@ docker compose logs --tail=100
 ```
 
 Check container health, the admin panel and client connectivity. Review upstream
-Compose changes separately; rerunning the installer preserves your files.
+Compose changes separately. After a successful installer rerun, missing keys
+from the current `.env.example` are appended to `.env` as comments only.
+Existing active and commented keys are not replaced or activated. A private
+mode-600 `.env.bak.*` copy is created only when options are added. If the
+template cannot be downloaded or `.env` cannot be safely inspected or updated,
+the installer reports that synchronization could not complete and existing
+values remain unchanged; symlinked or hardlinked `.env` files are skipped
+without changes.
 For a fixed image version, use a published `sha-<full commit SHA>` tag instead of `latest`.
 
 For rollback after a database migration, stop the new deployment and restore the
