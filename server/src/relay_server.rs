@@ -1,5 +1,6 @@
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hbb_common::{
     allow_err, bail,
     bytes::{Bytes, BytesMut},
@@ -21,21 +22,28 @@ use hbb_common::{
 };
 use libsodium_rs::crypto_sign as sign;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{hash_map::Entry, HashMap, HashSet},
     io::prelude::*,
     io::Error,
     net::SocketAddr,
     sync::atomic::{AtomicUsize, Ordering},
 };
+use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
 
 lazy_static::lazy_static! {
-    static ref PEERS: Mutex<HashMap<String, Box<dyn StreamTrait>>> = Default::default();
+    // Waiting relay streams keyed by uuid: the stream plus the token of the
+    // registration that inserted it.
+    static ref PEERS: Mutex<HashMap<String, (usize, Box<dyn StreamTrait>)>> = Default::default();
     static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
 }
+
+// Distinguishes waiter registrations for one uuid, so a waiter that times out
+// cannot remove a newer registration.
+static PEER_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 static DOWNGRADE_THRESHOLD_100: AtomicUsize = AtomicUsize::new(66); // 0.66
 static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in ms
@@ -437,6 +445,44 @@ async fn handle_connection(
     });
 }
 
+/// Outcome of atomically registering a relay stream under a uuid.
+enum PeerRegistration<V, S> {
+    /// A waiting peer was taken from the map; pair it with the newcomer.
+    Paired(V, S),
+    /// No peer was waiting; the newcomer is stored under this token.
+    Waiting(usize),
+}
+
+/// Atomically takes the waiting peer for `uuid` or stores `stream` as the new waiter.
+///
+/// Two connections with the same uuid are the normal relay pairing, so a second
+/// connection must take the first rather than overwrite it. The token identifies this
+/// registration for the later timeout removal; `into_peer` converts the newcomer only
+/// when it actually has to wait.
+fn register_peer<V, S>(
+    peers: &mut HashMap<String, (usize, V)>,
+    uuid: &str,
+    stream: S,
+    token: usize,
+    into_peer: impl FnOnce(S) -> V,
+) -> PeerRegistration<V, S> {
+    match peers.entry(uuid.to_owned()) {
+        Entry::Occupied(entry) => PeerRegistration::Paired(entry.remove().1, stream),
+        Entry::Vacant(entry) => {
+            entry.insert((token, into_peer(stream)));
+            PeerRegistration::Waiting(token)
+        }
+    }
+}
+
+/// Removes the waiter only if `uuid` is still the registration identified by `token`.
+/// A paired or newer registration must not be removed by an older waiter's timeout.
+fn unregister_peer<V>(peers: &mut HashMap<String, (usize, V)>, uuid: &str, token: usize) {
+    if peers.get(uuid).map(|(t, _)| *t) == Some(token) {
+        peers.remove(uuid);
+    }
+}
+
 async fn make_pair(
     stream: TcpStream,
     mut addr: SocketAddr,
@@ -445,7 +491,10 @@ async fn make_pair(
     ws: bool,
 ) -> ResultType<()> {
     if ws {
-        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        use tokio_tungstenite::tungstenite::{
+            handshake::server::{Request, Response},
+            protocol::WebSocketConfig,
+        };
         let callback = |req: &Request, response: Response| {
             let headers = req.headers();
             let real_ip = headers
@@ -457,7 +506,15 @@ async fn make_pair(
             }
             Ok(response)
         };
-        let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
+        // Pin WebSocket size limits so upstream defaults cannot drift silently.
+        let mut config = WebSocketConfig::default();
+        config.max_message_size = Some(64 << 20);
+        config.max_frame_size = Some(16 << 20);
+        // 8 KiB read buffer: far below the 0.29 128 KiB eager default (per connection) and above
+        // 0.17's 4 KiB read chunk; 128 KiB would need measured throughput justification.
+        config.read_buffer_size = 8 * 1024;
+        let ws_stream =
+            tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)).await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
         let ip = hbb_common::try_into_v4(addr).ip().to_string();
         if BLOCKLIST.read().await.contains(&ip) {
@@ -480,28 +537,43 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                     return;
                 }
                 if !rf.uuid.is_empty() {
-                    let mut peer = PEERS.lock().await.remove(&rf.uuid);
-                    if let Some(peer) = peer.as_mut() {
-                        log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
-                        let id = format!("{}:{}", addr.ip(), addr.port());
-                        USAGE.write().await.insert(id.clone(), Default::default());
-                        if !stream.is_ws() && !peer.is_ws() {
-                            peer.set_raw();
-                            stream.set_raw();
-                            log::info!("Both are raw");
+                    // One locked map transition decides between pairing and waiting.
+                    // Previously the check (remove) and the insert were separate lock
+                    // acquisitions: two near-simultaneous connections with the same
+                    // uuid both missed and the second insert overwrote the first,
+                    // leaving it unpaired until its timeout.
+                    let token = PEER_SEQ.fetch_add(1, Ordering::Relaxed);
+                    let registration = register_peer(
+                        &mut *PEERS.lock().await,
+                        &rf.uuid,
+                        stream,
+                        token,
+                        |stream| Box::new(stream),
+                    );
+                    match registration {
+                        PeerRegistration::Paired(mut peer, mut stream) => {
+                            log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
+                            let id = format!("{}:{}", addr.ip(), addr.port());
+                            USAGE.write().await.insert(id.clone(), Default::default());
+                            if !stream.is_ws() && !peer.is_ws() {
+                                peer.set_raw();
+                                stream.set_raw();
+                                log::info!("Both are raw");
+                            }
+                            if let Err(err) =
+                                relay(addr, &mut stream, &mut peer, limiter, id.clone()).await
+                            {
+                                log::info!("Relay of {} closed: {}", addr, err);
+                            } else {
+                                log::info!("Relay of {} closed", addr);
+                            }
+                            USAGE.write().await.remove(&id);
                         }
-                        if let Err(err) = relay(addr, &mut stream, peer, limiter, id.clone()).await
-                        {
-                            log::info!("Relay of {} closed: {}", addr, err);
-                        } else {
-                            log::info!("Relay of {} closed", addr);
+                        PeerRegistration::Waiting(token) => {
+                            log::info!("New relay request {} from {}", rf.uuid, addr);
+                            sleep(30.).await;
+                            unregister_peer(&mut *PEERS.lock().await, &rf.uuid, token);
                         }
-                        USAGE.write().await.remove(&id);
-                    } else {
-                        log::info!("New relay request {} from {}", rf.uuid, addr);
-                        PEERS.lock().await.insert(rf.uuid.clone(), Box::new(stream));
-                        sleep(30.).await;
-                        PEERS.lock().await.remove(&rf.uuid);
                     }
                 }
             }
@@ -615,20 +687,30 @@ async fn relay(
 
 fn get_server_sk(key: &str) -> ResultType<String> {
     let mut key = key.to_owned();
-    if let Ok(sk) = base64::decode(&key) {
+    let mut resolved = false;
+    if let Ok(sk) = crate::common::decode_key_b64(&key) {
         if sk.len() == sign::SECRETKEYBYTES {
             log::info!("The key is a crypto private key");
-            key = base64::encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
+            key = STANDARD.encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
+            resolved = true;
+        } else if sk.len() == sign::PUBLICKEYBYTES {
+            resolved = true;
         }
     }
 
     if key == "-" || key == "_" {
         let (pk, _) = crate::common::gen_sk(300)?;
         key = pk;
+        resolved = true;
     }
 
     if !key.is_empty() {
-        log::info!("Key: {}", key);
+        if resolved {
+            log::info!("Key: {}", key);
+        } else {
+            // Never log unverified input: it may be a private key.
+            log::info!("The key is neither a valid public nor private key");
+        }
     }
 
     Ok(key)
@@ -682,9 +764,7 @@ impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
     }
 
     async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()> {
-        Ok(self
-            .send(tungstenite::Message::Binary(bytes.to_vec()))
-            .await?) // to-do: poor performance
+        Ok(self.send(tungstenite::Message::Binary(bytes)).await?) // to-do: poor performance
     }
 
     fn is_ws(&self) -> bool {
@@ -692,4 +772,43 @@ impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
     }
 
     fn set_raw(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_registration_pairs_duplicates_and_is_owner_scoped() {
+        let mut peers: HashMap<String, (usize, String)> = HashMap::new();
+
+        // First connection waits under its own token.
+        assert!(matches!(
+            register_peer(&mut peers, "uuid", 10, 1, |n: u32| format!("peer-{n}")),
+            PeerRegistration::Waiting(1)
+        ));
+        assert_eq!(peers.get("uuid"), Some(&(1, "peer-10".to_owned())));
+
+        // A near-simultaneous second connection takes the waiter instead of
+        // overwriting it, and gets both streams back for pairing.
+        match register_peer(&mut peers, "uuid", 20, 2, |n: u32| format!("peer-{n}")) {
+            PeerRegistration::Paired(peer, stream) => {
+                assert_eq!((peer.as_str(), stream), ("peer-10", 20));
+            }
+            PeerRegistration::Waiting(_) => panic!("second registration must pair with the first"),
+        }
+        assert!(peers.is_empty());
+
+        // An older waiter's timeout must not remove a newer registration.
+        assert!(matches!(
+            register_peer(&mut peers, "uuid", 30, 3, |n: u32| format!("peer-{n}")),
+            PeerRegistration::Waiting(3)
+        ));
+        unregister_peer(&mut peers, "uuid", 1);
+        assert_eq!(peers.get("uuid"), Some(&(3, "peer-30".to_owned())));
+
+        // Its own timeout removes it.
+        unregister_peer(&mut peers, "uuid", 3);
+        assert!(peers.is_empty());
+    }
 }

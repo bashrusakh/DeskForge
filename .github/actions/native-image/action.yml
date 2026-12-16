@@ -13,6 +13,10 @@ inputs:
   sccache:
     description: Enable optional Rust compiler cache for this invocation
     required: true
+  cache-export:
+    description: Export the registry build cache (suppressed for beta publications)
+    required: false
+    default: 'true'
 outputs:
   digest:
     description: Built image digest
@@ -70,7 +74,7 @@ runs:
           GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
           GO_CACHE_SEED=${{ steps.go-cache.outputs.seed }}
         cache-from: type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-${{ inputs.platform }}
-        cache-to: ${{ inputs.publish == 'true' && format('type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-{0},mode=max,ignore-error=true', inputs.platform) || '' }}
+        cache-to: ${{ inputs.publish == 'true' && inputs.cache-export == 'true' && format('type=registry,ref=ghcr.io/bashrusakh/deskforge:buildcache-{0},mode=max,ignore-error=true', inputs.platform) || '' }}
     - name: Test exact native image
       shell: bash
       env:
@@ -97,7 +101,7 @@ runs:
         key: ${{ steps.go-cache.outputs.key }}
         prefix: ${{ steps.go-cache.outputs.prefix }}
     - name: Save and rotate bounded local Rust compiler cache
-      if: ${{ inputs.publish == 'true' && inputs.sccache == 'true' && steps.rust-cache.outputs.key != '' }}
+      if: ${{ github.ref == 'refs/heads/main' && inputs.publish == 'true' && inputs.sccache == 'true' && steps.rust-cache.outputs.key != '' }}
       continue-on-error: true
       uses: ./.github/actions/rust-sccache-save
       with:

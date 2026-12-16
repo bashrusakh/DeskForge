@@ -4,6 +4,8 @@
 import type * as message from "./message";
 import type { YuvFrame } from "./frame-sink";
 import type { DecodePath } from "./decode-path";
+import type { QualityStatus } from "./quality-monitor";
+export type { QualityStatus } from "./quality-monitor";
 
 export type { DecodePath } from "./decode-path";
 
@@ -30,7 +32,9 @@ export type SessionEvent =
   | { name: "cursor_id"; payload: CursorIdPayload }
   | { name: "cursor_position"; payload: message.CursorPosition }
   | { name: "clipboard"; payload: string }
-  | { name: "chat_client_mode"; payload: string };
+  | { name: "chat_client_mode"; payload: string }
+  | { name: "available_codecs"; payload: string[] }
+  | { name: "quality_status"; payload: QualityStatus };
 
 export interface SessionSink {
   msgbox(type: string, title: string, text: string): void;

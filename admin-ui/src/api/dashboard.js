@@ -12,5 +12,6 @@ export function health () {
     url: '/dashboard/health',
     method: 'get',
     skipErrorMessage: true,
+    timeout: 10000,
   })
 }

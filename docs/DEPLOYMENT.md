@@ -7,8 +7,31 @@ Variable defaults are in [`.env.example`](../.env.example).
 Run the [installer](../README.md#quick-start) with Docker access. It creates
 missing files in `/opt/stacks/deskforge` (override with `DESKFORGE_INSTALL_DIR`),
 generates independent JWT and secret-encryption keys, and starts the published image.
-Existing configuration and permissions are preserved. Fresh installs enable the
-WebSocket gateway and administrator 2FA.
+Existing configuration values and permissions are preserved. The installer selects the
+Compose configuration in this order:
+
+1. Labels of existing `rustdesk` containers (including stopped containers) take
+   precedence over `COMPOSE_FILE`. The installer reuses the recorded project
+   name, ordered Compose files (`com.docker.compose.project.config_files`) and
+   project directory (`com.docker.compose.project.working_dir`). Matching is by
+   directory identity, so symlinks and alternate paths to the install directory
+   reuse the same deployment.
+2. Without a matching container, an explicit `COMPOSE_FILE` set in the shell
+   environment or assigned in `.env` is handled by Compose. The shell environment
+   takes precedence over `.env`, and Compose's own path-list syntax applies.
+3. Without `COMPOSE_FILE`, the installer uses Compose's normal discovery,
+   including `compose.override.yaml`, or selects `compose.standalone.yaml` when
+   it is the only base file.
+4. The installer refuses to start when auto-discovery finds both a standard base
+   file (`compose.yaml`, `compose.yml`, `docker-compose.yaml` or
+   `docker-compose.yml`) and `compose.standalone.yaml` (set `COMPOSE_FILE` to
+   select), when existing deployment configuration (`.env` with `data/` or a
+   `DESKFORGE_DOMAIN` assignment) has no Compose files, or when existing
+   containers record multiple or incomplete deployments (update manually). With
+   no `COMPOSE_FILE` and no Compose files, a fresh install downloads the standard
+   `compose.yaml`.
+
+Fresh installs enable the WebSocket gateway and administrator 2FA.
 
 The default admin panel is `http://<host>:21114/admin/`. Sign in as `admin`
 using the generated password from the container log:
@@ -31,7 +54,10 @@ standalone HTTPS, complete the respective setup below before the first start.
 
 If restoring an existing deployment, restore its original keys and configuration
 rather than generating replacements. The installer refuses to start with existing
-`data/` but no `.env`.
+`data/` but no `.env`, or with an existing `.env` missing a nonblank
+`SECRET_ENCRYPTION_KEY`. It never changes existing configuration values. Restore the
+original key if one was used; only if no previous key was used, generate a new
+one with `openssl rand -hex 32` and set it in `.env` before rerunning.
 
 ### Configuration and network
 
@@ -69,8 +95,21 @@ The installer creates directories with mode 770, Compose with 640, and
 
 ## Standalone HTTPS
 
-For automatic Let's Encrypt certificates without a reverse proxy, use
-[`compose.standalone.yaml`](../compose.standalone.yaml).
+For a fresh installation with automatic Let's Encrypt certificates:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh -s -- --domain desk.example.org
+```
+
+Use a bare DNS hostname, not a URL, IP address or port. The installer downloads
+`compose.standalone.yaml` and stores the hostname in the new `.env`. Public DNS
+must point to the host and TCP 80/443 must be reachable for certificate issuance.
+The installer does not claim that ACME has already succeeded. Run the installer
+without arguments to update an existing deployment; `--domain` never switches
+an existing configuration. If only the standalone Compose download completed
+during an interrupted fresh installation, retry the same command.
+
+For manual setup, use [`compose.standalone.yaml`](../compose.standalone.yaml).
 
 1. Prepare `.env` as in [Manual setup](#manual-setup) or keep the existing one.
 2. Set `DESKFORGE_DOMAIN=desk.example.org` and point public DNS to the server.
@@ -114,7 +153,15 @@ HTTP uses WS; HTTPS uses WSS. Native TCP/UDP ports are unchanged.
 Leave `DESKFORGE_DOMAIN` unset. Terminate TLS at the proxy and forward the
 entire host to HTTP 21114, including WebSocket upgrades. Preserve the original
 `Host` header; a mismatching `Origin` host is rejected with HTTP 403.
-Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR.
+Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR
+(comma-separated for multiple proxies). An invalid value aborts API startup;
+standalone HTTPS ignores this setting. When unset, forwarded IP headers are
+ignored; the backend uses the transport peer IP for rate limits, auditing and
+login captcha/ban thresholds (`api/utils/login_limiter.go`). Existing
+reverse-proxy deployments relying on implicit trust must configure this
+setting explicitly before upgrading. Clients sharing one client IP, such as
+the proxy peer IP when forwarded trust is ignored or a shared proxy egress
+IP, share those thresholds.
 Restrict backend access and keep interactive web-login middleware off the
 protocol WebSocket routes.
 
@@ -221,7 +268,14 @@ docker compose logs --tail=100
 ```
 
 Check container health, the admin panel and client connectivity. Review upstream
-Compose changes separately; rerunning the installer preserves your files.
+Compose changes separately. After a successful installer rerun, missing keys
+from the current `.env.example` are appended to `.env` as comments only.
+Existing active and commented keys are not replaced or activated. A private
+mode-600 `.env.bak.*` copy is created only when options are added. If the
+template cannot be downloaded or `.env` cannot be safely inspected or updated,
+the installer reports that synchronization could not complete and existing
+values remain unchanged; symlinked or hardlinked `.env` files are skipped
+without changes.
 For a fixed image version, use a published `sha-<full commit SHA>` tag instead of `latest`.
 
 For rollback after a database migration, stop the new deployment and restore the

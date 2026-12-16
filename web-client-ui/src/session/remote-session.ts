@@ -78,6 +78,11 @@ export class RemoteSession {
     this.syncOption('image-quality')
   }
 
+  setCodecPreference(value: string): void {
+    this.conn?.setCodecPreference(value)
+    this.syncOption('codec-preference')
+  }
+
   getImageQuality(): string | undefined {
     return this.conn?.getImageQuality() ?? useSessionStore().settings['image-quality']
   }

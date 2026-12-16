@@ -1,6 +1,8 @@
 ﻿package middleware
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/service"
@@ -16,7 +18,14 @@ func BackendUserAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		user, ut := service.AllService.UserService.InfoByAccessToken(token)
+		user, ut, err := service.AllService.UserService.InfoByAccessTokenChecked(c.Request.Context(), token)
+		if err != nil {
+			// A failed auth database lookup is not evidence that the token is invalid.
+			// Return only a stable infrastructure error, never privileged data or driver details.
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			c.Abort()
+			return
+		}
 		if user.Id == 0 {
 			response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
 			c.Abort()
