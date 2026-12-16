@@ -27,7 +27,7 @@ test('simple command panels disclose technical names and render readable IP list
     const markup = src('views/rustdesk/' + file + '.vue')
     assert.match(markup, /<section class="command-panel">/)
     assert.match(markup, /<h3 class="card-title">/)
-    assert.match(markup, /<details class="command-details"><summary>/)
+    assert.match(markup, /<details class="command-details"><summary\b/)
   }
   for (const file of ['blocklist', 'blacklist']) {
     const markup = src('views/rustdesk/' + file + '.vue')

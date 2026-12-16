@@ -550,6 +550,86 @@ def verify_product_settings(browser):
     print("PASS product settings save/reset/apply, locked fields and recent login", flush=True)
 
 
+
+def verify_server_commands(browser):
+    with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 800}) as context:
+        context.set_default_timeout(20000)
+        entries = {"blocklist": ["192.0.2.10", "192.0.2.11"], "blacklist": []}
+        writes = []
+        fail_reads = [False]
+
+        def commands_api(route):
+            payload = route.request.post_data_json
+            cmd = payload["cmd"]
+            option = payload.get("option", "")
+            if cmd == "h":
+                result = "must-login\nalways-use-relay"
+            elif cmd == "rsc":
+                result = '{"servers":["relay.example:21117"],"locked":false}'
+            elif cmd in ("aur", "ml"):
+                result = ("ALWAYS_USE_RELAY" if cmd == "aur" else "MUST_LOGIN") + ": false"
+            elif cmd == "u":
+                result = "192.0.2.10 1 2 3 4 5"
+            elif cmd in entries:
+                if fail_reads[0]:
+                    route.fulfill(json={"code": 101, "message": "Read failed"})
+                    return
+                result = "\n".join(entries[cmd])
+            elif cmd in ("blocklist-add", "blocklist-remove"):
+                writes.append(payload)
+                if cmd.endswith("-add"):
+                    entries["blocklist"].extend(option.split("|"))
+                elif option == "all":
+                    entries["blocklist"].clear()
+                result = ""
+            else:
+                raise AssertionError(f"unexpected command: {payload}")
+            route.fulfill(json={"code": 0, "data": result})
+
+        context.route("**/api/admin/**", mock_sidebar_api)
+        context.route("**/api/admin/rustdesk/sendCmd", commands_api)
+        context.route(re.compile(r"/api/admin/rustdesk/cmdList(?:\?.*)?$"),
+                      lambda route: route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}}))
+        context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token'); localStorage.setItem('lang', 'en')")
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+        controls = page.locator(".server-control-page")
+        blocked = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Blocked IPs"))
+        limited = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Speed-limited IPs"))
+        expect(blocked.locator(".command-ip-list li")).to_have_count(2)
+        expect(limited.get_by_text("No entries", exact=True)).to_be_visible()
+        expect(controls.locator(".command-panel .data-table")).to_contain_text("192.0.2.10")
+        blocked.get_by_role("button", name="Clear list").click()
+        page.locator(".el-message-box__btns").get_by_role("button", name="Cancel").click()
+        require(not writes, "cancel sent a destructive command")
+        blocked.get_by_role("button", name="Add", exact=True).click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("textbox").fill("192.0.2.12|192.0.2.13")
+        dialog.get_by_role("button", name="Confirm").click()
+        expect(blocked.locator(".command-ip-list li")).to_have_count(4)
+        require(writes[-1]["option"] == "192.0.2.12|192.0.2.13", "multi-IP payload changed")
+        fail_reads[0] = True
+        blocked.get_by_role("button", name="Refresh").click()
+        expect(blocked.get_by_role("alert")).to_contain_text("Refresh failed")
+        expect(blocked.locator(".command-ip-list li")).to_have_count(4)
+        expect(blocked.get_by_role("button", name="Clear list")).to_be_disabled()
+        fail_reads[0] = False
+        blocked.get_by_role("button", name="Refresh").click()
+        expect(blocked.get_by_role("button", name="Clear list")).to_be_enabled()
+        blocked.get_by_role("button", name="Clear list").click()
+        page.locator(".el-message-box__btns").get_by_role("button", name="Clear list").click()
+        expect(blocked.get_by_text("No entries", exact=True)).to_be_visible()
+        require(writes[-1]["option"] == "all", "clear payload changed")
+        controls.get_by_role("tab", name="Advanced").click()
+        expect(controls.get_by_text("Command catalog", exact=True)).to_be_visible()
+        controls.get_by_role("tab", name="Simple").click()
+        expect(blocked.get_by_text("No entries", exact=True)).to_be_visible()
+        require(not pageerrors, f"pageerror during server commands: {pageerrors}")
+    print("PASS server commands grouping, list readback, failure and confirmation", flush=True)
+
+
 def main():
     pageerrors = []
     channel = os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL") or None
@@ -604,6 +684,7 @@ def main():
         verify_api_documentation_menu(browser)
         verify_refresh_stability(browser)
         verify_product_settings(browser)
+        verify_server_commands(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)
 

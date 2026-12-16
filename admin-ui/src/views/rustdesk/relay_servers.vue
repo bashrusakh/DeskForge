@@ -1,11 +1,12 @@
 <template>
   <section class="command-panel">
     <div class="card-header">
-        <h3 class="card-title">{{ T('CommandRelayServers') }}</h3>
-        <details class="command-details"><summary>{{ T('ProductFieldDetails') }}</summary><span class="card-tech">RELAY</span></details>
+      <h3 class="card-title">{{ T('CommandRelayServers') }}</h3>
+      <details class="command-details"><summary :aria-label="T('CommandRelayServers') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">RELAY</span></details>
     </div>
     <p>{{ T('CommandRelayServersHelp') }}</p>
-    <p v-if="locked" role="status">{{ T('CommandRelayConfigLocked') }}</p>
+    <p v-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
+    <p v-else-if="locked" role="status">{{ T('CommandRelayConfigLocked') }}</p>
     <p v-else-if="unavailable" role="status">{{ T('CommandRelayConfigUnavailable') }}</p>
     <el-form :disabled="!canSend || saving || loading" @submit.prevent="save">
       <el-form-item>

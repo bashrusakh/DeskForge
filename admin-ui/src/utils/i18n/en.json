@@ -1,4 +1,16 @@
 {
+  "ProductDesiredSource": {
+    "One": "Saved source: {value}"
+  },
+  "ProductActiveSource": {
+    "One": "Active source: {value}"
+  },
+  "CommandStaleList": {
+    "One": "Refresh failed; showing the last loaded list."
+  },
+  "CommandListUnconfirmed": {
+    "One": "Command sent, but the current list could not be refreshed. Check the list before retrying."
+  },
   "ProductFieldDetails": {
     "One": "Details"
   },

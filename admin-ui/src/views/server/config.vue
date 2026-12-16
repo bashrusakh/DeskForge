@@ -10,15 +10,15 @@
     </page-header>
     <product-settings-editor ref="editor">
       <template #public-key>
-    <page-section :title="T('ConfigPublicKey')" :subtitle="T('ProductPublicKeyHelp')">
-      <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
-      <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
-      <div v-else-if="cfg.key" class="public-key">
-        <code>{{ cfg.key }}</code>
-        <el-button size="small" :disabled="loading" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
-      </div>
-      <span v-else>—</span>
-    </page-section>
+        <page-section :title="T('ConfigPublicKey')" :subtitle="T('ProductPublicKeyHelp')">
+          <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
+          <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
+          <div v-else-if="cfg.key" class="public-key">
+            <code>{{ cfg.key }}</code>
+            <el-button size="small" :disabled="loading" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
+          </div>
+          <span v-else>—</span>
+        </page-section>
       </template>
     </product-settings-editor>
   </div>

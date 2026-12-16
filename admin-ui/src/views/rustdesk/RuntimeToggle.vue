@@ -1,8 +1,8 @@
 <template>
   <section class="command-panel">
     <div class="card-header">
-        <h3 class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</h3>
-        <details class="command-details"><summary>{{ T('ProductFieldDetails') }}</summary><span class="card-tech">{{ name }}</span></details>
+      <h3 class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</h3>
+      <details class="command-details"><summary :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">{{ name }}</span></details>
     </div>
     <p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p>
     <el-form class="command-toggle-form" @submit.prevent="save">

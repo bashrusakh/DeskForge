@@ -1,4 +1,16 @@
 {
+  "ProductDesiredSource": {
+    "One": "已保存值来源：{value}"
+  },
+  "ProductActiveSource": {
+    "One": "生效值来源：{value}"
+  },
+  "CommandStaleList": {
+    "One": "刷新失败；显示上次加载的列表。"
+  },
+  "CommandListUnconfirmed": {
+    "One": "命令已发送，但无法刷新当前列表。请检查列表后再重试。"
+  },
   "ProductFieldDetails": {
     "One": "详情"
   },
