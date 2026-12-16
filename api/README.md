@@ -241,7 +241,7 @@ The current account role and session are checked in the write transaction;
 the existing server-command audit table records the actor, action and catalog
 key in that same transaction, without values or credentials. A failed audit
 rolls back the write. Neither endpoint mutates the running configuration.
-The controlled API restart and corresponding browser editor follow separately.
+In the bundled s6 API service, a fresh admin login can request an API-only restart via `POST /api/admin/config/product_settings/apply`. It validates the complete staged configuration, audits the request and stops accepting new writes while HTTP responses drain. HBBS/HBBR are not restarted. Browser gateway sessions may disconnect. The product settings read response includes `settings`, API `generation`, `restart_available` and configured standalone `domain`; clients can confirm the new generation and active values after reconnecting. For manually supervised APIs, restart through the operator's process manager.
 
 For local recovery, remove an override with
 `/app/apimain reset-product-setting app.require-admin-mfa` (or explicitly
