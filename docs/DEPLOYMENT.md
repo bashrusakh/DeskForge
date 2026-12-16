@@ -142,6 +142,40 @@ Set `RUSTDESK_API_APP_WEB_CLIENT=0` to disable browser sessions and gateway rout
 set it to `1` to restore them. Apply as described under
 [Configuration and network](#configuration-and-network). Native clients remain available.
 
+## Interactive API documentation
+
+Swagger is enabled by default. Administrators can enable or disable it in
+Server settings → General → API docs. Save the setting and apply pending
+changes; the bundled supervisor restarts only the API. The header menu follows
+the active setting after the restart. For externally supervised APIs, restart
+the API through the deployment manager.
+
+The deployment fallback is `RUSTDESK_API_APP_SHOW_SWAGGER` (1 or 0) in `.env`.
+An explicitly saved product override takes precedence over the environment;
+Reset restores the current environment or YAML fallback after applying it.
+Apply environment changes using the existing Compose configuration, as described
+under [Configuration and network](#configuration-and-network). Existing explicit
+disabled values are preserved. Deployments without an explicit value now
+inherit the enabled default.
+
+On the public API origin:
+
+- `/swagger/index.html` — native-client API.
+- `/admin/swagger/index.html` — administration API.
+
+Administrators can open both pages from the API documentation menu in the
+admin header. The menu is not an access-control boundary: documentation and
+JSON schemas are accessible without login when enabled. For public deployments
+that should not expose API schemas, disable the feature or restrict both URL
+prefixes at the reverse proxy. API requests retain their normal access
+controls; the admin session token is not forwarded to Swagger.
+
+When disabled, documentation routes return 404 and the menu disappears.
+Normal admin and client API routes remain available. No extra listener or
+published port is required.
+
+For local builds and the API contract, see [API README](../api/README.md#interactive-api-documentation).
+
 ## WebSocket gateway
 
 Fresh installs use `DESKFORGE_WS_PROXY=1`: the web client connects to

@@ -244,6 +244,7 @@ def product_fixture(id_server="old.example", generation="generation-1"):
         "settings": [
             setting("admin.title", "DeskForge"),
             setting("app.web-client", 1),
+            setting("app.show-swagger", 1),
             setting("rustdesk.id-server", id_server),
             setting("rustdesk.ws-proxy", True),
             setting("rustdesk.ws-host", ""),
@@ -255,14 +256,15 @@ def product_fixture(id_server="old.example", generation="generation-1"):
     }
 
 
-def mock_sidebar_api(route):
+def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0):
     # All requests are intercepted in this isolated browser context only.
     path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
     fixtures = {
         "user/current": {"id": 1, "username": "sidebar-test", "token": "sidebar-test-token",
-                         "route_names": ["*"], "role": "admin"},
+                         "route_names": ["*"] if route_names is None else route_names,
+                         "role": "admin" if route_names is None else "user"},
         "config/admin": {"title": "DeskForge"},
-        "config/app": {"web_client": 0},
+        "config/app": {"web_client": web_client, "show_swagger": swagger},
         "config/server": {},
         "config/all": {"id_server": "old.example", "key": "public-key"},
         "config/product_settings": product_fixture(),
@@ -275,6 +277,7 @@ def mock_sidebar_api(route):
         "user/list": {"list": [], "total": 0},
         "device_group/list": {"list": [], "total": 0},
         "peer/list": peer_fixture(),
+        "my/login_log/list": {"list": [], "total": 0},
     }
     if path not in fixtures:
         route.fulfill(status=404, json={"code": 404, "message": "Unexpected test API"})
@@ -296,6 +299,45 @@ def verify_authenticated_sidebar(browser):
         verify_navigation_modes(page)
         require(not pageerrors, f"pageerror during sidebar scenarios: {pageerrors}")
     print("PASS authenticated sidebar layout, independent scrolling and navigation modes", flush=True)
+
+
+def verify_api_documentation_menu(browser):
+    user_routes = ["MyTagList", "MyAddressBookList", "MyInfo", "MyAddressBookCollection",
+                   "MyPeer", "MyShareRecordList", "MyLoginLog"]
+    for swagger, route_names in [(1, None), (0, None), (1, user_routes)]:
+        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
+            context.route("**/api/admin/**", lambda route: mock_sidebar_api(
+                route, swagger=swagger, route_names=route_names, web_client=1))
+            context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token'); localStorage.setItem('lang', 'en')")
+            page = context.new_page()
+            with page.expect_response(lambda response: response.url.endswith("/api/admin/config/app")) as config_response:
+                page.goto(BASE + ("/admin/#/dashboard" if route_names is None else "/admin/#/my/login-logs"),
+                          wait_until="domcontentloaded")
+            response = config_response.value
+            assert response.ok and response.json()["data"]["show_swagger"] == swagger
+            expect(page.locator(".app-header .account-trigger")).to_be_visible()
+            if route_names is None:
+                # The dashboard control confirms that the asynchronous config was applied.
+                page.locator(".quick-id-input input").fill("123456789")
+                expect(page.get_by_role("button", name="Web client", exact=True)).to_be_enabled()
+            else:
+                # Isolated mocked session: all startup requests settle before the negative assertion.
+                expect(page.locator(".workspace-page .page-header")).to_be_visible()
+                page.wait_for_load_state("networkidle")
+            trigger = page.get_by_role("button", name="API docs")
+            if swagger != 1 or route_names is not None:
+                expect(trigger).to_have_count(0)
+                continue
+            expect(trigger).to_be_visible()
+            for title, path in [("Client API", "/swagger/index.html"), ("Admin API", "/admin/swagger/index.html")]:
+                trigger.click()
+                with context.expect_page() as popup:
+                    page.get_by_role("menuitem", name=title, exact=True).click()
+                opened = popup.value
+                expect(opened).to_have_url(BASE + path)
+                assert opened.evaluate("window.opener === null")
+                opened.close()
+    print("PASS API docs menu: enabled admin only, both local URLs, isolated tabs", flush=True)
 
 
 def require_stable_geometry(before, after, label):
@@ -430,13 +472,15 @@ def verify_product_settings(browser):
             elif path == "/apply":
                 for row in data["settings"]:
                     row.update(value=row["desired"], source=row["desired_source"], pending=False)
-                data["generation"] = "generation-2"
+                data["generation"] = f"generation-{int(data['generation'].split('-')[-1]) + 1}"
             else:
                 raise AssertionError(f"unexpected mutation {path}")
             route.fulfill(json={"code": 0, "data": None})
 
         context.route("**/api/admin/**", mock_sidebar_api)
         context.route(re.compile(r"/api/admin/config/product_settings(?:/[^?]*)?(?:\?.*)?$"), settings_api)
+        context.route("**/api/admin/config/app", lambda route: mock_sidebar_api(
+            route, swagger=next(row["value"] for row in data["settings"] if row["name"] == "app.show-swagger"), web_client=1))
         context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
         page = context.new_page()
         pageerrors = []
@@ -463,10 +507,32 @@ def verify_product_settings(browser):
         expect(apply).to_be_disabled()
         title.fill("New title")
         row.get_by_role("button", name="Save", exact=True).click()
+        swagger_switch = editor.get_by_role("switch", name="API docs", exact=True)
+        swagger_row = editor.locator(".setting-row").filter(has=page.get_by_role("switch", name="API docs", exact=True))
+        menu = page.get_by_role("button", name="API docs", exact=True)
+        expect(swagger_switch).to_be_checked()
+        expect(menu).to_be_visible()
+        # Element Plus renders an invisible semantic input and a visible track.
+        expect(swagger_switch).to_be_enabled()
+        swagger_row.locator(".el-switch__core").click()
+        expect(swagger_switch).not_to_be_checked()
+        swagger_row.get_by_role("button", name="Save", exact=True).click()
+        expect(swagger_row).to_contain_text("Pending restart")
+        require(writes[-1] == ("/save", {"name": "app.show-swagger", "value": 0}), "unexpected Swagger setting")
+        expect(menu).to_be_visible()
         expect(apply).to_be_enabled()
         apply.click()
         page.locator(".el-message-box__btns .el-button--primary").click()
         expect(editor).to_contain_text("API restarted and saved settings are active.")
+        expect(apply).to_be_disabled()
+        expect(menu).to_have_count(0)
+        swagger_row.get_by_role("button", name="Reset", exact=True).click()
+        page.locator(".el-message-box__btns .el-button--primary").click()
+        expect(swagger_switch).to_be_checked()
+        expect(menu).to_have_count(0)
+        apply.click()
+        page.locator(".el-message-box__btns .el-button--primary").click()
+        expect(menu).to_be_visible()
         expect(apply).to_be_disabled()
         denied[0] = True
         title.fill("Denied title")
@@ -528,6 +594,7 @@ def main():
             require(not pageerrors, f"pageerror during /admin/ load: {pageerrors}")
 
         verify_authenticated_sidebar(browser)
+        verify_api_documentation_menu(browser)
         verify_refresh_stability(browser)
         verify_product_settings(browser)
 

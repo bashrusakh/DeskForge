@@ -1,4 +1,16 @@
 {
+  "ProductSwaggerHelp": {
+    "One": "При включении интерактивная документация API доступна без входа. Авторизация запросов к API не меняется."
+  },
+  "ApiDocumentation": {
+    "One": "API-документация"
+  },
+  "ClientApiDocumentation": {
+    "One": "Клиентский API"
+  },
+  "AdminApiDocumentation": {
+    "One": "API администрирования"
+  },
   "Login": {
     "One": "Вход"
   },

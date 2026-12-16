@@ -73,6 +73,7 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.SetEnvPrefix("RUSTDESK_API")
 	v.SetDefault("app.require-admin-mfa", false)
+	v.SetDefault("app.show-swagger", 1)
 	v.SetConfigFile(path)
 	v.SetConfigType("yaml")
 	err := v.ReadInConfig()

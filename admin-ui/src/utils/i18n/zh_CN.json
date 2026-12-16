@@ -1,4 +1,16 @@
 {
+  "ProductSwaggerHelp": {
+    "One": "启用后无需登录即可访问交互式 API 文档。API 请求的授权规则保持不变。"
+  },
+  "ApiDocumentation": {
+    "One": "API 文档"
+  },
+  "ClientApiDocumentation": {
+    "One": "客户端 API"
+  },
+  "AdminApiDocumentation": {
+    "One": "管理 API"
+  },
   "Login": {
     "One": "登录"
   },

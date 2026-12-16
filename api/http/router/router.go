@@ -30,7 +30,7 @@ func WebInit(g *gin.Engine) {
 		webclient.Use(redirectWebClientRoot)
 		webclient.StaticFS("/", http.Dir(global.Config.Gin.ResourcesPath+"/web"))
 	}
-	g.StaticFS("/admin", http.Dir(global.Config.Gin.ResourcesPath+"/admin"))
+	registerSwagger(g, global.Config.Gin.ResourcesPath, global.Config.App.ShowSwagger == 1)
 }
 
 func redirectWebClientUI(c *gin.Context) {

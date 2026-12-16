@@ -41,6 +41,13 @@ in `api/model/`, backed by the API database via `service.DB`).
 `app.web-client = 1` — `/webclient` static files, `/webclient-config/index.js`,
 and the `/ws/id` / `/ws/relay` WebSocket proxies described below.
 
+Optional API documentation is registered by
+[`api/http/router/swagger.go`](../api/http/router/swagger.go) on the same
+HTTP listener. The reserved admin Swagger prefix is handled before the
+admin static-file handler to avoid overlapping Gin wildcard routes.
+See the [API documentation contract](../api/README.md#interactive-api-documentation)
+and [deployment controls](DEPLOYMENT.md#interactive-api-documentation).
+
 ### Admin routes — `/api/admin` (`router.Init`)
 
 [`api/http/router/admin.go`](../api/http/router/admin.go) first registers the

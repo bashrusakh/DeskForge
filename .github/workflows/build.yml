@@ -209,6 +209,9 @@ jobs:
         run: |
           set -euo pipefail
           bash ../.github/scripts/go-ci-cache.sh plan "$MOD" "$BUILD" ../.ci-go-cache/manifest "$PREFIX" "$MATCHED" >> "$GITHUB_OUTPUT"
+      - name: Check Go module metadata
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        run: go mod tidy -diff
       # Retain the compilation cache, but execute tests for every selected PR.
       - run: go test -count=1 ./...
         id: go-tests
@@ -275,6 +278,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             admin-ui/package-lock.json
+            api/swagger-ui/package-lock.json
             api/resources/web/js/package-lock.json
       - run: npm ci
       - name: Check protobuf generation drift
@@ -298,6 +302,11 @@ jobs:
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-${{ runner.arch }}-admin-ui-pip-${{ hashFiles('tests/admin_ui_browser.sh') }}
+      - name: Build Swagger UI assets
+        working-directory: api/swagger-ui
+        run: |
+          npm ci
+          npm run build
       - name: Admin UI browser smoke test
         working-directory: .
         timeout-minutes: 10
