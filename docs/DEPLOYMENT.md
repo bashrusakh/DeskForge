@@ -528,7 +528,8 @@ It checks existing encrypted MFA seeds and secret product overrides without chan
 their values, identities, or sessions. The check is safe to repeat and runs before
 HTTP requests or build polling can access the data.
 
-A missing key, failed authentication of existing ciphertext, unknown encryption
+A missing key when stored credentials require encryption or decryption, failed
+authentication of existing ciphertext, unknown encryption
 version, malformed custom JSON or database failure prevents API startup and rolls
 back credential changes. Restore the original key or repair/restore the affected
 record from a trusted backup; local recovery commands remain available. An

@@ -113,8 +113,8 @@ func (s *GithubBuildConfigService) Save(in *model.GithubBuildConfig) error {
 }
 
 // updateGithubBuildConfigMetadata changes only non-secret singleton metadata.
-// UpdateColumns deliberately skips GithubBuildConfig's secret hooks so legacy
-// plaintext PATs and payload keys are not reserialized during metadata changes.
+// UpdateColumns deliberately skips GithubBuildConfig's secret hooks so
+// existing encrypted credentials are not reserialized during metadata changes.
 // An expected repository, when supplied, prevents an approval read from being
 // applied after a concurrent repository change.
 func updateGithubBuildConfigMetadata(id uint, expectedRepo string, updates map[string]any) error {

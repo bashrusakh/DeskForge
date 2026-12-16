@@ -180,3 +180,26 @@ func readCredentialColumn(t *testing.T, db *gorm.DB, table, column string, id ui
 	}
 	return value
 }
+
+// Exercise a page boundary and legacy values that cannot be classified as
+// canonical non-secret JSON, without losing their original representation.
+func TestMigrateLegacyCredentialsMultipleBatches(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	db := newCredentialMigrationDB(t)
+	const legacy = `{"permanent_password":"first","permanent_password":""}`
+	for i := 0; i < 130; i++ {
+		if err := db.Session(&gorm.Session{SkipHooks: true}).Create(&model.CustomBuild{CustomJson: legacy}).Error; err != nil {
+			t.Fatal("seed batch")
+		}
+	}
+	if err := MigrateLegacyCredentials(db); err != nil {
+		t.Fatal(err)
+	}
+	for i := uint(1); i <= 130; i++ {
+		stored := readCredentialColumn(t, db, "custom_builds", "custom_json", i)
+		plain, err := utils.DecryptSecret(stored)
+		if err != nil || plain != legacy {
+			t.Fatalf("batch row %d not preserved", i)
+		}
+	}
+}
