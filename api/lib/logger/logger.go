@@ -91,8 +91,20 @@ func newWithStdout(c *Config, stdout io.Writer) *slog.Logger {
 		if err != nil {
 			panic(fmt.Sprintf("open log file fail!: %v", err))
 		}
+		info, err := probe.Stat()
+		if err != nil {
+			panic(fmt.Sprintf("open log file fail!: %v", err))
+		}
 		if err := probe.Close(); err != nil {
 			panic(fmt.Sprintf("open log file fail!: %v", err))
+		}
+		// The open above keeps an existing file's mode; the log can contain the
+		// generated admin password, so tighten anything beyond 0640. Only bits
+		// are removed: an already-private file is left untouched.
+		if perm := info.Mode().Perm(); perm&^0o640 != 0 {
+			if err := os.Chmod(f, perm&0o640); err != nil {
+				panic(fmt.Sprintf("open log file fail!: %v", err))
+			}
 		}
 		write = fanout{writers: []io.Writer{newRotatingLogger(f), stdout}}
 	} else {

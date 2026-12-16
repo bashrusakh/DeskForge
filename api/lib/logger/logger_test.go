@@ -165,6 +165,38 @@ func TestNewWithFilePathCreatesLogFile(t *testing.T) {
 	}
 }
 
+func TestNewTightensExistingLogFileMode(t *testing.T) {
+	preserveDefault(t)
+	cases := map[string]struct {
+		before os.FileMode
+		after  os.FileMode
+	}{
+		// An upgraded deployment can leave a world-readable file behind.
+		"world-readable is tightened": {0o644, 0o640},
+		// The fix must never add group or world access.
+		"private file is not widened": {0o600, 0o600},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.log")
+			if err := os.WriteFile(path, []byte("existing\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, tc.before); err != nil {
+				t.Fatal(err)
+			}
+			_ = New(&Config{Path: path, Level: "info"})
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if perm := info.Mode().Perm(); perm != tc.after {
+				t.Fatalf("log file mode = %o after New on an existing %o file, want %o", perm, tc.before, tc.after)
+			}
+		})
+	}
+}
+
 func TestGormWriterPrintf(t *testing.T) {
 	var buf bytes.Buffer
 	l := slog.New(slog.NewTextHandler(&buf, nil))
