@@ -235,6 +235,26 @@ def peer_fixture():
     }
 
 
+def product_fixture(id_server="old.example", generation="generation-1"):
+    def setting(name, value, locked=False):
+        return {"name": name, "value": value, "desired": value, "source": "deployment" if locked else "env",
+                "desired_source": "deployment" if locked else "env", "fallback": value,
+                "fallback_source": "env", "locked": locked, "saved": False, "pending": False}
+    return {
+        "settings": [
+            setting("admin.title", "DeskForge"),
+            setting("app.web-client", 1),
+            setting("rustdesk.id-server", id_server),
+            setting("rustdesk.ws-proxy", True),
+            setting("rustdesk.ws-host", ""),
+            setting("rustdesk.public-api-server", "https://desk.example", True),
+            setting("proxy.enable", False),
+            setting("proxy.host", "http://proxy.example:3128"),
+        ],
+        "generation": generation, "restart_available": True, "domain": "",
+    }
+
+
 def mock_sidebar_api(route):
     # All requests are intercepted in this isolated browser context only.
     path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
@@ -244,7 +264,8 @@ def mock_sidebar_api(route):
         "config/admin": {"title": "DeskForge"},
         "config/app": {"web_client": 0},
         "config/server": {},
-        "config/all": {"id_server": "old.example"},
+        "config/all": {"id_server": "old.example", "key": "public-key"},
+        "config/product_settings": product_fixture(),
         "user/2fa": {"enabled": True, "required": True, "configured": True},
         "dashboard/stats": dict.fromkeys(("online_ids", "registered_ids", "online_peers",
                                          "total_peers", "total_users", "total_groups",
@@ -371,14 +392,89 @@ def verify_refresh_stability(browser):
 
         page.evaluate("location.hash = '#/admin/server/config'")
         config = page.locator(".server-config")
-        content = config.locator(":scope > .el-row")
-        expect(content).to_contain_text("old.example")
-        verify_delayed_refresh(page, "config/all", config.locator(".page-header button"),
-                               content, {"id_server": "new.example"},
-                               lambda: expect(content).to_contain_text("old.example"))
-        expect(content).to_contain_text("new.example")
+        content = config.locator(".product-settings")
+        endpoint = content.get_by_role("textbox", name="ID server address", exact=True)
+        expect(endpoint).to_have_value("old.example")
+        verify_delayed_refresh(page, "config/product_settings", config.locator(".page-header button"),
+                               content, product_fixture("new.example"),
+                               lambda: expect(endpoint).to_have_value("old.example"))
+        expect(endpoint).to_have_value("new.example")
         require(not pageerrors, f"pageerror during refresh scenarios: {pageerrors}")
     print("PASS delayed dashboard, device table and server-config refresh geometry", flush=True)
+
+
+def verify_product_settings(browser):
+    with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
+        context.set_default_timeout(20000)
+        data = product_fixture()
+        writes = []
+        denied = [False]
+
+        def settings_api(route):
+            path = route.request.url.split("?", 1)[0].split("/config/product_settings", 1)[-1]
+            if path == "":
+                route.fulfill(json={"code": 0, "data": data})
+                return
+            body = route.request.post_data_json if path != "/apply" else {}
+            if denied[0]:
+                route.fulfill(status=403, json={"code": 403, "message": "RecentLoginRequired", "data": None})
+                return
+            writes.append((path, body))
+            if path in ("/save", "/reset"):
+                row = next(item for item in data["settings"] if item["name"] == body["name"])
+                if path == "/save":
+                    row.update(desired=body["value"], desired_source="override", saved=True)
+                else:
+                    row.update(desired=row["fallback"], desired_source=row["fallback_source"], saved=False)
+                row["pending"] = row["desired"] != row["value"] or row["desired_source"] != row["source"]
+            elif path == "/apply":
+                for row in data["settings"]:
+                    row.update(value=row["desired"], source=row["desired_source"], pending=False)
+                data["generation"] = "generation-2"
+            else:
+                raise AssertionError(f"unexpected mutation {path}")
+            route.fulfill(json={"code": 0, "data": None})
+
+        context.route("**/api/admin/**", mock_sidebar_api)
+        context.route("**/api/admin/config/product_settings**", settings_api)
+        context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
+        editor = page.locator(".product-settings")
+        title = editor.get_by_role("textbox", name="Server title", exact=True)
+        expect(title).to_have_value("DeskForge")
+        row = editor.locator(".setting-row").filter(has=title)
+        apply = editor.get_by_role("button", name="Apply and restart API")
+        expect(apply).to_be_disabled()
+        expect(editor.get_by_role("textbox", name="Public API server")).to_be_disabled()
+        expect(editor.get_by_role("textbox", name="Direct WebSocket address")).to_have_count(0)
+        expect(editor.get_by_role("textbox", name="Proxy address")).to_have_count(0)
+        title.fill("Changed title")
+        row.get_by_role("button", name="Save", exact=True).click()
+        expect(row).to_contain_text("Pending restart")
+        expect(row).to_contain_text("Current value: DeskForge")
+        require(writes[-1] == ("/save", {"name": "admin.title", "value": "Changed title"}), "unexpected saved setting")
+        expect(apply).to_be_enabled()
+        row.get_by_role("button", name="Reset", exact=True).click()
+        page.locator(".el-message-box").get_by_role("button", name="OK", exact=True).click()
+        expect(title).to_have_value("DeskForge")
+        expect(apply).to_be_disabled()
+        title.fill("New title")
+        row.get_by_role("button", name="Save", exact=True).click()
+        expect(apply).to_be_enabled()
+        apply.click()
+        page.locator(".el-message-box").get_by_role("button", name="OK", exact=True).click()
+        expect(editor).to_contain_text("API restarted and saved settings are active.")
+        expect(apply).to_be_disabled()
+        denied[0] = True
+        title.fill("Denied title")
+        row.get_by_role("button", name="Save", exact=True).click()
+        expect(editor.get_by_role("button", name="Sign in again")).to_be_visible()
+        expect(title).to_have_value("Denied title")
+        require(not pageerrors, f"pageerror during product settings: {pageerrors}")
+    print("PASS product settings save/reset/apply, locked fields and recent login", flush=True)
 
 
 def main():
@@ -433,6 +529,7 @@ def main():
 
         verify_authenticated_sidebar(browser)
         verify_refresh_stability(browser)
+        verify_product_settings(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)
 

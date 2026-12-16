@@ -2524,5 +2524,8 @@
   "ProductDiagnosticsLimit": { "One": "Показан фактический транспорт браузера; ACME, DNS и срок сертификата здесь не проверяются." },
   "ProductCheckGateway": { "One": "Проверить WebSocket gateway" },
   "ProductGatewayReachable": { "One": "Оба WebSocket-соединения из браузера установлены." },
-  "ProductGatewayUnreachable": { "One": "Не удалось установить хотя бы одно WebSocket-соединение." }
+  "ProductGatewayUnreachable": { "One": "Не удалось установить хотя бы одно WebSocket-соединение." },
+  "ProductCurrentValue": { "One": "Действующее значение: {value}" },
+  "ProductEnabled": { "One": "Включено" },
+  "ProductDisabled": { "One": "Выключено" }
 }

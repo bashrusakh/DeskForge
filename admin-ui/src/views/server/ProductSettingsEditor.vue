@@ -1,11 +1,11 @@
 <template>
-  <div class="product-settings">
+  <div class="product-settings" :aria-busy="loading">
     <el-alert v-if="error" :title="T(error)" type="error" :closable="false" show-icon />
     <el-alert v-if="notice" :title="T(notice)" :type="notice === 'ProductApplied' ? 'success' : 'info'" :closable="false" show-icon />
     <el-alert v-if="reauth" :title="T('ProductReauth')" type="warning" :closable="false" show-icon>
       <el-button size="small" :disabled="busy" @click="signInAgain">{{ T('ProductSignInAgain') }}</el-button>
     </el-alert>
-    <div v-if="loading" role="status">{{ T('DashboardLoading') }}</div>
+    <div v-if="loading && !snapshot" role="status">{{ T('DashboardLoading') }}</div>
     <template v-if="snapshot">
       <page-section :title="T('ProductChanges')" :subtitle="T('ProductChangesHelp')">
         <div class="product-actions">
@@ -44,6 +44,9 @@
             <span class="setting-hint">{{ T(field.help) }}</span>
             <span class="setting-hint">{{ T(sourceLabels[rows[field.name].desired_source] || 'ProductSourceDefault') }}</span>
             <el-tag v-if="rows[field.name].pending" type="warning" size="small">{{ T('ProductPendingField') }}</el-tag>
+            <span v-if="rows[field.name].pending && !rows[field.name].redacted" class="setting-hint">
+              {{ T('ProductCurrentValue', { value: activeDisplay(field, rows[field.name].value) }) }}
+            </span>
           </div>
           <div class="setting-control">
             <span v-if="rows[field.name].redacted" class="setting-hint">{{ T('ProductRedacted') }}</span>
@@ -113,6 +116,13 @@ function install (data, preserve = false, changed = '') {
       ? oldDrafts[field.name] : draftValue(field, row)
   }
   probe.value = ''
+}
+
+function activeDisplay (field, value) {
+  if (field.type === 'gateway') return T(value ? 'ProductGateway' : 'ProductDirect')
+  if (field.type === 'switch' || field.type === 'flag') return T(value ? 'ProductEnabled' : 'ProductDisabled')
+  if (field.type === 'duration') return draftValue(field, { desired: value }) ?? '—'
+  return value === '' || value == null ? '—' : value
 }
 
 function discardDrafts () {
@@ -192,7 +202,8 @@ async function apply () {
       await applyProductSettings()
     } catch (e) {
       // A restart can interrupt delivery of the response. Never retry the POST.
-      if (e?.response || e?.code === 403) {
+      if (e?.response?.data?.code || e?.code === 403 ||
+          (e?.response && ![502, 503, 504].includes(e.response.status))) {
         fail(e, 'ProductApplyFailed')
         return
       }

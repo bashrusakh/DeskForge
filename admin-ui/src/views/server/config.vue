@@ -5,7 +5,7 @@
         :subtitle="T('ProductSettingsHelp')"
     >
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" :disabled="loading" @click="refreshAll">{{ T('Refresh') }}</el-button>
+        <el-button :icon="Refresh" :loading="loading || refreshing" :disabled="loading || refreshing" @click="refreshAll">{{ T('Refresh') }}</el-button>
       </template>
     </page-header>
     <product-settings-editor ref="editor" />
@@ -64,12 +64,18 @@ export default defineComponent({
     onMounted(loadData)
 
     const editor = ref(null)
-    const refreshAll = () => {
-      loadData()
-      editor.value?.refresh()
+    const refreshing = ref(false)
+    const refreshAll = async () => {
+      if (refreshing.value) return
+      refreshing.value = true
+      try {
+        await Promise.all([loadData(), editor.value?.refresh()])
+      } finally {
+        refreshing.value = false
+      }
     }
 
-    return { cfg, loading, error, loadData, refreshAll, editor, copyPublicKey, Refresh, T }
+    return { cfg, loading, error, loadData, refreshAll, refreshing, editor, copyPublicKey, Refresh, T }
   },
 })
 </script>

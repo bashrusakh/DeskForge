@@ -2484,5 +2484,8 @@
   "ProductDiagnosticsLimit": { "One": "此处显示实际浏览器传输，不验证 ACME、DNS 或证书有效期。" },
   "ProductCheckGateway": { "One": "检查 WebSocket 网关" },
   "ProductGatewayReachable": { "One": "两个浏览器 WebSocket 握手均成功。" },
-  "ProductGatewayUnreachable": { "One": "至少一个 WebSocket 握手失败。" }
+  "ProductGatewayUnreachable": { "One": "至少一个 WebSocket 握手失败。" },
+  "ProductCurrentValue": { "One": "当前值：{value}" },
+  "ProductEnabled": { "One": "已启用" },
+  "ProductDisabled": { "One": "已禁用" }
 }

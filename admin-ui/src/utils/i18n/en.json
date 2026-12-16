@@ -2498,5 +2498,8 @@
   "ProductDiagnosticsLimit": { "One": "The browser transport is observed; ACME/DNS and certificate expiry are not verified here." },
   "ProductCheckGateway": { "One": "Check WebSocket gateway" },
   "ProductGatewayReachable": { "One": "Both browser WebSocket handshakes succeeded." },
-  "ProductGatewayUnreachable": { "One": "At least one WebSocket handshake failed." }
+  "ProductGatewayUnreachable": { "One": "At least one WebSocket handshake failed." },
+  "ProductCurrentValue": { "One": "Current value: {value}" },
+  "ProductEnabled": { "One": "Enabled" },
+  "ProductDisabled": { "One": "Disabled" }
 }
