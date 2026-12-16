@@ -54,14 +54,13 @@ RUN --mount=type=cache,target=/var/cache/sccache \
       cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
 
 # Remove skeleton sources, then restore the actual manifests and source.
-# The real build uses the committed lockfile, protobuf, schema and SQLx offline metadata.
+# The real build uses the committed lockfile, protobuf and canonical schema.
 RUN rm -rf src tests /build/libs/hbb_common
 COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
 COPY libs/hbb_common /build/libs/hbb_common
-COPY server/schema.sql server/sqlx-data.json ./
+COPY server/schema.sql ./
 ARG RUST_BUILD_EPOCH
-ENV SQLX_OFFLINE=true
 RUN case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
@@ -80,7 +79,7 @@ RUN case "${TARGETARCH}" in \
     cp "/build/server/target/$RUST_TARGET/release/rustdesk-utils" /build/server/release/rustdesk-utils
 
 # Stage 2: Build Go API
-FROM golang:1.27.5-alpine@sha256:e721a25341dede69b3663852da9a94e5e0fba7441ec4408b562b50aff5a41523 AS go-toolchain
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS go-toolchain
 
 ENV GOTOOLCHAIN=local
 RUN apk add --no-cache gcc musl-dev
@@ -238,15 +237,16 @@ COPY docker/scripts/healthcheck.sh /usr/bin/healthcheck.sh
 # Copy API configuration
 COPY api/conf /app/conf
 
-# Create s6 services (key-secret + hbbs + hbbr + api).
+# Create s6 services (key-secret + config-init + hbbs + hbbr + api).
 # Previously inherited from the upstream rustdesk/rustdesk-server-s6 image;
 # now defined locally so multi-arch builds don't depend on that image.
 #
 # Dependency graph:
 #   key-secret (oneshot)  →  generates /data/id_ed25519[.pub] if missing
-#      ├── hbbs (longrun) → RustDesk ID/Rendezvous server
-#      └── hbbr (longrun) → RustDesk Relay server
-#            └── api (longrun) → Go REST API
+#      └── config-init (oneshot) → prepares API schema for native policies
+#           ├── hbbs (longrun) → RustDesk ID/Rendezvous server
+#           │    └── api (longrun) → Go REST API
+#           └── hbbr (longrun) → RustDesk Relay server
 
 # --- key-secret: oneshot, generates Ed25519 keypair on first boot ---
 # In s6-overlay v3 the `up` file of a oneshot is parsed by execlineb as a SINGLE
@@ -263,10 +263,20 @@ RUN mkdir -p /etc/s6-overlay/s6-rc.d/key-secret && \
     chmod +x /etc/s6-overlay/scripts/key-secret && \
     touch /etc/s6-overlay/s6-rc.d/user/contents.d/key-secret
 
+# --- config-init: prepare the shared policy database before native listeners ---
+COPY docker/scripts/config-init.sh /etc/s6-overlay/scripts/config-init
+RUN mkdir -p /etc/s6-overlay/s6-rc.d/config-init && \
+    printf 'oneshot\n' > /etc/s6-overlay/s6-rc.d/config-init/type && \
+    printf 'key-secret\n' > /etc/s6-overlay/s6-rc.d/config-init/dependencies && \
+    printf '%s\n' '/etc/s6-overlay/scripts/config-init' \
+        > /etc/s6-overlay/s6-rc.d/config-init/up && \
+    chmod +x /etc/s6-overlay/scripts/config-init && \
+    touch /etc/s6-overlay/s6-rc.d/user/contents.d/config-init
+
 # --- hbbs: longrun, ID / rendezvous server ---
 COPY docker/scripts/hbbs-run.sh /etc/s6-overlay/s6-rc.d/hbbs/run
 RUN mkdir -p /etc/s6-overlay/s6-rc.d/hbbs && \
-    printf 'key-secret\n' > /etc/s6-overlay/s6-rc.d/hbbs/dependencies && \
+    printf 'config-init\n' > /etc/s6-overlay/s6-rc.d/hbbs/dependencies && \
     printf 'longrun\n' > /etc/s6-overlay/s6-rc.d/hbbs/type && \
     chmod +x /etc/s6-overlay/s6-rc.d/hbbs/run && \
     touch /etc/s6-overlay/s6-rc.d/user/contents.d/hbbs
@@ -274,7 +284,7 @@ RUN mkdir -p /etc/s6-overlay/s6-rc.d/hbbs && \
 # --- hbbr: longrun, relay server ---
 COPY docker/scripts/hbbr-run.sh /etc/s6-overlay/s6-rc.d/hbbr/run
 RUN mkdir -p /etc/s6-overlay/s6-rc.d/hbbr && \
-    printf 'key-secret\n' > /etc/s6-overlay/s6-rc.d/hbbr/dependencies && \
+    printf 'config-init\n' > /etc/s6-overlay/s6-rc.d/hbbr/dependencies && \
     printf 'longrun\n' > /etc/s6-overlay/s6-rc.d/hbbr/type && \
     chmod +x /etc/s6-overlay/s6-rc.d/hbbr/run && \
     touch /etc/s6-overlay/s6-rc.d/user/contents.d/hbbr
@@ -293,9 +303,12 @@ RUN mkdir -p /data /app/data /app/runtime/log
 
 # Set environment variables
 ENV RELAY=relay.example.com
-ENV ENCRYPTED_ONLY=0
 ENV MUST_LOGIN=N
 ENV TZ=UTC
+
+# Halt on stage-2 failure (e.g. failed config-init oneshot) so Docker's restart
+# policy retries with backoff; no in-container retry loop is needed.
+ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
 # Expose all necessary ports
 # 21114: API server

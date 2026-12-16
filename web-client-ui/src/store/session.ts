@@ -2,7 +2,7 @@
 // the core Connection, workers, canvases and decoded frames stay outside
 // Pinia (frames go straight to the frame sink).
 import { defineStore } from 'pinia'
-import type { ConnectionReadyPayload, DecodePath, SessionEvent } from '@core/session-sink'
+import type { ConnectionReadyPayload, DecodePath, QualityStatus, SessionEvent } from '@core/session-sink'
 import type { PeerInfo } from '@core/message'
 import { persistLang, resolveLang, type Lang } from '../i18n/lang.ts'
 import { clearChallenge } from '../api/account-login.ts'
@@ -90,6 +90,7 @@ export const useSessionStore = defineStore('session', {
     remoteX: 0,
     remoteY: 0,
     cursorPositionKnown: false,
+    cursorPositionLocal: false,
     cursorEmbedded: false,
     permissions: defaultPermissions(),
     permissionsSeen: unseenPermissions(),
@@ -109,6 +110,10 @@ export const useSessionStore = defineStore('session', {
     msgboxQueue: [] as SessionMsgBox[],
     msgboxSeq: 0,
     decodePath: '' as DecodePath | '',
+    availableCodecs: ['vp9'] as string[],
+    qualityStatus: null as QualityStatus | null,
+    // Local display preference, independent of peer options and reconnects.
+    showQualityMonitor: false,
     // Peer option mirror (password/tmppwd intentionally excluded) and global
     // localStorage option mirror.
     settings: {} as Record<string, any>,
@@ -162,16 +167,21 @@ export const useSessionStore = defineStore('session', {
       this.msgbox = null
       this.msgboxQueue = []
       this.decodePath = ''
+      this.availableCodecs = ['vp9']
+      this.qualityStatus = null
       this.settings = {}
       this.cursor = { id: 0, x: 0, y: 0, version: 0 }
       this.remoteX = 0
       this.remoteY = 0
       this.cursorPositionKnown = false
+      this.cursorPositionLocal = false
       // Cursor bitmaps are keyed by peer-assigned ids; keeping them across
       // sessions would let a stale id draw an old cursor in the new session.
       clearCursors()
     },
     closeSession() {
+      this.qualityStatus = null
+      this.availableCodecs = ['vp9']
       this.phase = 'idle'
       this.connectionReady = null
       this.peerInfo = null
@@ -183,6 +193,7 @@ export const useSessionStore = defineStore('session', {
       this.remoteX = 0
       this.remoteY = 0
       this.cursorPositionKnown = false
+      this.cursorPositionLocal = false
       clearCursors()
     },
     setPeerInfo(info: PeerInfo) {
@@ -205,6 +216,12 @@ export const useSessionStore = defineStore('session', {
     },
     handleEvent(event: SessionEvent) {
       switch (event.name) {
+        case 'available_codecs':
+          this.availableCodecs = event.payload
+          break
+        case 'quality_status':
+          this.qualityStatus = event.payload
+          break
         case 'connection_ready':
           this.connectionReady = event.payload
           break
@@ -214,6 +231,7 @@ export const useSessionStore = defineStore('session', {
         case 'switch_display':
           this.currentDisplay = event.payload.display
           this.cursorPositionKnown = false
+          this.cursorPositionLocal = false
           this.remoteX = event.payload.x ?? this.activeDisplay?.x ?? 0
           this.remoteY = event.payload.y ?? this.activeDisplay?.y ?? 0
           if (event.payload.width && event.payload.height) {
@@ -250,6 +268,7 @@ export const useSessionStore = defineStore('session', {
           this.cursor.x = event.payload.x
           this.cursor.y = event.payload.y
           this.cursorPositionKnown = true
+          this.cursorPositionLocal = false
           break
         case 'clipboard':
           this.clipboard = event.payload
@@ -312,6 +331,14 @@ export const useSessionStore = defineStore('session', {
           this.phase = 'error'
         }
       }
+    },
+    recordLocalCursorPosition(position: { x: number; y: number }) {
+      // RustDesk deliberately excludes the originating client from its own
+      // cursor-position broadcasts. Preserve the last absolute move locally.
+      this.cursor.x = position.x
+      this.cursor.y = position.y
+      this.cursorPositionKnown = true
+      this.cursorPositionLocal = true
     },
     setDecodePath(path: DecodePath) {
       this.decodePath = path

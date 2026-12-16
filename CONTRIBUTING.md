@@ -63,26 +63,16 @@ docker compose -f compose.yaml -f docker/compose.source.yaml up --no-build --pul
 Rust (from repository root):
 
 ```bash
-(cd server && SQLX_OFFLINE=true cargo build --release && \
-  SQLX_OFFLINE=true cargo clippy && SQLX_OFFLINE=true cargo test)
+(cd server && cargo build --release && cargo clippy && cargo test)
 (cd libs/hbb_common && cargo test)
 ```
 
 Local Rust build metadata: `SOURCE_DATE_EPOCH` (default: `unknown`).
 Wall-clock metadata is opt-in via `RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
 
-Rust SQLx 0.6 uses committed `server/sqlx-data.json` for offline builds. When
-changing checked queries or `server/schema.sql`, regenerate the metadata with:
-
-```bash
-cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features sqlite,rustls
-(cd server && db=$(mktemp /tmp/deskforge-sqlx.XXXXXX) && \
-  trap 'rm -f "$db"' EXIT && sqlite3 "$db" < schema.sql && \
-  DATABASE_URL="sqlite://$db" cargo sqlx prepare -- --all-targets --locked)
-```
-
-Commit the generated JSON. CI verifies it against the canonical schema with
-`cargo sqlx prepare --check`, then runs Rust tests in offline mode.
+Rust SQLx uses runtime queries, so offline metadata is not required to build.
+`server/schema.sql` is the canonical peer schema: `create_tables` loads it at
+runtime, and the Docker build embeds it in the binary.
 
 For component-specific development and tests:
 
@@ -108,6 +98,12 @@ Maintainer tasks:
   dispatch defaults to validation only.
 - Set GHCR package visibility for the intended audience. Verify anonymous pulls
   for public packages; GitHub does not allow making them private again.
+
+Beta images are the manual exception: dispatching Build with `beta=true` from
+any branch publishes `ghcr.io/bashrusakh/deskforge:beta`. Beta is not a required
+check and never moves `latest`, which still advances only from main. Concurrent
+beta and main promotions share one serialized queue, so a shared tag is not
+overwritten between promotion and digest verification.
 
 See the [Build workflow](.github/workflows/build.yml) for job selection,
 concurrency, cache policy and publication. Compare cold and warm runs before

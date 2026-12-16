@@ -13,7 +13,7 @@ import (
 
 // Only fixed local WebSocket targets are reachable. RustDesk authenticates
 // the protocol itself, as it does on the direct WebSocket ports.
-func websocketProxy(port int, trustProxy bool) gin.HandlerFunc {
+func websocketProxy(port int) gin.HandlerFunc {
 	target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(req *httputil.ProxyRequest) {
@@ -39,11 +39,7 @@ func websocketProxy(port int, trustProxy bool) gin.HandlerFunc {
 				return
 			}
 		}
-		ip, _, _ := net.SplitHostPort(c.Request.RemoteAddr)
-		if trustProxy {
-			ip = c.ClientIP()
-		}
-		parsedIP := net.ParseIP(ip)
+		parsedIP := net.ParseIP(c.ClientIP())
 		if parsedIP == nil {
 			c.Status(http.StatusBadRequest)
 			return

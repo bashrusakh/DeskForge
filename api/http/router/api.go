@@ -13,7 +13,6 @@ import (
 
 func ApiInit(g *gin.Engine) {
 
-	//g.Use(middleware.Cors())
 	//swagger
 	if global.Config.App.ShowSwagger == 1 {
 		g.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("api")))

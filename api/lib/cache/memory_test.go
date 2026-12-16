@@ -8,6 +8,7 @@ import (
 
 func TestMemorySet(t *testing.T) {
 	mc := NewMemoryCache(0)
+	t.Cleanup(mc.stopEviction)
 	err := mc.Set("123", "44567", 0)
 	if err != nil {
 		fmt.Println(err.Error())
@@ -17,6 +18,7 @@ func TestMemorySet(t *testing.T) {
 
 func TestMemoryGet(t *testing.T) {
 	mc := NewMemoryCache(0)
+	t.Cleanup(mc.stopEviction)
 	mc.Set("123", "44567", 0)
 	res := ""
 	err := mc.Get("123", &res)
@@ -32,7 +34,7 @@ func TestMemoryGet(t *testing.T) {
 
 func TestMemorySetExpGet(t *testing.T) {
 	mc := NewMemoryCache(0)
-	//mc.stopEviction()
+	t.Cleanup(mc.stopEviction)
 	mc.Set("1", "10", 10)
 	mc.Set("2", "5", 5)
 	err := mc.Set("3", "3", 3)
@@ -67,6 +69,7 @@ func TestMemorySetExpGet(t *testing.T) {
 }
 func TestMemoryLru(t *testing.T) {
 	mc := NewMemoryCache(18)
+	t.Cleanup(mc.stopEviction)
 	mc.Set("1", "1111", 10)
 	mc.Set("2", "2222", 5)
 	//，2
@@ -98,6 +101,7 @@ func TestMemoryLru(t *testing.T) {
 }
 func BenchmarkMemorySet(b *testing.B) {
 	mc := NewMemoryCache(0)
+	b.Cleanup(mc.stopEviction)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		key := fmt.Sprintf("key%d", i)

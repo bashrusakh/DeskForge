@@ -10,6 +10,9 @@
 # env var that would be set if s6-svscan propagated the env dir to children
 # (which it does not by default; with-contenv is the canonical loader).
 set -eu
+state=/run/deskforge-hbbs-state.json
+cd /app
+/command/s6-envdir /run/s6/container_environment ./apimain export-native-state 21115 "$state"
 cd /data
 
 # s6-overlay v3 stores operator-provided -e / env_file vars under
@@ -28,7 +31,7 @@ fi
 # Only pass -r when RELAY is non-empty; an unset/empty RELAY falls back
 # to direct connections only (no placeholder domain advertised).
 if [ -n "$RELAY_VALUE" ]; then
-    exec /command/s6-envdir /run/s6/container_environment /usr/bin/hbbs -p "$HBBS_PORT" -r "$RELAY_VALUE" -k _
+    exec /command/s6-envdir /run/s6/container_environment env DESKFORGE_NATIVE_STATE_FILE="$state" /usr/bin/hbbs -p "$HBBS_PORT" -r "$RELAY_VALUE" -k _
 else
-    exec /command/s6-envdir /run/s6/container_environment /usr/bin/hbbs -p "$HBBS_PORT" -k _
+    exec /command/s6-envdir /run/s6/container_environment env DESKFORGE_NATIVE_STATE_FILE="$state" /usr/bin/hbbs -p "$HBBS_PORT" -k _
 fi

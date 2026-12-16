@@ -1,6 +1,8 @@
 #[cfg(feature = "webrtc")]
 use crate::webrtc;
-use crate::{bail, tcp, websocket, ResultType};
+#[cfg(feature = "client")]
+use crate::websocket;
+use crate::{bail, tcp, ResultType};
 use libsodium_rs::crypto_secretbox::Key;
 use std::net::SocketAddr;
 use tokio::net::TcpStream;
@@ -9,6 +11,7 @@ use tokio::net::TcpStream;
 pub enum Stream {
     #[cfg(feature = "webrtc")]
     WebRTC(webrtc::WebRTCStream),
+    #[cfg(feature = "client")]
     WebSocket(websocket::WsFramedStream),
     Tcp(tcp::FramedStream),
 }
@@ -19,6 +22,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Stream::WebRTC(s) => s.set_send_timeout(ms),
+            #[cfg(feature = "client")]
             Stream::WebSocket(s) => s.set_send_timeout(ms),
             Stream::Tcp(s) => s.set_send_timeout(ms),
         }
@@ -29,6 +33,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Stream::WebRTC(s) => s.set_raw(),
+            #[cfg(feature = "client")]
             Stream::WebSocket(s) => s.set_raw(),
             Stream::Tcp(s) => s.set_raw(),
         }
@@ -45,6 +50,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Stream::WebRTC(s) => s.set_max_packet_length(n),
+            #[cfg(feature = "client")]
             Stream::WebSocket(s) => s.set_max_packet_length(n),
             Stream::Tcp(s) => s.codec_mut().set_max_packet_length(n),
         }
@@ -55,6 +61,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Stream::WebRTC(s) => s.send_bytes(bytes).await,
+            #[cfg(feature = "client")]
             Stream::WebSocket(s) => s.send_bytes(bytes).await,
             Stream::Tcp(s) => s.send_bytes(bytes).await,
         }
@@ -65,6 +72,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Stream::WebRTC(s) => s.send_raw(bytes).await,
+            #[cfg(feature = "client")]
             Stream::WebSocket(s) => s.send_raw(bytes).await,
             Stream::Tcp(s) => s.send_raw(bytes).await,
         }
@@ -75,6 +83,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Stream::WebRTC(s) => s.set_key(key),
+            #[cfg(feature = "client")]
             Stream::WebSocket(s) => s.set_key(key),
             Stream::Tcp(s) => s.set_key(key),
         }
@@ -98,6 +107,7 @@ impl Stream {
             1 => match self {
                 #[cfg(feature = "webrtc")]
                 Stream::WebRTC(_) => bail!("key exchange version 1 does not apply to WebRTC"),
+                #[cfg(feature = "client")]
                 Stream::WebSocket(s) => s.set_key_split(key, is_initiator, t),
                 Stream::Tcp(s) => s.set_key_split(key, is_initiator, t),
             },
@@ -146,6 +156,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Stream::WebRTC(s) => s.is_secured(),
+            #[cfg(feature = "client")]
             Stream::WebSocket(s) => s.is_secured(),
             Stream::Tcp(s) => s.is_secured(),
         }
@@ -240,6 +251,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Stream::WebRTC(s) => s.next_timeout(timeout).await,
+            #[cfg(feature = "client")]
             Stream::WebSocket(s) => s.next_timeout(timeout).await,
             Stream::Tcp(s) => s.next_timeout(timeout).await,
         }
@@ -251,6 +263,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Self::WebRTC(s) => s.send(msg).await,
+            #[cfg(feature = "client")]
             Self::WebSocket(ws) => ws.send(msg).await,
             Self::Tcp(tcp) => tcp.send(msg).await,
         }
@@ -262,6 +275,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Self::WebRTC(s) => s.next().await,
+            #[cfg(feature = "client")]
             Self::WebSocket(ws) => ws.next().await,
             Self::Tcp(tcp) => tcp.next().await,
         }
@@ -272,6 +286,7 @@ impl Stream {
         match self {
             #[cfg(feature = "webrtc")]
             Self::WebRTC(s) => s.local_addr(),
+            #[cfg(feature = "client")]
             Self::WebSocket(ws) => ws.local_addr(),
             Self::Tcp(tcp) => tcp.local_addr(),
         }
