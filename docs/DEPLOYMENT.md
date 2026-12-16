@@ -143,6 +143,8 @@ set it to `1` to restore them. Apply as described under
 Fresh installs use `DESKFORGE_WS_PROXY=1`: the web client connects to
 `/ws/id` (local HBBS 21118) and `/ws/relay` (local HBBR 21119) on its own origin.
 HTTP uses WS; HTTPS uses WSS. Native TCP/UDP ports are unchanged.
+The Rust listeners bound the WebSocket handshake separately; see the
+[transport contract](ARCHITECTURE.md#rust-websocket-transport).
 
 ### External reverse proxy
 

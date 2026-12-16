@@ -166,6 +166,26 @@ and forwards a sanitized `X-Real-IP` (client IP only when proxy trust is
 explicitly configured). Authentication is deliberately left to the RustDesk
 protocol on the far side, exactly as on the direct WebSocket ports.
 
+### Rust WebSocket transport
+
+Both Rust listeners use the registry `tokio-tungstenite` dependency and its
+re-exported protocol types. The shared accept function in
+[`server/src/common.rs`](../server/src/common.rs) bounds the WebSocket upgrade
+to 30 seconds; this is a handshake deadline, not a session lifetime.
+
+| Transport parameter | HBBS (control traffic) | HBBR (relay traffic) |
+| --- | ---: | ---: |
+| Read buffer | 8 KiB | 64 KiB |
+| Write buffer target | 8 KiB | 64 KiB |
+| Maximum frame size | 16 MiB | 16 MiB |
+| Maximum message size | 64 MiB | 64 MiB |
+
+The buffer sizes are internal constants at the accept call sites, not
+operator settings. The write target is a buffering threshold, not a memory
+reservation or a hard limit on queued output. The frame and message caps
+are fixed for the connection; the server does not use a fork-specific
+dynamic configuration API. Native TCP/UDP framing is independent.
+
 ## Two databases (no duplication)
 
 | | Rust server DB | Go API DB |
