@@ -27,6 +27,8 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 291 adds durable completion tracking for the one-time legacy credential
+// migration so later starts skip the credential scan.
 // 290 widens OAuth client secrets for authenticated encryption at rest.
 // 289 retires historical unbounded custom-build download capabilities.
 // 288 adds explicit product setting overrides; no environment values are imported.
@@ -73,10 +75,10 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 290
+	DatabaseVersion                         = 291
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
-	buildCapabilityMigrationVersion          = 289
+	buildCapabilityMigrationVersion         = 289
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
@@ -101,9 +103,10 @@ var rootCmd = &cobra.Command{
 		return InitGlobal()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// Migrate legacy credentials before loading settings or starting any
-		// request-serving goroutine. Keep local recovery commands available:
-		// they run through PersistentPreRunE, not this server-only RunE.
+		// Migrate legacy credentials once before loading settings or starting
+		// any request-serving goroutine; completion is recorded atomically with
+		// the data. Keep local recovery commands available: they run through
+		// PersistentPreRunE, not this server-only RunE.
 		if err := service.MigrateLegacyCredentials(global.DB); err != nil {
 			return err
 		}
@@ -611,6 +614,7 @@ func Migrate(version uint) error {
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
 		return db.AutoMigrate(
 			&model.Version{},
+			&model.DataMigration{},
 			&model.User{},
 			&model.UserToken{},
 			&model.MFAChallenge{},
