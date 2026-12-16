@@ -1,15 +1,17 @@
-﻿package http
+package http
 
 import (
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+
 	"github.com/gin-gonic/gin"
+	"github.com/sirupsen/logrus"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/http/router"
 	"rustdesk-server/api/service"
-	"github.com/sirupsen/logrus"
-	"net/http"
-	"os"
-	"strings"
 )
 
 func ApiInit() {
@@ -62,5 +64,8 @@ func configureTrustedProxies(g *gin.Engine, domain, configured string) error {
 	for i := range proxies {
 		proxies[i] = strings.TrimSpace(proxies[i])
 	}
-	return g.SetTrustedProxies(proxies)
+	if err := g.SetTrustedProxies(proxies); err != nil {
+		return fmt.Errorf("invalid RUSTDESK_API_GIN_TRUST_PROXY: %w", err)
+	}
+	return nil
 }

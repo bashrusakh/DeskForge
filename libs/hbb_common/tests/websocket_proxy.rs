@@ -1,3 +1,5 @@
+#![cfg(feature = "client")]
+
 use futures::{SinkExt, StreamExt};
 use hbb_common::{
     config::{keys, Socks5Server, APP_NAME, OVERWRITE_SETTINGS},

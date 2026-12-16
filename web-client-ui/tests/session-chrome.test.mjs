@@ -31,6 +31,7 @@ function setup() {
     ctrlAltDel: () => calls.push(['ctrlAltDel']),
     switchDisplay: (display) => calls.push(['switchDisplay', display]),
     setImageQuality: (quality) => calls.push(['setImageQuality', quality]),
+    setCodecPreference: (codec) => calls.push(['setCodecPreference', codec]),
     toggleOption: (name) => calls.push(['toggleOption', name]),
     setOption: (name, value) => calls.push(['setOption', name, value]),
     sendChat: (text) => calls.push(['sendChat', text]),
@@ -50,6 +51,7 @@ test('toolbar controls emit their exact facade payloads', () => {
   actions.ctrlAltDel()
   actions.selectDisplay(1)
   actions.selectQuality('best')
+  actions.selectCodec('h264')
   actions.togglePeerOption('privacy-mode')
   actions.setPeerOption('auto-login', true)
   actions.sendChat('  hello  ')
@@ -63,6 +65,7 @@ test('toolbar controls emit their exact facade payloads', () => {
     ['ctrlAltDel'],
     ['switchDisplay', 1],
     ['setImageQuality', 'best'],
+    ['setCodecPreference', 'h264'],
     ['toggleOption', 'privacy-mode'],
     ['setOption', 'auto-login', true],
     ['sendChat', 'hello'],

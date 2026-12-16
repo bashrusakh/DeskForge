@@ -116,12 +116,21 @@ var rootCmd = &cobra.Command{
 		admin.ResumePendingPolls()
 		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
-		admin.ReplayServerCmds()
+		// The bundled services restore their policies before opening listeners.
+		// Keep the legacy startup behavior for manually launched API servers.
+		if replayServerCmdsEnabled() {
+			admin.ReplayServerCmds()
+		}
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 		return nil
 	},
+}
+
+// Legacy startup replay applies unless the bundled managed startup is active.
+func replayServerCmdsEnabled() bool {
+	return os.Getenv("DESKFORGE_NATIVE_STARTUP") != "1"
 }
 
 // Report security posture once per server start, not on local maintenance commands.
@@ -237,9 +246,27 @@ var resetProductSettingCmd = &cobra.Command{
 	},
 }
 
+// The s6 preparation step completes schema migrations before either native
+// service reads server_cmd_states. The same initialization is used by the API.
+var prepareNativeCmd = &cobra.Command{
+	Use:   "prepare-native",
+	Short: "Prepare the API database before native services start",
+	Args:  cobra.NoArgs,
+	Run:   func(cmd *cobra.Command, args []string) {},
+}
+
+var exportNativeStateCmd = &cobra.Command{
+	Use:   "export-native-state [target] [path]",
+	Short: "Export saved native startup policies to a private local file",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return service.AllService.ServerCmdService.ExportNativeStartupState(args[0], args[1])
+	},
+}
+
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {
@@ -259,14 +286,6 @@ func InitGlobal() error {
 	})
 
 	global.InitI18n()
-
-	//redis
-	global.Redis = redis.NewClient(&redis.Options{
-		Protocol: 2,
-		Addr:     global.Config.Redis.Addr,
-		Password: global.Config.Redis.Password,
-		DB:       global.Config.Redis.Db,
-	})
 
 	//cache
 	if global.Config.Cache.Type == cache.TypeFile {
@@ -334,7 +353,6 @@ func InitGlobal() error {
 	}
 
 	//jwt
-	//fmt.Println(global.Config.Jwt.PrivateKey)
 	global.Jwt = jwt.NewJwt(global.Config.Jwt.Key, global.Config.Jwt.ExpireDuration)
 	//locker
 	global.Lock = lock.NewLocal()

@@ -244,3 +244,37 @@ test('peer info dismisses connecting notice immediately and preserves display or
   assert.equal(store.remoteY, 0)
   assert.equal(store.cursorPositionKnown, false)
 })
+
+
+test('local cursor moves retain a position without requiring a peer echo', () => {
+  const { store, sink } = setup()
+  store.beginConnect('123456')
+  store.recordLocalCursorPosition({ x: -1800, y: 200 })
+  assert.equal(store.cursorPositionKnown, true)
+  assert.equal(store.cursorPositionLocal, true)
+  assert.deepEqual({ x: store.cursor.x, y: store.cursor.y }, { x: -1800, y: 200 })
+  sink.emit({ name: 'cursor_position', payload: { x: 25, y: 50 } })
+  assert.equal(store.cursorPositionLocal, false)
+  assert.deepEqual({ x: store.cursor.x, y: store.cursor.y }, { x: 25, y: 50 })
+  store.closeSession()
+  assert.equal(store.cursorPositionKnown, false)
+  assert.equal(store.cursorPositionLocal, false)
+})
+
+
+test('quality statistics and codec capabilities reset with the session', () => {
+  const { store, sink } = setup()
+  store.beginConnect('123456')
+  store.showQualityMonitor = true
+  sink.emit({ name: 'available_codecs', payload: ['av1', 'vp9'] })
+  const quality = { codec: 'av1', decodedFps: 25, videoKbps: 1200, delayMs: 40, targetKbps: 2000 }
+  sink.emit({ name: 'quality_status', payload: quality })
+  assert.deepEqual(store.qualityStatus, quality)
+  assert.deepEqual(store.availableCodecs, ['av1', 'vp9'])
+  store.beginConnect('123456')
+  assert.equal(store.qualityStatus, null)
+  assert.deepEqual(store.availableCodecs, ['vp9'])
+  assert.equal(store.showQualityMonitor, true)
+  store.closeSession()
+  assert.equal(store.qualityStatus, null)
+})

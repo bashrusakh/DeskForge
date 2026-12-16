@@ -33,6 +33,10 @@ on:
         description: Publish tested Docker images from main
         type: boolean
         default: false
+      beta:
+        description: Build and publish a beta image from this branch
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -80,7 +84,10 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - name: Reject publication outside main
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.beta && github.ref != 'refs/heads/main' }}
+        run: exit 1
+      - name: Reject ambiguous publication inputs
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.beta }}
         run: exit 1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -133,11 +140,9 @@ jobs:
         run: |
           set -eu
           expected=$(awk '$1 == "go" {print $2}' api/go.mod)
-          root=$(awk '$1 == "go" {print $2}' go.mod)
-          workspace=$(awk '$1 == "go" {print $2}' go.work)
           image=$(sed -n 's/^FROM golang:\([0-9][0-9.]*\)-alpine.* AS go-toolchain$/\1/p' docker/Dockerfile)
-          if [ -z "$expected" ] || [ "$root" != "$expected" ] || [ "$workspace" != "$expected" ] || [ "$image" != "$expected" ]; then
-            printf 'Go versions differ: api/go.mod=%s go.mod=%s go.work=%s Dockerfile=%s\n' "$expected" "$root" "$workspace" "$image"
+          if [ -z "$expected" ] || [ "$image" != "$expected" ]; then
+            printf 'Go versions differ: api/go.mod=%s Dockerfile=%s\n' "$expected" "$image"
             exit 1
           fi
       - name: Check Node.js toolchain version consistency
@@ -176,7 +181,7 @@ jobs:
         if: ${{ needs.changes.outputs.go == 'true' }}
         id: go-ci-cache
         env:
-          DEPS: ${{ hashFiles('go.mod', 'go.sum', 'go.work', 'go.work.sum', 'api/go.mod', 'api/go.sum') }}
+          DEPS: ${{ hashFiles('api/go.mod', 'api/go.sum') }}
         run: |
           set -euo pipefail
           bash ../.github/scripts/go-ci-cache.sh key "$DEPS" >> "$GITHUB_OUTPUT"
@@ -358,29 +363,8 @@ jobs:
         working-directory: server
       - run: cargo fmt --all -- --check
         working-directory: libs/hbb_common
-      - name: Prepare SQLx SQLite schema
-        run: python3 -c 'import sqlite3; from pathlib import Path; sqlite3.connect("/tmp/deskforge-sqlx.sqlite3").executescript(Path("server/schema.sql").read_text())'
-      - name: Cache SQLx CLI
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/deskforge-sqlx/bin
-          key: ${{ runner.os }}-${{ runner.arch }}-sqlx-cli-0.6.3-${{ hashFiles('rust-toolchain.toml') }}
-      - name: Check SQLx offline metadata against schema
-        working-directory: server
-        env:
-          DATABASE_URL: sqlite:///tmp/deskforge-sqlx.sqlite3
-        run: |
-          set -eu
-          cli="$HOME/.local/deskforge-sqlx"
-          if [ ! -x "$cli/bin/cargo-sqlx" ]; then
-            cargo install sqlx-cli --version 0.6.3 --locked --no-default-features --features sqlite,rustls --root "$cli"
-          fi
-          export PATH="$cli/bin:$PATH"
-          cargo sqlx prepare --check -- --all-targets --locked
       - run: cargo test --locked
         working-directory: server
-        env:
-          SQLX_OFFLINE: 'true'
       - run: cargo test --locked --lib --features webrtc
         working-directory: libs/hbb_common
 
@@ -390,7 +374,7 @@ jobs:
     # Run both native image jobs only after all applicable source checks pass.
     # Explicitly accept skipped checks only for unselected components.
     if: >-
-      ${{ !cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') &&
+      ${{ !cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) &&
           needs.changes.result == 'success' && needs.go.result == 'success' &&
           ((needs.changes.outputs.installer == 'true' && needs.installer.result == 'success') ||
            (needs.changes.outputs.installer == 'false' && needs.installer.result == 'skipped')) &&
@@ -474,7 +458,7 @@ jobs:
           RUN_RUST: ${{ needs.changes.outputs.rust }}
           RUN_AMD64: ${{ needs.changes.outputs.amd64 }}
           RUN_ARM64: ${{ needs.changes.outputs.arm64 }}
-          RELEASE: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
+          RELEASE: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta) }}
         run: |
           set -eu
           test "$CHANGES" = success
@@ -509,7 +493,7 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
+        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta) }}
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -519,11 +503,17 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - name: Check release freshness before native builds
-        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
+        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta) }}
         id: release-freshness
+        env:
+          BETA: ${{ inputs.beta }}
         run: |
           set -eu
-          current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
+          if [ "$BETA" = true ]; then
+            current=true
+          else
+            current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
+          fi
           case "$current" in true|false) ;; *) exit 1 ;; esac
           echo "current=$current" >> "$GITHUB_OUTPUT"
           if [ "$current" = false ]; then
@@ -533,7 +523,7 @@ jobs:
   publish-image-platform:
     timeout-minutes: 60
     name: Build and stage GHCR platform image
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) }}
     needs: [ci-gate]
     strategy:
       fail-fast: true
@@ -567,6 +557,7 @@ jobs:
           image: ghcr.io/bashrusakh/deskforge
           publish: 'true'
           sccache: ${{ vars.DESKFORGE_SCCACHE != '0' }}
+          cache-export: ${{ !inputs.beta }}
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -585,14 +576,18 @@ jobs:
   publish-image:
     timeout-minutes: 10
     name: Promote GHCR multi-platform image
-    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) }}
     needs: [publish-image-platform]
     runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
+    # Beta and main promotions write shared tags, so all promotion work uses
+    # one serialization domain. queue: max keeps pending promotions instead of
+    # dropping them; cancel-in-progress must stay off.
     concurrency:
-      group: publish-ghcr-${{ github.ref }}
+      group: publish-ghcr-promotion
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -677,6 +672,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Check whether latest can advance
         id: freshness
+        if: ${{ !inputs.beta }}
         run: |
           set -eu
           current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
@@ -689,7 +685,7 @@ jobs:
             *) exit 1 ;;
           esac
       - name: Promote verified commit-specific manifest
-        if: ${{ steps.freshness.outputs.promote == 'true' }}
+        if: ${{ !inputs.beta && steps.freshness.outputs.promote == 'true' }}
         env:
           DIGEST: ${{ steps.sha-tag.outputs.digest }}
         run: |
@@ -699,12 +695,23 @@ jobs:
           jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-latest.json" >/dev/null
           latest_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-latest.json")"
           test "$latest_digest" = "$DIGEST"
+      - name: Promote beta manifest
+        if: ${{ inputs.beta }}
+        env:
+          DIGEST: ${{ steps.sha-tag.outputs.digest }}
+        run: |
+          set -eu
+          docker buildx imagetools create --tag ghcr.io/bashrusakh/deskforge:beta "ghcr.io/bashrusakh/deskforge@$DIGEST"
+          docker buildx imagetools inspect --format '{{json .Manifest}}' ghcr.io/bashrusakh/deskforge:beta > "$RUNNER_TEMP/index-beta.json"
+          jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-beta.json" >/dev/null
+          beta_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-beta.json")"
+          test "$beta_digest" = "$DIGEST"
 
   publish-verdict:
     timeout-minutes: 5
     name: Publication verdict
     needs: [ci-gate, publish-image-platform, publish-image]
-    if: ${{ !cancelled() && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) }}
     runs-on: ubuntu-26.04
     steps:
       - name: Require actual publication

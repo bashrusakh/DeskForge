@@ -96,3 +96,58 @@ Apply the tag protection described above, then approve the workflow in DeskForge
 Do not overwrite existing tags/releases; use this example only for missing refs/assets.
 
 The mirror covers the shared library, not the complete external build dependency inventory.
+
+## Git-sourced dependencies (server build)
+
+The server lockfile is the source of truth for this inventory. Count git-sourced
+packages with `grep -c 'source = "git+' server/Cargo.lock` from the repository
+root. License values come from the pinned manifests; where no license field
+is present the entry says "verify at pin". The server currently resolves six
+git-sourced packages.
+
+| Package | Version | Source (from `server/Cargo.lock`) | License (pinned manifest) | Unique patch over upstream | Consumers in tree | Registry alternative verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `async-speed-limit` | 0.3.1-1 | `git+https://github.com/open-trade/async-speed-limit#8d1851d967b1014eb263bae23053a0e513431a9f` | `MIT OR Apache-2.0` | None documented in tree (direct git dep, no rev in `server/Cargo.toml`; the lock pins the commit) | `server/src/relay_server.rs` (`use async_speed_limit::Limiter`, relay bandwidth limiting) | Unverified in tree; no patch documented, so a registry switch is not ruled out — verify crates.io availability/API at re-pin before switching |
+| `confy` | 0.4.0-2 | `git+https://github.com/rustdesk-org/confy#83db9ec19a2f97e9718aef69e4fc5611bb382479` | `MIT/X11 OR Apache-2.0` | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/config.rs` (`confy::load_path` / `store_path`) | Unverified in tree; verify at re-pin |
+| `default_net` | 0.1.0 | `git+https://github.com/rustdesk-org/default_net#78f8f70cd85151a3a2c4a3230d80d5272703c02e` | verify at pin (pinned manifest has no license field) | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/fingerprint.rs` (`default_net::get_mac()`) | Unverified in tree; verify at re-pin |
+| `machine-uid` | 0.3.0 | `git+https://github.com/rustdesk-org/machine-uid#381ff579c1dc3a6c54db9dfec47c44bcb0246542` | `MIT` | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/lib.rs` (`get_uuid()`: `machine_uid::get()`; also re-exported) | Unverified in tree; verify at re-pin |
+| `sysinfo` | 0.29.10 | `git+https://github.com/rustdesk-org/sysinfo?branch=rlim_max#90b1705d909a4902dbbbdea37ee64db17841077d` | `MIT` | Branch `rlim_max` (see `libs/hbb_common/Cargo.toml` comment referencing the upstream sysinfo issue; the pinned rev caps `RLIMIT_NOFILE` handling) | `libs/hbb_common/src/fingerprint.rs` (`sysinfo::System`); re-exported from `libs/hbb_common/src/lib.rs` | Fork branch required as pinned; registry equivalence unverified in tree |
+| `tokio-socks` | 0.5.2-3 | `git+https://github.com/rustdesk-org/tokio-socks#bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127` | `MIT` | None documented in tree (via `hbb_common`) | `libs/hbb_common/src/lib.rs` (re-export), `src/proxy.rs` (`Socks5Stream`), `src/tcp.rs`, `src/udp.rs` (`Socks5UdpFramed`), `src/socket_client.rs` | Unverified in tree; verify at re-pin |
+
+Notes:
+
+- The server uses registry `tokio-tungstenite` and its re-exported
+  `tungstenite` types. The optional client dependencies in the tracked
+  `hbb_common` copy retain the RustDesk fork for dynamic `set_config`;
+  the server does not enable that feature and does not require the fork.
+  See the [transport contract](ARCHITECTURE.md#rust-websocket-transport).
+
+- **Removed by the optimization branch:** the git-sourced `reqwest`
+  (`git+https://github.com/rustdesk-org/reqwest#9cb758c9fb2f4edc62eb790acfd45a6a3da21ed3`
+  in the pre-optimization lock) was deleted with the other unused direct
+  dependencies in `de09a83`; `reqwest` no longer appears in `server/Cargo.lock`
+  or either manifest.
+- **Kept on purpose:** the direct `openssl` dependency
+  (`server/Cargo.toml`, `features = ["vendored"]`) is not a git source and is
+  not in the table above, but it is load-bearing:
+  `cargo tree -e features -i openssl` at `f09b2be` shows the `vendored`
+  feature entering the graph only from the direct `hbbs` dependency, while
+  `native-tls` (via `tokio-native-tls` ← `hbb_common`) enables only
+  `openssl/default`. It is therefore the sole vendored-unification source
+  for the `native-tls` musl builds and must not be dropped as "unused"
+  (recorded in `33f197e`).
+- **`hbb_common` `client` feature profile (local patch, tracked copy only):**
+  `libs/hbb_common/Cargo.toml` defines a default-on `client` feature gating
+  the `websocket` module and the Linux `x11`/`users` re-exports, plus the
+  optional `tokio-tungstenite`/`tungstenite` dependencies. The server builds
+  `hbb_common` with `default-features = false` (both `[dependencies]` and
+  `[build-dependencies]` in `server/Cargo.toml`), so `x11`/`users` leave the
+  server graph entirely. This is a patch to the tracked copy recorded in
+  [`libs/hbb_common/UPSTREAM.md`](../libs/hbb_common/UPSTREAM.md); it is not
+  applied to the mirror repository.
+- The standalone `libs/hbb_common/Cargo.lock` additionally resolves the
+  `[patch.crates-io]` `webrtc`/`webrtc-util`/`webrtc-sctp` git rev
+  (`49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63`). That patch governs only
+  standalone `hbb_common` builds (comment in `libs/hbb_common/Cargo.toml`)
+  and the `webrtc` feature is off in the server build, so none of those
+  packages appear in the server inventory above.

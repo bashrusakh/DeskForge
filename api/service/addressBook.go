@@ -341,9 +341,6 @@ func (s *AddressBookService) RuleInfoById(u uint) *model.AddressBookCollectionRu
 	DB.Where("id = ?", u).First(p)
 	return p
 }
-func (s *AddressBookService) RulePersonalInfoByToIdAndCid(toid, cid uint) *model.AddressBookCollectionRule {
-	return s.RuleInfoByToIdAndCid(model.ShareAddressBookRuleTypePersonal, toid, cid)
-}
 func (s *AddressBookService) RuleInfoByToIdAndCid(t int, toid, cid uint) *model.AddressBookCollectionRule {
 	p := &model.AddressBookCollectionRule{}
 	DB.Where("type = ? and to_id = ? and collection_id = ?", t, toid, cid).First(p)
@@ -351,11 +348,6 @@ func (s *AddressBookService) RuleInfoByToIdAndCid(t int, toid, cid uint) *model.
 }
 func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) error {
 	return DB.Create(t).Error
-}
-
-func (s *AddressBookService) ListRules(page uint, size uint, f func(tx *gorm.DB)) *model.AddressBookCollectionRuleList {
-	res, _ := s.ListRulesChecked(page, size, f)
-	return res
 }
 
 func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {

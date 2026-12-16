@@ -9,6 +9,7 @@ import { remoteSession } from '../session/remote-session'
 import { createChromeActions } from '../session/session-actions'
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../session/options'
 import { parseDecodePath } from '../session/decode-path'
+import { CODEC_PREFERENCE } from '@core/webcodecs'
 import { useI18n } from '../i18n'
 
 defineProps<{ modelValue: boolean; closeOnEscape?: boolean }>()
@@ -19,6 +20,10 @@ const { t } = useI18n()
 const actions = createChromeActions(remoteSession, store)
 
 const quality = computed(() => store.settings['image-quality'] || 'balanced')
+const codecPreference = computed(() => CODEC_PREFERENCE.includes(store.settings['codec-preference'])
+  ? store.settings['codec-preference'] : 'auto')
+const webCodecsRequiresHttps = !globalThis.isSecureContext
+
 
 // Show every codec the core reports; the raw value stays available as a title
 // so an unknown future path is never silently lost.
@@ -81,6 +86,30 @@ function rendezvousHost(): string {
           <el-option :label="t('QualityBalanced')" value="balanced" />
           <el-option :label="t('QualityBest')" value="best" />
         </el-select>
+      </div>
+      <div class="settings__row">
+        <span>{{ t('CodecPreference') }}</span>
+        <el-select
+          class="settings__select"
+          :teleported="false"
+          :model-value="codecPreference"
+          :aria-label="t('CodecPreference')"
+          @change="actions.selectCodec"
+        >
+          <el-option :label="t('CodecAuto')" value="auto" />
+          <el-option v-for="codec in CODEC_PREFERENCE" :key="codec"
+            :label="codec.toUpperCase()" :value="codec" :disabled="!store.availableCodecs.includes(codec)" />
+        </el-select>
+      </div>
+      <p class="settings__help">{{ t('CodecPreferenceHelp') }}</p>
+      <p v-if="webCodecsRequiresHttps" class="settings__help">{{ t('CodecSecureContext') }}</p>
+      <div class="settings__row">
+        <span>{{ t('QualityMonitor') }}</span>
+        <el-switch
+          :model-value="store.showQualityMonitor"
+          :aria-label="t('QualityMonitor')"
+          @update:model-value="store.showQualityMonitor = $event === true"
+        />
       </div>
       <div class="settings__row">
         <span>{{ t('ShowRemoteCursor') }}</span>
@@ -162,6 +191,10 @@ function rendezvousHost(): string {
             {{ decodePathLabel || t('Unknown') }}
           </el-tag>
         </span>
+      </div>
+      <div class="settings__row">
+        <span>{{ t('IncomingCodec') }}</span>
+        <span class="settings__value">{{ store.qualityStatus?.codec.toUpperCase() || t('Unknown') }}</span>
       </div>
       <div class="settings__row">
         <span>{{ t('ApiServer') }}</span>

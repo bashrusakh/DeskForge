@@ -2549,5 +2549,8 @@
   "ProductSecretReplacement": { "One": "Enter new password" },
   "ProductSecretClear": { "One": "Clear password" },
   "ProductSecretClearConfirm": { "One": "Save an explicitly empty password? This is not a reset to the deployment value." },
-  "ProductBuilderRelayHelp": {"One":"Leave empty to use the single configured relay. For a multi-relay deployment, specify the public endpoint for generated clients."}
+  "ProductBuilderRelayHelp": {"One":"Leave empty to use the single configured relay. For a multi-relay deployment, specify the public endpoint for generated clients."},
+  "CommandRelayConfigLocked": {"One":"The relay list is managed by standalone deployment."},
+  "CommandRelayConfigUnavailable": {"One":"The configured list is unavailable. Editing is disabled to avoid replacing it with a health-filtered list."},
+  "CommandRelayConfigUnconfirmed": {"One":"Saved command sent, but the live configuration could not be confirmed. Refresh before retrying."}
 }

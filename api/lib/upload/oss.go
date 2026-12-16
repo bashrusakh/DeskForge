@@ -33,18 +33,11 @@ type Oss struct {
 }
 
 const (
-	base64Table                 = "1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
 	ossCallbackPublicKeyHost    = "gosspublic.alicdn.com"
 	ossCallbackPublicKeyPath    = "/callback_pub_key_v1.pem"
 	ossCallbackPublicKeyURL     = "https://gosspublic.alicdn.com/callback_pub_key_v1.pem"
 	ossCallbackPublicKeyMaxSize = 16 * 1024
 )
-
-var coder = base64.NewEncoding(base64Table)
-
-func base64Encode(src []byte) []byte {
-	return []byte(coder.EncodeToString(src))
-}
 
 func get_gmt_iso8601(expire_end int64) string {
 	var tokenExpire = time.Unix(expire_end, 0).UTC().Format("2006-01-02T15:04:05Z")
