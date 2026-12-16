@@ -2,7 +2,8 @@
   <el-card class="simple-card" shadow="never">
     <template #header>
       <div class="card-header">
-        <span>USAGE</span>
+        <span class="card-title">{{ T('CommandUsage') }}</span>
+        <span class="card-tech">USAGE</span>
       </div>
     </template>
     <el-form :disabled="!canSend">
@@ -70,8 +71,3 @@
 
 
 </script>
-<style scoped lang="scss">
-.simple-card{
-  width: 500px;
-}
-</style>

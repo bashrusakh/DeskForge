@@ -2046,10 +2046,13 @@
     "One": "此 ID 服务器未声明支持 must-login。"
   },
   "CommandBlocklist": {
-    "One": "阻止 IP (BLOCK_LIST)"
+    "One": "阻止 IP"
   },
   "CommandBlacklist": {
-    "One": "限速 IP (BLACK_LIST)"
+    "One": "限速 IP"
+  },
+  "CommandUsage": {
+    "One": "使用情况"
   },
   "CommandBlocklistHelp": {
     "One": "拒绝这些 IP 的中继连接。"
@@ -2070,19 +2073,19 @@
     "One": "删除 {list} 中的所有条目？"
   },
   "CommandRelayServers": {
-    "One": "中继服务器 (RELAY_SERVERS)"
+    "One": "中继服务器"
   },
   "CommandRelayServersHelp": {
     "One": "ID 服务器公布的中继服务器地址。"
   },
   "CommandMustLogin": {
-    "One": "必须登录 (MUST_LOGIN)"
+    "One": "必须登录"
   },
   "CommandMustLoginHelp": {
     "One": "连接前要求客户端登录。"
   },
   "CommandAlwaysRelay": {
-    "One": "始终使用中继 (ALWAYS_USE_RELAY)"
+    "One": "始终使用中继"
   },
   "CommandAlwaysRelayHelp": {
     "One": "使用中继连接而非直连。"

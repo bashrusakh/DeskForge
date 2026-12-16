@@ -2077,10 +2077,13 @@
     "One": "ID-сервер не объявляет поддержку must-login."
   },
   "CommandBlocklist": {
-    "One": "Блокировка IP (BLOCK_LIST)"
+    "One": "Блокировка IP"
   },
   "CommandBlacklist": {
-    "One": "Ограничение скорости IP (BLACK_LIST)"
+    "One": "Ограничение скорости IP"
+  },
+  "CommandUsage": {
+    "One": "Использование"
   },
   "CommandBlocklistHelp": {
     "One": "Запрещает подключения через relay с этих IP."
@@ -2101,19 +2104,19 @@
     "One": "Удалить все записи из списка «{list}»?"
   },
   "CommandRelayServers": {
-    "One": "Серверы ретрансляции (RELAY_SERVERS)"
+    "One": "Серверы ретрансляции"
   },
   "CommandRelayServersHelp": {
     "One": "Адреса relay-серверов, сообщаемые ID-сервером."
   },
   "CommandMustLogin": {
-    "One": "Обязательный вход (MUST_LOGIN)"
+    "One": "Обязательный вход"
   },
   "CommandMustLoginHelp": {
     "One": "Требовать вход в учётную запись перед подключением."
   },
   "CommandAlwaysRelay": {
-    "One": "Всегда через relay (ALWAYS_USE_RELAY)"
+    "One": "Всегда через relay"
   },
   "CommandAlwaysRelayHelp": {
     "One": "Использовать ретрансляцию вместо прямого подключения."

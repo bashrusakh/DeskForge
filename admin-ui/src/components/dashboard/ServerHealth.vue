@@ -2,47 +2,37 @@
   <div class="server-health">
     <div class="section-label">{{ T('DashboardServerHealth') }}</div>
 
-    <div class="health-grid">
-      <div class="card status-card">
-        <div class="card-body">
-          <div class="status-left">
-            <connection-pulse :status="probeStatus(idOnline)" />
-            <div class="status-info">
-              <div class="status-title">{{ T('CommandIdServer') }}</div>
-              <div class="status-addr">{{ T('LocalControlPort') }}: {{ idPort ?? '—' }}</div>
-            </div>
-          </div>
-          <span class="status-badge" :class="probeStatus(idOnline)">{{ T(probeLabel(idOnline)) }}</span>
-        </div>
+    <div class="health-row">
+      <div class="health-chip status-card">
+        <connection-pulse :status="probeStatus(idOnline)" />
+        <span class="status-title">{{ T('CommandIdServer') }}:</span>
+        <span class="status-addr" :title="T('LocalControlPort') + ': ' + (idPort ?? '—')" :aria-label="T('LocalControlPort') + ': ' + (idPort ?? '—')">{{ idPort ?? '—' }}</span>
+        <span class="status-badge" :class="probeStatus(idOnline)">{{ T(probeLabel(idOnline)) }}</span>
       </div>
-      <div class="card status-card">
-        <div class="card-body">
-          <div class="status-left">
-            <connection-pulse :status="probeStatus(relayOnline)" />
-            <div class="status-info">
-              <div class="status-title">{{ T('RelayServer') }}</div>
-              <div class="status-addr">{{ T('LocalControlPort') }}: {{ relayPort ?? '—' }}</div>
-            </div>
-          </div>
-          <span class="status-badge" :class="probeStatus(relayOnline)">{{ T(probeLabel(relayOnline)) }}</span>
-        </div>
+      <div class="health-chip status-card">
+        <connection-pulse :status="probeStatus(relayOnline)" />
+        <span class="status-title">{{ T('RelayServer') }}:</span>
+        <span class="status-addr" :title="T('LocalControlPort') + ': ' + (relayPort ?? '—')" :aria-label="T('LocalControlPort') + ': ' + (relayPort ?? '—')">{{ relayPort ?? '—' }}</span>
+        <span class="status-badge" :class="probeStatus(relayOnline)">{{ T(probeLabel(relayOnline)) }}</span>
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-header">
-        <span>{{ T('DashboardRelayActivity') }}</span>
-        <span class="pulse-label error" v-if="error">
-          <span class="pulse-dot-sm error"></span>
-          {{ T('FailedToLoad') }}
-        </span>
-        <span class="pulse-label" v-else-if="!hasSettled">{{ T('DashboardLoading') }}</span>
-        <span class="pulse-label" v-else>
-          <span class="pulse-dot-sm"></span>
-          {{ T('DashboardRefreshCadence', { seconds: 15 }) }}
-        </span>
-      </div>
-      <div class="card-body">
+    <div class="health-columns">
+      <el-card shadow="never" class="health-card">
+        <template #header>
+          <div class="card-header">
+            <span class="card-title">{{ T('DashboardRelayActivity') }}</span>
+            <span class="pulse-label error" v-if="error">
+              <span class="pulse-dot-sm error"></span>
+              {{ T('FailedToLoad') }}
+            </span>
+            <span class="pulse-label" v-else-if="!hasSettled">{{ T('DashboardLoading') }}</span>
+            <span class="pulse-label" v-else>
+              <span class="pulse-dot-sm"></span>
+              {{ T('DashboardRefreshCadence', { seconds: 15 }) }}
+            </span>
+          </div>
+        </template>
         <div class="sessions-bw-row">
           <div>
             <div class="stat-label-sm">{{ T('DashboardActiveSessions') }}</div>
@@ -102,20 +92,23 @@
         <div v-else class="top-connections-empty">
           {{ T('DashboardNoConnections') }}
         </div>
-      </div>
-      <div class="card-footer">
-        <div class="timer">
-          <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 3"/></svg>
-          <span>{{ T('DashboardSeconds', { seconds: countdown }) }}</span>
-        </div>
-        <div class="footer-actions">
-          <router-link to="/admin/server/cmd" class="btn-link">{{ T('DashboardRelayControls') }}</router-link>
-          <button class="btn" :disabled="loading" @click="refreshNow">
-            <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 4v6h6M19 16v-6h-6"/><path d="M17.2 6.8a8 8 0 00-14.4 0M2.8 13.2a8 8 0 0014.4 0"/></svg>
-            {{ T('Refresh') }}
-          </button>
-        </div>
-      </div>
+        <template #footer>
+          <div class="card-footer">
+            <div class="timer">
+              <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 3"/></svg>
+              <span>{{ T('DashboardSeconds', { seconds: countdown }) }}</span>
+            </div>
+            <div class="footer-actions">
+              <router-link to="/admin/server/cmd" class="btn-link">{{ T('DashboardRelayControls') }}</router-link>
+              <button class="btn" :disabled="loading" @click="refreshNow">
+                <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 4v6h6M19 16v-6h-6"/><path d="M17.2 6.8a8 8 0 00-14.4 0M2.8 13.2a8 8 0 0014.4 0"/></svg>
+                {{ T('Refresh') }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </el-card>
+      <slot name="aside" />
     </div>
   </div>
 </template>
@@ -268,103 +261,62 @@ export default defineComponent({
 <style scoped lang="scss">
 .server-health {
   margin-bottom: 20px;
+  min-width: 0;
 }
 
 .section-label {
+  margin-bottom: 8px;
+  color: var(--color-muted);
   font-size: var(--font-size-secondary);
   font-weight: 600;
   line-height: var(--line-height-secondary);
-  color: var(--color-muted);
+}
+
+.health-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 12px;
 }
 
-.health-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.card {
-  background: var(--color-surface);
+.health-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 10px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--color-border);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.card-body {
-  padding: 18px;
-}
-
-.card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 18px;
-  border-top: 1px solid var(--color-border);
-  background: var(--color-bg);
+  border-radius: 999px;
+  background: var(--color-surface);
   font-size: 12px;
-  color: var(--color-muted);
-}
-
-.footer-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.timer {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.status-card .card-body {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 20px;
-  gap: 12px;
-  flex: 1;
-}
-
-.status-left {
-  display: flex;
-  align-items: center;
-  gap: 14px;
 }
 
 .status-title {
+  flex: 0 0 auto;
+  color: var(--color-text);
   font-size: 12px;
-  color: var(--color-muted);
-  font-weight: 500;
-  letter-spacing: .02em;
-  margin-bottom: 2px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .status-addr {
-  font-size: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--color-text);
+  font-size: 12px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .status-badge {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 999px;
-  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .status-badge.unknown {
@@ -382,6 +334,78 @@ export default defineComponent({
   color: var(--color-danger);
 }
 
+.health-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.health-card {
+  --el-card-padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+
+  :deep(.el-card__header) {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  :deep(.el-card__body) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    padding: 14px 16px;
+  }
+
+  :deep(.el-card__footer) {
+    padding: 10px 16px;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-bg);
+  }
+}
+
+.card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.card-title {
+  font-weight: 600;
+}
+
+.card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.footer-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.timer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .sessions-bw-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -396,12 +420,12 @@ export default defineComponent({
 }
 
 .big-number {
-  font-size: 36px;
+  margin-top: 4px;
+  color: var(--color-primary);
+  font-size: 32px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: -.04em;
-  margin-top: 4px;
-  color: var(--color-primary);
 }
 
 .bw-list {
@@ -414,14 +438,15 @@ export default defineComponent({
 .bw-label {
   display: flex;
   justify-content: space-between;
-  font-size: 12px;
+  gap: 8px;
   margin-bottom: 4px;
+  font-size: 12px;
 }
 
 .bw-label span:first-child {
-  font-weight: 600;
-  font-size: 11px;
   color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .bw-label span:last-child {
@@ -446,15 +471,15 @@ export default defineComponent({
 .bw-single { background: var(--color-warning); }
 
 .bw-footnote {
+  margin-top: 2px;
+  color: var(--color-muted);
   font-size: var(--font-size-secondary);
   line-height: var(--line-height-secondary);
-  color: var(--color-muted);
-  margin-top: 2px;
 }
 
 .top-connections {
-  margin-top: 16px;
-  padding-top: 14px;
+  margin-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--color-border);
 }
 
@@ -462,6 +487,7 @@ export default defineComponent({
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 4px;
 }
 
@@ -471,8 +497,8 @@ export default defineComponent({
 }
 
 .top-connections-empty {
-  margin-top: 16px;
-  padding-top: 14px;
+  margin-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--color-border);
   text-align: center;
   color: var(--color-muted);
@@ -597,12 +623,18 @@ export default defineComponent({
 }
 
 @media (max-width: 1024px) {
-  .health-grid {
-    grid-template-columns: 1fr;
+  .health-columns {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sessions-bw-row {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .health-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>
