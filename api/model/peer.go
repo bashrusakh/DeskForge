@@ -38,8 +38,13 @@ type Peer struct {
 	// Presence is the computed presence state of this row at the list
 	// snapshot. It is not persisted; see the PeerPresence* values.
 	Presence string `json:"presence,omitempty" gorm:"-"`
-	GroupId  uint   `json:"group_id"  gorm:"default:0;not null;index"`
-	Alias    string `json:"alias" gorm:"default:'';not null;index"`
+	// PresenceSnapshotAt is the singleton HBBS snapshot time used to compute
+	// Presence. It is not persisted and is set by single-row responses (the
+	// admin detail endpoint); list responses report the snapshot once at the
+	// list level instead.
+	PresenceSnapshotAt int64  `json:"presence_snapshot_at,omitempty" gorm:"-"`
+	GroupId            uint   `json:"group_id"  gorm:"default:0;not null;index"`
+	Alias              string `json:"alias" gorm:"default:'';not null;index"`
 
 	// Guid is the derived HBBS registration GUID in canonical 32-character
 	// lower-case hex. It stays NULL until the projection reconciles the row.

@@ -93,14 +93,41 @@ func TestPeerAdminRequestsCannotWriteProjectionFields(t *testing.T) {
 		t.Fatalf("admin update wrote projection fields: %+v", updated)
 	}
 
+	// The create route is now an update-only import alias: it resolves an
+	// existing HBBS registration and writes metadata, never the forged
+	// projection fields and never a new HBBS registration or device identity
+	// (the registration's derived projection row may be created).
+	registration := service.PeerRegistration{
+		Guid: strings.Repeat("c", 32), Id: "456", Uuid: strings.Repeat("d", 32),
+	}
+	service.AllService.PeerService.ClaimLookup = &adminPeerLookup{
+		registrations: map[string]service.PeerRegistration{"456": registration},
+	}
 	call(t, (&Peer{}).Create, fmt.Sprintf(`{"id":"456","uuid":"other-uuid",%s}`, forged))
-	var created model.Peer
-	if err := db.Where("id = ?", "456").First(&created).Error; err != nil {
+	var imported model.Peer
+	if err := db.Where("id = ?", "456").First(&imported).Error; err != nil {
 		t.Fatal(err)
 	}
-	if created.Guid != nil || created.MatchState != model.PeerMatchStateUnreconciled ||
-		created.QuarantineReason != "" || created.AssignmentState != model.PeerAssignmentStateNone {
-		t.Fatalf("admin create wrote projection fields: %+v", created)
+	if imported.Guid == nil || *imported.Guid != registration.Guid ||
+		imported.MatchState != model.PeerMatchStateMatched || imported.QuarantineReason != "" ||
+		imported.AssignmentState != model.PeerAssignmentStateNone ||
+		imported.Uuid == "other-uuid" {
+		t.Fatalf("admin create alias wrote payload fields: %+v", imported)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"id":"789","alias":"lost"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	(&Peer{}).Create(c)
+	var failed struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &failed); err != nil || failed.Code == 0 {
+		t.Fatalf("unknown id create = %s (%v), want the error envelope", w.Body.String(), err)
+	}
+	var unknown int64
+	if err := db.Model(&model.Peer{}).Where("id = ?", "789").Count(&unknown).Error; err != nil || unknown != 0 {
+		t.Fatalf("unknown id inserted %d row(s), %v", unknown, err)
 	}
 }
 

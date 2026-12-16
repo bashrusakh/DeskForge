@@ -109,6 +109,16 @@ func (c *ServerAuditContext) Reason(reason string) {
 	c.fields = append(c.fields, "reason="+reason)
 }
 
+// Ids appends one identifier transition as key=before->after. Both values are
+// typed server identifiers (row or account ids), never free text.
+func (c *ServerAuditContext) Ids(key string, before, after uint) {
+	if c == nil {
+		return
+	}
+	c.fields = append(c.fields,
+		key+"="+strconv.FormatUint(uint64(before), 10)+"->"+strconv.FormatUint(uint64(after), 10))
+}
+
 // String joins the fields and stops at the Context column bound. Every field is
 // short and server-built, so the bound only guards future callers and never
 // splits a field.

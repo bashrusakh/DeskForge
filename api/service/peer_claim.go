@@ -11,9 +11,9 @@ import (
 )
 
 // PeerClaimLookup is the HBBS point-read seam used by the pre-login device
-// claim resolver. ServerCmdRegistrationSource implements it over the typed
-// loopback command client; unit tests substitute a fake so they never need a
-// real HBBS process.
+// claim resolver and the admin registration import. ServerCmdRegistrationSource
+// implements it over the typed loopback command client; unit tests substitute a
+// fake so they never need a real HBBS process.
 type PeerClaimLookup interface {
 	GetRegistrationById(id string) (*PeerRegistration, error)
 }

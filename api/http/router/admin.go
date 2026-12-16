@@ -174,6 +174,8 @@ func PeerBind(rg *gin.RouterGroup) {
 		aR.GET("/detail/:id", cont.Detail)
 		aR.POST("/create", cont.Create)
 		aR.POST("/update", cont.Update)
+		aR.POST("/assign", cont.Assign)
+		aR.POST("/import", cont.Import)
 		aR.POST("/status", cont.Status)
 		aR.POST("/delete", cont.Delete)
 		aR.POST("/batchDelete", cont.BatchDelete)

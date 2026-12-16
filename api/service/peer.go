@@ -10,8 +10,8 @@ import (
 
 type PeerService struct {
 	// ClaimLookup is the HBBS point-read seam for the pre-login device claim
-	// resolver. It is nil in production, where the local loopback command
-	// client is used; tests inject a fake.
+	// resolver and the admin registration import. It is nil in production,
+	// where the local loopback command client is used; tests inject a fake.
 	ClaimLookup PeerClaimLookup
 	// Lifecycle is the HBBS device lifecycle command seam (status, delete and
 	// read-back). It is nil in production, where the local loopback command
