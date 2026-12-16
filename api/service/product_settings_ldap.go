@@ -71,7 +71,7 @@ func validateProductLDAP(cfg config.Ldap, sources map[string]string) error {
 	if err := endpoint(false, "ldaps")(cfg.Url); err != nil {
 		return errors.New("UI-managed LDAP requires an ldaps:// endpoint")
 	}
-	if (cfg.TlsSkipVerify != nil && *cfg.TlsSkipVerify) || (cfg.TlsSkipVerify == nil && !cfg.TlsVerify) {
+	if cfg.SkipTLSVerification() {
 		return errors.New("UI-managed LDAP requires TLS certificate verification")
 	}
 	if cfg.BaseDn == "" && cfg.User.BaseDn == "" { return errors.New("LDAP requires a search base DN") }

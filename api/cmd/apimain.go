@@ -252,7 +252,21 @@ var prepareNativeCmd = &cobra.Command{
 	Use:   "prepare-native",
 	Short: "Prepare the API database before native services start",
 	Args:  cobra.NoArgs,
-	Run:   func(cmd *cobra.Command, args []string) {},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return global.Config.Rustdesk.RequirePublicKey()
+	},
+}
+
+// Check only deployment configuration before generating a first native keypair.
+// No database or application initialization belongs in this preflight.
+var checkKeyGenerationCmd = &cobra.Command{
+	Use: "check-key-generation",
+	Hidden: true,
+	Args: cobra.NoArgs,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error { return nil },
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return config.CheckKeyGeneration(global.ConfigPath)
+	},
 }
 
 var exportNativeStateCmd = &cobra.Command{
@@ -266,11 +280,13 @@ var exportNativeStateCmd = &cobra.Command{
 
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd, checkKeyGenerationCmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		global.Logger.Error(err)
+		if global.Logger != nil {
+			global.Logger.Error(err)
+		}
 		os.Exit(1)
 	}
 }

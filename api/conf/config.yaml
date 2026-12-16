@@ -56,7 +56,6 @@ rustdesk:
   public-id-server: ""
   public-relay-server: ""
   public-api-server: ""
-  key: ""
   key-file: "/data/id_ed25519.pub" # current contract: hbbs-generated public key file
   personal: 1
   ws-host: ""  # public WebSocket host, e.g. wss://192.168.1.3:4443
@@ -74,7 +73,7 @@ ldap:
   enable: false
   url: "ldap://ldap.example.com:389"
   tls-ca-file: ""
-  tls-skip-verify: false  # preferred; deprecated tls-verify is still read for backward compat
+  tls-skip-verify: false  # verify LDAP server certificates
   base-dn: "dc=example,dc=com"
   bind-dn: "cn=admin,dc=example,dc=com"
   bind-password: "password"

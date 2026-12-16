@@ -499,7 +499,9 @@ during upgrades.
   longer advertised in the environment template.
 - `RUSTDESK_API_RUSTDESK_KEY_FILE` is the API public-key file setting; the older
   `RUSTDESK_API_KEY_FILE` spelling was not read by Viper. The default remains
-  `/data/id_ed25519.pub`.
+  `/data/id_ed25519.pub`. The API validates the native padded-base64 public key
+  before using it. See [retired configuration](#retired-configuration) before
+  upgrading an installation with a raw key override.
 - Configure OAuth/OIDC providers in the admin panel. The historical
   `RUSTDESK_API_OAUTH_*` environment entries are not supported.
 - Redis/cache environment settings were not loaded by the bundled YAML
@@ -514,3 +516,35 @@ during upgrades.
   values. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` also supplies the public HTTP(S)
   origin used by the build runner to fetch branding assets; it must be reachable by that
   runner and has no operational-address fallback.
+
+### Retired configuration
+
+Before upgrading, keep the existing native private/public keypair and the
+deployment configuration backed up.
+
+| Retired input | Supported replacement | Upgrade behavior |
+| --- | --- | --- |
+| `rustdesk.key` / `RUSTDESK_API_RUSTDESK_KEY` | `rustdesk.key-file` / `RUSTDESK_API_RUSTDESK_KEY_FILE` | A nonempty legacy value is accepted only as a continuity check against the validated file, never as the effective key. |
+| `ldap.tls-verify` / `RUSTDESK_API_LDAP_TLS_VERIFY` | `ldap.tls-skip-verify` / `RUSTDESK_API_LDAP_TLS_SKIP_VERIFY` | If the preferred setting is absent, invert the explicit legacy boolean at startup; remove the old input after conversion. |
+| `gin.admin-addr` / `RUSTDESK_API_GIN_ADMIN_ADDR` | `gin.api-addr` for the shared HTTP listener | The old field was unused; remove it from custom configuration. |
+
+For a bundled deployment, compare the old raw public key with the existing
+`data/server/id_ed25519.pub`; restore the original **pair** if needed. Do not
+generate a replacement pair or copy a public key over a different private key.
+If the API is supervised separately, configure the path to the authoritative
+public-key file supplied by the actual native server. Once the file and
+legacy value agree, remove the raw input from YAML and/or the environment.
+A mismatch, malformed value or unreadable file blocks startup when a raw
+value remains. A missing native pair with a legacy raw value blocks fresh
+key generation. No migration writes key material.
+
+For LDAP, preserve the effective trust policy explicitly: old
+`tls-verify: true` becomes `tls-skip-verify: false`; old
+`tls-verify: false` becomes `tls-skip-verify: true` only if you deliberately
+accept unverified TLS. The preferred option retains precedence when both
+names are present; environment values override YAML for the same name.
+Remove the old setting after conversion. If neither is set, certificates
+are now verified (older custom YAML could implicitly skip verification).
+Install the correct CA or configure `ldap.tls-ca-file` rather than disabling
+verification. UI-managed enabled LDAP continues to require verified LDAPS;
+the host trust policy is not persisted in product settings.

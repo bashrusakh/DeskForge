@@ -16,6 +16,9 @@ cleanup() {
     docker rm -fv "$container" >/dev/null 2>&1 || true
   done
   rm -f .env
+  if [[ -n "${key_guard_data:-}" ]]; then
+    rm -rf -- "$key_guard_data"
+  fi
 }
 trap cleanup EXIT
 cp .env.example .env
@@ -47,6 +50,24 @@ wait_healthy() {
 
 wait_healthy "$proxy" reverse-proxy
 wait_healthy "$standalone" standalone
+
+# A legacy public-key override is not permission to generate a new identity.
+# Use isolated storage to verify that startup fails before creating either key.
+key_guard_data=$(mktemp -d)
+rejected="$(docker create --network none \
+  -e RUSTDESK_API_RUSTDESK_KEY=5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM= \
+  --mount "type=bind,source=$key_guard_data,target=/data" "$image")"
+containers+=("$rejected")
+docker start "$rejected" >/dev/null
+for attempt in $(seq 1 30); do
+  [[ "$(docker inspect --format '{{.State.Running}}' "$rejected")" == false ]] && break
+  sleep 1
+done
+test "$(docker inspect --format '{{.State.Running}}' "$rejected")" = false
+docker logs "$rejected" 2>&1 | grep -q 'refusing to generate a new identity'
+test ! -e "$key_guard_data/id_ed25519"
+test ! -e "$key_guard_data/id_ed25519.pub"
+rmdir "$key_guard_data"
 docker exec "$proxy" sh -ec '
   test "$(curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:21114/admin/)" = 200
   for prefix in swagger admin/swagger; do
