@@ -2,8 +2,7 @@
 
 Vue 3 + Pinia + Element Plus (on-demand subset) admin-less web client, built by
 Vite and served by the Go API under `/webclient/ui/`; `/webclient/` redirects
-there. It replaced the legacy Flutter/Dart page; this document records the
-current deployment layout and the optional full-root swap.
+there.
 
 The RustDesk-compatible core stays in `../api/resources/web/js/src` and is
 imported through the `@core` alias. Nothing in this package re-implements the
@@ -122,27 +121,6 @@ The shared media/worker files stay at the web root next to the UI directory:
 `document.baseURI`). `vite.config.ts` keeps `base: '/webclient/ui/'` and builds
 into `../api/resources/web/ui` (gitignored).
 
-Applied with the Vue client swap:
-
-- The Dart page assets are deleted: `main.dart.js`, `auth.js`, the old
-  `index.html`, `manifest.json`, `icons/`, `assets/`, `version.json`,
-  `favicon.svg`, and the compiled `js/dist/` bundle. The browser MFA harness is
-  gone too (login/MFA lives in `src/api/account-login.ts`).
-- Docker builds this package in the `web-client-ui-builder` stage and copies
-  the output to `/app/resources/web/ui/`.
-- `CONTRIBUTING.md` and `docs/DEPLOYMENT.md` describe the same layout.
-
-### Optional: future full-root swap
-
-Not applied. Serving the UI directly at `/webclient/` instead of
-`/webclient/ui/` would additionally need:
-
-- `base: '/webclient/'` and `build.outDir: '../api/resources/web'` in
-  `vite.config.ts` - with `emptyOutDir: false` (or a staging directory), since
-  the new outDir contains the core source tree and shared media files.
-- `.gitignore` updates for the new generated entry points, and removal of the
-  Go redirect.
-- A cache-policy decision for `index.html` and the hashed assets; `StaticFS`
-  currently sets no explicit `Cache-Control`.
-- Browser verification that no legacy service worker or caches remain, plus
-  the full connect/login/MFA/guest-share/chat/settings/fullscreen checklist.
+Docker builds this package in the `web-client-ui-builder` stage and copies its
+output to `/app/resources/web/ui/`. See [Deployment](../docs/DEPLOYMENT.md#web-client)
+for the operator configuration.

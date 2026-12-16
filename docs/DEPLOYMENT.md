@@ -4,266 +4,188 @@ Variable defaults are in [`.env.example`](../.env.example).
 
 ## Fresh install
 
-Install Docker Engine with Compose v2 and `curl`. Run the installer from the
-[README](../README.md#quick-start) with access to Docker and permission to create
-missing files in the chosen directory. Use sudo if needed. The default is
-`/opt/stacks/deskforge/`; override with an absolute `DESKFORGE_INSTALL_DIR`,
-for example `... | sudo DESKFORGE_INSTALL_DIR=/srv/deskforge sh`.
+Run the [installer](../README.md#quick-start) with Docker access. It creates
+missing files in `/opt/stacks/deskforge` (override with `DESKFORGE_INSTALL_DIR`),
+generates independent JWT and secret-encryption keys, and starts the published image.
+Existing configuration and permissions are preserved. Fresh installs enable the
+WebSocket gateway and administrator 2FA.
 
-The installer creates missing configuration files, generates independent unique
-JWT and secret-encryption keys for a fresh `.env` (mode `600`), enables mandatory
-administrator 2FA and the same-origin WebSocket gateway by default, validates Compose,
-pulls the image and starts the service.
-To opt out on a fresh install, pass `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false`
-to the installer, or set it to false in `.env` and recreate the container.
-It never rewrites existing Compose or `.env` files or changes their permissions.
-If an existing `.env` has no usable JWT, set `RUSTDESK_API_JWT_KEY` manually
-(for example, generate a key with `openssl rand -hex 32`) before retrying.
-If persistent data exists but `.env` is missing, restore the original configuration
-and keys; the installer refuses to invent replacement keys. Back up both keys.
-Custom Compose environment overrides are managed by the administrator.
-
-Edit configuration and restart with (prefix with `sudo` when the files are root-owned):
-
-```bash
-sudoedit /opt/stacks/deskforge/.env
-sudo sh -c 'cd /opt/stacks/deskforge && docker compose up -d'
-```
-
-Set remote `RUSTDESK_API_RUSTDESK_*` addresses in `.env` to values clients can reach;
-`RELAY` may remain blank or name the externally reachable relay. Use `https://`/`wss://`
-only when TLS is configured. Keep the existing JWT on subsequent deployments.
-Persistent directories are `data/server` (`/data`),
-`data/api` (`/app/data`), and `data/uploads` (`/app/resources/public/upload`). Admin panel:
-`http://<host>:21114/admin/`, login `admin`. The generated password is printed once in
-the container log; retrieve it without exposing other log lines:
+The default admin panel is `http://<host>:21114/admin/`. Sign in as `admin`
+using the generated password from the container log:
 
 ```bash
 sudo docker compose --project-directory /opt/stacks/deskforge logs | grep "Admin Password"
 ```
 
-Configure RustDesk clients with ID server `<host>:21116` and relay `<host>:21117`;
-the API is `http://<host>:21114`. Set the client's key to the public key in
-`/opt/stacks/deskforge/data/server/id_ed25519.pub` (read with
-`sudo cat /opt/stacks/deskforge/data/server/id_ed25519.pub`). Published host ports are
-defined in the root [`compose.yaml`](../compose.yaml); allow the required TCP/UDP ports
-through the host firewall and any upstream firewall. The default publishes TCP 21114,
-21115–21117 and UDP 21116. TCP 21118/21119 are internal ID/relay WebSocket ports
-in the fresh-install gateway configuration. See [WebSocket gateway](#websocket-gateway)
-for direct WebSocket access and migration of existing deployments.
+Configure HTTPS before entering credentials remotely.
 
-Keep the deployment directory and `.env` accessible only to trusted administrators.
-Docker access is root-equivalent for a standard rootful daemon. New deployment and data
-directories use mode `770`, Compose `640`, and `.env` `600`. With sudo, new files
-and directories belong to the invoking user and group. Existing permissions and ownership
-are unchanged.
+### Manual setup
 
-## Web client
+For a fresh deployment without the installer, download
+[`compose.yaml`](../compose.yaml) and [`.env.example`](../.env.example) into a
+private directory, naming the latter `.env`. Set independent random values
+for `RUSTDESK_API_JWT_KEY` and `SECRET_ENCRYPTION_KEY` (run
+`openssl rand -hex 32` separately for each) and restrict `.env` to mode 600.
+For standard installation, start with `docker compose up -d`. For migration or
+standalone HTTPS, complete the respective setup below before the first start.
 
-The built-in web client is enabled by default (`app.web-client: 1` in the
-bundled API configuration). Both standard and standalone Compose deployments
-inherit this default unless `.env` overrides it.
+If restoring an existing deployment, restore its original keys and configuration
+rather than generating replacements. The installer refuses to start with existing
+`data/` but no `.env`.
 
-Open `/webclient/` on the public API origin: it redirects to the Vue web
-client at `/webclient/ui/`. To disable browser-based remote sessions, set
-`RUSTDESK_API_APP_WEB_CLIENT=0` in `.env`; set it to `1` to re-enable them.
-Apply the change from the deployment directory:
+### Configuration and network
+
+Edit `.env` and apply changes from the deployment directory:
 
 ```bash
 docker compose up -d
 ```
 
-For standalone HTTPS, use `docker compose -f compose.standalone.yaml up -d`
-instead. Compose recreates the container when its environment changes; a simple
-container restart does not reload `.env`. The admin UI reports the server's
-current web client availability. Disabling the web client does not disable the
-native client API or the ID/relay services. Browser connectivity also requires
-reachable WebSocket endpoints; see [WebSocket gateway](#websocket-gateway).
+Use sudo if required. A container restart does not reload environment changes.
+For standalone deployments, add `-f compose.standalone.yaml` to Compose commands.
+
+Set `RUSTDESK_API_RUSTDESK_*` addresses to client-reachable endpoints.
+`RELAY` can be empty or specify the externally reachable relay.
+
+| Purpose | Default endpoint |
+| --- | --- |
+| API / admin / browser gateway | TCP 21114 |
+| NAT test | TCP 21115 |
+| ID server | TCP/UDP 21116 |
+| Relay | TCP 21117 |
+
+Open required ports at the host and upstream firewall. The standard Compose
+keeps WS 21118/21119 internal; see [WebSocket gateway](#websocket-gateway).
+Configure native clients with the ID and relay endpoints, public API URL and the
+public key in `data/server/id_ed25519.pub`.
+
+Persistent storage: `data/server`, `data/api`, `data/uploads`, and the named
+`rdgen-data` volume. Keep the directory, keys and Docker access private.
+The installer creates directories with mode 770, Compose with 640, and
+`.env` with 600; when using sudo, new files belong to the invoking user/group.
+
+## Web client
+
+Open `/webclient/` on the public API origin. The web client is enabled by default.
+Set `RUSTDESK_API_APP_WEB_CLIENT=0` to disable browser sessions and gateway routes;
+set it to `1` to restore them. Apply as described under
+[Configuration and network](#configuration-and-network). Native clients remain available.
 
 ## WebSocket gateway
 
-Fresh installations set `DESKFORGE_WS_PROXY=1` in `.env`. The built-in web
-client uses the same origin as the web UI: `/ws/id` → local HBBS (21118)
-and `/ws/relay` → local HBBR (21119). It uses WS over HTTP or WSS over HTTPS;
-the gateway does not provide TLS by itself. Native TCP/UDP ports are unchanged.
-The gateway routes are available only when the built-in web client is enabled.
+Fresh installs use `DESKFORGE_WS_PROXY=1`: the web client connects to
+`/ws/id` (local HBBS 21118) and `/ws/relay` (local HBBR 21119) on its own origin.
+HTTP uses WS; HTTPS uses WSS. Native TCP/UDP ports are unchanged.
 
 ### External reverse proxy
 
-For a single-node deployment, leave `DESKFORGE_DOMAIN` unset and use the gateway.
-Forward the entire public host, including `/ws/id` and `/ws/relay` with WebSocket
-upgrades, to HTTP 21114. The proxy must preserve the original `Host` header:
-the gateway rejects a mismatching `Origin` host with HTTP 403. Set
-`RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR so client IPs
-are preserved. Restrict direct access to backend HTTP/WS ports; do not apply
-interactive web-login middleware to protocol WebSocket routes.
+Leave `DESKFORGE_DOMAIN` unset. Terminate TLS at the proxy and forward the
+entire host to HTTP 21114, including WebSocket upgrades. Preserve the original
+`Host` header; a mismatching `Origin` host is rejected with HTTP 403.
+Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR.
+Restrict backend access and keep interactive web-login middleware off the
+protocol WebSocket routes.
 
 ### Direct WebSocket endpoints
 
-For distributed ID/relay servers or dedicated WSS endpoints, leave
-`DESKFORGE_DOMAIN` unset and set `DESKFORGE_WS_PROXY=0`. The gateway targets only
-local HBBS/HBBR. If the local WS endpoints need direct host access, add the
-following entries under the service's existing `ports` in `compose.yaml`:
+For distributed HBBS/HBBR or dedicated WSS endpoints, set
+`DESKFORGE_WS_PROXY=0` and leave `DESKFORGE_DOMAIN` unset. The gateway supports
+only local HBBS/HBBR. If direct access to local WS is required, add to the
+service's existing `ports`:
 
 ```yaml
       - 21118:21118
       - 21119:21119
 ```
 
-For HTTPS, terminate TLS in front of both WS endpoints (do not expose plaintext
-on the public WSS listener). In direct mode the browser derives endpoints from
-the configured server host and ports (default ID WS 21118, relay WS 21119).
-An HTTPS page connects using WSS; plaintext HBBS/HBBR cannot accept it directly.
+The browser derives direct endpoints from the configured server host and ports
+(default 21118/21119). HTTPS requires TLS termination on both WS endpoints;
+plaintext WS cannot accept WSS directly.
 
 ### Existing deployments
 
-Updates do not rewrite existing `.env` or Compose files. An unset
-`DESKFORGE_WS_PROXY` still means direct mode outside standalone HTTPS.
-To migrate an existing single-node deployment, set `DESKFORGE_WS_PROXY=1`,
-configure the reverse proxy as above if applicable, and recreate the container
-with `docker compose up -d`. After verifying browser connectivity, remove
-21118/21119 host mappings if no direct WS consumers need them. Do not replace
-an existing direct-mode Compose file with the new default without restoring any
-required WS mappings or enabling the gateway. Standalone HTTPS always enables
-the gateway, even when `DESKFORGE_WS_PROXY=0`.
+An unset gateway variable retains direct mode outside standalone HTTPS.
+To switch an existing single-node deployment, set `DESKFORGE_WS_PROXY=1`,
+configure the proxy if applicable and recreate the container. Verify browser
+connectivity before removing unused WS port mappings. Keep required mappings
+when updating a direct-mode Compose file. Standalone HTTPS always enables the
+gateway, including when the variable is `0`.
 
 ## Standalone HTTPS
 
-Use the default Compose deployment behind a reverse proxy (HTTP port `21114`), or
-use [`compose.standalone.yaml`](../compose.standalone.yaml) for automatic HTTPS with
-Let's Encrypt. Both use the same persistent data and image.
+For automatic Let's Encrypt certificates without a reverse proxy, use
+[`compose.standalone.yaml`](../compose.standalone.yaml).
 
-For standalone, keep a valid `.env` with a unique JWT key, set
-`DESKFORGE_DOMAIN=desk.example.org`, point public DNS to the server, and allow inbound
-TCP 80/443 in addition to the RustDesk ports. Ports 80/443 must be free. The installer
-uses the default HTTP Compose file; prepare `.env` and stop that deployment before
-setting the domain. Download `compose.standalone.yaml` beside `.env` and run:
+1. Prepare `.env` as in [Manual setup](#manual-setup) or keep the existing one.
+2. Set `DESKFORGE_DOMAIN=desk.example.org` and point public DNS to the server.
+   Allow inbound TCP 80/443 and the native client ports. Ports 80/443 must be free.
+3. Download `compose.standalone.yaml` beside `.env`. If switching from the
+   default Compose, stop that deployment first and keep the same project name.
+4. Start:
 
 ```bash
 docker compose -f compose.standalone.yaml up -d
 ```
 
 Open `https://desk.example.org/admin/`. The first TLS connection obtains the
-certificate automatically; Go renews it and caches it in `data/api/acme/` (keep
-this directory private and backed up). HTTP is used only for the ACME challenge
-and redirect; the plaintext API on 21114 is not served in this mode.
-The standalone file sets the advertised ID, relay and API addresses to the
-domain; adjust it for nonstandard ports or separate nodes. Configure native clients
-with API `https://desk.example.org`.
-
-The built-in Web Client uses the same certificate and HTTPS listener for WSS:
-`wss://desk.example.org/ws/id` → HBBS 21118 and `wss://desk.example.org/ws/relay`
-→ HBBR 21119. The raw WebSocket ports stay internal in standalone Compose.
-Native TCP/UDP clients continue using the existing ID/relay ports.
-
-When switching an existing deployment, stop it first and use the same Compose
-project name. Use `docker compose -f compose.standalone.yaml` for subsequent logs,
-updates and restarts. Leave `DESKFORGE_DOMAIN` unset for external TLS termination;
-configure public API addresses and trusted proxy settings for your reverse proxy.
+certificate automatically; renewal and storage use `data/api/acme/`.
+Port 80 handles ACME challenges and HTTP redirects; HTTP 21114 is not served.
+The Compose file advertises the domain for ID, relay and API endpoints; adjust
+for nonstandard native ports or separate nodes as needed.
+Browser WSS shares the HTTPS listener. Use the same Compose file and project
+name for subsequent operations.
 
 ## Two-factor authentication
 
-2FA applies to web, RustDesk account and OIDC login. It does not affect devices
-using only the server public key. Ordinary users can enroll voluntarily.
+2FA applies to web, native account and OIDC login, not devices using only the
+server public key. Configure HTTPS and retain the existing `SECRET_ENCRYPTION_KEY`.
 
 ### Mandatory administrator policy
 
-Fresh installations use `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true` by default
-(opt-out). The installer generates an independent stable `SECRET_ENCRYPTION_KEY`.
-For manual fresh deployment from `.env.example`, generate both blank keys before
-starting. Configure HTTPS before entering credentials or enrolling over a network.
-Existing deployments keep their original `.env`; if the policy is absent, the
-API fallback remains false. Do not copy a fresh template over an existing
-deployment. To enable the policy on an existing deployment, preserve the current
-encryption key (or configure a new one only if no encrypted data depends on one):
+Fresh installs enable `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`. Existing
+installations without this setting retain the previous disabled policy.
+To change it, set `true` or `false` in `.env` and recreate the container.
+For a fresh installer run, `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false` is an opt-out.
 
-```dotenv
-RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true
-```
-
-To opt out, set the value to false. Recreate the API container after either
-change. When enabled, it is enforced for every administrator, including
-existing accounts and newly promoted users.
-
-When enforcement is disabled, the API logs a prominent SECURITY WARNING banner on each server startup
-(visible in `docker compose logs rustdesk`). The admin panel displays an
-administrator-only warning while enforcement is off, and separately reports
-whether the signed-in administrator has enabled their own 2FA. A missing
-encryption key is reported independently. These warnings do not enable policy
-or block ordinary optional-MFA sign-in.
-
-With enforcement enabled:
-
-- A password or independent OIDC first factor produces a five-minute, enrollment-only
-  challenge in the web admin panel. No API access token or JWT is issued before
-  enrollment. Scan the QR code, confirm the authenticator code, save the recovery
-  codes, and sign in again using 2FA.
-- Stock/native RustDesk and bundled WebClient sign-in reject unenrolled administrators
-  with instructions to enroll through the admin panel first.
-- Password-only API sessions of unenrolled administrators cannot access resources
-  or authorize session-derived SSO while policy is active. Successful enrollment
-  revokes all old API sessions and pending challenges. Existing enrolled sessions
-  are unchanged. This does not revoke already issued stateless HBBS JWTs or close
-  active remote-control sessions.
-- Administrators cannot disable 2FA via API or UI. Local `reset-2fa` remains
-  an operator recovery tool: the next login requires fresh enrollment. Never
-  discard or rotate an existing encryption key; missing keys fail closed.
-- The operator can explicitly revert the policy in server configuration if necessary;
-  this does not remove existing factors. Password-only sessions blocked solely by
-  policy may become usable until their expiry if policy is deliberately disabled.
+When required, every administrator must enroll in the admin panel before signing
+in elsewhere. The panel and server logs warn when enforcement is disabled.
+Ordinary users can enroll voluntarily; disabling enforcement does not remove
+existing factors. Administrators cannot disable their own required factor.
 
 ### Voluntary enrollment
 
-1. Serve the web/API over HTTPS and configure `SECRET_ENCRYPTION_KEY` in `.env`
-   (if unset, generate a random value with `openssl rand -hex 32` and recreate
-   the container; never replace an existing key).
-2. Sign in, open **Profile → Two-factor authentication**, scan the QR code
-   with a standard authenticator app and confirm a six-digit code.
-3. Save the ten single-use recovery codes before signing in again.
+1. Open **Profile → Two-factor authentication**.
+2. Scan the QR code with an authenticator and confirm the six-digit code.
+3. Save the ten single-use recovery codes and sign in again.
 
-Enabling or disabling 2FA revokes existing web/API sessions. The existing HBBS
-`MUST_LOGIN` check validates JWT signatures and expiry without consulting the API
-session database, so previously issued JWTs may still satisfy that connection
-check until expiry. This does not terminate active remote-control sessions.
-Configuration changes require a login within the last five minutes. Sessions from
-before the update require a new login for these changes. Web SSO and OAuth account
-binding confirmed through an existing session preserve that session's original
-full-login time. Adding or removing a provider and setting a first local
-password also require a recent full login. Later independent provider logins
-are new authentications. Revoked source sessions cannot complete delegated
-logins. Five failed factor attempts trigger escalating account lockouts
-(5 minutes, 15 minutes, 1 hour, 6 hours, then 24 hours); successful factor
-verification or a local unlock/reset clears the escalation. To replace lost or used
-backup codes, sign in with the authenticator and select **Regenerate recovery codes**;
-this invalidates the old set and revokes existing API sessions. Use a recovery code in the web login if the
-authenticator is lost. After successful recovery login, disable and re-enroll 2FA.
-A trusted server operator can recover any account, including the main administrator, using the local deployment. If the factor is still available, prefer unlocking:
+Factor changes require a recent full login and revoke API sessions. Already
+issued HBBS JWTs and active remote-control sessions are not revoked by this
+operation. Five failed factor attempts begin escalating lockouts. See the
+[API 2FA contract](../api/README.md#account-2fa) for session and lockout semantics.
+
+### Account recovery
+
+Use a recovery code if the authenticator is unavailable. Re-enroll the factor
+after recovery (required administrators need local operator reset if they must
+remove the factor). **Regenerate recovery codes** replaces the old codes and
+revokes API sessions.
+
+A trusted local operator can unlock an account while preserving its factor:
 
 ```bash
 docker compose exec -w /app rustdesk /app/apimain unlock-2fa admin
 ```
 
-This clears only the failed-attempt counter and lockout. TOTP, recovery codes,
-replay protection, pending challenges, and existing API sessions remain intact.
-The next login still requires the second factor.
-
-If the factor and recovery codes are lost, perform a full reset:
+If both authenticator and recovery codes are lost:
 
 ```bash
 docker compose exec -w /app rustdesk /app/apimain reset-2fa admin
 ```
 
-Use the selected Compose file (e.g. `-f compose.standalone.yaml`) and replace
-`admin` with the account username. A reset disables the factor, removes the TOTP
-secret and recovery codes, clears replay and lockout state, and revokes existing
-API sessions. Both commands are local-only and log the username on success.
-Neither changes the password or account role. After a reset, sign in again and
-re-enroll 2FA.
-Keep the existing
-encryption key with database backups. Administrator-enforced enrollment is not
-part of this initial optional-account feature. Do not downgrade to a server
-version without 2FA enforcement while enrolled accounts exist; such a version
-will not enforce their factors. Follow the backup/restore procedure for rollback.
+Replace `admin` with the account username; use the standalone Compose file when
+applicable. Reset removes the factor and revokes API sessions, not the password
+or role. Sign in again and enroll a new factor. Keep the encryption key with
+backups. Rolling back to a version without 2FA enforcement removes that protection.
 
 ## Updates and backups
 
@@ -321,7 +243,9 @@ docker cp "${old_container}:${key_dir}/id_ed25519" "$stage/"
 docker cp "${old_container}:${key_dir}/id_ed25519.pub" "$stage/"
 ```
 
-Copy both keys to a fresh DeskForge destination **before** running the installer:
+Prepare a fresh deployment using [Manual setup](#manual-setup), including its new
+`.env` and Compose file, **without starting it yet**. Copy both keys to the fresh
+destination before the first start:
 
 ```bash
 stage='/path/to/private-deskforge-keys'
@@ -340,13 +264,15 @@ else
 fi
 ```
 
-Then run the installer, set client-reachable addresses, and verify the public key. Keep
+Set client-reachable addresses, run `docker compose up -d`, and verify the public key. Keep
 the old installation and backup until verified; rollback by stopping DeskForge and
 restarting the old service with its original data and configuration.
 
 ### Existing DeskForge Compose deployment
 
-Back up `.env` and data, then run the current root `compose.yaml` from the directory
+Back up `.env` and data. Before switching to the current root `compose.yaml`,
+retain required WS port mappings or enable the [gateway](#existing-deployments).
+Run Compose from the directory
 containing the existing `.env`, `data/server`, `data/api`, and `data/uploads`. Preserve
 the JWT and `SECRET_ENCRYPTION_KEY` (if configured); move needed values formerly
 supplied by the old Compose file into `.env` using the template above. Use the old Compose project name so its named volumes are reused
@@ -377,22 +303,11 @@ Compose file, and pre-upgrade data backup if the new deployment migrated the dat
 
 ## Source build
 
-From the repository root, set independent unique nonempty `RUSTDESK_API_JWT_KEY`
-and `SECRET_ENCRYPTION_KEY` in `.env` for fresh deployments (preserve existing
-keys). The
-source overlay uses `deskforge:source`, separate from the published image. Build and
-start commands are in [CONTRIBUTING.md, Dev Commands](../CONTRIBUTING.md#dev-commands).
-
-The source overlay builds the combined server/API/admin UI image only. Client
-builds use the GitHub provider described in [Client Builder](../github-build/README.md).
-If you previously started the retired local client builders manually, stop and
-remove those containers before upgrading. Keep the existing `rdgen-data` volume:
-it contains client build artifacts. Do not remove deployment volumes as part of
-this cleanup.
-
-`SOURCE_DATE_EPOCH` sets Rust build metadata for local builds; otherwise active builds use `unknown`. CI uses a stable image epoch (`0`) and passes `RUST_BUILD_EPOCH` (the latest commit touching Rust sources or the Dockerfile) only to the final Rust build. This preserves deterministic Rust metadata without invalidating dependencies or Rust binaries on unrelated API/UI commits.
-Wall-clock metadata is limited to local debug builds with
-`RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
+Prepare the environment as in [Manual setup](#manual-setup) without starting
+the published image. Build and run the local source image using
+[Dev Commands](../CONTRIBUTING.md#dev-commands). Client builds use
+[Client Builder](../github-build/README.md); preserve the `rdgen-data` volume
+during upgrades.
 
 ## Environment notes
 
@@ -405,9 +320,3 @@ Wall-clock metadata is limited to local debug builds with
   values. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` also supplies the public HTTP(S)
   origin used by the build runner to fetch branding assets; it must be reachable by that
   runner and has no operational-address fallback.
-
-### GHCR publication (maintainers)
-
-The first successful publication may create a private package. Make it Public in GitHub
-Settings if anonymous pulls are needed; a public package cannot be made private again.
-Verify with an unauthenticated pull and installed smoke test.

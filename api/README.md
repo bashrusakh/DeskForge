@@ -92,9 +92,21 @@ Local operator reset requires fresh enrollment, not a password-only bypass.
 Authenticated setup endpoints are under `/api/admin/user/2fa`;
 `POST /api/admin/user/2fa/recovery` replaces backup codes after recent full login.
 TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.
-Challenges expire after five minutes, and successful time steps/codes cannot be
-reused. Enabling or disabling the factor revokes all API session records; the
-stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication)).
+Challenges expire after five minutes; successful time steps/codes cannot be reused.
+Factor configuration changes require a full login within five minutes. Sessions
+issued before the login-time migration require reauthentication. Delegated SSO and
+OAuth binding preserve the source session's login time; revoked source sessions
+cannot complete delegated login. Independent provider logins are new authentications.
+Adding/removing providers and setting the first local password also require a recent full login.
+
+Five failed factor attempts trigger escalating lockouts (5 min, 15 min, 1 h, 6 h,
+24 h); successful verification or local unlock/reset clears escalation.
+Recovery-code regeneration invalidates previous codes and revokes API sessions.
+Successful mandatory enrollment revokes old API sessions and pending challenges;
+existing enrolled accounts are unaffected. Disabling enforcement leaves factors
+intact and may restore password-only sessions blocked solely by policy until expiry.
+Enabling or disabling a factor revokes API session records, not stateless HBBS JWTs
+or active remote-control sessions. Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication).
 
 ## CLI
 
@@ -198,12 +210,9 @@ required fine-grained PAT permissions.
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **287** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
-283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
-preset provenance snapshots; 285 validates existing branding fields before migration;
-286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration.
-Sessions issued before migration require a new login to change 2FA settings.
-SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
-coverage is not established by those tests.
+The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
+Resolve duplicate preset owner/name rows and OAuth identities before migration;
+stored branding fields must pass validation. SQLite migration tests exist;
+equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
 
 User setup: [Client Builder](../github-build/README.md).

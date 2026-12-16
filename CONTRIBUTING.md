@@ -3,8 +3,7 @@
 ## Project Context
 
 Repository: `bashrusakh/DeskForge` — default branch: `main`.
-Project purpose: [README.md](README.md). Current behavior is defined by the code and
-its tests; open work is tracked in [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues).
+Follow [PROJECT_RULES.md](PROJECT_RULES.md). See [README.md](README.md) for the product overview and [GitHub Issues](https://github.com/bashrusakh/DeskForge/issues) for open work.
 
 ## Where facts live (cross-link, do not copy)
 
@@ -46,8 +45,7 @@ Go (`api/go.mod`), Node (`admin-ui/package.json`). Working directories: reposito
 
 ## Dev Commands
 
-For the root Compose commands, first create `.env` from `.env.example` and set a
-unique nonempty `RUSTDESK_API_JWT_KEY`; see [deployment setup](docs/DEPLOYMENT.md).
+For root Compose commands, prepare `.env` with independent JWT and secret-encryption keys; see [manual setup](docs/DEPLOYMENT.md#manual-setup).
 
 Published image (from repository root):
 
@@ -125,94 +123,31 @@ Redis integration tests/benchmarks are opt-in (`DESKFORGE_TEST_REDIS_ADDR`).
 
 ## CI build order and cache
 
-Pull requests classify changed paths and run the applicable Go, Rust, Admin UI,
-installer and native Docker checks in parallel. Unknown paths or unavailable
-history select full CI. Documentation-only changes do not build application
-images. Known repository metadata and the readiness caller are excluded from
-automatic release triggers and latest freshness checks. Test-only changes remain
-release inputs because they can repair a failed publication; PRs still select
-only applicable checks. Browser assets use AMD64 integration
-checks; Go/Rust native changes,
-npm build-tool changes and Docker/Compose changes retain both architectures.
-Test-only Go changes run Go checks. Go and Rust source suites do not trigger
-one another; native image checks retain runtime integration coverage. The
-classifier uses the actual PR merge commit's first parent and has regression tests.
+PR checks select applicable source and platform jobs by changed paths; unknown
+paths or history select full CI. Documentation-only changes skip image builds.
+Native image jobs follow successful source checks. The `CI gate` verifies all
+applicable jobs and is the required check. The authoritative job selection,
+concurrency and cache configuration is in [Build workflow](.github/workflows/build.yml).
 
-PR source checks run in parallel. Native Docker AMD64 and ARM64 jobs start
-only after all applicable source checks succeed; failed source checks skip
-both image builds. Native architectures still run in parallel with each other.
-Across PRs, heavy Docker builds use two stable PR-number lanes per architecture,
-each with one active job and a queue of up to 100 pending jobs. Even PR numbers
-use the original build group and odd numbers use a second group. Lanes are
-independent, not a work-stealing pool, so an idle lane does not drain another
-lane's queue. This preserves slots for short checks; different PRs do not
-supersede one another while queue capacity remains. Workflow-level cancellation still removes obsolete runs of the same
-PR. No-op checks and manual validation bypass the PR Docker queues. Release
-builds use their own latest-wins workflow group. This trades individual PR
-Docker latency for shared CI responsiveness; if a queue fills, GitHub cancels
-additional arrivals and those PR checks need a fresh run.
+- Obsolete runs for the same PR are cancelled; different PRs use bounded build
+  queues. If a queue overflows, rerun the affected PR checks.
+- Main releases run source checks, then build and test each native image by digest
+  in both external-proxy and standalone modes before publishing the manifest.
+  Newer releases supersede older ones; the previous tested `latest` remains
+  available until promotion succeeds.
+- Maintain a 3-minute wait timer on the `release-debounce` GitHub environment.
+  Manual validation bypasses the timer. To retry publication, dispatch Build on
+  main with `publish=true`; default manual dispatch validates without publishing.
+- PRs consume registry layer caches; main updates them. Cache keys and export
+  checks are owned by the workflow and build scripts. Compare cold and warm runs
+  before claiming performance improvements.
+- Configure GHCR package visibility for the intended audience; verify anonymous
+  pulls when publishing publicly. GitHub does not allow making a public package private again.
 
-CI gate is the only required status check. It verifies classification and each
-applicable job, including explicit platform no-ops. Individual job names remain
-available for diagnostics.
-
-Automatic main pushes (except known metadata and the readiness caller) first
-pass the release-debounce environment. Configure its **Wait timer to 3 minutes**
-in repository Settings > Environments; the timer is repository configuration,
-not YAML. No secrets, reviewers or custom protection rules are needed.
-The wait does not allocate a runner; `deployment: false` avoids deployment
-records. If the environment has not been configured, there is no actual delay.
-PR checks and manual dispatch bypass this gate. Node.js is pinned by
-`.node-version` and the matching Docker image; Renovate maintains the latest
-compatible release. A newer release cancels the
-previous waiting/running release through the existing concurrency group.
-Main releases retain full source checks on the merged commit, then build and test
-each native image by digest in both reverse-proxy and standalone modes before promoting
-the multi-platform manifest. Latest wins: a newer release run cancels the
-previous running/pending release, including compilation and publication steps.
-The previous tested latest remains available until a verified multi-platform
-manifest replaces it. Intermediate commits need not receive SHA tags. After
-source checks, a freshness guard skips superseded native builds; metadata-only
-commits do not trigger a replacement release. Freshness is checked again before
-latest promotion. Cancellation can leave staged digests or a verified SHA tag
-without latest promotion; continuous merges can delay releases and interrupt
-cache exports. To retry, dispatch Build on main with publish=true, not an old
-run's re-run button. Manual dispatch defaults to validation without publication;
-publication is rejected outside main. Scheduled CI is disabled.
-
-Host Go checks use an independent `go-ci-v1` cache for module downloads and
-compiler artifacts, with actual toolchain/runner image identity, workspace
-dependency hashes and fallback restore keys. Only successful Go checks write
-this cache; Admin UI uses setup-go without its built-in cache. The manifest
-validates both restored trees, and a new generation repairs partial caches or
-adds newly downloaded modules. Exact valid hits with no new modules avoid
-re-uploading. This cache is separate from the Alpine Docker caches.
-Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
-suite). Both server/target and libs/hbb_common/target are cached by rust-cache;
-workspace crates are not intentionally reused. Admin UI uses the npm download
-cache. Docker reads the existing per-platform registry layer cache;
-PRs read caches but do not export full intermediate layers; main alone updates
-the registry cache. In #273 the ARM64 cache upload took 253 seconds after the
-image was built. Rust Docker dependencies use a cargo-chef recipe plus the external hbb_common
-manifest; real local crates and generated protobuf/version sources are rebuilt.
-Go Docker caches are keyed by architecture, Go build instructions, module
-manifests, Go version and the complete installed apk package inventory. They
-are restored into BuildKit mounts by buildkit-cache-dance. Cold exports use the
-BuildKit tar exporter, unpack with runner ownership and writable directories,
-and validate both mounts before saving. A partial or failed export is not saved. Cold or incomplete
-caches receive a fresh build seed, and only populated mounts are exported and
-saved after the image tests. Warm hits reuse the seed and skip cache upload.
-PR caches are scoped to the PR merge ref; the first main run seeds main caches.
-The AMD64 browser test uses Chrome and nginx already installed on the hosted
-runner, logs the browser version, and caches Python package downloads. Local
-browser tests still default to Playwright's bundled Chromium; CI pins Playwright
-but follows the hosted runner's Chrome version. No browser/CDN or apt download
-is needed in CI.
-Docker excludes Go unit tests, Admin UI tests and known non-build files from
-its context. Vite copies its explicit config, public assets and source.
-Cache hits are not a substitute for tests. Compare cold and warm
-runs before estimating performance gains. The SQLx CLI is cached independently
-from the Rust build; the first run in a cache scope may install it.
+For local Rust build metadata, set `SOURCE_DATE_EPOCH`; otherwise active builds
+use `unknown`. CI uses a stable image epoch and passes `RUST_BUILD_EPOCH` to
+the final Rust build. Wall-clock metadata is opt-in via
+`RUSTDESK_NON_REPRODUCIBLE_DEBUG=1`.
 
 ## Before Submitting
 
@@ -230,8 +165,8 @@ from the Rust build; the first run in a cache scope may install it.
 ## Commit Messages
 
 Convention: `scope: short imperative summary` — English only, lowercase scope, short
-imperative summary, no trailing period, one logical change per commit. Observed scopes:
-`admin-ui`, `api`, `server`, `docker`, `workflow`, `docs`, `chore` (7), `fix` (3).
+imperative summary, no trailing period, one logical change per commit. Example scopes:
+`admin-ui`, `api`, `server`, `docker`, `workflow`, `docs`, `chore`, `fix`.
 
 ## Pull Requests
 
@@ -274,10 +209,8 @@ Before opening an issue:
 
 ## Documentation Maintenance
 
-Project structure changes over time: AGENTS.md and CONTRIBUTING.md are guidance, not a
-replacement for checking the actual tree. When structure, commands, architecture, test
-flow, contribution rules, release flow, or entry points change, update the relevant
-Markdown file in the same PR; keep updates small and do not duplicate the full file tree.
+Follow [PROJECT_RULES.md](PROJECT_RULES.md) and the documentation map above.
+Verify changed links, commands and claims against the implementation.
 
 ## Releases
 
@@ -294,19 +227,10 @@ Every release must include meaningful release notes:
 See [LICENSE](LICENSE) and [NOTICE](NOTICE). The covered DeskForge distribution is
 identified as **AGPL-3.0** because `server/` is AGPL-3.0 and is the strongest copyleft in
 the covered bundle — this does not relicense separate or independent components, and the
-inventory is incomplete with no signatures, attestations, or full-sovereignty claim
-(canonical wording: [README.md](README.md) "License"). When you add new files derived from
-upstream sources:
+recorded inventory is incomplete. See the [README license section](README.md#license). When adding files derived from upstream sources:
 
 - **Keep** the upstream copyright header at the top of the file.
 - **Append** your modification line below it, don't replace.
 - New original files: standard AGPL header is fine; add yours.
 
 See [NOTICE](NOTICE) for the recorded bundled components and their copyrights.
-
-<!-- carry-forward: bashrusakh/DeskForge@9017b71340563bced7ea6571f271087ceb4d692c; section: Local development -->
-## Local development
-
-Tracked `.gitattributes` files currently apply under `api/` and
-`api/resources/web/js/`; there is no repository-root `.gitattributes`. To run
-the server stack, see "Dev Commands" above.
