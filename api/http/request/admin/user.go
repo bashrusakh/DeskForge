@@ -96,11 +96,6 @@ type UpdateCurrentForm struct {
 	Nickname string `json:"nickname" validate:"omitempty,lte=128"`
 	Email    string `json:"email" validate:"omitempty,email,lte=128"`
 }
-type GroupUsersQuery struct {
-	IsMy   int  `json:"is_my"`
-	UserId uint `json:"user_id"`
-}
-
 type RegisterForm struct {
 	Username        string `json:"username" validate:"required,gte=2,lte=32"`
 	Email           string `json:"email"` // validate:"required,email"

@@ -2496,5 +2496,8 @@
   "ProductCertificateStatus": { "One": "本地 HTTPS 证书" },
   "ProductCertificateVerified": { "One": "已验证配置的域名" },
   "ProductCertificateUnavailable": { "One": "无法验证证书" },
-  "ProductCertificateExpiry": { "One": "到期时间：{value}" }
+  "ProductCertificateExpiry": { "One": "到期时间：{value}" },
+  "CommandRelayConfigLocked": {"One":"中继列表由独立部署配置管理。"},
+  "CommandRelayConfigUnavailable": {"One":"无法读取配置列表。为避免将其替换为健康检查后的列表，已禁用编辑。"},
+  "CommandRelayConfigUnconfirmed": {"One":"命令已发送，但无法确认当前配置。请刷新后再试。"}
 }

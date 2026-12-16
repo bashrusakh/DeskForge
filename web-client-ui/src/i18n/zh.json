@@ -85,6 +85,16 @@
   "ChannelsHelp": {
     "One": "工具栏静音只会关闭本地播放；这些开关会请求对方停止相应通道。"
   },
+  "CodecPreference": { "One": "首选视频编解码器" },
+  "CodecAuto": { "One": "自动" },
+  "CodecPreferenceHelp": { "One": "编解码器由双方协商；实际接收的编解码器显示在下方。不支持的编解码器不可选。" },
+  "CodecSecureContext": { "One": "WebCodecs 需要安全的浏览器上下文（HTTPS）。此处仅支持软件 VP9。" },
+  "QualityMonitor": { "One": "质量监视器" },
+  "IncomingCodec": { "One": "接收编解码器" },
+  "DecodedFps": { "One": "解码帧率" },
+  "VideoBitrate": { "One": "视频比特率" },
+  "NetworkDelay": { "One": "网络延迟" },
+  "TargetBitrate": { "One": "目标比特率" },
   "SessionInfo": { "One": "会话信息" },
   "DecodePath": { "One": "解码路径" },
   "DecodePathWebCodecs": { "One": "WebCodecs" },

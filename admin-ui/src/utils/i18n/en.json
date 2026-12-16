@@ -2510,5 +2510,8 @@
   "ProductCertificateStatus": { "One": "Local HTTPS certificate" },
   "ProductCertificateVerified": { "One": "Verified for configured domain" },
   "ProductCertificateUnavailable": { "One": "Could not verify certificate" },
-  "ProductCertificateExpiry": { "One": "Expires: {value}" }
+  "ProductCertificateExpiry": { "One": "Expires: {value}" },
+  "CommandRelayConfigLocked": {"One":"The relay list is managed by standalone deployment."},
+  "CommandRelayConfigUnavailable": {"One":"The configured list is unavailable. Editing is disabled to avoid replacing it with a health-filtered list."},
+  "CommandRelayConfigUnconfirmed": {"One":"Saved command sent, but the live configuration could not be confirmed. Refresh before retrying."}
 }

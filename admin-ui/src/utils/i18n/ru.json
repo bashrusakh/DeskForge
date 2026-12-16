@@ -2536,5 +2536,8 @@
   "ProductCertificateStatus": { "One": "Сертификат локального HTTPS" },
   "ProductCertificateVerified": { "One": "Проверен для настроенного домена" },
   "ProductCertificateUnavailable": { "One": "Не удалось проверить сертификат" },
-  "ProductCertificateExpiry": { "One": "Действует до: {value}" }
+  "ProductCertificateExpiry": { "One": "Действует до: {value}" },
+  "CommandRelayConfigLocked": {"One":"Список relay управляется конфигурацией standalone."},
+  "CommandRelayConfigUnavailable": {"One":"Настроенный список недоступен. Редактирование отключено, чтобы не заменить его списком после проверки доступности."},
+  "CommandRelayConfigUnconfirmed": {"One":"Команда отправлена, но действующая конфигурация не подтверждена. Обновите список перед повтором."}
 }

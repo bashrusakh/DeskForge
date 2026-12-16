@@ -35,12 +35,6 @@ func New(typ string) Handler {
 }
 
 func EncodeValue(value interface{}) (string, error) {
-	/*if v, ok := value.(string); ok {
-		return v, nil
-	}
-	if v, ok := value.([]byte); ok {
-		return string(v), nil
-	}*/
 	b, err := json.Marshal(value)
 	if err != nil {
 		return "", err
@@ -49,23 +43,6 @@ func EncodeValue(value interface{}) (string, error) {
 }
 
 func DecodeValue(value string, rtv interface{}) error {
-	//rtvstring，string，
-	/*switch rtv.(type) {
-	case *string:
-		*(rtv.(*string)) = value
-		return nil
-	case *[]byte:
-		*(rtv.(*[]byte)) = []byte(value)
-		return nil
-	//struct
-	case *interface{}:
-		err := json.Unmarshal(([]byte)(value), rtv)
-		return err
-	default:
-		err := json.Unmarshal(([]byte)(value), rtv)
-		return err
-	}
-	*/
 	err := json.Unmarshal(([]byte)(value), rtv)
 	return err
 }

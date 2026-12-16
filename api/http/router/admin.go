@@ -13,8 +13,6 @@ import (
 
 func Init(g *gin.Engine) {
 
-	//swagger
-	//g.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 	if global.Config.App.ShowSwagger == 1 {
 		g.GET("/admin/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("admin")))
 	}
@@ -42,12 +40,6 @@ func Init(g *gin.Engine) {
 	AddressBookCollectionRuleBind(adg)
 	UserTokenBind(adg)
 
-	//deprecated by ConfigBind
-	//rs := &admin.Rustdesk{}
-	//adg.GET("/server-config", rs.ServerConfig)
-	//adg.GET("/app-config", rs.AppConfig)
-	//deprecated end
-
 	ShareRecordBind(adg)
 	MyBind(adg)
 
@@ -62,8 +54,6 @@ func Init(g *gin.Engine) {
 	cbCont := &admin.CustomBuild{}
 	g.GET("/api/admin/custom_build/public/detailByKey/:key", cbCont.DetailByKey)
 	g.GET("/api/admin/custom_build/public/download/:key", cbCont.DownloadByKey)
-
-	//g.StaticFS("/upload", http.Dir(global.Config.Gin.ResourcesPath+"/upload"))
 }
 
 func RustdeskCmdBind(adg *gin.RouterGroup) {
@@ -117,7 +107,6 @@ func UserBind(rg *gin.RouterGroup) {
 		aR.POST("/changeCurPwd", cont.ChangeCurPwd)
 		aR.POST("/updateCurrent", cont.UpdateCurrent)
 		aR.POST("/myOauth", cont.MyOauth)
-		//aR.GET("/myPeer", cont.MyPeer)
 	}
 	aRP := rg.Group("/user").Use(middleware.AdminPrivilege())
 	{
@@ -177,7 +166,6 @@ func AddressBookBind(rg *gin.RouterGroup) {
 
 		arp := aR.Use(middleware.AdminPrivilege())
 		arp.GET("/list", cont.List)
-		//arp.GET("/detail/:id", cont.Detail)
 		arp.POST("/create", cont.Create)
 		arp.POST("/update", cont.Update)
 		arp.POST("/delete", cont.Delete)

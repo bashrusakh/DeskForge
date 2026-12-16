@@ -2,30 +2,15 @@ package admin
 
 import (
 	"encoding/json"
-	_ "encoding/json"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/service"
-	"strconv"
 )
 
 type AddressBook struct {
-}
-
-// Detail is retained for internal callers but is not registered by the router.
-func (ct *AddressBook) Detail(c *gin.Context) {
-	id := c.Param("id")
-	iid, _ := strconv.Atoi(id)
-	t := service.AllService.AddressBookService.InfoByRowId(uint(iid))
-	if t.RowId > 0 {
-		response.Success(c, t.Safe())
-		return
-	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-	return
 }
 
 // Create

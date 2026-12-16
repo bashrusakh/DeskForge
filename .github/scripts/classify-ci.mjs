@@ -91,7 +91,7 @@ export function classify(paths, forceFull = false) {
     }
     // The language suites do not consume each other's source. Cross-component
     // runtime compatibility is exercised by the native Docker/browser checks.
-    if (path.startsWith("api/") || path === "go.work.sum") {
+    if (path.startsWith("api/")) {
       enable("go", "ui", "amd64", "arm64"); continue;
     }
     if (path.startsWith("server/") || path.startsWith("libs/")) {
