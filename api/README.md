@@ -248,3 +248,5 @@ For local recovery, remove an override with
 restart the API. Reset restores the current deployment fallback; it never
 writes or changes deployment secrets. Invalid stored settings prevent API
 startup; the recovery command does not apply saved overrides.
+
+The server settings panel presents this catalog in product-oriented sections, saves individual overrides, and applies saved changes together. It distinguishes pending and active values and offers a fresh-login path. The browser check tests same-origin WebSocket handshakes; it does not certify DNS, ACME issuance or certificate expiry.

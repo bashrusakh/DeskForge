@@ -2,68 +2,22 @@
   <div class="server-config">
     <page-header
         :title="T('ServerConfig')"
-        :subtitle="T('ConfigReadOnlyHelp')"
+        :subtitle="T('ProductSettingsHelp')"
     >
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" :disabled="loading" @click="loadData">{{ T('Refresh') }}</el-button>
+        <el-button :icon="Refresh" :loading="loading" :disabled="loading" @click="refreshAll">{{ T('Refresh') }}</el-button>
       </template>
     </page-header>
-    <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
-    <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
-    <el-row v-else :gutter="20" :aria-busy="loading">
-      <el-col :xs="24" :lg="12">
-        <page-section :title="T('ConfigEndpointsTitle')" :subtitle="T('ConfigEndpointsHelp')">
-          <el-descriptions :column="1" border>
-            <el-descriptions-item :label="T('Host')">
-              <code>{{ cfg.id_server || '-' }}</code>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigPublicKey')">
-              <div v-if="cfg.key" class="public-key">
-                <code>{{ cfg.key }}</code>
-                <el-button size="small" :disabled="loading" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
-              </div>
-              <span v-else>—</span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('RelayServer')">
-              <code>{{ cfg.relay_server || '-' }}</code>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ApiServer')">
-              <code>{{ cfg.api_server || '-' }}</code>
-            </el-descriptions-item>
-            <el-descriptions-item label="WebSocket">
-              <code>{{ cfg.ws_host || '-' }}</code>
-            </el-descriptions-item>
-          </el-descriptions>
-        </page-section>
-      </el-col>
-      <el-col :xs="24" :lg="12">
-        <page-section :title="T('System')" :subtitle="T('ConfigFeaturesHelp')">
-          <el-descriptions :column="1" border>
-            <el-descriptions-item :label="T('ConfigTitle')">
-              <span>{{ cfg.title || '-' }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigWebClient')">
-              <el-tag :type="featureState(cfg.web_client) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.web_client)) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('Register')">
-              <el-tag :type="featureState(cfg.register) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.register)) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="Swagger">
-              <el-tag :type="featureState(cfg.show_swagger) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.show_swagger)) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigPersonalApi')">
-              <el-tag :type="featureState(cfg.personal) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.personal)) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigLanguage')">
-              <span>{{ cfg.lang || '—' }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigTokenExpiry')">
-              <span>{{ cfg.token_expire ?? '—' }}</span>
-            </el-descriptions-item>
-          </el-descriptions>
-        </page-section>
-      </el-col>
-    </el-row>
+    <product-settings-editor ref="editor" />
+    <page-section :title="T('ConfigPublicKey')" :subtitle="T('ProductPublicKeyHelp')">
+      <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
+      <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
+      <div v-else-if="cfg.key" class="public-key">
+        <code>{{ cfg.key }}</code>
+        <el-button size="small" :disabled="loading" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
+      </div>
+      <span v-else>—</span>
+    </page-section>
   </div>
 </template>
 
@@ -73,13 +27,13 @@ import { Refresh } from '@element-plus/icons-vue'
 import { all as fetchAllConfig } from '@/api/config'
 import { T } from '@/utils/i18n'
 import { handleClipboard } from '@/utils/clipboard'
-import { featureState } from '@/utils/dashboardState'
+import ProductSettingsEditor from './ProductSettingsEditor.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 
 export default defineComponent({
   name: 'ServerConfig',
-  components: { PageHeader, PageSection },
+  components: { PageHeader, PageSection, ProductSettingsEditor },
   setup () {
     const cfg = ref({})
     const loading = ref(false)
@@ -109,13 +63,20 @@ export default defineComponent({
 
     onMounted(loadData)
 
-    return { cfg, loading, error, loadData, featureState, copyPublicKey, Refresh, T }
+    const editor = ref(null)
+    const refreshAll = () => {
+      loadData()
+      editor.value?.refresh()
+    }
+
+    return { cfg, loading, error, loadData, refreshAll, editor, copyPublicKey, Refresh, T }
   },
 })
 </script>
 
 <style scoped lang="scss">
 .server-config {
+  display: flex; flex-direction: column; gap: 16px;
   .public-key { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
   code { overflow-wrap: anywhere; white-space: normal;
     padding: 3px 6px;
