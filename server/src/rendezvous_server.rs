@@ -1,4 +1,4 @@
-use crate::api_policy::{RegistrationPolicy, TcpRegistrationPolicy};
+use crate::api_policy::{AdmissionRoute, RegistrationPolicy, TcpRegistrationPolicy};
 use crate::command_line::{
     parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand, PeerGetCommand,
 };
@@ -114,6 +114,144 @@ const CHECK_RELAY_TIMEOUT: u64 = 3_000;
 static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 
+/// How long one authorized connection attempt stays matchable. A punch,
+/// local or relay reply follows its request within a round trip; 30 seconds
+/// covers client retries without keeping stale authorizations.
+const ATTEMPT_TTL: Duration = Duration::from_secs(30);
+
+/// Upper bound of recorded attempts. Each entry is a few small fields; the
+/// cap keeps an unauthenticated flood of requests from growing the map
+/// without limit. Expired entries are purged on every insert and lookup, and
+/// at the cap the entry closest to expiry is evicted.
+const MAX_ATTEMPTS: usize = 1024;
+
+/// One authorized connection attempt: who asked (controller address), which
+/// target registration answered (id, GUID and registration address), the
+/// route that authorized it, the relay session uuid and relay server for a
+/// relay request, and when the authorization ends.
+#[derive(Clone, Debug)]
+struct Attempt {
+    controller: SocketAddr,
+    target_id: String,
+    target_guid: Vec<u8>,
+    /// Target registration address when the attempt was authorized. A relay
+    /// reply arrives on a separate connection, so its source port differs;
+    /// only the IP is comparable.
+    target_addr: SocketAddr,
+    route: AdmissionRoute,
+    relay_uuid: String,
+    relay_server: String,
+    expires: Instant,
+}
+
+/// Bounded authorizations for the replies that disclose an address or a
+/// relay. A reply is forwarded only for a live attempt recorded when its
+/// request was allowed, so a peer cannot make HBBS answer a controller that
+/// never asked for it.
+#[derive(Default)]
+struct AdmissionAttempts {
+    entries: HashMap<u64, Attempt>,
+    next_key: u64,
+}
+
+impl AdmissionAttempts {
+    fn purge(&mut self, now: Instant) {
+        self.entries.retain(|_, attempt| attempt.expires > now);
+    }
+
+    fn record(&mut self, attempt: Attempt, now: Instant) {
+        self.purge(now);
+        if self.entries.len() >= MAX_ATTEMPTS {
+            if let Some(key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, attempt)| attempt.expires)
+                .map(|(key, _)| *key)
+            {
+                self.entries.remove(&key);
+            }
+        }
+        self.next_key = self.next_key.wrapping_add(1);
+        self.entries.insert(self.next_key, attempt);
+    }
+
+    /// A punch/local reply is authorized by a punch attempt for the same
+    /// controller address and target id, and for the current registration of
+    /// that id (a re-registered GUID does not inherit old authorizations). A
+    /// relay attempt never satisfies it.
+    fn punch_matches(
+        &mut self,
+        controller: SocketAddr,
+        target_id: &str,
+        target_guid: &[u8],
+        now: Instant,
+    ) -> bool {
+        self.purge(now);
+        let controller = try_into_v4(controller);
+        self.entries.values().any(|attempt| {
+            matches!(attempt.route, AdmissionRoute::Punch | AdmissionRoute::Local)
+                && try_into_v4(attempt.controller) == controller
+                && attempt.target_id == target_id
+                && (target_guid.is_empty() || attempt.target_guid == target_guid)
+        })
+    }
+
+    /// Authorize one relay reply and consume its attempt. The reply's TCP
+    /// source address is bound to the target registration of the attempt by
+    /// IP: the relay connection has a different source port, so a full
+    /// address compare is impossible, and this IP binding plus the non-empty
+    /// uuid/id agreement below is the guarantee that the reply comes from the
+    /// target that was asked. A non-empty uuid or id in the reply must equal
+    /// the attempt's relay uuid and target id. The claimed controller must be
+    /// the attempt's controller. Returns the matched attempt, which is
+    /// removed so a second reply cannot preempt or replay it.
+    fn take_relay_match(
+        &mut self,
+        sender: SocketAddr,
+        controller: SocketAddr,
+        target_id: &str,
+        relay_uuid: &str,
+        now: Instant,
+    ) -> Option<Attempt> {
+        self.purge(now);
+        let controller = try_into_v4(controller);
+        let sender_ip = try_into_v4(sender).ip();
+        let key = self.entries.iter().find_map(|(key, attempt)| {
+            (attempt.route == AdmissionRoute::Relay
+                && try_into_v4(attempt.controller) == controller
+                && try_into_v4(attempt.target_addr).ip() == sender_ip
+                && (target_id.is_empty() || attempt.target_id == target_id)
+                && (relay_uuid.is_empty() || attempt.relay_uuid == relay_uuid))
+                .then_some(*key)
+        })?;
+        self.entries.remove(&key)
+    }
+}
+
+/// The claimed operator of a presented session token: 0 for no token,
+/// [`Err`] for a token that does not verify against the server's JWT key.
+/// A failed verification never falls back to anonymous.
+fn verified_operator(token: &str) -> Result<u32, ()> {
+    if token.is_empty() {
+        return Ok(0);
+    }
+    jwt::verify_token(token)
+        .map(|claims| claims.user_id())
+        .map_err(|_| ())
+}
+
+/// Punch refusal for an admission deny or an unavailable policy. It carries
+/// only a generic failure text: no socket address, key, relay server, NAT type
+/// or local address is disclosed before an allow.
+fn punch_not_permitted() -> RendezvousMessage {
+    let mut msg_out = RendezvousMessage::new();
+    msg_out.set_punch_hole_response(PunchHoleResponse {
+        other_failure: String::from("Connection not permitted"),
+        ..Default::default()
+    });
+    msg_out
+}
+
 #[derive(Clone)]
 struct Inner {
     serial: i32,
@@ -129,6 +267,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct RendezvousServer {
     tcp_punch: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
+    attempts: Arc<Mutex<AdmissionAttempts>>,
     pm: PeerMap,
     tx: Sender,
     relay_servers: Arc<RelayServers>,
@@ -180,6 +319,7 @@ impl RendezvousServer {
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let mut rs = Self {
             tcp_punch: Arc::new(Mutex::new(HashMap::new())),
+            attempts: Arc::new(Mutex::new(AdmissionAttempts::default())),
             pm,
             tx: tx.clone(),
             relay_servers: Default::default(),
@@ -541,16 +681,67 @@ impl RendezvousServer {
                 }
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                     // there maybe several attempt, so sink can be none
+                    // A presented token is verified before any decision: a bad
+                    // one is refused here, never downgraded to anonymous.
+                    let operator_id = match verified_operator(&rf.token) {
+                        Ok(operator_id) => operator_id,
+                        Err(()) => {
+                            self.refuse_relay(sink, addr).await;
+                            return true;
+                        }
+                    };
+                    let token = if rf.token.is_empty() {
+                        None
+                    } else {
+                        Some(rf.token.as_str())
+                    };
                     // Silent drop for a target that is not a fresh, enabled
                     // registration: RequestRelay has no failure field.
                     if let Some(peer) = self.admitted_peer(&rf.id, true).await {
+                        let guid = peer.read().await.guid.clone();
+                        let peer_addr = peer.read().await.socket_addr;
+                        // One semantic decision for the connection; a deny and
+                        // an unavailable policy are the same refusal.
+                        if self
+                            .policy
+                            .admission(&guid, operator_id, AdmissionRoute::Relay, token)
+                            .await
+                            != Some(true)
+                        {
+                            log::debug!("Relay request for {} not permitted", rf.id);
+                            self.refuse_relay(sink, addr).await;
+                            return true;
+                        }
                         if let Some(sink) = sink.take() {
                             self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
                         }
+                        // HBBS, not either peer, chooses the relay server for
+                        // this session: the controller's reply is rewritten to
+                        // it and the target is told the same value.
+                        let relay_server = if self.is_lan(addr) {
+                            self.inner.local_ip.clone()
+                        } else {
+                            self.get_relay_server(addr.ip(), peer_addr.ip())
+                        };
+                        // Authorize the target's RelayResponse for this
+                        // controller, relay session and registration.
+                        self.attempts.lock().await.record(
+                            Attempt {
+                                controller: addr,
+                                target_id: rf.id.clone(),
+                                target_guid: guid,
+                                target_addr: peer_addr,
+                                route: AdmissionRoute::Relay,
+                                relay_uuid: rf.uuid.clone(),
+                                relay_server: relay_server.clone(),
+                                expires: Instant::now() + ATTEMPT_TTL,
+                            },
+                            Instant::now(),
+                        );
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
+                        rf.relay_server = relay_server;
                         msg_out.set_request_relay(rf);
-                        let peer_addr = peer.read().await.socket_addr;
                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
                     } else {
                         log::debug!("Drop relay request for unadmitted peer {}", rf.id);
@@ -559,10 +750,37 @@ impl RendezvousServer {
                 }
                 Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
                     let addr_b = AddrMangle::decode(&rr.socket_addr);
+                    // Only a reply matching an attempt authorized by the
+                    // controller's own request may reach it (and consume its
+                    // sink). The attempt is consumed on a match, so one relay
+                    // reply cannot be replayed.
+                    let id = rr.id().to_owned();
+                    let relay_uuid = rr.uuid.clone();
+                    let Some(attempt) = self.attempts.lock().await.take_relay_match(
+                        addr,
+                        addr_b,
+                        &id,
+                        &relay_uuid,
+                        Instant::now(),
+                    ) else {
+                        log::debug!("Drop relay response without a live authorized attempt");
+                        return false;
+                    };
+                    // The attempt was authorized for one registration; a
+                    // re-registered target does not inherit it.
+                    match self.admitted_peer(&attempt.target_id, false).await {
+                        Some(peer) if peer.read().await.guid == attempt.target_guid => {}
+                        _ => {
+                            log::debug!(
+                                "Drop relay response for a changed registration {}",
+                                attempt.target_id
+                            );
+                            return false;
+                        }
+                    }
                     rr.socket_addr = Default::default();
-                    let id = rr.id();
                     if !id.is_empty() {
-                        match self.get_pk(&rr.version, id.to_owned()).await {
+                        match self.get_pk(&rr.version, id).await {
                             Ok(pk) => rr.set_pk(pk),
                             Err(err) => {
                                 log::error!("Failed to sign peer key: {err}");
@@ -571,14 +789,10 @@ impl RendezvousServer {
                         }
                     }
                     let mut msg_out = RendezvousMessage::new();
-                    if !rr.relay_server.is_empty() {
-                        if self.is_lan(addr_b) {
-                            // https://github.com/rustdesk/rustdesk-server/issues/24
-                            rr.relay_server = self.inner.local_ip.clone();
-                        } else if rr.relay_server == self.inner.local_ip {
-                            rr.relay_server = self.get_relay_server(addr.ip(), addr_b.ip());
-                        }
-                    }
+                    // Never trust the target's relay server: the controller is
+                    // sent to the one HBBS chose when it authorized the
+                    // attempt.
+                    rr.relay_server = attempt.relay_server;
                     msg_out.set_relay_response(rr);
                     allow_err!(self.send_to_tcp_sync(msg_out, addr_b).await);
                 }
@@ -894,9 +1108,21 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         // punch hole sent from B, tell A that B is ready to be connected
         let addr_a = AddrMangle::decode(&phs.socket_addr);
-        if self.admitted_peer(&phs.id, false).await.is_none() {
+        let Some(peer) = self.admitted_peer(&phs.id, false).await else {
             // No stock failure field on this request: drop silently.
             log::debug!("Drop punch hole sent for unadmitted peer {}", phs.id);
+            return Ok(());
+        };
+        let target_guid = peer.read().await.guid.clone();
+        // Only a reply to the controller's authorized punch/local request is
+        // answered.
+        if !self
+            .attempts
+            .lock()
+            .await
+            .punch_matches(addr_a, &phs.id, &target_guid, Instant::now())
+        {
+            log::debug!("Drop punch hole sent without an authorized attempt");
             return Ok(());
         }
         log::debug!(
@@ -933,9 +1159,21 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         // relay local addrs of B to A
         let addr_a = AddrMangle::decode(&la.socket_addr);
-        if self.admitted_peer(&la.id, false).await.is_none() {
+        let Some(peer) = self.admitted_peer(&la.id, false).await else {
             // No stock failure field on this request: drop silently.
             log::debug!("Drop local addr for unadmitted peer {}", la.id);
+            return Ok(());
+        };
+        let target_guid = peer.read().await.guid.clone();
+        // Only a reply to the controller's authorized punch/local request is
+        // answered.
+        if !self
+            .attempts
+            .lock()
+            .await
+            .punch_matches(addr_a, &la.id, &target_guid, Instant::now())
+        {
+            log::debug!("Drop local addr without an authorized attempt");
             return Ok(());
         }
         log::debug!(
@@ -988,8 +1226,7 @@ impl RendezvousServer {
                 });
                 return Ok((msg_out, None));
             } else if !jwt::SECRET.is_empty() {
-                let token = ph.token;
-                let token = jwt::verify_token(token.as_str());
+                let token = jwt::verify_token(ph.token.as_str());
                 if token.is_err() {
                     let mut msg_out = RendezvousMessage::new();
                     msg_out.set_punch_hole_response(PunchHoleResponse {
@@ -1001,6 +1238,26 @@ impl RendezvousServer {
                 }
             }
         }
+        // A presented token is verified on every path, not only under
+        // MUST_LOGIN: an invalid or expired token is never downgraded to an
+        // anonymous request.
+        let operator_id = match verified_operator(&ph.token) {
+            Ok(operator_id) => operator_id,
+            Err(()) => {
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_punch_hole_response(PunchHoleResponse {
+                    // Prompt to re-login
+                    other_failure: String::from("Token error, please log out and log back in!"),
+                    ..Default::default()
+                });
+                return Ok((msg_out, None));
+            }
+        };
+        let token = if ph.token.is_empty() {
+            None
+        } else {
+            Some(ph.token.as_str())
+        };
         let id = ph.id;
         // punch hole request from A, relay to B,
         // check if in same intranet first,
@@ -1011,12 +1268,13 @@ impl RendezvousServer {
             // A persisted Disable/Enable must reach this cached registration
             // within the bound before deciding to punch or relay.
             self.pm.refresh_status(&id, &peer).await;
-            let (online, disabled, peer_addr) = {
+            let (online, disabled, peer_addr, guid) = {
                 let r = peer.read().await;
                 (
                     is_online(&r, REG_TIMEOUT as u128),
                     r.is_disabled(),
                     r.socket_addr,
+                    r.guid.clone(),
                 )
             };
             if disabled {
@@ -1035,6 +1293,34 @@ impl RendezvousServer {
                 });
                 return Ok((msg_out, None));
             }
+            // One semantic decision for the connection: target registration,
+            // subject (verified session or anonymous), route and token. A deny
+            // and an unavailable policy are the same refusal, and nothing
+            // about the target is disclosed before an allow.
+            if self
+                .policy
+                .admission(&guid, operator_id, AdmissionRoute::Punch, token)
+                .await
+                != Some(true)
+            {
+                log::debug!("Punch hole request for {} not permitted", id);
+                return Ok((punch_not_permitted(), None));
+            }
+            // Authorize the target's PunchHoleSent/LocalAddr reply for this
+            // controller.
+            self.attempts.lock().await.record(
+                Attempt {
+                    controller: addr,
+                    target_id: id.clone(),
+                    target_guid: guid,
+                    target_addr: peer_addr,
+                    route: AdmissionRoute::Punch,
+                    relay_uuid: String::new(),
+                    relay_server: String::new(),
+                    expires: Instant::now() + ATTEMPT_TTL,
+                },
+                Instant::now(),
+            );
             let mut msg_out = RendezvousMessage::new();
             let peer_is_lan = self.is_lan(peer_addr);
             let is_lan = self.is_lan(addr);
@@ -1135,6 +1421,21 @@ impl RendezvousServer {
         let mut sink = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
         Self::send_to_sink(&mut sink, msg).await;
         Ok(())
+    }
+
+    /// Refuse one relay request on the controller's sink. The response carries
+    /// only a generic reason: no uuid, socket address or key is disclosed
+    /// before an allow.
+    async fn refuse_relay(&mut self, sink: &mut Option<Sink>, addr: SocketAddr) {
+        if let Some(sink) = sink.take() {
+            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+        }
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_relay_response(RelayResponse {
+            refuse_reason: String::from("Connection not permitted"),
+            ..Default::default()
+        });
+        allow_err!(self.send_to_tcp_sync(msg_out, addr).await);
     }
 
     #[inline]
@@ -1851,10 +2152,16 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_policy::test_support::{FakePolicy, GuidPolicy};
+    use crate::api_policy::test_support::{AdmissionCall, FakePolicy, GuidPolicy};
     use crate::database::Database;
     use hbb_common::tokio;
+    use once_cell::sync::Lazy;
     use std::path::PathBuf;
+
+    /// One test at a time in this module: several tests read process-wide
+    /// switches (MUST_LOGIN), so a parallel test could observe another test's
+    /// temporary value.
+    static TEST_SERIAL: Lazy<Arc<Mutex<()>>> = Lazy::new(|| Arc::new(Mutex::new(())));
 
     #[test]
     fn peer_status_maps_markers_to_wire_values() {
@@ -1910,6 +2217,7 @@ mod tests {
         rx: mpsc::UnboundedReceiver<Data>,
         db_path: PathBuf,
         policy: Arc<FakePolicy>,
+        _serial: hbb_common::tokio::sync::OwnedMutexGuard<()>,
     }
 
     impl Drop for TestServer {
@@ -1920,6 +2228,7 @@ mod tests {
     }
 
     async fn test_server() -> TestServer {
+        let serial = (*TEST_SERIAL).clone().lock_owned().await;
         let db_path = std::env::temp_dir().join(format!(
             "deskforge-rendezvous-{}.sqlite3",
             uuid::Uuid::new_v4()
@@ -1929,12 +2238,16 @@ mod tests {
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let (_, sk) = sign::KeyPair::generate().unwrap().into_tuple();
         let policy = Arc::new(FakePolicy::unmanaged());
+        // Existing tests exercise the stock connection paths; admission is
+        // allowed unless a test scripts another answer.
+        policy.set_admission(Some(true));
         TestServer {
             db_path,
             rx,
             policy: policy.clone(),
             server: RendezvousServer {
                 tcp_punch: Arc::new(Mutex::new(HashMap::new())),
+                attempts: Arc::new(Mutex::new(AdmissionAttempts::default())),
                 pm: PeerMap::with_database(db),
                 tx,
                 relay_servers: Default::default(),
@@ -1953,6 +2266,7 @@ mod tests {
                 ws_map: Arc::new(Mutex::new(HashMap::new())),
                 policy,
             },
+            _serial: serial,
         }
     }
 
@@ -2281,6 +2595,7 @@ mod tests {
             punch_hole_response::Failure::OFFLINE
         );
         assert!(res.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
     }
 
     #[tokio::test]
@@ -2327,6 +2642,7 @@ mod tests {
         };
         assert!(!res.other_failure.is_empty());
         assert!(res.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
     }
 
     #[tokio::test]
@@ -2382,28 +2698,69 @@ mod tests {
         id: &str,
         addr: SocketAddr,
     ) -> bool {
+        relay_request_with(server, rx, id, "", addr, &mut None).await
+    }
+
+    /// Send a RequestRelay over TCP with an explicit relay uuid and the
+    /// controller's sink; report whether it was forwarded to the target.
+    async fn relay_request_with(
+        server: &mut RendezvousServer,
+        rx: &mut mpsc::UnboundedReceiver<Data>,
+        id: &str,
+        uuid: &str,
+        addr: SocketAddr,
+        sink: &mut Option<Sink>,
+    ) -> bool {
         let mut msg = RendezvousMessage::new();
         msg.set_request_relay(RequestRelay {
             id: id.to_owned(),
+            uuid: uuid.to_owned(),
             ..Default::default()
         });
         let bytes = msg.write_to_bytes().unwrap();
-        assert!(server.handle_tcp(&bytes, &mut None, addr, "", false).await);
+        assert!(server.handle_tcp(&bytes, sink, addr, "", false).await);
         matches!(rx.try_recv(), Ok(Data::Msg(..)))
     }
 
-    /// Send a PunchHoleSent and return the response datagram, if any.
+    /// A controller's TCP sink plus the controller end that receives what
+    /// HBBS sends through it.
+    async fn tcp_sink() -> (Sink, Framed<TcpStream, BytesCodec>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let (sink, _) = Framed::new(stream, BytesCodec::new()).split();
+        (
+            Sink::Tss(SafeTcpStreamSink {
+                sink,
+                encrypt: None,
+            }),
+            Framed::new(client, BytesCodec::new()),
+        )
+    }
+
+    /// Next message received on the controller end of a TCP sink.
+    async fn next_tcp_message(
+        stream: &mut Framed<TcpStream, BytesCodec>,
+    ) -> Option<RendezvousMessage> {
+        let next = timeout(150, stream.next()).await.ok()?;
+        let bytes = next?.ok()?;
+        RendezvousMessage::parse_from_bytes(&bytes).ok()
+    }
+
+    /// Send a PunchHoleSent for `id` to `controller` and return the response
+    /// datagram, if any. `client_socket` must be bound to `controller`.
     async fn punch_hole_sent_response(
+        client_socket: &mut FramedSocket,
         server: &mut RendezvousServer,
         id: &str,
+        controller: SocketAddr,
     ) -> Option<RendezvousMessage> {
         let mut server_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
-        let mut client_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
-        let client_addr = client_socket.local_addr().unwrap();
         server
             .handle_hole_sent(
                 PunchHoleSent {
-                    socket_addr: AddrMangle::encode(client_addr).into(),
+                    socket_addr: AddrMangle::encode(controller).into(),
                     id: id.to_owned(),
                     ..Default::default()
                 },
@@ -2418,19 +2775,20 @@ mod tests {
             .map(|r| RendezvousMessage::parse_from_bytes(&r.unwrap().0).unwrap())
     }
 
-    /// Send a LocalAddr and return the response datagram, if any.
+    /// Send a LocalAddr for `id` to `controller` and return the response
+    /// datagram, if any. `client_socket` must be bound to `controller`.
     async fn local_addr_response(
+        client_socket: &mut FramedSocket,
         server: &mut RendezvousServer,
         id: &str,
+        controller: SocketAddr,
     ) -> Option<RendezvousMessage> {
         let mut server_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
-        let mut client_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
-        let client_addr = client_socket.local_addr().unwrap();
         server
             .handle_local_addr(
                 LocalAddr {
-                    socket_addr: AddrMangle::encode(client_addr).into(),
-                    local_addr: AddrMangle::encode(client_addr).into(),
+                    socket_addr: AddrMangle::encode(controller).into(),
+                    local_addr: AddrMangle::encode(controller).into(),
                     id: id.to_owned(),
                     ..Default::default()
                 },
@@ -2564,9 +2922,13 @@ mod tests {
             id: "123456789".to_owned(),
             ..Default::default()
         };
+        // The punch reply is sent back to the requester address, so the
+        // requester must own the receiving socket.
+        let mut punch_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let punch_controller = punch_socket.local_addr().unwrap();
         let (msg, to) = ts
             .server
-            .handle_punch_hole_request(client, ph.clone(), "", false)
+            .handle_punch_hole_request(punch_controller, ph.clone(), "", false)
             .await
             .unwrap();
         assert_eq!(to, Some(addr));
@@ -2575,12 +2937,22 @@ mod tests {
             Some(rendezvous_message::Union::PunchHole(_))
         ));
         assert!(relay_request(&mut ts.server, &mut ts.rx, "123456789", client).await);
-        assert!(punch_hole_sent_response(&mut ts.server, "123456789")
-            .await
-            .is_some());
-        assert!(local_addr_response(&mut ts.server, "123456789")
-            .await
-            .is_some());
+        assert!(punch_hole_sent_response(
+            &mut punch_socket,
+            &mut ts.server,
+            "123456789",
+            punch_controller
+        )
+        .await
+        .is_some());
+        assert!(local_addr_response(
+            &mut punch_socket,
+            &mut ts.server,
+            "123456789",
+            punch_controller
+        )
+        .await
+        .is_some());
         assert!(!ts
             .server
             .get_pk("1", "123456789".to_owned())
@@ -2599,7 +2971,7 @@ mod tests {
 
         let (msg, to) = ts
             .server
-            .handle_punch_hole_request(client, ph, "", false)
+            .handle_punch_hole_request(punch_controller, ph, "", false)
             .await
             .unwrap();
         assert!(to.is_none());
@@ -2610,12 +2982,22 @@ mod tests {
         assert!(res.socket_addr.is_empty());
 
         assert!(!relay_request(&mut ts.server, &mut ts.rx, "123456789", client).await);
-        assert!(punch_hole_sent_response(&mut ts.server, "123456789")
-            .await
-            .is_none());
-        assert!(local_addr_response(&mut ts.server, "123456789")
-            .await
-            .is_none());
+        assert!(punch_hole_sent_response(
+            &mut punch_socket,
+            &mut ts.server,
+            "123456789",
+            punch_controller
+        )
+        .await
+        .is_none());
+        assert!(local_addr_response(
+            &mut punch_socket,
+            &mut ts.server,
+            "123456789",
+            punch_controller
+        )
+        .await
+        .is_none());
         assert!(ts
             .server
             .get_pk("1", "123456789".to_owned())
@@ -3209,5 +3591,580 @@ mod tests {
             NOT_SUPPORT
         );
         assert_eq!(policy.calls(), 3);
+    }
+
+    /// Register an enabled peer and return its persisted GUID.
+    async fn online_peer(ts: &mut TestServer, id: &str, addr: SocketAddr) -> Vec<u8> {
+        use register_pk_response::Result::OK;
+
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&mut ts.server, addr, register_pk_msg(id, "", &uuid, &pk)).await,
+            OK
+        );
+        ts.server
+            .pm
+            .db
+            .get_peer_record(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .guid
+    }
+
+    fn punch_response(msg: RendezvousMessage) -> PunchHoleResponse {
+        match msg.union {
+            Some(rendezvous_message::Union::PunchHoleResponse(response)) => response,
+            _ => panic!("unexpected punch response"),
+        }
+    }
+
+    /// Send a PunchHoleRequest carrying `token` for id.
+    async fn punch_request_with_token(
+        server: &mut RendezvousServer,
+        id: &str,
+        requester: SocketAddr,
+        token: &str,
+    ) -> (RendezvousMessage, Option<SocketAddr>) {
+        server
+            .handle_punch_hole_request(
+                requester,
+                PunchHoleRequest {
+                    id: id.to_owned(),
+                    token: token.to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap()
+    }
+
+    /// A RelayResponse from the target for `controller`.
+    fn relay_response_msg(id: &str, uuid: &str, controller: SocketAddr) -> RendezvousMessage {
+        let mut rr = RelayResponse {
+            socket_addr: AddrMangle::encode(controller).into(),
+            uuid: uuid.to_owned(),
+            version: "1".to_owned(),
+            ..Default::default()
+        };
+        if !id.is_empty() {
+            rr.set_id(id.to_owned());
+        }
+        let mut msg = RendezvousMessage::new();
+        msg.set_relay_response(rr);
+        msg
+    }
+
+    #[tokio::test]
+    async fn punch_admission_allows_denies_and_fails_closed_without_disclosure() {
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.30:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.31:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", addr).await;
+
+        // One scripted answer per query: allow, deny, then an unavailable
+        // policy.
+        ts.policy.script_admission(&[Some(true), Some(false), None]);
+        // Allow: today's punch, and the policy saw the anonymous subject.
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert_eq!(to, Some(addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+        assert_eq!(
+            ts.policy.admission_calls(),
+            vec![AdmissionCall {
+                guid: guid.clone(),
+                operator_id: 0,
+                route: AdmissionRoute::Punch,
+                token: None,
+            }]
+        );
+
+        // Deny and unavailable are the same refusal: a generic failure with
+        // no address, key, relay server, NAT type or local address.
+        for _ in 0..2 {
+            let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+            assert!(to.is_none());
+            let response = punch_response(msg);
+            assert_eq!(response.other_failure, "Connection not permitted");
+            assert!(response.socket_addr.is_empty());
+            assert!(response.socket_addr_v6.is_empty());
+            assert!(response.pk.is_empty());
+            assert!(response.relay_server.is_empty());
+            assert!(response.union.is_none());
+            // Nothing was forwarded to the target through the server channel.
+            assert!(ts.rx.try_recv().is_err());
+        }
+        assert_eq!(ts.policy.admission_calls().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn an_invalid_token_is_never_downgraded_to_anonymous() {
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.32:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.33:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", addr).await;
+        ts.policy.set_admission(Some(true));
+
+        let (msg, to) =
+            punch_request_with_token(&mut ts.server, "123456789", client, "not-a-jwt").await;
+        assert!(to.is_none());
+        let response = punch_response(msg);
+        assert_eq!(
+            response.other_failure,
+            "Token error, please log out and log back in!"
+        );
+        assert!(response.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
+
+        // The relay path refuses too, without asking the policy.
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            token: "not-a-jwt".to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            ts.server
+                .handle_tcp(&bytes, &mut sink, client, "", false)
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.refuse_reason, "Connection not permitted");
+        assert!(rr.uuid.is_empty());
+        assert!(rr.socket_addr.is_empty());
+        assert!(!rr.has_pk());
+        assert!(ts.policy.admission_calls().is_empty());
+        assert!(ts.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn must_login_without_a_token_keeps_the_existing_response() {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                MUST_LOGIN.store(false, Ordering::SeqCst);
+            }
+        }
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.34:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.35:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", addr).await;
+        MUST_LOGIN.store(true, Ordering::SeqCst);
+        let _restore = Restore;
+
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert!(to.is_none());
+        let response = punch_response(msg);
+        assert_eq!(response.other_failure, "Connection failed, please login!");
+        assert!(response.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
+
+        // A presented token is still refused: with an empty JWT key it cannot
+        // be verified, and a bad one never was. It is never accepted just
+        // because MUST_LOGIN is set.
+        let (msg, to) =
+            punch_request_with_token(&mut ts.server, "123456789", client, "not-a-jwt").await;
+        assert!(to.is_none());
+        let response = punch_response(msg);
+        assert_eq!(
+            response.other_failure,
+            "Token error, please log out and log back in!"
+        );
+        assert!(response.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn relay_admission_refusal_reaches_the_controller_and_forwards_nothing() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.36:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.37:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+
+        for answer in [Some(false), None] {
+            ts.policy.set_admission(answer);
+            let (sink, mut controller_end) = tcp_sink().await;
+            let mut sink = Some(sink);
+            assert!(
+                !relay_request_with(
+                    &mut ts.server,
+                    &mut ts.rx,
+                    "123456789",
+                    "relay-uuid",
+                    controller,
+                    &mut sink,
+                )
+                .await
+            );
+            let response = next_tcp_message(&mut controller_end).await.unwrap();
+            let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+                panic!("unexpected relay response");
+            };
+            assert_eq!(rr.refuse_reason, "Connection not permitted");
+            assert!(rr.uuid.is_empty());
+            assert!(rr.socket_addr.is_empty());
+            assert!(!rr.has_pk());
+        }
+        let calls = ts.policy.admission_calls();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|call| call.guid == guid
+            && call.operator_id == 0
+            && call.route == AdmissionRoute::Relay
+            && call.token.is_none()));
+    }
+
+    #[tokio::test]
+    async fn relay_response_requires_a_live_authorized_attempt() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.38:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.39:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+
+        // No attempt: dropped, and the controller's sink is kept.
+        let (sink, mut controller_end) = tcp_sink().await;
+        ts.server.tcp_punch.lock().await.insert(controller, sink);
+        let bytes = relay_response_msg("123456789", "relay-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, target, "", false)
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+        assert!(ts.server.tcp_punch.lock().await.contains_key(&controller));
+
+        // A mismatching uuid is dropped even with a live attempt.
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let bytes = relay_response_msg("123456789", "other-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, target, "", false)
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+        assert!(ts.server.tcp_punch.lock().await.contains_key(&controller));
+
+        // A matching response is signed and forwarded.
+        let bytes = relay_response_msg("123456789", "relay-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, target, "", false)
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.uuid, "relay-uuid");
+        assert!(!rr.pk().is_empty());
+        assert!(ts.server.tcp_punch.lock().await.is_empty());
+
+        // Consumed: the same response again is dropped.
+        let bytes = relay_response_msg("123456789", "relay-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, target, "", false)
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn relay_response_binds_the_sender_target_session_and_is_forced_and_consumed() {
+        let mut ts = test_server().await;
+        ts.server.relay_servers = Arc::new(vec!["relay.example:21117".to_owned()]);
+        let target: SocketAddr = "127.0.0.50:5000".parse().unwrap();
+        let other_target: SocketAddr = "127.0.0.51:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.52:5000".parse().unwrap();
+        let spoofed: SocketAddr = "127.0.0.53:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        online_peer(&mut ts, "987654321", other_target).await;
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+
+        // A relay reply is bound to the target registration that was asked:
+        // a spoofed sender IP, another target, a wrong session uuid and a
+        // cross-target id are all dropped, and the controller's sink stays.
+        for (id, uuid, sender) in [
+            ("123456789", "relay-uuid", spoofed),
+            ("123456789", "relay-uuid", other_target),
+            ("", "", spoofed),
+            ("123456789", "wrong-uuid", target),
+            ("987654321", "relay-uuid", target),
+        ] {
+            let bytes = relay_response_msg(id, uuid, controller)
+                .write_to_bytes()
+                .unwrap();
+            assert!(
+                !ts.server
+                    .handle_tcp(&bytes, &mut None, sender, "", false)
+                    .await,
+                "{id} {uuid} {sender}"
+            );
+            assert!(next_tcp_message(&mut controller_end).await.is_none());
+            assert!(ts.server.tcp_punch.lock().await.contains_key(&controller));
+        }
+
+        // A reply for another controller is dropped even from the target IP,
+        // and that controller's sink is never touched.
+        let other_controller: SocketAddr = "127.0.0.54:5000".parse().unwrap();
+        let bytes = relay_response_msg("123456789", "relay-uuid", other_controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, target, "", false)
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+        assert!(ts.server.tcp_punch.lock().await.contains_key(&controller));
+
+        // Empty id/uuid are accepted from the target IP; the target's relay
+        // server is replaced by the one HBBS stored.
+        let mut msg = relay_response_msg("", "", controller);
+        if let Some(rendezvous_message::Union::RelayResponse(rr)) = msg.union.as_mut() {
+            rr.relay_server = "attacker.example:9999".to_owned();
+        }
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, target, "", false)
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.relay_server, "relay.example:21117");
+        assert!(rr.socket_addr.is_empty());
+        assert!(!ts.server.tcp_punch.lock().await.contains_key(&controller));
+
+        // A second attempt with id/uuid: the pk is signed and the target's
+        // relay server is still replaced.
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid-2",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+        let mut msg = relay_response_msg("123456789", "relay-uuid-2", controller);
+        if let Some(rendezvous_message::Union::RelayResponse(rr)) = msg.union.as_mut() {
+            rr.relay_server = "attacker.example:9999".to_owned();
+        }
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, target, "", false)
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.relay_server, "relay.example:21117");
+        assert!(!rr.pk().is_empty());
+    }
+
+    #[tokio::test]
+    async fn hole_sent_and_local_addr_require_an_authorized_attempt() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.40:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let mut client_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let controller = client_socket.local_addr().unwrap();
+
+        // No attempt: both replies are dropped silently.
+        assert!(punch_hole_sent_response(
+            &mut client_socket,
+            &mut ts.server,
+            "123456789",
+            controller
+        )
+        .await
+        .is_none());
+        assert!(
+            local_addr_response(&mut client_socket, &mut ts.server, "123456789", controller)
+                .await
+                .is_none()
+        );
+
+        // An attempt for another controller does not authorize this one.
+        let other: SocketAddr = "127.0.0.41:5000".parse().unwrap();
+        let (_, to) = punch_request(&mut ts.server, "123456789", other).await;
+        assert_eq!(to, Some(target));
+        assert!(punch_hole_sent_response(
+            &mut client_socket,
+            &mut ts.server,
+            "123456789",
+            controller
+        )
+        .await
+        .is_none());
+
+        // The same controller's authorized request is answered.
+        let (_, to) = punch_request(&mut ts.server, "123456789", controller).await;
+        assert_eq!(to, Some(target));
+        assert!(punch_hole_sent_response(
+            &mut client_socket,
+            &mut ts.server,
+            "123456789",
+            controller
+        )
+        .await
+        .is_some());
+        assert!(
+            local_addr_response(&mut client_socket, &mut ts.server, "123456789", controller)
+                .await
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn admission_attempts_are_route_bound_expire_consume_and_stay_bounded() {
+        let now = Instant::now();
+        let controller: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let target: SocketAddr = "127.0.0.2:5000".parse().unwrap();
+        let guid = vec![0xab; 16];
+        let base = Attempt {
+            controller,
+            target_id: "123456789".to_owned(),
+            target_guid: guid.clone(),
+            target_addr: target,
+            route: AdmissionRoute::Punch,
+            relay_uuid: String::new(),
+            relay_server: String::new(),
+            expires: now + ATTEMPT_TTL,
+        };
+
+        // A punch attempt answers punch/local replies only.
+        let mut attempts = AdmissionAttempts::default();
+        attempts.record(base.clone(), now);
+        assert!(attempts.punch_matches(controller, "123456789", &guid, now));
+        assert!(!attempts.punch_matches(controller, "123456789", &[0u8; 16], now));
+        assert!(attempts
+            .take_relay_match(target, controller, "123456789", "", now)
+            .is_none());
+
+        // Expired at the boundary, and purged on lookup.
+        let later = now + ATTEMPT_TTL + Duration::from_millis(1);
+        assert!(!attempts.punch_matches(controller, "123456789", &guid, later));
+        assert!(attempts.entries.is_empty());
+
+        // A relay attempt answers relay replies only, once: the match is
+        // consumed, a mismatching uuid or target id is not matched, and the
+        // sender IP must be the recorded target's.
+        let mut relay = AdmissionAttempts::default();
+        relay.record(
+            Attempt {
+                route: AdmissionRoute::Relay,
+                relay_uuid: "relay".to_owned(),
+                relay_server: "relay.example:21117".to_owned(),
+                ..base.clone()
+            },
+            now,
+        );
+        assert!(!relay.punch_matches(controller, "123456789", &guid, now));
+        assert!(relay
+            .take_relay_match(target, controller, "123456789", "other", now)
+            .is_none());
+        assert!(relay
+            .take_relay_match(target, controller, "987654321", "relay", now)
+            .is_none());
+        assert!(relay
+            .take_relay_match(
+                "127.0.0.3:5000".parse().unwrap(),
+                controller,
+                "123456789",
+                "relay",
+                now
+            )
+            .is_none());
+        let matched = relay
+            .take_relay_match(target, controller, "123456789", "relay", now)
+            .unwrap();
+        assert_eq!(matched.relay_server, "relay.example:21117");
+        assert!(relay
+            .take_relay_match(target, controller, "123456789", "relay", now)
+            .is_none());
+
+        // Bounded: extra inserts evict instead of growing.
+        for i in 0..MAX_ATTEMPTS + 10 {
+            attempts.record(
+                Attempt {
+                    target_id: i.to_string(),
+                    target_guid: Vec::new(),
+                    ..base.clone()
+                },
+                now,
+            );
+        }
+        assert_eq!(attempts.entries.len(), MAX_ATTEMPTS);
+    }
+
+    #[tokio::test]
+    async fn a_token_with_a_space_is_refused_before_the_policy() {
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.42:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.43:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", addr).await;
+        ts.policy.set_admission(Some(true));
+
+        let (msg, to) =
+            punch_request_with_token(&mut ts.server, "123456789", client, "abc def").await;
+        assert!(to.is_none());
+        assert_eq!(
+            punch_response(msg).other_failure,
+            "Token error, please log out and log back in!"
+        );
+        assert!(ts.policy.admission_calls().is_empty());
     }
 }

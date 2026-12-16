@@ -76,6 +76,11 @@ denies with `session_invalid` and never falls back to anonymous. A claimed
 operator without a token and a token without a claimed operator are also
 denied. The route is reserved: it does not change the current matrix.
 
+HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
+key is empty, no presented token can be verified and every one is refused (fail
+closed; the stock server accepted any token when the key was empty). A request
+with no token is unaffected and keeps the `MUST_LOGIN` behavior.
+
 ## Shared-session lists
 
 The admin and personal share-record list endpoints accept `sort_by=expires_at`

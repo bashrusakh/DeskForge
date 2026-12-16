@@ -1,14 +1,16 @@
-//! Registration-continuity policy client.
+//! Registration-continuity and admission policy client.
 //!
 //! HBBS asks the local API whether a persisted registration is managed before
-//! it replaces that registration's key or renames it. The channel is the
-//! loopback-only internal command listener documented in `api/internalcmd`:
-//! one request line per connection, answered with one exact JSON line.
+//! it replaces that registration's key or renames it, and whether a new
+//! connection to a registration is admitted. The channel is the loopback-only
+//! internal command listener documented in `api/internalcmd`: one request
+//! line per connection, answered with one exact JSON line.
 //!
-//! Anything other than the two exact answers (refused connection, timeout,
+//! Anything other than the exact answers (refused connection, timeout,
 //! `ERROR`, empty or malformed answer) leaves the policy undetermined. Callers
 //! must fail closed in that case: an assigned device is never silently
-//! allowed to rotate its registration identity.
+//! allowed to rotate its registration identity, and a connection is never
+//! admitted without a confirmed allow.
 //!
 //! What the checks can guarantee, exactly: HBBS-local registration mutations
 //! are serialized; API-side assignment changes are not distributed-locked,
@@ -44,6 +46,15 @@ const DEFAULT_INTERNAL_PORT: u16 = 21120;
 /// querying [`DEFAULT_INTERNAL_PORT`].
 const INTERNAL_PORT_ENV: &str = "RUSTDESK_API_ADMIN_INTERNAL_PORT";
 
+/// Maximum concurrent policy queries, matching the API internal command
+/// listener's connection cap (`maxConcurrentConnections` in `api/internalcmd`).
+/// The listener closes excess connections instead of queueing them, and this
+/// semaphore fails closed on saturation (`None`), so a registration or
+/// admission decision never waits for a free slot. It stays because bounded
+/// interprocess parallelism is an explicit requirement, independent of how
+/// the listener disposes of excess connections.
+const MAX_CONCURRENT_QUERIES: usize = 8;
+
 /// Bound for establishing the loopback connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -51,18 +62,16 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 /// 2-second handler deadline, so a slower peer is treated as unavailable.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Longest accepted response. The exact answers are 16/17 bytes and `ERROR`
-/// is 5; the API never sends more, so anything longer is malformed.
-const MAX_RESPONSE_BYTES: usize = 64;
+/// Longest accepted response. The exact peer-policy answers are 16/17 bytes
+/// and `ERROR` is 5; an admission answer is at most
+/// `{"allow":false,"reason":"<code>"}` with the longest reason code. The API
+/// caps admission at 128 bytes, so anything longer is malformed.
+const MAX_RESPONSE_BYTES: usize = 128;
 
-/// Maximum concurrent policy queries, matching the API internal command
-/// listener's connection cap (`maxConcurrentConnections` in `api/internalcmd`).
-/// The listener closes excess connections instead of queueing them, and this
-/// semaphore fails closed on saturation (`None`), so a registration decision
-/// never waits for a free slot. It stays because bounded interprocess
-/// parallelism is an explicit requirement, independent of how the listener
-/// disposes of excess connections.
-const MAX_CONCURRENT_QUERIES: usize = 8;
+/// Bound for one admission exchange. An admission decision is on the hot
+/// connection path, so it gets a tighter bound than a registration mutation;
+/// a slower answer is unavailable and the connection is refused.
+const ADMISSION_EXCHANGE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// A GUID is 16 bytes, sent as 32 lower-case hex characters.
 const GUID_BYTES: usize = 16;
@@ -70,17 +79,56 @@ const GUID_BYTES: usize = 16;
 /// Longest UUID argument accepted by the API grammar: 64 bytes as hex.
 const MAX_UUID_BYTES: usize = 64;
 
+/// Longest admission token accepted by the API grammar.
+const MAX_ADMISSION_TOKEN_BYTES: usize = 256;
+
 const RESPONSE_MANAGED: &[u8] = br#"{"managed":true}"#;
 const RESPONSE_UNMANAGED: &[u8] = br#"{"managed":false}"#;
 
-/// Registration-continuity policy for one persisted registration.
+/// Connection path of one admission request. Mirrors `model.AccessRoute` in
+/// the Go API: the route is typed and reserved, and today's access matrix does
+/// not change a decision based on it. `Local` and `Switch` are part of the
+/// committed grammar; this package asks `Punch` and `Relay`, later packages
+/// ask the others.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdmissionRoute {
+    Punch,
+    Relay,
+    Local,
+    Switch,
+}
+
+impl AdmissionRoute {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Punch => "punch",
+            Self::Relay => "relay",
+            Self::Local => "local",
+            Self::Switch => "switch",
+        }
+    }
+}
+
+/// Policy for one persisted registration and one connection request.
 ///
-/// `Some(managed)` is returned only for a confirmed answer. `None` means the
-/// policy is undetermined (channel unavailable, timeout, `ERROR`, malformed
-/// answer) and callers must fail closed.
+/// `Some(managed)` / `Some(allow)` is returned only for a confirmed answer.
+/// `None` means the policy is undetermined (channel unavailable, timeout,
+/// `ERROR`, malformed answer) and callers must fail closed.
 #[async_trait]
 pub(crate) trait RegistrationPolicy: Send + Sync {
     async fn is_managed(&self, guid: &[u8], uuid: &Bytes) -> Option<bool>;
+
+    /// Decide whether `operator_id` (0 for anonymous) may open `guid` on
+    /// `route`. `token` is the presented session token, if any; it is a
+    /// secret and is never logged.
+    async fn admission(
+        &self,
+        guid: &[u8],
+        operator_id: u32,
+        route: AdmissionRoute,
+        token: Option<&str>,
+    ) -> Option<bool>;
 }
 
 /// Whether a registration mutation is allowed by `policy`.
@@ -126,8 +174,9 @@ impl TcpRegistrationPolicy {
         }
     }
 
-    /// Build the exact request line, or `None` when the identifiers cannot be
-    /// represented by the API grammar (then the policy is undetermined).
+    /// Build the exact peer-policy request line, or `None` when the
+    /// identifiers cannot be represented by the API grammar (then the policy
+    /// is undetermined).
     fn request(guid: &[u8], uuid: &Bytes) -> Option<String> {
         if guid.len() != GUID_BYTES || uuid.len() > MAX_UUID_BYTES {
             return None;
@@ -140,10 +189,48 @@ impl TcpRegistrationPolicy {
         Some(format!("peer-policy {} {}\n", bin2hex(guid), uuid))
     }
 
+    /// Build the exact admission request line, or `None` when the arguments
+    /// cannot be represented by the API grammar (then the policy is
+    /// undetermined). The token is validated before it is concatenated: a
+    /// token with a space, a control byte or a non-ASCII byte could otherwise
+    /// inject extra command tokens, so it is rejected instead.
+    fn admission_request(
+        guid: &[u8],
+        operator_id: u32,
+        route: AdmissionRoute,
+        token: Option<&str>,
+    ) -> Option<String> {
+        if guid.len() != GUID_BYTES {
+            return None;
+        }
+        let token = match token {
+            None | Some("") => "-",
+            Some(token) if valid_admission_token(token) => token,
+            Some(_) => return None,
+        };
+        Some(format!(
+            "admission {} {} {} {}\n",
+            bin2hex(guid),
+            operator_id,
+            route.as_str(),
+            token
+        ))
+    }
+
     /// One bounded exchange with the API listener. Returns the raw answer on
     /// a complete read, `None` on any connection, write, read or timeout
     /// failure. Values are never logged.
     async fn exchange(&self, request: &str) -> Option<Vec<u8>> {
+        self.exchange_with_timeout(request, self.exchange_timeout)
+            .await
+    }
+
+    /// [`Self::exchange`] bounded by an explicit timeout.
+    async fn exchange_with_timeout(
+        &self,
+        request: &str,
+        exchange_timeout: Duration,
+    ) -> Option<Vec<u8>> {
         let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
         let mut stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
             .await
@@ -167,11 +254,30 @@ impl TcpRegistrationPolicy {
                 response.extend_from_slice(&buf[..n]);
             }
         };
-        timeout(self.exchange_timeout, exchange)
-            .await
-            .ok()
-            .flatten()
+        timeout(exchange_timeout, exchange).await.ok().flatten()
     }
+}
+
+/// Whether `token` fits the API token grammar: 1..=256 printable ASCII
+/// non-space bytes.
+fn valid_admission_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= MAX_ADMISSION_TOKEN_BYTES
+        && token.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// One admission answer. The reason code is an unknown field and is ignored;
+/// a missing or non-boolean `allow` is malformed. Only a parsed `true` is an
+/// allow.
+#[derive(serde_derive::Deserialize)]
+struct AdmissionAnswer {
+    allow: bool,
+}
+
+fn admission_answer(response: &[u8]) -> Option<bool> {
+    serde_json::from_slice::<AdmissionAnswer>(response)
+        .ok()
+        .map(|answer| answer.allow)
 }
 
 #[async_trait]
@@ -198,6 +304,37 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
             RESPONSE_UNMANAGED => Some(false),
             _ => {
                 log::debug!("peer-policy answer rejected");
+                None
+            }
+        }
+    }
+
+    async fn admission(
+        &self,
+        guid: &[u8],
+        operator_id: u32,
+        route: AdmissionRoute,
+        token: Option<&str>,
+    ) -> Option<bool> {
+        let request = Self::admission_request(guid, operator_id, route, token)?;
+        // Same saturation rule as the registration query: an admission
+        // decision never waits for a slot.
+        let _permit = match self.permits.try_acquire() {
+            Ok(permit) => permit,
+            Err(_) => {
+                log::debug!("admission query saturated");
+                return None;
+            }
+        };
+        let exchange_timeout = self.exchange_timeout.min(ADMISSION_EXCHANGE_TIMEOUT);
+        let Some(response) = self.exchange_with_timeout(&request, exchange_timeout).await else {
+            log::debug!("admission query failed");
+            return None;
+        };
+        match admission_answer(&response) {
+            Some(allow) => Some(allow),
+            None => {
+                log::debug!("admission answer rejected");
                 None
             }
         }
@@ -245,14 +382,28 @@ pub(crate) mod test_support {
         }
     }
 
-    /// Scriptable policy double shared by the registration tests. Records how
-    /// often it was consulted so tests can prove skipped queries.
+    /// One recorded admission query, in call order.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) struct AdmissionCall {
+        pub(crate) guid: Vec<u8>,
+        pub(crate) operator_id: u32,
+        pub(crate) route: AdmissionRoute,
+        pub(crate) token: Option<String>,
+    }
+
+    /// Scriptable policy double shared by the registration and admission
+    /// tests. Records how often and with what it was consulted so tests can
+    /// prove skipped or misaddressed queries.
     #[derive(Default)]
     pub(crate) struct FakePolicy {
         answer: AtomicU8,
         /// One answer per call, consumed before the constant `answer`.
         script: Mutex<VecDeque<u8>>,
         calls: AtomicUsize,
+        admission_answer: AtomicU8,
+        /// One answer per call, consumed before `admission_answer`.
+        admission_script: Mutex<VecDeque<u8>>,
+        admission_calls: Mutex<Vec<AdmissionCall>>,
     }
 
     impl FakePolicy {
@@ -288,6 +439,26 @@ pub(crate) mod test_support {
         pub(crate) fn calls(&self) -> usize {
             self.calls.load(Ordering::SeqCst)
         }
+
+        /// Set the constant admission answer and drop any queued script.
+        pub(crate) fn set_admission(&self, answer: Option<bool>) {
+            self.admission_answer
+                .store(answer_byte(answer), Ordering::SeqCst);
+            self.admission_script.lock().unwrap().clear();
+        }
+
+        /// Queue one admission answer per call, consumed before the constant
+        /// admission answer.
+        pub(crate) fn script_admission(&self, answers: &[Option<bool>]) {
+            let mut script = self.admission_script.lock().unwrap();
+            script.clear();
+            script.extend(answers.iter().map(|answer| answer_byte(*answer)));
+        }
+
+        /// Every admission query received, in call order.
+        pub(crate) fn admission_calls(&self) -> Vec<AdmissionCall> {
+            self.admission_calls.lock().unwrap().clone()
+        }
     }
 
     #[async_trait]
@@ -300,6 +471,28 @@ pub(crate) mod test_support {
                 .unwrap()
                 .pop_front()
                 .unwrap_or_else(|| self.answer.load(Ordering::SeqCst));
+            byte_answer(value)
+        }
+
+        async fn admission(
+            &self,
+            guid: &[u8],
+            operator_id: u32,
+            route: AdmissionRoute,
+            token: Option<&str>,
+        ) -> Option<bool> {
+            self.admission_calls.lock().unwrap().push(AdmissionCall {
+                guid: guid.to_vec(),
+                operator_id,
+                route,
+                token: token.map(str::to_owned),
+            });
+            let value = self
+                .admission_script
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| self.admission_answer.load(Ordering::SeqCst));
             byte_answer(value)
         }
     }
@@ -331,6 +524,18 @@ pub(crate) mod test_support {
         async fn is_managed(&self, guid: &[u8], _uuid: &Bytes) -> Option<bool> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Some(self.managed.lock().unwrap().contains(guid))
+        }
+
+        // No admission answer is configured: this double only models
+        // registration continuity, so a connection decision is undetermined.
+        async fn admission(
+            &self,
+            _guid: &[u8],
+            _operator_id: u32,
+            _route: AdmissionRoute,
+            _token: Option<&str>,
+        ) -> Option<bool> {
+            None
         }
     }
 }
@@ -511,6 +716,164 @@ mod tests {
         assert!(TcpRegistrationPolicy::request(&[0u8; 15], &Bytes::new()).is_none());
         assert!(TcpRegistrationPolicy::request(&[0u8; 17], &Bytes::new()).is_none());
         assert!(TcpRegistrationPolicy::request(&[0u8; 16], &Bytes::from(vec![0u8; 65])).is_none());
+    }
+
+    async fn admission_query(
+        port: u16,
+        operator_id: u32,
+        route: AdmissionRoute,
+        token: Option<&str>,
+    ) -> Option<bool> {
+        TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(500))
+            .admission(&guid(), operator_id, route, token)
+            .await
+    }
+
+    #[tokio::test]
+    async fn sends_the_exact_admission_lines_and_accepts_only_parsed_allows() {
+        // One line per route; "-" stands for an absent token.
+        for (route, route_name) in [
+            (AdmissionRoute::Punch, "punch"),
+            (AdmissionRoute::Relay, "relay"),
+            (AdmissionRoute::Local, "local"),
+            (AdmissionRoute::Switch, "switch"),
+        ] {
+            let expected =
+                format!("admission abababababababababababababababab 4294967295 {route_name} -\n")
+                    .into_bytes();
+            let (port, server) =
+                serve_once(expected, Some(br#"{"allow":true,"reason":"own_device"}"#)).await;
+            assert_eq!(
+                admission_query(port, u32::MAX, route, None).await,
+                Some(true)
+            );
+            server.await.unwrap();
+        }
+
+        let expected = b"admission abababababababababababababababab 42 relay deadbeef\n".to_vec();
+        let (port, server) =
+            serve_once(expected, Some(br#"{"allow":false,"reason":"no_grant"}"#)).await;
+        assert_eq!(
+            admission_query(port, 42, AdmissionRoute::Relay, Some("deadbeef")).await,
+            Some(false)
+        );
+        server.await.unwrap();
+
+        // The token grammar's full printable range is passed through verbatim.
+        const PRINTABLE: &str = "aZ09~!@#$%^&*()_+-=[]{}|;:'\",.<>/?";
+        let expected = format!("admission abababababababababababababababab 7 switch {PRINTABLE}\n")
+            .into_bytes();
+        let (port, server) = serve_once(expected, Some(br#"{"allow":true,"reason":"x"}"#)).await;
+        assert_eq!(
+            admission_query(port, 7, AdmissionRoute::Switch, Some(PRINTABLE)).await,
+            Some(true)
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn undetermined_admission_answers_map_to_none() {
+        for response in [
+            b"ERROR".as_slice(),
+            b"".as_slice(),
+            br#"{"allow":true"#.as_slice(),
+            br#"{"allow":"true"}"#.as_slice(),
+            br#"{"reason":"own_device"}"#.as_slice(),
+            br#"{"allow":true} extra"#.as_slice(),
+        ] {
+            let expected = b"admission abababababababababababababababab 0 punch -\n".to_vec();
+            let (port, server) = serve_once(expected, Some(response)).await;
+            let got = admission_query(port, 0, AdmissionRoute::Punch, None).await;
+            server.await.unwrap();
+            assert_eq!(got, None, "{response:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invalid_admission_token_is_rejected_before_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let long = "a".repeat(MAX_ADMISSION_TOKEN_BYTES + 1);
+        for token in [
+            "a b",
+            "a\tb",
+            "a\nb",
+            "a\rb",
+            "é",
+            long.as_str(),
+            "a\u{7f}b",
+        ] {
+            assert_eq!(
+                admission_query(port, 0, AdmissionRoute::Punch, Some(token)).await,
+                None,
+                "{token:?}"
+            );
+        }
+        // No connection was attempted for any of them.
+        assert!(timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_silent_admission_server_times_out_to_none() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            drop(stream);
+        });
+        let policy = TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(50));
+        assert_eq!(
+            policy
+                .admission(&guid(), 0, AdmissionRoute::Punch, None)
+                .await,
+            None
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn saturated_admission_queries_fail_closed_without_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let policy = TcpRegistrationPolicy {
+            port,
+            exchange_timeout: Duration::from_millis(500),
+            permits: Arc::new(Semaphore::new(0)),
+        };
+        assert_eq!(
+            policy
+                .admission(&guid(), 0, AdmissionRoute::Punch, None)
+                .await,
+            None
+        );
+        assert!(timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn an_admission_permit_is_released_after_the_exchange() {
+        let expected = b"admission abababababababababababababababab 0 punch -\n".to_vec();
+        let (port, server) = serve_once(expected, Some(br#"{"allow":false,"reason":"x"}"#)).await;
+        let policy = TcpRegistrationPolicy {
+            port,
+            exchange_timeout: Duration::from_millis(500),
+            permits: Arc::new(Semaphore::new(1)),
+        };
+        assert_eq!(
+            policy
+                .admission(&guid(), 0, AdmissionRoute::Punch, None)
+                .await,
+            Some(false)
+        );
+        server.await.unwrap();
+        assert!(
+            policy.permits.try_acquire().is_ok(),
+            "permit was not released"
+        );
     }
 
     #[test]

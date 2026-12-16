@@ -2028,6 +2028,16 @@ mod tests {
                 None
             }
         }
+
+        async fn admission(
+            &self,
+            _guid: &[u8],
+            _operator_id: u32,
+            _route: crate::api_policy::AdmissionRoute,
+            _token: Option<&str>,
+        ) -> Option<bool> {
+            None
+        }
     }
 
     #[tokio::test]
@@ -2131,6 +2141,16 @@ mod tests {
                 Some(true)
             }
         }
+
+        async fn admission(
+            &self,
+            _guid: &[u8],
+            _operator_id: u32,
+            _route: crate::api_policy::AdmissionRoute,
+            _token: Option<&str>,
+        ) -> Option<bool> {
+            None
+        }
     }
 
     #[tokio::test]
@@ -2222,6 +2242,16 @@ mod tests {
                     .unwrap();
                 Some(true)
             }
+        }
+
+        async fn admission(
+            &self,
+            _guid: &[u8],
+            _operator_id: u32,
+            _route: crate::api_policy::AdmissionRoute,
+            _token: Option<&str>,
+        ) -> Option<bool> {
+            None
         }
     }
 
