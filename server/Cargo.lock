@@ -1531,7 +1531,7 @@ dependencies = [
  "async-speed-limit",
  "async-trait",
  "axum",
- "base64 0.13.1",
+ "base64 0.23.1",
  "bcrypt",
  "chrono",
  "clap 4.6.10",
