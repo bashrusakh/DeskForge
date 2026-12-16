@@ -185,26 +185,85 @@ unset values
 # Keep the original file byte-for-byte in a private backup before replacement.
 sync_env() (
     umask 077
-    if [ -L .env ] || [ "$(stat -c %h .env)" != 1 ]; then
+    tmp=
+    backup=
+    next_id=
+    backup_created=0
+    committed=0
+    cleanup() {
+        status=$?
+        trap - EXIT HUP INT TERM
+        keep_backup=0
+        if [ "$committed" = 1 ]; then
+            keep_backup=1
+        elif [ -n "$next_id" ]; then
+            env_id=$(stat -c '%d:%i' .env 2>/dev/null) || env_id=
+            if [ -n "$env_id" ] && [ "$env_id" = "$next_id" ]; then
+                keep_backup=1
+            fi
+        fi
+        if [ -n "$backup" ] && [ "$keep_backup" != 1 ]; then
+            if [ "$backup_created" = 1 ]; then
+                rm -f "$backup" || :
+            elif [ -n "$tmp" ] && [ -e "$backup" ] && [ -e "$tmp/backup" ]; then
+                b_id=$(stat -c '%d:%i' "$backup" 2>/dev/null) || b_id=
+                t_id=$(stat -c '%d:%i' "$tmp/backup" 2>/dev/null) || t_id=
+                if [ -n "$b_id" ] && [ "$b_id" = "$t_id" ]; then rm -f "$backup" || :; fi
+            fi
+        fi
+        if [ -n "$tmp" ]; then rm -rf "$tmp" || :; fi
+        exit "$status"
+    }
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    if [ -L .env ]; then
         printf 'DeskForge installer: .env is linked; skipping template synchronization\n' >&2
         exit 0
     fi
+    links=$(stat -c %h .env) || {
+        printf 'DeskForge installer: cannot inspect .env; skipping template synchronization\n' >&2
+        exit 1
+    }
+    case "$links" in
+        1) ;;
+        ''|*[!0-9]*)
+            printf 'DeskForge installer: cannot inspect .env; skipping template synchronization\n' >&2
+            exit 1 ;;
+        *)
+            printf 'DeskForge installer: .env is linked; skipping template synchronization\n' >&2
+            exit 0 ;;
+    esac
     tmp=$(mktemp -d .env-sync.XXXXXX) || exit 1
-    trap 'rm -rf "$tmp"' EXIT
-    trap 'exit 1' HUP INT TERM
     curl -fsSL "$BASE_URL/.env.example" -o "$tmp/template" || exit 1
     identity=$(stat -c '%d:%i:%h:%u:%g:%a' .env) || exit 1
     cp -p .env "$tmp/original" || exit 1
     # Count active and commented keys as present, including exported keys and
     # Compose's colon delimiter. Never evaluate values or uncomment defaults.
+    # Prose comments with key-like text are not assignments.
     awk '
-        function key(line, k) {
-            sub(/^[[:space:]]*/, "", line)
-            sub(/^#[[:space:]]*/, "", line)
+        function key(line,    commented, spaced, k, rest) {
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]+/, "", line)
+            commented=0
+            spaced=0
+            if (substr(line, 1, 1) == "#") {
+                commented=1
+                line=substr(line, 2)
+                if (line ~ /^[[:space:]]/) spaced=1
+                sub(/^[[:space:]]+/, "", line)
+            }
             sub(/^export[[:space:]]+/, "", line)
-            if (line !~ /^[A-Za-z_][A-Za-z0-9_]*([[:space:]]*[:=]|[[:space:]]*$)/) return ""
-            k=line
-            sub(/[^A-Za-z0-9_].*$/, "", k)
+            if (line !~ /^[A-Za-z_][A-Za-z0-9_]*/) return ""
+            match(line, /^[A-Za-z_][A-Za-z0-9_]*/)
+            k=substr(line, 1, RLENGTH)
+            rest=substr(line, RLENGTH + 1)
+            if (rest ~ /^[[:space:]]*:/) {
+                if (commented && spaced) return ""
+            } else if (rest ~ /^[[:space:]]*=/) {
+                if (commented && spaced && rest ~ /^[[:space:]]/) return ""
+            } else {
+                return ""
+            }
             return k
         }
         FNR == NR { k=key($0); if (k != "") seen[k]=1; next }
@@ -212,7 +271,7 @@ sync_env() (
             line=$0
             sub(/\r$/, "", line)
             k=key(line)
-            if (k == "" || seen[k] || line !~ /[=:]/) next
+            if (k == "" || seen[k]) next
             seen[k]=1
             sub(/^[[:space:]]*#?[[:space:]]*/, "", line)
             print "#" line
@@ -222,15 +281,25 @@ sync_env() (
     cp -p "$tmp/original" "$tmp/next" || exit 1
     printf '\n# New configuration options (inactive; see .env.example)\n' >>"$tmp/next" || exit 1
     cat "$tmp/additions" >>"$tmp/next" || exit 1
+    next_id=$(stat -c '%d:%i' "$tmp/next") || exit 1
     cp -p "$tmp/original" "$tmp/backup" || exit 1
     chmod 600 "$tmp/backup" || exit 1
-    # Do not overwrite an intervening edit or a replaced file.
-    [ ! -L .env ] && [ "$(stat -c '%d:%i:%h:%u:%g:%a' .env)" = "$identity" ] &&
-        cmp -s .env "$tmp/original" || exit 1
     suffix=$(printf '%s' "$tmp" | sed 's/.*\.//')
     backup=".env.bak.$(date -u +%Y%m%dT%H%M%SZ).$suffix"
-    ln -T "$tmp/backup" "$backup" || exit 1
-    mv -T "$tmp/next" .env || exit 1
+    if ln -T "$tmp/backup" "$backup"; then
+        backup_created=1
+    else
+        backup=
+        exit 1
+    fi
+    # Best-effort recheck immediately before replacement; POSIX sh has no atomic CAS.
+    [ ! -L .env ] && [ -f .env ] && [ ! -d .env ] &&
+        [ "$(stat -c '%d:%i:%h:%u:%g:%a' .env)" = "$identity" ] &&
+        cmp -s .env "$tmp/original" || exit 1
+    mv -f "$tmp/next" .env || exit 1
+    [ ! -L .env ] && [ -f .env ] &&
+        [ "$(stat -c '%d:%i' .env)" = "$next_id" ] || exit 1
+    committed=1
     printf 'New inactive .env options added; backup: %s/%s\n' "$INSTALL_DIR" "$backup"
 )
 
