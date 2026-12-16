@@ -4,6 +4,11 @@ Notable project changes, not release notes. The complete earlier history remains
 
 ## 2026-12-17
 
+- Retired redundant native current-user, OAuth callback/message and web-client
+  server configuration aliases. The supported native and bundled web-client
+  contracts are unchanged; custom integrations and external identity providers
+  should follow the [upgrade guidance](api/README.md#native-and-web-client-compatibility).
+
 - Removed obsolete Client Builder configuration and server-side payload decoding
   contracts. Schema 292 drops the unused `workflow_filename` column while
   preserving workflow approval and build provenance. The DFP1 dispatch format

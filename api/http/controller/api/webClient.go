@@ -85,23 +85,3 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		"peer":      pp,
 	})
 }
-
-// ServerConfigV2 returns the authenticated web-client server settings.
-// @Tags WEBCLIENT_V2
-// @Summary Get web-client server configuration v2
-// @Description Returns the ID server and public key for the authenticated web-client request.
-// @Accept  json
-// @Produce  json
-// @Success 200 {object} response.Response
-// @Failure 500 {object} response.Response
-// @Router /server-config-v2 [post]
-// @Security BearerAuth
-func (i *WebClient) ServerConfigV2(c *gin.Context) {
-	response.Success(
-		c,
-		gin.H{
-			"id_server": global.Config.Rustdesk.IdServer,
-			"key":       global.Config.Rustdesk.Key,
-		},
-	)
-}

@@ -509,6 +509,7 @@ during upgrades.
   upgrading an installation with a raw key override.
 - Configure OAuth/OIDC providers in the admin panel. The historical
   `RUSTDESK_API_OAUTH_*` environment entries are not supported.
+  See [OAuth redirect compatibility](#oauth-redirect-compatibility) before upgrading.
 - Legacy `oss`, `cache`, and `redis` YAML sections are ignored; remove them from
   custom configuration files. Local PNG uploads continue to use persistent
   `data/uploads`; existing files and valid external branding URLs are unchanged.
@@ -594,3 +595,17 @@ are now verified (older custom YAML could implicitly skip verification).
 Install the correct CA or configure `ldap.tls-ca-file` rather than disabling
 verification. UI-managed enabled LDAP continues to require verified LDAPS;
 the host trust policy is not persisted in product settings.
+
+### OAuth redirect compatibility
+
+Register `<public API origin>/api/oidc/callback` as the redirect URI at each
+external identity provider. DeskForge already generates this canonical URI
+from its API server setting for login and account binding. Before upgrading,
+check the provider's allowed redirect URIs and reverse-proxy rules, add the
+canonical URI if necessary, and verify login and account binding with a test
+account. Remove obsolete entries after verifying the canonical flow.
+
+The obsolete `/api/oauth/callback`, `/api/oauth/login` and `/api/oidc/login`
+callback aliases and `/api/oauth/msg` message alias are no longer served.
+Restart any in-progress login after upgrading. The message script is served at
+`/api/oidc/msg`; admin OAuth provider management and binding routes are unchanged.

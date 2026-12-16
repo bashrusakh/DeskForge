@@ -126,7 +126,7 @@ docker exec "$proxy" sh -ec '
   test -s /app/resources/swagger/LICENSE
   test -s /app/resources/swagger/NOTICE
 '
-docker exec "$proxy" curl -fsS http://127.0.0.1:21114/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths | has("/user/info")) and (.paths | has("/admin/config/all") | not)' >/dev/null
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths["/currentUser"] | has("post")) and (.paths | has("/user/info") | not) and (.paths | has("/admin/config/all") | not)' >/dev/null
 docker exec "$proxy" curl -fsS http://127.0.0.1:21114/admin/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths | has("/admin/config/all"))' >/dev/null
 docker exec "$standalone" sh -ec '
   curl -fsS -D /tmp/headers -o /dev/null http://127.0.0.1/admin/
@@ -138,6 +138,27 @@ docker exec "$standalone" sh -ec '
 # Verify the saved policy on the first successful query after an independent
 # native-service restart. Do not restart the API or wait for its legacy replay.
 docker exec "$proxy" /app/apimain reset-admin-pwd native-policy-test-password >/dev/null
+# Exercise the canonical native and web-client contracts on the packaged API.
+native_token="$(docker exec "$proxy" curl -fsS -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"native-policy-test-password","type":"account"}' \
+  http://127.0.0.1:21114/api/login |
+  jq -er 'select(.type == "access_token") | .access_token | select(type == "string" and length > 0)')"
+docker exec "$proxy" curl -fsS -X POST -H "Authorization: Bearer $native_token" \
+  http://127.0.0.1:21114/api/currentUser |
+  jq -e '.name == "admin" and .is_admin == true' >/dev/null
+docker exec "$proxy" curl -fsS -X POST -H "Authorization: Bearer $native_token" \
+  http://127.0.0.1:21114/api/server-config |
+  jq -e '.code == 0 and (.data.id_server | type == "string") and (.data.key | type == "string") and (.data.peers | type == "object")' >/dev/null
+docker exec "$proxy" curl -fsS -X POST -H "Authorization: Bearer $native_token" \
+  http://127.0.0.1:21114/api/logout >/dev/null
+test "$(docker exec "$proxy" curl -sS -X POST -o /dev/null -w '%{http_code}' \
+  -H "Authorization: Bearer $native_token" http://127.0.0.1:21114/api/currentUser)" = 401
+unset native_token
+callback="$(docker exec "$proxy" curl -fsS http://127.0.0.1:21114/api/oidc/callback)"
+grep -Fq 'data-message="ParamIsEmpty"' <<<"$callback"
+grep -Fq '/api/oidc/msg' <<<"$callback"
+unset callback
+
 token="$(docker exec "$proxy" curl -fsS -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"native-policy-test-password"}' \
   http://127.0.0.1:21114/api/admin/login |
