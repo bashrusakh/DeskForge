@@ -19,6 +19,9 @@ cleanup() {
   if [[ -n "${key_guard_data:-}" ]]; then
     rm -rf -- "$key_guard_data"
   fi
+  if [[ -n "${invalid_key_data:-}" ]]; then
+    rm -rf -- "$invalid_key_data"
+  fi
 }
 trap cleanup EXIT
 cp .env.example .env
@@ -64,10 +67,53 @@ for attempt in $(seq 1 30); do
   sleep 1
 done
 test "$(docker inspect --format '{{.State.Running}}' "$rejected")" = false
-docker logs "$rejected" 2>&1 | grep -q 'refusing to generate a new identity'
+rejected_exit="$(docker inspect --format '{{.State.ExitCode}}' "$rejected")"
+if [[ "$rejected_exit" == 0 ]]; then
+  echo "$platform: rejected legacy key container exited zero" >&2
+  exit 1
+fi
+guard_logs="$(docker logs "$rejected" 2>&1)"
+case "$guard_logs" in
+  *'refusing to generate a new identity'*) ;;
+  *)
+    echo "$platform: legacy key guard did not refuse a new identity" >&2
+    printf '%s\n' "$guard_logs" >&2
+    exit 1
+    ;;
+esac
 test ! -e "$key_guard_data/id_ed25519"
 test ! -e "$key_guard_data/id_ed25519.pub"
 rmdir "$key_guard_data"
+
+# An invalid existing public-key file must also fail bundled startup without
+# generating or replacing key material.
+invalid_key_data=$(mktemp -d)
+printf 'invalid-private-key\n' > "$invalid_key_data/id_ed25519"
+printf 'invalid-public-key\n' > "$invalid_key_data/id_ed25519.pub"
+invalid_key="$(docker create --network none \
+  --mount "type=bind,source=$invalid_key_data,target=/data" "$image")"
+containers+=("$invalid_key")
+docker start "$invalid_key" >/dev/null
+for attempt in $(seq 1 30); do
+  [[ "$(docker inspect --format '{{.State.Running}}' "$invalid_key")" == false ]] && break
+  sleep 1
+done
+test "$(docker inspect --format '{{.State.Running}}' "$invalid_key")" = false
+invalid_key_exit="$(docker inspect --format '{{.State.ExitCode}}' "$invalid_key")"
+if [[ "$invalid_key_exit" == 0 ]]; then
+  echo "$platform: invalid public key container exited zero" >&2
+  exit 1
+fi
+invalid_key_logs="$(docker logs "$invalid_key" 2>&1)"
+case "$invalid_key_logs" in
+  *'public key'*) ;;
+  *)
+    echo "$platform: invalid public key startup did not report validation failure" >&2
+    printf '%s\n' "$invalid_key_logs" >&2
+    exit 1
+    ;;
+esac
+rm -rf -- "$invalid_key_data"
 docker exec "$proxy" sh -ec '
   test "$(curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:21114/admin/)" = 200
   for prefix in swagger admin/swagger; do

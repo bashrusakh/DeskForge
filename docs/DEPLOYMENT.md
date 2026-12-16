@@ -569,9 +569,10 @@ while a legacy raw key remains, and the `config-init` step (`apimain
 prepare-native`) requires the configured public-key file to be readable and
 valid before native services and the API start. A custom `/app/conf/config.yaml`
 must set `rustdesk.key-file` (or `RUSTDESK_API_RUSTDESK_KEY_FILE`). A separately
-supervised API keeps its existing startup tolerance for a missing key, while
-capabilities requiring the server key (including custom-client builds) fail
-closed until a valid file is configured.
+supervised API keeps its existing startup tolerance for a missing key; the
+key-file is read only at startup and load errors are cached, so capabilities
+requiring the server key (including custom-client builds) remain failed until a
+valid file is configured and the API is restarted.
 
 For LDAP, preserve the effective trust policy explicitly: old
 `tls-verify: true` becomes `tls-skip-verify: false`; old
