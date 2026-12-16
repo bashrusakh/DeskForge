@@ -308,6 +308,10 @@ ENV ENCRYPTED_ONLY=0
 ENV MUST_LOGIN=N
 ENV TZ=UTC
 
+# Halt on stage-2 failure (e.g. failed config-init oneshot) so Docker's restart
+# policy retries with backoff; no in-container retry loop is needed.
+ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
+
 # Expose all necessary ports
 # 21114: API server
 # 21115: NAT type test
