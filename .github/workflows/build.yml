@@ -219,7 +219,7 @@ jobs:
       - run: go vet ./...
         id: go-vet
         if: ${{ needs.changes.outputs.go == 'true' }}
-      - run: go build -tags timberjack_nozstd -o /tmp/deskforge-apimain ./cmd/apimain.go
+      - run: go build -o /tmp/deskforge-apimain -tags timberjack_nozstd ./cmd/apimain.go
         id: go-build
         if: ${{ needs.changes.outputs.go == 'true' }}
       - name: Validate populated Go CI cache
