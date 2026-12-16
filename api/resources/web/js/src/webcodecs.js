@@ -84,11 +84,14 @@ export function probeDecoding() {
 // probe map + set of codecs dead this session. ability_vp9 is always 1:
 // the OGV software decoder guarantees VP9 decode even when WebCodecs
 // VP9 is absent/dead. prefer = highest-ranked probed-and-alive codec
-// (VP9 when none, i.e. the OGV baseline). prefer_chroma 0 = I420.
-export function buildSupportedDecoding(probed, deadCodecs) {
+// (VP9 when none, i.e. the OGV baseline), unless an available explicit
+// preference is selected. prefer_chroma 0 = I420.
+export function buildSupportedDecoding(probed, deadCodecs, preferred = 'auto') {
   const dead = new Set(deadCodecs || []);
   const alive = (c) => !!(probed && probed[c]) && !dead.has(c);
-  const preferCodec = CODEC_PREFERENCE.find(alive) || 'vp9';
+  // VP9 remains available via OGV even if its WebCodecs probe failed.
+  const requested = preferred === 'vp9' || (CODEC_PREFERENCE.includes(preferred) && alive(preferred));
+  const preferCodec = requested ? preferred : CODEC_PREFERENCE.find(alive) || 'vp9';
   return {
     ability_vp9: 1,
     ability_av1: alive('av1') ? 1 : 0,

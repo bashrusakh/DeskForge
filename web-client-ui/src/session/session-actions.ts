@@ -9,6 +9,7 @@ export interface ChromeFacade {
   ctrlAltDel(): void
   switchDisplay(display: number): void
   setImageQuality(value: string): void
+  setCodecPreference(value: string): void
   toggleOption(name: string): void
   setOption(name: string, value: any): void
   sendChat(text: string): void
@@ -31,6 +32,7 @@ export function createChromeActions(facade: ChromeFacade, state: ChromeState) {
     // event, never the click.
     selectDisplay: (display: number) => facade.switchDisplay(display),
     selectQuality: (quality: string) => facade.setImageQuality(quality),
+    selectCodec: (codec: string) => facade.setCodecPreference(codec),
     togglePeerOption: (name: string) => facade.toggleOption(name),
     setPeerOption: (name: string, value: any) => facade.setOption(name, value),
     toggleBlockInput: () => {

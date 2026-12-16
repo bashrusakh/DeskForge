@@ -61,13 +61,15 @@ func TestWebsocketGateway(t *testing.T) {
 				return p
 			}
 			g := gin.New()
+			var trustedProxies []string
 			if trusted {
-				if err := g.SetTrustedProxies([]string{"127.0.0.1"}); err != nil {
-					t.Fatal(err)
-				}
+				trustedProxies = []string{"127.0.0.1"}
 			}
-			g.GET("/ws/id", websocketProxy(port(id), trusted))
-			g.GET("/ws/relay", websocketProxy(port(relay), trusted))
+			if err := g.SetTrustedProxies(trustedProxies); err != nil {
+				t.Fatal(err)
+			}
+			g.GET("/ws/id", websocketProxy(port(id)))
+			g.GET("/ws/relay", websocketProxy(port(relay)))
 			server := httptest.NewTLSServer(g)
 			defer server.Close()
 			for _, label := range []string{"id", "relay"} {
@@ -104,7 +106,10 @@ func TestWebsocketGateway(t *testing.T) {
 func TestWebsocketGatewayRejectsOrdinaryAndCrossOriginRequests(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	g := gin.New()
-	g.GET("/ws/id", websocketProxy(21118, false))
+	if err := g.SetTrustedProxies(nil); err != nil {
+		t.Fatal(err)
+	}
+	g.GET("/ws/id", websocketProxy(21118))
 	for _, tc := range []struct {
 		upgrade, origin string
 		want            int
