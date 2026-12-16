@@ -1,8 +1,9 @@
-// Each open starts from the same complete set of editable fields.
+// Each open starts from the same complete set of editable fields. Identity,
+// owner and device group are not editable here: the group changes only through
+// the audited Assign dialog.
 export function createPeerForm(row = {}) {
   const form = {
     row_id: 0,
-    group_id: null,
     cpu: '',
     hostname: '',
     id: '',

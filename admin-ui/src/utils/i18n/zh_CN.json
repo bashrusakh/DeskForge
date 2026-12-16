@@ -2230,5 +2230,131 @@
   },
   "PeerMatchStateRegistrationGone": {
     "One": "注册已消失"
+  },
+  "DeviceStatus": {
+    "One": "设备状态"
+  },
+  "PeerStatusEnabled": {
+    "One": "已启用"
+  },
+  "PeerStatusDisabled": {
+    "One": "已禁用"
+  },
+  "PeerStatusUnknownHint": {
+    "One": "HBBS 尚未确认此设备的状态。"
+  },
+  "PeerStatusConfirmedAt": {
+    "One": "确认时间：{time}"
+  },
+  "EnableDevice": {
+    "One": "启用设备"
+  },
+  "DisableDevice": {
+    "One": "禁用设备"
+  },
+  "PeerEnableConfirm": {
+    "One": "启用设备 {id}？当前状态：{current}。"
+  },
+  "PeerDisableConfirm": {
+    "One": "禁用设备 {id}？当前状态：{current}。"
+  },
+  "PeerEnabled": {
+    "One": "设备已启用。"
+  },
+  "PeerDisabled": {
+    "One": "设备已禁用。"
+  },
+  "Assign": {
+    "One": "分配"
+  },
+  "PeerAssignTitle": {
+    "One": "分配设备"
+  },
+  "PeerAssignState": {
+    "One": "分配状态"
+  },
+  "PeerAssignmentNone": {
+    "One": "无"
+  },
+  "PeerAssignmentUnverified": {
+    "One": "未验证"
+  },
+  "PeerAssignmentVerified": {
+    "One": "已验证"
+  },
+  "PeerAssignmentStateHint": {
+    "One": "“未验证”是遗留的所有者，不是权限。指定所有者会验证分配，清除则移除分配。"
+  },
+  "PeerAssignUser": {
+    "One": "所有者"
+  },
+  "PeerAssignUnassignUser": {
+    "One": "取消分配（清除所有者）"
+  },
+  "PeerAssignGroup": {
+    "One": "设备分组"
+  },
+  "PeerAssignClearGroup": {
+    "One": "清除分组"
+  },
+  "PeerAssignNoChanges": {
+    "One": "保存前请更改所有者或设备分组。"
+  },
+  "PeerDeleteConfirm": {
+    "One": "删除设备 {id} 的注册？其 HBBS 注册将结束，用户和分组分配将被清除。历史记录和元数据会保留；已连接的会话不会被强制关闭。"
+  },
+  "PeerDeleteDone": {
+    "One": "设备注册已删除。该行作为历史记录保留。"
+  },
+  "PeerDeleteAlreadyGone": {
+    "One": "注册已不存在；该行此前已完成协调。"
+  },
+  "PeerDeleteAlreadyAbsent": {
+    "One": "HBBS 中已无该注册；该行已完成协调。"
+  },
+  "PeerDeleteUnknown": {
+    "One": "删除未获确认；该行保持不变。"
+  },
+  "PeerDeleteNotFound": {
+    "One": "未找到设备行。"
+  },
+  "PeerBatchDeleteConfirm": {
+    "One": "删除所选设备（{count} 个）的注册？每个设备：HBBS 注册结束，用户和分组分配被清除。历史记录和元数据保留；已连接的会话不会被强制关闭。"
+  },
+  "PeerBatchDeleteResult": {
+    "One": "批量删除结果"
+  },
+  "PeerBatchDeleteSummary": {
+    "One": "已删除：{deleted}；未知：{unknown}；未找到：{notFound}。"
+  },
+  "PeerBatchDeletePartial": {
+    "One": "部分注册未删除。重试前请检查每一行。"
+  },
+  "PeerBatchDeleteAllDeleted": {
+    "One": "已删除 {count} 个设备注册。对应行作为历史记录保留。"
+  },
+  "PeerBatchDeleteUnknownResult": {
+    "One": "服务器未报告逐行删除结果。重试前请刷新列表。"
+  },
+  "PeerImportGroupIgnored": {
+    "One": "group_id 列仅为兼容旧导出而接受并会被忽略；请使用“分配”更改设备分组。"
+  },
+  "PeerImportResultTitle": {
+    "One": "CSV 导入结果"
+  },
+  "PeerImportResultSummary": {
+    "One": "行数：{total}；已更新：{updated}；未找到：{notFound}；无效：{invalid}；错误：{error}。"
+  },
+  "PeerImportErrorsHelp": {
+    "One": "未导入的行："
+  },
+  "PeerImportRequestFailed": {
+    "One": "导入请求失败；未获得逐行结果。重试前请检查设备列表。"
+  },
+  "Index": {
+    "One": "序号"
+  },
+  "Reason": {
+    "One": "原因"
   }
 }

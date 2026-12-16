@@ -2261,5 +2261,131 @@
   },
   "PeerMatchStateRegistrationGone": {
     "One": "Регистрация исчезла"
+  },
+  "DeviceStatus": {
+    "One": "Статус устройства"
+  },
+  "PeerStatusEnabled": {
+    "One": "Включено"
+  },
+  "PeerStatusDisabled": {
+    "One": "Отключено"
+  },
+  "PeerStatusUnknownHint": {
+    "One": "HBBS не подтвердил статус устройства."
+  },
+  "PeerStatusConfirmedAt": {
+    "One": "Подтверждено: {time}"
+  },
+  "EnableDevice": {
+    "One": "Включить устройство"
+  },
+  "DisableDevice": {
+    "One": "Отключить устройство"
+  },
+  "PeerEnableConfirm": {
+    "One": "Включить устройство {id}? Текущий статус: {current}."
+  },
+  "PeerDisableConfirm": {
+    "One": "Отключить устройство {id}? Текущий статус: {current}."
+  },
+  "PeerEnabled": {
+    "One": "Устройство включено."
+  },
+  "PeerDisabled": {
+    "One": "Устройство отключено."
+  },
+  "Assign": {
+    "One": "Назначить"
+  },
+  "PeerAssignTitle": {
+    "One": "Назначение устройства"
+  },
+  "PeerAssignState": {
+    "One": "Состояние назначения"
+  },
+  "PeerAssignmentNone": {
+    "One": "Нет"
+  },
+  "PeerAssignmentUnverified": {
+    "One": "Не проверено"
+  },
+  "PeerAssignmentVerified": {
+    "One": "Проверено"
+  },
+  "PeerAssignmentStateHint": {
+    "One": "«Не проверено» — унаследованный владелец, а не разрешение. Указание владельца подтверждает назначение, очистка удаляет его."
+  },
+  "PeerAssignUser": {
+    "One": "Владелец"
+  },
+  "PeerAssignUnassignUser": {
+    "One": "Снять назначение (очистить владельца)"
+  },
+  "PeerAssignGroup": {
+    "One": "Группа устройств"
+  },
+  "PeerAssignClearGroup": {
+    "One": "Очистить группу"
+  },
+  "PeerAssignNoChanges": {
+    "One": "Перед сохранением измените владельца или группу устройств."
+  },
+  "PeerDeleteConfirm": {
+    "One": "Удалить регистрацию устройства {id}? Регистрация в HBBS завершится, назначение пользователя и группы будет очищено. История и метаданные сохранятся; активные сеансы принудительно не закрываются."
+  },
+  "PeerDeleteDone": {
+    "One": "Регистрация устройства удалена. Строка сохранена как история."
+  },
+  "PeerDeleteAlreadyGone": {
+    "One": "Регистрация уже отсутствовала; строка уже была согласована."
+  },
+  "PeerDeleteAlreadyAbsent": {
+    "One": "В HBBS регистрации уже не было; строка согласована."
+  },
+  "PeerDeleteUnknown": {
+    "One": "Удаление не подтверждено; строка оставлена без изменений."
+  },
+  "PeerDeleteNotFound": {
+    "One": "Строка устройства не найдена."
+  },
+  "PeerBatchDeleteConfirm": {
+    "One": "Удалить регистрации выбранных устройств ({count})? Для каждого: регистрация в HBBS завершится, назначение пользователя и группы будет очищено. История и метаданные сохранятся; активные сеансы принудительно не закрываются."
+  },
+  "PeerBatchDeleteResult": {
+    "One": "Результат пакетного удаления"
+  },
+  "PeerBatchDeleteSummary": {
+    "One": "Удалено: {deleted}; неизвестно: {unknown}; не найдено: {notFound}."
+  },
+  "PeerBatchDeletePartial": {
+    "One": "Часть регистраций не удалена. Перед повтором проверьте каждую строку."
+  },
+  "PeerBatchDeleteAllDeleted": {
+    "One": "Удалено регистраций устройств: {count}. Их строки сохранены как история."
+  },
+  "PeerBatchDeleteUnknownResult": {
+    "One": "Сервер не сообщил построчные результаты удаления. Перед повтором обновите список."
+  },
+  "PeerImportGroupIgnored": {
+    "One": "Столбец group_id принимается для старых экспортов, но игнорируется; группы устройств меняются через «Назначить»."
+  },
+  "PeerImportResultTitle": {
+    "One": "Результат импорта CSV"
+  },
+  "PeerImportResultSummary": {
+    "One": "Строк: {total}; обновлено: {updated}; не найдено: {notFound}; недопустимо: {invalid}; ошибок: {error}."
+  },
+  "PeerImportErrorsHelp": {
+    "One": "Строки, которые не были импортированы:"
+  },
+  "PeerImportRequestFailed": {
+    "One": "Запрос импорта не выполнен; построчный результат не получен. Перед повтором проверьте список устройств."
+  },
+  "Index": {
+    "One": "Индекс"
+  },
+  "Reason": {
+    "One": "Причина"
   }
 }
