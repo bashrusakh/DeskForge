@@ -29,7 +29,17 @@ import (
 	"rustdesk-server/api/utils"
 )
 
-// DatabaseVersion 289 adds Peer.LastSysinfoAt, the unix seconds of the last
+// DatabaseVersion 290 adds audit correlation and deduplication columns to
+// AuditConn and AuditFile: RegistrationGuid (the HBBS registration GUID the
+// client report was correlated with at write time; NULL on rows created before
+// this change and never backfilled), Source, Nonce, ConnAuditRef, ConnId (the
+// client connection id carried by file events) and a unique
+// DedupKey. It is a column addition only with no data transform: AutoMigrate
+// adds the columns with their defaults and old rows are not rewritten. The 288
+// peer projection below stays gated on crossing 288, so an install already at
+// 288 is never rerun by this bump.
+//
+// 289 added Peer.LastSysinfoAt, the unix seconds of the last
 // accepted /api/sysinfo inventory report. It is a column addition only with no
 // data transform; AutoMigrate adds the column with its zero default. The 288
 // peer projection below stays gated on crossing 288, so an install already at
@@ -88,7 +98,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 289
+	DatabaseVersion                         = 290
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	peerProjectionMigrationVersion          = 288

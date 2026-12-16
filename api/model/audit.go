@@ -5,6 +5,10 @@ import "time"
 const (
 	AuditActionNew   = "new"
 	AuditActionClose = "close"
+
+	// AuditSourceClient marks a row created from a client audit report. It is a
+	// claim marker, not proof that the reported session happened.
+	AuditSourceClient = "client"
 )
 
 type AuditConn struct {
@@ -19,6 +23,28 @@ type AuditConn struct {
 	Type      int    `json:"type" gorm:"default:0;not null;"`
 	Uuid      string `json:"uuid" gorm:"default:'';not null;"`
 	CloseTime int64  `json:"close_time" gorm:"default:0;not null;"`
+	// RegistrationGuid is the HBBS registration GUID this client report was
+	// correlated with at write time, canonical 32-character lower-case hex.
+	// It is NULL for rows created before schema 290 and is never backfilled;
+	// close/update matching ignores NULL rows so no GUID is attributed
+	// retroactively. size:32 keeps the index bound explicit for MySQL.
+	RegistrationGuid *string `json:"guid,omitempty" gorm:"default:null;size:32;index"`
+	// Source records who reported the row. AuditSourceClient is a client
+	// claim, not a server observation.
+	Source string `json:"source" gorm:"size:16;default:'client';not null"`
+	// Nonce is the client idempotency value, empty when the client sent none.
+	Nonce string `json:"nonce" gorm:"size:128;default:'';not null"`
+	// ConnAuditRef is the client reference tying a file event to a connection
+	// event, empty when absent.
+	ConnAuditRef string `json:"conn_audit_ref" gorm:"size:128;default:'';not null"`
+	// DedupKey is the stable identity of one client event, or NULL when the
+	// event has no stable key (for example no nonce). A pointer keeps NULL
+	// distinct from an empty string: every supported database allows multiple
+	// NULLs under a unique index but not multiple empty strings. It is
+	// internal bookkeeping and is not part of the API representation. size:192
+	// bounds the longest key (32-char GUID, 19-digit conn id, 128-byte nonce)
+	// and keeps the unique index within MySQL's limit.
+	DedupKey *string `json:"-" gorm:"default:null;size:192;uniqueIndex"`
 	TimeModel
 }
 
@@ -67,6 +93,25 @@ type AuditFile struct {
 	Ip       string `json:"ip" gorm:"default:'';not null;"`
 	Num      int    `json:"num" gorm:"default:0;not null;"`
 	FromName string `json:"from_name" gorm:"default:'';not null;"`
+	// ConnId is the client connection id the stock client also sends with a
+	// file event, 0 when the client sent none. It only disambiguates the
+	// dedup key; it is not a foreign key to an audit_conns row.
+	ConnId int64 `json:"conn_id" gorm:"default:0;not null"`
+	// RegistrationGuid is the HBBS registration GUID this client report was
+	// correlated with at write time, canonical 32-character lower-case hex.
+	// It is NULL for rows created before schema 290 and is never backfilled.
+	RegistrationGuid *string `json:"guid,omitempty" gorm:"default:null;size:32;index"`
+	// Source records who reported the row. AuditSourceClient is a client
+	// claim, not a server observation.
+	Source string `json:"source" gorm:"size:16;default:'client';not null"`
+	// Nonce is the client idempotency value, empty when the client sent none.
+	Nonce string `json:"nonce" gorm:"size:128;default:'';not null"`
+	// ConnAuditRef is the client reference tying this file event to a
+	// connection event, empty when absent.
+	ConnAuditRef string `json:"conn_audit_ref" gorm:"size:128;default:'';not null"`
+	// DedupKey is the stable identity of one client event, or NULL when the
+	// event has no stable key (for example no nonce). See AuditConn.DedupKey.
+	DedupKey *string `json:"-" gorm:"default:null;size:192;uniqueIndex"`
 	TimeModel
 }
 
