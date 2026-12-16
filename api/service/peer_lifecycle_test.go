@@ -351,8 +351,8 @@ func TestUpdateAdminKeepsRegistrationIdentity(t *testing.T) {
 	peer := &model.Peer{
 		Id: "123456789", Uuid: projectionBase64Uuid(61),
 		Guid: &guid, MatchState: model.PeerMatchStateMatched,
-		AssignmentState: model.PeerAssignmentStateVerified,
-		HbbsStatus:      statusPtr(1), HbbsStatusAt: 5,
+		AssignmentState: model.PeerAssignmentStateVerified, GroupId: 7,
+		HbbsStatus: statusPtr(1), HbbsStatusAt: 5,
 	}
 	mustCreatePeer(t, db, peer)
 
@@ -376,8 +376,11 @@ func TestUpdateAdminKeepsRegistrationIdentity(t *testing.T) {
 	}
 	if saved.Hostname != hostname || saved.Username != username || saved.Alias != alias ||
 		saved.Cpu != "cpu2" || saved.Memory != "mem2" || saved.Os != "os2" ||
-		saved.Version != "v2" || saved.GroupId != 3 {
+		saved.Version != "v2" {
 		t.Fatalf("admin-editable metadata not saved: %+v", saved)
+	}
+	if saved.GroupId != peer.GroupId {
+		t.Fatalf("admin update changed the device group: %+v", saved)
 	}
 }
 

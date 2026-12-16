@@ -199,7 +199,7 @@ func (ct *Peer) List(c *gin.Context) {
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.PeerForm true "Peer update form payload"
+// @Param body body admin.PeerUpdateForm true "Peer update form payload"
 // @Success 200 {object} response.Response{data=model.Peer}
 // @Failure 500 {object} response.Response
 // @Router /admin/peer/update [post]
@@ -219,7 +219,7 @@ func (ct *Peer) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := f.PeerForm.ToPeer()
+	u := f.ToPeer()
 	err := service.AllService.PeerService.UpdateAdmin(u, f.Hostname, f.Username, f.Alias)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())

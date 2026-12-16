@@ -267,9 +267,11 @@ func (ps *PeerService) Update(u *model.Peer) error {
 
 // UpdateAdmin applies administrator-editable metadata. Pointer fields allow
 // explicit clearing without changing the existing behavior for omitted fields.
-// The registration identity (Id, Uuid) and every server-managed projection
-// field (Guid, MatchState, QuarantineReason, AssignmentState, Hbbs*) are not
-// written here: HBBS owns the identity and the projection owns its own state.
+// The registration identity (Id, Uuid), the device group (GroupId, changed
+// only through the audited assignment path) and every server-managed
+// projection field (Guid, MatchState, QuarantineReason, AssignmentState, Hbbs*)
+// are not written here: HBBS owns the identity and the projection owns its own
+// state.
 func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias *string) error {
 	if u == nil || u.RowId == 0 {
 		return errors.New("invalid peer")
@@ -281,12 +283,10 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias *str
 		Os       string
 		Username *string
 		Version  string
-		GroupId  uint
 		Alias    *string
 	}{
 		Cpu: u.Cpu, Hostname: hostname, Memory: u.Memory,
-		Os: u.Os, Username: username, Version: u.Version,
-		GroupId: u.GroupId, Alias: alias,
+		Os: u.Os, Username: username, Version: u.Version, Alias: alias,
 	}
 	return DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error
 }
