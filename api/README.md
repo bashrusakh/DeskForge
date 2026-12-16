@@ -17,6 +17,32 @@ go test ./...
 
 Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR` is set.
 
+### Interactive API documentation
+
+For local development, build the shared UI assets from the repository root:
+
+```bash
+npm --prefix api/swagger-ui ci
+npm --prefix api/swagger-ui run build
+```
+
+The official `swagger-ui-dist` npm distribution is managed by
+[`swagger-ui/package.json`](swagger-ui/package.json) and its lockfile.
+[`swagger-ui/build.mjs`](swagger-ui/build.mjs) copies the required assets and
+license notices to `resources/swagger/`. Docker and the API release build
+scripts package them automatically. Node.js is required only at build time.
+
+The two documentation pages share these local assets; their respective
+`doc.json` routes serve the `api` and `admin` specifications registered with
+`swag.ReadDoc`. The client API uses the documented `Authorization` header
+and the admin API uses `api-token` for protected operations. External
+validation, persisted authorization and query-string configuration overrides
+are disabled. The UI provides a built-in tag/path filter for large specifications.
+
+See [Deployment](../docs/DEPLOYMENT.md#interactive-api-documentation) for
+activation, URLs and access restrictions. For browser regression tests, see
+[Admin UI development](../admin-ui/README.md#development).
+
 ## Layout
 
 - `http/controller/`: parse the request, call a service, return the response
@@ -34,7 +60,7 @@ the generated `api/docs/**`; regenerate it when they change.
 | `/admin/` | Admin UI (SPA) |
 | `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged administrator routes |
 | `/api/*` | PC client API (login, address book, peers) |
-| `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
+| `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when the effective `app.show-swagger` setting is 1 (on by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
 | `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
 
@@ -228,7 +254,7 @@ ignore saved overrides. The administrator-only
 their sources, fallback, lock and restart-pending state for the catalog.
 Infrastructure and secrets are excluded. Existing endpoints are unchanged.
 
-The initial catalog includes panel title, web client availability, connection
+The catalog includes panel title, web client and API documentation availability, connection
 and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
 thresholds and API session lifetime. The catalog also supports the same-origin WebSocket gateway, trusted reverse proxy addresses, and outgoing OAuth HTTP proxy configuration without credentials. Standalone locks the gateway, direct WebSocket endpoint, reverse-proxy trust and deployment-managed API address. Legacy authenticated outbound proxy URLs are deployment-managed and redacted. Native policy, LDAP and OAuth provider editing remain in their separate mechanisms.
 

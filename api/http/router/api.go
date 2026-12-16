@@ -2,21 +2,14 @@
 
 import (
 	"github.com/gin-gonic/gin"
-	_ "rustdesk-server/api/docs/api"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
-	swaggerFiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
 	"net/http"
 )
 
 func ApiInit(g *gin.Engine) {
 
-	//swagger
-	if global.Config.App.ShowSwagger == 1 {
-		g.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("api")))
-	}
 	//  HTML 
 	g.LoadHTMLGlob("resources/templates/*")
 

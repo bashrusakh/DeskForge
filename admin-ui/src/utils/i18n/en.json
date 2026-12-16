@@ -1,4 +1,16 @@
 {
+  "ProductSwaggerHelp": {
+    "One": "Expose interactive API documentation without login when enabled. API authorization is unchanged."
+  },
+  "ApiDocumentation": {
+    "One": "API docs"
+  },
+  "ClientApiDocumentation": {
+    "One": "Client API"
+  },
+  "AdminApiDocumentation": {
+    "One": "Admin API"
+  },
   "Login": {
     "One": "Login"
   },

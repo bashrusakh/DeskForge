@@ -18,6 +18,19 @@
         </el-dropdown-menu>
       </template>
     </el-dropdown>
+    <el-dropdown v-if="showApiDocs" class="menu-item" trigger="click" @command="openApiDocs">
+      <button type="button" class="title api-docs-trigger" :aria-label="T('ApiDocumentation')" :title="T('ApiDocumentation')">
+        <el-icon><el-icon-document /></el-icon>
+        <span>{{ T('ApiDocumentation') }}</span>
+        <el-icon><el-icon-arrow-down /></el-icon>
+      </button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item command="/swagger/index.html">{{ T('ClientApiDocumentation') }}</el-dropdown-item>
+          <el-dropdown-item command="/admin/swagger/index.html">{{ T('AdminApiDocumentation') }}</el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
     <el-dropdown class="menu-item" trigger="click">
       <button type="button" class="title account-trigger" :aria-label="T('MyProfile')">
         <el-icon><el-icon-user-filled /></el-icon>
@@ -42,7 +55,7 @@
   import { useUserStore } from '@/store/user'
   import { useAppStore } from '@/store/app'
   import changePwdDialog from '@/components/changePwdDialog.vue'
-  import { ref } from 'vue'
+  import { computed, ref } from 'vue'
   import { T } from '@/utils/i18n'
   import { canAccessRoute } from '../menu/sidebarRoutes.mjs'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
@@ -53,6 +66,10 @@
   const user = userStore
   const canAccess = name => canAccessRoute(userStore.route_names, name)
   const appStore = useAppStore()
+  // The wildcard route grant identifies a server administrator.
+  const showApiDocs = computed(() => userStore.route_names.includes('*') &&
+    appStore.setting.appConfig.show_swagger === 1)
+  const openApiDocs = path => window.open(path, '_blank', 'noopener,noreferrer')
   const router = useRouter()
   let logoutPromise = null
 
@@ -92,11 +109,14 @@
   .menu-item {
     margin-left: 0;
   }
-  .account-trigger {
+  .account-trigger,
+  .api-docs-trigger {
     font: inherit;
     gap: 6px;
+    white-space: nowrap;
   }
-  .account-trigger:focus-visible {
+  .account-trigger:focus-visible,
+  .api-docs-trigger:focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
@@ -117,6 +137,12 @@
     .nickname {
       padding: 0 10px;
     }
+  }
+}
+
+@media (max-width: 960px) {
+  .api-docs-trigger span {
+    display: none;
   }
 }
 

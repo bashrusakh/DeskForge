@@ -140,6 +140,10 @@ COPY admin-ui/src ./src
 COPY admin-ui/public ./public
 RUN npm run build
 
+# Official Swagger UI assets, shared by both API documentation pages.
+COPY api/swagger-ui /build/api/swagger-ui
+RUN cd /build/api/swagger-ui && npm ci && npm run build
+
 # Stage 3b: Web Client UI (Vue 3 + Element Plus on-demand subset) - build from source inside Docker
 FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS web-client-ui-builder
 WORKDIR /build/web-client-ui
@@ -215,6 +219,7 @@ COPY --from=go-builder /build/api/apimain /app/apimain
 
 # Copy API resources first (templates, i18n, public, version)
 COPY api/resources /app/resources
+COPY --from=admin-ui-builder /build/api/resources/swagger /app/resources/swagger/
 
 # Copy Web Admin files LAST so they always overwrite any stale admin files from api/resources
 COPY --from=admin-ui-builder /build/admin-ui/dist /app/resources/admin/

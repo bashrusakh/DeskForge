@@ -101,6 +101,7 @@ import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { useUserStore } from '@/store/user'
+import { useAppStore } from '@/store/app'
 import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings, connectionDiagnostics } from '@/api/config'
 import PageSection from '@/components/ui/PageSection.vue'
 import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField } from './productSettings.mjs'
@@ -243,6 +244,8 @@ async function apply () {
         const res = await productSettings()
         if (res.data?.generation !== generation) {
           install(res.data)
+          await useAppStore().getAppConfig()
+          if (!alive) return
           notice.value = pending.value ? 'ProductApplyIncomplete' : 'ProductApplied'
           return
         }

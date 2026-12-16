@@ -3,6 +3,7 @@ export const settingGroups = [
   { title: 'ProductGeneral', help: 'ProductGeneralHelp', fields: [
     { name: 'admin.title', label: 'ConfigTitle', type: 'text', help: 'ProductTitleHelp' },
     { name: 'app.web-client', label: 'ConfigWebClient', type: 'flag', help: 'ProductWebClientHelp' },
+    { name: 'app.show-swagger', label: 'ApiDocumentation', type: 'flag', help: 'ProductSwaggerHelp' },
   ] },
   { title: 'ProductConnection', help: 'ProductConnectionHelp', fields: [
     { name: 'rustdesk.id-server', label: 'ProductIdEndpoint', type: 'text', help: 'ProductIdHelp' },

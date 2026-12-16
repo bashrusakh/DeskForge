@@ -6,7 +6,8 @@ import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, i
 test('fixed product vocabulary covers supported settings and is localized', () => {
   const names = settingFields.map(field => field.name)
   assert.equal(new Set(names).size, names.length)
-  assert.equal(names.length, 33)
+  assert.equal(names.length, 34)
+  assert.ok(names.includes('app.show-swagger'))
   assert.ok(!names.includes('rustdesk.relay-server'), 'native relay list has one editor')
   for (const lang of ['en', 'ru', 'zh_CN']) {
     const catalog = JSON.parse(readFileSync(new URL('../src/utils/i18n/' + lang + '.json', import.meta.url), 'utf8'))
@@ -17,6 +18,11 @@ test('fixed product vocabulary covers supported settings and is localized', () =
 })
 
 test('draft handling preserves false, zero, pending and deployment locks', () => {
+  const swagger = settingFields.find(field => field.name === 'app.show-swagger')
+  assert.equal(swagger.type, 'flag')
+  assert.equal(validDraft(swagger, 0), true)
+  assert.equal(validDraft(swagger, 1), true)
+  assert.equal(validDraft(swagger, 2), false)
   const field = settingFields.find(field => field.name === 'app.web-client')
   assert.equal(draftValue(field, { desired: 0 }), 0)
   assert.equal(validDraft(field, 0), true)
