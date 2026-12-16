@@ -1669,3 +1669,23 @@ test('Android application ID uses required rules and server-owned format errors'
   ctx.form.platform = 'linux'
   assert.equal(ctx.api.isRequiredField('android_app_id'), false)
 })
+
+test('Android production submit sends the application ID to create', async () => {
+  const ctx = successFixture('android')
+  // Replace the generic success fixture's capability stub with the SFC's
+  // actual predicate so a regression back to Windows/Linux cannot pass.
+  const gate = sfc.match(/const productionPlatformReady = (computed\([^\n]+\))/)
+  assert.ok(gate, 'missing production capability predicate')
+  ctx.productionPlatformReady = vm.runInContext(gate[1], ctx)
+  ctx.form.app_name = 'rustqs'
+  ctx.form.version = '1.2.3'
+  ctx.form.android_app_id = 'com.example.deskforge'
+  ctx.form.key = key
+  const requests = []
+  ctx.create = async (payload) => { requests.push(payload); return { data: {} } }
+  await ctx.api.submitBuild()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].platform, 'android')
+  assert.equal(JSON.parse(requests[0].custom_json).android_app_id, 'com.example.deskforge')
+  assert.equal(ctx.calls.loadBuilds, 1)
+})
