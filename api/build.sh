@@ -32,6 +32,10 @@ else
     echo "Skipping Swagger documentation generation due to DOCS is empty."
 fi
 
+# Package the official Swagger UI assets.
+npm --prefix swagger-ui ci
+npm --prefix swagger-ui run build
+
 # Compile the Go code and output it to the release directory
 go build -o release/apimain cmd/apimain.go
 

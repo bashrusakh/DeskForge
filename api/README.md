@@ -17,6 +17,22 @@ go test ./...
 
 Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR` is set.
 
+### Interactive API documentation
+
+Swagger is disabled by default. To enable it locally, build the shared UI assets
+from the repository root:
+
+```bash
+npm --prefix api/swagger-ui ci
+npm --prefix api/swagger-ui run build
+```
+
+Set `RUSTDESK_API_APP_SHOW_SWAGGER=1` before starting the API. Docker and the
+API release build scripts package these assets automatically. No Node.js or
+network access is required at runtime. Both pages use their own generated JSON
+document and the same local Swagger UI distribution. Use only in trusted
+environments: enabling the documentation exposes the API schema without login.
+
 ## Layout
 
 - `http/controller/`: parse the request, call a service, return the response
@@ -34,7 +50,7 @@ the generated `api/docs/**`; regenerate it when they change.
 | `/admin/` | Admin UI (SPA) |
 | `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged administrator routes |
 | `/api/*` | PC client API (login, address book, peers) |
-| `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
+| `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
 | `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
 

@@ -20,6 +20,11 @@ This product includes software developed by:
   https://github.com/bryangerlach/rdgen
   Used as reference: build workflow patches (not as a running service).
 
+* swagger-api/swagger-ui (Apache-2.0)
+  https://github.com/swagger-api/swagger-ui
+  Official distribution LICENSE, NOTICE and bundled dependency notices are
+  retained in the packaged Swagger UI resources.
+
 The covered DeskForge work is identified as AGPL-3.0 because `server/` is AGPL-3.0.
 This does not relicense separate or independent components; their applicable licenses
 and notices remain in force. The current license inventory is incomplete, with no

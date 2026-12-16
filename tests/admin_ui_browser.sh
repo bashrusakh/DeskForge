@@ -12,7 +12,17 @@ test -f admin-ui/dist/index.html || {
 tmp=$(mktemp -d)
 www="$tmp/www"
 mkdir -p "$www"
-ln -s "$PWD/admin-ui/dist" "$www/admin"
+mkdir -p "$www/admin" "$www/swagger" "$www/admin/swagger"
+for entry in "$PWD"/admin-ui/dist/*; do
+  ln -s "$entry" "$www/admin/"
+done
+for prefix in "$www/swagger" "$www/admin/swagger"; do
+  for asset in "$PWD"/api/resources/swagger/*; do
+    ln -s "$asset" "$prefix/"
+  done
+done
+ln -s "$PWD/api/docs/api/api_swagger.json" "$www/swagger/doc.json"
+ln -s "$PWD/api/docs/admin/admin_swagger.json" "$www/admin/swagger/doc.json"
 server_pid=""
 cleanup() {
   if [[ -n "$server_pid" ]]; then
@@ -53,3 +63,4 @@ if command -v google-chrome >/dev/null 2>&1; then
 fi
 
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_browser.py
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/swagger_ui_browser.py

@@ -25,7 +25,7 @@ DESKFORGE_DOMAIN=desk.example.org docker compose -f compose.standalone.yaml conf
 
 # Start both isolated containers in parallel so the Docker health interval is
 # paid once. IDs rather than fixed names also keep cleanup scoped to this run.
-proxy="$(docker run --detach --network none -e DESKFORGE_DOMAIN= "$image")"
+proxy="$(docker run --detach --network none -e DESKFORGE_DOMAIN= -e RUSTDESK_API_APP_SHOW_SWAGGER=1 "$image")"
 containers+=("$proxy")
 standalone="$(docker run --detach --network none -e DESKFORGE_DOMAIN=desk.example.org "$image")"
 containers+=("$standalone")
@@ -49,7 +49,17 @@ wait_healthy "$proxy" reverse-proxy
 wait_healthy "$standalone" standalone
 docker exec "$proxy" sh -ec '
   test "$(curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:21114/admin/)" = 200
+  for prefix in swagger admin/swagger; do
+    for asset in index.html swagger-initializer.js swagger-ui.css swagger-ui-bundle.js swagger-ui-standalone-preset.js oauth2-redirect.html oauth2-redirect.js; do
+      curl -fsS "http://127.0.0.1:21114/$prefix/$asset" >/dev/null
+    done
+    curl -fsS "http://127.0.0.1:21114/$prefix/doc.json" > "/tmp/$(echo "$prefix" | tr / _).json"
+  done
+  test -s /app/resources/swagger/LICENSE
+  test -s /app/resources/swagger/NOTICE
 '
+docker exec "$proxy" cat /tmp/swagger.json | jq -e '.swagger == "2.0" and (.paths | has("/user/info")) and (.paths | has("/admin/config/all") | not)' >/dev/null
+docker exec "$proxy" cat /tmp/admin_swagger.json | jq -e '.swagger == "2.0" and (.paths | has("/admin/config/all"))' >/dev/null
 docker exec "$standalone" sh -ec '
   curl -fsS -D /tmp/headers -o /dev/null http://127.0.0.1/admin/
   grep -i "^Location: https://desk.example.org/admin/" /tmp/headers

@@ -2,10 +2,6 @@ package router
 
 import (
 	"github.com/gin-gonic/gin"
-	swaggerFiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
-	_ "rustdesk-server/api/docs/admin"
-	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/admin"
 	"rustdesk-server/api/http/controller/admin/my"
 	"rustdesk-server/api/http/middleware"
@@ -13,9 +9,6 @@ import (
 
 func Init(g *gin.Engine) {
 
-	if global.Config.App.ShowSwagger == 1 {
-		g.GET("/admin/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("admin")))
-	}
 
 	adg := g.Group("/api/admin")
 	LoginBind(adg)

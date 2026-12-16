@@ -1,0 +1,55 @@
+"""Exercise the packaged Swagger UI with both real DeskForge API documents."""
+import os
+import re
+
+from playwright.sync_api import expect, sync_playwright
+
+
+BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
+
+
+def verify(browser, prefix, operation, scheme, header, value):
+    page = browser.new_page()
+    external = []
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def route_request(route):
+        url = route.request.url
+        if not url.startswith(BASE + "/"):
+            external.append(url)
+            route.abort()
+        elif url == BASE + "/api" + operation:
+            route.fulfill(json={"code": 0})
+        else:
+            route.continue_()
+
+    page.route("**/*", route_request)
+    try:
+        page.goto(BASE + prefix + "/index.html")
+        page.wait_for_function("window.ui && window.ui.specSelectors.specJson().get('swagger') === '2.0'")
+        block = page.locator(".opblock-get").filter(
+            has=page.locator(".opblock-summary-path").filter(has_text=re.compile("^" + re.escape(operation) + "$"))
+        )
+        expect(block).to_have_count(1)
+        page.evaluate("([scheme, value]) => window.ui.preauthorizeApiKey(scheme, value)", [scheme, value])
+        block.locator(".opblock-summary").click()
+        block.get_by_role("button", name="Try it out").click()
+        with page.expect_request(lambda request: request.url == BASE + "/api" + operation) as request:
+            block.get_by_role("button", name="Execute", exact=True).click()
+        assert request.value.headers.get(header) == value, request.value.headers
+        expect(block.locator(".live-responses-table")).to_be_visible()
+        assert not external, external
+        assert not errors, errors
+    finally:
+        page.close()
+
+
+with sync_playwright() as playwright:
+    channel = os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL")
+    browser = playwright.chromium.launch(channel=channel or None)
+    try:
+        verify(browser, "/swagger", "/user/info", "BearerAuth", "authorization", "Bearer test-token")
+        verify(browser, "/admin/swagger", "/admin/config/all", "token", "api-token", "test-token")
+    finally:
+        browser.close()
