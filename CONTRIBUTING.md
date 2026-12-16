@@ -87,24 +87,30 @@ PR checks select jobs by changed paths; unknown paths or history require full CI
 Documentation-only changes skip image builds. Native image jobs run after
 applicable source checks pass. The required `CI gate` reports the result.
 
-Main publishes images tested on both architectures in external-proxy and
-standalone modes. A newer release supersedes older runs; `latest` remains on
-the previous tested image until promotion succeeds.
+Both publication channels require full source checks and native image smoke
+tests on amd64 and arm64 in external-proxy and standalone modes. Automatic
+beta publication after a release-relevant push to main supersedes older beta
+runs; documentation-only changes do not trigger it. Stable releases are
+independent of beta runs. See [image channels](docs/DEPLOYMENT.md#image-channels)
+for the public tag contract.
 
 Maintainer tasks:
 
 - Rerun PR checks if the build queue overflows.
-- Set a 3-minute wait timer on the `release-debounce` GitHub environment.
-- To retry publication, dispatch Build on main with `publish=true`; manual
-  dispatch defaults to validation only.
+- Keep the 3-minute wait timer on the `release-debounce` GitHub environment
+  (automatic beta only).
+- To publish beta manually, dispatch Build with `beta=true` from the intended
+  branch; the default dispatch validates without publishing.
+- To publish a stable release, push a canonical `vMAJOR.MINOR.PATCH` Git tag on
+  a commit in main history. Rerun the tag's Build workflow to retry; manual
+  dispatch never publishes stable. Protect release tags from mutation/deletion.
 - Set GHCR package visibility for the intended audience. Verify anonymous pulls
   for public packages; GitHub does not allow making them private again.
 
-Beta images are the manual exception: dispatching Build with `beta=true` from
-any branch publishes `ghcr.io/bashrusakh/deskforge:beta`. Beta is not a required
-check and never moves `latest`, which still advances only from main. Concurrent
-beta and main promotions share one serialized queue, so a shared tag is not
-overwritten between promotion and digest verification.
+All manifest promotions share one serialized queue. Only the highest stable
+Git version in main history can advance `stable` and `latest`; an older tag
+still publishes its version-specific image. Prerelease tags do not trigger
+stable publication.
 
 See the [Build workflow](.github/workflows/build.yml) for job selection,
 concurrency, cache policy and publication. Compare cold and warm runs before

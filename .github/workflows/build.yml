@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
     paths:
       - "**"
       - "!README.md"
@@ -29,10 +30,6 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish tested Docker images from main
-        type: boolean
-        default: false
       beta:
         description: Build and publish a beta image from this branch
         type: boolean
@@ -41,15 +38,15 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded PR runs and releases. Manual validation is independent.
+# Cancel superseded PR and automatic beta runs. Stable tags and manual runs are independent.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') && 'publish-main' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main') }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'publish-beta-main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   release-wait:
     timeout-minutes: 5
-    name: Automatic release debounce
+    name: Automatic beta debounce
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     # Configure the 3-minute wait timer in repository Settings > Environments.
@@ -58,7 +55,7 @@ jobs:
       name: release-debounce
       deployment: false
     steps:
-      - run: echo "Automatic release debounce completed"
+      - run: echo "Automatic beta debounce completed"
 
   changes:
     timeout-minutes: 10
@@ -66,8 +63,8 @@ jobs:
     needs: release-wait
     if: >-
       ${{ !cancelled() &&
-          ((github.event_name == 'push' && needs.release-wait.result == 'success') ||
-           (github.event_name != 'push' && needs.release-wait.result == 'skipped')) }}
+          (((github.event_name == 'push' && github.ref == 'refs/heads/main') && needs.release-wait.result == 'success') ||
+           (!(github.event_name == 'push' && github.ref == 'refs/heads/main') && needs.release-wait.result == 'skipped')) }}
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.diff.outputs.go }}
@@ -81,13 +78,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '2' }}
           persist-credentials: false
-      - name: Reject publication outside main
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.beta && github.ref != 'refs/heads/main' }}
-        run: exit 1
-      - name: Reject ambiguous publication inputs
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.beta }}
+      - name: Reject manual beta publication from a tag
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type != 'branch' }}
         run: exit 1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -95,11 +89,14 @@ jobs:
           package-manager-cache: false
       - name: Test change classification
         run: |
-          node --test .github/scripts/classify-ci.test.mjs
+          node --test .github/scripts/classify-ci.test.mjs .github/scripts/release-tag.test.mjs
           node --test .github/scripts/check-yarn-lock.test.mjs
           bash .github/scripts/go-docker-cache.test.sh
           bash .github/scripts/go-ci-cache.test.sh
           sh .github/scripts/rust-sccache.test.sh
+      - name: Validate stable release tag
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+        run: node .github/scripts/release-tag.mjs validate
       - name: Classify changes
         id: diff
         env:
@@ -383,7 +380,7 @@ jobs:
     # Run both native image jobs only after all applicable source checks pass.
     # Explicitly accept skipped checks only for unselected components.
     if: >-
-      ${{ !cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) &&
+      ${{ !cancelled() && !(((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))) &&
           needs.changes.result == 'success' && needs.go.result == 'success' &&
           ((needs.changes.outputs.installer == 'true' && needs.installer.result == 'success') ||
            (needs.changes.outputs.installer == 'false' && needs.installer.result == 'skipped')) &&
@@ -467,7 +464,7 @@ jobs:
           RUN_RUST: ${{ needs.changes.outputs.rust }}
           RUN_AMD64: ${{ needs.changes.outputs.amd64 }}
           RUN_ARM64: ${{ needs.changes.outputs.arm64 }}
-          RELEASE: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta) }}
+          RELEASE: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch')) }}
         run: |
           set -eu
           test "$CHANGES" = success
@@ -491,7 +488,7 @@ jobs:
           check_result "$RUN_RUST" "$RUST"
           if [ "$RELEASE" = true ]; then
             # The full source suite is required before publication; native images
-            # are then built and tested exactly once on the final main commit.
+            # are then built and tested exactly once on the publication commit.
             for flag in "$RUN_GO" "$RUN_INSTALLER" "$RUN_UI" "$RUN_RUST" "$RUN_AMD64" "$RUN_ARM64"; do
               test "$flag" = true
             done
@@ -502,37 +499,37 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta) }}
+        if: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch')) }}
         with:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Check release freshness before native builds
-        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta) }}
+      - name: Check automatic beta freshness before native builds
+        if: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch')) }}
         id: release-freshness
         env:
-          BETA: ${{ inputs.beta }}
+          AUTO_BETA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           set -eu
-          if [ "$BETA" = true ]; then
-            current=true
-          else
+          if [ "$AUTO_BETA" = true ]; then
             current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
+          else
+            current=true
           fi
           case "$current" in true|false) ;; *) exit 1 ;; esac
           echo "current=$current" >> "$GITHUB_OUTPUT"
           if [ "$current" = false ]; then
-            echo "Newer release inputs on main; skipping superseded release before Docker builds."
+            echo "Newer beta inputs on main; skipping superseded beta before Docker builds."
           fi
 
   publish-image-platform:
     timeout-minutes: 60
     name: Build and stage GHCR platform image
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) }}
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.release-current == 'true' && (((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))) }}
     needs: [ci-gate]
     strategy:
       fail-fast: true
@@ -566,7 +563,7 @@ jobs:
           image: ghcr.io/bashrusakh/deskforge
           publish: 'true'
           sccache: ${{ vars.DESKFORGE_SCCACHE != '0' }}
-          cache-export: ${{ !inputs.beta }}
+          cache-export: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Save platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -585,13 +582,13 @@ jobs:
   publish-image:
     timeout-minutes: 10
     name: Promote GHCR multi-platform image
-    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) }}
+    if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && (((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))) }}
     needs: [publish-image-platform]
     runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
-    # Beta and main promotions write shared tags, so all promotion work uses
+    # All publication channels write commit-specific tags, so promotion work uses
     # one serialization domain. queue: max keeps pending promotions instead of
     # dropping them; cancel-in-progress must stay off.
     concurrency:
@@ -679,33 +676,22 @@ jobs:
           jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-sha.json" >/dev/null
           digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-sha.json")"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: Check whether latest can advance
+      - name: Check whether automatic beta can advance
         id: freshness
-        if: ${{ !inputs.beta }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           set -eu
           current="$(node .github/scripts/classify-ci.mjs --release-current "$GITHUB_SHA")"
           case "$current" in
             false)
-              echo "Newer image inputs on main; commit-specific tag published, leaving latest unchanged"
+              echo "Newer image inputs on main; commit-specific tag published, leaving beta unchanged"
               echo "promote=false" >> "$GITHUB_OUTPUT"
               ;;
             true) echo "promote=true" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
-      - name: Promote verified commit-specific manifest
-        if: ${{ !inputs.beta && steps.freshness.outputs.promote == 'true' }}
-        env:
-          DIGEST: ${{ steps.sha-tag.outputs.digest }}
-        run: |
-          set -eu
-          docker buildx imagetools create --tag ghcr.io/bashrusakh/deskforge:latest "ghcr.io/bashrusakh/deskforge@$DIGEST"
-          docker buildx imagetools inspect --format '{{json .Manifest}}' ghcr.io/bashrusakh/deskforge:latest > "$RUNNER_TEMP/index-latest.json"
-          jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-latest.json" >/dev/null
-          latest_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-latest.json")"
-          test "$latest_digest" = "$DIGEST"
       - name: Promote beta manifest
-        if: ${{ inputs.beta }}
+        if: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') && steps.freshness.outputs.promote == 'true') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch') }}
         env:
           DIGEST: ${{ steps.sha-tag.outputs.digest }}
         run: |
@@ -715,12 +701,39 @@ jobs:
           jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-beta.json" >/dev/null
           beta_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-beta.json")"
           test "$beta_digest" = "$DIGEST"
+      - name: Promote stable release manifest
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+        env:
+          DIGEST: ${{ steps.sha-tag.outputs.digest }}
+        run: |
+          set -eu
+          # Revalidate the tag against current remote refs inside the promotion queue.
+          current="$(node .github/scripts/release-tag.mjs current)"
+          version="${GITHUB_REF_NAME#v}"
+          image=ghcr.io/bashrusakh/deskforge
+          verify_tag() {
+            docker buildx imagetools inspect --format '{{json .Manifest}}' "$image:$1" > "$RUNNER_TEMP/index-release.json"
+            jq -e -f "$RUNNER_TEMP/validate-index.jq" "$RUNNER_TEMP/index-release.json" >/dev/null
+            actual="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/index-release.json")"
+            test "$actual" = "$DIGEST"
+          }
+          docker buildx imagetools create --tag "$image:$version" "$image@$DIGEST"
+          verify_tag "$version"
+          case "$current" in
+            true)
+              docker buildx imagetools create --tag "$image:stable" --tag "$image:latest" "$image@$DIGEST"
+              verify_tag stable
+              verify_tag latest
+              ;;
+            false) echo "Newer stable Git tag exists; published version only." ;;
+            *) exit 1 ;;
+          esac
 
   publish-verdict:
     timeout-minutes: 5
     name: Publication verdict
     needs: [ci-gate, publish-image-platform, publish-image]
-    if: ${{ !cancelled() && ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)) }}
+    if: ${{ !cancelled() && (((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))) }}
     runs-on: ubuntu-26.04
     steps:
       - name: Require actual publication
@@ -740,7 +753,7 @@ jobs:
             false)
               test "$BUILD" = skipped
               test "$PUBLISH" = skipped
-              echo "Superseded release intentionally skipped."
+              echo "Superseded automatic beta intentionally skipped."
               ;;
             *) exit 1 ;;
           esac

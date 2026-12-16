@@ -366,6 +366,30 @@ These variables are reserved for the bundled s6 scripts; do not set them in
   `.env`; manually supervised deployments restart the API through their
   process manager.
 
+## Image channels
+
+The default Compose image, `ghcr.io/bashrusakh/deskforge:latest`, is the stable
+release channel. After the first tagged release under this policy:
+
+| Tag | Contract |
+| --- | --- |
+| `latest`, `stable` | Same tested stable release manifest; advances only on a stable Git tag build. |
+| `MAJOR.MINOR.PATCH` | Image built for the corresponding stable Git tag `vMAJOR.MINOR.PATCH`. |
+| `beta` | Tested development build from main or an explicit manual branch build; not for production by default. |
+| `sha-<full commit SHA>` | Tested build identified by source commit. |
+
+There is no scheduled publication. PR validation does not publish images.
+Before the first stable tag is successfully published, the previous `latest`
+image remains available and does not become a tagged release retroactively.
+
+To opt into beta, explicitly replace the image tag in your deployment's
+Compose file with `beta`. To pin a release, use its version tag; for an exact
+artifact that cannot change on a rebuild, pin its registry digest.
+
+The installer currently downloads deployment templates from main. Review any
+template changes against the selected image version, especially before the
+first stable release.
+
 ## Updates and backups
 
 The published image supports Linux amd64 and arm64. Before updating, back up:
@@ -396,7 +420,7 @@ template cannot be downloaded or `.env` cannot be safely inspected or updated,
 the installer reports that synchronization could not complete and existing
 values remain unchanged; symlinked or hardlinked `.env` files are skipped
 without changes.
-For a fixed image version, use a published `sha-<full commit SHA>` tag instead of `latest`.
+For reproducible deployments and rollback, pin a published release version or, for exact artifact identity, its digest (see [image channels](#image-channels)).
 
 For rollback after a database migration, stop the new deployment and restore the
 matching pre-upgrade data, configuration and named-volume backup before starting
