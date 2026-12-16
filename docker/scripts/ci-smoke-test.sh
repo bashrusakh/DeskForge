@@ -113,6 +113,8 @@ case "$invalid_key_logs" in
     exit 1
     ;;
 esac
+test "$(cat "$invalid_key_data/id_ed25519")" = 'invalid-private-key'
+test "$(cat "$invalid_key_data/id_ed25519.pub")" = 'invalid-public-key'
 rm -rf -- "$invalid_key_data"
 docker exec "$proxy" sh -ec '
   test "$(curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:21114/admin/)" = 200
