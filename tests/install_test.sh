@@ -21,6 +21,8 @@ case "$2" in
     *) exit 1 ;;
 esac
 EOF
+# DEPLOYMENT_LABELS contains one container per line with fields
+# service|working_dir|project|config_files.
 cat >"$TMP/bin/docker" <<'EOF'
 #!/bin/sh
 printf '%s|%s|%s\n' "$PWD" "${RUSTDESK_API_JWT_KEY-<unset>}" "$*" >>"$TMP/log"
@@ -29,10 +31,65 @@ printf '%s|%s\n' "${COMPOSE_FILE-<unset>}" "$*" >>"$TMP/selection"
 case "$*" in
     'compose --env-file '*) [ "${SECRET_ENCRYPTION_KEY+x}" != x ] || exit 1 ;;
 esac
-case "$*" in
-    'ps -a --filter '*)
-        printf '%s\n' "${DEPLOYMENT_LABELS:-}"
+case "${1:-}" in
+    ps)
+        shift
+        has_service=0
+        want_service=
+        has_working_dir=0
+        want_working_dir=
+        format=
+        apply_filter() {
+            case "$1" in
+                label=com.docker.compose.service=*)
+                    want_service=${1#label=com.docker.compose.service=}
+                    has_service=1 ;;
+                label=com.docker.compose.project.working_dir=*)
+                    want_working_dir=${1#label=com.docker.compose.project.working_dir=}
+                    has_working_dir=1 ;;
+                *)
+                    printf 'docker stub: unsupported ps filter: %s\n' "$1" >&2
+                    exit 1 ;;
+            esac
+        }
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                -a|--all) shift ;;
+                --filter|-f) apply_filter "$2"; shift 2 ;;
+                --filter=*) apply_filter "${1#--filter=}"; shift ;;
+                --format) format=$2; shift 2 ;;
+                --format=*) format=${1#--format=}; shift ;;
+                *) shift ;;
+            esac
+        done
+        if [ -n "${DEPLOYMENT_LABELS:-}" ]; then
+            printf '%s\n' "$DEPLOYMENT_LABELS" |
+            while IFS='|' read -r f_service f_working_dir f_project f_config_files; do
+                [ -n "$f_service$f_working_dir" ] || continue
+                if [ "$has_service" = 1 ] && [ "$f_service" != "$want_service" ]; then continue; fi
+                if [ "$has_working_dir" = 1 ] && [ "$f_working_dir" != "$want_working_dir" ]; then continue; fi
+                PS_SERVICE=$f_service PS_WORKING_DIR=$f_working_dir PS_PROJECT=$f_project \
+                PS_CONFIG_FILES=$f_config_files PS_FORMAT=$format awk '
+                    BEGIN {
+                        fmt = ENVIRON["PS_FORMAT"]
+                        while (match(fmt, /\{\{\.Label "[^"]*"\}\}/)) {
+                            token = substr(fmt, RSTART, RLENGTH)
+                            name = substr(token, 11, length(token) - 13)
+                            val = ""
+                            if (name == "com.docker.compose.service") val = ENVIRON["PS_SERVICE"]
+                            else if (name == "com.docker.compose.project.working_dir") val = ENVIRON["PS_WORKING_DIR"]
+                            else if (name == "com.docker.compose.project") val = ENVIRON["PS_PROJECT"]
+                            else if (name == "com.docker.compose.project.config_files") val = ENVIRON["PS_CONFIG_FILES"]
+                            fmt = substr(fmt, 1, RSTART - 1) val substr(fmt, RSTART + RLENGTH)
+                        }
+                        print fmt
+                    }
+                '
+            done
+        fi
         exit 0 ;;
+esac
+case "$*" in
     info) [ "${DAEMON_FAIL:-0}" = 0 ]; exit ;;
     'compose version') exit 0 ;;
     *' pull') [ "${PULL_FAIL:-0}" = 0 ]; exit ;;
@@ -292,7 +349,7 @@ printf 'services:\n  rustdesk:\n    environment:\n      TEST_OVERRIDE: "yes"\n' 
 run "$D"
 grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
 : >"$TMP/selection"
-run "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml,$D/compose.override.yaml"
+run "$D" "DEPLOYMENT_LABELS=rustdesk|$D|custom-project|$D/compose.yaml,$D/compose.override.yaml"
 grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-project up --no-build -d" "$TMP/selection"
 
 # Existing containers can use non-default storage; never create replacement
@@ -301,7 +358,7 @@ D=$TMP/missing-container-env
 mkdir "$D"
 cp "$ROOT/compose.yaml" "$D/"
 : >"$TMP/log"
-reject "$D" "DEPLOYMENT_LABELS=custom-project|$D/compose.yaml"
+reject "$D" "DEPLOYMENT_LABELS=rustdesk|$D|custom-project|$D/compose.yaml"
 grep -Fq 'existing data or container without .env' "$TMP/error"
 [ ! -e "$D/.env" ]
 no_start
@@ -309,9 +366,31 @@ no_start
 D=$TMP/with-override
 # More than one recorded configuration is unsafe to guess.
 : >"$TMP/log"
-reject "$D" "DEPLOYMENT_LABELS=one|$D/compose.yaml
-two|$D/compose.yaml"
+reject "$D" "DEPLOYMENT_LABELS=rustdesk|$D|one|$D/compose.yaml
+rustdesk|$D|two|$D/compose.yaml"
 no_start
+
+# Containers started through a symlinked directory record the logical path.
+# Match directory identity and reuse the recorded project directory, project
+# and ordered files through the symlink, physical path or another symlink.
+D=$TMP/symlink-real
+logical=$TMP/symlink-logical
+alias_link=$TMP/symlink-alias
+seed "$D" 'RUSTDESK_API_JWT_KEY=keep-this
+SECRET_ENCRYPTION_KEY=keep-secret'
+printf 'services:\n  rustdesk:\n    environment:\n      TEST_OVERRIDE: "yes"\n' >"$D/compose.override.yaml"
+ln -s "$D" "$logical"
+ln -s "$D" "$alias_link"
+for invoke in "$logical" "$D" "$alias_link"; do
+    : >"$TMP/selection"
+    run "$invoke" "DEPLOYMENT_LABELS=rustdesk|$logical|custom-symlink|$logical/compose.yaml,$logical/compose.override.yaml" >/dev/null
+    grep -Fq "$logical/compose.yaml,$logical/compose.override.yaml|compose --env-file .env --project-directory $logical -p custom-symlink up --no-build -d" "$TMP/selection"
+done
+# A deployment recorded through the physical path is also reused via a symlink.
+: >"$TMP/selection"
+run "$logical" "DEPLOYMENT_LABELS=rustdesk|$D|custom-symlink|$D/compose.yaml,$D/compose.override.yaml" >/dev/null
+grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-symlink up --no-build -d" "$TMP/selection"
+echo 'PASS symlink deployment discovery and recorded project reuse'
 
 # A missing Compose configuration with an existing standalone env must not
 # produce a new HTTP Compose file.
