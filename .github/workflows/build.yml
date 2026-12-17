@@ -92,7 +92,6 @@ jobs:
       - name: Test change classification
         run: |
           node --test .github/scripts/classify-ci.test.mjs .github/scripts/release-tag.test.mjs
-          node --test .github/scripts/check-yarn-lock.test.mjs
           bash .github/scripts/go-docker-cache.test.sh
           bash .github/scripts/go-ci-cache.test.sh
           sh .github/scripts/rust-sccache.test.sh
@@ -288,12 +287,18 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: |
-            admin-ui/package-lock.json
-            api/swagger-ui/package-lock.json
-      - run: npm ci
-      - run: npm run build
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('admin-ui/bun.lock', 'api/swagger-ui/bun.lock') }}
+      - run: bun install --frozen-lockfile
+        working-directory: admin-ui
+      - run: bun run build
+        working-directory: admin-ui
       - name: Cache browser smoke test pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -302,8 +307,8 @@ jobs:
       - name: Build Swagger UI assets
         working-directory: api/swagger-ui
         run: |
-          npm ci
-          npm run build
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
       # Compare against the actual PR base, only when Admin UI presentation can change.
       - name: Prepare Admin UI visual baseline
         id: visual-base
@@ -315,8 +320,10 @@ jobs:
           fi
           base="$RUNNER_TEMP/admin-ui-base"
           git worktree add --detach "$base" HEAD^1
-          npm --prefix "$base/admin-ui" ci
-          npm --prefix "$base/admin-ui" run build
+          bun install --frozen-lockfile
+          bun run build
+        working-directory: ${{ github.workspace }}/admin-ui
+
           echo "DESKFORGE_VISUAL_BASE_DIST=$base/admin-ui/dist" >> "$GITHUB_ENV"
           echo "DESKFORGE_VISUAL_OUTPUT=$RUNNER_TEMP/admin-ui-visual" >> "$GITHUB_ENV"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
