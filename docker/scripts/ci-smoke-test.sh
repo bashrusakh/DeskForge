@@ -3,6 +3,8 @@
 set -euo pipefail
 platform=${1:?platform required}
 image=${2:?image required}
+expected_version=${3:-$(cat api/resources/version)}
+test -n "$expected_version"
 case "$platform" in amd64|arm64) ;; *) echo "Unsupported platform: $platform" >&2; exit 1 ;; esac
 
 # Compose uses an explicit .env file. Never overwrite or remove a local one.
@@ -53,6 +55,13 @@ wait_healthy() {
 
 wait_healthy "$proxy" reverse-proxy
 wait_healthy "$standalone" standalone
+
+# The running API must report the release tag (or the source version for non-release builds).
+for container in "$proxy" "$standalone"; do
+  test "$(docker exec "$container" cat /app/resources/version)" = "$expected_version"
+done
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/api/version |
+  jq -e --arg version "$expected_version" '.code == 0 and .data == $version' >/dev/null
 
 # A legacy public-key override is not permission to generate a new identity.
 # Use isolated storage to verify that startup fails before creating either key.
