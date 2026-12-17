@@ -57,34 +57,37 @@ async def dispose(ps,tasks):
     await asyncio.gather(*(leg.close() for p in ps for leg in p),return_exceptions=True)
 
 async def duplex_recovery(kind,pid):
+    # TLS introduces another proxy buffering layer in each direction.
+    # Require the same sustained pressure, but allow a larger finite flood.
+    count = 1024 if kind == "ss" else COUNT
     idle=stats(pid)[2]
     a,b=await pair(kind,small=True,both=True)
     tasks=[]
     try:
         pause(a);pause(b)
-        left=asyncio.create_task(send_all(a,1))
-        right=asyncio.create_task(send_all(b,2))
+        left=asyncio.create_task(send_all(a,1,count))
+        right=asyncio.create_task(send_all(b,2,count))
         tasks.extend([left,right])
         high=await asyncio.gather(blocked(a,left),blocked(b,right))
         # Resume only B's reads. A->B must finish while B->A stays blocked.
         resume(b)
-        await asyncio.wait_for(asyncio.gather(left,recv_all(b,1)),20)
+        await asyncio.wait_for(asyncio.gather(left,recv_all(b,1,count)),20)
         assert not right.done(),"reverse producer was not still blocked"
         # Resume A and demand every byte in the original order.
         resume(a)
-        await asyncio.wait_for(asyncio.gather(right,recv_all(a,2)),20)
+        await asyncio.wait_for(asyncio.gather(right,recv_all(a,2,count)),20)
         # Repeated asymmetric saturation, with the opposite leg blocked.
         for src,dst,seed in [(a,b,3),(b,a,4)]:
             pause(dst)
-            flood=asyncio.create_task(send_all(src,seed))
+            flood=asyncio.create_task(send_all(src,seed,count))
             tasks.append(flood)
             await blocked(src,flood)
             msg=b"reverse-control"
             await dst.send(msg)
             assert await asyncio.wait_for(src.recv(len(msg)),2)==msg
             resume(dst)
-            await asyncio.wait_for(asyncio.gather(flood,recv_all(dst,seed)),20)
-        print(json.dumps({"test":"duplex_recovery","transport":kind,"initial_write_buffers":high,"bytes_verified":4*CHUNK*COUNT,"alternating_directions":2,"result":"pass"}))
+            await asyncio.wait_for(asyncio.gather(flood,recv_all(dst,seed,count)),20)
+        print(json.dumps({"test":"duplex_recovery","transport":kind,"initial_write_buffers":high,"bytes_verified":4*CHUNK*count,"alternating_directions":2,"result":"pass"}))
     finally:
         await dispose([(a,b)],tasks)
     assert await fds_restored(pid,idle)==idle

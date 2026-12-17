@@ -1,13 +1,13 @@
-name: HBBR framed write comparative validation
+name: HBBR framed regression recheck
 on:
   push:
-    branches: [chore/496-relay-comparative-validation]
+    branches: [chore/496-regression-recheck]
 permissions:
   contents: read
 env:
   # Preliminary comparison at the exact #496 baseline and candidate.
   BASE: 456aa33969fc0a3f232b04603cf90eda9f6258d9
-  HEAD: d7df977b0c8bc0b805f49173cc074c88c59d0f34
+  HEAD: 9a1e6a3aae61a19864c0e590bceda85d490b36ff
 jobs:
   compare:
     runs-on: ubuntu-26.04
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [regression, metrics, syscalls]
+        phase: [regression]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -78,8 +78,6 @@ jobs:
         include:
           - version: "1.5.1"
             sha256: b5d682ad90cb7571ecbdbf26eef58d3c4514e726a74ef6d08ce3f0b114ef0bd9
-          - version: "1.5.5"
-            sha256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -116,11 +114,13 @@ jobs:
           VERSION: ${{ matrix.version }}
         run: |
           set -euo pipefail
-          python3 -u tests/stock-relay/run.py | tee /tmp/stock-copy-$VERSION.log
+          STOCK_ROUNDS=3 python3 -u tests/stock-relay/run.py | tee /tmp/stock-copy-$VERSION.log
       - name: Save stock measurements and evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: stock-copy-${{ matrix.version }}
-          path: /tmp/stock-copy-${{ matrix.version }}.log
+          path: |
+            /tmp/stock-copy-${{ matrix.version }}.log
+            /tmp/stock-failure-*.png
           if-no-files-found: warn
