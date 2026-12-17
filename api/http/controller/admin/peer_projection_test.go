@@ -34,7 +34,7 @@ func TestPeerAdminRequestsCannotWriteProjectionFields(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.Peer{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Peer{}, &model.ServerAudit{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousServices := service.DB, service.AllService

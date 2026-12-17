@@ -611,7 +611,8 @@ during upgrades.
   runner and has no operational-address fallback.
 - `RUSTDESK_API_ADMIN_INTERNAL_PORT` (default `21120`): loopback-only internal
   command channel between hbbs and the API in the same container/host, used for
-  registration-continuity policy. It binds `127.0.0.1` only; never publish or
+  the `peer-policy`, `admission` and `deploy-policy` queries from hbbs (not only
+  registration continuity). It binds `127.0.0.1` only; never publish or
   port-map it. If the port cannot be bound, the API keeps running and HBBS
   policy queries fail closed.
 - `RUSTDESK_API_GIN_TRUST_PROXY`: comma-separated proxy IPs/CIDRs Gin trusts for

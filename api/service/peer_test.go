@@ -108,6 +108,30 @@ func TestRevokeUserDeviceSessionsBatch(t *testing.T) {
 	}
 }
 
+// ListByUserIds is a legacy catalog surface: only matched registrations are
+// devices, never quarantined or unreconciled rows that retained a legacy
+// user_id.
+func TestListByUserIdsReturnsOnlyCatalogDevices(t *testing.T) {
+	db := newPeerSessionTestDB(t)
+	matched := &model.Peer{
+		Id: "matched", UserId: 1,
+		Guid: auditGuidPtr(projectionGuid(0x81)), MatchState: model.PeerMatchStateMatched,
+	}
+	quarantined := &model.Peer{Id: "quarantined", UserId: 1, MatchState: model.PeerMatchStateQuarantined}
+	unreconciled := &model.Peer{Id: "unreconciled", UserId: 1}
+	otherOwner := &model.Peer{
+		Id: "other-owner", UserId: 2,
+		Guid: auditGuidPtr(projectionGuid(0x82)), MatchState: model.PeerMatchStateMatched,
+	}
+	for _, peer := range []*model.Peer{matched, quarantined, unreconciled, otherOwner} {
+		mustCreatePeer(t, db, peer)
+	}
+	res := AllService.PeerService.ListByUserIds([]uint{1}, 1, 10)
+	if res.Total != 1 || len(res.Peers) != 1 || res.Peers[0].Id != matched.Id {
+		t.Fatalf("ListByUserIds = total %d peers %+v, want only %q", res.Total, res.Peers, matched.Id)
+	}
+}
+
 func TestDeviceDeleteKeepsUserTokens(t *testing.T) {
 	db := newPeerSessionTestDB(t)
 	usePeerLifecycle(t, &fakePeerLifecycle{})

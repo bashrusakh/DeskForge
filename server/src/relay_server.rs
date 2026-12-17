@@ -923,7 +923,7 @@ async fn make_pair_(
                             peers.remove(&rf.uuid);
                             drop(peers);
                             drop(grants);
-                            log::info!(
+                            log::debug!(
                                 "Relay request {} from {} denied: no live grant",
                                 rf.uuid,
                                 addr
@@ -947,7 +947,7 @@ async fn make_pair_(
                             let _ = paired.send(());
                             peer.set_max_packet_length(usize::MAX);
                             stream.set_max_packet_length(usize::MAX);
-                            log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
+                            log::debug!("Relayrequest {} from {} got paired", rf.uuid, addr);
                             let id = format!("{}:{}", addr.ip(), addr.port());
                             USAGE.write().await.insert(id.clone(), Default::default());
                             let raw = !stream.is_ws() && !peer.is_ws();
@@ -965,7 +965,7 @@ async fn make_pair_(
                         }
                         PeerRegistration::Waiting(token) => match remaining {
                             Some(remaining) => {
-                                log::info!("New relay request {} from {}", rf.uuid, addr);
+                                log::debug!("New relay request {} from {}", rf.uuid, addr);
                                 // The first task ends as soon as the second
                                 // takes ownership. A parked leg never outlives
                                 // the authorization that admitted it, so it
@@ -982,7 +982,7 @@ async fn make_pair_(
                             None => {
                                 // No live grant: do not park.
                                 unregister_peer(&mut *PEERS.lock().await, &rf.uuid, token);
-                                log::info!(
+                                log::debug!(
                                     "Relay request {} from {} denied: no live grant",
                                     rf.uuid,
                                     addr

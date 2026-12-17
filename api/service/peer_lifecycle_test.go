@@ -361,7 +361,7 @@ func TestUpdateAdminKeepsRegistrationIdentity(t *testing.T) {
 		RowId: peer.RowId, Id: "987654321", Uuid: "forged-uuid",
 		Cpu: "cpu2", Memory: "mem2", Os: "os2", Version: "v2", GroupId: 3,
 	}
-	if err := AllService.PeerService.UpdateAdmin(form, &hostname, &username, &alias, &note); err != nil {
+	if err := AllService.PeerService.UpdateAdmin(form, &hostname, &username, &alias, &note, testOperator()); err != nil {
 		t.Fatalf("update admin: %v", err)
 	}
 	saved := loadPeer(t, db, peer.RowId)
@@ -397,14 +397,14 @@ func TestUpdateAdminNoteSetClearAndOmit(t *testing.T) {
 	mustCreatePeer(t, db, peer)
 
 	set := "rack 4, spare PSU"
-	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, &set); err != nil {
+	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, &set, testOperator()); err != nil {
 		t.Fatalf("set note: %v", err)
 	}
 	if saved := loadPeer(t, db, peer.RowId); saved.Note != set || saved.Alias != "office" {
 		t.Fatalf("set note = %+v", saved)
 	}
 
-	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, nil); err != nil {
+	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, nil, testOperator()); err != nil {
 		t.Fatalf("omit note: %v", err)
 	}
 	if saved := loadPeer(t, db, peer.RowId); saved.Note != set {
@@ -412,11 +412,49 @@ func TestUpdateAdminNoteSetClearAndOmit(t *testing.T) {
 	}
 
 	clear := ""
-	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, &clear); err != nil {
+	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, &clear, testOperator()); err != nil {
 		t.Fatalf("clear note: %v", err)
 	}
 	if saved := loadPeer(t, db, peer.RowId); saved.Note != "" || saved.Alias != "office" {
 		t.Fatalf("cleared note = %+v", saved)
+	}
+}
+
+// UpdateAdmin records one peer_metadata_update entry with the real operator,
+// the stored device identity and the changed field names only, never values.
+func TestUpdateAdminAuditsChangedFields(t *testing.T) {
+	db := newPeerSessionTestDB(t)
+	operator := testOperator()
+	guid := projectionGuid(0x65)
+	peer := &model.Peer{
+		Id: "301", Uuid: projectionBase64Uuid(65),
+		Guid: &guid, MatchState: model.PeerMatchStateMatched,
+		Hostname: "old-host", Alias: "old-alias", Note: "old-note",
+	}
+	mustCreatePeer(t, db, peer)
+
+	hostname, alias := "new-host", ""
+	// The row id identifies the row; the forged identity in the payload is
+	// never part of the entry.
+	if err := AllService.PeerService.UpdateAdmin(
+		&model.Peer{RowId: peer.RowId, Id: "forged", Uuid: "forged"},
+		&hostname, nil, &alias, nil, operator,
+	); err != nil {
+		t.Fatalf("update admin: %v", err)
+	}
+	rows := loadServerAuditRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.Action != model.ServerAuditActionPeerMetadataUpdate ||
+		row.ObjectId != peer.Id || row.ObjectGuid == nil || *row.ObjectGuid != guid ||
+		row.OperatorUserId != operator.Id || row.OperatorName != operator.Username ||
+		row.Result != model.ServerAuditResultSuccess {
+		t.Fatalf("metadata audit row = %+v", row)
+	}
+	if row.Context != "changed=hostname changed=alias" {
+		t.Fatalf("metadata audit context = %q, want changed field names only", row.Context)
 	}
 }
 

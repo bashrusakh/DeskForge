@@ -17,14 +17,17 @@ const (
 
 // Server-observed audit actions recorded by the current server code.
 const (
-	ServerAuditActionPeerDelete      = "peer_delete"
-	ServerAuditActionPeerStatus      = "peer_status"
-	ServerAuditActionPeerAssign      = "peer_assign"
-	ServerAuditActionMySessionRevoke = "my_session_revoke"
-	ServerAuditActionUserDelete      = "user_delete"
+	ServerAuditActionPeerDelete         = "peer_delete"
+	ServerAuditActionPeerStatus         = "peer_status"
+	ServerAuditActionPeerAssign         = "peer_assign"
+	ServerAuditActionPeerMetadataUpdate = "peer_metadata_update"
+	ServerAuditActionMySessionRevoke    = "my_session_revoke"
+	ServerAuditActionUserDelete         = "user_delete"
 	// Access administration. Each entry names the mutated object id and a
 	// bounded id context.
 	ServerAuditActionAccessPolicyUpdate     = "access_policy_update"
+	ServerAuditActionAccessGroupDelete      = "access_group_delete"
+	ServerAuditActionDeviceGroupDelete      = "device_group_delete"
 	ServerAuditActionUserGroupRuleCreate    = "user_group_rule_create"
 	ServerAuditActionUserGroupRuleDelete    = "user_group_rule_delete"
 	ServerAuditActionDeviceGroupGrantCreate = "device_group_grant_create"

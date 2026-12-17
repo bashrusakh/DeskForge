@@ -124,10 +124,11 @@ already broken and must be recreated; their format cannot be inferred safely.
 
 ## Internal policy channel
 
-HBBS asks the API for registration-continuity policy over a loopback-only
-command listener bound to `127.0.0.1:21120`
-(`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`). It is internal to the
-same container/host: never publish it, add a Compose port mapping, or proxy it.
+HBBS asks the API for `peer-policy` (registration continuity), `admission` and
+`deploy-policy` decisions over a loopback-only command listener bound to
+`127.0.0.1:21120` (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`). It is
+internal to the same container/host: never publish it, add a Compose port
+mapping, or proxy it.
 One request per connection is `peer-policy <guid> <uuid>`: a 32-character
 lower-case hex GUID and a UUID of 1–128 lower-case hex characters, or `-` for
 an empty UUID. Framing: the client writes the request line and either
@@ -177,7 +178,11 @@ followed by a failed HBBS registration is gone: re-run
 HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
 key is empty, no presented token can be verified and every one is refused (fail
 closed; the stock server accepted any token when the key was empty). A request
-with no token is unaffected and keeps the `MUST_LOGIN` behavior.
+with no token is unaffected and keeps the `MUST_LOGIN` behavior. A JWT that
+passes that signature/expiry check is still denied by admission when its API
+session row is missing, expired or revoked: admission validates the row, so
+logout or 2FA invalidation blocks new punch/relay while an established
+remote-control session is not terminated.
 
 ## Switch grants
 
@@ -888,7 +893,13 @@ when a value contains a NUL/control character. `alias` (the administrative
 display name) and `note` (administrator-owned metadata) are not client
 inventory: sysinfo, heartbeat and audit correlation never write them. `note` is
 written only by the administrator peer update (`POST /api/admin/peer/update`);
-CSV import has no note field.
+CSV import has no note field. Spoofing residual: anyone who knows a device's
+`id` and `uuid` can send sysinfo or heartbeat for it and overwrite its inventory
+and presence diagnostics (`hostname`, `cpu`, `memory`, `os`, `username`,
+`version`, `last_sysinfo_at`, `last_online_time`, `last_online_ip`). Identity,
+owner, alias and note are never written by these endpoints: identity comes from
+the HBBS registration, owner from assignment, and alias/note are
+administrator-owned.
 
 User setup: [Client Builder](../github-build/README.md).
 

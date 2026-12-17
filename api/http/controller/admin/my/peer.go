@@ -55,6 +55,9 @@ func (ct *Peer) List(c *gin.Context) {
 	}
 	now := model.PeerPresenceNow()
 	res, err := service.AllService.PeerService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+		// This legacy personal list is a catalog surface: quarantined or
+		// unreconciled rows with a retained user_id are not devices.
+		tx.Scopes(model.PeerCatalogScope())
 		query.ApplyPresence(tx, snapshot, now)
 		tx.Where("user_id = ?", u.Id)
 		if query.TimeAgo > 0 {

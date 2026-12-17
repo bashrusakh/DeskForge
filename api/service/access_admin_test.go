@@ -568,7 +568,7 @@ func TestAccessCleanupOnDeletion(t *testing.T) {
 		t.Fatalf("create grant: %v", err)
 	}
 
-	if err := AllService.GroupService.Delete(first); err != nil {
+	if err := AllService.GroupService.Delete(first, operator); err != nil {
 		t.Fatalf("delete user group: %v", err)
 	}
 	var rules []model.UserGroupRule
@@ -582,7 +582,7 @@ func TestAccessCleanupOnDeletion(t *testing.T) {
 		t.Fatalf("target group = %d, want cleared", got.GroupId)
 	}
 
-	if err := AllService.GroupService.DeviceGroupDelete(deviceGroup); err != nil {
+	if err := AllService.GroupService.DeviceGroupDelete(deviceGroup, operator); err != nil {
 		t.Fatalf("delete device group: %v", err)
 	}
 	var grants int64
@@ -629,7 +629,7 @@ func TestAccessCleanupOnDeletion(t *testing.T) {
 
 	// A deleted user group is a dangling group grantee: its grants go too,
 	// while grants to another group stay.
-	if err := AllService.GroupService.Delete(second); err != nil {
+	if err := AllService.GroupService.Delete(second, operator); err != nil {
 		t.Fatalf("delete grantee group: %v", err)
 	}
 	remaining = nil
@@ -638,6 +638,79 @@ func TestAccessCleanupOnDeletion(t *testing.T) {
 	}
 	if len(remaining) != 1 || remaining[0].GranteeType != model.GranteeTypeGroup || remaining[0].GranteeId != third.Id {
 		t.Fatalf("grants after group-grantee delete = %+v, want only the grant to %d", remaining, third.Id)
+	}
+}
+
+// TestGroupDeletionAuditsAccessCleanup pins one audit entry per deleted group:
+// the real operator, the group id, the observed result and the affected row
+// counts, all written in the deletion transaction.
+func TestGroupDeletionAuditsAccessCleanup(t *testing.T) {
+	db := newAccessAdminTestDB(t)
+	operator := accessOperator()
+	group := &model.Group{Name: "audited"}
+	other := &model.Group{Name: "other"}
+	for _, g := range []*model.Group{group, other} {
+		if err := db.Create(g).Error; err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+	}
+	member := &model.User{Username: "member", Status: model.COMMON_STATUS_ENABLE, GroupId: group.Id}
+	if err := db.Create(member).Error; err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+	for _, rule := range []model.UserGroupRule{
+		{FromGroupId: group.Id, ToGroupId: other.Id},
+		{FromGroupId: other.Id, ToGroupId: group.Id},
+		{FromGroupId: other.Id, ToGroupId: other.Id},
+	} {
+		rule := rule
+		if err := db.Create(&rule).Error; err != nil {
+			t.Fatalf("create rule: %v", err)
+		}
+	}
+	deviceGroup := &model.DeviceGroup{Name: "audited-devices"}
+	if err := db.Create(deviceGroup).Error; err != nil {
+		t.Fatalf("create device group: %v", err)
+	}
+	if err := db.Create(&model.Peer{Id: "device-a", GroupId: deviceGroup.Id}).Error; err != nil {
+		t.Fatalf("create peer: %v", err)
+	}
+	for _, grant := range []model.DeviceGroupGrant{
+		{DeviceGroupId: deviceGroup.Id, GranteeType: model.GranteeTypeGroup, GranteeId: group.Id},
+		{DeviceGroupId: deviceGroup.Id, GranteeType: model.GranteeTypeUser, GranteeId: member.Id},
+	} {
+		grant := grant
+		if err := db.Create(&grant).Error; err != nil {
+			t.Fatalf("create grant: %v", err)
+		}
+	}
+
+	if err := AllService.GroupService.Delete(group, operator); err != nil {
+		t.Fatalf("delete user group: %v", err)
+	}
+	if err := AllService.GroupService.DeviceGroupDelete(deviceGroup, operator); err != nil {
+		t.Fatalf("delete device group: %v", err)
+	}
+
+	rows := loadAccessAuditRows(t, db)
+	if len(rows) != 2 {
+		t.Fatalf("audit rows = %d, want one per deleted group", len(rows))
+	}
+	userGroup := rows[0]
+	if userGroup.Action != model.ServerAuditActionAccessGroupDelete ||
+		userGroup.ObjectId != fmt.Sprint(group.Id) ||
+		userGroup.OperatorUserId != operator.Id || userGroup.OperatorName != operator.Username ||
+		userGroup.Result != model.ServerAuditResultSuccess ||
+		userGroup.Context != "cleared_users=1 removed_rules=2 removed_grants=1" {
+		t.Fatalf("user group delete audit = %+v", userGroup)
+	}
+	device := rows[1]
+	if device.Action != model.ServerAuditActionDeviceGroupDelete ||
+		device.ObjectId != fmt.Sprint(deviceGroup.Id) ||
+		device.OperatorUserId != operator.Id || device.OperatorName != operator.Username ||
+		device.Result != model.ServerAuditResultSuccess ||
+		device.Context != "cleared_peers=1 removed_grants=1" {
+		t.Fatalf("device group delete audit = %+v", device)
 	}
 }
 

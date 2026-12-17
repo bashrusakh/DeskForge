@@ -220,7 +220,7 @@ func (ct *Peer) Update(c *gin.Context) {
 		return
 	}
 	u := f.ToPeer()
-	err := service.AllService.PeerService.UpdateAdmin(u, f.Hostname, f.Username, f.Alias, f.Note)
+	err := service.AllService.PeerService.UpdateAdmin(u, f.Hostname, f.Username, f.Alias, f.Note, service.AllService.UserService.CurUser(c))
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

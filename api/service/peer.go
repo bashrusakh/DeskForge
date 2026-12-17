@@ -58,12 +58,15 @@ func (ps *PeerService) InfoByRowId(id uint) *model.Peer {
 	return p
 }
 
-// ListByUserIds id
+// ListByUserIds returns the catalog devices owned by the given users. It
+// applies the same matched-registration scope as every other catalog list:
+// quarantined/unreconciled rows with a retained legacy user_id are operator
+// resolution rows, not devices.
 func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.PeerList) {
 	res = &model.PeerList{}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
-	tx := DB.Model(&model.Peer{})
+	tx := DB.Model(&model.Peer{}).Scopes(model.PeerCatalogScope())
 	tx.Where("user_id in (?)", userIds)
 	tx.Count(&res.Total)
 	tx.Scopes(Paginate(page, pageSize))
@@ -283,7 +286,10 @@ func (ps *PeerService) Update(u *model.Peer) error {
 // assignment path) and every server-managed projection field (Guid,
 // MatchState, QuarantineReason, AssignmentState, Hbbs*) are not written here:
 // HBBS owns the identity and the projection owns its own state.
-func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, note *string) error {
+// One peer_metadata_update audit entry records the operator, the stored device
+// identity and the changed field names (never their values) in the same
+// transaction as the update.
+func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, note *string, operator *model.User) error {
 	if u == nil || u.RowId == 0 {
 		return errors.New("invalid peer")
 	}
@@ -300,5 +306,50 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 		Cpu: u.Cpu, Hostname: hostname, Memory: u.Memory,
 		Os: u.Os, Username: username, Version: u.Version, Alias: alias, Note: note,
 	}
-	return DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error
+	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		current := &model.Peer{}
+		if err := tx.Where("row_id = ?", u.RowId).First(current).Error; err != nil {
+			return err
+		}
+		changed := changedPeerMetadata(current, u, hostname, username, alias, note)
+		if err := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error; err != nil {
+			return err
+		}
+		entry := peerAuditEntry(operator, model.ServerAuditActionPeerMetadataUpdate, current)
+		for _, name := range changed {
+			entry.Context.State("changed", name)
+		}
+		return recordServerAudit(tx, entry)
+	})
+	if outcome.txErr == nil {
+		return nil
+	}
+	recordServerAuditBestEffort(serverAuditFailedEntry(
+		peerAuditRequested(operator, model.ServerAuditActionPeerMetadataUpdate, u.RowId),
+		outcome, serverAuditFailureReason(outcome.closureErr),
+		errors.Is(outcome.closureErr, gorm.ErrRecordNotFound),
+	))
+	return outcome.txErr
+}
+
+// changedPeerMetadata returns the names of the columns the admin update
+// actually changes. It mirrors GORM's struct-update zero rules: a non-pointer
+// string is written only when non-empty, a pointer only when non-nil. Names
+// only: values are never part of an audit row.
+func changedPeerMetadata(current, u *model.Peer, hostname, username, alias, note *string) []string {
+	var names []string
+	add := func(name string, changed bool) {
+		if changed {
+			names = append(names, name)
+		}
+	}
+	add("cpu", u.Cpu != "" && u.Cpu != current.Cpu)
+	add("hostname", hostname != nil && *hostname != current.Hostname)
+	add("memory", u.Memory != "" && u.Memory != current.Memory)
+	add("os", u.Os != "" && u.Os != current.Os)
+	add("username", username != nil && *username != current.Username)
+	add("version", u.Version != "" && u.Version != current.Version)
+	add("alias", alias != nil && *alias != current.Alias)
+	add("note", note != nil && *note != current.Note)
+	return names
 }

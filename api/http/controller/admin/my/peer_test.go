@@ -15,6 +15,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -31,13 +32,18 @@ func newMyPeerTest(t *testing.T) (*gorm.DB, *model.User) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Peer{}, &model.UserToken{}, &model.ServerAudit{}); err != nil {
+	if err := db.AutoMigrate(&model.Peer{}, &model.UserToken{}, &model.ServerAudit{}, &model.PresenceSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousServices := service.DB, service.AllService
+	previousGlobalDB := global.DB
 	service.DB = db
+	global.DB = db
 	service.AllService = &service.Service{UserService: &service.UserService{}, PeerService: &service.PeerService{}}
-	t.Cleanup(func() { service.DB, service.AllService = previousDB, previousServices })
+	t.Cleanup(func() {
+		service.DB, service.AllService = previousDB, previousServices
+		global.DB = previousGlobalDB
+	})
 	return db, &model.User{IdModel: model.IdModel{Id: 1}, Username: "caller"}
 }
 
@@ -130,6 +136,47 @@ func TestMyPeerDeleteRevokesOnlyOwnDeviceSessions(t *testing.T) {
 	if saved.UserId != caller.Id || saved.GroupId != 9 || saved.Uuid != peer.Uuid ||
 		saved.AssignmentState != model.PeerAssignmentStateVerified {
 		t.Fatalf("device row changed: %+v", saved)
+	}
+}
+
+// TestMyPeerListShowsOnlyMatchedCatalogRows pins the catalog scope on the
+// legacy personal list: a quarantined or unreconciled row that retained a
+// user_id is not a device. Presence classification is not part of this test.
+func TestMyPeerListShowsOnlyMatchedCatalogRows(t *testing.T) {
+	db, caller := newMyPeerTest(t)
+	matched := &model.Peer{Id: "matched", UserId: caller.Id, MatchState: model.PeerMatchStateMatched}
+	quarantined := &model.Peer{Id: "quarantined", UserId: caller.Id, MatchState: model.PeerMatchStateQuarantined}
+	unreconciled := &model.Peer{Id: "unreconciled", UserId: caller.Id}
+	for _, peer := range []*model.Peer{matched, quarantined, unreconciled} {
+		if err := db.Create(peer).Error; err != nil {
+			t.Fatalf("create peer: %v", err)
+		}
+	}
+
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/?page=1&page_size=100", nil)
+	context.Set("curUser", caller)
+	(&Peer{}).List(context)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var payload struct {
+		Code int `json:"code"`
+		Data struct {
+			Total int64 `json:"total"`
+			List  []struct {
+				Id string `json:"id"`
+			} `json:"list"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response %q: %v", recorder.Body.String(), err)
+	}
+	if payload.Code != 0 || payload.Data.Total != 1 || len(payload.Data.List) != 1 ||
+		payload.Data.List[0].Id != matched.Id {
+		t.Fatalf("personal list = code %d total %d list %+v, want only %q",
+			payload.Code, payload.Data.Total, payload.Data.List, matched.Id)
 	}
 }
 
