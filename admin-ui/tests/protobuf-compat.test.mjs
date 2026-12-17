@@ -79,7 +79,7 @@ const cases = [
   ['message-hash', 'Message', '4a150a0b7333637265742d73616c7412066368616c2d31', { hash: { salt: 's3cret-salt', challenge: 'chal-1' } }, true],
   ['message-login-request', 'Message', '3a2e0a05616c69636512030101012206706565722d612a08416c696365205043320208013a080a042f746d7010014801', { login_request: { username: 'alice', password: bytes(1, 1, 1), my_id: 'peer-a', my_name: 'Alice PC', option: { image_quality: 1 }, file_transfer: { dir: '/tmp', show_hidden: true }, video_ack_required: true } }, true],
   ['message-login-request-port-forward', 'Message', '3a180a03626f62120102420e0a093132372e302e302e3110bd1a', { login_request: { username: 'bob', password: bytes(2), port_forward: { host: '127.0.0.1', port: 3389 } } }, true],
-  ['message-login-response-peerinfo', 'Message', '420d120b0a056361726f6c3a023135', { login_response: { peer_info: { username: 'carol', version: '15' } } }, true],
+  ['message-login-response-peerinfo', 'Message', '425712530a056361726f6c1205686f7374311a054c696e7578221b08ff1d18800f20b8082a0444502d3130013801420608800f10b80830013a05312e352e354a0408011001520208015a080a0608800f10b80862027b7d2001', { login_response: { peer_info: { username: 'carol', hostname: 'host1', platform: 'Linux', displays: [{ x: -1920, width: 1920, height: 1080, name: 'DP-1', online: true, cursor_embedded: true, original_resolution: { width: 1920, height: 1080 } }], sas_enabled: true, version: '1.5.5', features: { privacy_mode: true, terminal: true }, encoding: { h264: true }, resolutions: { resolutions: [{ width: 1920, height: 1080 }] }, platform_additions: '{}' }, trusted_device_v2_supported: true } }, true],
   ['message-video-frame-vp9', 'Message', '321332110a0f0a0401020304100118e7e7f4bf8732', { video_frame: { vp9s: { frames: [{ data: bytes(1, 2, 3, 4), key: true, pts: 1720000000999 }] } } }, true],
   ['message-video-frame-rgb', 'Message', '32043a020801', { video_frame: { rgb: { compress: true } } }, true],
   ['message-audio-frame', 'Message', '5a040a020909', { audio_frame: { data: bytes(9, 9) } }, true],
@@ -122,7 +122,7 @@ test('current codecs preserve golden wire bytes and semantics', () => {
     const reEncoded = Mod.encode(decoded).finish()
     assert.deepEqual(norm(Mod.decode(reEncoded)), norm(decoded), `${name}: decode(re-encoded) mismatch`)
     if (exact) assert.equal(toHex(reEncoded), hex, `${name}: re-encoded bytes differ from fixture`)
-    // Reverse direction: encoding the literal from scratch matches v1 bytes too.
+    // Reverse direction: encoding the literal from scratch matches the fixture too.
     if (exact) assert.equal(toHex(Mod.encode(Mod.fromPartial(literal)).finish()), hex, `${name}: encode(fromPartial) mismatch`)
   }
 })

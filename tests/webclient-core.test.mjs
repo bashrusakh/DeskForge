@@ -117,7 +117,7 @@ test('login and toggle share the effective remote-cursor default', () => {
 
 test('cursor_id zero is a valid present oneof value', () => {
   const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
-  assert.match(methodBody(connection, 'async msgLoop()'), /msg\?\.cursor_id !== undefined/);
+  assert.match(methodBody(connection, 'async msgLoop('), /msg\?\.cursor_id !== undefined/);
 });
 
 test('OGV loading drops and acknowledges early frames instead of using a closed decoder', () => {
@@ -132,7 +132,7 @@ test('OGV loading drops and acknowledges early frames instead of using a closed 
 // Guest sharing must not remove the account token used by HBBS require-login.
 test('guest shares retain the rendezvous account authorization contract', () => {
   const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
-  const request = methodBody(connection, 'async _start(id: string)');
+  const request = methodBody(connection, 'async _start(');
   assert.match(request, /token: localStorage\.getItem\("access_token"\) \|\| undefined/);
 });
 
@@ -152,7 +152,7 @@ test('native quality profiles use the same validated mapping for login and live 
 
 test('topology updates use a separate event rather than repeating login', () => {
   const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
-  assert.match(methodBody(connection, 'async msgLoop()'), /msg\?\.peer_info[\s\S]*name: "displays_changed", payload: msg\.peer_info\.displays/);
+  assert.match(methodBody(connection, 'async msgLoop('), /msg\?\.peer_info[\s\S]*name: "displays_changed", payload: msg\.peer_info\.displays/);
 });
 
 test('modern peer frames from a previous monitor are acknowledged and dropped before decoding', () => {

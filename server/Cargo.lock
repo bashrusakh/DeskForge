@@ -1439,6 +1439,7 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "sqlx",
+ "tokio-io-timeout",
  "tokio-tungstenite",
  "uuid",
 ]
@@ -3612,6 +3613,16 @@ dependencies = [
  "socket2 0.6.7",
  "tokio-macros",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tokio-io-timeout"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bd86198d9ee903fedd2f9a2e72014287c0d9167e4ae43b5853007205dda1b76"
+dependencies = [
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]

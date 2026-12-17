@@ -4,11 +4,11 @@
         :title="T('ServerCommands')"
         :subtitle="T('CommandPageHelp')"
     />
-    <div class="mb-15" role="status">
+    <div class="mb-15" role="status" :aria-busy="checkingCapabilities">
       <el-space wrap>
-        <el-tag :type="capabilityType(checkingCapabilities ? 'DashboardLoading' : idStatus)">{{ targetLabel(ID_TARGET) }}: {{ T(checkingCapabilities ? 'DashboardLoading' : idStatus) }}</el-tag>
-        <el-tag :type="capabilityType(checkingCapabilities ? 'DashboardLoading' : relayStatus)">{{ targetLabel(RELAY_TARGET) }}: {{ T(checkingCapabilities ? 'DashboardLoading' : relayStatus) }}</el-tag>
-        <el-button :loading="checkingCapabilities" @click="refreshCapabilities">{{ T('CommandCheckAvailability') }}</el-button>
+        <el-tag :type="capabilityType(idStatus)">{{ targetLabel(ID_TARGET) }}: {{ T(idStatus) }}</el-tag>
+        <el-tag :type="capabilityType(relayStatus)">{{ targetLabel(RELAY_TARGET) }}: {{ T(relayStatus) }}</el-tag>
+        <el-button icon="ElIconRefresh" :loading="checkingCapabilities" @click="refreshCapabilities">{{ T('CommandCheckAvailability') }}</el-button>
       </el-space>
       <p v-if="canSendIdServerCmd && !canControlMustLogin">{{ T('CommandMustLoginUnsupported') }}</p>
     </div>
@@ -39,7 +39,7 @@
         <danger-zone :title="T('CommandAdvancedTitle')" :subtitle="T('CommandAdvancedHelp')">
         <page-section class="list-body" :title="T('CommandCatalog')" :subtitle="String(listRes.list.length)">
           <template #actions>
-            <el-button :loading="listRes.loading" @click="refreshList">{{ T('Refresh') }}</el-button>
+            <el-button icon="ElIconRefresh" :loading="listRes.loading" @click="refreshList">{{ T('Refresh') }}</el-button>
             <el-button :disabled="!canSendIdServerCmd" @click="showCmd({cmd:'',option:'',target:ID_TARGET})">{{ T('CommandSendId') }}</el-button>
             <el-button :disabled="!canSendRelayServerCmd" @click="showCmd({cmd:'',option:'',target:RELAY_TARGET})">{{ T('CommandSendRelay') }}</el-button>
             <el-button type="primary" @click="toAdd">{{ T('CommandCreate') }}</el-button>

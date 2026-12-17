@@ -137,7 +137,7 @@ const resetFilters = () => {
   display: flex;
   align-items: flex-end;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .filter-bar__fields {
@@ -145,7 +145,7 @@ const resetFilters = () => {
   flex: 1 1 520px;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   align-items: start;
-  gap: 12px 16px;
+  gap: var(--space-3) var(--space-4);
   min-width: 0;
 }
 
@@ -189,7 +189,7 @@ const resetFilters = () => {
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
   margin-left: auto;
 }
 
@@ -203,7 +203,7 @@ const resetFilters = () => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 @media (max-width: 720px) {

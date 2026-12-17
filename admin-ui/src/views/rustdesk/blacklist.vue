@@ -5,7 +5,7 @@
         <h2 class="card-title">{{ T('CommandBlacklist') }}</h2>
         <details class="command-details"><summary :aria-label="T('CommandBlacklist') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">BLACK_LIST</span></details>
       </div>
-      <el-button ref="refreshButton" :loading="loading" :disabled="!canSend || busy || loading" @click="refresh">{{ T('Refresh') }}</el-button>
+      <el-button ref="refreshButton" icon="ElIconRefresh" :loading="loading" :disabled="!canSend || busy || loading" @click="refresh">{{ T('Refresh') }}</el-button>
     </div>
     <p>{{ T('CommandBlacklistHelp') }}</p>
     <el-form :disabled="!canSend || busy || loading" @submit.prevent>
