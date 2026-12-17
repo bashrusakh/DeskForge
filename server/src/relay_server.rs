@@ -662,7 +662,11 @@ async fn make_pair(
         let ws_stream = crate::common::accept_websocket(
             stream,
             callback,
-            64 * 1024,
+            tungstenite::protocol::WebSocketConfig::default()
+                .max_message_size(Some(64 << 20))
+                .max_frame_size(Some(16 << 20))
+                .read_buffer_size(64 * 1024)
+                .write_buffer_size(64 * 1024),
             crate::common::WS_HANDSHAKE_TIMEOUT_MS,
         )
         .await?;
@@ -1345,6 +1349,72 @@ mod tests {
         // Pairing wakes the first task instead of leaving it asleep for 30 s.
         timeout(5000, first).await.unwrap().unwrap().unwrap();
         timeout(5000, second).await.unwrap().unwrap().unwrap();
+        assert_eq!(handshakes.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn relay_native_raw_tcp_preserves_pipelined_bytes_and_pair_lifetime() {
+        let sessions = Arc::new(Semaphore::new(2));
+        let handshakes = Arc::new(Semaphore::new(2));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let mut request = RendezvousMessage::new();
+        request.set_request_relay(RequestRelay {
+            uuid: uuid::Uuid::new_v4().to_string(),
+            ..Default::default()
+        });
+        let mut first = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let first_task = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter.clone(),
+            false,
+            handshakes.clone().try_acquire_owned().unwrap(),
+            sessions.clone(),
+        ));
+        first.send(&request).await.unwrap();
+        first.set_raw();
+        first
+            .send_bytes(Bytes::from_static(b"pipelined"))
+            .await
+            .unwrap();
+
+        let mut second = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let second_task = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter,
+            false,
+            handshakes.clone().try_acquire_owned().unwrap(),
+            sessions.clone(),
+        ));
+        second.send(&request).await.unwrap();
+        second.set_raw();
+        let mut received = Vec::new();
+        while received.len() < 9 {
+            received.extend_from_slice(&second.next_timeout(5000).await.unwrap().unwrap());
+        }
+        assert_eq!(received, b"pipelined");
+        second
+            .send_bytes(Bytes::from_static(b"response"))
+            .await
+            .unwrap();
+        received.clear();
+        while received.len() < 8 {
+            received.extend_from_slice(&first.next_timeout(5000).await.unwrap().unwrap());
+        }
+        assert_eq!(received, b"response");
+        assert_eq!(sessions.available_permits(), 0);
+        drop(first);
+        drop(second);
+        timeout(5000, first_task).await.unwrap().unwrap().unwrap();
+        timeout(5000, second_task).await.unwrap().unwrap().unwrap();
+        assert_eq!(sessions.available_permits(), 2);
         assert_eq!(handshakes.available_permits(), 2);
     }
 

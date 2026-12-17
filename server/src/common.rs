@@ -115,6 +115,7 @@ fn resolve_arg(name: &str, default: String, lookup: impl Fn(&str) -> Option<Stri
         "RELAY-SERVERS" => Some("RELAY_SERVERS"),
         "RENDEZVOUS-SERVERS" => Some("RENDEZVOUS_SERVERS"),
         "SOFTWARE-URL" => Some("SOFTWARE_URL"),
+        "MAX-MESSAGE-KB" => Some("MAX_MESSAGE_KB"),
         _ => None,
     };
     lookup(&canonical)
@@ -136,6 +137,7 @@ mod arg_env_tests {
                 "RENDEZVOUS_SERVERS",
             ),
             ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
+            ("max-message-kb", "MAX-MESSAGE-KB", "MAX_MESSAGE_KB"),
         ] {
             let from_alias = resolve_arg(name, "default".into(), |key| {
                 (key == alias).then(|| "alias".into())
@@ -270,25 +272,19 @@ pub async fn listen_signal() -> Result<()> {
     unreachable!();
 }
 
-// These are transport implementation details, not deployment settings. Keep the
-// existing message/frame limits until the control-plane payload audit is done.
+// Shared WebSocket handshake deadline; message limits belong to each server.
 pub(crate) const WS_HANDSHAKE_TIMEOUT_MS: u64 = 30_000;
 
 pub(crate) async fn accept_websocket<S, C>(
     stream: S,
     callback: C,
-    buffer_size: usize,
+    config: tokio_tungstenite::tungstenite::protocol::WebSocketConfig,
     timeout_ms: u64,
 ) -> ResultType<tokio_tungstenite::WebSocketStream<S>>
 where
     S: hbb_common::tokio::io::AsyncRead + hbb_common::tokio::io::AsyncWrite + Unpin,
     C: tokio_tungstenite::tungstenite::handshake::server::Callback + Unpin,
 {
-    let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-        .max_message_size(Some(64 << 20))
-        .max_frame_size(Some(16 << 20))
-        .read_buffer_size(buffer_size)
-        .write_buffer_size(buffer_size);
     Ok(hbb_common::timeout(
         timeout_ms,
         tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)),
@@ -299,6 +295,7 @@ where
 #[cfg(test)]
 mod websocket_tests {
     use super::*;
+    use hbb_common::futures_util::{SinkExt, StreamExt};
     use hbb_common::tokio::{
         self,
         io::AsyncWriteExt,
@@ -310,6 +307,14 @@ mod websocket_tests {
         tungstenite::{
             handshake::server::{Request, Response},
             http::HeaderValue,
+            protocol::{
+                frame::{
+                    coding::{Data, OpCode},
+                    Frame,
+                },
+                WebSocketConfig,
+            },
+            Message,
         },
     };
 
@@ -324,7 +329,12 @@ mod websocket_tests {
 
     #[tokio::test]
     async fn websocket_upgrade_preserves_callback_and_limits() {
-        for buffer in [8 * 1024, 64 * 1024] {
+        for (buffer, message, frame) in [(8192, 64 << 10, 64 << 10), (65536, 64 << 20, 16 << 20)] {
+            let config = WebSocketConfig::default()
+                .read_buffer_size(buffer)
+                .write_buffer_size(buffer)
+                .max_message_size(Some(message))
+                .max_frame_size(Some(frame));
             let (server, client) = pair().await;
             let callback = |_: &Request, mut response: Response| {
                 response
@@ -333,7 +343,7 @@ mod websocket_tests {
                 Ok(response)
             };
             let (accepted, connected) = tokio::join!(
-                accept_websocket(server, callback, buffer, 5_000),
+                accept_websocket(server, callback, config, 5_000),
                 client_async("ws://localhost/", client)
             );
             let ws = accepted.unwrap();
@@ -342,8 +352,64 @@ mod websocket_tests {
             let config = ws.get_config();
             assert_eq!(config.read_buffer_size, buffer);
             assert_eq!(config.write_buffer_size, buffer);
-            assert_eq!(config.max_message_size, Some(64 << 20));
-            assert_eq!(config.max_frame_size, Some(16 << 20));
+            assert_eq!(config.max_message_size, Some(message));
+            assert_eq!(config.max_frame_size, Some(frame));
+        }
+    }
+
+    #[tokio::test]
+    async fn websocket_rejects_oversized_messages_and_fragments() {
+        let limit = 1024;
+        for fragmented in [false, true] {
+            let (server, client) = pair().await;
+            let config = WebSocketConfig::default()
+                .max_message_size(Some(limit))
+                .max_frame_size(Some(limit));
+            let (accepted, connected) = tokio::join!(
+                accept_websocket(
+                    server,
+                    |_: &Request, response: Response| Ok(response),
+                    config,
+                    5_000,
+                ),
+                client_async("ws://localhost/", client)
+            );
+            let mut server = accepted.unwrap();
+            let (mut client, _) = connected.unwrap();
+            client
+                .send(Message::Binary(vec![0; limit].into()))
+                .await
+                .unwrap();
+            assert!(
+                matches!(server.next().await, Some(Ok(Message::Binary(b))) if b.len() == limit)
+            );
+            if fragmented {
+                client
+                    .send(Message::Frame(Frame::message(
+                        vec![0u8; limit],
+                        OpCode::Data(Data::Binary),
+                        false,
+                    )))
+                    .await
+                    .unwrap();
+                client
+                    .send(Message::Frame(Frame::message(
+                        vec![0u8; 1],
+                        OpCode::Data(Data::Continue),
+                        true,
+                    )))
+                    .await
+                    .unwrap();
+            } else {
+                client
+                    .send(Message::Binary(vec![0; limit + 1].into()))
+                    .await
+                    .unwrap();
+            }
+            assert!(matches!(
+                server.next().await,
+                Some(Err(tokio_tungstenite::tungstenite::Error::Capacity(_)))
+            ));
         }
     }
 
@@ -353,7 +419,7 @@ mod websocket_tests {
         let err = accept_websocket(
             server,
             |_: &Request, response: Response| Ok(response),
-            8192,
+            WebSocketConfig::default(),
             20,
         )
         .await
@@ -372,7 +438,7 @@ mod websocket_tests {
         let err = accept_websocket(
             server,
             |_: &Request, response: Response| Ok(response),
-            8192,
+            WebSocketConfig::default(),
             5_000,
         )
         .await

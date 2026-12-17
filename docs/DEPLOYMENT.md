@@ -59,6 +59,23 @@ which takes precedence over the legacy `RELAY-SERVERS` / `RELAY_SERVERS` names.
 `RENDEZVOUS_SERVERS` and `SOFTWARE_URL` are accepted as portable aliases for their
 hyphenated Rust arguments; explicit CLI/INI and existing hyphenated settings win.
 
+HBBS limits incoming TCP, WebSocket and NAT-helper control messages to 64 KiB
+by default (transport payload including encryption overhead, excluding framing).
+Set `MAX_MESSAGE_KB` in the deployment environment to an integer from 1 to 65536
+if large native online-status queries require it; invalid explicit values fail
+startup. WebSocket frames remain capped at 16 MiB even with a larger message
+limit. The setting is read at HBBS startup. For the bundled Compose deployment,
+change `.env` and run `docker compose up -d` with the same Compose files used
+for deployment to recreate the container with its updated environment; restarting
+an existing container does not reload `.env`. For direct binary deployments,
+restart HBBS with the new environment or INI value.
+Existing installations inherit the new default unless explicitly configured.
+Stock RustDesk sends online-status ID lists without batching; for example, a
+list of 10,000 ten-character IDs exceeds 64 KiB. Such installations should set
+`MAX_MESSAGE_KB=256` before upgrading (or size the limit for their actual list).
+The limit does not affect HBBR session traffic or UDP. No client update is needed
+for requests within the limit.
+
 | Purpose | Default endpoint |
 | --- | --- |
 | API / admin / browser gateway | TCP 21114 |
@@ -317,7 +334,16 @@ session limit if lower) limits sockets that have not yet submitted a valid
 relay request. Excess new requests are closed rather than queued. Established
 sessions and loopback management are not displaced. Size the budget against
 memory, file descriptors (including handshake sockets) and peak concurrency;
-this is a socket-count bound, not a byte-accurate memory quota. The setting is
+this is a socket-count bound, not a byte-accurate memory quota. At the default,
+2,048 pairs plus up to 128 handshakes imply at most 4,224 external socket FDs
+in HBBR; leave room for listeners, administration and runtime FDs (for example,
+a process nofile limit of at least 8,192). The API proxy has its own separate
+FD budget. At the default 1,024 Mibit/s aggregate bandwidth limit, 2,048
+simultaneously busy pairs average just 0.5 Mibit/s each; this default is a
+connection ceiling for largely idle or intermittently active sessions, not a
+throughput capacity guarantee. Large framed messages and kernel socket buffers
+can dominate memory; lower the limit on small hosts and validate with the actual
+transport mix and concurrency. The setting is
 a deployment limit, not a licensing quota. Existing installs inherit the
 default. For Compose, change `.env` and recreate the container with
 `docker compose up -d`; for direct deployments restart HBBR with the new
