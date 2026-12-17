@@ -178,3 +178,52 @@ func TestDeleteUserRemovesPendingMFA(t *testing.T) {
 		t.Fatalf("unexpected remaining challenges: %+v", rows)
 	}
 }
+
+func TestLegacyPasswordUpgradePreservesConcurrentCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		nextPassword string
+		wantLogin    bool
+	}{
+		{"concurrent password change", "new-password", false},
+		{"concurrent rehash", "old-password", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			us, u := mfaTestAccount(t)
+			legacy := utils.Md5("old-password" + "rustdesk-api")
+			if err := DB.Model(u).Update("password", legacy).Error; err != nil {
+				t.Fatal(err)
+			}
+			nextHash, err := utils.EncryptPassword(tc.nextPassword)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db := DB
+			replaced := false
+			// Deterministically commit a competing credential write after the
+			// login query reads its snapshot, before the service can rehash it.
+			if err := db.Callback().Query().After("gorm:query").Register("test:replace_legacy_password", func(tx *gorm.DB) {
+				snapshot, ok := tx.Statement.Dest.(*model.User)
+				if replaced || !ok || snapshot.Id != u.Id || snapshot.Password != legacy {
+					return
+				}
+				replaced = true
+				if err := db.Model(&model.User{}).Where("id = ?", u.Id).Update("password", nextHash).Error; err != nil {
+					t.Error(err)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got := us.InfoByUsernamePassword(u.Username, "old-password")
+			if !replaced || (got.Id == u.Id) != tc.wantLogin {
+				t.Fatal("login did not respect the concurrent credential update")
+			}
+			if tc.wantLogin && got.Password != nextHash {
+				t.Fatal("login returned the stale credential snapshot")
+			}
+			if stored := us.InfoById(u.Id); stored.Password != nextHash {
+				t.Fatal("legacy upgrade overwrote the current credential")
+			}
+		})
+	}
+}
