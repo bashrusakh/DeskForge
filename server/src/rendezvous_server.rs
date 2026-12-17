@@ -699,7 +699,12 @@ impl RendezvousServer {
                         }
                     }
                 }
-                Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
+                Some(rendezvous_message::Union::PunchHoleRequest(mut ph)) => {
+                    // Browser WSS is protected by TLS; native TCP signaling must
+                    // complete the existing key exchange before carrying an offer.
+                    if !ws && !Self::sink_is_encrypted(sink).await {
+                        ph.webrtc_sdp_offer.clear();
+                    }
                     if let Some(sink) = sink.as_ref() {
                         self.tcp_punch
                             .lock()
@@ -2690,6 +2695,63 @@ mod tests {
                 assert_eq!(punch.nat_type.enum_value().unwrap(), NatType::SYMMETRIC);
             }
             other => panic!("expected legacy PunchHole fallback, got {other:?}"),
+        }
+        assert!(server.webrtc_routes.lock().await.is_empty());
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+
+    #[tokio::test]
+    async fn unencrypted_tcp_punch_request_falls_back_without_registering_webrtc() {
+        let path = temp_db_path("webrtc-unauthenticated-tcp");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, mut rx) = test_server(db).await;
+        server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", "{\"ip\":\"203.0.113.20\"}")
+            .await
+            .unwrap();
+        let peer = server.pm.get_or("123456789").await.unwrap();
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        {
+            let mut peer = peer.write().await;
+            peer.socket_addr = peer_addr;
+            peer.last_reg_time = Instant::now();
+        }
+
+        let request = PunchHoleRequest {
+            id: "123456789".to_owned(),
+            webrtc_sdp_offer: test_webrtc_offer_endpoint("sha-256 AA:BB:CC:DD"),
+            ..Default::default()
+        };
+        let mut message = RendezvousMessage::new();
+        message.set_punch_hole_request(request);
+        assert!(
+            server
+                .handle_tcp(
+                    &message.write_to_bytes().unwrap(),
+                    &mut None,
+                    "198.51.100.10:30000".parse().unwrap(),
+                    "",
+                    false
+                )
+                .await
+        );
+
+        match rx.recv().await.unwrap() {
+            Data::Msg(message, addr) => {
+                assert_eq!(addr, peer_addr);
+                match message.union.as_ref() {
+                    Some(rendezvous_message::Union::PunchHole(punch)) => {
+                        assert!(punch.webrtc_sdp_offer.is_empty());
+                    }
+                    other => panic!("expected legacy PunchHole fallback, got {other:?}"),
+                }
+            }
+            other => panic!("expected legacy PunchHole datagram, got {other:?}"),
         }
         assert!(server.webrtc_routes.lock().await.is_empty());
 
