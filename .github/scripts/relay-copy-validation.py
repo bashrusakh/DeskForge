@@ -48,10 +48,11 @@ def network():
                     result[port][field] += int(match.group(1))
     # Every local IP packet crosses lo once in this isolated namespace.
     # Do not sum RX and TX (that would double-count the same traffic).
-    interface = Path("/sys/class/net/lo/statistics")
+    # /proc/net/dev is resolved in the calling network namespace.
+    lo = next(line.split(":",1)[1].split() for line in Path("/proc/net/dev").read_text().splitlines()
+              if line.split(":",1)[0].strip()=="lo")
     return {"ports": result, "sockets": sockets,
-            "lo_tx_bytes": int((interface/"tx_bytes").read_text()),
-            "lo_tx_packets": int((interface/"tx_packets").read_text())}
+            "lo_tx_bytes": int(lo[8]), "lo_tx_packets": int(lo[9])}
 
 
 def sample(pid):
