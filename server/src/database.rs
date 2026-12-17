@@ -91,6 +91,8 @@ impl Database {
         .await?)
     }
 
+    /// Raw insert with a fresh guid, used by tests to fabricate persisted rows.
+    #[cfg(test)]
     pub async fn insert_peer(
         &self,
         id: &str,
@@ -112,6 +114,46 @@ impl Database {
         Ok(guid)
     }
 
+    /// Persist a registration: insert `id`, or update the existing row that
+    /// already owns it. Returns the durable guid of the id.
+    ///
+    /// With `cap > 0`, a *new* id is refused once the table holds `cap` rows.
+    /// An id that is already registered is still updated: it does not
+    /// increase the count, so the operator cap is not bypassed. The cap check
+    /// and the write are one statement, so concurrent registrations cannot
+    /// exceed the cap. A concurrent insert of the same id resolves to an
+    /// update of the row that won instead of a duplicate-id error. `None`
+    /// means the cap refused a new id.
+    pub async fn register_peer(
+        &self,
+        id: &str,
+        uuid: &[u8],
+        pk: &[u8],
+        info: &str,
+        cap: usize,
+    ) -> ResultType<Option<Vec<u8>>> {
+        let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
+        let guid = sqlx::query_scalar::<_, Vec<u8>>(
+            "insert into peer(guid, id, uuid, pk, info) \
+             select ?, ?, ?, ?, ? \
+             where ? = 0 or (select count(*) from peer) < ? \
+                or exists(select 1 from peer where id = ?) \
+             on conflict(id) do update set uuid=excluded.uuid, pk=excluded.pk, info=excluded.info \
+             returning guid",
+        )
+        .bind(&guid)
+        .bind(id)
+        .bind(uuid)
+        .bind(pk)
+        .bind(info)
+        .bind(cap as i64)
+        .bind(cap as i64)
+        .bind(id)
+        .fetch_optional(self.pool.get().await?.deref_mut())
+        .await?;
+        Ok(guid)
+    }
+
     pub async fn update_pk(
         &self,
         guid: &Vec<u8>,
@@ -129,6 +171,14 @@ impl Database {
         .execute(self.pool.get().await?.deref_mut())
         .await?;
         Ok(())
+    }
+
+    /// Make every later pool access fail, as if the database had gone away.
+    /// Used to exercise the error paths that must never be mistaken for
+    /// "the row does not exist".
+    #[cfg(test)]
+    pub(crate) fn close_pool(&self) {
+        self.pool.close();
     }
 }
 

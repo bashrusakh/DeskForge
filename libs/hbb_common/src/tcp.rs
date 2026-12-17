@@ -169,6 +169,13 @@ impl FramedStream {
         self.3 = ms;
     }
 
+    /// Bound the largest frame the peer may send. Set it before reading
+    /// untrusted data: an oversized frame is refused on its header, before the
+    /// payload is buffered.
+    pub fn set_max_packet_length(&mut self, n: usize) {
+        self.0.codec_mut().set_max_packet_length(n);
+    }
+
     pub fn from(stream: impl TcpStreamTrait + Send + Sync + 'static, addr: SocketAddr) -> Self {
         Self(
             Framed::new(DynTcpStream(Box::new(stream)), BytesCodec::new()),
@@ -549,5 +556,31 @@ mod tests {
             picked: KX_VERSION_LATEST,
         };
         assert!(Encrypt::new_split(Key::generate(), true, &t).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_max_packet_length_refuses_an_oversized_frame_on_its_header() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let mut stream = FramedStream::from(server, addr);
+        stream.set_max_packet_length(16);
+
+        // At the cap the frame is accepted.
+        let mut frame = ((16u32 << 2) | 0x3).to_le_bytes().to_vec();
+        frame.extend_from_slice(&[7u8; 16]);
+        client.write_all(&frame).await.unwrap();
+        assert_eq!(stream.next().await.unwrap().unwrap().len(), 16);
+
+        // One byte over, and it is refused on the header alone.
+        client
+            .write_all(&((17u32 << 2) | 0x3).to_le_bytes())
+            .await
+            .unwrap();
+        assert!(stream.next().await.unwrap().is_err());
     }
 }
