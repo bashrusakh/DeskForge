@@ -2930,14 +2930,10 @@ mod tests {
         for index in 0..MAX_WEBRTC_ROUTES_PER_PEER {
             let initiator_addr: SocketAddr =
                 format!("198.51.100.10:{}", 30000 + index).parse().unwrap();
+            let session_key = format!("peer-cap-{index}");
             assert!(
                 server
-                    .register_webrtc_route(
-                        &format!("peer-cap-{index}"),
-                        peer_id,
-                        initiator_addr,
-                        peer_addr
-                    )
+                    .register_webrtc_route(&session_key, peer_id, initiator_addr, peer_addr)
                     .await
             );
         }
@@ -2956,14 +2952,11 @@ mod tests {
         for index in 0..MAX_WEBRTC_ROUTES_PER_IP {
             let initiator_addr: SocketAddr =
                 format!("192.0.2.10:{}", 30000 + index).parse().unwrap();
+            let session_key = format!("ip-cap-{index}");
+            let peer_id = format!("peer-{index}");
             assert!(
                 server
-                    .register_webrtc_route(
-                        &format!("ip-cap-{index}"),
-                        &format!("peer-{index}"),
-                        initiator_addr,
-                        peer_addr
-                    )
+                    .register_webrtc_route(&session_key, &peer_id, initiator_addr, peer_addr)
                     .await
             );
         }
