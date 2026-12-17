@@ -255,6 +255,8 @@ func (co *Config) changeProductSetting(c *gin.Context, reset bool) {
 		response.FailStatus(c, http.StatusForbidden, 403, "NoAccess")
 	case errors.Is(err, service.ErrProductRestartPending):
 		response.FailStatus(c, http.StatusConflict, 409, "RestartPending")
+	case service.IsEntitlementError(err):
+		response.FailEntitlement(c, err)
 	case errors.Is(err, service.ErrProductSettingInvalid), errors.Is(err, service.ErrProductSettingLocked):
 		response.FailStatus(c, http.StatusBadRequest, 400, err.Error())
 	default:

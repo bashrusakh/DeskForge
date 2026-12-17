@@ -50,7 +50,7 @@
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseState')">
             <el-tag :type="stateTagType(status.state)">{{ stateLabel(status.state) }}</el-tag>
-            <span v-if="status.state_reason" class="license-hint">{{ status.state_reason }}</span>
+            <span v-if="status.state_reason" class="license-hint">{{ stateReasonLabel(status.state_reason) }}</span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseFeatures')">
             <template v-if="status.features.length">
@@ -259,6 +259,22 @@ const STATE_LABELS = {
   clock_rollback: 'LicenseStateClockRollback',
 }
 
+// Bounded reasons produced by the server evaluator; an unknown reason is
+// shown verbatim so a newer server never renders blank.
+const STATE_REASON_LABELS = {
+  no_license: 'LicenseStateReasonNoLicense',
+  license_valid: 'LicenseStateReasonValid',
+  grace_period: 'LicenseStateReasonGrace',
+  license_expired: 'LicenseStateReasonExpired',
+  revoked: 'LicenseStateReasonRevoked',
+  clock_rollback: 'LicenseStateReasonClockRollback',
+  scope_mismatch: 'LicenseStateReasonScopeMismatch',
+  invalid_claims: 'LicenseStateReasonInvalidClaims',
+  not_yet_valid: 'LicenseStateReasonNotYetValid',
+  unknown_profile: 'LicenseStateReasonUnknownProfile',
+  invalid_quotas: 'LicenseStateReasonInvalidQuotas',
+}
+
 const status = ref({ ...STATUS_DEFAULTS })
 const profileDraft = ref('off')
 const artifact = ref('')
@@ -285,7 +301,11 @@ const daysLeft = computed(() => {
   if (!status.value.expires_at) return null
   const target = status.value.state === 'grace' ? status.value.grace_until : status.value.expires_at
   if (!target) return null
-  return Math.max(0, Math.ceil((target - (status.value.now || 0)) / 86400))
+  // The server clock is authoritative; the browser clock is only a fallback
+  // when an older server omits it. An expired target never shows negative
+  // days.
+  const now = status.value.now || Math.floor(Date.now() / 1000)
+  return Math.max(0, Math.ceil((target - now) / 86400))
 })
 
 const applyStatus = data => {
@@ -318,7 +338,9 @@ const inspectArtifact = text => {
 const confirmImport = async () => {
   const payload = inspectArtifact(artifact.value)
   if (!payload) return true
-  const now = Math.floor(Date.now() / 1000)
+  // The server clock is authoritative for the validity check; the browser
+  // clock is only a fallback when an older server omits it.
+  const now = status.value.now || Math.floor(Date.now() / 1000)
   const issues = []
   if (payload.expires_at && payload.expires_at <= now) {
     issues.push(T('LicenseImportConfirmExpired', { time: formatTime(payload.expires_at) }))
@@ -466,6 +488,10 @@ const profileLabel = profile => T({
   cloud: 'LicenseProfileCloud',
 }[profile] || 'LicenseProfileUnknown')
 const stateLabel = state => T(STATE_LABELS[state] || 'LicenseStateUnknown')
+const stateReasonLabel = reason => {
+  const key = STATE_REASON_LABELS[reason]
+  return key ? T(key) : reason
+}
 const featureLabel = id => T(FEATURE_LABELS[id] || id)
 const quotaLabel = name => (QUOTA_LABELS[name] ? T(QUOTA_LABELS[name]) : name)
 const quotaText = (name, limit) => {
@@ -493,6 +519,7 @@ const warningText = warning => {
     license_revoked: 'LicenseWarningRevoked',
     clock_rollback: 'LicenseWarningClockRollback',
     license_invalid: 'LicenseWarningInvalid',
+    license_quotas_invalid: 'LicenseWarningQuotasInvalid',
     license_not_activated: 'LicenseWarningNotActivated',
     license_profile_unknown: 'LicenseWarningProfileUnknown',
     sso_login_entry: 'LicenseWarningSSOLoginEntry',

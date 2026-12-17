@@ -2333,6 +2333,39 @@
   "LicenseStateUnknown": {
     "One": "未知"
   },
+  "LicenseStateReasonNoLicense": {
+    "One": "未应用许可证。"
+  },
+  "LicenseStateReasonValid": {
+    "One": "许可证有效。"
+  },
+  "LicenseStateReasonGrace": {
+    "One": "处于到期后的宽限期。"
+  },
+  "LicenseStateReasonExpired": {
+    "One": "许可证已过期。"
+  },
+  "LicenseStateReasonRevoked": {
+    "One": "许可证已吊销。"
+  },
+  "LicenseStateReasonClockRollback": {
+    "One": "系统时钟被回拨。"
+  },
+  "LicenseStateReasonScopeMismatch": {
+    "One": "许可证范围与激活配置不匹配。"
+  },
+  "LicenseStateReasonInvalidClaims": {
+    "One": "许可证声明无效。"
+  },
+  "LicenseStateReasonNotYetValid": {
+    "One": "许可证尚未生效。"
+  },
+  "LicenseStateReasonUnknownProfile": {
+    "One": "激活配置未知。"
+  },
+  "LicenseStateReasonInvalidQuotas": {
+    "One": "存储的许可证配额无法读取，许可证被视为无效。"
+  },
   "LicenseFeatures": {
     "One": "已授权功能"
   },
@@ -2458,6 +2491,9 @@
   },
   "LicenseWarningInvalid": {
     "One": "许可证无效。"
+  },
+  "LicenseWarningQuotasInvalid": {
+    "One": "存储的许可证配额无法读取，许可证被视为无效。"
   },
   "LicenseWarningNotActivated": {
     "One": "商业模式已启用，但尚未导入许可证。"

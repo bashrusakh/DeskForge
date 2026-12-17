@@ -265,6 +265,14 @@ func TestGatedRoutesRespectProfile(t *testing.T) {
 		}
 	}
 
+	// /api/server-config checks the web_client feature only after
+	// authentication: an unauthenticated Free request is an auth failure,
+	// never a license rejection.
+	if w := request(http.MethodPost, "/api/server-config"); w.Code != http.StatusUnauthorized ||
+		strings.Contains(w.Body.String(), "feature not included") {
+		t.Fatalf("unauthenticated /api/server-config = %d %s, want 401 Unauthorized", w.Code, w.Body.String())
+	}
+
 	// SSO-only deployment on the Free tier: password login is disabled (so
 	// SSO is the only entry), yet both admin and native OIDC sign-in complete,
 	// and the status warns that SSO remains the entry.

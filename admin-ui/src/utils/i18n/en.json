@@ -2449,6 +2449,39 @@
   "LicenseStateUnknown": {
     "One": "Unknown"
   },
+  "LicenseStateReasonNoLicense": {
+    "One": "No license is applied."
+  },
+  "LicenseStateReasonValid": {
+    "One": "The license is valid."
+  },
+  "LicenseStateReasonGrace": {
+    "One": "Within the grace period after expiry."
+  },
+  "LicenseStateReasonExpired": {
+    "One": "The license has expired."
+  },
+  "LicenseStateReasonRevoked": {
+    "One": "The license was revoked."
+  },
+  "LicenseStateReasonClockRollback": {
+    "One": "The system clock moved backwards."
+  },
+  "LicenseStateReasonScopeMismatch": {
+    "One": "The license scope does not match the activation profile."
+  },
+  "LicenseStateReasonInvalidClaims": {
+    "One": "The license claims are invalid."
+  },
+  "LicenseStateReasonNotYetValid": {
+    "One": "The license is not valid yet."
+  },
+  "LicenseStateReasonUnknownProfile": {
+    "One": "The activation profile is unknown."
+  },
+  "LicenseStateReasonInvalidQuotas": {
+    "One": "The stored license quotas are unreadable; the license is treated as invalid."
+  },
   "LicenseFeatures": {
     "One": "Granted features"
   },
@@ -2574,6 +2607,9 @@
   },
   "LicenseWarningInvalid": {
     "One": "The license is invalid."
+  },
+  "LicenseWarningQuotasInvalid": {
+    "One": "The stored license quotas are unreadable; the license is treated as invalid."
   },
   "LicenseWarningNotActivated": {
     "One": "Commercial mode is active but no license has been imported."

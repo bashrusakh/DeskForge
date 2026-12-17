@@ -40,10 +40,10 @@ func withRelayContextConfig(t *testing.T, relay config.LicenseRelay) {
 func TestRelayCommercialContextProfileOff(t *testing.T) {
 	env := newQuotaTestEnv(t)
 	withRelayContextConfig(t, relayContextConfig())
-	if got := relayCommercialContext(env.svc, 7); got != (model.RelayCommercialContext{}) {
+	if got := relayCommercialContext(context.Background(), env.svc, 7); got != (model.RelayCommercialContext{}) {
 		t.Fatalf("profile off context = %+v, want empty", got)
 	}
-	if got := relayCommercialContext(nil, 7); got != (model.RelayCommercialContext{}) {
+	if got := relayCommercialContext(context.Background(), nil, 7); got != (model.RelayCommercialContext{}) {
 		t.Fatalf("nil service context = %+v, want empty", got)
 	}
 }
@@ -53,7 +53,7 @@ func TestRelayCommercialContextFree(t *testing.T) {
 	withRelayContextConfig(t, relayContextConfig())
 	env.freeTier(t, nil)
 
-	if got := relayCommercialContext(env.svc, 42); got != (model.RelayCommercialContext{
+	if got := relayCommercialContext(context.Background(), env.svc, 42); got != (model.RelayCommercialContext{
 		Class:         model.RelayClassFree,
 		Scope:         "user:42",
 		Channels:      1,
@@ -63,7 +63,7 @@ func TestRelayCommercialContextFree(t *testing.T) {
 	}
 	// Anonymous: one global pool, so no scope and no channel cap from the
 	// grant; only the Free per-pair bandwidth applies.
-	if got := relayCommercialContext(env.svc, 0); got != (model.RelayCommercialContext{
+	if got := relayCommercialContext(context.Background(), env.svc, 0); got != (model.RelayCommercialContext{
 		Class:         model.RelayClassFree,
 		BandwidthKbps: 5120,
 	}) {
@@ -71,13 +71,13 @@ func TestRelayCommercialContextFree(t *testing.T) {
 	}
 	// The explicit Free quota map wins over the relay default.
 	env.freeTier(t, map[string]uint64{model.LicenseQuotaRelayChannels: 3})
-	if got := relayCommercialContext(env.svc, 42); got.Channels != 3 {
+	if got := relayCommercialContext(context.Background(), env.svc, 42); got.Channels != 3 {
 		t.Fatalf("free-quotas relay_channels did not override the default: %+v", got)
 	}
 	// A zero cap is "no commercial cap", never zero allowed.
 	env.freeTier(t, nil)
 	withRelayContextConfig(t, config.LicenseRelay{})
-	if got := relayCommercialContext(env.svc, 42); got != (model.RelayCommercialContext{
+	if got := relayCommercialContext(context.Background(), env.svc, 42); got != (model.RelayCommercialContext{
 		Class: model.RelayClassFree,
 		Scope: "user:42",
 	}) {
@@ -99,12 +99,12 @@ func TestRelayCommercialContextPro(t *testing.T) {
 		Channels:      10,
 		BandwidthKbps: 32768,
 	}
-	if got := relayCommercialContext(env.svc, 42); got != want {
+	if got := relayCommercialContext(context.Background(), env.svc, 42); got != want {
 		t.Fatalf("pro context = %+v, want %+v", got, want)
 	}
 	// Anonymous users are never the licensee: even with Pro active they share
 	// the Free anonymous pool and get the Free per-pair bandwidth.
-	if got := relayCommercialContext(env.svc, 0); got != (model.RelayCommercialContext{
+	if got := relayCommercialContext(context.Background(), env.svc, 0); got != (model.RelayCommercialContext{
 		Class:         model.RelayClassFree,
 		BandwidthKbps: 5120,
 	}) {
@@ -113,13 +113,13 @@ func TestRelayCommercialContextPro(t *testing.T) {
 
 	// Without the concurrent-relay feature there is no channel cap.
 	row = env.proLicense(t, nil, map[string]uint64{model.LicenseQuotaRelayChannels: 10})
-	if got := relayCommercialContext(env.svc, 42); got.Channels != 0 || got.Class != model.RelayClassPro || got.Scope != "license:"+row.ArtifactHash[:16] {
+	if got := relayCommercialContext(context.Background(), env.svc, 42); got.Channels != 0 || got.Class != model.RelayClassPro || got.Scope != "license:"+row.ArtifactHash[:16] {
 		t.Fatalf("pro context without the feature = %+v", got)
 	}
 
 	// A feature with a zero/absent quota is an unset quota: no channel cap.
 	lastRow := env.proLicense(t, []string{model.LicenseFeatureConcurrentRelayLimit}, map[string]uint64{model.LicenseQuotaRelayChannels: 0})
-	if got := relayCommercialContext(env.svc, 42); got.Channels != 0 {
+	if got := relayCommercialContext(context.Background(), env.svc, 42); got.Channels != 0 {
 		t.Fatalf("zero relay_channels quota became a cap: %+v", got)
 	}
 
@@ -130,7 +130,7 @@ func TestRelayCommercialContextPro(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.svc.invalidate()
-	if got := relayCommercialContext(env.svc, 42); got != (model.RelayCommercialContext{
+	if got := relayCommercialContext(context.Background(), env.svc, 42); got != (model.RelayCommercialContext{
 		Class:         model.RelayClassFree,
 		Scope:         "user:42",
 		Channels:      1,

@@ -2364,6 +2364,39 @@
   "LicenseStateUnknown": {
     "One": "Неизвестно"
   },
+  "LicenseStateReasonNoLicense": {
+    "One": "Лицензия не применена."
+  },
+  "LicenseStateReasonValid": {
+    "One": "Лицензия действительна."
+  },
+  "LicenseStateReasonGrace": {
+    "One": "Льготный период после истечения срока."
+  },
+  "LicenseStateReasonExpired": {
+    "One": "Срок действия лицензии истёк."
+  },
+  "LicenseStateReasonRevoked": {
+    "One": "Лицензия отозвана."
+  },
+  "LicenseStateReasonClockRollback": {
+    "One": "Системные часы переведены назад."
+  },
+  "LicenseStateReasonScopeMismatch": {
+    "One": "Область лицензии не соответствует профилю активации."
+  },
+  "LicenseStateReasonInvalidClaims": {
+    "One": "Данные лицензии некорректны."
+  },
+  "LicenseStateReasonNotYetValid": {
+    "One": "Лицензия ещё не действует."
+  },
+  "LicenseStateReasonUnknownProfile": {
+    "One": "Профиль активации неизвестен."
+  },
+  "LicenseStateReasonInvalidQuotas": {
+    "One": "Сохранённые квоты лицензии не читаются; лицензия считается недействительной."
+  },
   "LicenseFeatures": {
     "One": "Предоставленные функции"
   },
@@ -2489,6 +2522,9 @@
   },
   "LicenseWarningInvalid": {
     "One": "Лицензия некорректна."
+  },
+  "LicenseWarningQuotasInvalid": {
+    "One": "Сохранённые квоты лицензии не читаются; лицензия считается недействительной."
   },
   "LicenseWarningNotActivated": {
     "One": "Коммерческий режим включён, но лицензия не импортирована."

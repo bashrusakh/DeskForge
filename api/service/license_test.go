@@ -719,3 +719,31 @@ func TestLicenseEntitlementsConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// The expiry warnings are logged at startup and state changes, once per
+// distinct set, instead of existing only in the admin UI.
+func TestRecoverLogsLicenseWarningsOnce(t *testing.T) {
+	env := newLicenseTestEnv(t)
+	env.enableProfile(t, model.LicenseProfileSelfHosted)
+	payload := env.validPayload()
+	payload.ExpiresAt = env.now.Add(10 * 24 * time.Hour).Unix()
+	env.importValid(t, payload)
+	// Simulate a fresh process: Import already logged this warning set.
+	env.svc.lastWarnings = ""
+	env.logBuf.Reset()
+
+	if err := env.svc.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	logged := env.logBuf.String()
+	if !strings.Contains(logged, "license warning") || !strings.Contains(logged, "license_expiring") {
+		t.Fatalf("startup did not log the expiry warning: %s", logged)
+	}
+	env.logBuf.Reset()
+	if err := env.svc.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(env.logBuf.String(), "license warning") {
+		t.Fatalf("identical warning logged twice: %s", env.logBuf.String())
+	}
+}

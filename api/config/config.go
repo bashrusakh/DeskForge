@@ -166,6 +166,7 @@ func readConfig(v *viper.Viper, path string) error {
 		"app.rate-limit.global.admin",
 		"app.rate-limit.global.sensitive",
 		"audit.retention-days",
+		"admin.internal-port",
 		"license.public-keys",
 		"license.clock-skew",
 		"license.relay.free-channels",

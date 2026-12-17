@@ -1,6 +1,12 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/spf13/viper"
+)
 
 func TestAdminInitInternalPort(t *testing.T) {
 	if DefaultInternalPort != 21120 {
@@ -15,5 +21,29 @@ func TestAdminInitInternalPort(t *testing.T) {
 	admin.Init()
 	if admin.InternalPort != 23456 {
 		t.Fatalf("InternalPort = %d, want configured 23456", admin.InternalPort)
+	}
+}
+
+// The internal listener port is deployment configuration: the environment
+// must reach the loaded config, not only the struct default.
+func TestAdminInternalPortEnvironment(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("admin:\n  title: test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("RUSTDESK_API_ADMIN_INTERNAL_PORT", "")
+	var cfg Config
+	Init(&cfg, path)
+	if cfg.Admin.InternalPort != DefaultInternalPort {
+		t.Fatalf("InternalPort = %d, want default %d", cfg.Admin.InternalPort, DefaultInternalPort)
+	}
+
+	t.Setenv("RUSTDESK_API_ADMIN_INTERNAL_PORT", "23456")
+	Init(&cfg, path)
+	if cfg.Admin.InternalPort != 23456 {
+		t.Fatalf("InternalPort = %d, want 23456 from the environment", cfg.Admin.InternalPort)
 	}
 }

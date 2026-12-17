@@ -419,3 +419,27 @@ func TestBodyLimitFlushAfterOverflow(t *testing.T) {
 		t.Fatalf("handler output leaked after flush: %s", w.Body.String())
 	}
 }
+
+// TestBodyLimitFlushCommitsResponse: once a handler flushes, the response is
+// committed, so a later body overflow must not append a contradictory 413
+// envelope after the flushed 200.
+func TestBodyLimitFlushCommitsResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	g := gin.New()
+	g.Use(BodyLimit(BodyLimitConfig{Default: 16}))
+	g.POST("/stream", func(c *gin.Context) {
+		c.Writer.Flush()
+		_, _ = io.ReadAll(c.Request.Body)
+		_, _ = c.Writer.WriteString("late")
+	})
+
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, chunkedRequest("/stream", strings.Repeat("a", 64)))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want the committed 200; body=%s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), `"code":413`) {
+		t.Fatalf("contradictory 413 appended after a flushed 200: %s", w.Body.String())
+	}
+}

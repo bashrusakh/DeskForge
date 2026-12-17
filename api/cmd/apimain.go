@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http"
@@ -244,10 +245,12 @@ var rootCmd = &cobra.Command{
 		}
 		logMFAPolicy()
 		// Bounded audit retention and dead-row purge. Retention is disabled
-		// unless audit.retention-days is explicitly positive.
-		service.StartMaintenance(service.MaintenanceOptions{
+		// unless audit.retention-days is explicitly positive. Keep the handle
+		// so shutdown drains an in-flight purge instead of abandoning it.
+		maintenance := service.StartMaintenance(service.MaintenanceOptions{
 			AuditRetentionDays: global.Config.Audit.RetentionDays,
 		})
+		defer maintenance.Stop()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 		return nil
@@ -551,6 +554,11 @@ func DatabaseAutoUpdate() error {
 			if err := Migrate(uint(version)); err != nil {
 				return err
 			}
+		} else if err := preflightPeerProjection(db, uint(version)); err != nil {
+			// Marker-keyed data migrations also run when the recorded schema
+			// version is already current: a version at or past 288 is not
+			// evidence that the one-shot peer projection completed.
+			return err
 		}
 
 		// 245
@@ -712,47 +720,70 @@ func preflightCustomBuildBrandingFieldRows(db *gorm.DB, tableName string, tableM
 	return nil
 }
 
-// preflightPeerProjection derives the peer GUID projection exactly once, on
-// the upgrade that crosses version 288. It compares the last recorded Version
-// row with the target so a later schema bump (for example 288 -> 289) never
-// clears and rewrites GUIDs, recomputes assignment state, or re-acquires the
-// HBBS dependency. It skips a fresh install whose peer table is empty, and
-// fails closed (so the version is not recorded and the migration is retried)
-// when HBBS is unreachable or a page is malformed. It never blocks on rows
-// alone: an unreadable HBBS answer is an operational retry, not a data verdict.
+// peerProjectionDataMigrationName records completion of the one-shot peer GUID
+// projection in data_migrations. The recorded schema version cannot prove the
+// projection ran: an install whose schema is already past 288 - including one
+// restored from another deployment - may still carry legacy peer rows with a
+// NULL GUID. Only this marker proves completion, and its absence reruns the
+// idempotent projection.
+const peerProjectionDataMigrationName = "peer-guid-projection-v1"
+
+// dataMigrationCompleted reports whether the named one-time data migration has
+// committed its completion marker.
+func dataMigrationCompleted(db *gorm.DB, name string) (bool, error) {
+	var count int64
+	if err := db.Model(&model.DataMigration{}).Where("name = ?", name).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// recordDataMigration writes the completion marker. A concurrent or retried
+// writer that already recorded it is not an error: the migrated data is
+// idempotent and the marker only proves it committed.
+func recordDataMigration(db *gorm.DB, name string) error {
+	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.DataMigration{Name: name}).Error
+}
+
+// preflightPeerProjection derives the peer GUID projection once, keyed on its
+// data_migrations completion marker rather than the recorded schema version,
+// so a later schema bump (for example 288 -> 289) never clears and rewrites
+// GUIDs, recomputes assignment state, or re-acquires the HBBS dependency, while
+// an install that is already past 288 without the marker is still projected.
+// It skips the HBBS read for a fresh install whose peer table is empty (the
+// ongoing sync covers rows created later) and fails closed (so the marker is
+// not recorded and the migration is retried) when HBBS is unreachable or a
+// page is malformed. It never blocks on rows alone: an unreadable HBBS answer
+// is an operational retry, not a data verdict.
 func preflightPeerProjection(db *gorm.DB, version uint) error {
 	if version < peerProjectionMigrationVersion {
 		return nil
 	}
-	if db.Migrator().HasTable(&model.Version{}) {
-		var recorded model.Version
-		err := db.Last(&recorded).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("peer GUID projection: read recorded version: %w", err)
-		}
-		if err == nil && recorded.Version >= peerProjectionMigrationVersion {
-			return nil
-		}
-	}
 	if !db.Migrator().HasTable(&model.Peer{}) {
+		return nil
+	}
+	completed, err := dataMigrationCompleted(db, peerProjectionDataMigrationName)
+	if err != nil {
+		return fmt.Errorf("peer GUID projection: read completion marker: %w", err)
+	}
+	if completed {
 		return nil
 	}
 	var count int64
 	if err := db.Model(&model.Peer{}).Count(&count).Error; err != nil {
 		return fmt.Errorf("peer GUID projection: count peers: %w", err)
 	}
-	if count == 0 {
-		return nil
+	if count > 0 {
+		report, err := service.MigratePeerProjection(db, peerProjectionSource())
+		if err != nil {
+			return fmt.Errorf(
+				"peer GUID projection: %w (completion not recorded; retry after HBBS is reachable)",
+				err,
+			)
+		}
+		global.Logger.Info("peer GUID projection", "report", report.Log)
 	}
-	report, err := service.MigratePeerProjection(db, peerProjectionSource())
-	if err != nil {
-		return fmt.Errorf(
-			"peer GUID projection: %w (database version %d not recorded; retry after HBBS is reachable)",
-			err, version,
-		)
-	}
-	global.Logger.Info("peer GUID projection", "report", report.Log)
-	return nil
+	return recordDataMigration(db, peerProjectionDataMigrationName)
 }
 
 // peerProjectionSyncInterval is how often the HBBS registration projection is

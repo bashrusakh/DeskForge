@@ -338,8 +338,10 @@ reservation first so the connection is never counted twice. The loopback admin
 CLI on the relay port reports current counters and caps with `limits`.
 
 A relay connection's first message (a small `RequestRelay`) is bounded to
-1 MiB. Once paired, framed TCP relay data is bounded at 64 MiB per frame,
-matching the WebSocket default; raw-mode relays keep their raw framing.
+128 KiB on framed TCP. WebSocket connections keep the WebSocket transport
+bounds instead (64 MiB per message, 16 MiB per frame). Once paired, framed TCP
+relay data is bounded at 64 MiB per message; raw-mode relays keep their raw
+framing.
 
 These defaults are protective starting values, not final commercial quotas;
 tune them to the expected relay load.
@@ -369,11 +371,13 @@ connected Pro pair reserves exactly like a busy one. That over-reserves for
 idle Pro sessions but never under-reserves for a burst, and it needs no traffic
 estimator; the tradeoff is deliberate. The reservation is recomputed on
 class-count changes at most once a second, with hysteresis (a change is applied
-only when it exceeds 1% of the total and a quarter of one Pro pair cap), and a
-deferred change is applied by the next relay tick. Hysteresis never holds a
-reservation after the last Pro pair disconnects: it drops to zero at once. The
-last pair always applies its release immediately. There is no absolute priority
-and no session is ever terminated: the pools only schedule bandwidth.
+only when it exceeds the smaller of 1% of the total and a quarter of one Pro
+pair cap), and a deferred change is applied by the next relay tick. A held
+value is still re-clamped to the current share bound, and hysteresis never
+holds a reservation after the last Pro pair disconnects: it drops to zero at
+once. The last pair always applies its release immediately. There is no
+absolute priority and no session is ever terminated: the pools only schedule
+bandwidth.
 
 `RELAY_PRO_RESERVED_SHARE` (0..0.99, default 0.5) is the protective starting
 value for the largest reserved share; it is meant to be tuned after measuring
@@ -381,8 +385,8 @@ a deployment, and it is not a tariff. `free_pool_bandwidth_limit`,
 `pro_reserved_bandwidth`, `fair_share_pairs_free` and `fair_share_pairs_pro`
 in `metrics` show the applied values, and `limits` shows the reserved share and
 the Free-pool split. The measurement scenario in the load harness (see
-[Load and capacity harness](#load-and-capacity-harness)) reports throughput
-per class for a mixed Free/Pro load.
+[Load and capacity harness](#load-and-capacity-harness)) reports aggregate
+Free throughput and Pro throughput for a mixed Free/Pro load.
 
 ## HBBS admission and message limits
 
@@ -652,14 +656,16 @@ Scenarios:
    run. The active-cap wait also requires the pending counter to drain, so a
    pairing that is one scheduling step behind the active count is not reported
    as a pending-pair failure.
-6. **hbbr fair share**: one Free and one Pro relay pair saturate a small total
-   cap with a per-pair cap far above it. The applied `free_pool_bandwidth_limit`
-   and `pro_reserved_bandwidth` are asserted exactly; throughput per class is
-   printed and checked only against loose machine-specific bounds (both classes
-   deliver all payload, each gets at least a quarter of the pool, Free stays
-   within its pool plus a 25% tolerance instead of taking the total, and Pro
-   receives at least half of its reservation). It is a measurement aid, not a
-   hardware promise: rates vary with the machine and the debug build.
+6. **hbbr fair share**: four Free relay pairs and one Pro pair saturate a small
+   total cap with a per-pair cap far above it. The applied
+   `free_pool_bandwidth_limit`, `pro_reserved_bandwidth` and the connected pair
+   counts are asserted exactly; Free throughput is aggregated over the longest
+   Free pair window and checked only against loose machine-specific bounds
+   (every Free pair and the Pro pair deliver all payload, Free gets at least a
+   quarter of the pool, Free stays within its pool plus a 25% tolerance instead
+   of taking the total as plain equal sharing would, and Pro receives at least
+   half of its reservation). It is a measurement aid, not a hardware promise:
+   rates vary with the machine and the debug build.
 7. **hbbr multi-node share**: two HBBR processes on one host get the two shares
    of one scope's channel cap (5 = 3 + 2). Each node relays exactly its share,
    one more pair is refused and counted per node, and the aggregate accepted
@@ -809,7 +815,6 @@ Explicit route overrides:
 | Route | Bound | Reason |
 | --- | --- | --- |
 | `POST /api/admin/file/upload` | `app.request-body-limit-upload` (default 6291456 = 6 MiB) | 5 MiB PNG limit plus multipart overhead |
-| `POST /api/ab` | 8 MiB (fixed) | Native client address-book sync sends the whole book in one JSON body |
 
 The server-command audit middleware additionally caps its own buffered copy at
 1 MiB.
@@ -944,7 +949,9 @@ Audit/login history is kept forever by default. Setting a positive
 `audit.retention-days` (`RUSTDESK_API_AUDIT_RETENTION_DAYS`) enables a daily
 maintenance pass that deletes older `audit_conn`, `audit_file`, `login_log`
 and `server_cmd_audit` rows in batches of 1000, at most 100 batches per table
-per run. Enabling retention is an **operator decision**: it permanently
+per run. The pass does not cover the server-observed audit table
+(`server_audits`): an administrator deletes those rows explicitly in the
+admin console. Enabling retention is an **operator decision**: it permanently
 deletes history. The pass runs once at startup and then daily (containers
 often restart more often than that, so a ticker-only schedule would never
 run); each purge is logged, and hitting the batch cap is logged as a warning.
@@ -1086,9 +1093,9 @@ the container with `docker compose up -d`; for direct deployments restart
 HBBR with the new environment.
 
 The first TCP relay request is limited to 128 KiB before decoding; WebSocket
-requests have the same pre-protobuf limit but retain session-sized transport
-limits (64 MiB message, 16 MiB frame). Established relay traffic keeps its
-original framing and size limits. A socket write stalled for 30 seconds fails;
+requests are bounded by the WebSocket transport instead (64 MiB message,
+16 MiB frame). Established relay traffic keeps its original framing and size
+limits. A socket write stalled for 30 seconds fails;
 successful writes reset the deadline. Slow transfers with continued socket
 write progress are not terminated just for taking longer than 30 seconds.
 Bandwidth limiter waits are not counted as socket write stalls.
@@ -1288,6 +1295,13 @@ Grace can never extend past a detected rollback. Restart recovery recomputes
 everything from the database; the license row (with its watermark) is never
 deleted.
 
+The evaluated license snapshot is cached per API process: import, revoke,
+profile change and clock reset invalidate it only in the process that handled
+the request. A multi-process API deployment is therefore not supported for
+commercial mode - another process keeps serving the old entitlements until it
+restarts - and one API process per installation is required (the bundled image
+runs one).
+
 Advance notifications use documented thresholds: 14, 7, 3 and 1 day before
 expiry, and 7, 3 and 1 day of remaining grace. They are returned in the status
 response (`warnings`) and shown in the admin UI; there are no mandatory
@@ -1320,8 +1334,8 @@ route group. The policy lives in one table
 | Feature id | Existing route groups |
 | --- | --- |
 | `sso` | `/api/admin/oauth/*` provider management only (`list`, `detail`, `create`, `update`, `delete`) |
-| `ldap` | No route enforcement point: LDAP is configured by file/env only, and its authentication entry is never gated |
-| `audit` | `/api/admin/audit_conn/*`, `/api/admin/audit_file/*` |
+| `ldap` | LDAP administration only: the `ldap.*` keys of `/api/admin/config/product_settings/*`. LDAP authentication is a login entry and is never gated |
+| `audit` | `/api/admin/audit_conn/*`, `/api/admin/audit_file/*` (the commercial centralized-audit views) |
 | `web_client` | `/webclient/*`, `/webclient-config/index.js`, `/ws/id`, `/ws/relay`, `/api/shared-peer`, `/api/server-config`, `/api/server-config-v2`, `/api/admin/address_book/shareByWebClient` |
 | `custom_client_builder` | `/api/admin/custom_build/*`, `/api/admin/custom_preset/*`, `/api/admin/github_build_config/*`; public capability URLs (`/api/admin/custom_build/public/*`) stay usable |
 | `address_book` | `/api/admin/address_book_collection/*`, `/api/admin/address_book_collection_rule/*`, `/api/admin/my/address_book_collection/*`, `/api/admin/my/address_book_collection_rule/*` |
@@ -1335,12 +1349,18 @@ entry (`/api/oidc/*`, the `/api/oauth/*` callbacks, `/api/admin/oidc/*`, and
 `/api/admin/oauth/{confirm,bind,bindConfirm,unbind,info}`), 2FA, password
 reset, ACL enforcement, the admin console, license management, and the audit
 write endpoints - server-side audit logging always stays on. SSO/LDAP sign-in
-therefore works at every profile/license state; only SSO administration is a
-commercial feature. When password login is disabled, LDAP (if enabled) stays a
+therefore works at every profile/license state; only SSO and LDAP
+administration are commercial features. When password login is disabled, LDAP (if enabled) stays a
 password entry and the license status warns (`sso_login_entry`) that SSO
 remains the login entry even if the `sso` feature is not included. The public custom-build capability URLs
 (`/api/admin/custom_build/public/*`) are outside the guard as well: a link
 already issued to a client keeps working after a downgrade.
+
+The audit gate covers only the centralized commercial audit views
+(`audit_conn`, `audit_file`). `server_audit` (server-observed audit) and
+`login_log` (administrative and personal sign-in history) are administrative
+security surfaces: they stay available to administrators at every profile, and
+recording audit events is never gated.
 
 A rejection is a standard envelope with code `402` and the message "feature
 not included in the current license", distinct from authentication (`403`)
@@ -1465,22 +1485,20 @@ version are skipped on replay.
 
 #### Mixed-version rollout
 
-Commercial relay enforcement requires API, HBBS and HBBR all at this version.
-With one of them older:
+HBBS and HBBR ship in the same image and must be upgraded together. HBBS
+pushes a relay grant that HBBR requires before pairing, and the previous
+release has no grant push at all, so either mixed direction fails closed and
+relays stop working:
 
-- **Older HBBS**: it ignores the new JSON members of the admission answer and
-  pushes the legacy three-field grant. HBBR then applies only its protective
-  caps (no commercial scope or per-pair cap), so nothing breaks but nothing is
-  enforced either.
-- **Older HBBR**: it rejects the seven-field grant line (`ERROR`). HBBS fails
-  closed and refuses the relay attempt, so relays stop working.
-- **Older API**: it answers without the commercial members; HBBS pushes the
-  legacy grant, again protective caps only.
+- **Newer HBBR, older HBBS**: no grant arrives, so HBBR closes both legs.
+- **Newer HBBS, older HBBR**: the old relay answers the grant line with
+  silence (not `ERROR`), HBBS sees no `OK` and refuses the relay.
 
-Required upgrade order: **HBBR first, then HBBS, then the API**. The relay
-server must never be older than the ID server. Upgrading the API first is
-harmless (an older HBBS ignores the added members); upgrading HBBS before HBBR
-refuses relays. All three may be upgraded in one deployment.
+The API may lag: an older API answers without the commercial members, HBBS
+pushes the legacy grant, and HBBR applies only its protective caps - relays
+keep working but commercial scope and per-pair caps are not enforced.
+Upgrading the API first is harmless. All components may be upgraded in one
+deployment.
 
 HBBR enforces the context at pairing, under the same grants lock that consumes
 the grant:
@@ -1522,7 +1540,7 @@ from configuration:
 | Basic address-book entries | Available, subject to `address_book_entries` |
 | Device assignment | Available, subject to `assignments` |
 | Relay | Available within the Free relay context: one outgoing pair per authenticated user, one shared anonymous pool, per-pair bandwidth cap |
-| Group/ACL configuration, audit views, SSO administration (SSO/LDAP sign-in itself always stays available), web client, custom client builder, API tokens, multi-user administration | Not included |
+| Group/ACL configuration, commercial audit views (`audit_conn`/`audit_file`; server-observed audit and login history stay available), LDAP administration, SSO administration (SSO/LDAP sign-in itself always stays available), web client, custom client builder, API tokens, multi-user administration | Not included |
 
 ### Downgrade
 
@@ -1674,6 +1692,12 @@ the published image. Build and run the local source image using
 [Dev Commands](../CONTRIBUTING.md#dev-commands). Client builds use
 [Client Builder](../github-build/README.md); preserve the `rdgen-data` volume
 during upgrades.
+
+CI (`.github/workflows/build.yml`) runs `cargo fmt --check` for `server/` and
+`libs/hbb_common`, the Rust test suites, and `cargo clippy --all-targets` for
+`server/`. Clippy is non-gating for now: the step does not pass `-D warnings`, so
+warnings do not fail the job until the warning baseline is cleaned and the flag
+is added.
 
 ## Environment notes
 

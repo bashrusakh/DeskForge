@@ -56,6 +56,27 @@ func latestVersion(t *testing.T, db *gorm.DB) uint {
 	return latest.Version
 }
 
+// seedPeerProjectionMarker simulates an install whose one-shot peer GUID
+// projection already completed.
+func seedPeerProjectionMarker(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(&model.DataMigration{}); err != nil {
+		t.Fatalf("create data migration table: %v", err)
+	}
+	if err := db.Create(&model.DataMigration{Name: peerProjectionDataMigrationName}).Error; err != nil {
+		t.Fatalf("seed peer projection marker: %v", err)
+	}
+}
+
+func peerProjectionMarked(t *testing.T, db *gorm.DB) bool {
+	t.Helper()
+	completed, err := dataMigrationCompleted(db, peerProjectionDataMigrationName)
+	if err != nil {
+		t.Fatalf("read peer projection marker: %v", err)
+	}
+	return completed
+}
+
 func TestDatabaseVersionIncludesPeerProjection(t *testing.T) {
 	if DatabaseVersion != 296 || peerProjectionMigrationVersion != 288 {
 		t.Fatalf(
@@ -90,6 +111,9 @@ func TestDatabaseAutoUpdatePeerProjectionSkipsEmptyPeerTable(t *testing.T) {
 	if got := latestVersion(t, db); got != DatabaseVersion {
 		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
 	}
+	if !peerProjectionMarked(t, db) {
+		t.Fatal("peer projection completion marker not recorded for an empty peer table")
+	}
 }
 
 // An unreachable or malformed HBBS answer must leave the recorded version
@@ -118,6 +142,9 @@ func TestDatabaseAutoUpdatePeerProjectionFailureDoesNotRecordVersion(t *testing.
 	}
 	if got := latestVersion(t, db); got != 287 {
 		t.Fatalf("latest database version = %d, want 287 (retryable)", got)
+	}
+	if peerProjectionMarked(t, db) {
+		t.Fatal("peer projection completion marker recorded after a failed projection")
 	}
 	var saved model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
@@ -164,6 +191,9 @@ func TestDatabaseAutoUpdatePeerProjectionSuccess(t *testing.T) {
 	}
 	if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched {
 		t.Fatalf("peer projection = %+v, want guid %q matched", saved, guid)
+	}
+	if !peerProjectionMarked(t, db) {
+		t.Fatal("peer projection completion marker not recorded after a successful projection")
 	}
 }
 
@@ -224,10 +254,11 @@ func TestSyncPeerProjectionOnceSurvivesSourceFailure(t *testing.T) {
 	syncPeerProjectionOnce()
 }
 
-// An install already at 288 must not rerun the one-shot projection on a later
-// schema bump: no HBBS call, no GUID/assignment rewrite, and only version 289
-// is recorded.
-func TestPeerProjectionDoesNotRerunAfterVersion288(t *testing.T) {
+// An install whose one-shot projection already completed must not rerun it on
+// a later schema bump: the data_migrations marker, not the recorded schema
+// version, is the completion evidence. No HBBS call, no GUID/assignment
+// rewrite, and only the new version row is recorded.
+func TestPeerProjectionDoesNotRerunAfterCompletionMarker(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
@@ -238,9 +269,10 @@ func TestPeerProjectionDoesNotRerunAfterVersion288(t *testing.T) {
 	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
 		t.Fatalf("create install tables: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: 288}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 294}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
+	seedPeerProjectionMarker(t, db)
 	guid := strings.Repeat("a", 32)
 	peer := model.Peer{
 		Id: "100", Uuid: base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4}), UserId: 3,
@@ -251,11 +283,11 @@ func TestPeerProjectionDoesNotRerunAfterVersion288(t *testing.T) {
 		t.Fatalf("seed peer: %v", err)
 	}
 
-	if err := runMigrateOn(t, db, 289); err != nil {
-		t.Fatalf("Migrate(289) error = %v", err)
+	if err := runMigrateOn(t, db, DatabaseVersion); err != nil {
+		t.Fatalf("Migrate(%d) error = %v", DatabaseVersion, err)
 	}
 	if source.calls != 0 {
-		t.Fatalf("registration source called %d times when upgrading 288 -> 289", source.calls)
+		t.Fatalf("registration source called %d times when the completion marker exists", source.calls)
 	}
 	var saved model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
@@ -263,14 +295,105 @@ func TestPeerProjectionDoesNotRerunAfterVersion288(t *testing.T) {
 	}
 	if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched ||
 		saved.AssignmentState != model.PeerAssignmentStateUnverified || saved.UserId != 3 {
-		t.Fatalf("peer projection rewritten on 288 -> 289: %+v", saved)
+		t.Fatalf("peer projection rewritten after completion: %+v", saved)
 	}
 	var versions []model.Version
 	if err := db.Order("id").Find(&versions).Error; err != nil {
 		t.Fatalf("read versions: %v", err)
 	}
-	if len(versions) != 2 || versions[0].Version != 288 || versions[1].Version != 289 {
-		t.Fatalf("versions = %#v, want 288 then 289 only", versions)
+	if len(versions) != 2 || versions[0].Version != 294 || versions[1].Version != DatabaseVersion {
+		t.Fatalf("versions = %#v, want 294 then %d only", versions, DatabaseVersion)
+	}
+}
+
+// A recorded schema version at or past 288 is not evidence that the one-shot
+// projection ran: an install imported or restored at 294 may still carry
+// legacy owned peer rows with a NULL GUID, and the marker is the only proof.
+// The projection must run once and record the marker.
+func TestPeerProjectionRunsOnVersion294WithoutMarker(t *testing.T) {
+	rawUuid := []byte{9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6}
+	guid := strings.Repeat("e", 32)
+	usePeerProjectionSource(t, &fakePeerRegistrationSource{registrations: []service.PeerRegistration{
+		{Guid: guid, Id: "100", Uuid: hex.EncodeToString(rawUuid)},
+	}})
+
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "version-294.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
+		t.Fatalf("create install tables: %v", err)
+	}
+	if err := db.Create(&model.Version{Version: 294}).Error; err != nil {
+		t.Fatalf("seed version: %v", err)
+	}
+	peer := model.Peer{
+		Id: "100", Uuid: base64.StdEncoding.EncodeToString(rawUuid), UserId: 7,
+	}
+	if err := db.Create(&peer).Error; err != nil {
+		t.Fatalf("seed legacy peer: %v", err)
+	}
+
+	if err := runMigrateOn(t, db, DatabaseVersion); err != nil {
+		t.Fatalf("Migrate(%d) error = %v", DatabaseVersion, err)
+	}
+	var saved model.Peer
+	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
+		t.Fatalf("load peer: %v", err)
+	}
+	if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched {
+		t.Fatalf("peer projection = %+v, want guid %q matched on a 294 install", saved, guid)
+	}
+	if saved.AssignmentState != model.PeerAssignmentStateUnverified || saved.UserId != 7 {
+		t.Fatalf("peer projection lost the legacy owner: %+v", saved)
+	}
+	if !peerProjectionMarked(t, db) {
+		t.Fatal("peer projection completion marker not recorded")
+	}
+}
+
+// A current-version install with no marker is still projected: the marker, not
+// the recorded schema version, decides, and no schema migration is needed.
+func TestPeerProjectionRunsOnCurrentVersionWithoutMarker(t *testing.T) {
+	rawUuid := []byte{9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6}
+	guid := strings.Repeat("f", 32)
+	usePeerProjectionSource(t, &fakePeerRegistrationSource{registrations: []service.PeerRegistration{
+		{Guid: guid, Id: "100", Uuid: hex.EncodeToString(rawUuid)},
+	}})
+
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "current-version.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}, &model.DataMigration{}); err != nil {
+		t.Fatalf("create install tables: %v", err)
+	}
+	if err := db.Create(&model.Version{Version: DatabaseVersion}).Error; err != nil {
+		t.Fatalf("seed version: %v", err)
+	}
+	peer := model.Peer{
+		Id: "100", Uuid: base64.StdEncoding.EncodeToString(rawUuid), UserId: 7,
+	}
+	if err := db.Create(&peer).Error; err != nil {
+		t.Fatalf("seed legacy peer: %v", err)
+	}
+
+	if err := runDatabaseAutoUpdateOn(t, db); err != nil {
+		t.Fatalf("DatabaseAutoUpdate() error = %v", err)
+	}
+	var saved model.Peer
+	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
+		t.Fatalf("load peer: %v", err)
+	}
+	if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched {
+		t.Fatalf("peer projection = %+v, want guid %q matched without a schema bump", saved, guid)
+	}
+	if !peerProjectionMarked(t, db) {
+		t.Fatal("peer projection completion marker not recorded")
+	}
+	var versions int64
+	if err := db.Model(&model.Version{}).Count(&versions).Error; err != nil || versions != 1 {
+		t.Fatalf("version rows = %d, error = %v; want no new version row", versions, err)
 	}
 }
 
@@ -297,6 +420,9 @@ func TestMigration289AddsLastSysinfoAtOnUpgradeFrom288(t *testing.T) {
 	if err := db.Create(&model.Version{Version: 288}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
+	// A recorded 288 install completed the one-shot projection under the
+	// previous version-keyed scheme.
+	seedPeerProjectionMarker(t, db)
 	// A recorded 288 install predates the column.
 	if err := db.Migrator().DropColumn(&model.Peer{}, "last_sysinfo_at"); err != nil {
 		t.Fatalf("simulate the 288 schema: %v", err)
@@ -350,6 +476,9 @@ func TestMigration292AddsPresenceOnUpgradeFrom291(t *testing.T) {
 	if err := db.Create(&model.Version{Version: 291}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
+	// A recorded 291 install completed the one-shot projection under the
+	// previous version-keyed scheme.
+	seedPeerProjectionMarker(t, db)
 	// A recorded 291 install predates the presence fields and the singleton.
 	for _, column := range []string{"hbbs_online", "last_hbbs_seen"} {
 		if err := db.Migrator().DropColumn(&model.Peer{}, column); err != nil {
@@ -411,6 +540,9 @@ func TestMigration293AddsHbbsStatusOnUpgradeFrom292(t *testing.T) {
 	if err := db.Create(&model.Version{Version: 292}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
+	// A recorded 292 install completed the one-shot projection under the
+	// previous version-keyed scheme.
+	seedPeerProjectionMarker(t, db)
 	// A recorded 292 install predates the status projection.
 	for _, column := range []string{"hbbs_status", "hbbs_status_at"} {
 		if err := db.Migrator().DropColumn(&model.Peer{}, column); err != nil {

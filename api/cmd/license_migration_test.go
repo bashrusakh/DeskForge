@@ -72,8 +72,9 @@ func TestLicenseTablesMigrateThroughStartupGate(t *testing.T) {
 	if err := db.First(&saved, row.Id).Error; err != nil {
 		t.Fatalf("read license after migration: %v", err)
 	}
-	if saved.LicenseId != row.LicenseId || saved.QuotaValues()[model.LicenseQuotaUsers] != 5 {
-		t.Fatalf("license row after migration = %+v", saved)
+	quotas, err := saved.QuotaValues()
+	if err != nil || saved.LicenseId != row.LicenseId || quotas[model.LicenseQuotaUsers] != 5 {
+		t.Fatalf("license row after migration = %+v (%v)", saved, err)
 	}
 	if err := db.Create(&model.LicenseActivation{Profile: model.LicenseProfileSelfHosted}).Error; err != nil {
 		t.Fatalf("insert activation after migration: %v", err)

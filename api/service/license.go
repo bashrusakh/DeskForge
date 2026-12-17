@@ -1,10 +1,13 @@
 package service
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -130,6 +133,11 @@ type LicenseService struct {
 	// writeMu serializes import/profile/revoke/recover so read-modify-write
 	// cycles over the single license row cannot interleave.
 	writeMu sync.Mutex
+
+	// warningMu guards lastWarnings, the fingerprint of the last logged
+	// warning set, so startup and state changes log each warning once.
+	warningMu    sync.Mutex
+	lastWarnings string
 }
 
 func (s *LicenseService) now() time.Time {
@@ -150,7 +158,20 @@ func (s *LicenseService) clockSkew() time.Duration {
 // concurrent use and performs at most one database read (the cached snapshot
 // load), never a write.
 func (s *LicenseService) Entitlements() Entitlements {
-	return evaluateLicenseEntitlements(s.snapshot(), s.now(), s.clockSkew())
+	return s.entitlements(context.Background())
+}
+
+// EntitlementsContext is Entitlements bounded by ctx: a first-use snapshot
+// load is issued on the context, so a request deadline cancels a stalled
+// database read. A cached snapshot performs no read. Waiting for another
+// goroutine's in-progress load is not cancellable (the cache lock has no
+// context form), but every read this call starts is.
+func (s *LicenseService) EntitlementsContext(ctx context.Context) Entitlements {
+	return s.entitlements(ctx)
+}
+
+func (s *LicenseService) entitlements(ctx context.Context) Entitlements {
+	return evaluateLicenseEntitlements(s.snapshotContext(ctx), s.now(), s.clockSkew())
 }
 
 // RelayScope is the bounded opaque identity of the applied license, used as
@@ -319,13 +340,28 @@ func evaluateLicenseEntitlements(snap *licenseSnapshot, now time.Time, skew time
 	}
 	ent.Enforced = true
 	if state == model.LicenseStateValid || state == model.LicenseStateGrace {
+		quotas, err := snap.license.QuotaValues()
+		if err != nil {
+			// Corrupt stored quotas must never drop every limit: an
+			// undecodable license is treated as invalid (no Pro, no granted
+			// features) and the Free-tier quotas apply instead.
+			if Logger != nil {
+				Logger.Error("license quotas are unreadable; treating the license as invalid", "error", err)
+			}
+			ent.State = model.LicenseStateInvalid
+			ent.StateReason = "invalid_quotas"
+			ent.Pro = false
+			ent.Quotas = freeTierQuotas()
+			ent.Warnings = append(ent.Warnings, LicenseWarning{Code: "license_quotas_invalid", Severity: "error"})
+			return ent
+		}
 		ent.Pro = true
 		for _, id := range snap.license.FeatureIDs() {
 			if model.IsKnownLicenseFeature(id) {
 				ent.Features[id] = true
 			}
 		}
-		for name, value := range snap.license.QuotaValues() {
+		for name, value := range quotas {
 			// Zero is "unset", never a limit.
 			if model.IsKnownLicenseQuota(name) && value > 0 {
 				ent.Quotas[name] = value
@@ -478,26 +514,59 @@ func crossedThreshold(daysLeft int64, thresholds []int64) (int64, bool) {
 	return 0, false
 }
 
+// logWarnings emits the evaluated license warnings once per distinct set.
+// Startup (Recover) and the state-changing lifecycle operations call it; the
+// per-request evaluation path deliberately does not, so a request flood never
+// repeats them. The fingerprint is the throttle: an unchanged warning set is
+// logged once per process, and a changed one logs again.
+func (s *LicenseService) logWarnings(ent Entitlements) {
+	if s == nil {
+		return
+	}
+	var fingerprint strings.Builder
+	for _, warning := range ent.Warnings {
+		fmt.Fprintf(&fingerprint, "%s|%s|%d|%d;", warning.Code, warning.Severity, warning.DaysLeft, warning.Threshold)
+	}
+	s.warningMu.Lock()
+	changed := fingerprint.String() != s.lastWarnings
+	s.lastWarnings = fingerprint.String()
+	s.warningMu.Unlock()
+	if !changed || Logger == nil {
+		return
+	}
+	for _, warning := range ent.Warnings {
+		Logger.Warn("license warning",
+			"code", warning.Code, "severity", warning.Severity,
+			"days_left", warning.DaysLeft, "threshold", warning.Threshold)
+	}
+}
+
 // snapshot returns the cached stored input, loading it on first use.
 func (s *LicenseService) snapshot() *licenseSnapshot {
+	return s.snapshotContext(context.Background())
+}
+
+// snapshotContext returns the cached stored input, loading it on first use
+// with ctx bounding the database read.
+func (s *LicenseService) snapshotContext(ctx context.Context) *licenseSnapshot {
 	s.mu.RLock()
 	snap := s.snap
 	s.mu.RUnlock()
 	if snap != nil {
 		return snap
 	}
-	return s.reload()
+	return s.reloadContext(ctx)
 }
 
 // reload loads the snapshot once. A load failure is not cached: it fails
 // closed for the current call and retries on the next one.
-func (s *LicenseService) reload() *licenseSnapshot {
+func (s *LicenseService) reloadContext(ctx context.Context) *licenseSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.snap != nil {
 		return s.snap
 	}
-	snap, err := s.load()
+	snap, err := s.loadContext(ctx)
 	if err != nil {
 		if Logger != nil {
 			Logger.Error("license state is unavailable", "error", err)
@@ -511,9 +580,16 @@ func (s *LicenseService) reload() *licenseSnapshot {
 // load reads the activation profile and the applied license from the
 // database.
 func (s *LicenseService) load() (*licenseSnapshot, error) {
+	return s.loadContext(context.Background())
+}
+
+// loadContext reads the activation profile and the applied license from the
+// database on ctx, so a caller with a request deadline bounds both lookups.
+func (s *LicenseService) loadContext(ctx context.Context) (*licenseSnapshot, error) {
 	snap := &licenseSnapshot{profile: model.LicenseProfileOff}
+	db := DB.WithContext(ctx)
 	var activation model.LicenseActivation
-	switch err := DB.Order("id asc").First(&activation).Error; {
+	switch err := db.Order("id asc").First(&activation).Error; {
 	case err == nil:
 		snap.profile = activation.Profile
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -521,7 +597,7 @@ func (s *LicenseService) load() (*licenseSnapshot, error) {
 		return nil, err
 	}
 	var lic model.License
-	switch err := DB.Order("id asc").First(&lic).Error; {
+	switch err := db.Order("id asc").First(&lic).Error; {
 	case err == nil:
 		snap.license = &lic
 		// Clamp a poisoned watermark (a past forward clock error) before it is
@@ -581,6 +657,7 @@ func (s *LicenseService) Recover() error {
 	s.mu.Lock()
 	s.snap = snap
 	s.mu.Unlock()
+	s.logWarnings(s.Entitlements())
 	return nil
 }
 
@@ -696,6 +773,7 @@ func (s *LicenseService) Import(artifactText string) error {
 	if Logger != nil {
 		Logger.Info("license applied", "scope", row.ScopeType, "state", row.State, "expires", time.Unix(row.ExpiresAt, 0).UTC().Format(time.RFC3339))
 	}
+	s.logWarnings(s.Entitlements())
 	return nil
 }
 
@@ -752,6 +830,7 @@ func (s *LicenseService) SetProfile(profile string, confirm bool) error {
 	default:
 		return err
 	}
+	s.logWarnings(s.Entitlements())
 	return nil
 }
 
@@ -782,6 +861,7 @@ func (s *LicenseService) Revoke(confirm bool) error {
 		}
 	}
 	s.invalidate()
+	s.logWarnings(s.Entitlements())
 	return nil
 }
 
@@ -816,5 +896,6 @@ func (s *LicenseService) ResetClock(confirm bool) error {
 	if Logger != nil {
 		Logger.Warn("license clock watermark reset by administrator", "from", snap.license.LastSeenAt, "to", watermark)
 	}
+	s.logWarnings(s.Entitlements())
 	return nil
 }

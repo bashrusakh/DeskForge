@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -229,11 +230,12 @@ func IsEntitlementError(err error) bool {
 // model: a peer row assigned to an account or to a device group. It is the
 // single counting seam for the managed_devices quota.
 //
-// The parallel Device Management v1.4 refactor replaces this body with its
-// match_state/assignment_state policy; callers and the quota name stay
-// unchanged. Anonymous HBBS registrations are never rows of this table (they
-// are pure HBBS registrations), so they never count as managed licensed
-// devices.
+// Device Management v1.4 is already reflected here: match_state and
+// assignment_state describe how a row was matched to HBBS and how its owner
+// was established, while an actually assigned row (user_id or group_id set)
+// is what the quota counts. Callers and the quota name are unchanged.
+// Anonymous HBBS registrations are never rows of this table (they are pure
+// HBBS registrations), so they never count as managed licensed devices.
 func ManagedDeviceCount(db *gorm.DB) (int64, error) {
 	if db == nil {
 		return 0, nil
@@ -346,11 +348,11 @@ const (
 // (today's behavior). A Pro entitlement without a usable license scope falls
 // back to the Free context, so the relay channel caps stay enforced instead of
 // silently disappearing. A denied ACL decision never reaches this function.
-func relayCommercialContext(s *LicenseService, operatorId uint) model.RelayCommercialContext {
+func relayCommercialContext(ctx context.Context, s *LicenseService, operatorId uint) model.RelayCommercialContext {
 	if s == nil {
 		return model.RelayCommercialContext{}
 	}
-	ent := s.Entitlements()
+	ent := s.EntitlementsContext(ctx)
 	if !ent.Enforced {
 		return model.RelayCommercialContext{}
 	}

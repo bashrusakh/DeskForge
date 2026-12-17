@@ -134,10 +134,11 @@ func WebClientRoutes(frg *gin.RouterGroup) {
 	{
 		wc.POST("/shared-peer", w.SharedPeer)
 	}
-	{
-		// Registered before the group-wide RustAuth/user class below, so the
-		// authenticated class is attached explicitly here.
-		wc.POST("/server-config", middleware.RustAuth(), middleware.RateLimit(utils.RateClassUser), w.ServerConfig)
-	}
+	// /server-config authenticates before it checks the feature: registered
+	// outside the guarded group so an unauthenticated request fails as an auth
+	// error instead of a license rejection.
+	frg.POST("/server-config",
+		middleware.RustAuth(), middleware.RateLimit(utils.RateClassUser),
+		featureGuardNative(model.LicenseFeatureWebClient), w.ServerConfig)
 
 }

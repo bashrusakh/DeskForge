@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -459,5 +460,65 @@ func TestSetProfileInvalidatesCacheOnError(t *testing.T) {
 	ent := env.svc.Entitlements()
 	if ent.Pro {
 		t.Fatalf("stale snapshot survived a failed SetProfile: %+v", ent)
+	}
+}
+
+// A malformed stored quota map must not silently remove every limit: the
+// license is treated as invalid (no Pro, no granted features) and the
+// Free-tier quotas apply instead.
+func TestCorruptStoredQuotasFailClosed(t *testing.T) {
+	env := newLicenseTestEnv(t)
+	previousFree := Config.License.FreeQuotas
+	Config.License.FreeQuotas = map[string]uint64{model.LicenseQuotaUsers: 2}
+	t.Cleanup(func() { Config.License.FreeQuotas = previousFree })
+
+	row := env.importValid(t, env.validPayload())
+	env.enableProfile(t, model.LicenseProfileSelfHosted)
+	env.svc.invalidate()
+	if err := env.db.Model(&model.License{}).Where("id = ?", row.Id).
+		UpdateColumn("quotas", `{"users":"many"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	env.svc.invalidate()
+
+	ent := env.svc.Entitlements()
+	if ent.Pro || ent.State != model.LicenseStateInvalid || ent.StateReason != "invalid_quotas" {
+		t.Fatalf("corrupt quota entitlement = %+v, want invalid without Pro", ent)
+	}
+	if len(ent.Features) != 0 {
+		t.Fatalf("corrupt quotas granted features: %+v", ent.Features)
+	}
+	if got, ok := ent.Quota(model.LicenseQuotaUsers); !ok || got != 2 {
+		t.Fatalf("users quota = %d/%v, want the Free-tier 2", got, ok)
+	}
+	if !strings.Contains(env.logBuf.String(), "license quotas are unreadable") {
+		t.Fatal("corrupt quotas were not logged")
+	}
+}
+
+// A request deadline bounds the first-use license snapshot read; a cached
+// snapshot needs no read and stays usable.
+func TestEntitlementsContextBoundsSnapshotLoad(t *testing.T) {
+	env := newLicenseTestEnv(t)
+	env.enableProfile(t, model.LicenseProfileSelfHosted)
+	env.importValid(t, env.validPayload())
+	env.svc.invalidate()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := env.svc.loadContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("loadContext(cancelled) error = %v, want context.Canceled", err)
+	}
+	// The failed load is not cached and fails closed for that call.
+	if ent := env.svc.EntitlementsContext(ctx); ent.Pro {
+		t.Fatalf("cancelled load granted Pro: %+v", ent)
+	}
+	// A cached snapshot performs no database read, so the same cancelled
+	// context still evaluates.
+	if ent := env.svc.Entitlements(); !ent.Pro {
+		t.Fatalf("cached entitlements = %+v, want Pro", ent)
+	}
+	if ent := env.svc.EntitlementsContext(ctx); !ent.Pro {
+		t.Fatalf("cached entitlements with cancelled context = %+v, want Pro", ent)
 	}
 }

@@ -74,7 +74,6 @@ func bodyLimitConfig() middleware.BodyLimitConfig {
 		Default: global.Config.App.RequestBodyLimit,
 		Rules: []middleware.BodyLimitRule{
 			{Method: http.MethodPost, Path: "/api/admin/file/upload", Limit: uploadLimit},
-			{Method: http.MethodPost, Path: "/api/ab", Limit: middleware.AddressBookRequestBodyLimit},
 		},
 	}
 }

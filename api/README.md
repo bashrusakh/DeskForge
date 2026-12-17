@@ -112,8 +112,8 @@ available for external integrations and monitoring.
 
 ## Request protection
 
-The API bounds request bodies (1 MiB default; 6 MiB for the admin PNG upload;
-8 MiB for native address-book sync), rate-limits requests per source IP, per
+The API bounds request bodies (1 MiB default; 6 MiB for the admin PNG upload),
+rate-limits requests per source IP, per
 authenticated account and process-wide by endpoint class (public, user, admin,
 sensitive), caps list pages at 10000 rows (the admin UI warns when an export is
 truncated) and batch ID operations at 1000 IDs, and trusts no reverse proxy
@@ -248,12 +248,15 @@ would need a wire/contract change.
 though its grammar is mirrored in `api/service/serverCmd.go` for tests and
 documentation. Only HBBS may authorize a relay pair.
 
-Commercial relay enforcement needs API, HBBS and HBBR all at the same
-version. An older HBBS ignores the added JSON members and pushes the legacy
-grant (protective caps only); an older HBBR rejects the seven-field line and
-relays are refused; an older API sends no commercial members (protective caps
-again). Upgrade order: **HBBR, then HBBS, then the API** - the relay server
-must never be older than the ID server.
+HBBS and HBBR ship in the same image and must be upgraded together: HBBS
+pushes the relay grant HBBR requires before pairing, and the previous release
+has no grant push at all. Either mixed direction fails closed and relays stop
+working - a newer HBBR with an older HBBS gets no grant and closes both legs,
+while a newer HBBS with an older HBBR gets silence (not `ERROR`) instead of
+`OK` and refuses the relay. The API may lag: an older API sends no commercial
+members, HBBS pushes the legacy grant, and HBBR applies only its protective
+caps, so relays keep working without commercial enforcement. Upgrading the API
+first is harmless.
 
 Bandwidth is shared fairly between classes on HBBR: Free pairs (including
 anonymous ones) pass through an aggregate Free pool and then the hard total
@@ -405,7 +408,10 @@ A second row never contradicts a row the transaction may have committed: an
 ambiguous outcome is always recorded as `unknown`. The post-transaction entry
 is best effort and never changes the operation's returned error.
 `GET /api/admin/server_audit/list` and the `delete`/`batchDelete` routes are
-administrator-only; there is no personal list. Deleting rows is the only
+administrator-only; there is no personal list. They are not commercially
+gated: the `audit` feature covers only the centralized client-audit views
+(`audit_conn`, `audit_file`), while server-observed audit and login history
+remain administrative security surfaces. Deleting rows is the only
 retention mechanism, and it is not an immutability guarantee: an administrator
 can delete audit rows, including the rows of their own actions, and the
 deletion itself is not audited. Treat the table as tamper-evident only where
@@ -763,6 +769,12 @@ and never trusts it. A clock behind `watermark - skew` yields
 `clock_rollback` (never Pro, even in grace) until time catches up. This is
 drift detection, **not absolute protection from the machine owner**.
 
+The evaluated snapshot is cached per API process and invalidated only in the
+process that imports, revokes, changes the profile or resets the clock. A
+multi-process API deployment is not supported for commercial mode (another
+process keeps serving the old entitlements until it restarts); run one API
+process per installation.
+
 Feature gating and quota enforcement live in the same service layer:
 `LicenseService.CheckFeature` backs `middleware.RequireFeature`, whose route
 policy is the single table `api/http/router/feature_policy.go`, and
@@ -771,11 +783,16 @@ managed devices, address-book entries and assignments, serializing
 count-check-create. Quotas are checked only on new operations; existing rows
 stay manageable after a downgrade. Login entries (local login, LDAP
 authentication and the OIDC sign-in exchange) are never gated: an SSO-only or
-LDAP-only deployment can always sign in, and only SSO administration is
-commercial. Managed-device counting is
+LDAP-only deployment can always sign in, and only SSO and LDAP
+administration are commercial. The `audit` gate covers the centralized
+commercial audit views (`/api/admin/audit_conn/*`, `/api/admin/audit_file/*`)
+only: `server_audit` and `login_log` are administrative security surfaces that
+stay available to administrators, and audit recording is never gated.
+Managed-device counting is
 the single seam `service.ManagedDeviceCount` (peer rows assigned to an account
-or device group - anonymous HBBS registrations never count), which the Device
-Management v1.4 refactor replaces. Rejections use envelope codes `402`
+or device group - anonymous HBBS registrations never count); match and
+assignment state describe how a row was matched and owned, and an actually
+assigned row (user or group set) is what counts. Rejections use envelope codes `402`
 (feature not included) and `409` (quota exceeded), distinct from auth (`403`)
 and ACL (`101`); native client routes keep the legacy `{"error": ...}` shape.
 
@@ -961,6 +978,12 @@ The server settings panel presents this catalog in product-oriented sections, sa
 
 
 ### LDAP product settings
+
+LDAP administration is gated under the commercial `ldap` feature: with the
+activation profile on and no `ldap` feature, the `ldap.*` settings are neither
+listed nor writable (`402`). LDAP sign-in is a login entry and is never gated;
+applied deployment or stored LDAP configuration keeps working at every
+profile/license state.
 
 The LDAP integration can be configured through the same staged settings
 mechanism, including directory address, bind identity, base DNs, allowed/admin

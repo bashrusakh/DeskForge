@@ -7064,7 +7064,7 @@
                         "token": []
                     }
                 ],
-                "description": "Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.",
+                "description": "Permanently removes the given audit rows; unknown ids are ignored. The optional audit retention purge does not cover server-observed rows, so an administrator deletes them explicitly. The deletion itself is not audited.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7109,7 +7109,7 @@
                         "token": []
                     }
                 ],
-                "description": "Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.",
+                "description": "Permanently removes one audit row. Audit history is kept until an administrator deletes it; the optional audit retention purge does not cover server-observed rows. The deletion itself is not audited.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7154,7 +7154,7 @@
                         "token": []
                     }
                 ],
-                "description": "Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.",
+                "description": "Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. There is no personal list or export; an administrator deletes rows explicitly (the optional audit retention purge does not cover server-observed rows).",
                 "consumes": [
                     "application/json"
                 ],

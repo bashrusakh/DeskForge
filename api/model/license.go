@@ -43,8 +43,8 @@ const (
 
 // Bounded commercial feature vocabulary (v1). A license may only grant ids from
 // this set; an artifact carrying anything else is rejected rather than
-// partially applied. Nothing enforces these yet: route gating is a later
-// package.
+// partially applied. The router feature policy and the service entitlement
+// checks consume this set, so an unknown id is never granted.
 const (
 	LicenseFeatureSSO                  = "sso"
 	LicenseFeatureLDAP                 = "ldap"
@@ -147,7 +147,10 @@ type License struct {
 	// identifies the applied artifact without storing it.
 	ArtifactHash string `json:"artifact_hash" gorm:"size:64;not null;default:''"`
 	ImportedAt   int64  `json:"imported_at" gorm:"not null;default:0"`
-	// LastSeenAt is the persisted clock watermark.
+	// LastSeenAt is the persisted clock watermark: the greatest system time
+	// observed while this row existed, clamped to a plausible bound derived
+	// from the license lifetime so a forward clock error cannot lock the
+	// installation out for years.
 	LastSeenAt int64 `json:"last_seen_at" gorm:"not null;default:0"`
 	// RevokedAt is non-zero for a locally revoked license. Revocation is
 	// checked before any validity window, so a revoked row can never evaluate
@@ -166,14 +169,19 @@ func (l *License) FeatureIDs() []string {
 	return ids
 }
 
-// QuotaValues decodes the stored quota map.
-func (l *License) QuotaValues() map[string]uint64 {
+// QuotaValues decodes the stored quota map. A malformed stored value returns
+// the decode error instead of an empty map: an empty map would silently remove
+// every limit, so callers must fail closed rather than treat corruption as
+// "no quotas".
+func (l *License) QuotaValues() (map[string]uint64, error) {
 	quotas := map[string]uint64{}
 	if l == nil || l.Quotas == "" {
-		return quotas
+		return quotas, nil
 	}
-	_ = json.Unmarshal([]byte(l.Quotas), &quotas)
-	return quotas
+	if err := json.Unmarshal([]byte(l.Quotas), &quotas); err != nil {
+		return nil, err
+	}
+	return quotas, nil
 }
 
 // LicenseActivation persists the explicit activation profile. One row is

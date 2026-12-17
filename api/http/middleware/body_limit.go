@@ -22,11 +22,6 @@ const (
 	// controller accepts at most 5 MiB of file bytes, plus multipart framing
 	// and form fields.
 	DefaultRequestBodyLimitUpload int64 = 6 << 20 // 6 MiB
-
-	// AddressBookRequestBodyLimit covers whole-address-book synchronization
-	// (POST /api/ab): the native client sends its entire address book,
-	// including credentials and collection metadata, as one JSON body.
-	AddressBookRequestBodyLimit int64 = 8 << 20 // 8 MiB
 )
 
 // BodyLimitRule raises (or lowers) the body bound for one registered route.
@@ -181,7 +176,10 @@ func (w *bodyLimitWriter) WriteString(s string) (int, error) {
 }
 
 // Flush keeps the read-before-write invariant: a streaming handler that reads
-// an oversized body and then flushes must get the 413, not an early 200.
+// an oversized body and then flushes must get the 413, not an early 200. A
+// flush that goes through commits the response, so it also marks it written:
+// a later overflow can then no longer append a contradictory 413 after the
+// already-flushed status.
 func (w *bodyLimitWriter) Flush() {
 	if w.rejected {
 		return
@@ -190,6 +188,7 @@ func (w *bodyLimitWriter) Flush() {
 		w.reject()
 		return
 	}
+	w.wrote = true
 	w.ResponseWriter.Flush()
 }
 

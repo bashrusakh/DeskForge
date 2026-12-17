@@ -46,7 +46,12 @@ func (a *AppService) GetStartTime() string {
 	return startTime
 }
 
-// Uptime reports how long this API process has been running.
+// Uptime reports how long this API process has been running. A backward clock
+// step must not surface as negative uptime.
 func (a *AppService) Uptime() time.Duration {
-	return time.Since(startedAt)
+	uptime := time.Since(startedAt)
+	if uptime < 0 {
+		return 0
+	}
+	return uptime
 }

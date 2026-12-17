@@ -3,6 +3,7 @@ package service
 import (
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestGetAppVersion
@@ -30,4 +31,14 @@ func TestMultipleGetAppVersion(t *testing.T) {
 	}
 	//  goroutine 
 	wg.Wait()
+}
+
+// A backward clock step must not surface as negative uptime.
+func TestUptimeClampsBackwardClock(t *testing.T) {
+	previous := startedAt
+	t.Cleanup(func() { startedAt = previous })
+	startedAt = time.Now().Add(time.Hour)
+	if got := (&AppService{}).Uptime(); got != 0 {
+		t.Fatalf("Uptime() = %v, want 0 for a start time in the future", got)
+	}
 }

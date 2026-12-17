@@ -103,8 +103,15 @@ func TestRequireFeatureRejectsWithDistinctEnvelope(t *testing.T) {
 	if called {
 		t.Fatal("handler ran for a rejected feature")
 	}
-	// Five denials inside the throttle window log at most once.
-	if lines := strings.Count(strings.TrimSpace(serviceLog()), "\n") + 1; lines > 1 {
+	// Five denials inside the throttle window log at most once. Other
+	// license lines (the startup warning set) are not denials.
+	denials := 0
+	for _, line := range strings.Split(strings.TrimSpace(serviceLog()), "\n") {
+		if strings.Contains(line, "license feature denied") {
+			denials++
+		}
+	}
+	if denials > 1 {
 		t.Fatalf("denial log was not throttled: %q", serviceLog())
 	}
 }

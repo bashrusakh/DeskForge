@@ -30,6 +30,9 @@ func TestMigration294CreatesAccessPolicyTablesOnUpgradeFrom293(t *testing.T) {
 	if err := db.Create(&model.Version{Version: 293}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
+	// The peer GUID projection is unrelated to this migration; mark it
+	// complete so the seeded peer does not acquire an HBBS dependency.
+	seedPeerProjectionMarker(t, db)
 
 	if err := runMigrateOn(t, db, DatabaseVersion); err != nil {
 		t.Fatalf("Migrate(%d) error = %v", DatabaseVersion, err)

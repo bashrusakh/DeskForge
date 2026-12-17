@@ -378,7 +378,8 @@ func (s *ServerAuditService) ListChecked(page, pageSize uint, f ServerAuditFilte
 }
 
 // Delete removes one audit row. Audit rows are history, not mutable state:
-// deleting them is the only retention mechanism.
+// the optional audit retention purge does not cover server-observed rows, so
+// an administrator deletes them explicitly.
 func (s *ServerAuditService) Delete(id uint) error {
 	if id == 0 {
 		return errors.New("invalid id")

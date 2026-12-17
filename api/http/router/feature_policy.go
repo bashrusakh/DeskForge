@@ -21,11 +21,11 @@ type FeatureGate struct {
 //
 //	| Feature               | Existing route groups                                            |
 //	| sso                   | /api/admin/oauth/* (provider management only)                    |
-//	| ldap                  | no route enforcement point: file/env configuration, login entry  |
-//	|                       | is never gated                                                    |
+//	| ldap                  | /api/admin/config/product_settings/* (ldap.* keys only); LDAP    |
+//	|                       | sign-in is never gated                                           |
 //	| audit                 | /api/admin/audit_conn/*, /api/admin/audit_file/*                  |
 //	| web_client            | /webclient/*, /webclient-config/index.js, /ws/id, /ws/relay,      |
-//	|                       | /api/shared-peer, /api/server-config, /api/server-config-v2,      |
+//	|                       | /api/shared-peer, /api/server-config,                            |
 //	|                       | /api/admin/address_book/shareByWebClient                          |
 //	| custom_client_builder | /api/admin/custom_build/*, /api/admin/custom_preset/*,            |
 //	|                       | /api/admin/github_build_config/*                                  |
@@ -46,7 +46,7 @@ type FeatureGate struct {
 // /api/admin/oauth/{confirm,bind,bindConfirm,unbind,info}), 2FA, password
 // reset, ACL enforcement, the admin console, license management and the audit
 // write endpoints (server-side audit logging always stays on). SSO/LDAP
-// sign-in therefore works at every profile/license state; only SSO
+// sign-in therefore works at every profile/license state; only SSO and LDAP
 // administration is commercial. The public custom-build capability URLs
 // (/api/admin/custom_build/public/*) are deliberately outside the guard too:
 // a link already handed to a client keeps working after a downgrade.
@@ -55,7 +55,7 @@ var FeatureGatePolicy = []FeatureGate{
 	{Feature: model.LicenseFeatureAudit, RouteGroups: []string{"/api/admin/audit_conn/*", "/api/admin/audit_file/*"}},
 	{Feature: model.LicenseFeatureWebClient, RouteGroups: []string{
 		"/webclient/*", "/webclient-config/index.js", "/ws/id", "/ws/relay",
-		"/api/shared-peer", "/api/server-config", "/api/server-config-v2",
+		"/api/shared-peer", "/api/server-config",
 		"/api/admin/address_book/shareByWebClient",
 	}},
 	{Feature: model.LicenseFeatureCustomClientBuilder, RouteGroups: []string{

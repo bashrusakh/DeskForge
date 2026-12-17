@@ -55,10 +55,18 @@ license:
   # the persisted watermark. Zero selects the 5m default.
   clock-skew: 5m
   # Quotas applied when commercial mode is on but no valid license is present
-  # (the Free tier): users, managed_devices, address_book_entries,
-  # assignments. 0 or unset = no limit (a warning is logged). Tariff numbers
-  # are deployment policy, never hard-coded defaults.
+  # (the Free tier): users, managed_devices, relay_channels,
+  # address_book_entries, assignments. 0 or unset = no limit (a warning is
+  # logged). Tariff numbers are deployment policy, never hard-coded defaults.
   free-quotas: {}
+  # Commercial relay context. These are protective starting defaults, not
+  # final tariffs: an operator overrides them per deployment.
+  relay:
+    # Free per-user concurrent relay pair cap.
+    free-channels: 1
+    # Per-pair bandwidth caps in Mbit/s.
+    free-bandwidth-mbps: 5
+    pro-bandwidth-mbps: 32
 
 admin:
   title: "DeskForge Admin"
@@ -67,6 +75,7 @@ admin:
   # ID Server and Relay Server ports
   id-server-port: 21116  # ID Server port (for server cmd)
   relay-server-port: 21117 # Relay server port (for server cmd)
+  internal-port: 21120 # loopback-only port HBBS uses for registration-continuity policy
 gin:
   api-addr: "0.0.0.0:21114"
   mode: "release" # release, debug, or test

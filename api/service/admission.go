@@ -34,7 +34,7 @@ func (h *PolicyHandler) Admission(ctx context.Context, guid string, operatorId u
 	if err != nil || !decision.Allow || route != model.AccessRouteRelay {
 		return answer, err
 	}
-	answer.RelayCommercialContext = relayCommercialContext(license(), operatorId)
+	answer.RelayCommercialContext = relayCommercialContext(ctx, license(), operatorId)
 	return answer, nil
 }
 
