@@ -3,7 +3,7 @@
     <div class="command-panel-actions">
       <div class="card-header">
         <h2 class="card-title">{{ T('CommandUsage') }}</h2>
-        <details class="command-details"><summary :aria-label="T('CommandUsage') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">USAGE</span></details>
+        <info-hint :label="T('CommandUsage') + ': ' + T('ProductFieldDetails')"><code>USAGE</code></info-hint>
       </div>
       <el-button ref="refreshButton" icon="ElIconRefresh" :loading="loading" :disabled="!canSend || loading" @click="refresh">{{ T('Refresh') }}</el-button>
     </div>
@@ -45,6 +45,7 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
+  import InfoHint from '@/components/ui/InfoHint.vue'
   import { computed, nextTick, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
@@ -141,7 +142,7 @@
 
 .usage-records {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   min-width: 0;
@@ -150,10 +151,10 @@
 .usage-record {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  gap: 4px 12px;
+  gap: var(--space-1) var(--space-3);
   align-items: baseline;
   min-width: 0;
-  padding: 12px 0;
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--color-border);
 }
 
