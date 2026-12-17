@@ -169,16 +169,16 @@ export default class Websock {
   _recv_message(e: any) {
     if (this.closed || this._status !== "open") return;
     if (e.data instanceof window.ArrayBuffer) {
-      // Check the (possibly encrypted) wire size before allocating plaintext.
-      if (!this.inbox.canAccept(e.data.byteLength)) {
-        this.failReceive(new Error("WebSocket receive queue overflow"));
-        return;
-      }
       try {
         let bytes = new Uint8Array(e.data);
         // Decrypt on arrival, before a handshake can change the active key.
         const k = this._secretKey;
         if (k) {
+          // Reject oversized ciphertext before allocating plaintext. The inbox
+          // separately accounts for the retained decrypted backing buffer.
+          if (!this.inbox.canAccept(bytes.byteLength)) {
+            throw new Error("WebSocket receive queue overflow");
+          }
           k[2] += 1;
           bytes = decrypt(bytes, k[2], k[0]);
         }
