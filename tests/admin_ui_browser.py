@@ -600,6 +600,12 @@ def verify_product_settings(browser):
         hint = row.locator(".info-hint__trigger")
         hint_popup = page.locator(".info-hint-popper:visible")
         expect(hint).to_have_accessible_name("Server title: Details")
+        target = hint.bounding_box()
+        require(target["width"] >= 24 and target["height"] >= 24,
+                f"contextual help target too small: {target}")
+        require(hint.locator(".el-icon").evaluate("el => getComputedStyle(el).fontSize") == "16px",
+                "contextual help icon does not use the approved size")
+        require(hint.get_attribute("title") is None, "contextual help has a redundant native tooltip")
         expect(hint_popup).to_have_count(0)
         hint.hover()
         expect(hint_popup).to_be_visible()
@@ -3032,6 +3038,9 @@ def verify_design_system(browser):
         login_kicker = page.locator(".visual-kicker")
         expect(login_kicker).to_be_visible()
         guest_tokens = page.evaluate(DESIGN_TOKENS_JS)
+        login_button = page.locator(".login-form .login-button").first
+        expect(login_button).to_be_visible()
+        require(login_button.bounding_box()["height"] >= 40, "authentication action is smaller than 40px")
         login_style = element_style(login_kicker)
         require(login_style["fontFamily"] == guest_tokens["ui"],
                 f"login kicker is not UI font: {login_style['fontFamily']}")
@@ -3081,6 +3090,17 @@ def verify_design_system(browser):
         page.wait_for_load_state("networkidle")
         expect(page.locator(".top-ip")).to_be_visible()
         tokens = page.evaluate(DESIGN_TOKENS_JS)
+        geometry_tokens = {
+            "--control-size-small": "24px", "--control-size-default": "32px",
+            "--control-size-large": "40px", "--control-icon-size": "16px",
+            "--control-radius": "10px", "--table-row-height": "44px",
+            "--el-component-size-small": "24px", "--el-component-size": "32px",
+            "--el-component-size-large": "40px",
+        }
+        actual_geometry = page.evaluate("""keys => Object.fromEntries(keys.map(key =>
+            [key, getComputedStyle(document.documentElement).getPropertyValue(key).trim()]))""",
+            list(geometry_tokens))
+        require(actual_geometry == geometry_tokens, f"component geometry tokens changed: {actual_geometry}")
         body_font = page.evaluate("getComputedStyle(document.body).fontSize")
         require(body_font == "14px" and tokens["bodySize"] == "14px",
                 f"body typography is not 14px: {body_font} / {tokens['bodySize']}")
@@ -3252,6 +3272,13 @@ def verify_design_system(browser):
         usage = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Usage"))
         expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
         page.wait_for_load_state("networkidle")
+        refresh = usage.get_by_role("button", name="Refresh", exact=True)
+        expect(refresh).to_be_enabled()
+        require(refresh.bounding_box()["height"] >= 32, "default action is smaller than 32px")
+        require(refresh.evaluate("el => getComputedStyle(el).borderTopLeftRadius") == "10px",
+                "default action does not use the control radius")
+        row = usage.locator(".usage-table-view .el-table__body tbody tr").first
+        require(row.bounding_box()["height"] >= 44, "default table row is smaller than 44px")
         table_style = page.locator(".usage-table-view .el-table").evaluate("""table => {
             const head = table.querySelector('thead')
             const th = table.querySelector('th.el-table__cell')
