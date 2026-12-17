@@ -1,0 +1,35 @@
+name: HBBR candidate Rust clippy
+on:
+  push:
+    branches: [chore/496-clippy-check]
+permissions:
+  contents: read
+jobs:
+  clippy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup component add clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            /tmp/candidate/server -> target
+            /tmp/candidate/libs/hbb_common -> target
+          cache-workspace-crates: false
+          cache-bin: false
+      - name: Fetch and verify exact candidate
+        run: |
+          set -euxo pipefail
+          git fetch origin refactor/496-hbbr-framed-vectored-write
+          git cat-file -e '8457c7b06c712132219ca9b570f5b994e39b8b9a^{commit}'
+          git worktree add --detach /tmp/candidate '8457c7b06c712132219ca9b570f5b994e39b8b9a'
+      - name: Clippy server
+        working-directory: /tmp/candidate/server
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Clippy shared library
+        working-directory: /tmp/candidate/libs/hbb_common
+        run: cargo clippy --locked --lib --features webrtc -- -D warnings
