@@ -10,6 +10,7 @@ import {
   Lock,
   MoreFilled,
   Mute,
+  Rank,
   Refresh,
   RefreshRight,
   Setting,
@@ -23,7 +24,8 @@ import PermissionBadges from './PermissionBadges.vue'
 import ChatDrawer from './ChatDrawer.vue'
 import SettingsDrawer from './SettingsDrawer.vue'
 
-const props = defineProps<{ container?: HTMLElement }>()
+const props = defineProps<{ container?: HTMLElement; panMode?: boolean }>()
+const emit = defineEmits<{ 'toggle-pan': [] }>()
 
 const store = useSessionStore()
 const { t } = useI18n()
@@ -36,7 +38,7 @@ const settingsOpen = ref(false)
 const overflowOpen = ref(false)
 const fullscreen = ref(false)
 
-const displays = computed(() => store.peerInfo?.displays ?? [])
+const displays = computed(() => store.displays)
 const quality = computed(() => store.settings['image-quality'] || 'balanced')
 const unreadLabel = computed(() => (store.chatUnread > 99 ? '99+' : String(store.chatUnread)))
 const chatAriaLabel = computed(() =>
@@ -128,6 +130,11 @@ onBeforeUnmount(() => {
         </el-tooltip>
         <span v-if="store.chatUnread" class="toolbar__badge" aria-hidden="true">{{ unreadLabel }}</span>
       </span>
+      <el-tooltip v-if="store.displayMode === 'actual'" :teleported="false" :content="t('PanViewport')" placement="bottom">
+        <el-button size="small" circle :icon="Rank"
+          :type="panMode ? 'primary' : undefined" :aria-pressed="!!panMode"
+          :aria-label="t('PanViewport')" @click="emit('toggle-pan')" />
+      </el-tooltip>
       <el-tooltip :teleported="false" :content="t('Settings')" placement="bottom">
         <el-button
           size="small"
@@ -184,8 +191,8 @@ onBeforeUnmount(() => {
         class="toolbar__select toolbar__select--display"
         size="small"
         :teleported="false"
-        :model-value="store.currentDisplay"
-        :disabled="displays.length < 2"
+        :model-value="store.captureConfirmed ? store.currentDisplay : undefined"
+        :disabled="!displays.length || (displays.length < 2 && store.captureConfirmed)"
         :aria-label="t('Display')"
         @change="actions.selectDisplay"
       >
@@ -206,6 +213,7 @@ onBeforeUnmount(() => {
       >
         <el-option :label="t('QualityLow')" value="low" />
         <el-option :label="t('QualityBalanced')" value="balanced" />
+        <el-option :label="t('QualitySmooth')" value="smooth" />
         <el-option :label="t('QualityBest')" value="best" />
       </el-select>
       <el-tooltip :teleported="false" :content="t('LockRemoteScreen')" placement="bottom">
@@ -325,7 +333,7 @@ onBeforeUnmount(() => {
 }
 
 .toolbar__select {
-  width: 112px;
+  width: 136px;
 }
 
 .toolbar__select--display {

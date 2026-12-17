@@ -9,6 +9,8 @@ import { remoteSession } from '../session/remote-session'
 import { createChromeActions } from '../session/session-actions'
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../session/options'
 import { parseDecodePath } from '../session/decode-path'
+import { matchViewerResolution, resolutionKey } from '../session/display-resolution'
+import type { DisplayMode } from '../session/pointer'
 import { CODEC_PREFERENCE } from '@core/webcodecs'
 import { useI18n } from '../i18n'
 
@@ -19,7 +21,23 @@ const store = useSessionStore()
 const { t } = useI18n()
 const actions = createChromeActions(remoteSession, store)
 
-const quality = computed(() => store.settings['image-quality'] || 'balanced')
+const currentResolution = computed(() => store.remoteResolution ? resolutionKey(store.remoteResolution) : '')
+const matchResolution = computed(() => matchViewerResolution(
+  store.resolutionModes, store.viewerSize, store.peerInfo?.platform, store.activeDisplay?.scale
+))
+function selectResolution(key: string): void {
+  const mode = store.resolutionModes.find(size => resolutionKey(size) === key)
+  if (mode) actions.selectResolution(mode)
+}
+
+const qualityLabel = computed(() => {
+  switch (store.settings['image-quality']) {
+    case 'low': return t('QualityLow')
+    case 'smooth': return t('QualitySmooth')
+    case 'best': return t('QualityBest')
+    default: return t('QualityBalanced')
+  }
+})
 const codecPreference = computed(() => CODEC_PREFERENCE.includes(store.settings['codec-preference'])
   ? store.settings['codec-preference'] : 'auto')
 const webCodecsRequiresHttps = !globalThis.isSecureContext
@@ -72,21 +90,50 @@ function rendezvousHost(): string {
     @update:model-value="emit('update:modelValue', $event)"
   >
     <section class="settings__section">
+      <h3>{{ t('Display') }}</h3>
+      <div class="settings__row">
+        <span>{{ t('DisplayScaling') }}</span>
+        <el-select class="settings__select" :teleported="false" :model-value="store.displayMode"
+          :aria-label="t('DisplayScaling')" @change="store.setDisplayMode($event as DisplayMode)">
+          <el-option :label="t('DisplayFit')" value="fit" />
+          <el-option :label="t('DisplayActual')" value="actual" />
+        </el-select>
+      </div>
+      <p v-if="store.displayMode === 'actual'" class="settings__help">{{ t('DisplayActualHelp') }}</p>
+      <div class="settings__row">
+        <span>{{ t('RemoteResolution') }}</span>
+        <span class="settings__value">{{ currentResolution || t('Unknown') }}</span>
+      </div>
+      <template v-if="store.canChangeResolution && currentResolution">
+        <p class="settings__help">{{ t('RemoteResolutionHelp') }}</p>
+        <div class="settings__row">
+          <span>{{ t('ChangeResolution') }}</span>
+          <el-select class="settings__select" :teleported="false" :model-value="currentResolution"
+            :disabled="!!store.resolutionRequest" :aria-label="t('ChangeResolution')" @change="selectResolution">
+            <el-option v-if="!store.resolutionModes.some(mode => resolutionKey(mode) === currentResolution)"
+              :label="currentResolution" :value="currentResolution" disabled />
+            <el-option v-for="mode in store.resolutionModes" :key="resolutionKey(mode)"
+              :label="resolutionKey(mode)" :value="resolutionKey(mode)" />
+          </el-select>
+        </div>
+        <div class="settings__row">
+          <span>{{ matchResolution ? resolutionKey(matchResolution) : t('Unknown') }}</span>
+          <el-button :disabled="!matchResolution || !!store.resolutionRequest || resolutionKey(matchResolution) === currentResolution"
+            @click="matchResolution && actions.selectResolution(matchResolution)">{{ t('MatchViewer') }}</el-button>
+        </div>
+      </template>
+      <p v-else class="settings__help">{{ t('ResolutionUnavailable') }}</p>
+      <p v-if="store.resolutionRequest" role="status" class="settings__help">{{ t('ResolutionPending', { size: resolutionKey(store.resolutionRequest) }) }}</p>
+      <p v-else-if="store.unconfirmedResolution" role="status" class="settings__help">{{ t('ResolutionUnconfirmed', { size: resolutionKey(store.unconfirmedResolution) }) }}</p>
+    </section>
+
+    <section class="settings__section">
       <h3>{{ t('RemoteOptions') }}</h3>
       <div class="settings__row">
         <span>{{ t('ImageQuality') }}</span>
-        <el-select
-          class="settings__select"
-          :teleported="false"
-          :model-value="quality"
-          :aria-label="t('ImageQuality')"
-          @change="actions.selectQuality"
-        >
-          <el-option :label="t('QualityLow')" value="low" />
-          <el-option :label="t('QualityBalanced')" value="balanced" />
-          <el-option :label="t('QualityBest')" value="best" />
-        </el-select>
+        <span class="settings__value">{{ qualityLabel }}</span>
       </div>
+      <p class="settings__help">{{ t('QualityProfileHelp') }}</p>
       <div class="settings__row">
         <span>{{ t('CodecPreference') }}</span>
         <el-select
@@ -227,10 +274,16 @@ function rendezvousHost(): string {
   justify-content: space-between;
   gap: 12px;
   min-height: 32px;
+  flex-wrap: wrap;
 }
 
+.settings__row > span:first-child { flex: 1 1 100px; min-width: 0; overflow-wrap: anywhere; }
+
 .settings__select {
-  width: 130px;
+  flex: 0 1 160px;
+  width: 160px;
+  max-width: 55%;
+  min-width: 0;
 }
 
 .settings__password {

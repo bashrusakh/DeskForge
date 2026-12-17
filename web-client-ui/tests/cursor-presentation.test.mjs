@@ -20,3 +20,11 @@ test('global input and remote cursor use the same display origin and scale', () 
     { left: 99, top: 228, width: 10, height: 10 })
   assert.equal(remoteCursorRect(display, remote, origin, { x: 0, y: 300 }, shape), undefined)
 })
+
+test('cursor hotspot and pointer agree when decoded frame and peer aspect ratios differ', () => {
+  const rect = fitDisplayRect({ left: 0, top: 0, width: 800, height: 800 }, { width: 800, height: 600 })
+  const pos = mapPointer(400, 400, rect, remote, origin)
+  const cursor = remoteCursorRect(rect, remote, origin, pos, shape)
+  assert.ok(Math.abs(cursor.left + shape.hotx * rect.width / remote.width - 400) < 0.001)
+  assert.ok(Math.abs(cursor.top + shape.hoty * rect.height / remote.height - 400) < 0.001)
+})

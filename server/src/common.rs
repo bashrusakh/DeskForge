@@ -275,13 +275,14 @@ pub async fn listen_signal() -> Result<()> {
 // Shared WebSocket handshake deadline; message limits belong to each server.
 pub(crate) const WS_HANDSHAKE_TIMEOUT_MS: u64 = 30_000;
 
-pub(crate) async fn accept_websocket<C>(
-    stream: hbb_common::tokio::net::TcpStream,
+pub(crate) async fn accept_websocket<S, C>(
+    stream: S,
     callback: C,
     config: tokio_tungstenite::tungstenite::protocol::WebSocketConfig,
     timeout_ms: u64,
-) -> ResultType<tokio_tungstenite::WebSocketStream<hbb_common::tokio::net::TcpStream>>
+) -> ResultType<tokio_tungstenite::WebSocketStream<S>>
 where
+    S: hbb_common::tokio::io::AsyncRead + hbb_common::tokio::io::AsyncWrite + Unpin,
     C: tokio_tungstenite::tungstenite::handshake::server::Callback + Unpin,
 {
     Ok(hbb_common::timeout(
