@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPeerForm } from '../src/views/peer/peerForm.mjs'
+import { createPeerForm, peerUpdatePayload } from '../src/views/peer/peerForm.mjs'
 
 test('first edit loads alias; a new form never inherits previous metadata', () => {
   const form = createPeerForm({ row_id: 42, id: '123', alias: 'Office', hostname: 'host', user_id: 9, group_id: 3 })
@@ -18,6 +18,23 @@ test('first edit loads alias; a new form never inherits previous metadata', () =
   Object.assign(form, createPeerForm({ row_id: 43, id: '456' }))
   assert.equal(form.alias, '')
   assert.equal(form.row_id, 43)
+})
+
+test('administrator note is sent only when changed; an empty value clears it', () => {
+  const form = createPeerForm({ row_id: 1, note: 'rack 4' })
+  assert.equal(form.note, 'rack 4')
+  // Unchanged: omitted so the API keeps the stored value.
+  assert.equal('note' in peerUpdatePayload(form, 'rack 4'), false)
+  // An explicit empty string is a clear, not an omission.
+  form.note = ''
+  assert.equal(peerUpdatePayload(form, 'rack 4').note, '')
+  // A new value replaces the stored one.
+  form.note = 'new note'
+  assert.equal(peerUpdatePayload(form, 'rack 4').note, 'new note')
+  // A device without a note stays omitted while untouched.
+  assert.equal('note' in peerUpdatePayload(createPeerForm({ row_id: 2 }), ''), false)
+  // The rest of the update payload is unchanged.
+  assert.equal(peerUpdatePayload(form, 'rack 4').row_id, 1)
 })
 
 test('projection fields are copied for display; ownership is never part of the form', () => {

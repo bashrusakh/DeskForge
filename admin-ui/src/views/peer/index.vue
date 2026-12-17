@@ -208,6 +208,10 @@
         <el-form-item :label="T('Alias')" prop="alias">
           <el-input v-model="formData.alias"></el-input>
         </el-form-item>
+        <el-form-item :label="T('Note')" prop="note">
+          <el-input v-model="formData.note" type="textarea" :rows="3" maxlength="512" show-word-limit/>
+          <p class="field-help">{{ T('PeerNoteHelp') }}</p>
+        </el-form-item>
       </el-form>
     </app-dialog>
 
@@ -384,7 +388,7 @@
   import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
   import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
   import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings } from './columnSettings.mjs'
-  import { createPeerForm } from './peerForm.mjs'
+  import { createPeerForm, peerUpdatePayload } from './peerForm.mjs'
 
   const appStore = useAppStore()
 
@@ -500,9 +504,11 @@
   const form = ref(null)
   const submitting = ref(false)
   const formData = reactive(createPeerForm())
+  const noteOriginal = ref('')
 
   const toEdit = (row) => {
     Object.assign(formData, createPeerForm(row))
+    noteOriginal.value = formData.note
     formVisible.value = true
   }
   const submit = async () => {
@@ -512,7 +518,8 @@
       if (!await form.value?.validate().catch(() => false)) return
       // Identity fields stay in the payload unchanged: the update endpoint
       // writes id/uuid unconditionally, so omitting them would clear them.
-      const res = await update({ ...formData }).catch(() => false)
+      // Note is sent only when changed: omitted keeps, empty clears.
+      const res = await update(peerUpdatePayload(formData, noteOriginal.value)).catch(() => false)
       if (res?.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
@@ -839,6 +846,7 @@
     { name: 'guid', visible: true, label: 'DeviceGuid' },
     { name: 'last_hbbs_seen', visible: true, label: 'DeviceHbbsSeen' },
     { name: 'last_sysinfo_at', visible: true, label: 'DeviceInventoryUpdated' },
+    { name: 'note', visible: false, label: 'Note' },
   ]))
   const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
   const columnDraft = ref([])
@@ -864,6 +872,7 @@
     last_hbbs_seen: { prop: 'last_hbbs_seen', label: T('DeviceHbbsSeen'), type: 'date', slot: 'lastHbbsSeen' },
     last_sysinfo_at: { prop: 'last_sysinfo_at', label: T('DeviceInventoryUpdated'), type: 'date', slot: 'lastSysinfoAt' },
     hbbs_status: { prop: 'hbbs_status', label: T('DeviceStatus'), type: 'status', slot: 'hbbsStatus' },
+    note: { prop: 'note', label: T('Note'), type: 'text' },
   }
 
   const tableColumns = computed(() => {
@@ -945,6 +954,13 @@
 
 .dialog-hint {
   margin: 0 0 12px;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.field-help {
+  margin: 4px 0 0;
+  width: 100%;
   color: var(--color-muted);
   font-size: 13px;
 }

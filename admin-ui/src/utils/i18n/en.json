@@ -338,6 +338,12 @@
   "Alias": {
     "One": "Alias"
   },
+  "Note": {
+    "One": "Note"
+  },
+  "PeerNoteHelp": {
+    "One": "Administrator-owned note: it is saved only from this dialog and is never overwritten by client updates."
+  },
   "Hash": {
     "One": "Hash"
   },

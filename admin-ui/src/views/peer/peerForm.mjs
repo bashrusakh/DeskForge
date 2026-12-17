@@ -13,6 +13,8 @@ export function createPeerForm(row = {}) {
     uuid: '',
     version: '',
     alias: '',
+    // Administrator-owned metadata; see peerUpdatePayload for how it is sent.
+    note: '',
     // Read-only projection fields, displayed but never edited.
     match_state: 0,
     guid: null,
@@ -26,4 +28,14 @@ export function createPeerForm(row = {}) {
     if (row[key] != null) form[key] = row[key]
   }
   return form
+}
+
+// The update endpoint distinguishes an omitted note (keep) from an explicit
+// empty string (clear). Send note only when the administrator changed it: an
+// untouched field must never overwrite a concurrent update, while clearing the
+// textarea sends the explicit empty string.
+export function peerUpdatePayload(form, originalNote = '') {
+  const payload = { ...form }
+  if ((payload.note ?? '') === (originalNote ?? '')) delete payload.note
+  return payload
 }
