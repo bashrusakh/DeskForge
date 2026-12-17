@@ -715,7 +715,19 @@ impl RendezvousServer {
                             .await
                             .insert(try_into_v4(addr), sink.clone());
                     }
-                    allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
+                    let keep_signaling = match self
+                        .handle_tcp_punch_hole_request(addr, ph, key, ws)
+                        .await
+                    {
+                        Ok(keep_signaling) => keep_signaling,
+                        Err(err) => {
+                            log::error!("failed to handle TCP punch-hole request: {err}");
+                            false
+                        }
+                    };
+                    if !keep_signaling {
+                        sink.take();
+                    }
                     return true;
                 }
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
@@ -725,12 +737,18 @@ impl RendezvousServer {
                             .await
                             .insert(try_into_v4(addr), sink.clone());
                     }
+                    let keep_signaling = self
+                        .has_webrtc_route_for_initiator(try_into_v4(addr), &rf.id)
+                        .await;
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
                         msg_out.set_request_relay(rf);
                         let peer_addr = peer.read().await.socket_addr;
                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+                    }
+                    if !keep_signaling {
+                        sink.take();
                     }
                     return true;
                 }
@@ -852,11 +870,8 @@ impl RendezvousServer {
                             });
                             Self::send_to_sink(sink, msg_out).await;
                             if ws {
-                                if let Some(sink) = sink.as_ref() {
-                                    self.ws_map
-                                        .lock()
-                                        .await
-                                        .insert(try_into_v4(addr), sink.clone());
+                                if let Some(sink) = sink.take() {
+                                    self.ws_map.lock().await.insert(try_into_v4(addr), sink);
                                 }
                             }
                             return true;
@@ -963,6 +978,20 @@ impl RendezvousServer {
             },
         );
         true
+    }
+
+    async fn has_webrtc_route_for_initiator(
+        &self,
+        initiator_addr: SocketAddr,
+        peer_id: &str,
+    ) -> bool {
+        self.cleanup_expired_webrtc_routes().await;
+        let initiator_addr = try_into_v4(initiator_addr);
+        self.webrtc_routes
+            .lock()
+            .await
+            .values()
+            .any(|route| route.initiator_addr == initiator_addr && route.peer_id == peer_id)
     }
 
     async fn note_webrtc_answer(
@@ -1764,18 +1793,19 @@ impl RendezvousServer {
         ph: PunchHoleRequest,
         key: &str,
         ws: bool,
-    ) -> ResultType<()> {
+    ) -> ResultType<bool> {
         let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, ws).await?;
-        if let Some(addr) = to_addr {
-            let keep_ws = matches!(
+        if let Some(peer_addr) = to_addr {
+            let keep_signaling = matches!(
                 &msg.union,
                 Some(rendezvous_message::Union::PunchHole(p)) if !p.webrtc_sdp_offer.is_empty()
             );
-            self.send_to_peer(msg, addr, keep_ws).await?;
+            self.send_to_peer(msg, peer_addr, keep_signaling).await?;
+            Ok(keep_signaling)
         } else {
             self.send_to_tcp_sync(msg, addr).await?;
+            Ok(false)
         }
-        Ok(())
     }
 
     #[inline]
