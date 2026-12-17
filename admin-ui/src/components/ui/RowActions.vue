@@ -44,19 +44,19 @@ const groups = computed(() => partitionRowActions(props.actions))
   flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   white-space: nowrap;
 }
 .row-actions :deep(.el-button) {
   padding: 0 2px;
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
   font-weight: 500;
   white-space: nowrap;
   flex: 0 0 auto;
 }
 .row-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.row-actions__trigger { flex: 0 0 auto; padding: 2px; }
-.row-actions :deep(.el-button.row-actions__trigger) { padding: 2px; }
-.row-actions__trigger :deep(.el-icon) { font-size: 16px; }
+.row-actions__trigger { flex: 0 0 auto; }
+.row-actions :deep(.el-button.row-actions__trigger) { padding: 2px; min-width: var(--control-size-small); min-height: var(--control-size-small); }
+.row-actions__trigger :deep(.el-icon) { font-size: var(--control-icon-size); }
 </style>

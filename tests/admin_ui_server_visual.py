@@ -188,14 +188,73 @@ def capture(page, label, revision, output, report):
                     f"{label}: usage not full width of shared workspace {geometry}")
 
 
+def check_contextual_help(page, editor, translate, label, revision, output, report, touch):
+    row = editor.locator(".setting-row").filter(
+        has=page.locator('[id="product-app.web-client"]'))
+    expect(row).to_be_visible()
+    if revision == "base":
+        details = row.locator("details.setting-details")
+        if details.count():
+            details.locator("summary").click()
+            expect(details).to_contain_text(translate("ProductWebClientHelp"))
+            capture(page, label + "-config-help", revision, output, report)
+            details.locator("summary").click()
+        return
+
+    hint = row.locator(".info-hint__trigger")
+    popup = page.locator(".info-hint-popper:visible")
+    expect(hint).to_be_visible()
+    target = hint.bounding_box()
+    require(target["width"] >= 24 and target["height"] >= 24, "contextual help target too small")
+
+    def verify_open():
+        expect(popup).to_be_visible()
+        expect(popup).to_contain_text(translate("ProductWebClientHelp"))
+        expect(popup).to_contain_text(translate("ProductSourceEnv"))
+        expect(hint).to_have_attribute("aria-describedby", popup.get_attribute("id"))
+
+    if touch:
+        hint.tap()
+        verify_open()
+        capture(page, label + "-config-help", revision, output, report)
+        page.locator(".page-header h1").tap()
+        expect(popup).to_have_count(0)
+        return
+
+    hint.hover()
+    verify_open()
+    popup.hover()
+    # Remain visible beyond the configured 150 ms leave delay.
+    page.wait_for_timeout(300)
+    expect(popup).to_be_visible()
+    capture(page, label + "-config-help", revision, output, report)
+    # The tooltip must close on Escape without consuming the event globally.
+    page.evaluate("""() => {
+        window.hintEscapeSeen = false;
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape') window.hintEscapeSeen = true;
+        }, { once: true });
+    }""")
+    page.keyboard.press("Escape")
+    expect(popup).to_have_count(0)
+    require(page.evaluate("window.hintEscapeSeen"), "tooltip swallowed Escape")
+    page.mouse.move(0, 0)
+    hint.focus()
+    verify_open()
+    page.keyboard.press("Escape")
+    expect(popup).to_have_count(0)
+    expect(hint).to_be_focused()
+
+
 def check_context(browser, width, height, lang, theme, revision, output, report):
     locale, filename = LOCALES[lang]
     catalog = json.loads((CATALOG / filename).read_text(encoding="utf-8"))
     translate = lambda key: catalog[key]["One"]
     label = f"{width}x{height}-{lang}-{theme}"
     prefix = BASE + ("/base/admin/" if revision == "base" else "/admin/")
+    touch = width == 390
     with browser.new_context(locale=locale, viewport={"width": width, "height": height},
-                             color_scheme=theme) as context:
+                             color_scheme=theme, has_touch=touch) as context:
         context.set_default_timeout(15000)
         context.route("**/api/admin/**", visual_api)
         context.add_init_script(
@@ -209,7 +268,7 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         editor = page.locator(".product-settings")
         expect(editor.locator(".setting-row")).to_have_count(len(visual_settings()["settings"]))
         page.wait_for_load_state("networkidle")
-        if revision == "head":
+        if revision == "head" or editor.get_by_role("tab").count() == len(GROUPS):
             expect(editor.get_by_role("tab")).to_have_count(6)
             for key in GROUPS:
                 tab = editor.get_by_role("tab", name=re.compile("^" + re.escape(translate(key))))
@@ -222,6 +281,8 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
                     page.keyboard.press("Enter")
                     expect(mapping).to_have_attribute("open", "")
                 capture(page, label + "-config-" + key, revision, output, report)
+                if key == "ProductGeneral" and (width == 1280 or touch):
+                    check_contextual_help(page, editor, translate, label, revision, output, report, touch)
         else:
             capture(page, label + "-config", revision, output, report)
         page.goto(prefix + "#/admin/server/cmd", wait_until="domcontentloaded")

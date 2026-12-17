@@ -51,7 +51,7 @@ test('row action component keeps one line, an accessible trigger and menu states
   assert.match(component, /justify-content:\s*flex-end/)
   assert.match(component, /white-space:\s*nowrap/)
   assert.match(component, /\.row-actions :deep\(\.el-button\)\s*\{[\s\S]*?padding:\s*0 2px/)
-  assert.match(component, /\.row-actions :deep\(\.el-button\)\s*\{[\s\S]*?font-size:\s*13px/)
+  assert.match(component, /\.row-actions :deep\(\.el-button\)\s*\{[\s\S]*?font-size:\s*var\(--font-size-secondary\)/)
   assert.match(component, /\.row-actions :deep\(\.el-button\)\s*\{[\s\S]*?font-weight:\s*500/)
   assert.match(component, /\.row-actions :deep\(\.el-button\)\s*\{[\s\S]*?flex:\s*0 0 auto/)
   assert.match(component, /\.row-actions__trigger\s*\{[^}]*flex:\s*0 0 auto/)
