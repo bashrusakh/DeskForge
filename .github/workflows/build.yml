@@ -394,11 +394,18 @@ jobs:
       - name: WebRTC browser contract
         if: github.event_name == 'pull_request'
         working-directory: .
-        timeout-minutes: 3
+        timeout-minutes: 5
+        env:
+          WEBRTC_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 -m venv "$RUNNER_TEMP/deskforge-webrtc"
           "$RUNNER_TEMP/deskforge-webrtc/bin/python" -m pip install playwright==1.66.0
-          "$RUNNER_TEMP/deskforge-webrtc/bin/python" tests/webclient_webrtc_browser.py
+          git fetch --no-tags --depth=1 origin "$WEBRTC_BASE_SHA"
+          args=()
+          if ! git diff --quiet "$WEBRTC_BASE_SHA" HEAD -- 'api/resources/web/js/src/webrtc*.ts' tests/webclient_webrtc_browser.py; then
+            args+=(--benchmark)
+          fi
+          "$RUNNER_TEMP/deskforge-webrtc/bin/python" tests/webclient_webrtc_browser.py "${args[@]}"
       - name: Web client video browser acceptance
         if: github.event_name == 'pull_request'
         working-directory: .
