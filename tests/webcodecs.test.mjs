@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 
 const modUrl = new URL('../api/resources/web/js/src/webcodecs.js', import.meta.url);
 const mod = await import(modUrl.href);
@@ -354,4 +356,100 @@ test('manual codec preference never advertises an unsupported or dead codec', ()
   assert.equal(mod.buildSupportedDecoding({av1: true}, [], 'vp9').prefer, 1);
   assert.equal(mod.buildSupportedDecoding(null, [], 'av1').prefer, 1);
   assert.equal(mod.buildSupportedDecoding(all, [], 'unknown').prefer, 5);
+});
+
+
+// Exercise the real Connection class with just its browser/transport
+// boundaries stubbed, as with the shipped worker above. No socket or
+// actual video hardware is required for these lifecycle regressions.
+function loadConnection() {
+  const source = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
+  const start = source.indexOf('export default class Connection');
+  const end = source.indexOf('// Server config is loaded', start);
+  assert.ok(start >= 0 && end > start);
+  const body = source.slice(start, end).replace('export default class Connection', 'class Connection');
+  const pending = [];
+  const advertisements = [];
+  const pipelines = [];
+  class FakePipeline {
+    constructor(callbacks) { this.callbacks = callbacks; pipelines.push(this); }
+    start(configs) { this.configs = configs; }
+    setConfigs(configs) { this.configs = configs; }
+    close() { this.closed = true; }
+  }
+  const Connection = vm.runInNewContext(stripTypeScriptTypes(body) + '\nConnection;', {
+    CODEC_PREFERENCE: mod.CODEC_PREFERENCE, CODEC_STRINGS: mod.CODEC_STRINGS,
+    buildSupportedDecoding: mod.buildSupportedDecoding,
+    probeDecoding: display => new Promise(resolve => pending.push({ display, resolve })),
+    WebCodecsPipeline: FakePipeline,
+    QualityMonitor: class {},
+    loadVp9: callback => callback({ close() {} }),
+    toDecodePath: path => path,
+    setPeer() {},
+    console: { info() {}, log() {}, warn() {} },
+  });
+  const conn = new Connection({ emit() {} });
+  conn._options = {};
+  conn._loginSent = true;
+  conn._sendSupportedDecodingUpdate = () => advertisements.push(conn._supportedDecoding);
+  conn._requestRefresh = () => {};
+  const resolve = async (index, preference) => {
+    const configs = Object.fromEntries(preference.map(c => [c, CODECS[c]]));
+    pending[index].resolve({ configs, preference });
+    await Promise.resolve();
+  };
+  return { conn, pending, advertisements, pipelines, resolve };
+}
+
+test('connection rejects stale probes, retains fatal failures across displays and avoids redundant negotiation', async () => {
+  const { conn, pending, advertisements, pipelines, resolve } = loadConnection();
+  conn.loadVideoDecoder(); // unsized probe still pending
+  conn._setDecoderDisplay(0, 1920, 1080);
+  conn._refreshDecodingCapabilities();
+  await resolve(1, ['h264', 'vp9']);
+  assert.equal(conn._supportedDecoding.prefer, 2);
+  assert.equal(advertisements.length, 1);
+  await resolve(0, ['av1', 'vp9']); // stale login-time probe
+  assert.equal(conn._supportedDecoding.prefer, 2);
+  assert.equal(conn._supportedDecoding.ability_av1, 0);
+  assert.equal(advertisements.length, 1);
+
+  conn._usedCodecs.add('h264');
+  conn._onCodecDead('h264', new Error('decoder failed'));
+  assert.equal(conn._supportedDecoding.prefer, 1);
+  assert.equal(conn._supportedDecoding.ability_h264, 0);
+  assert.equal(advertisements.length, 2);
+
+  conn.handleMisc({ switch_display: { display: 1, width: 3840, height: 2160 } });
+  assert.equal(pipelines[0].closed, true);
+  assert.equal(pending.length, 3);
+  assert.equal(conn._supportedDecoding.ability_h264, 0);
+  await resolve(2, ['h264', 'vp9']);
+  assert.equal(conn._supportedDecoding.ability_h264, 0);
+  assert.equal(conn._supportedDecoding.ability_vp9, 1);
+  assert.equal(advertisements.length, 2);
+
+  conn.handleMisc({ switch_display: { display: 1, width: 3840, height: 2160 } });
+  assert.equal(pending.length, 3); // same confirmed display, no capability churn
+  assert.equal(advertisements.length, 2);
+
+  conn.handleMisc({ switch_display: { display: 0, width: 1920, height: 1080 } });
+  assert.equal(pending.length, 4);
+  conn.close();
+  await resolve(3, ['av1', 'vp9']);
+  assert.equal(advertisements.length, 2); // closed generation cannot publish
+});
+
+test('worker withdrawal recreates a decoder at the next key frame', () => {
+  const w = loadWorker();
+  w.frame('h264', true, 0);
+  const old = w.instances[0];
+  w.send({ t: 'init', codecs: { vp9: CODECS.vp9 } });
+  assert.equal(old.state, 'closed');
+  w.send({ t: 'init', codecs: CODECS });
+  w.frame('h264', false, 1);
+  assert.equal(w.instances.length, 2);
+  assert.equal(w.chunks.length, 1);
+  w.frame('h264', true, 2);
+  assert.equal(w.chunks.length, 2);
 });

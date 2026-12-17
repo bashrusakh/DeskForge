@@ -96,6 +96,10 @@ async function efficiency(codec, size, workload) {
 // No page-wide cache: probe the configured codec/profile again for a new
 // session or display. Only WebCodecs determines the advertised abilities.
 // The returned configurations are also used by the lazy worker decoders.
+/**
+ * @param {{width: number, height: number}} [display]
+ * @param {{framerate: number, bitrate: number}} [workload]
+ */
 export async function probeDecoding(display, workload) {
   const empty = { configs: {}, preference: CODEC_PREFERENCE };
   const VD = globalThis.VideoDecoder;
@@ -257,7 +261,15 @@ function extract(frame) {
 self.addEventListener('message', function (e) {
   var m = e.data;
   if (!m) return;
-  if (m.t === 'init') { CODECS = m.codecs || {}; return; }
+  if (m.t === 'init') {
+    CODECS = m.codecs || {};
+    // A withdrawn codec may be usable on a later display. Its old decoder
+    // must not resume across a gap in input without waiting for a key frame.
+    for (var codec of Object.keys(decoders)) {
+      if (!CODECS[codec]) teardown(codec);
+    }
+    return;
+  }
   if (m.t === 'frame') {
     if (failed[m.codec]) return;
     var st = getState(m.codec);

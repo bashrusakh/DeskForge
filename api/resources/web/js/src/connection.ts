@@ -36,8 +36,9 @@ export default class Connection {
   _webcodecs: any;
   _probedDecoding: any;
   _codecRanking: string[] = CODEC_PREFERENCE;
-  _display: { width: number; height: number } | undefined;
+  _display: { display: number; width: number; height: number } | undefined;
   _capabilityRevision = 0;
+  _capabilitiesCurrent = false;
   _deadCodecs: Set<string>;
   _usedCodecs: Set<string>;
   _warnedCodecs: Set<string>;
@@ -129,6 +130,7 @@ export default class Connection {
     this._deadCodecs = new Set();
     this._codecRanking = CODEC_PREFERENCE;
     this._display = undefined;
+    this._capabilitiesCurrent = false;
     this._loginSent = false;
     this.loadVideoDecoder();
     const uri = this.guest?.idServer ? getrUriFromRs(this.guest.idServer) : getDefaultUri();
@@ -612,8 +614,7 @@ export default class Connection {
     // fixed-duration success modal; the session screen owns the viewport.
     this._sink.emit({ name: "peer_info", payload: pi });
     const display = pi.displays[pi.current_display];
-    if (display && (display.width !== this._display?.width || display.height !== this._display?.height)) {
-      this._display = display;
+    if (display && this._setDecoderDisplay(pi.current_display, display.width, display.height)) {
       this._refreshDecodingCapabilities();
     }
     const p = this.shouldAutoLogin();
@@ -671,7 +672,8 @@ export default class Connection {
       }
       this._sink.emit({ name: "permission", payload: { [name]: p.enabled } });
     } else if (misc.switch_display) {
-      this._display = misc.switch_display;
+      const { display, width, height } = misc.switch_display;
+      this._setDecoderDisplay(display, width, height);
       this.loadVideoDecoder();
       this._sink.emit({ name: "switch_display", payload: misc.switch_display });
     } else if (misc.close_reason) {
@@ -901,6 +903,13 @@ export default class Connection {
     );
   }
 
+  _setDecoderDisplay(display: number, width: number, height: number) {
+    if (this._display?.display === display && this._display.width === width && this._display.height === height) return false;
+    this._display = { display, width, height };
+    this._capabilitiesCurrent = false;
+    return true;
+  }
+
   loadVideoDecoder() {
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
@@ -927,6 +936,14 @@ export default class Connection {
       console.log("vp9 loaded");
       console.log(decoder);
     });
+    if (this._capabilitiesCurrent) {
+      // The peer can repeat SwitchDisplay during a stream restart. A
+      // confirmed identical display must not trigger codec renegotiation.
+      this._installWebCodecs(generation, this._probedDecoding);
+      const alive = CODEC_PREFERENCE.filter((codec: string) => this._webCodecsActiveFor(codec));
+      this._logDecodePath(alive.length ? "webcodecs(" + alive.join("+") + ")+ogv-vp9" : "ogv-vp9");
+      return;
+    }
     if (this._probedDecoding) {
       // Keep decoding already advertised codecs during the asynchronous
       // display probe. Do not reuse the previous display's size hints.
@@ -947,6 +964,7 @@ export default class Connection {
     probeDecoding(this._display).then(({ configs, preference }: any) => {
       if (generation !== this._decoderGeneration || revision !== this._capabilityRevision || this._closed) return;
       const previousVp9 = this._webCodecsActiveFor("vp9");
+      this._capabilitiesCurrent = true;
       this._probedDecoding = configs;
       this._codecRanking = preference;
       this._installWebCodecs(generation, configs);
@@ -1025,7 +1043,8 @@ export default class Connection {
   //   vp9  -> OGV software decode (key-resync if it had consumed frames)
   //   else -> codec dead for this session: drop its frames + refresh +
   //           re-advertise without it (no OGV equivalent exists)
-  // 'unknown' (worker-level failure): all probed codecs die.
+  // 'unknown' (worker-level failure): WebCodecs is unavailable for this
+  // connection, including codecs whose capability probes are still pending.
   //
   // Recovery path for non-VP9 codecs: this client can only mark the codec
   // dead, ask for a refresh and re-advertise supported_decoding
