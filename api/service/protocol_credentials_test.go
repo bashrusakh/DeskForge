@@ -189,3 +189,27 @@ func TestEmptyProtocolCredentialMigrationWithoutKey(t *testing.T) {
 		t.Fatal("empty migration did not record completion")
 	}
 }
+
+// An empty protocol migration must not permit the first credential write
+// under a different key from the installation's existing encrypted data.
+func TestProtocolCredentialStartupChecksExistingInstallationKey(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	db := newCredentialMigrationDB(t)
+	if err := db.AutoMigrate(&model.AddressBook{}, &model.ShareRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateProtocolCredentials(db); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := utils.EncryptSecret("existing-oauth-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Session(&gorm.Session{SkipHooks: true}).Create(&model.Oauth{ClientSecret: existing}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(utils.SecretEncryptionKeyEnv, "wrong-key")
+	if err := MigrateProtocolCredentials(db); err == nil {
+		t.Fatal("startup accepted an incorrect installation key with an empty protocol store")
+	}
+}

@@ -1,14 +1,14 @@
 ﻿package service
 
 import (
-	"fmt"
 	"errors"
-
-	"rustdesk-server/api/utils"
+	"fmt"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 type ShareRecordService struct {
@@ -128,18 +128,6 @@ func encryptedShareRecord(u *model.ShareRecord) (*model.ShareRecord, error) {
 }
 func (srs *ShareRecordService) Delete(u *model.ShareRecord) error {
 	return DB.Delete(u).Error
-}
-
-// Update 
-func (srs *ShareRecordService) Update(u *model.ShareRecord) error {
-	stored, err := encryptedShareRecord(u)
-	if err != nil {
-		return err
-	}
-	if err := DB.Model(stored).Updates(stored).Error; err != nil {
-		return errors.New("failed to update share record")
-	}
-	return nil
 }
 
 func (srs *ShareRecordService) BatchDelete(ids []uint) error {

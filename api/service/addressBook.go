@@ -124,18 +124,6 @@ func (s *AddressBookService) Delete(u *model.AddressBook) error {
 	return DB.Delete(u).Error
 }
 
-// Update
-func (s *AddressBookService) Update(u *model.AddressBook) error {
-	stored, err := encryptedAddressBook(u)
-	if err != nil {
-		return err
-	}
-	if err := DB.Model(stored).Updates(stored).Error; err != nil {
-		return errors.New("failed to update address book entry")
-	}
-	return nil
-}
-
 // UpdateByMap
 func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]interface{}) error {
 	if u == nil || u.RowId == 0 {

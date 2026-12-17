@@ -26,23 +26,16 @@ var protocolCredentialColumns = [...]protocolCredentialColumn{
 // no prefix heuristic or runtime plaintext fallback is needed. Old API
 // writers must be stopped before this migration.
 func MigrateProtocolCredentials(db *gorm.DB) error {
-	if err := runCredentialMigration(db, protocolCredentialMigrationName, func(tx *gorm.DB) error {
-		// Authenticate the existing installation key before introducing new
-		// ciphertext. With no existing ciphertext a wrong key is not
-		// distinguishable from the original key.
-		for _, field := range protocolCredentialColumns {
-			var values []string
-			if err := tx.Table(field.table).Where(field.column+" <> ?", "").
-				Limit(1).Pluck(field.column, &values).Error; err != nil {
-				return fmt.Errorf("protocol credential migration: read %s.%s failed", field.table, field.column)
-			}
-			if len(values) != 0 {
-				if err := validateProtocolMigrationKey(tx); err != nil {
-					return err
-				}
-				break
-			}
+	session := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	// Authenticate the configured installation key against existing ciphertext
+	// even when all protocol credential columns are empty. Without any existing
+	// ciphertext an incorrect key is indistinguishable from the original key.
+	if utils.HasSecretEncryptionKey() {
+		if err := validateProtocolMigrationKey(session); err != nil {
+			return err
 		}
+	}
+	if err := runCredentialMigration(db, protocolCredentialMigrationName, func(tx *gorm.DB) error {
 		for _, field := range protocolCredentialColumns {
 			if err := migrateCredentialColumn(tx, field.table, field.primaryKey, field.column, utils.EncryptSecretValue); err != nil {
 				return err
@@ -54,7 +47,6 @@ func MigrateProtocolCredentials(db *gorm.DB) error {
 	}
 	// A completed migration is not repeated. Authenticate a stored value
 	// from each populated credential column before accepting new writes.
-	session := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	for _, field := range protocolCredentialColumns {
 		if err := validateCredentialSample(session.Table(field.table), field.table, field.column, false); err != nil {
 			return err
@@ -94,7 +86,7 @@ func validateCredentialSample(tx *gorm.DB, table, column string, encryptedOnly b
 	if encryptedOnly {
 		tx = tx.Where(column+" LIKE ?", "enc:v1:%")
 	} else {
-		tx = tx.Where(column+" <> ?", "")
+		tx = tx.Where("LENGTH("+column+") > 0")
 	}
 	var values []string
 	if err := tx.Limit(1).Pluck(column, &values).Error; err != nil {
