@@ -797,11 +797,6 @@ export interface VideoFrame {
   display: number;
 }
 
-export interface IdPk {
-  id: string;
-  pk: Uint8Array;
-}
-
 export interface DisplayInfo {
   x: number;
   y: number;
@@ -817,6 +812,7 @@ export interface DisplayInfo {
 export interface PortForward {
   host: string;
   port: number;
+  multiplex: boolean;
 }
 
 export interface FileTransfer {
@@ -841,17 +837,27 @@ export interface LoginRequest {
   file_transfer?: FileTransfer | undefined;
   port_forward?: PortForward | undefined;
   view_camera?: ViewCamera | undefined;
+  terminal?: Terminal | undefined;
   video_ack_required: boolean;
   session_id: number;
   version: string;
   os_login: OSLogin | undefined;
   my_platform: string;
   hwid: Uint8Array;
+  avatar: string;
+  trusted_device_v2_token: Uint8Array;
+  trusted_device_v2_supported: boolean;
+}
+
+export interface Terminal {
+  /** Service ID for reconnecting to existing session */
+  service_id: string;
 }
 
 export interface Auth2FA {
   code: string;
   hwid: Uint8Array;
+  trust_this_device: boolean;
 }
 
 export interface ChatMessage {
@@ -860,6 +866,8 @@ export interface ChatMessage {
 
 export interface Features {
   privacy_mode: boolean;
+  terminal: boolean;
+  port_forward_mux: boolean;
 }
 
 export interface CodecAbility {
@@ -908,6 +916,8 @@ export interface LoginResponse {
   error?: string | undefined;
   peer_info?: PeerInfo | undefined;
   enable_trusted_devices: boolean;
+  trusted_device_v2_supported: boolean;
+  trusted_device_v2_token: Uint8Array;
 }
 
 export interface TouchScaleUpdate {
@@ -979,7 +989,11 @@ export interface KeyEvent {
 }
 
 export interface CursorData {
-  id: number;
+  /**
+   * A string in JS: a Windows peer before 1.5.0 sends its cursor handle, sign-extended above
+   * 2^53 when its top bit is set, which a JS number cannot hold.
+   */
+  id: string;
   hotx: number;
   hoty: number;
   width: number;
@@ -1086,6 +1100,10 @@ export interface FileTransferDigest {
   file_size: number;
   is_upload: boolean;
   is_identical: boolean;
+  /** For resume. Indicates the size of the file already transferred */
+  transferred_size: number;
+  /** For resume. Indicates if the transfer is a resume. */
+  is_resume: boolean;
 }
 
 export interface FileTransferBlock {
@@ -1234,6 +1252,16 @@ export interface CliprdrFileContentsResponse {
 export interface CliprdrTryEmpty {
 }
 
+/** Clipobard file message for audit. */
+export interface CliprdrFile {
+  name: string;
+  size: number;
+}
+
+export interface CliprdrFiles {
+  files: CliprdrFile[];
+}
+
 export interface Cliprdr {
   ready?: CliprdrMonitorReady | undefined;
   format_list?: CliprdrServerFormatList | undefined;
@@ -1243,6 +1271,7 @@ export interface Cliprdr {
   file_contents_request?: CliprdrFileContentsRequest | undefined;
   file_contents_response?: CliprdrFileContentsResponse | undefined;
   try_empty?: CliprdrTryEmpty | undefined;
+  files?: CliprdrFiles | undefined;
 }
 
 export interface Resolution {
@@ -1302,7 +1331,7 @@ export enum PermissionInfo_Permission {
   Restart = 5,
   Recording = 6,
   BlockInput = 7,
-  Camera = 8,
+  PrivacyMode = 8,
   UNRECOGNIZED = -1,
 }
 
@@ -1330,8 +1359,8 @@ export function permissionInfo_PermissionFromJSON(object: any): PermissionInfo_P
     case "BlockInput":
       return PermissionInfo_Permission.BlockInput;
     case 8:
-    case "Camera":
-      return PermissionInfo_Permission.Camera;
+    case "PrivacyMode":
+      return PermissionInfo_Permission.PrivacyMode;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -1355,8 +1384,8 @@ export function permissionInfo_PermissionToJSON(object: PermissionInfo_Permissio
       return "Recording";
     case PermissionInfo_Permission.BlockInput:
       return "BlockInput";
-    case PermissionInfo_Permission.Camera:
-      return "Camera";
+    case PermissionInfo_Permission.PrivacyMode:
+      return "PrivacyMode";
     case PermissionInfo_Permission.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -1453,6 +1482,8 @@ export interface OptionMessage {
   follow_remote_cursor: OptionMessage_BoolOption;
   follow_remote_window: OptionMessage_BoolOption;
   disable_camera: OptionMessage_BoolOption;
+  terminal_persistent: OptionMessage_BoolOption;
+  show_my_cursor: OptionMessage_BoolOption;
 }
 
 export enum OptionMessage_BoolOption {
@@ -1504,6 +1535,11 @@ export interface TestDelay {
 export interface PublicKey {
   asymmetric_value: Uint8Array;
   symmetric_value: Uint8Array;
+  /**
+   * The key exchange version the controller picked, the highest both sides speak; absent,
+   * i.e. 0, is the original scheme.
+   */
+  kx_version: number;
 }
 
 export interface SignedId {
@@ -1782,7 +1818,17 @@ export interface Misc {
   selected_sid?: number | undefined;
   change_display_resolution?: DisplayResolution | undefined;
   message_query?: MessageQuery | undefined;
-  follow_current_display?: number | undefined;
+  follow_current_display?:
+    | number
+    | undefined;
+  /**
+   * Since 1.5.0: send the CursorData of this id again. No controller sends this yet; it is
+   * here so a controller can one day bound its own shape store and ask for the shape the
+   * peer just selected. The peer answers with what it holds then: a shape its cache dropped
+   * is rebuilt, and held again, the next time it is shown, before any connection names it
+   * by id again, so the shape just selected is always there to give.
+   */
+  request_cursor_data?: number | undefined;
 }
 
 export interface VoiceCallRequest {
@@ -1814,6 +1860,107 @@ export interface ScreenshotResponse {
   data: Uint8Array;
 }
 
+/** Terminal messages - standalone feature like FileAction */
+export interface OpenTerminal {
+  /** 0 for default terminal */
+  terminal_id: number;
+  rows: number;
+  cols: number;
+}
+
+export interface ResizeTerminal {
+  terminal_id: number;
+  rows: number;
+  cols: number;
+}
+
+export interface TerminalData {
+  terminal_id: number;
+  data: Uint8Array;
+  compressed: boolean;
+}
+
+export interface CloseTerminal {
+  terminal_id: number;
+}
+
+export interface TerminalAction {
+  open?: OpenTerminal | undefined;
+  data?: TerminalData | undefined;
+  resize?: ResizeTerminal | undefined;
+  close?: CloseTerminal | undefined;
+}
+
+export interface TerminalOpened {
+  terminal_id: number;
+  success: boolean;
+  message: string;
+  pid: number;
+  /** Service ID for persistent sessions */
+  service_id: string;
+  /** Used to restore the persistent sessions. */
+  persistent_sessions: number[];
+  /** Whether the next data response replays buffered terminal output. */
+  replay_terminal_output: boolean;
+}
+
+export interface TerminalClosed {
+  terminal_id: number;
+  exit_code: number;
+}
+
+export interface TerminalError {
+  terminal_id: number;
+  message: string;
+}
+
+export interface TerminalResponse {
+  opened?: TerminalOpened | undefined;
+  data?: TerminalData | undefined;
+  closed?: TerminalClosed | undefined;
+  error?: TerminalError | undefined;
+}
+
+export interface PortForwardOpen {
+  channel_id: number;
+  host: string;
+  port: number;
+  window: number;
+}
+
+export interface PortForwardOpened {
+  channel_id: number;
+  success: boolean;
+  message: string;
+  window: number;
+}
+
+export interface PortForwardData {
+  channel_id: number;
+  data: Uint8Array;
+}
+
+export interface PortForwardClose {
+  channel_id: number;
+}
+
+export interface PortForwardWindowUpdate {
+  channel_id: number;
+  add: number;
+}
+
+/**
+ * One symmetric message for both directions. `open` only travels controller -> controlled,
+ * `opened` only controlled -> controller; a frame in the wrong direction is ignored.
+ */
+export interface PortForwardChannel {
+  open?: PortForwardOpen | undefined;
+  opened?: PortForwardOpened | undefined;
+  data?: PortForwardData | undefined;
+  close?: PortForwardClose | undefined;
+  window_update?: PortForwardWindowUpdate | undefined;
+}
+
 export interface Message {
   signed_id?: SignedId | undefined;
   public_key?: PublicKey | undefined;
@@ -1825,8 +1972,11 @@ export interface Message {
   mouse_event?: MouseEvent | undefined;
   audio_frame?: AudioFrame | undefined;
   cursor_data?: CursorData | undefined;
-  cursor_position?: CursorPosition | undefined;
-  cursor_id?: number | undefined;
+  cursor_position?:
+    | CursorPosition
+    | undefined;
+  /** as CursorData.id */
+  cursor_id?: string | undefined;
   key_event?: KeyEvent | undefined;
   clipboard?: Clipboard | undefined;
   file_action?: FileAction | undefined;
@@ -1843,6 +1993,13 @@ export interface Message {
   multi_clipboards?: MultiClipboards | undefined;
   screenshot_request?: ScreenshotRequest | undefined;
   screenshot_response?: ScreenshotResponse | undefined;
+  terminal_action?: TerminalAction | undefined;
+  terminal_response?: TerminalResponse | undefined;
+  port_forward_channel?:
+    | PortForwardChannel
+    | undefined;
+  /** Auto Login: the peer types the password only if it is at its logon or lock screen. */
+  os_login?: OSLogin | undefined;
 }
 
 function createBaseEncodedVideoFrame(): EncodedVideoFrame {
@@ -2170,16 +2327,7 @@ export const YUV: MessageFns<YUV> = {
 };
 
 function createBaseVideoFrame(): VideoFrame {
-  return {
-    vp9s: undefined,
-    rgb: undefined,
-    yuv: undefined,
-    h264s: undefined,
-    h265s: undefined,
-    vp8s: undefined,
-    av1s: undefined,
-    display: 0,
-  };
+  return { display: 0 };
 }
 
 export const VideoFrame: MessageFns<VideoFrame> = {
@@ -2365,91 +2513,6 @@ export const VideoFrame: MessageFns<VideoFrame> = {
       ? EncodedVideoFrames.fromPartial(object.av1s)
       : undefined;
     message.display = object.display ?? 0;
-    return message;
-  },
-};
-
-function createBaseIdPk(): IdPk {
-  return { id: "", pk: new Uint8Array(0) };
-}
-
-export const IdPk: MessageFns<IdPk> = {
-  encode(message: IdPk, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.id !== "") {
-      writer.uint32(10).string(message.id);
-    }
-    if (message.pk.length !== 0) {
-      writer.uint32(18).bytes(message.pk);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): IdPk {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
-    if (previousRecursionDepth >= 100) {
-      throw new globalThis.Error("protobuf decode recursion limit exceeded");
-    }
-    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
-    try {
-      const end = length === undefined ? reader.len : reader.pos + length;
-      const message = createBaseIdPk();
-      while (reader.pos < end) {
-        const tag = reader.uint32();
-        switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 10) {
-              break;
-            }
-
-            message.id = reader.string();
-            continue;
-          }
-          case 2: {
-            if (tag !== 18) {
-              break;
-            }
-
-            message.pk = reader.bytes();
-            continue;
-          }
-        }
-        if ((tag & 7) === 4 || tag === 0) {
-          break;
-        }
-        reader.skip(tag & 7);
-      }
-      return message;
-    } finally {
-      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
-    }
-  },
-
-  fromJSON(object: any): IdPk {
-    return {
-      id: isSet(object.id) ? globalThis.String(object.id) : "",
-      pk: isSet(object.pk) ? bytesFromBase64(object.pk) : new Uint8Array(0),
-    };
-  },
-
-  toJSON(message: IdPk): unknown {
-    const obj: any = {};
-    if (message.id !== "") {
-      obj.id = message.id;
-    }
-    if (message.pk.length !== 0) {
-      obj.pk = base64FromBytes(message.pk);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<IdPk>, I>>(base?: I): IdPk {
-    return IdPk.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<IdPk>, I>>(object: I): IdPk {
-    const message = createBaseIdPk();
-    message.id = object.id ?? "";
-    message.pk = object.pk ?? new Uint8Array(0);
     return message;
   },
 };
@@ -2666,7 +2729,7 @@ export const DisplayInfo: MessageFns<DisplayInfo> = {
 };
 
 function createBasePortForward(): PortForward {
-  return { host: "", port: 0 };
+  return { host: "", port: 0, multiplex: false };
 }
 
 export const PortForward: MessageFns<PortForward> = {
@@ -2676,6 +2739,9 @@ export const PortForward: MessageFns<PortForward> = {
     }
     if (message.port !== 0) {
       writer.uint32(16).int32(message.port);
+    }
+    if (message.multiplex !== false) {
+      writer.uint32(24).bool(message.multiplex);
     }
     return writer;
   },
@@ -2709,6 +2775,14 @@ export const PortForward: MessageFns<PortForward> = {
             message.port = reader.int32();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.multiplex = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2725,6 +2799,7 @@ export const PortForward: MessageFns<PortForward> = {
     return {
       host: isSet(object.host) ? globalThis.String(object.host) : "",
       port: isSet(object.port) ? globalThis.Number(object.port) : 0,
+      multiplex: isSet(object.multiplex) ? globalThis.Boolean(object.multiplex) : false,
     };
   },
 
@@ -2736,6 +2811,9 @@ export const PortForward: MessageFns<PortForward> = {
     if (message.port !== 0) {
       obj.port = Math.round(message.port);
     }
+    if (message.multiplex !== false) {
+      obj.multiplex = message.multiplex;
+    }
     return obj;
   },
 
@@ -2746,6 +2824,7 @@ export const PortForward: MessageFns<PortForward> = {
     const message = createBasePortForward();
     message.host = object.host ?? "";
     message.port = object.port ?? 0;
+    message.multiplex = object.multiplex ?? false;
     return message;
   },
 };
@@ -2979,15 +3058,15 @@ function createBaseLoginRequest(): LoginRequest {
     my_id: "",
     my_name: "",
     option: undefined,
-    file_transfer: undefined,
-    port_forward: undefined,
-    view_camera: undefined,
     video_ack_required: false,
     session_id: 0,
     version: "",
     os_login: undefined,
     my_platform: "",
     hwid: new Uint8Array(0),
+    avatar: "",
+    trusted_device_v2_token: new Uint8Array(0),
+    trusted_device_v2_supported: false,
   };
 }
 
@@ -3017,6 +3096,9 @@ export const LoginRequest: MessageFns<LoginRequest> = {
     if (message.view_camera !== undefined) {
       ViewCamera.encode(message.view_camera, writer.uint32(122).fork()).join();
     }
+    if (message.terminal !== undefined) {
+      Terminal.encode(message.terminal, writer.uint32(130).fork()).join();
+    }
     if (message.video_ack_required !== false) {
       writer.uint32(72).bool(message.video_ack_required);
     }
@@ -3034,6 +3116,15 @@ export const LoginRequest: MessageFns<LoginRequest> = {
     }
     if (message.hwid.length !== 0) {
       writer.uint32(114).bytes(message.hwid);
+    }
+    if (message.avatar !== "") {
+      writer.uint32(138).string(message.avatar);
+    }
+    if (message.trusted_device_v2_token.length !== 0) {
+      writer.uint32(146).bytes(message.trusted_device_v2_token);
+    }
+    if (message.trusted_device_v2_supported !== false) {
+      writer.uint32(152).bool(message.trusted_device_v2_supported);
     }
     return writer;
   },
@@ -3115,6 +3206,14 @@ export const LoginRequest: MessageFns<LoginRequest> = {
             message.view_camera = ViewCamera.decode(reader, reader.uint32());
             continue;
           }
+          case 16: {
+            if (tag !== 130) {
+              break;
+            }
+
+            message.terminal = Terminal.decode(reader, reader.uint32());
+            continue;
+          }
           case 9: {
             if (tag !== 72) {
               break;
@@ -3163,6 +3262,30 @@ export const LoginRequest: MessageFns<LoginRequest> = {
             message.hwid = reader.bytes();
             continue;
           }
+          case 17: {
+            if (tag !== 138) {
+              break;
+            }
+
+            message.avatar = reader.string();
+            continue;
+          }
+          case 18: {
+            if (tag !== 146) {
+              break;
+            }
+
+            message.trusted_device_v2_token = reader.bytes();
+            continue;
+          }
+          case 19: {
+            if (tag !== 152) {
+              break;
+            }
+
+            message.trusted_device_v2_supported = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3185,12 +3308,20 @@ export const LoginRequest: MessageFns<LoginRequest> = {
       file_transfer: isSet(object.file_transfer) ? FileTransfer.fromJSON(object.file_transfer) : undefined,
       port_forward: isSet(object.port_forward) ? PortForward.fromJSON(object.port_forward) : undefined,
       view_camera: isSet(object.view_camera) ? ViewCamera.fromJSON(object.view_camera) : undefined,
+      terminal: isSet(object.terminal) ? Terminal.fromJSON(object.terminal) : undefined,
       video_ack_required: isSet(object.video_ack_required) ? globalThis.Boolean(object.video_ack_required) : false,
       session_id: isSet(object.session_id) ? globalThis.Number(object.session_id) : 0,
       version: isSet(object.version) ? globalThis.String(object.version) : "",
       os_login: isSet(object.os_login) ? OSLogin.fromJSON(object.os_login) : undefined,
       my_platform: isSet(object.my_platform) ? globalThis.String(object.my_platform) : "",
       hwid: isSet(object.hwid) ? bytesFromBase64(object.hwid) : new Uint8Array(0),
+      avatar: isSet(object.avatar) ? globalThis.String(object.avatar) : "",
+      trusted_device_v2_token: isSet(object.trusted_device_v2_token)
+        ? bytesFromBase64(object.trusted_device_v2_token)
+        : new Uint8Array(0),
+      trusted_device_v2_supported: isSet(object.trusted_device_v2_supported)
+        ? globalThis.Boolean(object.trusted_device_v2_supported)
+        : false,
     };
   },
 
@@ -3220,6 +3351,9 @@ export const LoginRequest: MessageFns<LoginRequest> = {
     if (message.view_camera !== undefined) {
       obj.view_camera = ViewCamera.toJSON(message.view_camera);
     }
+    if (message.terminal !== undefined) {
+      obj.terminal = Terminal.toJSON(message.terminal);
+    }
     if (message.video_ack_required !== false) {
       obj.video_ack_required = message.video_ack_required;
     }
@@ -3237,6 +3371,15 @@ export const LoginRequest: MessageFns<LoginRequest> = {
     }
     if (message.hwid.length !== 0) {
       obj.hwid = base64FromBytes(message.hwid);
+    }
+    if (message.avatar !== "") {
+      obj.avatar = message.avatar;
+    }
+    if (message.trusted_device_v2_token.length !== 0) {
+      obj.trusted_device_v2_token = base64FromBytes(message.trusted_device_v2_token);
+    }
+    if (message.trusted_device_v2_supported !== false) {
+      obj.trusted_device_v2_supported = message.trusted_device_v2_supported;
     }
     return obj;
   },
@@ -3262,6 +3405,9 @@ export const LoginRequest: MessageFns<LoginRequest> = {
     message.view_camera = (object.view_camera !== undefined && object.view_camera !== null)
       ? ViewCamera.fromPartial(object.view_camera)
       : undefined;
+    message.terminal = (object.terminal !== undefined && object.terminal !== null)
+      ? Terminal.fromPartial(object.terminal)
+      : undefined;
     message.video_ack_required = object.video_ack_required ?? false;
     message.session_id = object.session_id ?? 0;
     message.version = object.version ?? "";
@@ -3270,12 +3416,82 @@ export const LoginRequest: MessageFns<LoginRequest> = {
       : undefined;
     message.my_platform = object.my_platform ?? "";
     message.hwid = object.hwid ?? new Uint8Array(0);
+    message.avatar = object.avatar ?? "";
+    message.trusted_device_v2_token = object.trusted_device_v2_token ?? new Uint8Array(0);
+    message.trusted_device_v2_supported = object.trusted_device_v2_supported ?? false;
+    return message;
+  },
+};
+
+function createBaseTerminal(): Terminal {
+  return { service_id: "" };
+}
+
+export const Terminal: MessageFns<Terminal> = {
+  encode(message: Terminal, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.service_id !== "") {
+      writer.uint32(10).string(message.service_id);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Terminal {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTerminal();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.service_id = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): Terminal {
+    return { service_id: isSet(object.service_id) ? globalThis.String(object.service_id) : "" };
+  },
+
+  toJSON(message: Terminal): unknown {
+    const obj: any = {};
+    if (message.service_id !== "") {
+      obj.service_id = message.service_id;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<Terminal>, I>>(base?: I): Terminal {
+    return Terminal.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Terminal>, I>>(object: I): Terminal {
+    const message = createBaseTerminal();
+    message.service_id = object.service_id ?? "";
     return message;
   },
 };
 
 function createBaseAuth2FA(): Auth2FA {
-  return { code: "", hwid: new Uint8Array(0) };
+  return { code: "", hwid: new Uint8Array(0), trust_this_device: false };
 }
 
 export const Auth2FA: MessageFns<Auth2FA> = {
@@ -3285,6 +3501,9 @@ export const Auth2FA: MessageFns<Auth2FA> = {
     }
     if (message.hwid.length !== 0) {
       writer.uint32(18).bytes(message.hwid);
+    }
+    if (message.trust_this_device !== false) {
+      writer.uint32(24).bool(message.trust_this_device);
     }
     return writer;
   },
@@ -3318,6 +3537,14 @@ export const Auth2FA: MessageFns<Auth2FA> = {
             message.hwid = reader.bytes();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.trust_this_device = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3334,6 +3561,7 @@ export const Auth2FA: MessageFns<Auth2FA> = {
     return {
       code: isSet(object.code) ? globalThis.String(object.code) : "",
       hwid: isSet(object.hwid) ? bytesFromBase64(object.hwid) : new Uint8Array(0),
+      trust_this_device: isSet(object.trust_this_device) ? globalThis.Boolean(object.trust_this_device) : false,
     };
   },
 
@@ -3345,6 +3573,9 @@ export const Auth2FA: MessageFns<Auth2FA> = {
     if (message.hwid.length !== 0) {
       obj.hwid = base64FromBytes(message.hwid);
     }
+    if (message.trust_this_device !== false) {
+      obj.trust_this_device = message.trust_this_device;
+    }
     return obj;
   },
 
@@ -3355,6 +3586,7 @@ export const Auth2FA: MessageFns<Auth2FA> = {
     const message = createBaseAuth2FA();
     message.code = object.code ?? "";
     message.hwid = object.hwid ?? new Uint8Array(0);
+    message.trust_this_device = object.trust_this_device ?? false;
     return message;
   },
 };
@@ -3427,13 +3659,19 @@ export const ChatMessage: MessageFns<ChatMessage> = {
 };
 
 function createBaseFeatures(): Features {
-  return { privacy_mode: false };
+  return { privacy_mode: false, terminal: false, port_forward_mux: false };
 }
 
 export const Features: MessageFns<Features> = {
   encode(message: Features, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.privacy_mode !== false) {
       writer.uint32(8).bool(message.privacy_mode);
+    }
+    if (message.terminal !== false) {
+      writer.uint32(16).bool(message.terminal);
+    }
+    if (message.port_forward_mux !== false) {
+      writer.uint32(24).bool(message.port_forward_mux);
     }
     return writer;
   },
@@ -3459,6 +3697,22 @@ export const Features: MessageFns<Features> = {
             message.privacy_mode = reader.bool();
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.terminal = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.port_forward_mux = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3472,13 +3726,23 @@ export const Features: MessageFns<Features> = {
   },
 
   fromJSON(object: any): Features {
-    return { privacy_mode: isSet(object.privacy_mode) ? globalThis.Boolean(object.privacy_mode) : false };
+    return {
+      privacy_mode: isSet(object.privacy_mode) ? globalThis.Boolean(object.privacy_mode) : false,
+      terminal: isSet(object.terminal) ? globalThis.Boolean(object.terminal) : false,
+      port_forward_mux: isSet(object.port_forward_mux) ? globalThis.Boolean(object.port_forward_mux) : false,
+    };
   },
 
   toJSON(message: Features): unknown {
     const obj: any = {};
     if (message.privacy_mode !== false) {
       obj.privacy_mode = message.privacy_mode;
+    }
+    if (message.terminal !== false) {
+      obj.terminal = message.terminal;
+    }
+    if (message.port_forward_mux !== false) {
+      obj.port_forward_mux = message.port_forward_mux;
     }
     return obj;
   },
@@ -3489,6 +3753,8 @@ export const Features: MessageFns<Features> = {
   fromPartial<I extends Exact<DeepPartial<Features>, I>>(object: I): Features {
     const message = createBaseFeatures();
     message.privacy_mode = object.privacy_mode ?? false;
+    message.terminal = object.terminal ?? false;
+    message.port_forward_mux = object.port_forward_mux ?? false;
     return message;
   },
 };
@@ -4115,7 +4381,11 @@ export const WindowsSession: MessageFns<WindowsSession> = {
 };
 
 function createBaseLoginResponse(): LoginResponse {
-  return { error: undefined, peer_info: undefined, enable_trusted_devices: false };
+  return {
+    enable_trusted_devices: false,
+    trusted_device_v2_supported: false,
+    trusted_device_v2_token: new Uint8Array(0),
+  };
 }
 
 export const LoginResponse: MessageFns<LoginResponse> = {
@@ -4128,6 +4398,12 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     }
     if (message.enable_trusted_devices !== false) {
       writer.uint32(24).bool(message.enable_trusted_devices);
+    }
+    if (message.trusted_device_v2_supported !== false) {
+      writer.uint32(32).bool(message.trusted_device_v2_supported);
+    }
+    if (message.trusted_device_v2_token.length !== 0) {
+      writer.uint32(42).bytes(message.trusted_device_v2_token);
     }
     return writer;
   },
@@ -4169,6 +4445,22 @@ export const LoginResponse: MessageFns<LoginResponse> = {
             message.enable_trusted_devices = reader.bool();
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.trusted_device_v2_supported = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.trusted_device_v2_token = reader.bytes();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4188,6 +4480,12 @@ export const LoginResponse: MessageFns<LoginResponse> = {
       enable_trusted_devices: isSet(object.enable_trusted_devices)
         ? globalThis.Boolean(object.enable_trusted_devices)
         : false,
+      trusted_device_v2_supported: isSet(object.trusted_device_v2_supported)
+        ? globalThis.Boolean(object.trusted_device_v2_supported)
+        : false,
+      trusted_device_v2_token: isSet(object.trusted_device_v2_token)
+        ? bytesFromBase64(object.trusted_device_v2_token)
+        : new Uint8Array(0),
     };
   },
 
@@ -4202,6 +4500,12 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     if (message.enable_trusted_devices !== false) {
       obj.enable_trusted_devices = message.enable_trusted_devices;
     }
+    if (message.trusted_device_v2_supported !== false) {
+      obj.trusted_device_v2_supported = message.trusted_device_v2_supported;
+    }
+    if (message.trusted_device_v2_token.length !== 0) {
+      obj.trusted_device_v2_token = base64FromBytes(message.trusted_device_v2_token);
+    }
     return obj;
   },
 
@@ -4215,6 +4519,8 @@ export const LoginResponse: MessageFns<LoginResponse> = {
       ? PeerInfo.fromPartial(object.peer_info)
       : undefined;
     message.enable_trusted_devices = object.enable_trusted_devices ?? false;
+    message.trusted_device_v2_supported = object.trusted_device_v2_supported ?? false;
+    message.trusted_device_v2_token = object.trusted_device_v2_token ?? new Uint8Array(0);
     return message;
   },
 };
@@ -4542,7 +4848,7 @@ export const TouchPanEnd: MessageFns<TouchPanEnd> = {
 };
 
 function createBaseTouchEvent(): TouchEvent {
-  return { scale_update: undefined, pan_start: undefined, pan_update: undefined, pan_end: undefined };
+  return {};
 }
 
 export const TouchEvent: MessageFns<TouchEvent> = {
@@ -4667,7 +4973,7 @@ export const TouchEvent: MessageFns<TouchEvent> = {
 };
 
 function createBasePointerDeviceEvent(): PointerDeviceEvent {
-  return { touch_event: undefined, modifiers: [] };
+  return { modifiers: [] };
 }
 
 export const PointerDeviceEvent: MessageFns<PointerDeviceEvent> = {
@@ -4903,17 +5209,7 @@ export const MouseEvent: MessageFns<MouseEvent> = {
 };
 
 function createBaseKeyEvent(): KeyEvent {
-  return {
-    down: false,
-    press: false,
-    control_key: undefined,
-    chr: undefined,
-    unicode: undefined,
-    seq: undefined,
-    win2win_hotkey: undefined,
-    modifiers: [],
-    mode: 0,
-  };
+  return { down: false, press: false, modifiers: [], mode: 0 };
 }
 
 export const KeyEvent: MessageFns<KeyEvent> = {
@@ -5126,12 +5422,12 @@ export const KeyEvent: MessageFns<KeyEvent> = {
 };
 
 function createBaseCursorData(): CursorData {
-  return { id: 0, hotx: 0, hoty: 0, width: 0, height: 0, colors: new Uint8Array(0) };
+  return { id: "0", hotx: 0, hoty: 0, width: 0, height: 0, colors: new Uint8Array(0) };
 }
 
 export const CursorData: MessageFns<CursorData> = {
   encode(message: CursorData, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.id !== 0) {
+    if (message.id !== "0") {
       writer.uint32(8).uint64(message.id);
     }
     if (message.hotx !== 0) {
@@ -5170,7 +5466,7 @@ export const CursorData: MessageFns<CursorData> = {
               break;
             }
 
-            message.id = longToNumber(reader.uint64());
+            message.id = reader.uint64().toString();
             continue;
           }
           case 2: {
@@ -5227,7 +5523,7 @@ export const CursorData: MessageFns<CursorData> = {
 
   fromJSON(object: any): CursorData {
     return {
-      id: isSet(object.id) ? globalThis.Number(object.id) : 0,
+      id: isSet(object.id) ? globalThis.String(object.id) : "0",
       hotx: isSet(object.hotx) ? globalThis.Number(object.hotx) : 0,
       hoty: isSet(object.hoty) ? globalThis.Number(object.hoty) : 0,
       width: isSet(object.width) ? globalThis.Number(object.width) : 0,
@@ -5238,8 +5534,8 @@ export const CursorData: MessageFns<CursorData> = {
 
   toJSON(message: CursorData): unknown {
     const obj: any = {};
-    if (message.id !== 0) {
-      obj.id = Math.round(message.id);
+    if (message.id !== "0") {
+      obj.id = globalThis.String(message.id);
     }
     if (message.hotx !== 0) {
       obj.hotx = Math.round(message.hotx);
@@ -5264,7 +5560,7 @@ export const CursorData: MessageFns<CursorData> = {
   },
   fromPartial<I extends Exact<DeepPartial<CursorData>, I>>(object: I): CursorData {
     const message = createBaseCursorData();
-    message.id = object.id ?? 0;
+    message.id = object.id ?? "0";
     message.hotx = object.hotx ?? 0;
     message.hoty = object.hoty ?? 0;
     message.width = object.width ?? 0;
@@ -6358,19 +6654,7 @@ export const FileRename: MessageFns<FileRename> = {
 };
 
 function createBaseFileAction(): FileAction {
-  return {
-    read_dir: undefined,
-    send: undefined,
-    receive: undefined,
-    create: undefined,
-    remove_dir: undefined,
-    remove_file: undefined,
-    all_files: undefined,
-    cancel: undefined,
-    send_confirm: undefined,
-    rename: undefined,
-    read_empty_dirs: undefined,
-  };
+  return {};
 }
 
 export const FileAction: MessageFns<FileAction> = {
@@ -6690,14 +6974,7 @@ export const FileTransferCancel: MessageFns<FileTransferCancel> = {
 };
 
 function createBaseFileResponse(): FileResponse {
-  return {
-    dir: undefined,
-    block: undefined,
-    error: undefined,
-    done: undefined,
-    digest: undefined,
-    empty_dirs: undefined,
-  };
+  return {};
 }
 
 export const FileResponse: MessageFns<FileResponse> = {
@@ -6856,7 +7133,16 @@ export const FileResponse: MessageFns<FileResponse> = {
 };
 
 function createBaseFileTransferDigest(): FileTransferDigest {
-  return { id: 0, file_num: 0, last_modified: 0, file_size: 0, is_upload: false, is_identical: false };
+  return {
+    id: 0,
+    file_num: 0,
+    last_modified: 0,
+    file_size: 0,
+    is_upload: false,
+    is_identical: false,
+    transferred_size: 0,
+    is_resume: false,
+  };
 }
 
 export const FileTransferDigest: MessageFns<FileTransferDigest> = {
@@ -6878,6 +7164,12 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
     }
     if (message.is_identical !== false) {
       writer.uint32(48).bool(message.is_identical);
+    }
+    if (message.transferred_size !== 0) {
+      writer.uint32(56).uint64(message.transferred_size);
+    }
+    if (message.is_resume !== false) {
+      writer.uint32(64).bool(message.is_resume);
     }
     return writer;
   },
@@ -6943,6 +7235,22 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
             message.is_identical = reader.bool();
             continue;
           }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.transferred_size = longToNumber(reader.uint64());
+            continue;
+          }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.is_resume = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -6963,6 +7271,8 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
       file_size: isSet(object.file_size) ? globalThis.Number(object.file_size) : 0,
       is_upload: isSet(object.is_upload) ? globalThis.Boolean(object.is_upload) : false,
       is_identical: isSet(object.is_identical) ? globalThis.Boolean(object.is_identical) : false,
+      transferred_size: isSet(object.transferred_size) ? globalThis.Number(object.transferred_size) : 0,
+      is_resume: isSet(object.is_resume) ? globalThis.Boolean(object.is_resume) : false,
     };
   },
 
@@ -6986,6 +7296,12 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
     if (message.is_identical !== false) {
       obj.is_identical = message.is_identical;
     }
+    if (message.transferred_size !== 0) {
+      obj.transferred_size = Math.round(message.transferred_size);
+    }
+    if (message.is_resume !== false) {
+      obj.is_resume = message.is_resume;
+    }
     return obj;
   },
 
@@ -7000,6 +7316,8 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
     message.file_size = object.file_size ?? 0;
     message.is_upload = object.is_upload ?? false;
     message.is_identical = object.is_identical ?? false;
+    message.transferred_size = object.transferred_size ?? 0;
+    message.is_resume = object.is_resume ?? false;
     return message;
   },
 };
@@ -7372,7 +7690,7 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
 };
 
 function createBaseFileTransferSendConfirmRequest(): FileTransferSendConfirmRequest {
-  return { id: 0, file_num: 0, skip: undefined, offset_blk: undefined };
+  return { id: 0, file_num: 0 };
 }
 
 export const FileTransferSendConfirmRequest: MessageFns<FileTransferSendConfirmRequest> = {
@@ -8773,17 +9091,162 @@ export const CliprdrTryEmpty: MessageFns<CliprdrTryEmpty> = {
   },
 };
 
+function createBaseCliprdrFile(): CliprdrFile {
+  return { name: "", size: 0 };
+}
+
+export const CliprdrFile: MessageFns<CliprdrFile> = {
+  encode(message: CliprdrFile, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.size !== 0) {
+      writer.uint32(16).uint64(message.size);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CliprdrFile {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCliprdrFile();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.size = longToNumber(reader.uint64());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): CliprdrFile {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      size: isSet(object.size) ? globalThis.Number(object.size) : 0,
+    };
+  },
+
+  toJSON(message: CliprdrFile): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.size !== 0) {
+      obj.size = Math.round(message.size);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CliprdrFile>, I>>(base?: I): CliprdrFile {
+    return CliprdrFile.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CliprdrFile>, I>>(object: I): CliprdrFile {
+    const message = createBaseCliprdrFile();
+    message.name = object.name ?? "";
+    message.size = object.size ?? 0;
+    return message;
+  },
+};
+
+function createBaseCliprdrFiles(): CliprdrFiles {
+  return { files: [] };
+}
+
+export const CliprdrFiles: MessageFns<CliprdrFiles> = {
+  encode(message: CliprdrFiles, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.files) {
+      CliprdrFile.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CliprdrFiles {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCliprdrFiles();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.files.push(CliprdrFile.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): CliprdrFiles {
+    return {
+      files: globalThis.Array.isArray(object?.files) ? object.files.map((e: any) => CliprdrFile.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: CliprdrFiles): unknown {
+    const obj: any = {};
+    if (message.files?.length) {
+      obj.files = message.files.map((e) => CliprdrFile.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CliprdrFiles>, I>>(base?: I): CliprdrFiles {
+    return CliprdrFiles.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CliprdrFiles>, I>>(object: I): CliprdrFiles {
+    const message = createBaseCliprdrFiles();
+    message.files = object.files?.map((e) => CliprdrFile.fromPartial(e)) || [];
+    return message;
+  },
+};
+
 function createBaseCliprdr(): Cliprdr {
-  return {
-    ready: undefined,
-    format_list: undefined,
-    format_list_response: undefined,
-    format_data_request: undefined,
-    format_data_response: undefined,
-    file_contents_request: undefined,
-    file_contents_response: undefined,
-    try_empty: undefined,
-  };
+  return {};
 }
 
 export const Cliprdr: MessageFns<Cliprdr> = {
@@ -8811,6 +9274,9 @@ export const Cliprdr: MessageFns<Cliprdr> = {
     }
     if (message.try_empty !== undefined) {
       CliprdrTryEmpty.encode(message.try_empty, writer.uint32(66).fork()).join();
+    }
+    if (message.files !== undefined) {
+      CliprdrFiles.encode(message.files, writer.uint32(74).fork()).join();
     }
     return writer;
   },
@@ -8892,6 +9358,14 @@ export const Cliprdr: MessageFns<Cliprdr> = {
             message.try_empty = CliprdrTryEmpty.decode(reader, reader.uint32());
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.files = CliprdrFiles.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8924,6 +9398,7 @@ export const Cliprdr: MessageFns<Cliprdr> = {
         ? CliprdrFileContentsResponse.fromJSON(object.file_contents_response)
         : undefined,
       try_empty: isSet(object.try_empty) ? CliprdrTryEmpty.fromJSON(object.try_empty) : undefined,
+      files: isSet(object.files) ? CliprdrFiles.fromJSON(object.files) : undefined,
     };
   },
 
@@ -8952,6 +9427,9 @@ export const Cliprdr: MessageFns<Cliprdr> = {
     }
     if (message.try_empty !== undefined) {
       obj.try_empty = CliprdrTryEmpty.toJSON(message.try_empty);
+    }
+    if (message.files !== undefined) {
+      obj.files = CliprdrFiles.toJSON(message.files);
     }
     return obj;
   },
@@ -8986,6 +9464,9 @@ export const Cliprdr: MessageFns<Cliprdr> = {
         : undefined;
     message.try_empty = (object.try_empty !== undefined && object.try_empty !== null)
       ? CliprdrTryEmpty.fromPartial(object.try_empty)
+      : undefined;
+    message.files = (object.files !== undefined && object.files !== null)
+      ? CliprdrFiles.fromPartial(object.files)
       : undefined;
     return message;
   },
@@ -10037,6 +10518,8 @@ function createBaseOptionMessage(): OptionMessage {
     follow_remote_cursor: 0,
     follow_remote_window: 0,
     disable_camera: 0,
+    terminal_persistent: 0,
+    show_my_cursor: 0,
   };
 }
 
@@ -10086,6 +10569,12 @@ export const OptionMessage: MessageFns<OptionMessage> = {
     }
     if (message.disable_camera !== 0) {
       writer.uint32(136).int32(message.disable_camera);
+    }
+    if (message.terminal_persistent !== 0) {
+      writer.uint32(144).int32(message.terminal_persistent);
+    }
+    if (message.show_my_cursor !== 0) {
+      writer.uint32(152).int32(message.show_my_cursor);
     }
     return writer;
   },
@@ -10223,6 +10712,22 @@ export const OptionMessage: MessageFns<OptionMessage> = {
             message.disable_camera = reader.int32() as any;
             continue;
           }
+          case 18: {
+            if (tag !== 144) {
+              break;
+            }
+
+            message.terminal_persistent = reader.int32() as any;
+            continue;
+          }
+          case 19: {
+            if (tag !== 152) {
+              break;
+            }
+
+            message.show_my_cursor = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -10266,6 +10771,10 @@ export const OptionMessage: MessageFns<OptionMessage> = {
         ? optionMessage_BoolOptionFromJSON(object.follow_remote_window)
         : 0,
       disable_camera: isSet(object.disable_camera) ? optionMessage_BoolOptionFromJSON(object.disable_camera) : 0,
+      terminal_persistent: isSet(object.terminal_persistent)
+        ? optionMessage_BoolOptionFromJSON(object.terminal_persistent)
+        : 0,
+      show_my_cursor: isSet(object.show_my_cursor) ? optionMessage_BoolOptionFromJSON(object.show_my_cursor) : 0,
     };
   },
 
@@ -10316,6 +10825,12 @@ export const OptionMessage: MessageFns<OptionMessage> = {
     if (message.disable_camera !== 0) {
       obj.disable_camera = optionMessage_BoolOptionToJSON(message.disable_camera);
     }
+    if (message.terminal_persistent !== 0) {
+      obj.terminal_persistent = optionMessage_BoolOptionToJSON(message.terminal_persistent);
+    }
+    if (message.show_my_cursor !== 0) {
+      obj.show_my_cursor = optionMessage_BoolOptionToJSON(message.show_my_cursor);
+    }
     return obj;
   },
 
@@ -10341,6 +10856,8 @@ export const OptionMessage: MessageFns<OptionMessage> = {
     message.follow_remote_cursor = object.follow_remote_cursor ?? 0;
     message.follow_remote_window = object.follow_remote_window ?? 0;
     message.disable_camera = object.disable_camera ?? 0;
+    message.terminal_persistent = object.terminal_persistent ?? 0;
+    message.show_my_cursor = object.show_my_cursor ?? 0;
     return message;
   },
 };
@@ -10463,7 +10980,7 @@ export const TestDelay: MessageFns<TestDelay> = {
 };
 
 function createBasePublicKey(): PublicKey {
-  return { asymmetric_value: new Uint8Array(0), symmetric_value: new Uint8Array(0) };
+  return { asymmetric_value: new Uint8Array(0), symmetric_value: new Uint8Array(0), kx_version: 0 };
 }
 
 export const PublicKey: MessageFns<PublicKey> = {
@@ -10473,6 +10990,9 @@ export const PublicKey: MessageFns<PublicKey> = {
     }
     if (message.symmetric_value.length !== 0) {
       writer.uint32(18).bytes(message.symmetric_value);
+    }
+    if (message.kx_version !== 0) {
+      writer.uint32(24).uint32(message.kx_version);
     }
     return writer;
   },
@@ -10506,6 +11026,14 @@ export const PublicKey: MessageFns<PublicKey> = {
             message.symmetric_value = reader.bytes();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.kx_version = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -10522,6 +11050,7 @@ export const PublicKey: MessageFns<PublicKey> = {
     return {
       asymmetric_value: isSet(object.asymmetric_value) ? bytesFromBase64(object.asymmetric_value) : new Uint8Array(0),
       symmetric_value: isSet(object.symmetric_value) ? bytesFromBase64(object.symmetric_value) : new Uint8Array(0),
+      kx_version: isSet(object.kx_version) ? globalThis.Number(object.kx_version) : 0,
     };
   },
 
@@ -10533,6 +11062,9 @@ export const PublicKey: MessageFns<PublicKey> = {
     if (message.symmetric_value.length !== 0) {
       obj.symmetric_value = base64FromBytes(message.symmetric_value);
     }
+    if (message.kx_version !== 0) {
+      obj.kx_version = Math.round(message.kx_version);
+    }
     return obj;
   },
 
@@ -10543,6 +11075,7 @@ export const PublicKey: MessageFns<PublicKey> = {
     const message = createBasePublicKey();
     message.asymmetric_value = object.asymmetric_value ?? new Uint8Array(0);
     message.symmetric_value = object.symmetric_value ?? new Uint8Array(0);
+    message.kx_version = object.kx_version ?? 0;
     return message;
   },
 };
@@ -10884,7 +11417,7 @@ export const MessageBox: MessageFns<MessageBox> = {
 };
 
 function createBaseBackNotification(): BackNotification {
-  return { privacy_mode_state: undefined, block_input_state: undefined, details: "", impl_key: "" };
+  return { details: "", impl_key: "" };
 }
 
 export const BackNotification: MessageFns<BackNotification> = {
@@ -11090,7 +11623,7 @@ export const ElevationRequestWithLogon: MessageFns<ElevationRequestWithLogon> = 
 };
 
 function createBaseElevationRequest(): ElevationRequest {
-  return { direct: undefined, logon: undefined };
+  return {};
 }
 
 export const ElevationRequest: MessageFns<ElevationRequest> = {
@@ -11721,41 +12254,7 @@ export const MessageQuery: MessageFns<MessageQuery> = {
 };
 
 function createBaseMisc(): Misc {
-  return {
-    chat_message: undefined,
-    switch_display: undefined,
-    permission_info: undefined,
-    option: undefined,
-    audio_format: undefined,
-    close_reason: undefined,
-    refresh_video: undefined,
-    video_received: undefined,
-    back_notification: undefined,
-    restart_remote_device: undefined,
-    uac: undefined,
-    foreground_window_elevated: undefined,
-    stop_service: undefined,
-    elevation_request: undefined,
-    elevation_response: undefined,
-    portable_service_running: undefined,
-    switch_sides_request: undefined,
-    switch_back: undefined,
-    change_resolution: undefined,
-    plugin_request: undefined,
-    plugin_failure: undefined,
-    full_speed_fps: undefined,
-    auto_adjust_fps: undefined,
-    client_record_status: undefined,
-    capture_displays: undefined,
-    refresh_video_display: undefined,
-    toggle_virtual_display: undefined,
-    toggle_privacy_mode: undefined,
-    supported_encoding: undefined,
-    selected_sid: undefined,
-    change_display_resolution: undefined,
-    message_query: undefined,
-    follow_current_display: undefined,
-  };
+  return {};
 }
 
 export const Misc: MessageFns<Misc> = {
@@ -11858,6 +12357,9 @@ export const Misc: MessageFns<Misc> = {
     }
     if (message.follow_current_display !== undefined) {
       writer.uint32(304).int32(message.follow_current_display);
+    }
+    if (message.request_cursor_data !== undefined) {
+      writer.uint32(312).uint64(message.request_cursor_data);
     }
     return writer;
   },
@@ -12139,6 +12641,14 @@ export const Misc: MessageFns<Misc> = {
             message.follow_current_display = reader.int32();
             continue;
           }
+          case 39: {
+            if (tag !== 312) {
+              break;
+            }
+
+            message.request_cursor_data = longToNumber(reader.uint64());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -12211,6 +12721,9 @@ export const Misc: MessageFns<Misc> = {
       message_query: isSet(object.message_query) ? MessageQuery.fromJSON(object.message_query) : undefined,
       follow_current_display: isSet(object.follow_current_display)
         ? globalThis.Number(object.follow_current_display)
+        : undefined,
+      request_cursor_data: isSet(object.request_cursor_data)
+        ? globalThis.Number(object.request_cursor_data)
         : undefined,
     };
   },
@@ -12316,6 +12829,9 @@ export const Misc: MessageFns<Misc> = {
     if (message.follow_current_display !== undefined) {
       obj.follow_current_display = Math.round(message.follow_current_display);
     }
+    if (message.request_cursor_data !== undefined) {
+      obj.request_cursor_data = Math.round(message.request_cursor_data);
+    }
     return obj;
   },
 
@@ -12395,6 +12911,7 @@ export const Misc: MessageFns<Misc> = {
       ? MessageQuery.fromPartial(object.message_query)
       : undefined;
     message.follow_current_display = object.follow_current_display ?? undefined;
+    message.request_cursor_data = object.request_cursor_data ?? undefined;
     return message;
   },
 };
@@ -12771,37 +13288,1603 @@ export const ScreenshotResponse: MessageFns<ScreenshotResponse> = {
   },
 };
 
-function createBaseMessage(): Message {
+function createBaseOpenTerminal(): OpenTerminal {
+  return { terminal_id: 0, rows: 0, cols: 0 };
+}
+
+export const OpenTerminal: MessageFns<OpenTerminal> = {
+  encode(message: OpenTerminal, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.terminal_id !== 0) {
+      writer.uint32(8).int32(message.terminal_id);
+    }
+    if (message.rows !== 0) {
+      writer.uint32(16).uint32(message.rows);
+    }
+    if (message.cols !== 0) {
+      writer.uint32(24).uint32(message.cols);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OpenTerminal {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOpenTerminal();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.terminal_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.rows = reader.uint32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.cols = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): OpenTerminal {
+    return {
+      terminal_id: isSet(object.terminal_id) ? globalThis.Number(object.terminal_id) : 0,
+      rows: isSet(object.rows) ? globalThis.Number(object.rows) : 0,
+      cols: isSet(object.cols) ? globalThis.Number(object.cols) : 0,
+    };
+  },
+
+  toJSON(message: OpenTerminal): unknown {
+    const obj: any = {};
+    if (message.terminal_id !== 0) {
+      obj.terminal_id = Math.round(message.terminal_id);
+    }
+    if (message.rows !== 0) {
+      obj.rows = Math.round(message.rows);
+    }
+    if (message.cols !== 0) {
+      obj.cols = Math.round(message.cols);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<OpenTerminal>, I>>(base?: I): OpenTerminal {
+    return OpenTerminal.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OpenTerminal>, I>>(object: I): OpenTerminal {
+    const message = createBaseOpenTerminal();
+    message.terminal_id = object.terminal_id ?? 0;
+    message.rows = object.rows ?? 0;
+    message.cols = object.cols ?? 0;
+    return message;
+  },
+};
+
+function createBaseResizeTerminal(): ResizeTerminal {
+  return { terminal_id: 0, rows: 0, cols: 0 };
+}
+
+export const ResizeTerminal: MessageFns<ResizeTerminal> = {
+  encode(message: ResizeTerminal, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.terminal_id !== 0) {
+      writer.uint32(8).int32(message.terminal_id);
+    }
+    if (message.rows !== 0) {
+      writer.uint32(16).uint32(message.rows);
+    }
+    if (message.cols !== 0) {
+      writer.uint32(24).uint32(message.cols);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ResizeTerminal {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseResizeTerminal();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.terminal_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.rows = reader.uint32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.cols = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ResizeTerminal {
+    return {
+      terminal_id: isSet(object.terminal_id) ? globalThis.Number(object.terminal_id) : 0,
+      rows: isSet(object.rows) ? globalThis.Number(object.rows) : 0,
+      cols: isSet(object.cols) ? globalThis.Number(object.cols) : 0,
+    };
+  },
+
+  toJSON(message: ResizeTerminal): unknown {
+    const obj: any = {};
+    if (message.terminal_id !== 0) {
+      obj.terminal_id = Math.round(message.terminal_id);
+    }
+    if (message.rows !== 0) {
+      obj.rows = Math.round(message.rows);
+    }
+    if (message.cols !== 0) {
+      obj.cols = Math.round(message.cols);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ResizeTerminal>, I>>(base?: I): ResizeTerminal {
+    return ResizeTerminal.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ResizeTerminal>, I>>(object: I): ResizeTerminal {
+    const message = createBaseResizeTerminal();
+    message.terminal_id = object.terminal_id ?? 0;
+    message.rows = object.rows ?? 0;
+    message.cols = object.cols ?? 0;
+    return message;
+  },
+};
+
+function createBaseTerminalData(): TerminalData {
+  return { terminal_id: 0, data: new Uint8Array(0), compressed: false };
+}
+
+export const TerminalData: MessageFns<TerminalData> = {
+  encode(message: TerminalData, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.terminal_id !== 0) {
+      writer.uint32(8).int32(message.terminal_id);
+    }
+    if (message.data.length !== 0) {
+      writer.uint32(18).bytes(message.data);
+    }
+    if (message.compressed !== false) {
+      writer.uint32(24).bool(message.compressed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TerminalData {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTerminalData();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.terminal_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.data = reader.bytes();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.compressed = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TerminalData {
+    return {
+      terminal_id: isSet(object.terminal_id) ? globalThis.Number(object.terminal_id) : 0,
+      data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0),
+      compressed: isSet(object.compressed) ? globalThis.Boolean(object.compressed) : false,
+    };
+  },
+
+  toJSON(message: TerminalData): unknown {
+    const obj: any = {};
+    if (message.terminal_id !== 0) {
+      obj.terminal_id = Math.round(message.terminal_id);
+    }
+    if (message.data.length !== 0) {
+      obj.data = base64FromBytes(message.data);
+    }
+    if (message.compressed !== false) {
+      obj.compressed = message.compressed;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TerminalData>, I>>(base?: I): TerminalData {
+    return TerminalData.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TerminalData>, I>>(object: I): TerminalData {
+    const message = createBaseTerminalData();
+    message.terminal_id = object.terminal_id ?? 0;
+    message.data = object.data ?? new Uint8Array(0);
+    message.compressed = object.compressed ?? false;
+    return message;
+  },
+};
+
+function createBaseCloseTerminal(): CloseTerminal {
+  return { terminal_id: 0 };
+}
+
+export const CloseTerminal: MessageFns<CloseTerminal> = {
+  encode(message: CloseTerminal, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.terminal_id !== 0) {
+      writer.uint32(8).int32(message.terminal_id);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CloseTerminal {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCloseTerminal();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.terminal_id = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): CloseTerminal {
+    return { terminal_id: isSet(object.terminal_id) ? globalThis.Number(object.terminal_id) : 0 };
+  },
+
+  toJSON(message: CloseTerminal): unknown {
+    const obj: any = {};
+    if (message.terminal_id !== 0) {
+      obj.terminal_id = Math.round(message.terminal_id);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CloseTerminal>, I>>(base?: I): CloseTerminal {
+    return CloseTerminal.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CloseTerminal>, I>>(object: I): CloseTerminal {
+    const message = createBaseCloseTerminal();
+    message.terminal_id = object.terminal_id ?? 0;
+    return message;
+  },
+};
+
+function createBaseTerminalAction(): TerminalAction {
+  return {};
+}
+
+export const TerminalAction: MessageFns<TerminalAction> = {
+  encode(message: TerminalAction, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.open !== undefined) {
+      OpenTerminal.encode(message.open, writer.uint32(10).fork()).join();
+    }
+    if (message.data !== undefined) {
+      TerminalData.encode(message.data, writer.uint32(18).fork()).join();
+    }
+    if (message.resize !== undefined) {
+      ResizeTerminal.encode(message.resize, writer.uint32(26).fork()).join();
+    }
+    if (message.close !== undefined) {
+      CloseTerminal.encode(message.close, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TerminalAction {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTerminalAction();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.open = OpenTerminal.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.data = TerminalData.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.resize = ResizeTerminal.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.close = CloseTerminal.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TerminalAction {
+    return {
+      open: isSet(object.open) ? OpenTerminal.fromJSON(object.open) : undefined,
+      data: isSet(object.data) ? TerminalData.fromJSON(object.data) : undefined,
+      resize: isSet(object.resize) ? ResizeTerminal.fromJSON(object.resize) : undefined,
+      close: isSet(object.close) ? CloseTerminal.fromJSON(object.close) : undefined,
+    };
+  },
+
+  toJSON(message: TerminalAction): unknown {
+    const obj: any = {};
+    if (message.open !== undefined) {
+      obj.open = OpenTerminal.toJSON(message.open);
+    }
+    if (message.data !== undefined) {
+      obj.data = TerminalData.toJSON(message.data);
+    }
+    if (message.resize !== undefined) {
+      obj.resize = ResizeTerminal.toJSON(message.resize);
+    }
+    if (message.close !== undefined) {
+      obj.close = CloseTerminal.toJSON(message.close);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TerminalAction>, I>>(base?: I): TerminalAction {
+    return TerminalAction.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TerminalAction>, I>>(object: I): TerminalAction {
+    const message = createBaseTerminalAction();
+    message.open = (object.open !== undefined && object.open !== null)
+      ? OpenTerminal.fromPartial(object.open)
+      : undefined;
+    message.data = (object.data !== undefined && object.data !== null)
+      ? TerminalData.fromPartial(object.data)
+      : undefined;
+    message.resize = (object.resize !== undefined && object.resize !== null)
+      ? ResizeTerminal.fromPartial(object.resize)
+      : undefined;
+    message.close = (object.close !== undefined && object.close !== null)
+      ? CloseTerminal.fromPartial(object.close)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseTerminalOpened(): TerminalOpened {
   return {
-    signed_id: undefined,
-    public_key: undefined,
-    test_delay: undefined,
-    video_frame: undefined,
-    login_request: undefined,
-    login_response: undefined,
-    hash: undefined,
-    mouse_event: undefined,
-    audio_frame: undefined,
-    cursor_data: undefined,
-    cursor_position: undefined,
-    cursor_id: undefined,
-    key_event: undefined,
-    clipboard: undefined,
-    file_action: undefined,
-    file_response: undefined,
-    misc: undefined,
-    cliprdr: undefined,
-    message_box: undefined,
-    switch_sides_response: undefined,
-    voice_call_request: undefined,
-    voice_call_response: undefined,
-    peer_info: undefined,
-    pointer_device_event: undefined,
-    auth_2fa: undefined,
-    multi_clipboards: undefined,
-    screenshot_request: undefined,
-    screenshot_response: undefined,
+    terminal_id: 0,
+    success: false,
+    message: "",
+    pid: 0,
+    service_id: "",
+    persistent_sessions: [],
+    replay_terminal_output: false,
   };
+}
+
+export const TerminalOpened: MessageFns<TerminalOpened> = {
+  encode(message: TerminalOpened, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.terminal_id !== 0) {
+      writer.uint32(8).int32(message.terminal_id);
+    }
+    if (message.success !== false) {
+      writer.uint32(16).bool(message.success);
+    }
+    if (message.message !== "") {
+      writer.uint32(26).string(message.message);
+    }
+    if (message.pid !== 0) {
+      writer.uint32(32).uint32(message.pid);
+    }
+    if (message.service_id !== "") {
+      writer.uint32(42).string(message.service_id);
+    }
+    if (message.persistent_sessions.length !== 0) {
+      writer.uint32(50).fork();
+      for (const v of message.persistent_sessions) {
+        writer.int32(v);
+      }
+      writer.join();
+    }
+    if (message.replay_terminal_output !== false) {
+      writer.uint32(56).bool(message.replay_terminal_output);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TerminalOpened {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTerminalOpened();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.terminal_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.success = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.message = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.pid = reader.uint32();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.service_id = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag === 48) {
+              message.persistent_sessions.push(reader.int32());
+
+              continue;
+            }
+
+            if (tag === 50) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.persistent_sessions.push(reader.int32());
+              }
+
+              continue;
+            }
+
+            break;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.replay_terminal_output = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TerminalOpened {
+    return {
+      terminal_id: isSet(object.terminal_id) ? globalThis.Number(object.terminal_id) : 0,
+      success: isSet(object.success) ? globalThis.Boolean(object.success) : false,
+      message: isSet(object.message) ? globalThis.String(object.message) : "",
+      pid: isSet(object.pid) ? globalThis.Number(object.pid) : 0,
+      service_id: isSet(object.service_id) ? globalThis.String(object.service_id) : "",
+      persistent_sessions: globalThis.Array.isArray(object?.persistent_sessions)
+        ? object.persistent_sessions.map((e: any) => globalThis.Number(e))
+        : [],
+      replay_terminal_output: isSet(object.replay_terminal_output)
+        ? globalThis.Boolean(object.replay_terminal_output)
+        : false,
+    };
+  },
+
+  toJSON(message: TerminalOpened): unknown {
+    const obj: any = {};
+    if (message.terminal_id !== 0) {
+      obj.terminal_id = Math.round(message.terminal_id);
+    }
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    if (message.message !== "") {
+      obj.message = message.message;
+    }
+    if (message.pid !== 0) {
+      obj.pid = Math.round(message.pid);
+    }
+    if (message.service_id !== "") {
+      obj.service_id = message.service_id;
+    }
+    if (message.persistent_sessions?.length) {
+      obj.persistent_sessions = message.persistent_sessions.map((e) => Math.round(e));
+    }
+    if (message.replay_terminal_output !== false) {
+      obj.replay_terminal_output = message.replay_terminal_output;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TerminalOpened>, I>>(base?: I): TerminalOpened {
+    return TerminalOpened.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TerminalOpened>, I>>(object: I): TerminalOpened {
+    const message = createBaseTerminalOpened();
+    message.terminal_id = object.terminal_id ?? 0;
+    message.success = object.success ?? false;
+    message.message = object.message ?? "";
+    message.pid = object.pid ?? 0;
+    message.service_id = object.service_id ?? "";
+    message.persistent_sessions = object.persistent_sessions?.map((e) => e) || [];
+    message.replay_terminal_output = object.replay_terminal_output ?? false;
+    return message;
+  },
+};
+
+function createBaseTerminalClosed(): TerminalClosed {
+  return { terminal_id: 0, exit_code: 0 };
+}
+
+export const TerminalClosed: MessageFns<TerminalClosed> = {
+  encode(message: TerminalClosed, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.terminal_id !== 0) {
+      writer.uint32(8).int32(message.terminal_id);
+    }
+    if (message.exit_code !== 0) {
+      writer.uint32(16).int32(message.exit_code);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TerminalClosed {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTerminalClosed();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.terminal_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.exit_code = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TerminalClosed {
+    return {
+      terminal_id: isSet(object.terminal_id) ? globalThis.Number(object.terminal_id) : 0,
+      exit_code: isSet(object.exit_code) ? globalThis.Number(object.exit_code) : 0,
+    };
+  },
+
+  toJSON(message: TerminalClosed): unknown {
+    const obj: any = {};
+    if (message.terminal_id !== 0) {
+      obj.terminal_id = Math.round(message.terminal_id);
+    }
+    if (message.exit_code !== 0) {
+      obj.exit_code = Math.round(message.exit_code);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TerminalClosed>, I>>(base?: I): TerminalClosed {
+    return TerminalClosed.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TerminalClosed>, I>>(object: I): TerminalClosed {
+    const message = createBaseTerminalClosed();
+    message.terminal_id = object.terminal_id ?? 0;
+    message.exit_code = object.exit_code ?? 0;
+    return message;
+  },
+};
+
+function createBaseTerminalError(): TerminalError {
+  return { terminal_id: 0, message: "" };
+}
+
+export const TerminalError: MessageFns<TerminalError> = {
+  encode(message: TerminalError, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.terminal_id !== 0) {
+      writer.uint32(8).int32(message.terminal_id);
+    }
+    if (message.message !== "") {
+      writer.uint32(18).string(message.message);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TerminalError {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTerminalError();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.terminal_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.message = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TerminalError {
+    return {
+      terminal_id: isSet(object.terminal_id) ? globalThis.Number(object.terminal_id) : 0,
+      message: isSet(object.message) ? globalThis.String(object.message) : "",
+    };
+  },
+
+  toJSON(message: TerminalError): unknown {
+    const obj: any = {};
+    if (message.terminal_id !== 0) {
+      obj.terminal_id = Math.round(message.terminal_id);
+    }
+    if (message.message !== "") {
+      obj.message = message.message;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TerminalError>, I>>(base?: I): TerminalError {
+    return TerminalError.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TerminalError>, I>>(object: I): TerminalError {
+    const message = createBaseTerminalError();
+    message.terminal_id = object.terminal_id ?? 0;
+    message.message = object.message ?? "";
+    return message;
+  },
+};
+
+function createBaseTerminalResponse(): TerminalResponse {
+  return {};
+}
+
+export const TerminalResponse: MessageFns<TerminalResponse> = {
+  encode(message: TerminalResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.opened !== undefined) {
+      TerminalOpened.encode(message.opened, writer.uint32(10).fork()).join();
+    }
+    if (message.data !== undefined) {
+      TerminalData.encode(message.data, writer.uint32(18).fork()).join();
+    }
+    if (message.closed !== undefined) {
+      TerminalClosed.encode(message.closed, writer.uint32(26).fork()).join();
+    }
+    if (message.error !== undefined) {
+      TerminalError.encode(message.error, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TerminalResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTerminalResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.opened = TerminalOpened.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.data = TerminalData.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.closed = TerminalClosed.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.error = TerminalError.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): TerminalResponse {
+    return {
+      opened: isSet(object.opened) ? TerminalOpened.fromJSON(object.opened) : undefined,
+      data: isSet(object.data) ? TerminalData.fromJSON(object.data) : undefined,
+      closed: isSet(object.closed) ? TerminalClosed.fromJSON(object.closed) : undefined,
+      error: isSet(object.error) ? TerminalError.fromJSON(object.error) : undefined,
+    };
+  },
+
+  toJSON(message: TerminalResponse): unknown {
+    const obj: any = {};
+    if (message.opened !== undefined) {
+      obj.opened = TerminalOpened.toJSON(message.opened);
+    }
+    if (message.data !== undefined) {
+      obj.data = TerminalData.toJSON(message.data);
+    }
+    if (message.closed !== undefined) {
+      obj.closed = TerminalClosed.toJSON(message.closed);
+    }
+    if (message.error !== undefined) {
+      obj.error = TerminalError.toJSON(message.error);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TerminalResponse>, I>>(base?: I): TerminalResponse {
+    return TerminalResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TerminalResponse>, I>>(object: I): TerminalResponse {
+    const message = createBaseTerminalResponse();
+    message.opened = (object.opened !== undefined && object.opened !== null)
+      ? TerminalOpened.fromPartial(object.opened)
+      : undefined;
+    message.data = (object.data !== undefined && object.data !== null)
+      ? TerminalData.fromPartial(object.data)
+      : undefined;
+    message.closed = (object.closed !== undefined && object.closed !== null)
+      ? TerminalClosed.fromPartial(object.closed)
+      : undefined;
+    message.error = (object.error !== undefined && object.error !== null)
+      ? TerminalError.fromPartial(object.error)
+      : undefined;
+    return message;
+  },
+};
+
+function createBasePortForwardOpen(): PortForwardOpen {
+  return { channel_id: 0, host: "", port: 0, window: 0 };
+}
+
+export const PortForwardOpen: MessageFns<PortForwardOpen> = {
+  encode(message: PortForwardOpen, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.channel_id !== 0) {
+      writer.uint32(8).int32(message.channel_id);
+    }
+    if (message.host !== "") {
+      writer.uint32(18).string(message.host);
+    }
+    if (message.port !== 0) {
+      writer.uint32(24).int32(message.port);
+    }
+    if (message.window !== 0) {
+      writer.uint32(32).uint32(message.window);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortForwardOpen {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePortForwardOpen();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.channel_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.host = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.port = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.window = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PortForwardOpen {
+    return {
+      channel_id: isSet(object.channel_id) ? globalThis.Number(object.channel_id) : 0,
+      host: isSet(object.host) ? globalThis.String(object.host) : "",
+      port: isSet(object.port) ? globalThis.Number(object.port) : 0,
+      window: isSet(object.window) ? globalThis.Number(object.window) : 0,
+    };
+  },
+
+  toJSON(message: PortForwardOpen): unknown {
+    const obj: any = {};
+    if (message.channel_id !== 0) {
+      obj.channel_id = Math.round(message.channel_id);
+    }
+    if (message.host !== "") {
+      obj.host = message.host;
+    }
+    if (message.port !== 0) {
+      obj.port = Math.round(message.port);
+    }
+    if (message.window !== 0) {
+      obj.window = Math.round(message.window);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortForwardOpen>, I>>(base?: I): PortForwardOpen {
+    return PortForwardOpen.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortForwardOpen>, I>>(object: I): PortForwardOpen {
+    const message = createBasePortForwardOpen();
+    message.channel_id = object.channel_id ?? 0;
+    message.host = object.host ?? "";
+    message.port = object.port ?? 0;
+    message.window = object.window ?? 0;
+    return message;
+  },
+};
+
+function createBasePortForwardOpened(): PortForwardOpened {
+  return { channel_id: 0, success: false, message: "", window: 0 };
+}
+
+export const PortForwardOpened: MessageFns<PortForwardOpened> = {
+  encode(message: PortForwardOpened, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.channel_id !== 0) {
+      writer.uint32(8).int32(message.channel_id);
+    }
+    if (message.success !== false) {
+      writer.uint32(16).bool(message.success);
+    }
+    if (message.message !== "") {
+      writer.uint32(26).string(message.message);
+    }
+    if (message.window !== 0) {
+      writer.uint32(32).uint32(message.window);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortForwardOpened {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePortForwardOpened();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.channel_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.success = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.message = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.window = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PortForwardOpened {
+    return {
+      channel_id: isSet(object.channel_id) ? globalThis.Number(object.channel_id) : 0,
+      success: isSet(object.success) ? globalThis.Boolean(object.success) : false,
+      message: isSet(object.message) ? globalThis.String(object.message) : "",
+      window: isSet(object.window) ? globalThis.Number(object.window) : 0,
+    };
+  },
+
+  toJSON(message: PortForwardOpened): unknown {
+    const obj: any = {};
+    if (message.channel_id !== 0) {
+      obj.channel_id = Math.round(message.channel_id);
+    }
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    if (message.message !== "") {
+      obj.message = message.message;
+    }
+    if (message.window !== 0) {
+      obj.window = Math.round(message.window);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortForwardOpened>, I>>(base?: I): PortForwardOpened {
+    return PortForwardOpened.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortForwardOpened>, I>>(object: I): PortForwardOpened {
+    const message = createBasePortForwardOpened();
+    message.channel_id = object.channel_id ?? 0;
+    message.success = object.success ?? false;
+    message.message = object.message ?? "";
+    message.window = object.window ?? 0;
+    return message;
+  },
+};
+
+function createBasePortForwardData(): PortForwardData {
+  return { channel_id: 0, data: new Uint8Array(0) };
+}
+
+export const PortForwardData: MessageFns<PortForwardData> = {
+  encode(message: PortForwardData, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.channel_id !== 0) {
+      writer.uint32(8).int32(message.channel_id);
+    }
+    if (message.data.length !== 0) {
+      writer.uint32(18).bytes(message.data);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortForwardData {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePortForwardData();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.channel_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.data = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PortForwardData {
+    return {
+      channel_id: isSet(object.channel_id) ? globalThis.Number(object.channel_id) : 0,
+      data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0),
+    };
+  },
+
+  toJSON(message: PortForwardData): unknown {
+    const obj: any = {};
+    if (message.channel_id !== 0) {
+      obj.channel_id = Math.round(message.channel_id);
+    }
+    if (message.data.length !== 0) {
+      obj.data = base64FromBytes(message.data);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortForwardData>, I>>(base?: I): PortForwardData {
+    return PortForwardData.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortForwardData>, I>>(object: I): PortForwardData {
+    const message = createBasePortForwardData();
+    message.channel_id = object.channel_id ?? 0;
+    message.data = object.data ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBasePortForwardClose(): PortForwardClose {
+  return { channel_id: 0 };
+}
+
+export const PortForwardClose: MessageFns<PortForwardClose> = {
+  encode(message: PortForwardClose, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.channel_id !== 0) {
+      writer.uint32(8).int32(message.channel_id);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortForwardClose {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePortForwardClose();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.channel_id = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PortForwardClose {
+    return { channel_id: isSet(object.channel_id) ? globalThis.Number(object.channel_id) : 0 };
+  },
+
+  toJSON(message: PortForwardClose): unknown {
+    const obj: any = {};
+    if (message.channel_id !== 0) {
+      obj.channel_id = Math.round(message.channel_id);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortForwardClose>, I>>(base?: I): PortForwardClose {
+    return PortForwardClose.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortForwardClose>, I>>(object: I): PortForwardClose {
+    const message = createBasePortForwardClose();
+    message.channel_id = object.channel_id ?? 0;
+    return message;
+  },
+};
+
+function createBasePortForwardWindowUpdate(): PortForwardWindowUpdate {
+  return { channel_id: 0, add: 0 };
+}
+
+export const PortForwardWindowUpdate: MessageFns<PortForwardWindowUpdate> = {
+  encode(message: PortForwardWindowUpdate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.channel_id !== 0) {
+      writer.uint32(8).int32(message.channel_id);
+    }
+    if (message.add !== 0) {
+      writer.uint32(16).uint32(message.add);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortForwardWindowUpdate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePortForwardWindowUpdate();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.channel_id = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.add = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PortForwardWindowUpdate {
+    return {
+      channel_id: isSet(object.channel_id) ? globalThis.Number(object.channel_id) : 0,
+      add: isSet(object.add) ? globalThis.Number(object.add) : 0,
+    };
+  },
+
+  toJSON(message: PortForwardWindowUpdate): unknown {
+    const obj: any = {};
+    if (message.channel_id !== 0) {
+      obj.channel_id = Math.round(message.channel_id);
+    }
+    if (message.add !== 0) {
+      obj.add = Math.round(message.add);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortForwardWindowUpdate>, I>>(base?: I): PortForwardWindowUpdate {
+    return PortForwardWindowUpdate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortForwardWindowUpdate>, I>>(object: I): PortForwardWindowUpdate {
+    const message = createBasePortForwardWindowUpdate();
+    message.channel_id = object.channel_id ?? 0;
+    message.add = object.add ?? 0;
+    return message;
+  },
+};
+
+function createBasePortForwardChannel(): PortForwardChannel {
+  return {};
+}
+
+export const PortForwardChannel: MessageFns<PortForwardChannel> = {
+  encode(message: PortForwardChannel, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.open !== undefined) {
+      PortForwardOpen.encode(message.open, writer.uint32(10).fork()).join();
+    }
+    if (message.opened !== undefined) {
+      PortForwardOpened.encode(message.opened, writer.uint32(18).fork()).join();
+    }
+    if (message.data !== undefined) {
+      PortForwardData.encode(message.data, writer.uint32(26).fork()).join();
+    }
+    if (message.close !== undefined) {
+      PortForwardClose.encode(message.close, writer.uint32(34).fork()).join();
+    }
+    if (message.window_update !== undefined) {
+      PortForwardWindowUpdate.encode(message.window_update, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortForwardChannel {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePortForwardChannel();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.open = PortForwardOpen.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.opened = PortForwardOpened.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.data = PortForwardData.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.close = PortForwardClose.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.window_update = PortForwardWindowUpdate.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): PortForwardChannel {
+    return {
+      open: isSet(object.open) ? PortForwardOpen.fromJSON(object.open) : undefined,
+      opened: isSet(object.opened) ? PortForwardOpened.fromJSON(object.opened) : undefined,
+      data: isSet(object.data) ? PortForwardData.fromJSON(object.data) : undefined,
+      close: isSet(object.close) ? PortForwardClose.fromJSON(object.close) : undefined,
+      window_update: isSet(object.window_update) ? PortForwardWindowUpdate.fromJSON(object.window_update) : undefined,
+    };
+  },
+
+  toJSON(message: PortForwardChannel): unknown {
+    const obj: any = {};
+    if (message.open !== undefined) {
+      obj.open = PortForwardOpen.toJSON(message.open);
+    }
+    if (message.opened !== undefined) {
+      obj.opened = PortForwardOpened.toJSON(message.opened);
+    }
+    if (message.data !== undefined) {
+      obj.data = PortForwardData.toJSON(message.data);
+    }
+    if (message.close !== undefined) {
+      obj.close = PortForwardClose.toJSON(message.close);
+    }
+    if (message.window_update !== undefined) {
+      obj.window_update = PortForwardWindowUpdate.toJSON(message.window_update);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortForwardChannel>, I>>(base?: I): PortForwardChannel {
+    return PortForwardChannel.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortForwardChannel>, I>>(object: I): PortForwardChannel {
+    const message = createBasePortForwardChannel();
+    message.open = (object.open !== undefined && object.open !== null)
+      ? PortForwardOpen.fromPartial(object.open)
+      : undefined;
+    message.opened = (object.opened !== undefined && object.opened !== null)
+      ? PortForwardOpened.fromPartial(object.opened)
+      : undefined;
+    message.data = (object.data !== undefined && object.data !== null)
+      ? PortForwardData.fromPartial(object.data)
+      : undefined;
+    message.close = (object.close !== undefined && object.close !== null)
+      ? PortForwardClose.fromPartial(object.close)
+      : undefined;
+    message.window_update = (object.window_update !== undefined && object.window_update !== null)
+      ? PortForwardWindowUpdate.fromPartial(object.window_update)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseMessage(): Message {
+  return {};
 }
 
 export const Message: MessageFns<Message> = {
@@ -12889,6 +14972,18 @@ export const Message: MessageFns<Message> = {
     }
     if (message.screenshot_response !== undefined) {
       ScreenshotResponse.encode(message.screenshot_response, writer.uint32(242).fork()).join();
+    }
+    if (message.terminal_action !== undefined) {
+      TerminalAction.encode(message.terminal_action, writer.uint32(250).fork()).join();
+    }
+    if (message.terminal_response !== undefined) {
+      TerminalResponse.encode(message.terminal_response, writer.uint32(258).fork()).join();
+    }
+    if (message.port_forward_channel !== undefined) {
+      PortForwardChannel.encode(message.port_forward_channel, writer.uint32(266).fork()).join();
+    }
+    if (message.os_login !== undefined) {
+      OSLogin.encode(message.os_login, writer.uint32(274).fork()).join();
     }
     return writer;
   },
@@ -12999,7 +15094,7 @@ export const Message: MessageFns<Message> = {
               break;
             }
 
-            message.cursor_id = longToNumber(reader.uint64());
+            message.cursor_id = reader.uint64().toString();
             continue;
           }
           case 15: {
@@ -13130,6 +15225,38 @@ export const Message: MessageFns<Message> = {
             message.screenshot_response = ScreenshotResponse.decode(reader, reader.uint32());
             continue;
           }
+          case 31: {
+            if (tag !== 250) {
+              break;
+            }
+
+            message.terminal_action = TerminalAction.decode(reader, reader.uint32());
+            continue;
+          }
+          case 32: {
+            if (tag !== 258) {
+              break;
+            }
+
+            message.terminal_response = TerminalResponse.decode(reader, reader.uint32());
+            continue;
+          }
+          case 33: {
+            if (tag !== 266) {
+              break;
+            }
+
+            message.port_forward_channel = PortForwardChannel.decode(reader, reader.uint32());
+            continue;
+          }
+          case 34: {
+            if (tag !== 274) {
+              break;
+            }
+
+            message.os_login = OSLogin.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -13155,7 +15282,7 @@ export const Message: MessageFns<Message> = {
       audio_frame: isSet(object.audio_frame) ? AudioFrame.fromJSON(object.audio_frame) : undefined,
       cursor_data: isSet(object.cursor_data) ? CursorData.fromJSON(object.cursor_data) : undefined,
       cursor_position: isSet(object.cursor_position) ? CursorPosition.fromJSON(object.cursor_position) : undefined,
-      cursor_id: isSet(object.cursor_id) ? globalThis.Number(object.cursor_id) : undefined,
+      cursor_id: isSet(object.cursor_id) ? globalThis.String(object.cursor_id) : undefined,
       key_event: isSet(object.key_event) ? KeyEvent.fromJSON(object.key_event) : undefined,
       clipboard: isSet(object.clipboard) ? Clipboard.fromJSON(object.clipboard) : undefined,
       file_action: isSet(object.file_action) ? FileAction.fromJSON(object.file_action) : undefined,
@@ -13184,6 +15311,14 @@ export const Message: MessageFns<Message> = {
       screenshot_response: isSet(object.screenshot_response)
         ? ScreenshotResponse.fromJSON(object.screenshot_response)
         : undefined,
+      terminal_action: isSet(object.terminal_action) ? TerminalAction.fromJSON(object.terminal_action) : undefined,
+      terminal_response: isSet(object.terminal_response)
+        ? TerminalResponse.fromJSON(object.terminal_response)
+        : undefined,
+      port_forward_channel: isSet(object.port_forward_channel)
+        ? PortForwardChannel.fromJSON(object.port_forward_channel)
+        : undefined,
+      os_login: isSet(object.os_login) ? OSLogin.fromJSON(object.os_login) : undefined,
     };
   },
 
@@ -13223,7 +15358,7 @@ export const Message: MessageFns<Message> = {
       obj.cursor_position = CursorPosition.toJSON(message.cursor_position);
     }
     if (message.cursor_id !== undefined) {
-      obj.cursor_id = Math.round(message.cursor_id);
+      obj.cursor_id = globalThis.String(message.cursor_id);
     }
     if (message.key_event !== undefined) {
       obj.key_event = KeyEvent.toJSON(message.key_event);
@@ -13272,6 +15407,18 @@ export const Message: MessageFns<Message> = {
     }
     if (message.screenshot_response !== undefined) {
       obj.screenshot_response = ScreenshotResponse.toJSON(message.screenshot_response);
+    }
+    if (message.terminal_action !== undefined) {
+      obj.terminal_action = TerminalAction.toJSON(message.terminal_action);
+    }
+    if (message.terminal_response !== undefined) {
+      obj.terminal_response = TerminalResponse.toJSON(message.terminal_response);
+    }
+    if (message.port_forward_channel !== undefined) {
+      obj.port_forward_channel = PortForwardChannel.toJSON(message.port_forward_channel);
+    }
+    if (message.os_login !== undefined) {
+      obj.os_login = OSLogin.toJSON(message.os_login);
     }
     return obj;
   },
@@ -13359,6 +15506,18 @@ export const Message: MessageFns<Message> = {
       : undefined;
     message.screenshot_response = (object.screenshot_response !== undefined && object.screenshot_response !== null)
       ? ScreenshotResponse.fromPartial(object.screenshot_response)
+      : undefined;
+    message.terminal_action = (object.terminal_action !== undefined && object.terminal_action !== null)
+      ? TerminalAction.fromPartial(object.terminal_action)
+      : undefined;
+    message.terminal_response = (object.terminal_response !== undefined && object.terminal_response !== null)
+      ? TerminalResponse.fromPartial(object.terminal_response)
+      : undefined;
+    message.port_forward_channel = (object.port_forward_channel !== undefined && object.port_forward_channel !== null)
+      ? PortForwardChannel.fromPartial(object.port_forward_channel)
+      : undefined;
+    message.os_login = (object.os_login !== undefined && object.os_login !== null)
+      ? OSLogin.fromPartial(object.os_login)
       : undefined;
     return message;
   },

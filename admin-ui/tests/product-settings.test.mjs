@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField } from '../src/views/server/productSettings.mjs'
+import { settingGroups, settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from '../src/views/server/productSettings.mjs'
 
 test('fixed product vocabulary covers supported settings and is localized', () => {
   const names = settingFields.map(field => field.name)
@@ -50,4 +50,65 @@ test('LDAP password is write-only and a blank draft never overwrites it', () => 
   assert.equal(isDirty(field, row, { [field.name]: '' }), false)
   assert.equal(validDraft(field, ''), false)
   assert.equal(isDirty(field, row, { [field.name]: 'replacement' }), true)
+})
+
+test('settingTabs keep the six presentation tabs and nest LDAP mapping under LDAP', () => {
+  assert.deepEqual(settingTabs.map(tab => tab.title), [
+    'ProductGeneral', 'ProductConnection', 'ProductSecurity',
+    'ProductIntegrations', 'ProductLDAP', 'ProductBuilder',
+  ])
+  assert.equal(settingTabs.some(tab => tab.title === 'ProductLDAPMapping'), false)
+  for (const tab of settingTabs) {
+    const expected = tab.title === 'ProductLDAP' ? ['ProductLDAP', 'ProductLDAPMapping'] : [tab.title]
+    assert.deepEqual(tab.sections.map(section => section.title), expected, tab.title)
+  }
+  const ldap = settingTabs.find(tab => tab.title === 'ProductLDAP')
+  assert.deepEqual(ldap.sections[1], settingGroups.find(group => group.title === 'ProductLDAPMapping'))
+
+  const nestedFields = settingTabs.flatMap(tab => tab.sections.flatMap(section => section.fields))
+  const nestedNames = nestedFields.map(field => field.name)
+  assert.equal(new Set(nestedNames).size, nestedNames.length)
+  assert.deepEqual(nestedNames, settingFields.map(field => field.name))
+  assert.equal(nestedFields.every(field => settingFields.includes(field)), true)
+})
+
+test('attentionCount reports pending and dirty rows only, ignoring locked and unknown rows', () => {
+  const fields = [
+    { name: 'pending', type: 'text' },
+    { name: 'clean', type: 'text' },
+    { name: 'dirty', type: 'text' },
+    { name: 'locked', type: 'text' },
+    { name: 'lockedPending', type: 'text' },
+    { name: 'missing', type: 'text' },
+  ]
+  const rows = {
+    pending: { desired: 'a', locked: false, pending: true },
+    clean: { desired: 'b', locked: false, pending: false },
+    dirty: { desired: 'c', locked: false, pending: false },
+    locked: { desired: 'd', locked: true, pending: false },
+    lockedPending: { desired: 'e', locked: true, pending: true },
+  }
+  const drafts = { pending: 'a', clean: 'b', dirty: 'changed', locked: 'changed', lockedPending: 'e', missing: 'x' }
+  assert.equal(attentionCount(fields, rows, drafts), 3)
+  assert.equal(attentionCount(fields, rows, { ...drafts, dirty: 'c' }), 2)
+  assert.equal(attentionCount(fields, rows, { ...drafts, pending: 'a', dirty: 'c', lockedPending: 'f', missing: 'x' }), 2)
+  const noPendingRows = {
+    clean: rows.clean,
+    dirty: rows.dirty,
+    locked: rows.locked,
+  }
+  assert.equal(attentionCount(fields, noPendingRows, drafts), 1)
+  assert.equal(attentionCount(fields, noPendingRows, { ...drafts, dirty: 'c' }), 0)
+  assert.equal(attentionCount([], rows, drafts), 0)
+  assert.equal(attentionCount(fields, {}, {}), 0)
+})
+
+test('attentionLabel appends a count suffix only when attention is present', () => {
+  const calls = []
+  const translate = key => { calls.push(key); return `T:${key}` }
+  assert.equal(attentionLabel(translate, 'ProductLDAPMapping', 0), 'T:ProductLDAPMapping')
+  assert.equal(attentionLabel(translate, 'ProductLDAPMapping', undefined), 'T:ProductLDAPMapping')
+  assert.equal(attentionLabel(translate, 'ProductLDAPMapping', 2), 'T:ProductLDAPMapping (2)')
+  assert.equal(attentionLabel(translate, 'ProductGeneral', 1), 'T:ProductGeneral (1)')
+  assert.deepEqual(calls, ['ProductLDAPMapping', 'ProductLDAPMapping', 'ProductLDAPMapping', 'ProductGeneral'])
 })

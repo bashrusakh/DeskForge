@@ -1,9 +1,9 @@
 <template>
-  <section class="command-panel">
+  <section ref="panel" class="command-panel">
     <div class="command-panel-actions">
       <div class="card-header">
         <h2 class="card-title">{{ T('CommandUsage') }}</h2>
-        <details class="command-details"><summary :aria-label="T('CommandUsage') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">USAGE</span></details>
+        <info-hint :label="T('CommandUsage') + ': ' + T('ProductFieldDetails')"><code>USAGE</code></info-hint>
       </div>
       <el-button ref="refreshButton" icon="ElIconRefresh" :loading="loading" :disabled="!canSend || loading" @click="refresh">{{ T('Refresh') }}</el-button>
     </div>
@@ -11,21 +11,31 @@
     <p v-else-if="failed" role="alert">{{ T(loaded ? 'CommandStaleList' : 'FailedToLoad') }}</p>
     <el-form v-if="canSend && (loaded || !failed)" :disabled="!canSend || loading">
       <el-form-item>
-          <data-table
-              :data="form.list"
-              :loading="loading"
-              :empty-title="T('TableNoRecords')"
-              row-key="0"
-              :columns="[
-                { prop: '0', label: T('CommandUsageIp'), type: 'text' },
-                { prop: '1', label: T('CommandUsageTime'), type: 'date' },
-                { prop: '2', label: T('CommandUsageTotal'), type: 'number' },
-                { prop: '3', label: T('CommandUsageHighest'), type: 'number' },
-                { prop: '4', label: T('CommandUsageAvg'), type: 'number' },
-                { prop: '5', label: T('CommandUsageSpeed'), type: 'number' }
-              ]"
-              size="small"
-          />
+        <div class="usage-views">
+          <div v-if="narrow === false" class="usage-table-view">
+            <data-table
+                :data="form.list"
+                :loading="loading"
+                :empty-title="T('TableNoRecords')"
+                row-key="0"
+                :columns="columns"
+                size="small"
+            />
+          </div>
+          <div v-else-if="narrow === true" class="usage-record-view" :aria-busy="loading">
+            <p v-if="loading && !form.list.length" class="usage-record-status" role="status">{{ T('TableLoading') }}</p>
+            <span v-else-if="loading" class="visually-hidden" role="status">{{ T('TableLoading') }}</span>
+            <dl v-if="form.list.length" class="usage-records">
+              <div v-for="(record, index) in form.list" :key="index" class="usage-record">
+                <template v-for="column in columns" :key="column.prop">
+                  <dt>{{ column.label }}</dt>
+                  <dd>{{ record[column.prop] }}</dd>
+                </template>
+              </div>
+            </dl>
+            <empty-state v-else-if="!loading && loaded" :title="T('TableNoRecords')" />
+          </div>
+        </div>
       </el-form-item>
     </el-form>
   </section>
@@ -33,10 +43,14 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
-  import { nextTick, reactive, ref, watch } from 'vue'
+  import InfoHint from '@/components/ui/InfoHint.vue'
+  import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
+  import { getColumnProps } from '@/components/ui/dataTableColumns.mjs'
+  import EmptyState from '@/components/ui/EmptyState.vue'
+  import { parseUsage, usageColumns } from './usage.mjs'
 
   const props = defineProps({
     canSend: Boolean,
@@ -46,24 +60,29 @@
   const failed = ref(false)
   const loaded = ref(false)
   const refreshButton = ref(null)
+  const panel = ref(null)
+  const narrow = ref(null)
+  let observer
   let generation = 0
   const form = reactive({
     get_cmd: 'u',
     list: [],
     target: RELAY_TARGET,
   })
-  // устойчивый парсинг ответа usage. Раньше res.data.split('\n')...
-  // split(" ") падал, если data не строка, и ломался на CRLF / повторных пробелах.
-  const parseUsage = (raw) => {
-    if (typeof raw !== 'string') {
-      return []
-    }
-    return raw
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .filter(line => line.length > 0)
-      .map(line => line.split(/\s+/))
-  }
+  const columns = computed(() => usageColumns(T))
+  const tableMinWidth = computed(() => columns.value.reduce((sum, column) => {
+    const { width, minWidth } = getColumnProps(column)
+    return sum + Number(width ?? minWidth)
+  }, 0))
+  onMounted(() => {
+    observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width
+      // Hidden tabs have zero width; retain their last valid presentation.
+      if (width > 0) narrow.value = width < tableMinWidth.value
+    })
+    observer.observe(panel.value)
+  })
+  onBeforeUnmount(() => observer?.disconnect())
   const getList = async () => {
     if (!props.canSend || loading.value) return
     const current = generation
@@ -102,3 +121,59 @@
 
 
 </script>
+<style scoped lang="scss">
+.command-panel {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.usage-views,
+.usage-table-view,
+.usage-record-view {
+  width: 100%;
+  min-width: 0;
+}
+
+.usage-record-status {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+}
+
+.usage-records {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.usage-record {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  min-width: 0;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.usage-record:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.usage-record dt {
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
+}
+
+.usage-record dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+</style>

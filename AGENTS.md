@@ -10,6 +10,7 @@ and custom client builder. The production image runs hbbs, hbbr and the API unde
 | Rust ID/relay server | `server/` |
 | Go API, controllers, services and models | `api/` |
 | Vue 3 / Element Plus admin UI | `admin-ui/` |
+| Browser client and protocol | `web-client-ui/`, `api/resources/web/js/` |
 | Docker deployment | `compose.yaml`, `install.sh`, `docker/` |
 | Shared Rust library (tracked copy) | `libs/hbb_common/` |
 | Client build workflows | Configured RustDesk client fork, not DeskForge |
@@ -33,6 +34,8 @@ Go and Rust share the JWT contract and server public key file.
   [API README](api/README.md) for its API/security contract.
 - Read [Maintaining the forks](docs/FORKS-AND-PINS.md) and
   [the library patch record](libs/hbb_common/UPSTREAM.md) before changing fork or pin behavior.
+- Follow the [browser protocol update policy](docs/FORKS-AND-PINS.md#updating-the-browser-protocol)
+  when changing the supported native release or browser protocol.
 - Preserve the existing architecture and scope; do not modify upstream repositories.
 - Keep secrets out of logs, commits and API responses.
 - Keep Go controllers, services and models separate. Prefer typed values and errors; avoid `interface{}` and raw SQL bypasses (migration/repair SQL is an exception). Run `go vet` and `errcheck` when available.

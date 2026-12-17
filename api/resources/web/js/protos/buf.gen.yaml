@@ -7,6 +7,8 @@ plugins:
       - snakeToCamel=false
       - protoJsonFormat=false
       - oneof=properties
+      - initializeFieldsAsUndefined=false
       - forceLong=number
+      - useJsTypeOverride=true
 managed:
   enabled: true

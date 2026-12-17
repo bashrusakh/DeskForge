@@ -32,6 +32,8 @@ and `.github/workflows/sync-upstream.yml` when resolving conflicts. Do not force
 4. Never overwrite an already-published source or workflow tag. If an upstream tag
    collides with an existing fork tag, record both commits and use a distinct name.
 5. Verify the supported platforms through DeskForge before distributing new clients.
+   Review the [browser protocol](#updating-the-browser-protocol) when the supported
+   native release changes.
 
 ## Updating DeskForge's shared library
 
@@ -48,6 +50,30 @@ client version changes.
    remain tracked; root ignore rules may require force-adding these two files.
 5. Run the shared-library and server checks in [CONTRIBUTING.md](../CONTRIBUTING.md#dev-commands).
    The library's own tests are not run by the server's test suite.
+
+## Updating the browser protocol
+
+The browser targets the current supported upstream RustDesk release. The
+[protobuf provenance](../api/resources/web/js/protos/PROVENANCE.md) records
+the exact release, source revisions and source identities for both schemas.
+
+- Review both browser schemas together whenever the supported native release
+  changes, or before changing the browser transport, authentication or session
+  protocol. Do not retain obsolete schema revisions solely because the previous
+  web client used them.
+- Use the complete, unmodified schemas from the same upstream release.
+  Adapt browser consumers to that contract; do not introduce legacy aliases
+  or selectively transplant fields.
+- Verify wire changes against the native client and DeskForge's independently
+  pinned server schema. Re-pin the server library only when the server
+  actually requires it.
+- Regenerate the browser TypeScript codecs through the existing pipeline and run the
+  protobuf, web client and affected integration checks. Generation drift
+  checks verify reproducibility, not whether the upstream release is current.
+
+Record any deliberate deferral of a protocol update, with its reason and
+affected compatibility, in the corresponding issue or PR. Do not track a
+moving upstream branch in a production build.
 
 ## Maintaining the build repository
 

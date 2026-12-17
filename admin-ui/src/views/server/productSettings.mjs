@@ -51,6 +51,12 @@ export const settingGroups = [
 ]
 
 export const settingFields = settingGroups.flatMap(group => group.fields)
+export const settingTabs = settingGroups.filter(group => group.title !== 'ProductLDAPMapping').map(group => ({
+  ...group,
+  sections: group.title === 'ProductLDAP'
+    ? [group, settingGroups.find(item => item.title === 'ProductLDAPMapping')]
+    : [group],
+}))
 export const sourceLabels = {
   override: 'ProductSourceOverride',
   env: 'ProductSourceEnv',
@@ -86,4 +92,10 @@ export function validDraft (field, value) {
 }
 export function visibleField (field, row, drafts) {
   return !!row && (!field.visible || field.visible(drafts) || row.pending || isDirty(field, row, drafts))
+}
+export function attentionCount (fields, rows, drafts) {
+  return fields.filter(field => rows[field.name]?.pending || isDirty(field, rows[field.name], drafts)).length
+}
+export function attentionLabel (translate, title, count) {
+  return translate(title) + (count ? ' (' + count + ')' : '')
 }

@@ -3,7 +3,7 @@
     <div class="command-panel-actions">
       <div class="card-header">
         <h2 class="card-title">{{ T('CommandBlocklist') }}</h2>
-        <details class="command-details"><summary :aria-label="T('CommandBlocklist') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">BLOCK_LIST</span></details>
+        <info-hint :label="T('CommandBlocklist') + ': ' + T('ProductFieldDetails')"><code>BLOCK_LIST</code></info-hint>
       </div>
       <el-button ref="refreshButton" icon="ElIconRefresh" :loading="loading" :disabled="!canSend || busy || loading" @click="refresh">{{ T('Refresh') }}</el-button>
     </div>
@@ -48,11 +48,13 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
+  import InfoHint from '@/components/ui/InfoHint.vue'
   import { computed, nextTick, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { parseIpList, listActionsDisabled, ipListOption } from './ipList.mjs'
 
   const props = defineProps({
     canSend: Boolean,
@@ -64,7 +66,13 @@
   const failed = ref(false)
   const refreshButton = ref(null)
   const addButton = ref(null)
-  const actionsDisabled = computed(() => !props.canSend || loading.value || busy.value || !loaded.value || failed.value)
+  const actionsDisabled = computed(() => listActionsDisabled({
+    canSend: props.canSend,
+    loading: loading.value,
+    busy: busy.value,
+    loaded: loaded.value,
+    failed: failed.value,
+  }))
   let generation = 0
   const form = reactive({
     get_cmd: 'blocklist',
@@ -85,7 +93,7 @@
       const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch(_ => false)
       if (current !== generation || !props.canSend) return
       if (res?.code === 0 && typeof res.data === 'string') {
-        form.list = res.data.split(/\r?\n/).filter(i => i)
+        form.list = parseIpList(res.data)
         loaded.value = true
         return true
       } else {
@@ -139,8 +147,8 @@
     if (!form.form_visible) await focusRemainingControl()
   }
   const submit = cmd => {
-    const option = form.form_input.trim()
-    if (!option || option === 'all') {
+    const option = ipListOption(form.form_input)
+    if (!option) {
       ElMessage.warning(T('CommandIpRequired'))
       return
     }

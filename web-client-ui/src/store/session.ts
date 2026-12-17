@@ -29,7 +29,7 @@ export interface MsgBoxInput {
 }
 
 export interface SessionCursor {
-  id: number
+  id: string
   x: number
   y: number
   version: number
@@ -136,7 +136,7 @@ export const useSessionStore = defineStore('session', {
     mfa: emptyMfa(),
     guest: null as GuestState | null,
     connectTab: 'remote' as ConnectTab,
-    cursor: { id: 0, x: 0, y: 0, version: 0 } as SessionCursor,
+    cursor: { id: '0', x: 0, y: 0, version: 0 } as SessionCursor,
     peersVersion: 0,
     // UI language, shared with the admin panel through localStorage 'lang'.
     lang: resolveLang() as Lang,
@@ -207,7 +207,7 @@ export const useSessionStore = defineStore('session', {
       this.availableCodecs = ['vp9']
       this.qualityStatus = null
       this.settings = {}
-      this.cursor = { id: 0, x: 0, y: 0, version: 0 }
+      this.cursor = { id: '0', x: 0, y: 0, version: 0 }
       this.remoteX = 0
       this.remoteY = 0
       this.cursorPositionKnown = false
