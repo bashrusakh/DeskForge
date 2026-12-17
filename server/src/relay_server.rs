@@ -1023,19 +1023,20 @@ impl StreamTrait for FramedStream {
             let writer = hbb_common::futures_util::sink::unfold(
                 writer,
                 move |mut writer, bytes: Bytes| async move {
-                    let (header, len) = if raw {
-                        ([0; 4], 0)
+                    if raw {
+                        // A single contiguous payload has no gather-write benefit.
+                        writer.write_all(&bytes).await?;
                     } else {
-                        BytesCodec::encode_header(bytes.len())?
-                    };
-                    let mut frame = Buf::chain(&header[..len], bytes);
-                    while frame.has_remaining() {
-                        if writer.write_buf(&mut frame).await? == 0 {
-                            return Err(Error::new(
-                                std::io::ErrorKind::WriteZero,
-                                "failed to write frame to transport",
-                            )
-                            .into());
+                        let (header, len) = BytesCodec::encode_header(bytes.len())?;
+                        let mut frame = Buf::chain(&header[..len], bytes);
+                        while frame.has_remaining() {
+                            if writer.write_buf(&mut frame).await? == 0 {
+                                return Err(Error::new(
+                                    std::io::ErrorKind::WriteZero,
+                                    "failed to write frame to transport",
+                                )
+                                .into());
+                            }
                         }
                     }
                     writer.flush().await?;
@@ -2011,6 +2012,18 @@ mod tests {
                 let n = buf.len().min(3);
                 this.offset += n;
                 Poll::Ready(Ok(n))
+            }
+
+            fn poll_write_vectored(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &[std::io::IoSlice<'_>],
+            ) -> Poll<io::Result<usize>> {
+                panic!("raw payload must retain scalar writes");
+            }
+
+            fn is_write_vectored(&self) -> bool {
+                true
             }
 
             fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
