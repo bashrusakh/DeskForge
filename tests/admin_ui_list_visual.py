@@ -9,7 +9,8 @@ import os
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from admin_ui_browser import BASE, mock_sidebar_api, peer_fixture, require, require_stable_geometry
+from admin_ui_browser import BASE, require, require_stable_geometry
+from admin_ui_fixtures import mock_sidebar_api, peer_fixture
 from admin_ui_server_visual import LOCALES, CATALOG, VIEWPORTS, NARROW
 
 

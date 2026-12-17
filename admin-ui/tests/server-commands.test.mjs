@@ -33,6 +33,10 @@ test('parseUsage splits lines on CRLF, trims each line and splits columns on whi
       ['198.51.100.27', '6', '7', '8', '9', '10'],
     ],
   )
+  assert.deepEqual(parseUsage('192.0.2.10: 30s 12.50MB 128kb/s 41kb/s 52kb/s\n2001:db8::1: 60s 840.00MB 96kb/s 28kb/s 31kb/s\n'), [
+    ['192.0.2.10:', '30s', '12.50MB', '128kb/s', '41kb/s', '52kb/s'],
+    ['2001:db8::1:', '60s', '840.00MB', '96kb/s', '28kb/s', '31kb/s'],
+  ])
   assert.deepEqual(parseUsage('single'), [['single']])
 })
 
@@ -46,7 +50,6 @@ test('usageColumns keeps localized descriptors and aligns numeric and date colum
     { prop: '4', label: 'Average', type: 'number' },
     { prop: '5', label: 'Speed', type: 'number' },
   ])
-  assert.deepEqual(columns.map(column => column.prop), ['0', '1', '2', '3', '4', '5'])
 
   const props = columns.map(column => getColumnProps(column))
   assert.equal(props[0].align, 'left')
@@ -75,11 +78,6 @@ test('usageColumns keeps localized descriptors and aligns numeric and date colum
       assert.ok(column.label.trim().length > 0, `${lang} column ${column.prop} label is empty`)
     }
   }
-  for (const key of ['CommandUsageIp', 'CommandUsageTime', 'CommandUsageTotal', 'CommandUsageHighest', 'CommandUsageAvg', 'CommandUsageSpeed']) {
-    for (const lang of ['en', 'ru', 'zh_CN']) {
-      assert.ok(typeof translate(lang, key) === 'string' && translate(lang, key).trim(), `${lang} missing ${key}`)
-    }
-  }
 })
 
 test('parseIpList preserves the current newline filtering behavior', () => {
@@ -102,15 +100,8 @@ test('listActionsDisabled disables every flag combination until all conditions a
       const bit = !!(mask & (1 << index))
       state[flag] = flag === 'canSend' || flag === 'loaded' ? !bit : bit
     })
-    const expected = !state.canSend || state.loading || state.busy || !state.loaded || state.failed
-    assert.equal(listActionsDisabled(state), expected, JSON.stringify(state))
+    assert.equal(listActionsDisabled(state), mask !== 0, JSON.stringify(state))
   }
-  assert.equal(listActionsDisabled({ canSend: true, loading: false, busy: false, loaded: true, failed: false }), false)
-  assert.equal(listActionsDisabled({ canSend: false, loading: false, busy: false, loaded: true, failed: false }), true)
-  assert.equal(listActionsDisabled({ canSend: true, loading: true, busy: false, loaded: true, failed: false }), true)
-  assert.equal(listActionsDisabled({ canSend: true, loading: false, busy: true, loaded: true, failed: false }), true)
-  assert.equal(listActionsDisabled({ canSend: true, loading: false, busy: false, loaded: false, failed: false }), true)
-  assert.equal(listActionsDisabled({ canSend: true, loading: false, busy: false, loaded: true, failed: true }), true)
 })
 
 test('ipListOption trims input and rejects empty values and the all sentinel', () => {

@@ -217,7 +217,7 @@ watch(dialogOpen, open => {
 }
 
 .app-dialog .el-dialog__header {
-  padding: 20px 64px 16px 24px;
+  padding: var(--space-6) calc(var(--control-size-large) + var(--space-6)) var(--space-4) var(--space-6);
   margin-right: 0;
   border-bottom: 1px solid var(--color-border);
 }
@@ -231,8 +231,8 @@ watch(dialogOpen, open => {
 }
 
 .app-dialog .el-dialog__headerbtn {
-  top: 20px;
-  right: 20px;
+  top: var(--space-6);
+  right: var(--space-6);
 }
 
 .app-dialog .el-dialog__headerbtn:focus-visible {
@@ -241,7 +241,7 @@ watch(dialogOpen, open => {
 }
 
 .app-dialog .el-dialog__body {
-  padding: 24px;
+  padding: var(--space-6);
 }
 
 .app-dialog .el-dialog__footer {
@@ -258,8 +258,8 @@ watch(dialogOpen, open => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 16px 24px;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-6);
   border-top: 1px solid var(--color-border);
 }
 
@@ -267,7 +267,7 @@ watch(dialogOpen, open => {
   margin-left: 0;
   max-width: 100%;
   height: auto;
-  min-height: var(--el-button-size, 32px);
+  min-height: var(--control-size-default);
   line-height: 1.3;
   white-space: normal;
   overflow-wrap: anywhere;

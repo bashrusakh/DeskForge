@@ -3,7 +3,7 @@
     <div class="command-panel-actions">
       <div class="card-header">
         <h2 class="card-title">{{ T('CommandBlacklist') }}</h2>
-        <details class="command-details"><summary :aria-label="T('CommandBlacklist') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">BLACK_LIST</span></details>
+        <info-hint :label="T('CommandBlacklist') + ': ' + T('ProductFieldDetails')"><code>BLACK_LIST</code></info-hint>
       </div>
       <el-button ref="refreshButton" icon="ElIconRefresh" :loading="loading" :disabled="!canSend || busy || loading" @click="refresh">{{ T('Refresh') }}</el-button>
     </div>
@@ -48,6 +48,7 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
+  import InfoHint from '@/components/ui/InfoHint.vue'
   import { computed, nextTick, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { ElMessage, ElMessageBox } from 'element-plus'

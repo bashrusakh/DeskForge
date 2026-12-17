@@ -11,7 +11,8 @@ import re
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from admin_ui_browser import BASE, mock_sidebar_api, require
+from admin_ui_browser import BASE, require
+from admin_ui_fixtures import command_help, command_request, mock_sidebar_api
 
 
 LOCALES = {
@@ -93,16 +94,16 @@ def visual_api(route):
             {"id": 0, "cmd": "u", "alias": "usage", "option": "", "target": "21117", "explain": "Usage"},
         ], "total": 2}
     elif path == "rustdesk/sendCmd":
-        payload = route.request.post_data_json
+        payload = command_request(route)
         require(not payload.get("option"), "visual capture must not mutate native state")
         results = {
-            "h": "must-login\nalways-use-relay",
+            "h": command_help(payload["target"]),
             "rsc": '{"servers":["relay.example.net:21117"],"locked":true}',
             "aur": "ALWAYS_USE_RELAY: false",
             "ml": "MUST_LOGIN: true",
             "blocklist": "192.0.2.14\n198.51.100.27",
             "blacklist": "203.0.113.8",
-            "u": "192.0.2.14 1760000000 1420 128 41 52\n198.51.100.27 1760000000 840 96 28 31",
+            "u": "192.0.2.14: 30s 1420.00MB 128kb/s 41kb/s 52kb/s\n198.51.100.27: 60s 840.00MB 96kb/s 28kb/s 31kb/s\n",
         }
         data = results[payload["cmd"]]
     else:
@@ -231,19 +232,7 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
         # Element Plus assigns the popper id while the tooltip opens, so an id
         # captured earlier can be stale or absent. Retry on the live attribute,
         # then prove it points at the visible info-hint popper.
-        expect(hint).to_have_attribute("aria-describedby", re.compile(r"^el-id-"))
-        described = hint.evaluate("""el => {
-            const id = el.getAttribute('aria-describedby')
-            const popper = id ? document.getElementById(id) : null
-            return {
-                id,
-                popperId: popper?.id ?? null,
-                isVisibleInfoHint: !!popper && popper.classList.contains('info-hint-popper') &&
-                    popper.getClientRects().length > 0,
-            }
-        }""")
-        require(described["isVisibleInfoHint"],
-                f"contextual help trigger does not describe its visible tooltip: {described}")
+        expect(hint).to_have_attribute("aria-describedby", popup.get_attribute("id"))
 
     if touch:
         hint.tap()
@@ -323,7 +312,7 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
 
         def route_api(route):
             if "/rustdesk/sendCmd" in route.request.url:
-                payload = route.request.post_data_json
+                payload = command_request(route)
                 if payload["cmd"] in held_commands and not payload.get("option"):
                     pending.append(route)
                     return
