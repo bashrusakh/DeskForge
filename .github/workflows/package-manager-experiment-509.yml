@@ -1,0 +1,177 @@
+name: Package manager experiment (509)
+
+on:
+  push:
+    branches:
+      - chore/509-package-manager-benchmark
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-manager-experiment-509-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: ${{ matrix.manager }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        manager: [npm, pnpm, bun, yarn]
+        runner: [ubuntu-26.04, ubuntu-24.04-arm]
+    env:
+      MANAGER: ${{ matrix.manager }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Bootstrap candidate (included separately in timing)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/pm-tools"
+          case "$MANAGER" in
+            npm) ;;
+            pnpm) time npm install --prefix "$tools" --no-audit --no-fund pnpm@12.29.0 ;;
+            bun) time npm install --prefix "$tools" --no-audit --no-fund bun@1.4.5 ;;
+            yarn) time npm install --prefix "$tools" --no-audit --no-fund @yarnpkg/cli-dist@4.19.0 ;;
+          esac
+          echo "$tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Migrate locks in disposable checkout (not included in install timing)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          "$MANAGER" --version
+          for package in admin-ui web-client-ui api/resources/web/js api/swagger-ui; do
+            (
+              cd "$package"
+              case "$MANAGER" in
+                npm) ;;
+                pnpm)
+                  rm -f yarn.lock
+                  pnpm import
+                  test -s pnpm-lock.yaml
+                  rm package-lock.json
+                  ;;
+                bun)
+                  rm -f yarn.lock
+                  bun install --lockfile-only --ignore-scripts
+                  test -s bun.lock
+                  rm package-lock.json
+                  ;;
+                yarn)
+                  # Yarn modern is exploratory where no Yarn lock exists:
+                  # a fresh resolution is not an equivalent npm dependency graph.
+                  rm package-lock.json
+                  printf 'nodeLinker: node-modules\n' > .yarnrc.yml
+                  if [[ "$package" == api/swagger-ui ]]; then
+                    printf 'enableScripts: false\n' >> .yarnrc.yml
+                  fi
+                  YARN_ENABLE_IMMUTABLE_INSTALLS=false yarn install --mode=skip-build
+                  test -s yarn.lock
+                  ;;
+              esac
+              rm -rf node_modules
+            )
+          done
+      - name: Measure clean cold and warm installs
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(admin-ui web-client-ui api/resources/web/js api/swagger-ui)
+          lock=package-lock.json
+          case "$MANAGER" in
+            pnpm) lock=pnpm-lock.yaml ;;
+            bun) lock=bun.lock ;;
+            yarn) lock=yarn.lock ;;
+          esac
+          metrics="$RUNNER_TEMP/pm-metrics.tsv"
+          printf 'round\tcache\tpackage\tseconds\n' > "$metrics"
+          for round in 1 2 3; do
+            cache="$RUNNER_TEMP/pm-cache-$round"
+            mkdir -p "$cache"
+            export npm_config_cache="$cache/npm"
+            export BUN_INSTALL_CACHE_DIR="$cache/bun"
+            export YARN_GLOBAL_FOLDER="$cache/yarn"
+            for mode in cold warm; do
+              for package in "${packages[@]}"; do
+                (
+                  cd "$package"
+                  rm -rf node_modules .yarn/install-state.gz
+                  before=$(sha256sum "$lock")
+                  start=$(date +%s%N)
+                  case "$MANAGER" in
+                    npm) npm ci --no-audit --no-fund ;;
+                    pnpm)
+                      if [[ "$package" == api/swagger-ui ]]; then
+                        pnpm install --frozen-lockfile --store-dir "$cache/pnpm" --ignore-scripts
+                      else
+                        pnpm install --frozen-lockfile --store-dir "$cache/pnpm"
+                      fi
+                      ;;
+                    bun)
+                      if [[ "$package" == api/swagger-ui ]]; then
+                        bun install --frozen-lockfile --ignore-scripts
+                      else
+                        bun install --frozen-lockfile
+                      fi
+                      ;;
+                    yarn) yarn install --immutable ;;
+                  esac
+                  end=$(date +%s%N)
+                  test "$before" = "$(sha256sum "$lock")"
+                  printf '%s\t%s\t%s\t%s\n' "$round" "$mode" "$package" "$(awk -v start="$start" -v end="$end" 'BEGIN {printf "%.3f", (end-start)/1000000000}')" | tee -a "$metrics"
+                )
+              done
+              du -sh "$cache"
+            done
+          done
+          {
+            echo '### Install measurements (seconds)'
+            echo 'Shared package cache per round; warm means clean node_modules with populated cache. npm audit/fund disabled for timing.'
+            echo '~~~'
+            cat "$metrics"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$metrics"
+          du -sh admin-ui/node_modules web-client-ui/node_modules api/resources/web/js/node_modules api/swagger-ui/node_modules
+      - name: Report installed package versions
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          for root in ("admin-ui", "web-client-ui", "api/resources/web/js", "api/swagger-ui"):
+              versions = set()
+              for directory, _, files in os.walk(Path(root) / "node_modules"):
+                  p = Path(directory)
+                  if "package.json" not in files:
+                      continue
+                  if p.parent.name != "node_modules" and not (p.parent.name.startswith("@") and p.parent.parent.name == "node_modules"):
+                      continue
+                  data = json.loads((p / "package.json").read_text())
+                  if data.get("name") and data.get("version"):
+                      versions.add(f"{data['name']}@{data['version']}")
+              print(f"--- {root}: {len(versions)} unique name/version pairs ---")
+              print("\n".join(sorted(versions)))
+          PY
+      - name: Check existing Node builds and protocol generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep Node as runtime and use existing script entry points.
+          (cd admin-ui && npm run build)
+          (cd api/swagger-ui && npm run build)
+          (cd api/resources/web/js && python3 ts_proto.py)
+          git diff --exit-code -- api/resources/web/js/src
+          (cd web-client-ui && npm run typecheck && npm run build && npm test)
+          grep -rq 'deskforgeWsProxy' api/resources/web/ui/assets
+          node --test tests/webcodecs.test.mjs tests/yuv-worker.test.mjs tests/webclient-core.test.mjs
