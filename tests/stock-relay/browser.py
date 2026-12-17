@@ -111,6 +111,7 @@ def run(browser, label):
     directory = Path(tempfile.mkdtemp(prefix="browser-relay-"))
     (directory / "data").mkdir()
     (directory / "runtime").mkdir()
+    (directory / "resources").symlink_to(BROWSER / "api/resources", target_is_directory=True)
     evidence = EVIDENCE / label
     evidence.mkdir(parents=True, exist_ok=True)
     processes = []
@@ -147,7 +148,12 @@ def run(browser, label):
                        RUSTDESK_API_JWT_KEY=secrets.token_hex(32),
                        RUSTDESK_API_APP_SHOW_SWAGGER="0")
         start("api", ["/tmp/apimain", "-c", str(BROWSER / "api/conf/config.yaml")], api_env)
-        until(api_ready, 45, "real Go API and built browser UI")
+        def api_started():
+            if processes[-1].poll() is not None:
+                raise RuntimeError(f"Go API exited with {processes[-1].returncode}; see api.log")
+            return api_ready()
+
+        until(api_started, 45, "real Go API and built browser UI")
         docker("run", "-d", "--name", TARGET, "--network", "relay-e2e",
                "--ip", "172.31.97.10", "--shm-size=256m",
                "-e", "TEST_ROLE=target", "-e", "TEST_ID=987654321",
