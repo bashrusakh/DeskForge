@@ -141,21 +141,25 @@ COPY admin-ui/public ./public
 RUN npm run build
 
 # Official Swagger UI assets, shared by both API documentation pages.
-COPY api/swagger-ui /build/api/swagger-ui
-RUN cd /build/api/swagger-ui && npm ci && npm run build
+FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS swagger-ui-builder
+WORKDIR /build/api/swagger-ui
+COPY api/swagger-ui/package.json api/swagger-ui/package-lock.json api/swagger-ui/.npmrc ./
+RUN npm ci
+COPY api/swagger-ui/build.mjs api/swagger-ui/swagger-initializer.js ./
+RUN npm run build
 
 # Stage 3b: Web Client UI (Vue 3 + Element Plus on-demand subset) - build from source inside Docker
 FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS web-client-ui-builder
 WORKDIR /build/web-client-ui
 COPY web-client-ui/package*.json ./
 RUN npm ci
-COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
-COPY web-client-ui/src ./src
 # vite.config.ts aliases @core to <repo>/api/resources/web/js/src. Mirror the
 # checkout layout there so the shared sources resolve their own dependencies
 # from api/resources/web/js/node_modules instead of duplicating them here.
 COPY api/resources/web/js/package.json api/resources/web/js/package-lock.json /build/api/resources/web/js/
 RUN cd /build/api/resources/web/js && npm ci
+COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
+COPY web-client-ui/src ./src
 COPY api/resources/web/js/src /build/api/resources/web/js/src
 RUN npm run build
 
@@ -218,7 +222,7 @@ COPY --from=go-builder /build/api/apimain /app/apimain
 
 # Copy API resources first (templates, i18n, public, version)
 COPY api/resources /app/resources
-COPY --from=admin-ui-builder /build/api/resources/swagger /app/resources/swagger/
+COPY --from=swagger-ui-builder /build/api/resources/swagger /app/resources/swagger/
 
 # Copy Web Admin files LAST so they always overwrite any stale admin files from api/resources
 COPY --from=admin-ui-builder /build/admin-ui/dist /app/resources/admin/
