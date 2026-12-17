@@ -114,3 +114,66 @@ export function wheelDelta(deltaX: number, deltaY: number): { x: number; y: numb
     y: deltaY === 0 ? 0 : -Math.sign(deltaY),
   }
 }
+
+// Pair only button-downs actually sent to the peer with their releases.
+// Cancellation does not require the current display rectangle: the host
+// applies the release at its last absolute move.
+type Point = { x: number; y: number }
+type SendMouse = (mask: number, x: number, y: number, mods: MouseModifiers) => void
+const noModifiers = { alt: false, ctrl: false, shift: false, command: false }
+
+export class ForwardedPointer {
+  private held = new Map<number, { buttons: number; position: Point }>()
+
+  constructor(private readonly send: SendMouse) {}
+
+  down(id: number, button: number, position: Point, mods: MouseModifiers): void {
+    const bit = buttonToButtons(button)
+    const previous = this.held.get(id)?.buttons ?? 0
+    if (!bit || (previous & bit)) return
+    const buttons = previous | bit
+    this.send(pointerMask('move', buttons), position.x, position.y, mods)
+    this.send(pointerMask('down', bit), position.x, position.y, mods)
+    this.held.set(id, { buttons, position })
+  }
+
+  move(id: number, buttons: number, position: Point, mods: MouseModifiers): void {
+    const held = this.held.get(id)
+    // Never resume a cancelled drag merely because a physical button is
+    // still held when the new target becomes ready.
+    if (buttons && !held) return
+    if (held) held.position = position
+    this.send(pointerMask('move', buttons & (held?.buttons ?? 0)), position.x, position.y, mods)
+    if (held) this.releaseBits(id, held.buttons & ~buttons, mods)
+  }
+
+  up(id: number, button: number, buttons: number, mods: MouseModifiers): void {
+    const held = this.held.get(id)
+    if (!held) return
+    this.releaseBits(id, buttonToButtons(button) | (held.buttons & ~buttons), mods)
+  }
+
+  cancel(id?: number): void {
+    for (const [pointer, held] of this.held) {
+      if (id === undefined || pointer === id) this.releaseBits(pointer, held.buttons, noModifiers)
+    }
+  }
+
+  private releaseBits(id: number, bits: number, mods: MouseModifiers): void {
+    const held = this.held.get(id)
+    if (!held) return
+    const releasing = held.buttons & bits
+    // Clear first so cancel/lostpointercapture cannot duplicate releases.
+    held.buttons &= ~releasing
+    if (!held.buttons) this.held.delete(id)
+    for (const bit of [1, 2, 4]) {
+      if (!(releasing & bit)) continue
+      try {
+        this.send(pointerMask('up', bit), held.position.x, held.position.y, mods)
+      } catch {
+        // The connection may already have closed. Do not retain local state
+        // or interfere with the remaining releases / session transition.
+      }
+    }
+  }
+}

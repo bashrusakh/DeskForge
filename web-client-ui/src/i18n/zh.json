@@ -126,5 +126,7 @@
   "QualityProfileHelp": { "One": "在工具栏中更改配置。省流量请求低画质和 15 FPS；流畅度请求低画质和 30 FPS。均衡和清晰度请求 30 FPS。RustDesk 自适应实际视频流；旧版远端可能忽略帧率请求。" },
   "QualitySmooth": { "One": "流畅度" },
   "PanViewport": { "One": "本地导航" },
-  "PanActive": { "One": "本地导航 — 使用工具栏控件返回远程操作。" }
+  "PanActive": { "One": "本地导航 — 使用工具栏控件返回远程操作。" },
+  "CaptureWaiting": { "One": "正在等待新的远程图像，输入已暂停。" },
+  "CaptureUnavailable": { "One": "远程显示器已更改。请选择显示器或重新连接以恢复输入。" }
 }

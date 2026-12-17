@@ -128,5 +128,7 @@
   "QualityProfileHelp": { "One": "Change the profile in the toolbar. Economy requests low quality and 15 FPS; Smoothness requests low quality and 30 FPS. Balanced and Clarity request 30 FPS. RustDesk adapts the actual stream; older peers may ignore FPS requests." },
   "QualitySmooth": { "One": "Smoothness" },
   "PanViewport": { "One": "Navigate locally" },
-  "PanActive": { "One": "Local navigation — use the toolbar control to return to remote input." }
+  "PanActive": { "One": "Local navigation — use the toolbar control to return to remote input." },
+  "CaptureWaiting": { "One": "Waiting for the new remote image. Input is paused." },
+  "CaptureUnavailable": { "One": "Remote display changed. Select a display or reconnect to resume input." }
 }

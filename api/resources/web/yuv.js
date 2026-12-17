@@ -65,10 +65,22 @@ self.addEventListener('message', (e) => {
 var droppedBeforeReady = false;
 function run() {
   if (currentFrame) {
-    var out = I420ToARGB(currentFrame);
+    var frame = currentFrame;
     currentFrame = undefined;
+    var out = I420ToARGB(frame);
     if (out) {
-      self.postMessage(out);
+      // Preserve the legacy raw reply for already-loaded older clients.
+      // New clients correlate the actual coalesced frame with its capture.
+      if (typeof frame.presentationGeneration === 'number') {
+        self.postMessage({
+          pixels: out,
+          generation: frame.presentationGeneration,
+          width: frame.format.displayWidth,
+          height: frame.format.displayHeight
+        });
+      } else {
+        self.postMessage(out);
+      }
     } else if (!droppedBeforeReady) {
       // WASM is not initialized yet: I420ToARGB returned nothing. Drop the
       // frame instead of posting undefined, which the canvas sink cannot draw.

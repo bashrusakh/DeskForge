@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSessionStore } from '../store/session'
 import { sessionFrameSink } from '../session/frame-bus'
@@ -45,7 +45,7 @@ const geometry = computed(() => displayRect(
 // The canvas backing store remains owned by the frame sink. Input reads the
 // rendered rectangle (including scrolling), not a second fit calculation.
 defineExpose({
-  getDisplayRect: () => remoteCanvas.value?.getBoundingClientRect(),
+  getDisplayRect: () => store.captureReady ? remoteCanvas.value?.getBoundingClientRect() : undefined,
   focusViewport: () => container.value?.focus({ preventScroll: true }),
 })
 const shape = computed(() => {
@@ -55,13 +55,13 @@ const shape = computed(() => {
   return getCursor(cursor.value.id)
 })
 const pointerStyle = computed(() =>
-  localCursor(!props.panMode && !cursorEmbedded.value && store.permissions.keyboard ? shape.value : undefined)
+  localCursor(!props.panMode && !cursorEmbedded.value && store.canSendDesktopInput ? shape.value : undefined)
 )
 const peerCursor = computed(() => {
   const image = shape.value
   // The native CSS pointer represents our own move while inside the canvas.
   // When it leaves for local chrome, retain the remote cursor at that position.
-  if (!image || cursorEmbedded.value || !store.cursorPositionKnown ||
+  if (!store.captureReady || !image || cursorEmbedded.value || !store.cursorPositionKnown ||
       (store.cursorPositionLocal && pointerInside.value && store.permissions.keyboard && !props.panMode) ||
       !peerOptionFlag(store.settings, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT)) return
   const display = geometry.value
@@ -94,13 +94,24 @@ function measureDpr(): void {
   measure()
 }
 
+// Synchronous invalidation discards queued software conversion replies
+// before they can mark a different capture ready.
+function updateCapture(): void {
+  sessionFrameSink.setCapture(store.captureGeneration, store.captureConfirmed)
+}
+watch(() => [store.captureGeneration, store.captureConfirmed], updateCapture, { flush: 'sync' })
+
 onMounted(() => {
   if (remoteCanvas.value) sessionFrameSink.attach(remoteCanvas.value)
-  detachFormat = sessionFrameSink.onFormat((frame) => {
-    frameSize.value = {
-      width: frame.format.displayWidth,
-      height: frame.format.displayHeight,
-    }
+  updateCapture()
+  detachFormat = sessionFrameSink.onFormat(async ({ width, height, generation }) => {
+    frameSize.value = { width, height }
+    // Wait for the new stage size and canvas CSS geometry, not only decode.
+    await nextTick()
+    if (generation !== store.captureGeneration || !store.captureConfirmed || !remoteCanvas.value) return
+    measure()
+    await nextTick()
+    if (remoteCanvas.value) store.markCapturePresented(generation)
   })
   resizeObserver = new ResizeObserver(measure)
   if (container.value) resizeObserver.observe(container.value)

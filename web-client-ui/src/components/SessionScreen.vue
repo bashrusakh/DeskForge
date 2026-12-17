@@ -7,7 +7,7 @@ import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
 import { useI18n } from '../i18n'
 import {
-  buttonToButtons,
+  ForwardedPointer,
   mapPointer,
   modifiersFrom,
   pointerMask,
@@ -28,6 +28,7 @@ const panMode = ref(false)
 const released = ref(false)
 const composing = ref(false)
 const forwarded = new Set<string>()
+const pointer = new ForwardedPointer((mask, x, y, mods) => remoteSession.inputMouse(mask, x, y, mods))
 
 function editableTarget(target: EventTarget | null): boolean {
   return (
@@ -47,7 +48,7 @@ function inOverlay(target: EventTarget | null): boolean {
 }
 
 function canCapture(e: KeyboardEvent | CompositionEvent): boolean {
-  if (panMode.value) return false
+  if (panMode.value || !store.canSendDesktopInput) return false
   return canCaptureKey({
     phase: store.phase,
     focused: focused.value,
@@ -64,6 +65,9 @@ function onKeyDown(e: KeyboardEvent): void {
   // of forwarding it or closing a drawer.
   if (e.key === 'Escape' && document.fullscreenElement) return
   if (!canCapture(e)) return
+  // A key held through a capture change must be pressed again; its repeat
+  // must not implicitly start a new key-down on the replacement target.
+  if (e.repeat && !forwarded.has(e.code)) return
   const key = mapKeyEvent(e)
   if (!key) return
   e.preventDefault()
@@ -93,6 +97,7 @@ function onFocus(): void {
 function onBlur(): void {
   focused.value = false
   releaseForwarded()
+  pointer.cancel()
 }
 
 function captureKeyboard(): void {
@@ -109,6 +114,7 @@ function releaseKeyboard(): void {
   focused.value = false
   rootEl.value?.blur()
   releaseForwarded()
+  pointer.cancel()
 }
 
 // In actual-size mode, let the browser scroll natively using touch, wheel
@@ -141,14 +147,30 @@ function onCompositionEnd(e: CompositionEvent): void {
 function releaseForwarded(): void {
   for (const code of forwarded) {
     const name = keyNameForCode(code)
-    if (name) remoteSession.inputKey(name, false, false, false, false, false, false)
+    try {
+      if (name) remoteSession.inputKey(name, false, false, false, false, false, false)
+    } catch {
+      // The transport can close before the UI observes the phase change.
+    }
   }
   forwarded.clear()
 }
 
+function releaseInput(): void {
+  releaseForwarded()
+  pointer.cancel()
+  composing.value = false
+}
+
+// Release already forwarded input before another target can accept input.
+// A release never depends on the new geometry or permission state.
+watch(() => store.canSendDesktopInput, (ready) => {
+  if (!ready) releaseInput()
+}, { flush: 'sync' })
+
 function remoteCoords(e: PointerEvent | WheelEvent): { x: number; y: number } | null {
   const el = rootEl.value
-  if (!el || !store.remoteWidth || !store.remoteHeight) return null
+  if (!el || !store.canSendDesktopInput) return null
   const remote = { width: store.remoteWidth, height: store.remoteHeight }
   const rect = canvasView.value?.getDisplayRect()
   if (!rect || !rect.width || !rect.height) return null
@@ -161,7 +183,7 @@ function isVideoTarget(e: Event): boolean {
 
 function onPointerDown(e: PointerEvent): void {
   if (!isVideoTarget(e)) return
-  if (e.button > 2 || !store.permissions.keyboard) return
+  if (e.button < 0 || e.button > 2 || !store.canSendDesktopInput) return
   const pos = remoteCoords(e)
   if (!pos) return
   // A click always recaptures, including after the Escape release.
@@ -176,16 +198,15 @@ function onPointerDown(e: PointerEvent): void {
   // The host applies button events at the last absolute move, not at their
   // x/y fields. A click after using the local toolbar needs a fresh move.
   store.recordLocalCursorPosition(pos)
-  remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
-  remoteSession.inputMouse(pointerMask('down', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
+  pointer.down(e.pointerId, e.button, pos, modifiersFrom(e))
 }
 
 function onPointerUp(e: PointerEvent): void {
-  if (panMode.value) return
-  if (!isVideoTarget(e) && !rootEl.value?.hasPointerCapture(e.pointerId)) return
-  const pos = remoteCoords(e)
-  if (!pos) return
-  remoteSession.inputMouse(pointerMask('up', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
+  pointer.up(e.pointerId, e.button, e.buttons, modifiersFrom(e))
+}
+
+function onPointerCancel(e: PointerEvent): void {
+  pointer.cancel(e.pointerId)
 }
 
 function onPointerMove(e: PointerEvent): void {
@@ -195,7 +216,7 @@ function onPointerMove(e: PointerEvent): void {
   const pos = remoteCoords(e)
   if (!pos) return
   store.recordLocalCursorPosition(pos)
-  remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
+  pointer.move(e.pointerId, e.buttons, pos, modifiersFrom(e))
 }
 
 function onWheel(e: WheelEvent): void {
@@ -213,6 +234,7 @@ function onWheel(e: WheelEvent): void {
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', releaseInput)
   if (!store.msgbox) rootEl.value?.focus({ preventScroll: true })
 })
 
@@ -230,9 +252,10 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  releaseForwarded()
+  releaseInput()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('blur', releaseInput)
 })
 </script>
 
@@ -249,6 +272,8 @@ onBeforeUnmount(() => {
       @blur="onBlur"
       @pointerdown="onPointerDown"
       @pointerup="onPointerUp"
+      @pointercancel="onPointerCancel"
+      @lostpointercapture="onPointerCancel"
       @pointermove="onPointerMove"
       @wheel="onWheel"
       @compositionstart="onCompositionStart"
@@ -257,7 +282,10 @@ onBeforeUnmount(() => {
     >
       <RemoteCanvas ref="canvasView" :pan-mode="panMode" />
     </div>
-    <p v-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
+    <p v-if="!store.captureReady" class="session-shell__escape-hint" role="status">
+      {{ t(store.captureConfirmed ? 'CaptureWaiting' : 'CaptureUnavailable') }}
+    </p>
+    <p v-else-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
     <button
       v-else-if="!focused && !store.msgbox"
       type="button"

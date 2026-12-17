@@ -191,8 +191,8 @@ onBeforeUnmount(() => {
         class="toolbar__select toolbar__select--display"
         size="small"
         :teleported="false"
-        :model-value="store.currentDisplay"
-        :disabled="displays.length < 2 && !!store.activeDisplay"
+        :model-value="store.captureConfirmed ? store.currentDisplay : undefined"
+        :disabled="!displays.length || (displays.length < 2 && store.captureConfirmed)"
         :aria-label="t('Display')"
         @change="actions.selectDisplay"
       >
