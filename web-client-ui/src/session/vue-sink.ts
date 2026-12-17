@@ -65,26 +65,27 @@ export class VueSink implements SessionSink {
     return this.options.frameSink.takePresentedFrames?.() ?? 0
   }
 
-  copyToClipboard(text: string): void | boolean | Promise<void | boolean> {
+  copyToClipboard(text: string, isCurrent: () => boolean): void | boolean | Promise<void | boolean> {
+    if (!isCurrent()) return
     const copy = this.options.copyText
     // No injected copy: use the full browser chain (async clipboard, then the
     // legacy textarea/execCommand fallback for plain-HTTP deployments).
     const result: void | boolean | Promise<void | boolean> = copy
       ? copy(text)
-      : copyTextToClipboard(text)
+      : copyTextToClipboard(text, undefined, isCurrent)
     if (result && typeof (result as Promise<unknown>).then === 'function') {
       return (result as Promise<void | boolean>).then(
         (ok) => {
-          if (ok === false) this.options.store.recordClipboardFailure?.()
+          if (isCurrent() && ok === false) this.options.store.recordClipboardFailure?.()
           return ok
         },
         () => {
-          this.options.store.recordClipboardFailure?.()
+          if (isCurrent()) this.options.store.recordClipboardFailure?.()
           return false
         }
       )
     }
-    if (result === false) this.options.store.recordClipboardFailure?.()
+    if (isCurrent() && result === false) this.options.store.recordClipboardFailure?.()
     return result
   }
 

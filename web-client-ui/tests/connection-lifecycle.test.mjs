@@ -219,3 +219,51 @@ test('login before a current challenge cannot send stale credentials', () => {
   assert.deepEqual(ws.sent, [])
   assert.deepEqual(events, [])
 })
+
+test('permission notifications do not terminate the message loop; close reason does', async () => {
+  const { c, events } = setup()
+  const messages = [
+    { misc: { permission_info: { permission: 0, enabled: false } } },
+    ...[4, 5, 6, 7, 8, 99].map(permission => ({ misc: { permission_info: { permission, enabled: false } } })),
+    { misc: { chat_message: { text: 'still connected' } } },
+    { misc: { close_reason: 'peer closed' } },
+  ]
+  const ws = socket(async () => {
+    assert.ok(messages.length, 'read after terminal close')
+    return messages.shift()
+  })
+  c._ws = ws
+  await c.msgLoop(ws, c._attempt)
+  assert.deepEqual(events, [
+    { name: 'permission', payload: { keyboard: false } },
+    { name: 'chat_client_mode', payload: 'still connected' },
+    ['error', 'Connection Error', 'peer closed'],
+  ])
+  assert.equal(messages.length, 0)
+  assert.equal(ws.closed, true)
+})
+
+test('clipboard operation receives the lifetime of the originating attempt', async () => {
+  const { c, events } = setup()
+  const waiting = deferred()
+  let isCurrent
+  c._sink.copyToClipboard = (text, owns) => {
+    assert.equal(text, 'old')
+    isCurrent = owns
+  }
+  let reads = 0
+  const ws = socket(() => ++reads === 1
+    ? Promise.resolve({ clipboard: { content: new TextEncoder().encode('old') } })
+    : waiting.promise)
+  c._ws = ws
+  const loop = c.msgLoop(ws, c._attempt)
+  await Promise.resolve()
+  assert.equal(isCurrent(), true)
+  c.close()
+  c._closed = false
+  c._ws = socket()
+  assert.equal(isCurrent(), false)
+  waiting.resolve({ misc: { chat_message: { text: 'stale' } } })
+  await loop
+  assert.deepEqual(events, [{ name: 'clipboard', payload: 'old' }])
+})

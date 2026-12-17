@@ -377,7 +377,7 @@ export default class Connection {
         }
         const text = new TextDecoder().decode(cb.content);
         try {
-          this._sink.copyToClipboard(text);
+          this._sink.copyToClipboard(text, () => this.ownsAttempt(attempt, ws));
         } catch (e) {
           console.error(e);
         }
@@ -722,7 +722,7 @@ export default class Connection {
     return "";
   }
 
-  handleMisc(misc: message.Misc) {
+  handleMisc(misc: message.Misc): boolean {
     if (misc.audio_format) {
       this._sink.initAudio(
         misc.audio_format.channels,
@@ -745,7 +745,7 @@ export default class Connection {
           name = "audio";
           break;
         default:
-          return;
+          return true;
       }
       this._sink.emit({ name: "permission", payload: { [name]: p.enabled } });
     } else if (misc.switch_display) {
