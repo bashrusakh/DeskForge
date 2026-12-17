@@ -1,13 +1,13 @@
-name: HBBR copy optimization comparative validation
+name: HBBR framed write comparative validation
 on:
   push:
-    branches: [chore/495-relay-comparative-validation]
+    branches: [chore/496-relay-comparative-validation]
 permissions:
   contents: read
 env:
-  # Preliminary comparison: actual merge base, not newer unrelated main tree.
-  BASE: a84713228eaefa9d973b4610ab83d2a46954de5d
-  HEAD: b934d315785d73019a537e1c68aea1d2cc1dc002
+  # Preliminary comparison at the exact #496 baseline and candidate.
+  BASE: 456aa33969fc0a3f232b04603cf90eda9f6258d9
+  HEAD: d7df977b0c8bc0b805f49173cc074c88c59d0f34
 jobs:
   compare:
     runs-on: ubuntu-26.04
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [regression, metrics]
+        phase: [regression, metrics, syscalls]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,7 +27,7 @@ jobs:
           lscpu
           ulimit -n
           git diff --stat "$BASE" "$HEAD"
-          test "$(git diff --name-only "$BASE" "$HEAD")" = server/src/relay_server.rs
+          test "$(git diff --name-only "$BASE" "$HEAD")" = "$(printf '%s\n' libs/hbb_common/src/bytes_codec.rs server/src/relay_server.rs)"
           for rev in "$BASE" "$HEAD"; do
             git worktree add --detach "/tmp/$rev" "$rev"
             (cd "/tmp/$rev/server"; rustc --version; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
@@ -37,32 +37,38 @@ jobs:
       - name: Prepare isolated test network and stock TLS proxy
         run: |
           set -euxo pipefail
-          if ! command -v nginx; then
+          if ! command -v nginx || ! command -v strace; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends nginx
+            sudo apt-get install -y --no-install-recommends nginx strace
           fi
           nginx -v
           python3 -m venv /tmp/relay-venv
           /tmp/relay-venv/bin/pip install websockets==15.0.1
-          sudo ip netns add df495
-          sudo ip -n df495 link set lo up
-          sudo ip -n df495 addr add 192.0.2.1/32 dev lo
+          sudo ip netns add df496
+          sudo ip -n df496 link set lo up
+          sudo ip -n df496 addr add 192.0.2.1/32 dev lo
       - name: Run exact-revision A/B and real socket regression cases
         env:
           PHASE: ${{ matrix.phase }}
         run: |
           set -euo pipefail
-          sudo ip netns exec df495 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-copy-validation.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" "$PHASE" | tee /tmp/relay-copy-$PHASE.jsonl
+          if [ "$PHASE" = syscalls ]; then
+            sudo ip netns exec df496 env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-copy-validation.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" "$PHASE" | tee /tmp/relay-copy-$PHASE.jsonl
+          else
+            sudo ip netns exec df496 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-copy-validation.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" "$PHASE" | tee /tmp/relay-copy-$PHASE.jsonl
+          fi
       - name: Save raw comparison samples
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: relay-copy-${{ matrix.phase }}
-          path: /tmp/relay-copy-${{ matrix.phase }}.jsonl
+          path: |
+            /tmp/relay-copy-${{ matrix.phase }}.jsonl
+            /tmp/framed-*.strace
           if-no-files-found: warn
       - name: Remove isolated network
         if: always()
-        run: sudo ip netns delete df495 || true
+        run: sudo ip netns delete df496 || true
   stock:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -82,7 +88,7 @@ jobs:
       - name: Build exact release revisions with identical HBBS
         run: |
           set -euxo pipefail
-          test "$(git diff --name-only "$BASE" "$HEAD")" = server/src/relay_server.rs
+          test "$(git diff --name-only "$BASE" "$HEAD")" = "$(printf '%s\n' libs/hbb_common/src/bytes_codec.rs server/src/relay_server.rs)"
           git worktree add --detach /tmp/base "$BASE"
           git worktree add --detach /tmp/head "$HEAD"
           (cd /tmp/base/server; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbs --bin hbbr)

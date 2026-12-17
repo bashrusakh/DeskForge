@@ -224,7 +224,7 @@ async def measure(binary, kind, mode, round_no):
         latency = []
         confirmed = 0
         block = bytes(range(256))*256  # 64 KiB, deterministic nonzero payload
-        loops = 1024 if mode == "duplex" else 512
+        loops = 512 if mode in ("interactive", "ws_bulk_interactive") else 1024
         samples = []
         stopped = asyncio.Event()
         async def sampler():
@@ -257,8 +257,15 @@ async def measure(binary, kind, mode, round_no):
             try:
                 tasks=[]
                 for i,(a,b) in enumerate(ps):
-                    tasks.extend((bulk(a,b,2*i),
-                                  (bulk if mode=="duplex" else interactive)(b,a,2*i+1)))
+                    if mode == "ws_to_tcp":
+                        tasks.append(bulk(b,a,2*i))
+                    elif mode == "tcp_to_ws":
+                        tasks.append(bulk(a,b,2*i))
+                    elif mode == "ws_bulk_interactive":
+                        tasks.extend((bulk(b,a,2*i), interactive(a,b,2*i+1)))
+                    else:
+                        tasks.extend((bulk(a,b,2*i),
+                                      (bulk if mode=="duplex" else interactive)(b,a,2*i+1)))
                 await asyncio.wait_for(asyncio.gather(*tasks),60)
                 elapsed=time.monotonic()-start
             finally:
@@ -266,7 +273,9 @@ async def measure(binary, kind, mode, round_no):
                 await monitor
             after=await asyncio.to_thread(sample,pid)
             samples.append(after)
-            expected=n*(loops*len(block)+(loops*len(block) if mode=="duplex" else 200*8))
+            extra = (loops*len(block) if mode=="duplex" else
+                     200*8 if mode in ("interactive","ws_bulk_interactive") else 0)
+            expected=n*(loops*len(block)+extra)
             assert confirmed==expected, (confirmed,expected)
             assert before["sockets"]==after["sockets"], (before,after)
             assert before["sockets"][str(PORT)]+before["sockets"][str(PORT+2)]==2*n
@@ -297,6 +306,53 @@ async def measure(binary, kind, mode, round_no):
                   "fd_peak":max(x["fds"] for x in samples)})
         finally:
             await close_pairs(ps)
+
+
+async def trace_writes(binary, label):
+    # A separate, non-timed trace isolates the actual native TCP egress socket.
+    # Run as root only inside the disposable runner network namespace.
+    path = Path(f"/tmp/framed-{label}.strace")
+    count = 32
+    size = 65536
+    async with server(binary) as pid:
+        a, b = await pair("wt")
+        native_port = b.writer.get_extra_info("sockname")[1]
+        proc = subprocess.Popen(
+            ["strace", "-f", "-yy", "-s", "0", "-e", "trace=write,writev,sendto,sendmsg",
+             "-o", str(path), "-p", str(pid)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        def attached():
+            tasks = list(Path(f"/proc/{pid}/task").iterdir())
+            return bool(tasks) and all(
+                any(line.startswith("TracerPid:") and int(line.split()[1]) != 0
+                    for line in (task/"status").read_text().splitlines())
+                for task in tasks
+            )
+        try:
+            await wait_for_condition(attached)
+            for i in range(count):
+                msg = struct.pack("!I", i) + b"x"*(size-4)
+                await a.send(msg)
+                assert await asyncio.wait_for(b.recv(size), 5) == msg
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+            await close_pairs([(a,b)])
+    # FD decoration is limited to this connection, not stdout or WS traffic.
+    lines = [line for line in path.read_text().splitlines()
+             if f":{PORT}->" in line and f":{native_port}" in line
+             and re.search(r"\b(?:writev|sendmsg|write|sendto)\(", line)]
+    assert lines, (label, native_port, "no traced native socket writes")
+    gathers = [line for line in lines if re.search(r"\b(?:writev|sendmsg)\(", line)
+               and "iov_len=3" in line and f"iov_len={size}" in line]
+    if label == "candidate":
+        assert gathers, "candidate did not write header and payload in one vector"
+    else:
+        assert not gathers, "baseline unexpectedly gathers separate header and payload"
+    emit({"test":"native_tcp_syscalls", "binary":binary, "label":label,
+          "payload_bytes":count*size,"native_socket_write_calls":len(lines),
+          "header_payload_gathers":len(gathers),"trace_path":str(path)})
 
 
 async def main():
@@ -339,11 +395,17 @@ async def main():
     elif phase == "metrics":
         with tls_proxy():
             for kind in KINDS:
-                for mode in ("duplex","interactive"):
+                modes = ["duplex","interactive"]
+                if kind in ("tw","ts"):
+                    modes += ["ws_to_tcp","tcp_to_ws","ws_bulk_interactive"]
+                for mode in modes:
                     for i in range(SAMPLES):
                         # Alternate the order to avoid warm-cache and time drift bias.
                         for binary in ((base,head) if i%2==0 else (head,base)):
                             await measure(binary,kind,mode,i)
+    elif phase == "syscalls":
+        await trace_writes(base, "baseline")
+        await trace_writes(head, "candidate")
     else:
         raise ValueError(phase)
 
