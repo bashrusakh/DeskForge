@@ -44,13 +44,13 @@ const groups = computed(() => partitionRowActions(props.actions))
   flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   white-space: nowrap;
 }
 .row-actions :deep(.el-button) {
   padding: 0 2px;
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
   font-weight: 500;
   white-space: nowrap;
   flex: 0 0 auto;

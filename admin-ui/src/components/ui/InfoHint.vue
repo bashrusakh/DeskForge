@@ -1,6 +1,7 @@
 <template>
   <el-tooltip
       ref="tooltip"
+      v-model:visible="visible"
       placement="top"
       :trigger="['hover', 'focus']"
       :trigger-keys="[]"
@@ -9,12 +10,13 @@
       :enterable="true"
       popper-class="info-hint-popper"
       @before-show="listen"
-      @hide="unlisten"
+      @before-hide="unlisten"
   >
     <template #content>
-      <div class="info-hint__content"><slot /></div>
+      <div ref="content" class="info-hint__content"><slot /></div>
     </template>
-    <button type="button" class="info-hint__trigger" :aria-label="label" @click="tooltip?.onOpen()">
+    <button type="button" class="info-hint__trigger" :aria-label="label"
+            v-click-outside:[content]="dismiss" @click="open">
       <el-icon aria-hidden="true"><InfoFilled /></el-icon>
     </button>
   </el-tooltip>
@@ -23,17 +25,24 @@
 <script setup>
 import { onBeforeUnmount, ref } from 'vue'
 import { InfoFilled } from '@element-plus/icons-vue'
+import { ClickOutside as vClickOutside } from 'element-plus'
 
 defineProps({ label: { type: String, required: true } })
 const tooltip = ref(null)
-const onEscape = event => {
-  if (event.key !== 'Escape') return
-  event.stopPropagation()
-  tooltip.value?.hide()
-  unlisten()
+const content = ref(null)
+const visible = ref(false)
+
+const open = event => tooltip.value?.onOpen(event)
+const dismiss = () => {
+  if (visible.value) tooltip.value?.onClose()
 }
-const listen = () => document.addEventListener('keydown', onEscape, true)
-const unlisten = () => document.removeEventListener('keydown', onEscape, true)
+// Escape must also work for pointer-triggered help when focus is elsewhere.
+// Observe it only while visible, without capturing or consuming other controls' events.
+const onEscape = event => {
+  if (event.key === 'Escape') dismiss()
+}
+const listen = () => document.addEventListener('keydown', onEscape)
+const unlisten = () => document.removeEventListener('keydown', onEscape)
 onBeforeUnmount(unlisten)
 </script>
 

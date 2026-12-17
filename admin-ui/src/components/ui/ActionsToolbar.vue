@@ -36,7 +36,7 @@
   align-items: center;
   justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
   padding: 0;
   margin-bottom: 12px;
   border: 0;
@@ -51,7 +51,7 @@
   align-items: center;
   gap: 6px;
   color: var(--color-muted);
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
 }
 
 .actions-toolbar__count strong {
@@ -74,7 +74,7 @@
   align-items: center;
   min-width: 0;
   max-width: 100%;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 // A wrapping flex group alone cannot shrink Element Plus's nowrap buttons.
@@ -83,7 +83,7 @@
 .actions-toolbar__buttons :deep(.el-button) {
   min-width: 0;
   max-width: 100%;
-  min-height: var(--el-component-size, 32px);
+  min-height: var(--control-size-default);
   height: auto;
   white-space: normal;
 }

@@ -48,7 +48,7 @@
   display: inline-flex;
   max-width: 100%;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   border: 0;
   border-radius: var(--control-radius);
   min-height: var(--control-size-small);
