@@ -24,9 +24,11 @@ def screen(name,color):
     if p.returncode==0:
         return p.stdout.strip()
     SCREEN_ERRORS[name]=p.stdout.strip()
-def relay_established():
+def relay_legs():
     s=sh("ss","-Htn","state","established","( sport = :21117 )").stdout
-    return all(re.search(re.escape(ip)+r"\]?:\d+",s) for ip in ("172.31.97.10","172.31.97.11"))
+    return tuple(bool(re.search(re.escape(ip)+r"\]?:\d+",s)) for ip in ("172.31.97.10","172.31.97.11"))
+def relay_established():
+    return all(relay_legs())
 def cleanup():
     docker("rm","-f","relay-e2e-target","relay-e2e-controller",check=False)
 def run(relay):
@@ -77,14 +79,22 @@ def run(relay):
             # application as CloseReason, not merely as a TCP reset.
             def close_reasons():
                 p=exec_ui("relay-e2e-target", "find ~/.local/share/logs -type f -name '*.log' -exec grep -h -F 'receive close reason:' {} +")
+                assert docker("inspect","-f","{{.State.Running}}","relay-e2e-target").stdout.strip()=="true","target desktop container stopped"
                 return p.stdout.count("receive close reason:")
             before=close_reasons()
             title=exec_ui("relay-e2e-controller","xdotool getactivewindow getwindowname")
             print("closing active remote window:",title.stdout.strip())
-            assert title.returncode==0
-            assert exec_ui("relay-e2e-controller","xdotool key alt+F4").returncode==0
+            assert title.returncode==0 and "987654321" in title.stdout and "Remote Desktop" in title.stdout
+            # A keyboard shortcut can be forwarded to the remote desktop.
+            # Send the actual EWMH window-close request to the local window.
+            local_id=exec_ui("relay-e2e-controller","xdotool getactivewindow")
+            assert local_id.returncode==0 and local_id.stdout.strip().isdigit()
+            result=exec_ui("relay-e2e-controller","wmctrl -ic "+local_id.stdout.strip())
+            assert result.returncode==0,result.stdout
+            until(lambda:not any(relay_legs()),20,"both relay legs disconnected")
+            assert docker("inspect","-f","{{.State.Running}}","relay-e2e-target").stdout.strip()=="true"
+            assert screen("relay-e2e-target","purple"),"remote desktop changed or died during local close"
             until(lambda:close_reasons()>before,30,"explicit CloseReason received by controlled RustDesk")
-            until(lambda:not relay_established(),15,"both relay legs disconnected")
             docker("exec","-d","relay-e2e-controller","bash","-c",
                    'source /tmp/session.env; exec rustdesk --connect 987654321 --password "$TEST_PASSWORD" --relay')
             xy=until(lambda:screen("relay-e2e-controller","purple") if relay_established() else None,90,"reconnected desktop")
@@ -114,8 +124,16 @@ def run(relay):
 
 docker("network","create","--internal","--subnet","172.31.97.0/24","--gateway","172.31.97.1","relay-e2e")
 try:
-    run("/tmp/hbbr-base")
-    run("/tmp/hbbr-head")
+    failures=[]
+    for relay in ("/tmp/hbbr-base","/tmp/hbbr-head"):
+        try:
+            run(relay)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            failures.append((relay,repr(e)))
+    print(json.dumps({"failures":failures}))
+    assert not failures,failures
 finally:
     cleanup()
     docker("network","rm","relay-e2e",check=False)
