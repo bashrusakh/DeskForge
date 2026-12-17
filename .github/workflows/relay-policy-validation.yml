@@ -1,0 +1,31 @@
+name: Relay policy and capacity validation
+on:
+  push:
+    branches: [chore/489-relay-policy-validation]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build exact release revisions
+        run: |
+          set -eux
+          lscpu
+          ulimit -n
+          for rev in b169d321639df260e9033f212ac7d68e67bf6459 8d83babc16b590bf94eae2f58f97424858962864; do
+            git worktree add --detach "/tmp/$rev" "$rev"
+            (cd "/tmp/$rev/server"; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+            cp /tmp/relay-target/release/hbbr "/tmp/hbbr-$rev"
+          done
+      - name: Install test-only WebSocket client
+        run: |
+          python3 -m venv /tmp/relay-venv
+          /tmp/relay-venv/bin/pip install websockets==15.0.1
+      - name: Exercise mixed and WebSocket backpressure, rate limits and idle capacity
+        run: /tmp/relay-venv/bin/python -u .github/scripts/relay-policy-validation.py /tmp/hbbr-b169d321639df260e9033f212ac7d68e67bf6459 /tmp/hbbr-8d83babc16b590bf94eae2f58f97424858962864
