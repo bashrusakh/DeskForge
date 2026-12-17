@@ -167,6 +167,7 @@ const docTemplateapi = `{
         },
         "/ab/peers": {
             "post": {
+                "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "security": [
                     {
                         "BearerAuth": []
@@ -181,6 +182,7 @@ const docTemplateapi = `{
                 "tags": [
                     "[Personal]"
                 ],
+                "summary": "List authorized address book peers",
                 "parameters": [
                     {
                         "type": "integer",
@@ -1069,7 +1071,7 @@ const docTemplateapi = `{
         },
         "/shared-peer": {
             "post": {
-                "description": "peer",
+                "description": "Exchanges a valid share token for server settings and the original peer.tmppwd after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1079,7 +1081,7 @@ const docTemplateapi = `{
                 "tags": [
                     "WEBCLIENT"
                 ],
-                "summary": "peer",
+                "summary": "Exchange a web-client share token",
                 "responses": {
                     "200": {
                         "description": "OK",

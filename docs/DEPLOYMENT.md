@@ -144,7 +144,7 @@ endpoints after switching.
 Configure native clients with the ID and relay endpoints, the public API URL and
 the public key in `data/server/id_ed25519.pub`.
 
-Existing installations may still contain the obsolete `rustdesk.personal` YAML option or `RUSTDESK_API_RUSTDESK_PERSONAL` environment variable. They are ignored and may be removed; the modern personal/shared address-book API is always enabled. Existing books, entries and tags are retained without a special data migration. See [native address books](../api/README.md#native-address-books) for the client compatibility boundary.
+Existing installations may still contain the obsolete `rustdesk.personal` YAML option or `RUSTDESK_API_RUSTDESK_PERSONAL` environment variable. They are ignored and may be removed; the modern personal/shared address-book API is always enabled. Existing books, entries and tags are retained; credential storage is migrated as described below. See [native address books](../api/README.md#native-address-books) for the client compatibility boundary.
 
 ## Web client
 
@@ -538,7 +538,8 @@ during upgrades.
   custom configuration files. Local PNG uploads continue to use persistent
   `data/uploads`; existing files and valid external branding URLs are unchanged.
 - `SECRET_ENCRYPTION_KEY`: required for new non-empty GitHub/OAuth credentials,
-  secret-bearing Custom Builder operations, LDAP bind password overrides and TOTP enrollment.
+  secret-bearing Custom Builder operations, LDAP bind password overrides, TOTP enrollment,
+  and nonempty address-book and web-share credentials.
   Missing keys cause secret writes to fail rather than store plaintext.
   See [credential migration](#credential-migration) for existing data.
 - `RUSTDESK_API_RUSTDESK_PUBLIC_*`: optional Custom Client Builder prefills, distinct from
@@ -554,23 +555,34 @@ configuration with restricted access. Keep the existing SECRET_ENCRYPTION_KEY; d
 not replace it. Startup migrates legacy GitHub credentials, OAuth client secrets
 and secret-bearing or noncanonical custom-build/preset JSON in one data transaction
 and records a durable completion marker in that same transaction. Later starts skip
-credential scanning and decryption entirely. Installations already at schema version
+the legacy credential scan. Installations already at schema version
 290 are handled idempotently, including databases where the earlier startup credential
 migration did not complete. The migration runs before HTTP requests or build polling
 can access the data.
 
+Schema 293 separately migrates stored personal address-book hashes, shared
+address-book passwords and web-share passwords using the same key and envelope.
+Their original protocol bytes, ownership, share tokens and durations are retained.
+The protocol conversion and its completion marker share one transaction,
+separate from the earlier legacy credential migration and schema DDL. Startup
+samples one stored value per populated protocol credential column and, when a
+key is configured, existing encrypted installation credential columns. This is
+a key check, not a full integrity scan; individual authorized reads always
+authenticate ciphertext.
+
 A missing key when stored credentials require encryption or decryption, failed
 authentication of existing ciphertext, unknown encryption
-version, malformed custom JSON or database failure prevents API startup and rolls
-back both credential changes and the completion marker, so a later startup retries
-the migration. Restore the original key or repair/restore the affected
+version, malformed custom JSON or database failure prevents API startup.
+A failing data migration rolls back its own credential changes and completion
+marker; earlier committed migrations and schema changes are not undone.
+A later startup retries incomplete migrations. Restore the original key or repair/restore the affected
 record from a trusted backup; local recovery commands remain available without
 applying credential migration. An
 installation with only legacy plaintext has no ciphertext with which to verify a
 key, so the operator must confirm the configured key is the intended one. Never
 generate a replacement automatically. Do not start old API replicas against the
-migrated database: an older OAuth reader would see ciphertext instead of the
-credential. For rollback use the pre-upgrade backup and matching configuration.
+migrated database: older readers would see ciphertext instead of the
+original OAuth or remote-access credential. For rollback use the pre-upgrade backup and matching configuration.
 Existing backups and database pages/logs may contain historical plaintext; protect
 and retire them according to your database's backup and sanitization procedures.
 

@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 	"strings"
 )
 
@@ -50,7 +51,7 @@ func (s *AddressBookService) ListByUserIds(userIds []uint, page, pageSize uint) 
 
 // AddAddressBook
 func (s *AddressBookService) AddAddressBook(ab *model.AddressBook) error {
-	return DB.Create(ab).Error
+	return s.Create(ab)
 }
 
 func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
@@ -88,42 +89,97 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 
 // Create
 func (s *AddressBookService) Create(u *model.AddressBook) error {
-	res := DB.Create(u).Error
-	return res
+	stored, err := encryptedAddressBook(u)
+	if err != nil {
+		return err
+	}
+	if err := DB.Create(stored).Error; err != nil {
+		return errors.New("failed to create address book entry")
+	}
+	u.RowId = stored.RowId
+	u.TimeModel = stored.TimeModel
+	return nil
+}
+
+// encryptedAddressBook copies the write input; only ciphertext reaches GORM.
+// Read models retain their stored representation, and protocol responses
+// explicitly decrypt only the credential they are authorized to return.
+func encryptedAddressBook(u *model.AddressBook) (*model.AddressBook, error) {
+	if u == nil {
+		return nil, gorm.ErrInvalidData
+	}
+	stored := *u
+	var err error
+	stored.Password, err = utils.EncryptSecretValue(u.Password)
+	if err != nil {
+		return nil, err
+	}
+	stored.Hash, err = utils.EncryptSecretValue(u.Hash)
+	if err != nil {
+		return nil, err
+	}
+	return &stored, nil
 }
 func (s *AddressBookService) Delete(u *model.AddressBook) error {
 	return DB.Delete(u).Error
 }
 
-// Update
-func (s *AddressBookService) Update(u *model.AddressBook) error {
-	return DB.Model(u).Updates(u).Error
-}
-
 // UpdateByMap
 func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]interface{}) error {
-	return DB.Model(u).Updates(data).Error
+	if u == nil || u.RowId == 0 {
+		return gorm.ErrInvalidData
+	}
+	updates := make(map[string]interface{}, len(data))
+	for key, value := range data {
+		switch key {
+		case "password", "hash":
+			plain, ok := value.(string)
+			if !ok {
+				return gorm.ErrInvalidData
+			}
+			encrypted, err := utils.EncryptSecretValue(plain)
+			if err != nil {
+				return err
+			}
+			updates[key] = encrypted
+		case "alias", "tags":
+			updates[key] = value
+		default:
+			return gorm.ErrInvalidData
+		}
+	}
+	if err := DB.Model(u).Updates(updates).Error; err != nil {
+		return errors.New("failed to update address book entry")
+	}
+	return nil
 }
 
 // UpdateAll
 func (s *AddressBookService) UpdateAll(u *model.AddressBook) error {
-	if u == nil {
+	if u == nil || u.RowId == 0 {
 		return gorm.ErrInvalidData
 	}
-	var existing model.AddressBook
-	if err := DB.Where("row_id = ?", u.RowId).First(&existing).Error; err != nil {
+	stored, err := encryptedAddressBook(u)
+	if err != nil {
 		return err
 	}
-	// Safe response DTOs omit credentials. Treat empty credential fields as
-	// "unchanged" at this typed write boundary so editing a redacted row does
-	// not destroy its stored password/hash.
+	var existing model.AddressBook
+	if err := DB.Select("row_id").First(&existing, "row_id = ?", u.RowId).Error; err != nil {
+		return errors.New("failed to find address book entry")
+	}
+	// Redacted administrative forms leave empty credentials unchanged.
+	// Omit the columns instead of reading and rewriting stale secrets.
+	omit := []string{"created_at"}
 	if u.Password == "" {
-		u.Password = existing.Password
+		omit = append(omit, "password")
 	}
 	if u.Hash == "" {
-		u.Hash = existing.Hash
+		omit = append(omit, "hash")
 	}
-	return DB.Model(u).Select("*").Omit("created_at").Updates(u).Error
+	if err := DB.Model(stored).Select("*").Omit(omit...).Updates(stored).Error; err != nil {
+		return errors.New("failed to update address book entry")
+	}
+	return nil
 }
 
 // ShareByWebClient
@@ -131,14 +187,21 @@ func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 	if m == nil || !model.ValidShareDuration(m.Expire) {
 		return errors.New("invalid share duration")
 	}
-	m.ShareToken = uuid.New().String()
-	return DB.Create(m).Error
+	record := *m
+	record.ShareToken = uuid.New().String()
+	if err := (&ShareRecordService{}).Create(&record); err != nil {
+		return err
+	}
+	*m = record
+	return nil
 }
 
 // SharedPeer
 func (s *AddressBookService) SharedPeer(shareToken string) *model.ShareRecord {
 	m := &model.ShareRecord{}
-	DB.Where("share_token = ?", shareToken).First(m)
+	if err := DB.Where("share_token = ?", shareToken).First(m).Error; err != nil {
+		return nil
+	}
 	return m
 }
 

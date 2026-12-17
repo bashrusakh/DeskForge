@@ -94,6 +94,12 @@ an operation with an unknown outcome.
 
 The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
 
+The authorized `/api/ab/peers` response returns the original personal `hash`
+or shared `password` protocol value according to the requested book. Personal
+hashes are reusable authentication material, not account password verifiers.
+Ordinary admin and personal directory responses omit both fields. The web-share
+exchange returns its original `tmppwd` only after token, expiry and peer checks.
+
 ## Shared-session lists
 
 The admin and personal share-record list endpoints accept `sort_by=expires_at`
@@ -257,8 +263,8 @@ required fine-grained PAT permissions.
 
 ## Secrets and schema
 
-New nonempty GitHub and OAuth credentials and secret-bearing custom-builder writes
-require `SECRET_ENCRYPTION_KEY`. Before serving requests, the API migrates legacy
+New nonempty GitHub, OAuth, address-book and share credentials and secret-bearing
+custom-builder writes require `SECRET_ENCRYPTION_KEY`. Before serving requests, the API migrates legacy
 credentials once and authenticates existing MFA and product-setting ciphertext;
 completion is recorded in the same transaction so later starts skip the scan. Local
 recovery commands do not run this migration. Canonical
@@ -272,6 +278,13 @@ on update preserves the existing credential only if it can be read; an
 explicit new secret can replace a damaged credential using the installation
 key. Removing a provider does not require decrypting its secret, but still
 requires a successful check that no accounts are linked to it.
+
+Schema 293 widens the address-book password/hash and share-record password
+columns for authenticated encryption using the existing installation key. The
+separate one-time data migration preserves opaque protocol values exactly and
+records completion atomically. Startup samples one value per populated protocol credential column and, when
+configured, existing encrypted installation credentials for key authentication;
+runtime protocol handoffs authenticate each returned value. Tokens, expiry durations and identities are unchanged.
 
 Schema 292 removes the unused `github_build_configs.workflow_filename` column.
 The migration is idempotent and does not rewrite build history.

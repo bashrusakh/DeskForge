@@ -24,6 +24,7 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 293 widens protocol-bound credentials for authenticated encryption at rest.
 // 292 drops the unused Builder workflow_filename configuration column.
 // 291 adds durable completion tracking for the one-time legacy credential
 // migration so later starts skip the credential scan.
@@ -73,7 +74,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 292
+	DatabaseVersion                         = 293
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
@@ -109,7 +110,7 @@ var rootCmd = &cobra.Command{
 		// any request-serving goroutine; completion is recorded atomically with
 		// the data. Keep local recovery commands available: they run through
 		// PersistentPreRunE, not this server-only RunE.
-		if err := service.MigrateLegacyCredentials(global.DB); err != nil {
+		if err := migrateStartupCredentials(global.DB); err != nil {
 			return err
 		}
 		// Load product overrides before starting any request-serving goroutines.
@@ -376,6 +377,14 @@ func InitGlobal(serve bool) error {
 	}
 
 	return nil
+}
+
+// migrateStartupCredentials is the serving-only data migration gate.
+func migrateStartupCredentials(db *gorm.DB) error {
+	if err := service.MigrateLegacyCredentials(db); err != nil {
+		return err
+	}
+	return service.MigrateProtocolCredentials(db)
 }
 
 func DatabaseAutoUpdate() error {

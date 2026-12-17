@@ -105,6 +105,15 @@ func EncryptSecret(plain string) (string, error) {
 		}
 		return plain, nil
 	}
+	return EncryptSecretValue(plain)
+}
+
+// EncryptSecretValue encrypts an opaque application value, even if its bytes
+// begin with the envelope prefix. Use it at plaintext-only input boundaries.
+func EncryptSecretValue(plain string) (string, error) {
+	if plain == "" {
+		return "", nil
+	}
 	key, err := secretKey()
 	if err != nil {
 		return "", err

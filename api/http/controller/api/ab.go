@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"net/http"
 	requstform "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
@@ -428,8 +429,8 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 
 // Peers
 // @Tags [Personal]
-// @Summary
-// @Description
+// @Summary List authorized address book peers
+// @Description Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
 // @Accept  json
 // @Produce  json
 // @Param current query int false "Current page number for address book peers"
@@ -454,10 +455,26 @@ func (a *Ab) Peers(c *gin.Context) {
 		return
 	}
 
-	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(uid, cid, 1, 1000)
+	al, err := service.AllService.AddressBookService.ListChecked(1, 1000, func(tx *gorm.DB) {
+		tx.Where("user_id = ? and collection_id = ?", uid, cid)
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
+	peers := make([]*api.AddressBookPeerPayload, 0, len(al.AddressBooks))
+	for _, ab := range al.AddressBooks {
+		peer, err := api.NewAddressBookPeerPayload(ab, cid == 0)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book credentials"})
+			return
+		}
+		peers = append(peers, peer)
+	}
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
 		"total":            al.Total,
-		"data":             al.Safe().AddressBooks,
+		"data":             peers,
 		"licensed_devices": 99999,
 	})
 }
@@ -600,12 +617,11 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 	}
 	//fmt.Println(f)
 	//f["Id"]
-	fid, ok := f["id"]
-	if !ok {
+	fidstr, ok := f["id"].(string)
+	if !ok || fidstr == "" {
 		response.Error(c, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	fidstr := fid.(string)
 
 	ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, fidstr, cid)
 	if ab == nil || ab.RowId == 0 {
@@ -622,7 +638,12 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 	}
 	//fmt.Println(f)
 	if tags, _ok := f["tags"]; _ok {
-		f["tags"], _ = json.Marshal(tags)
+		encoded, err := json.Marshal(tags)
+		if err != nil {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+		f["tags"] = encoded
 	}
 	err = service.AllService.AddressBookService.UpdateByMap(ab, f)
 	if err != nil {

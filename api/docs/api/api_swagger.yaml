@@ -293,6 +293,7 @@ paths:
     post:
       consumes:
       - application/json
+      description: Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
       parameters:
       - description: Current page number for address book peers
         in: query
@@ -319,6 +320,7 @@ paths:
             $ref: '#/definitions/response.Response'
       security:
       - BearerAuth: []
+      summary: List authorized address book peers
       tags:
       - '[Personal]'
   /ab/personal:
@@ -859,7 +861,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: peer
+      description: Exchanges a valid share token for server settings and the original peer.tmppwd after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.
       produces:
       - application/json
       responses:
@@ -871,7 +873,7 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/response.Response'
-      summary: peer
+      summary: Exchange a web-client share token
       tags:
       - WEBCLIENT
   /sysinfo:

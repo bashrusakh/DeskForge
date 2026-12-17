@@ -17,6 +17,7 @@ import (
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
+	"rustdesk-server/api/utils"
 )
 
 func TestNativeAndWebClientRouteContract(t *testing.T) {
@@ -86,6 +87,7 @@ func TestNativeAndWebClientRouteContract(t *testing.T) {
 }
 
 func TestCanonicalWebClientPeerContracts(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
 	gin.SetMode(gin.TestMode)
 	t.Chdir("../..")
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -133,12 +135,14 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 		{Id: "my-peer", UserId: user.Id, Username: "alice", Hostname: "workstation", Platform: "Linux", Password: "stored-password", Hash: "stored-hash"},
 		{Id: "other-peer", UserId: user.Id + 1, Username: "other"},
 	}
-	if err := db.Create(&peers).Error; err != nil {
-		t.Fatal(err)
+	for i := range peers {
+		if err := service.AllService.AddressBookService.Create(&peers[i]); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := db.Create(&model.ShareRecord{
+	if err := (&service.ShareRecordService{}).Create(&model.ShareRecord{
 		UserId: user.Id, PeerId: "my-peer", ShareToken: "test-share", Password: "temporary-share-password",
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,4 +195,13 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 		shared.Data.Peer.Info.Username != "alice" || shared.Data.Peer.Tmppwd != "temporary-share-password" {
 		t.Fatal("share-token exchange did not return the authorized peer and temporary password")
 	}
+	t.Setenv(utils.SecretEncryptionKeyEnv, "wrong-key")
+	rejected := post("/api/shared-peer", `{"share_token":"test-share"}`, "")
+	var failure payload
+	if err := json.Unmarshal(rejected.Body.Bytes(), &failure); err != nil || failure.Code == 0 ||
+		strings.Contains(rejected.Body.String(), "temporary-share-password") || strings.Contains(rejected.Body.String(), "enc:v1:") {
+		t.Fatal("wrong key did not fail closed")
+	}
+	// Ordinary peer metadata is not dependent on decryption.
+	decode(post("/api/server-config", "", token))
 }
