@@ -293,13 +293,13 @@ where
 #[cfg(test)]
 mod websocket_tests {
     use super::*;
+    use hbb_common::futures_util::{SinkExt, StreamExt};
     use hbb_common::tokio::{
         self,
         io::AsyncWriteExt,
         net::{TcpListener, TcpStream},
         time::error::Elapsed,
     };
-    use hbb_common::futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::{
         client_async,
         tungstenite::{
@@ -327,9 +327,7 @@ mod websocket_tests {
 
     #[tokio::test]
     async fn websocket_upgrade_preserves_callback_and_limits() {
-        for (buffer, message, frame) in
-            [(8192, 64 << 10, 64 << 10), (65536, 64 << 20, 16 << 20)]
-        {
+        for (buffer, message, frame) in [(8192, 64 << 10, 64 << 10), (65536, 64 << 20, 16 << 20)] {
             let config = WebSocketConfig::default()
                 .read_buffer_size(buffer)
                 .write_buffer_size(buffer)

@@ -1939,7 +1939,11 @@ mod tests {
             .encode(Bytes::from(vec![0; limit]), &mut frame)
             .unwrap();
         assert_eq!(
-            control_codec(limit).decode(&mut frame).unwrap().unwrap().len(),
+            control_codec(limit)
+                .decode(&mut frame)
+                .unwrap()
+                .unwrap()
+                .len(),
             limit
         );
         let mut frame = BytesMut::new();
