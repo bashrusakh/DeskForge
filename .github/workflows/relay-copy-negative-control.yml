@@ -1,12 +1,12 @@
 name: HBBR negative-control A/B
 on:
   push:
-    branches: [chore/496-negative-control]
+    branches: [chore/496-negative-control-v2]
 permissions:
   contents: read
 env:
-  BASE: 84a421b7860f2677a8a8bfdc157934b2f2eaa1e4
-  HEAD: 8457c7b06c712132219ca9b570f5b994e39b8b9a
+  BASE: cfcd6620e3942ab595239b655f7429c017b398f5
+  HEAD: 982435da83a84ff095815154dc3f2980e1042362
 jobs:
   control:
     runs-on: ubuntu-26.04
