@@ -2169,24 +2169,26 @@ impl RendezvousServer {
             // A reconnect may already have reused this address. Remove only entries
             // still owned by this connection; never tear down a newer session's sink.
             let mut tcp_punch = self.tcp_punch.lock().await;
-            let tcp_replaced = tcp_punch
+            let tcp_owned = tcp_punch
                 .get(&addr_key)
-                .is_some_and(|current| !Arc::ptr_eq(current, local_sink));
-            if !tcp_replaced {
+                .is_some_and(|current| Arc::ptr_eq(current, local_sink));
+            if tcp_owned {
                 tcp_punch.remove(&addr_key);
             }
             drop(tcp_punch);
 
             let mut ws_map = self.ws_map.lock().await;
-            let ws_replaced = ws_map
+            if ws_map
                 .get(&addr_key)
-                .is_some_and(|current| !Arc::ptr_eq(current, local_sink));
-            if !ws_replaced {
+                .is_some_and(|current| Arc::ptr_eq(current, local_sink))
+            {
                 ws_map.remove(&addr_key);
             }
             drop(ws_map);
 
-            if !tcp_replaced && !ws_replaced {
+            // UDP-originated routes have no TCP sink and age out on their own.
+            // A live TCP-originated WebRTC route still owns the map entry above.
+            if tcp_owned {
                 self.remove_webrtc_routes_for_initiator(addr_key).await;
             }
         }
