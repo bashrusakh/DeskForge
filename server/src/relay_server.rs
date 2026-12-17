@@ -1841,8 +1841,7 @@ mod tests {
     async fn relay_raw_sink_drop_does_not_retry_partial_write() {
         let addr = "192.0.2.1:12345".parse().unwrap();
         let (destination, mut receiver) = tokio::io::duplex(32);
-        let (_read, mut writer) =
-            Box::new(FramedStream::from(destination, addr)).into_halves(true);
+        let (reader, mut writer) = Box::new(FramedStream::from(destination, addr)).into_halves(true);
         let payload = Bytes::from(vec![9; 128]);
         let mut prefix = [0; 1];
         {
@@ -1858,7 +1857,7 @@ mod tests {
         // Aborting a transport drops its in-flight write, regardless of the
         // session-level decision about when normal EOF should end a pair.
         drop(writer);
-        drop(_read);
+        drop(reader);
         let mut received = prefix.to_vec();
         timeout(1000, receiver.read_to_end(&mut received))
             .await
