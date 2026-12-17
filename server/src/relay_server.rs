@@ -1583,6 +1583,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn relay_finishes_accepted_write_after_reverse_eof() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        for stall in [false, true] {
+            let (client, source) = tokio::io::duplex(1024);
+            let (destination, mut receiver) = tokio::io::duplex(32);
+            let mut client = FramedStream::from(client, addr);
+            let mut task = tokio::spawn(relay(
+                addr,
+                FramedStream::from(source, addr),
+                Box::new(FramedStream::from(
+                    with_write_stall_timeout(destination, Duration::from_secs(2)),
+                    addr,
+                )),
+                Limiter::new(1024. * 1024. * 1024.),
+                uuid::Uuid::new_v4().to_string(),
+            ));
+            let payload = Bytes::from(vec![7; 128]);
+            let mut expected = BytesMut::new();
+            BytesCodec::new()
+                .encode(payload.clone(), &mut expected)
+                .unwrap();
+            client.send_bytes(payload).await.unwrap();
+            let mut received = vec![0; 1];
+            timeout(1000, receiver.read_exact(&mut received))
+                .await
+                .unwrap()
+                .unwrap();
+            // The first write is blocked; a second frame has not been accepted.
+            client
+                .send_bytes(Bytes::from_static(b"not yet accepted"))
+                .await
+                .unwrap();
+            receiver.shutdown().await.unwrap();
+            assert!(timeout(100, &mut task).await.is_err());
+            if stall {
+                let err = timeout(3000, task).await.unwrap().unwrap().unwrap_err();
+                assert_eq!(
+                    err.downcast_ref::<Error>().unwrap().kind(),
+                    std::io::ErrorKind::TimedOut
+                );
+            } else {
+                timeout(3000, receiver.read_to_end(&mut received))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(received.as_slice(), expected.as_ref());
+                timeout(1000, task).await.unwrap().unwrap().unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_finishes_shared_reservation_after_reverse_eof() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        let (client, source) = tokio::io::duplex(1024);
+        let (destination, mut receiver) = tokio::io::duplex(1024);
+        let mut client = FramedStream::from(client, addr);
+        let limiter = Limiter::new(2048.);
+        let mut task = tokio::spawn(relay(
+            addr,
+            FramedStream::from(source, addr),
+            Box::new(FramedStream::from(destination, addr)),
+            limiter.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        ));
+        let payload = Bytes::from(vec![7; 512]);
+        let mut expected = BytesMut::new();
+        BytesCodec::new()
+            .encode(payload.clone(), &mut expected)
+            .unwrap();
+        client.send_bytes(payload.clone()).await.unwrap();
+        timeout(1000, async {
+            while limiter.total_bytes_consumed() != payload.len() * 8 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        receiver.shutdown().await.unwrap();
+        assert!(timeout(100, &mut task).await.is_err());
+        let mut received = Vec::new();
+        timeout(5000, receiver.read_to_end(&mut received))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received.as_slice(), expected.as_ref());
+        timeout(1000, task).await.unwrap().unwrap().unwrap();
+        assert_eq!(limiter.total_bytes_consumed(), payload.len() * 8);
+    }
+
+    #[tokio::test]
     async fn relay_both_directions_charge_one_shared_limiter() {
         let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
         let (a, left) = tokio::io::duplex(1024);
@@ -1736,8 +1831,11 @@ mod tests {
         assert_eq!(received.into_data().as_ref(), b"firstsecond");
 
         a.send(tungstenite::Message::Close(None)).await.unwrap();
-        // Poll the client's close handshake; the relay then tears down both legs.
-        let _ = timeout(1000, a.next()).await.unwrap();
+        // The reply itself must arrive, not merely a terminated relay task.
+        assert!(matches!(
+            timeout(1000, a.next()).await.unwrap(),
+            Some(Ok(tungstenite::Message::Close(None)))
+        ));
         timeout(5000, task).await.unwrap().unwrap().unwrap();
     }
 
