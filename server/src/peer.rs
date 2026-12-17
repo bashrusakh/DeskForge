@@ -2495,7 +2495,7 @@ mod tests {
             _operator_id: u32,
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
     }
@@ -2608,7 +2608,7 @@ mod tests {
             _operator_id: u32,
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
     }
@@ -2710,7 +2710,7 @@ mod tests {
             _operator_id: u32,
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
     }

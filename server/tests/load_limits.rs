@@ -46,6 +46,7 @@ use hbb_common::{
         self,
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpSocket, TcpStream},
+        sync::mpsc,
         task::JoinHandle,
         time::{sleep, timeout, Duration},
     },
@@ -314,6 +315,17 @@ struct Server {
 
 impl Server {
     async fn start(role: Role, dir: PathBuf, envs: &[(&str, String)]) -> Server {
+        Self::start_with(role, dir, envs, &[]).await
+    }
+
+    /// [`Server::start`] with extra command-line arguments after the common
+    /// `-p`/`-k` ones.
+    async fn start_with(
+        role: Role,
+        dir: PathBuf,
+        envs: &[(&str, String)],
+        args: &[&str],
+    ) -> Server {
         fs::create_dir_all(&dir).expect("create server directory");
         let port = pick_port(role.offsets(), role == Role::Rendezvous)
             .expect("a free port range for the server");
@@ -337,6 +349,9 @@ impl Server {
             .stdin(Stdio::null())
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(log_err));
+        for arg in args {
+            command.arg(arg);
+        }
         if role == Role::Rendezvous {
             // Do not run hbbs's internal self-test loop.
             command.env("TEST_HBBS", "no");
@@ -578,6 +593,45 @@ async fn ws_recv_binary(ws: &mut Ws, within: StdDuration) -> Option<Vec<u8>> {
     }
 }
 
+/// Send `messages` payloads from `sender` while receiving them on `receiver`,
+/// and report the elapsed receive time and the bytes actually delivered.
+/// Sending and receiving run concurrently, so neither socket's buffer can
+/// deadlock the measurement.
+async fn measure_relay(
+    mut sender: Ws,
+    mut receiver: Ws,
+    payload: Vec<u8>,
+    messages: usize,
+) -> (StdDuration, u64) {
+    let start = StdInstant::now();
+    let mut sending = tokio::spawn(async move {
+        for _ in 0..messages {
+            ws_send(&mut sender, payload.clone()).await;
+        }
+    });
+    let mut received = 0u64;
+    for _ in 0..messages {
+        match ws_recv_binary(&mut receiver, StdDuration::from_secs(30)).await {
+            Some(data) => received += data.len() as u64,
+            None => break,
+        }
+    }
+    let elapsed = start.elapsed();
+    // A peer that stops reading fills the socket buffer and blocks the
+    // sender: bound the join (same window as one receive) so the harness
+    // cannot hang, and abort the task instead of leaving it parked.
+    match timeout(StdDuration::from_secs(30), &mut sending).await {
+        Ok(_) => {}
+        Err(_) => sending.abort(),
+    }
+    (elapsed, received)
+}
+
+/// Received bit/s of one [`measure_relay`] result.
+fn relay_rate((elapsed, received): (StdDuration, u64)) -> f64 {
+    received as f64 * 8.0 / elapsed.as_secs_f64().max(f64::MIN_POSITIVE)
+}
+
 /// True when the peer closed (cleanly, by a Close frame, or by reset) within
 /// the window. A timeout or an unexpected data message is false.
 async fn ws_wait_closed(ws: &mut Ws, within: StdDuration) -> bool {
@@ -688,6 +742,78 @@ async fn probe_register_peer(port: u16, id: &str) -> Option<StdDuration> {
         Some(Union::RegisterPeerResponse(_)) => Some(start.elapsed()),
         _ => None,
     }
+}
+
+/// A loopback HBBR command port that records grant lines and answers `OK`.
+///
+/// Each connection is read on its own task: HBBS also probes reachability with
+/// bare connections that send nothing and close immediately.
+async fn record_hbbr_command_port() -> (String, mpsc::UnboundedReceiver<String>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind command port");
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let _ = tx.send(String::from_utf8_lossy(&buf[..n]).trim_end().to_owned());
+                let _ = stream.write_all(b"OK").await;
+            });
+        }
+    });
+    (format!("127.0.0.1:{port}"), rx)
+}
+
+/// A local API internal-command double: answers admission with a Pro relay
+/// context of `channels` and any peer-policy query as unmanaged.
+async fn fake_admission_api(channels: u32) -> (u16, JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind admission api");
+    let port = listener.local_addr().unwrap().port();
+    let admission = format!(
+        "{{\"allow\":true,\"reason\":\"unassigned_any\",\"class\":\"pro\",\"scope\":\"license:load\",\"channels\":{channels}}}"
+    );
+    let handle = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let admission = admission.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let mut buf = [0u8; 512];
+                loop {
+                    match stream.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request);
+                let reply = if request.starts_with("peer-policy") {
+                    "{\"managed\":false}"
+                } else if request.starts_with("admission") {
+                    admission.as_str()
+                } else {
+                    "ERROR"
+                };
+                let _ = stream.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    (port, handle)
 }
 
 // ---------------------------------------------------------------------------
@@ -1118,6 +1244,440 @@ async fn scenario_active_pairs(cfg: Config, root: PathBuf) -> (Row, Vec<String>)
     )
 }
 
+/// Scenario 6: fair share of the relay bandwidth between classes.
+///
+/// One Free and one Pro relay pair saturate a deliberately small total cap
+/// while the per-pair cap is far above it, so only the pools bind. Half the
+/// total is reserved for the single Pro pair, so each class should get about
+/// half. The metric assertions are exact (the applied pool values); the
+/// throughput bounds are deliberately loose because rates are machine-specific:
+/// they prove that Free stays within its pool (plus a tolerance) instead of
+/// taking the whole total, and that Pro still receives its reservation.
+async fn scenario_fair_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) {
+    let label = "hbbr fair share";
+    // 1 Mbit/s total, 2 Mbit/s per pair. Reserved = min(total/2, 1 pair x 2
+    // Mbit/s) = total/2, so the Free pool is the other half.
+    let total: u64 = 1024 * 1024;
+    let pool: u64 = total / 2;
+    let server = Server::start(
+        Role::Relay,
+        root.join("hbbr-fair-share"),
+        &[
+            ("TOTAL_BANDWIDTH", "1".to_owned()),
+            ("SINGLE_BANDWIDTH", "2".to_owned()),
+            ("RELAY_PRO_RESERVED_SHARE", "0.5".to_owned()),
+            ("RELAY_MAX_ACTIVE_PAIRS", "8".to_owned()),
+            ("RELAY_MAX_PENDING_PAIRS", "16".to_owned()),
+            ("RELAY_MAX_CONNECTIONS", "32".to_owned()),
+            ("RELAY_MAX_CONNECTIONS_PER_IP", "32".to_owned()),
+        ],
+    )
+    .await;
+    let pid = server.pid();
+    let admin = server.admin_port();
+    let base = proc_sample(pid);
+    let mut failures = Vec::new();
+
+    let guid = "00000000000000000000000000000000";
+    let free_uuid = format!("load-fair-free-{}", run_tag());
+    let pro_uuid = format!("load-fair-pro-{}", run_tag());
+    for line in [
+        format!("relay-grant {free_uuid} {guid} 1 free user:load - -"),
+        format!("relay-grant {pro_uuid} {guid} 1 pro license:load - -"),
+    ] {
+        let answer = admin_cmd(admin, &line).await;
+        assert_eq!(answer.trim(), "OK", "{line}: {answer:?}");
+    }
+
+    // Two legs per pair: the first parks, the second completes it.
+    let mut free_a = ws_connect(server.ws_port()).await;
+    ws_send(&mut free_a, request_relay_bytes(&free_uuid)).await;
+    let mut free_b = ws_connect(server.ws_port()).await;
+    ws_send(&mut free_b, request_relay_bytes(&free_uuid)).await;
+    let mut pro_a = ws_connect(server.ws_port()).await;
+    ws_send(&mut pro_a, request_relay_bytes(&pro_uuid)).await;
+    let mut pro_b = ws_connect(server.ws_port()).await;
+    ws_send(&mut pro_b, request_relay_bytes(&pro_uuid)).await;
+
+    // The reservation change is rate-limited, so wait for the applied value
+    // instead of sleeping blindly.
+    let value = wait_metric(
+        admin,
+        "fair share applied",
+        StdDuration::from_secs(20),
+        move |v| {
+            v["fair_share_pairs_pro"].as_u64() == Some(1)
+                && v["fair_share_pairs_free"].as_u64() == Some(1)
+                && v["pro_reserved_bandwidth"].as_u64() == Some(pool)
+                && v["free_pool_bandwidth_limit"].as_u64() == Some(pool)
+        },
+    )
+    .await;
+    if value["total_bandwidth_limit"].as_u64() != Some(total) {
+        failures.push(format!(
+            "{label}: total bandwidth limit {} != {total}",
+            value["total_bandwidth_limit"]
+        ));
+    }
+
+    // Saturate both classes at the same time: 96 KiB per class is about 1.5 s
+    // at the pool, so the two pairs really compete for the total cap.
+    let payload = vec![0x5au8; 16 * 1024];
+    let messages = 6;
+    let expected_bytes = (messages * payload.len()) as u64;
+    let (free, pro) = tokio::join!(
+        measure_relay(free_a, free_b, payload.clone(), messages),
+        measure_relay(pro_a, pro_b, payload.clone(), messages),
+    );
+    let free_rate = relay_rate(free);
+    let pro_rate = relay_rate(pro);
+    println!(
+        "{label}: free {:.0} bit/s ({} B), pro {:.0} bit/s ({} B), pool {pool} bit/s",
+        free_rate, free.1, pro_rate, pro.1
+    );
+
+    for (class, (_, received)) in [("free", free), ("pro", pro)] {
+        if received < expected_bytes {
+            failures.push(format!(
+                "{label}: {class} pair was starved: {received} of {expected_bytes} bytes relayed"
+            ));
+        }
+    }
+    // At least a quarter of the pool in each class (a loaded machine slows
+    // both). Free must also stay within its pool: the total is twice the pool,
+    // so a Free class taking the whole total would sit near 2x and pass a
+    // "> 2x" check. Pro must receive its reservation: with Free saturating its
+    // pool, a broken split starves Pro. Both bounds keep measurement slack;
+    // rates are machine-specific.
+    let free_tolerance = 1.25;
+    for (class, rate) in [("free", free_rate), ("pro", pro_rate)] {
+        if rate < pool as f64 * 0.25 {
+            failures.push(format!(
+                "{label}: {class} throughput {rate:.0} bit/s is below a quarter of the {} bit/s pool",
+                pool
+            ));
+        }
+    }
+    if free_rate > pool as f64 * free_tolerance {
+        failures.push(format!(
+            "{label}: free throughput {free_rate:.0} bit/s exceeds its {pool} bit/s pool by more than {:.0}%",
+            (free_tolerance - 1.0) * 100.0
+        ));
+    }
+    if pro_rate < pool as f64 * 0.5 {
+        failures.push(format!(
+            "{label}: pro throughput {pro_rate:.0} bit/s did not receive its {pool} bit/s reservation (at least half expected)"
+        ));
+    }
+
+    let after = proc_sample(pid);
+    (
+        Row {
+            scenario: "6. hbbr fair share",
+            load: format!(
+                "2 pairs (free+pro) x {messages} x {} KiB, pool {} kbit/s",
+                payload.len() / 1024,
+                pool / 1024
+            ),
+            rss: (base.rss_kib, after.hwm_kib, after.rss_kib),
+            fd: (base.fds, after.fds, after.fds),
+            cpu_ms: cpu_ms(base, after),
+            db_kib: None,
+            latency: None,
+            relayed_bytes: free.1 + pro.1,
+        },
+        failures,
+    )
+}
+
+/// Scenario 7: multi-node relay channel distribution.
+///
+/// Two HBBR nodes on one host - the supported topology, since grant delivery
+/// is loopback-only - receive the two shares of one scope's channel cap
+/// (`5 = 3 + 2`). Each node must enforce only its own share: one pair past it
+/// is refused, and the aggregate accepted pairs never exceed the quota.
+async fn scenario_multinode_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) {
+    let label = "hbbr multi-node share";
+    let quota: u32 = 5;
+    // relay_channel_share(5, i, 2): 2 + 1 for i=0, 2 for i=1.
+    let shares = [3u32, 2u32];
+    let guid = "00000000000000000000000000000000";
+    let payload = vec![0x6bu8; 4 * 1024];
+    let mut failures = Vec::new();
+    let mut servers = Vec::new();
+    for node in 0..shares.len() {
+        servers.push(
+            Server::start(
+                Role::Relay,
+                root.join(format!("hbbr-multinode-{node}")),
+                &[
+                    ("RELAY_MAX_ACTIVE_PAIRS", "8".to_owned()),
+                    ("RELAY_MAX_PENDING_PAIRS", "16".to_owned()),
+                    ("RELAY_MAX_CONNECTIONS", "64".to_owned()),
+                    ("RELAY_MAX_CONNECTIONS_PER_IP", "64".to_owned()),
+                ],
+            )
+            .await,
+        );
+    }
+    let admin: Vec<u16> = servers.iter().map(Server::admin_port).collect();
+    let ws_port: Vec<u16> = servers.iter().map(Server::ws_port).collect();
+    let pid: Vec<u32> = servers.iter().map(Server::pid).collect();
+    let base: Vec<ProcSample> = pid.iter().map(|pid| proc_sample(*pid)).collect();
+    let mut pairs = Vec::new();
+    let mut relayed = 0u64;
+    let mut accepted = 0u64;
+
+    for (node, share) in shares.iter().enumerate() {
+        for index in 0..*share {
+            let uuid = format!("load-multinode-{}-{node}-{index}", run_tag());
+            let line = format!("relay-grant {uuid} {guid} 1 pro license:load {share} -");
+            let answer = admin_cmd(admin[node], &line).await;
+            assert_eq!(answer.trim(), "OK", "{line}: {answer:?}");
+            let mut a = ws_connect(ws_port[node]).await;
+            ws_send(&mut a, request_relay_bytes(&uuid)).await;
+            let mut b = ws_connect(ws_port[node]).await;
+            ws_send(&mut b, request_relay_bytes(&uuid)).await;
+            ws_send(&mut a, payload.clone()).await;
+            match ws_recv_binary(&mut b, StdDuration::from_secs(5)).await {
+                Some(received) if received == payload => relayed += received.len() as u64,
+                _ => failures.push(format!(
+                    "{label}: node {node} pair {index} did not relay its payload"
+                )),
+            }
+            pairs.push((a, b));
+        }
+        wait_metric(
+            admin[node],
+            "node share active",
+            StdDuration::from_secs(10),
+            |v| v["active"].as_u64() == Some(*share as u64) && v["pending"].as_u64() == Some(0),
+        )
+        .await;
+
+        // One more pair for the same scope: the node is at its share, so its
+        // second leg is refused and counted. The first leg waits for its grant
+        // to expire (bounded by the harness' final reclaim wait).
+        let uuid = format!("load-multinode-{}-{node}-over", run_tag());
+        let line = format!("relay-grant {uuid} {guid} 1 pro license:load {share} -");
+        assert_eq!(admin_cmd(admin[node], &line).await.trim(), "OK");
+        let mut a = ws_connect(ws_port[node]).await;
+        ws_send(&mut a, request_relay_bytes(&uuid)).await;
+        wait_metric(
+            admin[node],
+            "over-share first leg parked",
+            StdDuration::from_secs(10),
+            |v| v["pending"].as_u64() == Some(1),
+        )
+        .await;
+        let mut b = ws_connect(ws_port[node]).await;
+        ws_send(&mut b, request_relay_bytes(&uuid)).await;
+        if !ws_wait_closed(&mut b, StdDuration::from_secs(5)).await {
+            failures.push(format!(
+                "{label}: node {node} admitted a pair past its share {share}"
+            ));
+        }
+        let value = wait_metric(
+            admin[node],
+            "share rejection counted",
+            StdDuration::from_secs(10),
+            |v| v["relay_quota_rejections"].as_u64() == Some(1),
+        )
+        .await;
+        if value["relay_pairs_pro"].as_u64() != Some(*share as u64) {
+            failures.push(format!(
+                "{label}: node {node} reports {} active Pro pairs, expected its share {share}",
+                value["relay_pairs_pro"]
+            ));
+        }
+        accepted += value["relay_pairs_pro"].as_u64().unwrap_or(0);
+        drop(a);
+    }
+    if accepted > quota as u64 {
+        failures.push(format!(
+            "{label}: aggregate accepted pairs {accepted} exceed the quota {quota}"
+        ));
+    }
+
+    let peak: Vec<ProcSample> = pid
+        .iter()
+        .zip(base.iter())
+        .map(|(pid, base)| base.peak(proc_sample(*pid)))
+        .collect();
+    drop(pairs);
+    let (reclaimed_a, reclaimed_b) = tokio::join!(
+        wait_metric_or_false(admin[0], StdDuration::from_secs(50), |v| {
+            v["active"].as_u64() == Some(0)
+                && v["pending"].as_u64() == Some(0)
+                && v["connections"].as_u64() == Some(0)
+        }),
+        wait_metric_or_false(admin[1], StdDuration::from_secs(50), |v| {
+            v["active"].as_u64() == Some(0)
+                && v["pending"].as_u64() == Some(0)
+                && v["connections"].as_u64() == Some(0)
+        }),
+    );
+    if !reclaimed_a || !reclaimed_b {
+        failures.push(format!(
+            "{label}: node state did not return to idle (a: {reclaimed_a}, b: {reclaimed_b})"
+        ));
+    }
+    let after: Vec<ProcSample> = pid.iter().map(|pid| proc_sample(*pid)).collect();
+    for (node, (base, after)) in base.iter().zip(after.iter()).enumerate() {
+        check_fd_return(&mut failures, label, *base, *after);
+        check_rss_return(
+            &mut failures,
+            label,
+            *base,
+            *after,
+            shares[node] as usize * 2 + 2,
+        );
+    }
+
+    (
+        Row {
+            scenario: "7. hbbr multi-node share",
+            load: format!(
+                "2 hbbr nodes, quota {quota} split {}/{} channels",
+                shares[0], shares[1]
+            ),
+            rss: (
+                base.iter().map(|sample| sample.rss_kib).max().unwrap_or(0),
+                peak.iter().map(|sample| sample.hwm_kib).max().unwrap_or(0),
+                after.iter().map(|sample| sample.rss_kib).max().unwrap_or(0),
+            ),
+            fd: (
+                base.iter().map(|sample| sample.fds).max().unwrap_or(0),
+                peak.iter().map(|sample| sample.fds).max().unwrap_or(0),
+                after.iter().map(|sample| sample.fds).max().unwrap_or(0),
+            ),
+            cpu_ms: base
+                .iter()
+                .zip(after.iter())
+                .map(|(base, after)| cpu_ms(*base, *after))
+                .sum(),
+            db_kib: None,
+            latency: None,
+            relayed_bytes: relayed,
+        },
+        failures,
+    )
+}
+
+/// Scenario 8: HBBS splits the channel cap across the configured relay
+/// entries.
+///
+/// One HBBS has both HBBR command ports configured (recorders here: HBBR
+/// enforcement is scenario 7) and a local API admission double answering a
+/// Pro context with five channels. Two RequestRelay attempts rotate over both
+/// entries; each pushed grant must carry the share of the entry it lands on.
+async fn scenario_hbbs_multinode_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) {
+    let label = "hbbs multi-node share";
+    let quota: u32 = 5;
+    let mut failures = Vec::new();
+
+    let (relay1, mut commands1) = record_hbbr_command_port().await;
+    let (relay2, mut commands2) = record_hbbr_command_port().await;
+    let relays = [relay1.clone(), relay2.clone()];
+
+    let (api_port, api) = fake_admission_api(quota).await;
+    let dir = root.join("hbbs-multinode-share");
+    let relay_list = relays.join(",");
+    let hbbs = Server::start_with(
+        Role::Rendezvous,
+        dir.clone(),
+        &[("RUSTDESK_API_ADMIN_INTERNAL_PORT", api_port.to_string())],
+        &["-r", &relay_list],
+    )
+    .await;
+    let pid = hbbs.pid();
+    let base = proc_sample(pid);
+
+    // One fresh target registration, then two relay requests: the rotation
+    // visits each reachable entry once while the list is stable.
+    let stream = TcpStream::connect(("127.0.0.1", hbbs.port))
+        .await
+        .expect("connect hbbs");
+    let mut client = framed_tcp(stream);
+    let registered = register_pk(&mut client, "123456789").await;
+    if registered != Some(register_pk_response::Result::OK) {
+        failures.push(format!(
+            "{label}: target registration failed: {registered:?}"
+        ));
+    }
+    let mut sent = Vec::new();
+    for attempt in 0..2 {
+        let uuid = format!("load-hbbs-multinode-{attempt}-{}", run_tag());
+        let mut relay = RequestRelay::new();
+        relay.id = "123456789".to_owned();
+        relay.uuid = uuid.clone();
+        let mut message = RendezvousMessage::new();
+        message.set_request_relay(relay);
+        client
+            .send(Bytes::from(
+                message.write_to_bytes().expect("encode RequestRelay"),
+            ))
+            .await
+            .expect("send RequestRelay");
+        sent.push(uuid);
+    }
+
+    let mut granted = Vec::new();
+    for (entry, commands) in [(&relay1, &mut commands1), (&relay2, &mut commands2)] {
+        match timeout(StdDuration::from_secs(10), commands.recv()).await {
+            Ok(Some(line)) => granted.push((entry.clone(), line)),
+            _ => failures.push(format!("{label}: no grant pushed to {entry}")),
+        }
+        if commands.try_recv().is_ok() {
+            failures.push(format!("{label}: more than one grant pushed to {entry}"));
+        }
+    }
+    let mut granted_uuids = Vec::new();
+    for (entry, line) in &granted {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() != 8 || fields[0] != "relay-grant" {
+            failures.push(format!("{label}: unexpected grant line {line:?}"));
+            continue;
+        }
+        let index = relays.iter().position(|relay| relay == entry).unwrap();
+        // share_i = channels / nodes + (i < channels % nodes ? 1 : 0)
+        let share = quota / 2 + u32::from((index as u32) < quota % 2);
+        let channels = fields[6].parse::<u32>().ok();
+        if fields[4] != "pro"
+            || fields[5] != "license:load"
+            || channels != Some(share)
+            || fields[7] != "-"
+        {
+            failures.push(format!(
+                "{label}: {entry} pushed {line:?}, expected its share {share}"
+            ));
+        }
+        if !sent.iter().any(|uuid| uuid == fields[1]) {
+            failures.push(format!("{label}: {entry} pushed an unknown uuid: {line:?}"));
+        }
+        granted_uuids.push(fields[1]);
+    }
+    if granted_uuids.len() == 2 && granted_uuids[0] == granted_uuids[1] {
+        failures.push(format!("{label}: both entries were pushed the same grant"));
+    }
+
+    let after = proc_sample(pid);
+    api.abort();
+    (
+        Row {
+            scenario: "8. hbbs multi-node share",
+            load: format!("1 hbbs, 2 hbbr command ports, quota {quota} split 3/2"),
+            rss: (base.rss_kib, after.hwm_kib, after.rss_kib),
+            fd: (base.fds, after.fds, after.fds),
+            cpu_ms: cpu_ms(base, after),
+            db_kib: Some(db_size(&dir) / 1024),
+            latency: None,
+            relayed_bytes: 0,
+        },
+        failures,
+    )
+}
+
 /// Scenario 3: hbbs connection cap.
 ///
 /// Hold idle TCP connections up to the cap plus an excess; the excess must be
@@ -1149,19 +1709,13 @@ async fn scenario_hbbs_connections(cfg: Config, root: PathBuf) -> (Row, Vec<Stri
             }
         }
     }
-    let value = wait_metric(
+    wait_metric(
         admin,
         "connections at the cap",
         StdDuration::from_secs(10),
         |v| v["connections"].as_u64() == Some(cap as u64),
     )
     .await;
-    if counter(&value, "admission_rejections") < CONNECTION_EXCESS as u64 {
-        failures.push(format!(
-            "{label}: expected at least {CONNECTION_EXCESS} rejections, metrics report {}",
-            value["admission_rejections"]
-        ));
-    }
     let limits = admin_cmd(admin, "limits").await;
     if !limits.contains(&format!("connections: {cap}/{cap}")) {
         failures.push(format!(
@@ -1176,6 +1730,20 @@ async fn scenario_hbbs_connections(cfg: Config, root: PathBuf) -> (Row, Vec<Stri
                 "{label}: excess connection {index} was not closed by the server"
             )),
         }
+    }
+    // A rejection is counted by the connection task after the socket is
+    // closed, so one snapshot can race the last in-flight rejections: poll
+    // until the counter settles instead of asserting on a single read.
+    if !wait_metric_or_false(admin, StdDuration::from_secs(10), |v| {
+        v["admission_rejections"].as_u64().unwrap_or(0) >= CONNECTION_EXCESS as u64
+    })
+    .await
+    {
+        let value = metrics(admin).await;
+        failures.push(format!(
+            "{label}: expected at least {CONNECTION_EXCESS} rejections, metrics report {}",
+            value["admission_rejections"]
+        ));
     }
     let peak = proc_sample(pid);
     if peak.fds as isize > base.fds as isize + cap as isize + FD_SLACK {
@@ -1549,19 +2117,16 @@ async fn scenario_latency_under_load(cfg: Config, root: PathBuf) -> (Row, Vec<St
             idle_pairs.push((a, b));
         }
     }
+    // Wait for the pending counter to drain as well: the last pairing holds its
+    // pending permit for a scheduling step after the active count reaches the
+    // cap, so one snapshot may legitimately still show a pending pair.
     let value = wait_metric(
         hbbr_admin,
         "active pairs under latency load",
         StdDuration::from_secs(10),
-        |v| v["active"].as_u64() == Some(cfg.active_cap as u64),
+        |v| v["active"].as_u64() == Some(cfg.active_cap as u64) && v["pending"].as_u64() == Some(0),
     )
     .await;
-    if value["pending"].as_u64() != Some(0) {
-        failures.push(format!(
-            "{label}: pending pairs under load: {}",
-            value["pending"]
-        ));
-    }
     let relay_bytes_before = counter(&value, "relay_bytes_total");
 
     let mut samples = Vec::new();
@@ -1752,24 +2317,36 @@ async fn run_harness() {
         }};
     }
     run_scenario!(
-        "1/5 hbbr pending cap",
+        "1/8 hbbr pending cap",
         scenario_pending_cap(cfg.clone(), root.clone())
     );
     run_scenario!(
-        "2/5 hbbr active pairs",
+        "2/8 hbbr active pairs",
         scenario_active_pairs(cfg.clone(), root.clone())
     );
     run_scenario!(
-        "3/5 hbbs connection cap",
+        "3/8 hbbs connection cap",
         scenario_hbbs_connections(cfg.clone(), root.clone())
     );
     run_scenario!(
-        "4/5 hbbs registration flood",
+        "4/8 hbbs registration flood",
         scenario_registration_flood(cfg.clone(), root.clone())
     );
     run_scenario!(
-        "5/5 clean-client latency under load",
+        "5/8 clean-client latency under load",
         scenario_latency_under_load(cfg.clone(), root.clone())
+    );
+    run_scenario!(
+        "6/8 hbbr fair share",
+        scenario_fair_share(cfg.clone(), root.clone())
+    );
+    run_scenario!(
+        "7/8 hbbr multi-node share",
+        scenario_multinode_share(cfg.clone(), root.clone())
+    );
+    run_scenario!(
+        "8/8 hbbs multi-node share",
+        scenario_hbbs_multinode_share(cfg.clone(), root.clone())
     );
 
     print_report(&rows, &failures);

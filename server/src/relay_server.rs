@@ -1,4 +1,6 @@
-use crate::command_line::{parse_relay_command_bytes, RelayCommand};
+use crate::command_line::{
+    parse_relay_command_bytes, RelayCommand, RelayGrantClass, RelayGrantContext,
+};
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
 use hbb_common::{
@@ -49,14 +51,34 @@ const GRANT_TTL: Duration = Duration::from_secs(30);
 /// closest to expiry is evicted.
 const MAX_GRANTS: usize = 4096;
 
+/// Protective floor of the distinct relay scope counter bound. The effective
+/// bound is `max(this, RELAY_MAX_ACTIVE_PAIRS)`: entries exist only while a
+/// commercial pair is active and every active commercial pair owns at least
+/// one entry, so raising the pair cap must raise the map bound with it instead
+/// of silently rejecting new scopes at the old value.
+const DEFAULT_MAX_SCOPE_ENTRIES: usize = 4096;
+static MAX_SCOPE_ENTRIES: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_SCOPE_ENTRIES);
+
+/// Shared scope key of anonymous Free pairs: their grant carries no scope and
+/// they all share one global pool.
+const ANONYMOUS_SCOPE: &str = "anonymous";
+
+/// Protective starting default of the shared anonymous pool cap. It is a
+/// deployment knob (`RELAY_ANON_FREE_CHANNELS`), not a final tariff.
+const DEFAULT_ANON_FREE_CHANNELS: usize = 8;
+
 /// One relay authorization pushed by HBBS: which target registration and
-/// subject the session was admitted for, and when it stops being valid. The
-/// target and subject are audit context: the stock relay wire carries no
-/// verifiable identifier to check them against the legs.
+/// subject the session was admitted for, when it stops being valid and the
+/// bounded commercial context of the admission. The target and subject are
+/// audit context: the stock relay wire carries no verifiable identifier to
+/// check them against the legs. The commercial context is advisory caps; it
+/// never authorizes a pair by itself.
 struct RelayGrant {
     target_guid: [u8; 16],
     subject_id: u32,
     expires: Instant,
+    /// `None` is the legacy grant: no commercial context, no caps.
+    commercial: Option<RelayGrantContext>,
 }
 
 /// Outcome of one grant push. Grants are create-once: an existing live grant
@@ -92,6 +114,7 @@ impl RelayGrants {
         uuid: &str,
         target_guid: [u8; 16],
         subject_id: u32,
+        commercial: Option<RelayGrantContext>,
         now: Instant,
     ) -> GrantInsert {
         self.purge(now);
@@ -120,9 +143,20 @@ impl RelayGrants {
                 target_guid,
                 subject_id,
                 expires: now + GRANT_TTL,
+                commercial,
             },
         );
         GrantInsert::Created
+    }
+
+    /// Scope request of the live grant for `uuid`, if it carries a commercial
+    /// context. It peeks without consuming, so a pair rejected by a scope cap
+    /// leaves the parked leg and its grant usable. A repeated push is a
+    /// duplicate: the first context wins, exactly like the target.
+    fn scope_request(&mut self, uuid: &str, now: Instant) -> Option<RelayScopeRequest> {
+        self.purge(now);
+        let commercial = self.entries.get(uuid)?.commercial.as_ref()?;
+        Some(commercial.scope_request())
     }
 
     /// Time left on the grant for `uuid`, or `None` when it is absent or
@@ -177,6 +211,8 @@ static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in m
 static LIMIT_SPEED: AtomicUsize = AtomicUsize::new(24 * 1024 * 1024); // in bit/s
 static TOTAL_BANDWIDTH: AtomicUsize = AtomicUsize::new(1024 * 1024 * 1024); // in bit/s
 static SINGLE_BANDWIDTH: AtomicUsize = AtomicUsize::new(32 * 1024 * 1024); // in bit/s
+/// Cap of the shared anonymous Free pool when commercial mode is on.
+static ANON_FREE_CHANNELS: AtomicUsize = AtomicUsize::new(DEFAULT_ANON_FREE_CHANNELS);
 const BLACKLIST_FILE: &str = "blacklist.txt";
 const BLOCKLIST_FILE: &str = "blocklist.txt";
 
@@ -404,6 +440,474 @@ fn admission() -> Arc<Admission> {
     ADMISSION.clone()
 }
 
+// ---- Fair share of the total relay bandwidth ----
+//
+// The total limiter stays the hard aggregate ceiling. On top of it the Free
+// class has one aggregate pool, so a Pro pair is never starved by Free load:
+//
+//   reserved = min(total * max_reserved_share, pro_pairs * pro_pair_cap)
+//              when pro_pairs > 0, else 0
+//   free_cap = total - reserved (at least one bit)
+//
+// Pro pairs consume only the total limiter (plus their per-pair limiter);
+// Free pairs consume the Free pool and then the total limiter. Since the Free
+// pool never exceeds `total - reserved`, at least `reserved` of the total
+// stays available to Pro. With no connected Pro pair the reservation is zero
+// and Free may use the whole total. There is no absolute priority and no
+// session is ever terminated: the pools only schedule bandwidth, they never
+// reject.
+//
+// This is a protective starting policy, tuned after measurements, not a
+// tariff.
+
+/// Default share of the total that may be reserved for Pro pairs. A
+/// deployment knob (`RELAY_PRO_RESERVED_SHARE`), not a tariff.
+const DEFAULT_PRO_RESERVED_SHARE: f64 = 0.5;
+/// Largest configurable reserved share: the Free pool always keeps at least
+/// 1% of the total.
+const MAX_PRO_RESERVED_SHARE: f64 = 0.99;
+/// Hysteresis denominator: a reservation changes only when the target differs
+/// from the applied one by more than 1% of the total...
+const FAIR_SHARE_HYSTERESIS_DIVISOR: usize = 100;
+/// ...and by more than a quarter of one Pro pair cap, so the first Pro pair
+/// always reserves even when the total is small.
+const FAIR_SHARE_HYSTERESIS_PAIR_DIVISOR: usize = 4;
+/// Minimum interval between demand-driven recomputations. A later class
+/// change marks the state pending and is applied by the next relay tick.
+const FAIR_SHARE_REFRESH: Duration = Duration::from_secs(1);
+
+/// Class of one active relay pair for the bandwidth pools. A grant without a
+/// commercial context is Free: never Pro on doubt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelayPairClass {
+    Free,
+    Pro,
+}
+
+impl RelayPairClass {
+    fn from_grant_class(class: Option<RelayGrantClass>) -> Self {
+        match class {
+            Some(RelayGrantClass::Pro) => Self::Pro,
+            _ => Self::Free,
+        }
+    }
+}
+
+/// Computed aggregate bandwidth caps in bit/s.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FairShareCaps {
+    /// Bandwidth kept for Pro pairs.
+    reserved: usize,
+    /// Cap of the Free pool: `total - reserved`.
+    free: usize,
+}
+
+/// One fair-share computation, pure and total.
+///
+/// `total` is the hard aggregate ceiling, `pro_pairs` the active Pro pairs,
+/// `pro_pair_cap` the per-pair Pro ceiling, `max_reserved_share` the configured
+/// share (clamped to `0..=MAX_PRO_RESERVED_SHARE`, a non-finite value means the
+/// default) and `previous_reserved` the applied reservation for hysteresis.
+/// The result is never negative, never reserves more than the total and keeps
+/// at least one bit for Free while the total is positive.
+fn fair_share_caps(
+    total: usize,
+    pro_pairs: usize,
+    pro_pair_cap: usize,
+    max_reserved_share: f64,
+    previous_reserved: usize,
+) -> FairShareCaps {
+    if total == 0 {
+        return FairShareCaps::default();
+    }
+    let share = if max_reserved_share.is_finite() {
+        max_reserved_share.clamp(0.0, MAX_PRO_RESERVED_SHARE)
+    } else {
+        DEFAULT_PRO_RESERVED_SHARE
+    };
+    // Floor, so a reservation never exceeds the configured share and the Free
+    // pool keeps at least one bit whenever the total is positive.
+    let share_cap = (total as f64 * share) as usize;
+    let target = if pro_pairs == 0 {
+        0
+    } else {
+        pro_pairs
+            .saturating_mul(pro_pair_cap)
+            .min(share_cap)
+            .min(total)
+    };
+    let hysteresis = (total / FAIR_SHARE_HYSTERESIS_DIVISOR)
+        .min(pro_pair_cap / FAIR_SHARE_HYSTERESIS_PAIR_DIVISOR)
+        .max(1);
+    let reserved = if pro_pairs == 0 {
+        // No Pro pair is connected: nothing is reserved. Hysteresis only
+        // smooths changes while Pro pairs exist; it must not keep a
+        // reservation after the last one left.
+        0
+    } else if target.abs_diff(previous_reserved) > hysteresis {
+        target
+    } else {
+        previous_reserved.min(total)
+    };
+    FairShareCaps {
+        reserved,
+        // Keep at least one bit for Free: the limiter needs a positive speed,
+        // and a zero Free pool would only be expressible as "unlimited".
+        free: total.saturating_sub(reserved).max(1),
+    }
+}
+
+/// Mutable fair-share state, guarded by a short-lived standard mutex. No await
+/// ever runs while it is held and it is never taken while another relay lock
+/// is held, so the lock order stays acyclic.
+struct FairShareState {
+    max_reserved_share: f64,
+    free_pairs: usize,
+    pro_pairs: usize,
+    reserved: usize,
+    free_cap: usize,
+    last_update: Instant,
+    /// A class-count change was rate-limited and still needs to be applied.
+    pending: bool,
+}
+
+impl FairShareState {
+    /// Recompute and apply the caps. `force` bypasses the refresh interval.
+    /// The limiter's own lock is only ever taken after this state lock, never
+    /// the other way round.
+    fn recompute(&mut self, total: usize, pro_pair_cap: usize, limiter: &Limiter, force: bool) {
+        let now = Instant::now();
+        if !force && now.duration_since(self.last_update) < FAIR_SHARE_REFRESH {
+            self.pending = true;
+            return;
+        }
+        self.pending = false;
+        self.last_update = now;
+        let caps = fair_share_caps(
+            total,
+            self.pro_pairs,
+            pro_pair_cap,
+            self.max_reserved_share,
+            self.reserved,
+        );
+        self.reserved = caps.reserved;
+        self.free_cap = caps.free;
+        // Always apply the value, even for a zero target: a stale larger Free
+        // pool must not survive. The cap is clamped to at least one bit
+        // because a limiter needs a positive speed.
+        limiter.set_speed_limit(caps.free.max(1) as f64);
+    }
+}
+
+/// The Free-pool limiter and its policy state. The limiter is shared by every
+/// Free pair, exactly like the total limiter is shared by every pair.
+struct FairShare {
+    state: StdMutex<FairShareState>,
+    free_limiter: Limiter,
+}
+
+impl FairShare {
+    fn new(total: usize) -> Self {
+        Self {
+            state: StdMutex::new(FairShareState {
+                max_reserved_share: DEFAULT_PRO_RESERVED_SHARE,
+                free_pairs: 0,
+                pro_pairs: 0,
+                reserved: 0,
+                free_cap: total,
+                last_update: Instant::now(),
+                pending: false,
+            }),
+            // A limiter needs a positive speed; the configuration never
+            // yields zero (both setters reject it), so this is defensive.
+            free_limiter: <Limiter>::new(total.max(1) as f64),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, FairShareState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Recompute from the current settings. They are read under the state
+    /// lock, and the admin setters store them under the same lock, so a
+    /// recompute never mixes a new total with an old per-pair cap.
+    fn recompute_current(&self, force: bool) {
+        let mut state = self.lock();
+        state.recompute(
+            TOTAL_BANDWIDTH.load(Ordering::SeqCst),
+            SINGLE_BANDWIDTH.load(Ordering::SeqCst),
+            &self.free_limiter,
+            force,
+        );
+    }
+
+    /// Test-only seam: apply an explicit configuration without touching the
+    /// process-wide bandwidth settings other tests also read.
+    #[cfg(test)]
+    fn recompute_with(&self, total: usize, pro_pair_cap: usize, force: bool) {
+        self.lock()
+            .recompute(total, pro_pair_cap, &self.free_limiter, force);
+    }
+
+    /// Apply a new total bandwidth under the state lock.
+    fn set_total(&self, total: usize) {
+        let mut state = self.lock();
+        TOTAL_BANDWIDTH.store(total, Ordering::SeqCst);
+        state.recompute(
+            total,
+            SINGLE_BANDWIDTH.load(Ordering::SeqCst),
+            &self.free_limiter,
+            true,
+        );
+    }
+
+    /// Apply a new per-pair bandwidth under the state lock.
+    fn set_single(&self, cap: usize) {
+        let mut state = self.lock();
+        SINGLE_BANDWIDTH.store(cap, Ordering::SeqCst);
+        state.recompute(
+            TOTAL_BANDWIDTH.load(Ordering::SeqCst),
+            cap,
+            &self.free_limiter,
+            true,
+        );
+    }
+
+    /// Count one active pair of `class` and apply the resulting caps.
+    fn acquire(&self, class: RelayPairClass) -> FairShareGuard {
+        let mut state = self.lock();
+        let total = TOTAL_BANDWIDTH.load(Ordering::SeqCst);
+        let pro_pair_cap = SINGLE_BANDWIDTH.load(Ordering::SeqCst);
+        match class {
+            RelayPairClass::Free => state.free_pairs += 1,
+            RelayPairClass::Pro => state.pro_pairs += 1,
+        }
+        state.recompute(total, pro_pair_cap, &self.free_limiter, false);
+        FairShareGuard { class }
+    }
+
+    /// Release one active pair of `class`. The last pair always applies its
+    /// change immediately, so an idle relay returns the whole total to Free.
+    fn release(&self, class: RelayPairClass) {
+        let mut state = self.lock();
+        let total = TOTAL_BANDWIDTH.load(Ordering::SeqCst);
+        let pro_pair_cap = SINGLE_BANDWIDTH.load(Ordering::SeqCst);
+        match class {
+            RelayPairClass::Free => state.free_pairs = state.free_pairs.saturating_sub(1),
+            RelayPairClass::Pro => state.pro_pairs = state.pro_pairs.saturating_sub(1),
+        }
+        let idle = state.free_pairs == 0 && state.pro_pairs == 0;
+        state.recompute(total, pro_pair_cap, &self.free_limiter, idle);
+    }
+
+    fn snapshot(&self) -> FairShareSnapshot {
+        let state = self.lock();
+        FairShareSnapshot {
+            max_reserved_share: state.max_reserved_share,
+            free_pairs: state.free_pairs,
+            pro_pairs: state.pro_pairs,
+            reserved: state.reserved,
+            free_cap: state.free_cap,
+        }
+    }
+}
+
+/// Aggregate fair-share view for `metrics` and `limits`: counts and caps only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FairShareSnapshot {
+    max_reserved_share: f64,
+    free_pairs: usize,
+    pro_pairs: usize,
+    reserved: usize,
+    free_cap: usize,
+}
+
+lazy_static::lazy_static! {
+    static ref FAIR_SHARE: FairShare =
+        FairShare::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst));
+}
+
+fn fair_share() -> &'static FairShare {
+    &FAIR_SHARE
+}
+
+/// Recompute the caps from the current totals and class counts.
+fn fair_share_recompute(force: bool) {
+    fair_share().recompute_current(force);
+}
+
+/// Apply a change that the refresh interval deferred, if any.
+fn fair_share_flush_pending() {
+    // Bind first: the state lock is released before recomputing takes it.
+    let pending = fair_share().lock().pending;
+    if pending {
+        fair_share_recompute(false);
+    }
+}
+
+/// One active pair's class reservation. Released on every relay exit path;
+/// the Drop recomputes the pools.
+struct FairShareGuard {
+    class: RelayPairClass,
+}
+
+impl FairShareGuard {
+    fn acquire(class: RelayPairClass) -> Self {
+        fair_share().acquire(class)
+    }
+}
+
+impl Drop for FairShareGuard {
+    fn drop(&mut self) {
+        fair_share().release(self.class);
+    }
+}
+
+/// One scope reservation request derived from a grant's commercial context.
+struct RelayScopeRequest {
+    key: String,
+    /// `None` means no commercial channel cap; the pair is still tracked for
+    /// the aggregate metrics.
+    limit: Option<usize>,
+    class: RelayGrantClass,
+    anonymous: bool,
+}
+
+impl RelayGrantContext {
+    /// Resolve the counter key and enforced cap of this grant. A grant with a
+    /// scope is keyed by that opaque id; an anonymous Free grant shares one
+    /// global pool whose cap is HBBR's own configuration.
+    fn scope_request(&self) -> RelayScopeRequest {
+        match &self.scope {
+            Some(scope) => RelayScopeRequest {
+                key: scope.clone(),
+                limit: self.channels.map(|channels| channels as usize),
+                class: self.class,
+                anonymous: false,
+            },
+            None => RelayScopeRequest {
+                key: ANONYMOUS_SCOPE.to_owned(),
+                limit: Some(ANON_FREE_CHANNELS.load(Ordering::SeqCst)),
+                class: RelayGrantClass::Free,
+                anonymous: true,
+            },
+        }
+    }
+}
+
+/// Per-scope active relay pair counters plus class gauges for the aggregate
+/// metrics. Guarded by a short-lived standard mutex; entries exist only while
+/// a commercial pair is active and are removed at zero.
+#[derive(Default)]
+struct RelayScopes {
+    entries: HashMap<String, usize>,
+    free_pairs: usize,
+    pro_pairs: usize,
+    anonymous_pairs: usize,
+    rejections: usize,
+}
+
+/// Aggregate view of [`RelayScopes`]: counts only, no scope id.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RelayScopeSnapshot {
+    entries: usize,
+    free_pairs: usize,
+    pro_pairs: usize,
+    anonymous_pairs: usize,
+    rejections: usize,
+}
+
+lazy_static::lazy_static! {
+    static ref RELAY_SCOPES: StdMutex<RelayScopes> = StdMutex::new(RelayScopes::default());
+}
+
+fn lock_relay_scopes() -> std::sync::MutexGuard<'static, RelayScopes> {
+    RELAY_SCOPES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn relay_scope_snapshot() -> RelayScopeSnapshot {
+    let scopes = lock_relay_scopes();
+    RelayScopeSnapshot {
+        entries: scopes.entries.len(),
+        free_pairs: scopes.free_pairs,
+        pro_pairs: scopes.pro_pairs,
+        anonymous_pairs: scopes.anonymous_pairs,
+        rejections: scopes.rejections,
+    }
+}
+
+/// Idempotent scope reservation. `release` may be called explicitly and is
+/// also called from `Drop`, so every relay exit path returns the slot; the
+/// second release is a no-op. The lock is never held across an await.
+struct RelayScopeGuard {
+    key: String,
+    class: RelayGrantClass,
+    anonymous: bool,
+    released: bool,
+}
+
+impl RelayScopeGuard {
+    fn acquire(request: RelayScopeRequest) -> Result<Self, &'static str> {
+        let mut scopes = lock_relay_scopes();
+        if let Some(limit) = request.limit {
+            if scopes.entries.get(&request.key).copied().unwrap_or(0) >= limit {
+                scopes.rejections += 1;
+                return Err("relay channel cap");
+            }
+        }
+        if !scopes.entries.contains_key(&request.key)
+            && scopes.entries.len() >= MAX_SCOPE_ENTRIES.load(Ordering::SeqCst)
+        {
+            scopes.rejections += 1;
+            return Err("relay scope cap");
+        }
+        *scopes.entries.entry(request.key.clone()).or_insert(0) += 1;
+        match request.class {
+            RelayGrantClass::Pro => scopes.pro_pairs += 1,
+            RelayGrantClass::Free if request.anonymous => scopes.anonymous_pairs += 1,
+            RelayGrantClass::Free => scopes.free_pairs += 1,
+        }
+        Ok(Self {
+            key: request.key,
+            class: request.class,
+            anonymous: request.anonymous,
+            released: false,
+        })
+    }
+
+    fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        let mut scopes = lock_relay_scopes();
+        if let Entry::Occupied(mut entry) = scopes.entries.entry(self.key.clone()) {
+            let count = entry.get_mut();
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                entry.remove();
+            }
+        }
+        match self.class {
+            RelayGrantClass::Pro => scopes.pro_pairs = scopes.pro_pairs.saturating_sub(1),
+            RelayGrantClass::Free if self.anonymous => {
+                scopes.anonymous_pairs = scopes.anonymous_pairs.saturating_sub(1)
+            }
+            RelayGrantClass::Free => scopes.free_pairs = scopes.free_pairs.saturating_sub(1),
+        }
+    }
+}
+
+impl Drop for RelayScopeGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// The connection and per-IP reservations of one accepted socket. They are
 /// moved (never cloned) between the accepting task, a pending entry and the
 /// pairing task that relays the socket, so each connection is counted exactly
@@ -617,6 +1121,10 @@ fn check_params() {
         "SINGLE_BANDWIDTH: {}Mb/s",
         SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64 / 1024. / 1024.
     );
+    let anon_channels =
+        crate::common::env_positive_usize("RELAY_ANON_FREE_CHANNELS", DEFAULT_ANON_FREE_CHANNELS);
+    ANON_FREE_CHANNELS.store(anon_channels, Ordering::SeqCst);
+    log::info!("RELAY_ANON_FREE_CHANNELS: {}", anon_channels);
     let limits = AdmissionLimits {
         max_connections: crate::common::env_positive_usize(
             "RELAY_MAX_CONNECTIONS",
@@ -643,6 +1151,31 @@ fn check_params() {
         limits.max_connections_per_ip
     );
     admission().set_limits(limits);
+    // Every active commercial pair owns at least one scope entry: the map
+    // bound follows the configured pair cap instead of silently constraining
+    // it at the fixed floor.
+    let scope_entries = limits.max_active_pairs.max(DEFAULT_MAX_SCOPE_ENTRIES);
+    MAX_SCOPE_ENTRIES.store(scope_entries, Ordering::SeqCst);
+    log::info!("relay scope entries bound: {}", scope_entries);
+    let reserved_share = match std::env::var("RELAY_PRO_RESERVED_SHARE") {
+        Ok(raw) => match raw.trim().parse::<f64>() {
+            Ok(value) if value.is_finite() && (0.0..=MAX_PRO_RESERVED_SHARE).contains(&value) => {
+                value
+            }
+            _ => {
+                log::warn!(
+                    "Invalid RELAY_PRO_RESERVED_SHARE={:?}, using default {}",
+                    raw,
+                    DEFAULT_PRO_RESERVED_SHARE
+                );
+                DEFAULT_PRO_RESERVED_SHARE
+            }
+        },
+        Err(_) => DEFAULT_PRO_RESERVED_SHARE,
+    };
+    fair_share().lock().max_reserved_share = reserved_share;
+    log::info!("RELAY_PRO_RESERVED_SHARE: {}", reserved_share);
+    fair_share_recompute(true);
     let trusted_proxies = match std::env::var("RELAY_TRUSTED_PROXIES") {
         Ok(raw) => crate::common::parse_trusted_proxies("RELAY_TRUSTED_PROXIES", &raw),
         Err(_) => crate::common::default_trusted_proxies(),
@@ -680,23 +1213,23 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
     match command {
         RelayCommand::Help => {
             res = format!(
-                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
-                "blacklist-add(ba) <ip>",
-                "blacklist-remove(br) <ip>",
-                "blacklist(b) <ip>",
-                "blocklist-add(Ba) <ip>",
-                "blocklist-remove(Br) <ip>",
-                "blocklist(B) <ip>",
-                "downgrade-threshold(dt) [value]",
-                "downgrade-start-check(t) [value(second)]",
-                "limit-speed(ls) [value(Mb/s)]",
-                "total-bandwidth(tb) [value(Mb/s)]",
-                "single-bandwidth(sb) [value(Mb/s)]",
-                "limits(l)",
-                "usage(u)",
-                "metrics",
-                "relay-grant <uuid> <guid> <subject-id>"
-            )
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+            "blacklist-add(ba) <ip>",
+            "blacklist-remove(br) <ip>",
+            "blacklist(b) <ip>",
+            "blocklist-add(Ba) <ip>",
+            "blocklist-remove(Br) <ip>",
+            "blocklist(B) <ip>",
+            "downgrade-threshold(dt) [value]",
+            "downgrade-start-check(t) [value(second)]",
+            "limit-speed(ls) [value(Mb/s)]",
+            "total-bandwidth(tb) [value(Mb/s)]",
+            "single-bandwidth(sb) [value(Mb/s)]",
+            "limits(l)",
+            "usage(u)",
+            "metrics",
+            "relay-grant <uuid> <guid> <subject-id> [<class> <scope> <channels> <bandwidth-kbps>]"
+        )
         }
         RelayCommand::BlacklistAdd(arg) => {
             if let Some(ips) = arg {
@@ -773,8 +1306,12 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
         RelayCommand::TotalBandwidth(arg) => match arg {
             Some(v) => {
                 if v > 0. {
-                    TOTAL_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
-                    limiter.set_speed_limit(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
+                    let total = (v * 1024. * 1024.) as usize;
+                    limiter.set_speed_limit(total as _);
+                    // The reservation is relative to the total: apply it now,
+                    // under the fair-share lock, instead of waiting for the
+                    // next class change.
+                    fair_share().set_total(total);
                 }
             }
             None => {
@@ -787,7 +1324,8 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
         RelayCommand::SingleBandwidth(arg) => match arg {
             Some(v) => {
                 if v > 0. {
-                    SINGLE_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
+                    // The Pro per-pair ceiling bounds the reservation.
+                    fair_share().set_single((v * 1024. * 1024.) as usize);
                 }
             }
             None => {
@@ -849,12 +1387,31 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
             if snapshot.per_ip.len() > 20 {
                 let _ = writeln!(res, "  ... {} more", snapshot.per_ip.len() - 20);
             }
+            // Commercial configuration and the computed fair share, same
+            // aggregate values as metrics (no scope id, no pair label).
+            let fair = fair_share().snapshot();
+            let _ = writeln!(
+                res,
+                "anonymous channels limit: {}",
+                ANON_FREE_CHANNELS.load(Ordering::SeqCst)
+            );
+            let _ = writeln!(res, "pro reserved share: {}", fair.max_reserved_share);
+            let _ = writeln!(
+                res,
+                "free pool: {}/{} bit/s (reserved {}; {} free pairs, {} pro pairs)",
+                fair.free_cap,
+                TOTAL_BANDWIDTH.load(Ordering::SeqCst),
+                fair.reserved,
+                fair.free_pairs,
+                fair.pro_pairs
+            );
         }
         RelayCommand::Metrics => {
             // Aggregate counters only: no session id, IP or pair label is
             // exported. Each value is read under a brief lock or a relaxed
             // atomic load; no lock is held across an await.
             let snapshot = admission().snapshot();
+            let scopes = relay_scope_snapshot();
             let usage_entries = USAGE.read().await.len();
             let blacklist_entries = BLACKLIST.read().await.len();
             let blocklist_entries = BLOCKLIST.read().await.len();
@@ -903,6 +1460,42 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
                 "admission_rejections".into(),
                 (ADMISSION_REJECTIONS.total() as u64).into(),
             );
+            // Commercial aggregates only: class counts and totals, never a
+            // scope id or a per-scope label.
+            metrics.insert("relay_pairs_free".into(), (scopes.free_pairs as u64).into());
+            metrics.insert("relay_pairs_pro".into(), (scopes.pro_pairs as u64).into());
+            metrics.insert(
+                "relay_pairs_anonymous".into(),
+                (scopes.anonymous_pairs as u64).into(),
+            );
+            metrics.insert("relay_scope_entries".into(), (scopes.entries as u64).into());
+            metrics.insert(
+                "relay_quota_rejections".into(),
+                (scopes.rejections as u64).into(),
+            );
+            metrics.insert(
+                "anonymous_channels_limit".into(),
+                (ANON_FREE_CHANNELS.load(Ordering::SeqCst) as u64).into(),
+            );
+            // Fair share of the total: the applied Free-pool cap, the amount
+            // reserved for Pro and the active pairs per class.
+            let fair = fair_share().snapshot();
+            metrics.insert(
+                "free_pool_bandwidth_limit".into(),
+                (fair.free_cap as u64).into(),
+            );
+            metrics.insert(
+                "pro_reserved_bandwidth".into(),
+                (fair.reserved as u64).into(),
+            );
+            metrics.insert(
+                "fair_share_pairs_free".into(),
+                (fair.free_pairs as u64).into(),
+            );
+            metrics.insert(
+                "fair_share_pairs_pro".into(),
+                (fair.pro_pairs as u64).into(),
+            );
             metrics.insert(
                 "blacklist_entries".into(),
                 (blacklist_entries as u64).into(),
@@ -938,17 +1531,20 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
             uuid,
             target_guid,
             subject_id,
+            commercial,
         } => {
             // Local control message: the loopback command interface already
             // trusts local processes (it can reconfigure limits and
             // blacklists), so the grant is an unauthenticated local push, not
             // a remote API. Create-once keeps a repeated push from extending
-            // the TTL or swapping the target.
-            match GRANTS
-                .lock()
-                .await
-                .insert(uuid, target_guid, subject_id, Instant::now())
-            {
+            // the TTL or swapping the target or the commercial context.
+            match GRANTS.lock().await.insert(
+                uuid,
+                target_guid,
+                subject_id,
+                commercial,
+                Instant::now(),
+            ) {
                 GrantInsert::Created | GrantInsert::Duplicate => res = "OK".to_owned(),
                 GrantInsert::Conflict { existing_subject } => {
                     log::warn!(
@@ -1180,13 +1776,33 @@ async fn make_pair_(
                     // so the active permit is checked first: a rejection must
                     // leave the parked leg (and its unconsumed grant) usable.
                     let mut peers = PEERS.lock().await;
-                    let active = if peers.contains_key(&rf.uuid) {
+                    let pairing = peers.contains_key(&rf.uuid);
+                    let active = if pairing {
                         match admission.try_active() {
                             Ok(guard) => Some(guard),
                             Err(reason) => {
                                 log_admission_rejection(reason, addr);
                                 return;
                             }
+                        }
+                    } else {
+                        None
+                    };
+                    // The commercial channel scope is reserved before the
+                    // parked leg is taken, exactly like the active permit: a
+                    // rejection must leave the parked leg and its unconsumed
+                    // grant usable. The guard is held for the whole relay and
+                    // released on every exit path.
+                    let scope = if pairing {
+                        match grants.scope_request(&rf.uuid, now) {
+                            Some(request) => match RelayScopeGuard::acquire(request) {
+                                Ok(guard) => Some(guard),
+                                Err(reason) => {
+                                    log_admission_rejection(reason, addr);
+                                    return;
+                                }
+                            },
+                            None => None,
                         }
                     } else {
                         None
@@ -1206,17 +1822,30 @@ async fn make_pair_(
                             Some(guard) => guard,
                             None => return,
                         };
-                        if grants.consume(&rf.uuid, now).is_none() {
-                            // The grant expired between the legs: close both
-                            // instead of relaying unauthorized.
-                            log::info!(
-                                "Relay request {} from {} denied: no live grant",
-                                rf.uuid,
-                                addr
-                            );
-                            return;
-                        }
+                        let grant = match grants.consume(&rf.uuid, now) {
+                            Some(grant) => grant,
+                            None => {
+                                // The grant expired between the legs: close
+                                // both instead of relaying unauthorized.
+                                log::info!(
+                                    "Relay request {} from {} denied: no live grant",
+                                    rf.uuid,
+                                    addr
+                                );
+                                return;
+                            }
+                        };
                         drop(grants);
+                        // A commercial per-pair cap can only lower the
+                        // protective single-session cap; a legacy grant keeps
+                        // today's behavior exactly.
+                        let pair_bandwidth_kbps =
+                            grant.commercial.as_ref().and_then(|c| c.bandwidth_kbps);
+                        // A grant without a commercial context is Free: never
+                        // Pro on doubt.
+                        let pair_class = RelayPairClass::from_grant_class(
+                            grant.commercial.as_ref().map(|c| c.class),
+                        );
                         log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                         let id = format!("{}:{}", addr.ip(), addr.port());
                         USAGE.write().await.insert(id.clone(), Default::default());
@@ -1236,10 +1865,25 @@ async fn make_pair_(
                         drop(parked_pending);
                         let _parked_admission = parked_admission;
                         let _active = active;
+                        // Held until this function returns, i.e. until the
+                        // relay ends; the Drop releases the scope slot.
+                        let _scope = scope;
+                        // Held until this function returns too: the Drop
+                        // returns the class count and recomputes the pools.
+                        let pair_class_guard = FairShareGuard::acquire(pair_class);
                         let _connection_admission = connection_admission;
                         stream.set_max_packet_length(RELAY_DATA_MAX_BYTES);
                         peer.set_max_packet_length(RELAY_DATA_MAX_BYTES);
-                        if let Err(err) = relay(addr, &mut stream, peer, limiter, id.clone()).await
+                        if let Err(err) = relay(
+                            addr,
+                            &mut stream,
+                            peer,
+                            limiter,
+                            pair_class_guard,
+                            id.clone(),
+                            pair_bandwidth_kbps,
+                        )
+                        .await
                         {
                             log::info!("Relay of {} closed: {}", addr, err);
                         } else {
@@ -1293,14 +1937,54 @@ async fn make_pair_(
     }
 }
 
+/// Effective per-pair speed caps in bit/s: `(pair, downgrade)`. A commercial
+/// per-pair cap only lowers the protective caps, never raises them; without a
+/// commercial context the current `SINGLE_BANDWIDTH`/`LIMIT_SPEED` values are
+/// returned unchanged.
+fn pair_speed_limits(commercial_kbps: Option<u32>) -> (f64, f64) {
+    let single = SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64;
+    let downgrade = LIMIT_SPEED.load(Ordering::SeqCst) as f64;
+    match commercial_kbps {
+        // kbit/s to bit/s, the unit of the relay limiters (1 kbit = 1024 bit).
+        Some(kbps) if kbps > 0 => {
+            let commercial = kbps as f64 * 1024.;
+            (single.min(commercial), downgrade.min(commercial))
+        }
+        _ => (single, downgrade),
+    }
+}
+
+/// Consume `nb` bits through the pair's own limiter, the class pool and the
+/// hard total ceiling, in that order. The Free pool is what keeps a Pro pair
+/// from being starved; the total limiter is always last and always applied.
+async fn consume_relay_bandwidth(
+    class: RelayPairClass,
+    pair_limiter: &Limiter,
+    free_pool: &Limiter,
+    total_limiter: &Limiter,
+    nb: usize,
+) {
+    pair_limiter.consume(nb).await;
+    if class == RelayPairClass::Free {
+        free_pool.consume(nb).await;
+    }
+    total_limiter.consume(nb).await;
+}
+
 async fn relay(
     addr: SocketAddr,
     stream: &mut impl StreamTrait,
     peer: &mut Box<dyn StreamTrait>,
     total_limiter: Limiter,
+    pair_class: FairShareGuard,
     id: String,
+    commercial_kbps: Option<u32>,
 ) -> ResultType<()> {
     RELAY_SESSIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
+    let class = pair_class.class;
+    // A clone of the shared pool: every Free pair consumes the same limiter,
+    // exactly like the total limiter.
+    let free_pool = fair_share().free_limiter.clone();
     let ip = addr.ip().to_string();
     let mut tm = std::time::Instant::now();
     let mut elapsed = 0;
@@ -1309,11 +1993,18 @@ async fn relay(
     let mut highest_s = 0;
     let mut downgrade: bool = false;
     let mut blacked: bool = false;
-    let sb = SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64;
+    let (sb, downgrade_speed) = pair_speed_limits(commercial_kbps);
     let limiter = <Limiter>::new(sb);
-    let blacklist_limiter = <Limiter>::new(LIMIT_SPEED.load(Ordering::SeqCst) as _);
-    let downgrade_threshold =
-        (sb * DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64 / 100. / 1000.) as usize; // in bit/ms
+    // The downgrade path is never faster than the pair limit: a commercial cap
+    // also bounds it, while the protective values stay the ceiling.
+    let blacklist_limiter = <Limiter>::new(downgrade_speed);
+    // The downgrade trigger keeps its protective meaning: it measures against
+    // SINGLE_BANDWIDTH, not against a lower commercial cap that already bounds
+    // the pair.
+    let downgrade_threshold = (SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64
+        * DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64
+        / 100.
+        / 1000.) as usize; // in bit/ms
     let mut timer = interval(Duration::from_secs(3));
     let mut last_recv_time = std::time::Instant::now();
     loop {
@@ -1322,12 +2013,13 @@ async fn relay(
                 if let Some(Ok(bytes)) = res {
                     last_recv_time = std::time::Instant::now();
                     let nb = bytes.len() * 8;
-                    if blacked || downgrade {
-                        blacklist_limiter.consume(nb).await;
+                    let pair_limiter = if blacked || downgrade {
+                        &blacklist_limiter
                     } else {
-                        limiter.consume(nb).await;
-                    }
-                    total_limiter.consume(nb).await;
+                        &limiter
+                    };
+                    consume_relay_bandwidth(class, pair_limiter, &free_pool, &total_limiter, nb)
+                        .await;
                     total += nb;
                     total_s += nb;
                     RELAY_BYTES_TOTAL.fetch_add(bytes.len() as u64, Ordering::Relaxed);
@@ -1342,12 +2034,13 @@ async fn relay(
                 if let Some(Ok(bytes)) = res {
                     last_recv_time = std::time::Instant::now();
                     let nb = bytes.len() * 8;
-                    if blacked || downgrade {
-                        blacklist_limiter.consume(nb).await;
+                    let pair_limiter = if blacked || downgrade {
+                        &blacklist_limiter
                     } else {
-                        limiter.consume(nb).await;
-                    }
-                    total_limiter.consume(nb).await;
+                        &limiter
+                    };
+                    consume_relay_bandwidth(class, pair_limiter, &free_pool, &total_limiter, nb)
+                        .await;
                     total += nb;
                     total_s += nb;
                     RELAY_BYTES_TOTAL.fetch_add(bytes.len() as u64, Ordering::Relaxed);
@@ -1383,6 +2076,9 @@ async fn relay(
                 (elapsed as _, total as _, highest_s as _, speed as _),
             );
             total_s = 0;
+            // A class-count change inside the refresh interval was deferred;
+            // an active pair's tick is the periodic opportunity to apply it.
+            fair_share_flush_pending();
             if elapsed > DOWNGRADE_START_CHECK.load(Ordering::SeqCst)
                 && !downgrade
                 && total > elapsed * downgrade_threshold
@@ -1691,6 +2387,21 @@ mod tests {
         check_cmd(line.as_bytes(), limiter()).await
     }
 
+    /// Push one extended grant with commercial context.
+    async fn grant_context(
+        uuid: &str,
+        class: &str,
+        scope: &str,
+        channels: &str,
+        bandwidth: &str,
+    ) -> String {
+        let line = format!(
+            "relay-grant {uuid} {} 7 {class} {scope} {channels} {bandwidth}",
+            libsodium_rs::utils::bin2hex(&GUID)
+        );
+        check_cmd(line.as_bytes(), limiter()).await
+    }
+
     /// Pair two granted legs and return both legs' request senders plus the
     /// second leg's relayed output. The first leg parks; only the second leg
     /// owns the relayed pair, so the parked sleeper is left to the runtime.
@@ -1701,7 +2412,22 @@ mod tests {
         mpsc::UnboundedSender<BytesMut>,
         mpsc::UnboundedReceiver<Bytes>,
     ) {
-        assert_eq!(grant(uuid, GUID, 7).await, "OK");
+        paired_with_grant(uuid, None).await
+    }
+
+    /// [`paired`] with an explicit extended grant line.
+    async fn paired_with_grant(
+        uuid: &str,
+        grant_line: Option<&str>,
+    ) -> (
+        mpsc::UnboundedSender<BytesMut>,
+        mpsc::UnboundedSender<BytesMut>,
+        mpsc::UnboundedReceiver<Bytes>,
+    ) {
+        match grant_line {
+            Some(line) => assert_eq!(check_cmd(line.as_bytes(), limiter()).await, "OK"),
+            None => assert_eq!(grant(uuid, GUID, 7).await, "OK"),
+        }
         let first = new_leg();
         let second = new_leg();
         first.request.send(request_relay(uuid, "")).unwrap();
@@ -1944,13 +2670,13 @@ mod tests {
         let now = Instant::now();
         let mut grants = RelayGrants::default();
         assert_eq!(
-            grants.insert("expiring", GUID, 1, now),
+            grants.insert("expiring", GUID, 1, None, now),
             GrantInsert::Created
         );
         assert_eq!(grants.remaining("expiring", now), Some(GRANT_TTL));
         // A repeated push is a no-op: same expiry, no TTL extension.
         assert_eq!(
-            grants.insert("expiring", GUID, 1, now + Duration::from_secs(10)),
+            grants.insert("expiring", GUID, 1, None, now + Duration::from_secs(10)),
             GrantInsert::Duplicate
         );
         assert_eq!(
@@ -1960,7 +2686,7 @@ mod tests {
         // A different target for the same uuid is refused and leaves the
         // original grant untouched.
         assert_eq!(
-            grants.insert("expiring", [0xcd; 16], 2, now),
+            grants.insert("expiring", [0xcd; 16], 2, None, now),
             GrantInsert::Conflict {
                 existing_subject: 1
             }
@@ -1975,14 +2701,49 @@ mod tests {
                 &format!("u{i}"),
                 GUID,
                 i as u32,
+                None,
                 now + Duration::from_millis(i as u64),
             );
         }
         assert_eq!(grants.entries.len(), MAX_GRANTS);
-        grants.insert("new", GUID, 2, now + Duration::from_secs(10));
+        grants.insert("new", GUID, 2, None, now + Duration::from_secs(10));
         assert_eq!(grants.entries.len(), MAX_GRANTS);
         assert!(!grants.entries.contains_key("u0"));
         assert!(grants.entries.contains_key("new"));
+    }
+
+    /// A repeated push never swaps the commercial context either: the first
+    /// push wins, exactly like the target and the expiry.
+    #[test]
+    fn a_repeated_push_keeps_the_first_commercial_context() {
+        let now = Instant::now();
+        let mut grants = RelayGrants::default();
+        let first = RelayGrantContext {
+            class: RelayGrantClass::Free,
+            scope: Some("user:1".to_owned()),
+            channels: Some(1),
+            bandwidth_kbps: Some(5120),
+        };
+        assert_eq!(
+            grants.insert("u", GUID, 1, Some(first.clone()), now),
+            GrantInsert::Created
+        );
+        let second = RelayGrantContext {
+            class: RelayGrantClass::Pro,
+            scope: Some("license:aa".to_owned()),
+            channels: Some(100),
+            bandwidth_kbps: Some(32768),
+        };
+        assert_eq!(
+            grants.insert("u", GUID, 1, Some(second), now),
+            GrantInsert::Duplicate
+        );
+        assert_eq!(grants.entries.get("u").unwrap().commercial, Some(first));
+        assert_eq!(
+            grants.scope_request("u", now).unwrap().key,
+            "user:1".to_owned()
+        );
+        assert!(grants.scope_request("absent", now).is_none());
     }
 
     #[tokio::test]
@@ -1990,20 +2751,42 @@ mod tests {
         let uuid = "test-command-uuid";
         let line = format!("relay-grant {uuid} 0123456789abcdef0123456789abcdef 42");
         assert_eq!(check_cmd(line.as_bytes(), limiter()).await, "OK");
-        let stored = GRANTS
-            .lock()
-            .await
-            .entries
-            .get(uuid)
-            .map(|grant| (grant.target_guid, grant.subject_id));
+        let target = [
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+            0xcd, 0xef,
+        ];
+        let stored = GRANTS.lock().await.entries.get(uuid).map(|grant| {
+            (
+                grant.target_guid,
+                grant.subject_id,
+                grant.commercial.clone(),
+            )
+        });
+        assert_eq!(stored, Some((target, 42, None)));
+
+        // Extended form: the bounded commercial context is stored with it.
+        let uuid = "test-command-extended-uuid";
+        let line =
+            format!("relay-grant {uuid} 0123456789abcdef0123456789abcdef 7 free user:42 1 5120");
+        assert_eq!(check_cmd(line.as_bytes(), limiter()).await, "OK");
+        let stored = GRANTS.lock().await.entries.get(uuid).map(|grant| {
+            (
+                grant.target_guid,
+                grant.subject_id,
+                grant.commercial.clone(),
+            )
+        });
         assert_eq!(
             stored,
             Some((
-                [
-                    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89,
-                    0xab, 0xcd, 0xef,
-                ],
-                42
+                target,
+                7,
+                Some(RelayGrantContext {
+                    class: RelayGrantClass::Free,
+                    scope: Some("user:42".to_owned()),
+                    channels: Some(1),
+                    bandwidth_kbps: Some(5120),
+                })
             ))
         );
 
@@ -2013,6 +2796,17 @@ mod tests {
             "relay-grant uuid 0123456789abcdef0123456789abcdef 1 2",
             "relay-grant uuid 0123456789abcdef0123456789abcdef -1",
             "relay-grant uuid 0123456789abcdef0123456789abcdef 4294967296",
+            // Extended context is all-or-nothing and strictly bounded.
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 free",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 free user:1",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 free user:1 2",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 premium user:1 2 3",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 pro - 2 3",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 free - 2 3",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 free user:1;drop 2 3",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 free user:1 0 3",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 free user:1 1000001 3",
+            "relay-grant uuid 0123456789abcdef0123456789abcdef 1 free user:1 2 1000000001",
             // Any ASCII whitespace still names the command, so a malformed
             // grant is answered instead of silently ignored.
             "relay-grant\tuuid 0123456789abcdef0123456789abcdef 1",
@@ -2062,6 +2856,484 @@ mod tests {
         let grants = GRANTS.lock().await;
         assert_eq!(grants.entries.get(uuid).unwrap().target_guid, GUID);
         assert_eq!(grants.entries.get(uuid).unwrap().expires, expires);
+    }
+
+    // ---- Commercial relay context ----
+
+    #[test]
+    fn pair_speed_limits_never_raise_the_protective_caps() {
+        let single = SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64;
+        let downgrade = LIMIT_SPEED.load(Ordering::SeqCst) as f64;
+        assert_eq!(pair_speed_limits(None), (single, downgrade));
+        // A commercial cap below both lowers both.
+        assert_eq!(
+            pair_speed_limits(Some(1)),
+            (single.min(1024.), downgrade.min(1024.))
+        );
+        // A commercial cap above them changes nothing.
+        assert_eq!(pair_speed_limits(Some(u32::MAX)), (single, downgrade));
+        // Zero is "no cap", never a zero-speed relay.
+        assert_eq!(pair_speed_limits(Some(0)), (single, downgrade));
+    }
+
+    #[tokio::test]
+    async fn scope_cap_enforced_at_n_and_n_plus_one_and_released() {
+        // Serialized with the other tests that touch the process-wide scope map.
+        let _serial = RELAY_SERIAL.lock().await;
+        let key = "test-scope-guard";
+        let request = || RelayScopeRequest {
+            key: key.to_owned(),
+            limit: Some(2),
+            class: RelayGrantClass::Free,
+            anonymous: false,
+        };
+        let first = RelayScopeGuard::acquire(request()).unwrap();
+        let second = RelayScopeGuard::acquire(request()).unwrap();
+        assert_eq!(
+            RelayScopeGuard::acquire(request()).err(),
+            Some("relay channel cap")
+        );
+        assert_eq!(lock_relay_scopes().entries.get(key), Some(&2));
+        drop(first);
+        let third = RelayScopeGuard::acquire(request()).unwrap();
+        drop((second, third));
+        // Entries are removed at zero, so the bounded map does not grow.
+        assert!(!lock_relay_scopes().entries.contains_key(key));
+    }
+
+    #[test]
+    fn anonymous_scope_request_uses_the_configured_pool() {
+        let context = RelayGrantContext {
+            class: RelayGrantClass::Free,
+            scope: None,
+            channels: None,
+            bandwidth_kbps: Some(5120),
+        };
+        let request = context.scope_request();
+        assert_eq!(request.key, ANONYMOUS_SCOPE.to_owned());
+        assert_eq!(
+            request.limit,
+            Some(ANON_FREE_CHANNELS.load(Ordering::SeqCst))
+        );
+        assert!(request.anonymous);
+
+        let scoped = RelayGrantContext {
+            scope: Some("user:7".to_owned()),
+            channels: Some(3),
+            ..context
+        };
+        let request = scoped.scope_request();
+        assert_eq!(request.key, "user:7".to_owned());
+        assert_eq!(request.limit, Some(3));
+        assert!(!request.anonymous);
+    }
+
+    /// Restores the anonymous pool cap even if the test panics.
+    struct RestoreAnonChannels(usize);
+
+    impl Drop for RestoreAnonChannels {
+        fn drop(&mut self) {
+            ANON_FREE_CHANNELS.store(self.0, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn anonymous_pairs_share_one_global_pool() {
+        let _serial = RELAY_SERIAL.lock().await;
+        let _restore = RestoreAnonChannels(ANON_FREE_CHANNELS.swap(1, Ordering::SeqCst));
+        let context = RelayGrantContext {
+            class: RelayGrantClass::Free,
+            scope: None,
+            channels: None,
+            bandwidth_kbps: None,
+        };
+        let first = RelayScopeGuard::acquire(context.scope_request()).unwrap();
+        assert_eq!(
+            RelayScopeGuard::acquire(context.scope_request()).err(),
+            Some("relay channel cap")
+        );
+        drop(first);
+        let second = RelayScopeGuard::acquire(context.scope_request()).unwrap();
+        drop(second);
+        assert!(!lock_relay_scopes().entries.contains_key(ANONYMOUS_SCOPE));
+    }
+
+    /// A pair rejected by its scope cap must leave the parked first leg and its
+    /// unconsumed grant usable, and the slot must return when the relay ends.
+    #[tokio::test]
+    async fn scope_cap_rejects_the_second_pair_and_releases_at_relay_end() {
+        let _serial = RELAY_SERIAL.lock().await;
+        let admission = Arc::new(Admission::new(test_limits(10)));
+        let source = ip("127.0.0.1");
+        let scope = "test-scope-pair";
+        let uuid_a = "test-scope-pair-a";
+        let uuid_b = "test-scope-pair-b";
+
+        // Pair A occupies the only channel of its scope.
+        assert_eq!(
+            grant_context(uuid_a, "free", scope, "1", "5120").await,
+            "OK"
+        );
+        let first_a = new_leg();
+        let second_a = new_leg();
+        first_a.request.send(request_relay(uuid_a, "")).unwrap();
+        second_a.request.send(request_relay(uuid_a, "")).unwrap();
+        let task_a1 = tokio::spawn(make_pair_(
+            first_a.stream,
+            addr(42_301),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "A parked", |snapshot| snapshot.pending == 1).await;
+        let task_a2 = tokio::spawn(make_pair_(
+            second_a.stream,
+            addr(42_302),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "A active", |snapshot| {
+            snapshot.active == 1 && snapshot.pending == 0
+        })
+        .await;
+
+        // Pair B in the same scope: its second leg is rejected.
+        assert_eq!(
+            grant_context(uuid_b, "free", scope, "1", "5120").await,
+            "OK"
+        );
+        let first_b = new_leg();
+        first_b.request.send(request_relay(uuid_b, "")).unwrap();
+        let task_b1 = tokio::spawn(make_pair_(
+            first_b.stream,
+            addr(42_303),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "B parked", |snapshot| snapshot.pending == 1).await;
+        let second_b = new_leg();
+        second_b.request.send(request_relay(uuid_b, "")).unwrap();
+        make_pair_(
+            second_b.stream,
+            addr(42_304),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        )
+        .await;
+        assert!(second_b.closed.load(Ordering::SeqCst));
+        assert!(
+            PEERS.lock().await.contains_key(uuid_b),
+            "a quota rejection must leave the parked leg in place"
+        );
+        assert!(
+            GRANTS
+                .lock()
+                .await
+                .remaining(uuid_b, Instant::now())
+                .is_some(),
+            "a quota rejection must not consume the grant"
+        );
+
+        // Ending pair A returns the scope slot; B then pairs on its parked leg.
+        drop(first_a.request);
+        drop(second_a.request);
+        task_a2.await.unwrap();
+        let retry_b = new_leg();
+        retry_b.request.send(request_relay(uuid_b, "")).unwrap();
+        let task_b2 = tokio::spawn(make_pair_(
+            retry_b.stream,
+            addr(42_305),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "B active", |snapshot| {
+            snapshot.active == 1 && snapshot.pending == 0
+        })
+        .await;
+
+        drop(first_b.request);
+        drop(retry_b.request);
+        task_b2.await.unwrap();
+        task_b1.abort();
+        let _ = task_b1.await;
+        assert!(!lock_relay_scopes().entries.contains_key(scope));
+        assert_idle(&admission);
+        task_a1.abort();
+        let _ = task_a1.await;
+    }
+
+    /// The distinct-scope bound is a hard admission bound: a new scope past it is
+    /// refused, a scope already present is not, and releasing entries reopens
+    /// room. The bound is process-wide, so the test restores it.
+    #[tokio::test]
+    async fn the_scope_entry_bound_refuses_new_scopes_and_recovers() {
+        let _serial = RELAY_SERIAL.lock().await;
+        struct Restore(usize);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                MAX_SCOPE_ENTRIES.store(self.0, Ordering::SeqCst);
+            }
+        }
+        let _restore = Restore(MAX_SCOPE_ENTRIES.load(Ordering::SeqCst));
+        let occupied = lock_relay_scopes().entries.len();
+        MAX_SCOPE_ENTRIES.store(occupied + 1, Ordering::SeqCst);
+
+        let request = |key: &str| RelayScopeRequest {
+            key: key.to_owned(),
+            limit: None,
+            class: RelayGrantClass::Free,
+            anonymous: false,
+        };
+        let rejections = relay_scope_snapshot().rejections;
+        let first = RelayScopeGuard::acquire(request("test-scope-bound-a")).unwrap();
+        // A scope already present is admitted even at the bound.
+        let second = RelayScopeGuard::acquire(request("test-scope-bound-a")).unwrap();
+        // A new scope past the bound is refused and counted.
+        assert!(RelayScopeGuard::acquire(request("test-scope-bound-b")).is_err());
+        assert_eq!(relay_scope_snapshot().rejections, rejections + 1);
+        drop(first);
+        drop(second);
+        // Releasing entries reopens room.
+        assert!(RelayScopeGuard::acquire(request("test-scope-bound-b")).is_ok());
+        assert!(!lock_relay_scopes()
+            .entries
+            .contains_key("test-scope-bound-a"));
+    }
+
+    #[tokio::test]
+    async fn metrics_track_commercial_pairs_and_release_them() {
+        let _serial = RELAY_SERIAL.lock().await;
+        crate::common::init_start_time();
+        let before = relay_scope_snapshot();
+        let uuid = "test-metrics-commercial";
+        let line = format!(
+            "relay-grant {uuid} {} 7 pro test-metrics-scope 1 32768",
+            libsodium_rs::utils::bin2hex(&GUID)
+        );
+        let (first, second, _relayed) = paired_with_grant(uuid, Some(&line)).await;
+        let during = relay_scope_snapshot();
+        assert_eq!(during.pro_pairs, before.pro_pairs + 1);
+        assert!(during.entries >= before.entries + 1);
+        let value = metrics().await;
+        assert_eq!(
+            value["relay_pairs_pro"].as_u64(),
+            Some(during.pro_pairs as u64)
+        );
+        assert_eq!(
+            value["relay_pairs_free"].as_u64(),
+            Some(during.free_pairs as u64)
+        );
+        assert_eq!(
+            value["relay_pairs_anonymous"].as_u64(),
+            Some(during.anonymous_pairs as u64)
+        );
+        assert_eq!(
+            value["relay_scope_entries"].as_u64(),
+            Some(during.entries as u64)
+        );
+
+        drop(first);
+        drop(second);
+        for _ in 0..1000 {
+            if relay_scope_snapshot().pro_pairs == before.pro_pairs {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(relay_scope_snapshot().pro_pairs, before.pro_pairs);
+    }
+
+    // ---- Fair share of the total bandwidth ----
+
+    #[test]
+    fn fair_share_without_pro_pairs_gives_free_the_whole_total() {
+        assert_eq!(
+            fair_share_caps(1000, 0, 100, 0.5, 0),
+            FairShareCaps {
+                reserved: 0,
+                free: 1000
+            }
+        );
+        // After Pro load ended the whole total is Free's again.
+        assert_eq!(
+            fair_share_caps(1000, 0, 100, 0.5, 400),
+            FairShareCaps {
+                reserved: 0,
+                free: 1000
+            }
+        );
+        // Even a previous reservation inside the hysteresis band is released:
+        // no Pro pair is connected, so there is nothing to smooth.
+        assert_eq!(
+            fair_share_caps(1000, 0, 100, 0.5, 5),
+            FairShareCaps {
+                reserved: 0,
+                free: 1000
+            }
+        );
+    }
+
+    #[test]
+    fn fair_share_reserves_pro_demand_within_the_share() {
+        // One Pro pair: its own per-pair cap, below the share bound.
+        assert_eq!(
+            fair_share_caps(1000, 1, 100, 0.5, 0),
+            FairShareCaps {
+                reserved: 100,
+                free: 900
+            }
+        );
+        // Three pairs: the demand grows.
+        assert_eq!(
+            fair_share_caps(1000, 3, 100, 0.5, 0),
+            FairShareCaps {
+                reserved: 300,
+                free: 700
+            }
+        );
+        // The share bound wins over demand.
+        assert_eq!(
+            fair_share_caps(1000, 9, 100, 0.5, 0),
+            FairShareCaps {
+                reserved: 500,
+                free: 500
+            }
+        );
+    }
+
+    #[test]
+    fn fair_share_is_never_negative_and_never_reserves_above_the_total() {
+        assert_eq!(
+            fair_share_caps(100, usize::MAX, usize::MAX, 0.99, 0),
+            FairShareCaps {
+                reserved: 99,
+                free: 1
+            }
+        );
+        // A zero total has no bandwidth at all.
+        assert_eq!(fair_share_caps(0, 5, 100, 0.5, 0), FairShareCaps::default());
+        // A stale previous reservation above the total is clamped, never
+        // returned as-is and never overflowing the subtraction.
+        assert_eq!(
+            fair_share_caps(1000, 10, 100, 0.99, 995),
+            FairShareCaps {
+                reserved: 995,
+                free: 5
+            }
+        );
+        // The Free pool keeps at least one bit even when the reservation (held
+        // by hysteresis) is the whole total: a limiter cannot take zero.
+        assert_eq!(
+            fair_share_caps(1000, 1, usize::MAX, 0.99, 1000),
+            FairShareCaps {
+                reserved: 1000,
+                free: 1
+            }
+        );
+    }
+
+    #[test]
+    fn fair_share_zero_share_reserves_nothing() {
+        assert_eq!(
+            fair_share_caps(1000, 5, 100, 0.0, 0),
+            FairShareCaps {
+                reserved: 0,
+                free: 1000
+            }
+        );
+        // Out-of-range shares are clamped, a non-finite one is the default.
+        assert_eq!(fair_share_caps(1000, 5, 100, -1.0, 0).reserved, 0);
+        assert_eq!(fair_share_caps(1000, 5, 100, 5.0, 0).reserved, 500);
+        assert_eq!(
+            fair_share_caps(1000, 5, 100, f64::NAN, 0),
+            fair_share_caps(1000, 5, 100, DEFAULT_PRO_RESERVED_SHARE, 0)
+        );
+    }
+
+    #[test]
+    fn fair_share_hysteresis_holds_small_changes() {
+        // Threshold: min(total/100, pair cap/4) = min(10, 25) = 10.
+        // A target within the threshold of the applied value is not applied.
+        let held = fair_share_caps(1000, 1, 100, 0.5, 108);
+        assert_eq!(
+            held,
+            FairShareCaps {
+                reserved: 108,
+                free: 892
+            }
+        );
+        assert_eq!(fair_share_caps(1000, 1, 100, 0.5, 112).reserved, 100);
+        // The first Pro pair always reserves, even on a tiny total where the
+        // share bound is smaller than the hysteresis of a larger one.
+        assert_eq!(
+            fair_share_caps(10, 1, 100, 0.5, 0),
+            FairShareCaps {
+                reserved: 5,
+                free: 5
+            }
+        );
+    }
+
+    #[test]
+    fn fair_share_applies_the_computed_value_to_the_free_pool() {
+        let fair = FairShare::new(1000);
+        assert_eq!(fair.free_limiter.speed_limit(), 1000.0);
+
+        // No Pro load: the Free pool is the whole total.
+        fair.recompute_with(1000, 100, true);
+        assert_eq!(fair.free_limiter.speed_limit(), 1000.0);
+
+        // Two Pro pairs reserve 200: the limiter carries exactly that cap.
+        fair.lock().pro_pairs = 2;
+        fair.recompute_with(1000, 100, true);
+        assert_eq!(fair.free_limiter.speed_limit(), 800.0);
+        let snapshot = fair.snapshot();
+        assert_eq!(
+            (
+                snapshot.reserved,
+                snapshot.free_cap,
+                snapshot.pro_pairs,
+                snapshot.free_pairs
+            ),
+            (200, 800, 2, 0)
+        );
+
+        // The configured share bound is applied too.
+        fair.lock().max_reserved_share = 0.1;
+        fair.recompute_with(1000, 100, true);
+        assert_eq!(fair.free_limiter.speed_limit(), 900.0);
+
+        // A change inside the refresh interval is deferred, not lost...
+        fair.lock().max_reserved_share = 0.5;
+        fair.recompute_with(1000, 100, true);
+        assert_eq!(fair.free_limiter.speed_limit(), 800.0);
+        fair.lock().pro_pairs = 3;
+        fair.lock().last_update = Instant::now();
+        fair.recompute_with(1000, 100, false);
+        assert_eq!(fair.free_limiter.speed_limit(), 800.0);
+        assert!(fair.lock().pending);
+        // ...and applied by the next forced recomputation.
+        fair.recompute_with(1000, 100, true);
+        assert_eq!(fair.free_limiter.speed_limit(), 700.0);
+        assert!(!fair.lock().pending);
+
+        // A reservation held at the whole total still leaves the limiter a
+        // positive speed, applied, instead of keeping a stale larger pool.
+        fair.lock().pro_pairs = 1;
+        fair.lock().max_reserved_share = 0.99;
+        fair.lock().reserved = 1000;
+        fair.recompute_with(1000, usize::MAX, true);
+        assert_eq!(fair.free_limiter.speed_limit(), 1.0);
+        assert_eq!(fair.snapshot().free_cap, 1);
     }
 
     // ---- Admission and metrics coverage ----
@@ -2544,6 +3816,16 @@ mod tests {
         "relay_bytes_total",
         "downgraded_sessions_total",
         "admission_rejections",
+        "relay_pairs_free",
+        "relay_pairs_pro",
+        "relay_pairs_anonymous",
+        "relay_scope_entries",
+        "relay_quota_rejections",
+        "anonymous_channels_limit",
+        "free_pool_bandwidth_limit",
+        "pro_reserved_bandwidth",
+        "fair_share_pairs_free",
+        "fair_share_pairs_pro",
         "blacklist_entries",
         "blocklist_entries",
         "total_bandwidth_limit",
@@ -2680,6 +3962,31 @@ mod tests {
         assert_idle(&admission);
         first_task.abort();
         let _ = first_task.await;
+    }
+
+    /// `limits` reports the same aggregate commercial configuration as
+    /// `metrics`: the anonymous pool cap, the reserved share and the applied
+    /// Free-pool split.
+    #[tokio::test]
+    async fn limits_reports_the_commercial_configuration() {
+        // Serialized with the tests that swap the process-wide pool caps.
+        let _serial = RELAY_SERIAL.lock().await;
+        let raw = check_cmd(b"limits", limiter()).await;
+        assert!(
+            raw.contains(&format!(
+                "anonymous channels limit: {}",
+                ANON_FREE_CHANNELS.load(Ordering::SeqCst)
+            )),
+            "limits must show the anonymous pool cap: {raw}"
+        );
+        assert!(
+            raw.contains("pro reserved share:"),
+            "limits must show the reserved share: {raw}"
+        );
+        assert!(
+            raw.contains("free pool:") && raw.contains("bit/s"),
+            "limits must show the applied Free pool: {raw}"
+        );
     }
 
     #[tokio::test]

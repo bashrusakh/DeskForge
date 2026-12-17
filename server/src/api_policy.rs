@@ -63,10 +63,17 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Longest accepted response. The exact peer-policy answers are 16/17 bytes
-/// and `ERROR` is 5; an admission answer is at most
-/// `{"allow":false,"reason":"<code>"}` with the longest reason code. The API
-/// caps admission at 128 bytes, so anything longer is malformed.
-const MAX_RESPONSE_BYTES: usize = 128;
+/// and `ERROR` is 5. An admission answer is `{"allow":<bool>,"reason":"<code>"}`
+/// with the longest reason code plus the optional bounded commercial context
+/// (`class`, `scope`, `channels`, `bandwidth_kbps`). The API caps it at 256
+/// bytes, so anything longer is malformed.
+const MAX_RESPONSE_BYTES: usize = 256;
+
+/// Bounds of the admission commercial context, shared with the HBBS/HBBR
+/// grant grammar in [`crate::command_line`].
+const MAX_SCOPE_BYTES: usize = 64;
+const MAX_CHANNELS: u64 = 1_000_000;
+const MAX_BANDWIDTH_KBPS: u64 = 1_000_000_000;
 
 /// Bound for one admission exchange. An admission decision is on the hot
 /// connection path, so it gets a tighter bound than a registration mutation;
@@ -110,9 +117,53 @@ impl AdmissionRoute {
     }
 }
 
+/// Commercial class of one admission answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RelayClass {
+    Free,
+    Pro,
+}
+
+impl RelayClass {
+    /// The wire spelling shared with the grant grammar.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::Pro => "pro",
+        }
+    }
+}
+
+/// Bounded commercial context of one RELAY admission answer. It mirrors the
+/// Go `model.RelayCommercialContext`; every value is re-validated here so a
+/// malformed answer can never reach the grant grammar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RelayCommercial {
+    pub(crate) class: RelayClass,
+    /// Opaque counter key; `None` is the shared anonymous pool.
+    pub(crate) scope: Option<String>,
+    pub(crate) channels: Option<u32>,
+    pub(crate) bandwidth_kbps: Option<u32>,
+}
+
+/// One admission answer: the allow decision plus the optional commercial
+/// context. `allow` is always the ACL verdict; the context is advisory caps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AdmissionDecision {
+    pub(crate) allow: bool,
+    pub(crate) commercial: Option<RelayCommercial>,
+}
+
+impl AdmissionDecision {
+    /// Whether this answer confirms an allow.
+    pub(crate) fn is_allowed(&self) -> bool {
+        self.allow
+    }
+}
+
 /// Policy for one persisted registration and one connection request.
 ///
-/// `Some(managed)` / `Some(allow)` is returned only for a confirmed answer.
+/// `Some(managed)` / `Some(decision)` is returned only for a confirmed answer.
 /// `None` means the policy is undetermined (channel unavailable, timeout,
 /// `ERROR`, malformed answer) and callers must fail closed.
 #[async_trait]
@@ -128,7 +179,7 @@ pub(crate) trait RegistrationPolicy: Send + Sync {
         operator_id: u32,
         route: AdmissionRoute,
         token: Option<&str>,
-    ) -> Option<bool>;
+    ) -> Option<AdmissionDecision>;
 }
 
 /// Whether a registration mutation is allowed by `policy`.
@@ -266,18 +317,89 @@ fn valid_admission_token(token: &str) -> bool {
         && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
-/// One admission answer. The reason code is an unknown field and is ignored;
-/// a missing or non-boolean `allow` is malformed. Only a parsed `true` is an
-/// allow.
+/// One admission answer. `allow` is required and strict; the commercial
+/// fields are kept as raw JSON so a malformed extra can never turn a valid
+/// allow into an undetermined answer.
 #[derive(serde_derive::Deserialize)]
 struct AdmissionAnswer {
     allow: bool,
+    #[serde(default)]
+    class: Option<serde_json::Value>,
+    #[serde(default)]
+    scope: Option<serde_json::Value>,
+    #[serde(default)]
+    channels: Option<serde_json::Value>,
+    #[serde(default)]
+    bandwidth_kbps: Option<serde_json::Value>,
 }
 
-fn admission_answer(response: &[u8]) -> Option<bool> {
+impl AdmissionAnswer {
+    /// The bounded commercial context, or `None` when the answer carries none
+    /// or any commercial field is malformed or inconsistent. Dropping the
+    /// context never changes the allow decision and never grants Pro on
+    /// doubt: the relay proceeds with no commercial cap instead.
+    fn commercial(&self) -> Option<RelayCommercial> {
+        let class = match self.class.as_ref()?.as_str()? {
+            "free" => RelayClass::Free,
+            "pro" => RelayClass::Pro,
+            _ => return None,
+        };
+        let scope = match self.scope.as_ref() {
+            None => None,
+            Some(value) => Some(valid_scope(value.as_str()?)?),
+        };
+        let channels = match self.channels.as_ref() {
+            None => None,
+            Some(value) => Some(valid_cap(value.as_u64()?, MAX_CHANNELS)?),
+        };
+        let bandwidth_kbps = match self.bandwidth_kbps.as_ref() {
+            None => None,
+            Some(value) => Some(valid_cap(value.as_u64()?, MAX_BANDWIDTH_KBPS)?),
+        };
+        if class == RelayClass::Pro && scope.is_none() {
+            return None;
+        }
+        if scope.is_none() && channels.is_some() {
+            // The anonymous pool cap is HBBR's own configuration.
+            return None;
+        }
+        Some(RelayCommercial {
+            class,
+            scope,
+            channels,
+            bandwidth_kbps,
+        })
+    }
+}
+
+/// 1..=64 characters from `A-Z a-z 0-9 . _ : -`.
+fn valid_scope(value: &str) -> Option<String> {
+    if value.is_empty()
+        || value.len() > MAX_SCOPE_BYTES
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// A positive cap within its wire bound, as a `u32`.
+fn valid_cap(value: u64, max: u64) -> Option<u32> {
+    if value == 0 || value > max {
+        return None;
+    }
+    Some(value as u32)
+}
+
+fn admission_answer(response: &[u8]) -> Option<AdmissionDecision> {
     serde_json::from_slice::<AdmissionAnswer>(response)
         .ok()
-        .map(|answer| answer.allow)
+        .map(|answer| AdmissionDecision {
+            allow: answer.allow,
+            commercial: answer.commercial(),
+        })
 }
 
 #[async_trait]
@@ -315,7 +437,7 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
         operator_id: u32,
         route: AdmissionRoute,
         token: Option<&str>,
-    ) -> Option<bool> {
+    ) -> Option<AdmissionDecision> {
         let request = Self::admission_request(guid, operator_id, route, token)?;
         // Same saturation rule as the registration query: an admission
         // decision never waits for a slot.
@@ -332,7 +454,7 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
             return None;
         };
         match admission_answer(&response) {
-            Some(allow) => Some(allow),
+            Some(decision) => Some(decision),
             None => {
                 log::debug!("admission answer rejected");
                 None
@@ -404,6 +526,8 @@ pub(crate) mod test_support {
         /// One answer per call, consumed before `admission_answer`.
         admission_script: Mutex<VecDeque<u8>>,
         admission_calls: Mutex<Vec<AdmissionCall>>,
+        /// Commercial context attached to an allowed admission answer.
+        admission_commercial: Mutex<Option<RelayCommercial>>,
     }
 
     impl FakePolicy {
@@ -459,6 +583,11 @@ pub(crate) mod test_support {
         pub(crate) fn admission_calls(&self) -> Vec<AdmissionCall> {
             self.admission_calls.lock().unwrap().clone()
         }
+
+        /// Attach a commercial context to every allowed admission answer.
+        pub(crate) fn set_admission_commercial(&self, commercial: Option<RelayCommercial>) {
+            *self.admission_commercial.lock().unwrap() = commercial;
+        }
     }
 
     #[async_trait]
@@ -480,7 +609,7 @@ pub(crate) mod test_support {
             operator_id: u32,
             route: AdmissionRoute,
             token: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<AdmissionDecision> {
             self.admission_calls.lock().unwrap().push(AdmissionCall {
                 guid: guid.to_vec(),
                 operator_id,
@@ -493,7 +622,13 @@ pub(crate) mod test_support {
                 .unwrap()
                 .pop_front()
                 .unwrap_or_else(|| self.admission_answer.load(Ordering::SeqCst));
-            byte_answer(value)
+            let allow = byte_answer(value)?;
+            let commercial = if allow {
+                self.admission_commercial.lock().unwrap().clone()
+            } else {
+                None
+            };
+            Some(AdmissionDecision { allow, commercial })
         }
     }
 
@@ -534,7 +669,7 @@ pub(crate) mod test_support {
             _operator_id: u32,
             _route: AdmissionRoute,
             _token: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<AdmissionDecision> {
             None
         }
     }
@@ -723,7 +858,7 @@ mod tests {
         operator_id: u32,
         route: AdmissionRoute,
         token: Option<&str>,
-    ) -> Option<bool> {
+    ) -> Option<AdmissionDecision> {
         TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(500))
             .admission(&guid(), operator_id, route, token)
             .await
@@ -744,7 +879,9 @@ mod tests {
             let (port, server) =
                 serve_once(expected, Some(br#"{"allow":true,"reason":"own_device"}"#)).await;
             assert_eq!(
-                admission_query(port, u32::MAX, route, None).await,
+                admission_query(port, u32::MAX, route, None)
+                    .await
+                    .map(|decision| decision.allow),
                 Some(true)
             );
             server.await.unwrap();
@@ -754,7 +891,9 @@ mod tests {
         let (port, server) =
             serve_once(expected, Some(br#"{"allow":false,"reason":"no_grant"}"#)).await;
         assert_eq!(
-            admission_query(port, 42, AdmissionRoute::Relay, Some("deadbeef")).await,
+            admission_query(port, 42, AdmissionRoute::Relay, Some("deadbeef"))
+                .await
+                .map(|decision| decision.allow),
             Some(false)
         );
         server.await.unwrap();
@@ -765,10 +904,109 @@ mod tests {
             .into_bytes();
         let (port, server) = serve_once(expected, Some(br#"{"allow":true,"reason":"x"}"#)).await;
         assert_eq!(
-            admission_query(port, 7, AdmissionRoute::Switch, Some(PRINTABLE)).await,
+            admission_query(port, 7, AdmissionRoute::Switch, Some(PRINTABLE))
+                .await
+                .map(|decision| decision.allow),
             Some(true)
         );
         server.await.unwrap();
+    }
+
+    #[test]
+    fn parses_the_shared_go_admission_fixture() {
+        // Kept byte-identical with the Go fixture in
+        // api/internalcmd/admission_test.go (TestServerAdmissionCommercialContext).
+        let fixture = br#"{"allow":true,"reason":"unassigned_any","class":"pro","scope":"license:0123456789abcdef","channels":10,"bandwidth_kbps":32768}"#;
+        let decision = admission_answer(fixture).unwrap();
+        assert!(decision.allow);
+        assert_eq!(
+            decision.commercial,
+            Some(RelayCommercial {
+                class: RelayClass::Pro,
+                scope: Some("license:0123456789abcdef".to_owned()),
+                channels: Some(10),
+                bandwidth_kbps: Some(32768),
+            })
+        );
+        // The legacy answer stays valid and carries no context.
+        let legacy = br#"{"allow":true,"reason":"unassigned_any"}"#;
+        assert_eq!(
+            admission_answer(legacy),
+            Some(AdmissionDecision {
+                allow: true,
+                commercial: None
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn parses_bounded_commercial_context_and_drops_malformed_extras() {
+        let request = b"admission abababababababababababababababab 0 relay -\n".to_vec();
+
+        // Complete Free context: opaque scope, per-user channel cap and the
+        // per-pair bandwidth in kbit/s.
+        let (port, server) = serve_once(
+            request.clone(),
+            Some(br#"{"allow":true,"reason":"unassigned_any","class":"free","scope":"user:42","channels":1,"bandwidth_kbps":5120}"#),
+        )
+        .await;
+        let decision = admission_query(port, 0, AdmissionRoute::Relay, None)
+            .await
+            .unwrap();
+        assert!(decision.allow);
+        assert_eq!(
+            decision.commercial,
+            Some(RelayCommercial {
+                class: RelayClass::Free,
+                scope: Some("user:42".to_owned()),
+                channels: Some(1),
+                bandwidth_kbps: Some(5120),
+            })
+        );
+        server.await.unwrap();
+
+        // Pro context.
+        let (port, server) = serve_once(
+            request.clone(),
+            Some(br#"{"allow":true,"reason":"own_device","class":"pro","scope":"license:0123456789abcdef","channels":100,"bandwidth_kbps":32768}"#),
+        )
+        .await;
+        let decision = admission_query(port, 0, AdmissionRoute::Relay, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            decision.commercial,
+            Some(RelayCommercial {
+                class: RelayClass::Pro,
+                scope: Some("license:0123456789abcdef".to_owned()),
+                channels: Some(100),
+                bandwidth_kbps: Some(32768),
+            })
+        );
+        server.await.unwrap();
+
+        // Every malformed commercial extra drops only the context; the ACL
+        // allow is never lost and the relay is never refused.
+        for response in [
+            br#"{"allow":true,"class":"premium","scope":"user:1","channels":1,"bandwidth_kbps":1}"#.as_slice(),
+            br#"{"allow":true,"class":"pro","channels":1,"bandwidth_kbps":1}"#.as_slice(),
+            br#"{"allow":true,"class":"free","scope":"user:1;drop","channels":1,"bandwidth_kbps":1}"#.as_slice(),
+            br#"{"allow":true,"class":"free","scope":"user:1","channels":0,"bandwidth_kbps":1}"#.as_slice(),
+            br#"{"allow":true,"class":"free","scope":"user:1","channels":1000001,"bandwidth_kbps":1}"#.as_slice(),
+            br#"{"allow":true,"class":"free","scope":"user:1","channels":1,"bandwidth_kbps":1000000001}"#.as_slice(),
+            br#"{"allow":true,"class":"free","channels":1,"bandwidth_kbps":1}"#.as_slice(),
+            br#"{"allow":true,"class":"free","scope":"user:1","channels":"1","bandwidth_kbps":1}"#.as_slice(),
+            br#"{"allow":true,"class":"free","scope":"user:1","channels":1,"bandwidth_kbps":-1}"#.as_slice(),
+            br#"{"allow":true,"class":null,"channels":1}"#.as_slice(),
+        ] {
+            let (port, server) = serve_once(request.clone(), Some(response)).await;
+            let decision = admission_query(port, 0, AdmissionRoute::Relay, None)
+                .await
+                .unwrap_or_else(|| panic!("allow lost for {response:?}"));
+            assert!(decision.allow, "{response:?}");
+            assert_eq!(decision.commercial, None, "{response:?}");
+            server.await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -866,7 +1104,8 @@ mod tests {
         assert_eq!(
             policy
                 .admission(&guid(), 0, AdmissionRoute::Punch, None)
-                .await,
+                .await
+                .map(|decision| decision.allow),
             Some(false)
         );
         server.await.unwrap();
