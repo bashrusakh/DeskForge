@@ -3,7 +3,7 @@
 // mirrors the selected cursor id/position.
 
 export interface CursorImage {
-  id: number
+  id: string
   hotx: number
   hoty: number
   width: number
@@ -12,7 +12,7 @@ export interface CursorImage {
 }
 
 export interface CursorDataLike {
-  id: number
+  id: string
   hotx: number
   hoty: number
   width: number
@@ -20,7 +20,7 @@ export interface CursorDataLike {
   colors: Uint8Array
 }
 
-const cache = new Map<number, CursorImage>()
+const cache = new Map<string, CursorImage>()
 
 export function putCursor(data: CursorDataLike): void {
   if (!data.width || !data.height || !data.colors?.length) return
@@ -48,7 +48,7 @@ export function putCursor(data: CursorDataLike): void {
   })
 }
 
-export function getCursor(id: number): CursorImage | undefined {
+export function getCursor(id: string): CursorImage | undefined {
   return cache.get(id)
 }
 
