@@ -187,8 +187,9 @@ this cache; Admin UI uses setup-go without its built-in cache. The manifest
 validates both restored trees, and a new generation repairs partial caches or
 adds newly downloaded modules. Exact valid hits with no new modules avoid
 re-uploading. This cache is separate from the Alpine Docker caches.
-Rust uses cargo fmt and cargo test (including the separate hbb_common WebRTC
-suite). Both server/target and libs/hbb_common/target are cached by rust-cache;
+Rust uses cargo fmt, cargo clippy and cargo test (including the separate
+hbb_common WebRTC suite). Both server/target and libs/hbb_common/target are
+cached by rust-cache;
 workspace crates are not intentionally reused. Admin UI uses the npm download
 cache. Docker reads the existing per-platform registry layer cache;
 PRs read caches but do not export full intermediate layers; main alone updates

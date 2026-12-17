@@ -115,12 +115,614 @@ For a single-node deployment behind Traefik or another TLS reverse proxy, set
 `DESKFORGE_WS_PROXY=1` in `.env`, recreate the container, and forward the entire
 host (including `/ws/id` and `/ws/relay` with WebSocket upgrades) to HTTP 21114.
 Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR so client IPs
-are preserved. Restrict direct access to backend HTTP/WS ports; do not apply
+are preserved. When it is unset, no proxy is trusted (Gin's trust-all default is
+disabled) and every client appears to come from the proxy address; see
+[API request protection](#api-request-protection). Restrict direct access to
+backend HTTP/WS ports; do not apply
 interactive web-login middleware to protocol WebSocket routes.
 
 The same-origin gateway targets the local HBBS/HBBR only. For distributed
 ID/relay servers or existing dedicated WSS endpoints, leave the gateway off in
 external-proxy mode and configure each WebSocket endpoint separately.
+
+## Relay admission limits
+
+HBBR bounds its relay state so a burst or a hostile peer cannot grow sockets,
+tasks or half-open pairings without limit. The limits apply to raw TCP and
+WebSocket relay traffic and are independent of any commercial license:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RELAY_MAX_CONNECTIONS` | 2048 | Concurrent accepted relay connections (TCP and WebSocket) |
+| `RELAY_MAX_PENDING_PAIRS` | 512 | Half-open pairings waiting for their peer |
+| `RELAY_MAX_ACTIVE_PAIRS` | 1024 | Concurrently relaying pairs |
+| `RELAY_MAX_CONNECTIONS_PER_IP` | 128 | Concurrent relay connections per source IP |
+| `RELAY_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted |
+
+Positive integers only; a zero or invalid value for a numeric limit logs a
+warning and falls back to its default. This does not apply to
+`RELAY_TRUSTED_PROXIES`: invalid proxy entries are ignored with a warning, and
+an explicitly empty value trusts no proxy. Excess connections are closed
+immediately and the relay log names the rejected limit (for example
+`admission rejected: pending cap`); rejection logging is rate-limited (the
+first and every 1000th) so a connection flood cannot flood the log.
+Per-IP identity is the real TCP peer; `X-Real-IP`/`X-Forwarded-For` are honored
+only when the peer matches `RELAY_TRUSTED_PROXIES`. A trusted proxy must
+overwrite `X-Real-IP` with the address it observed (and append to
+`X-Forwarded-For`): a client-supplied header is otherwise trusted as if the
+proxy had sent it. The WebSocket upgrade itself
+is admitted against the socket source address, and the reservation is
+transferred to the proxy-resolved client IP afterwards, releasing the socket
+reservation first so the connection is never counted twice. The loopback admin
+CLI on the relay port reports current counters and caps with `limits`.
+
+A relay connection's first message (a small `RequestRelay`) is bounded to
+1 MiB. Once paired, framed TCP relay data is bounded at 64 MiB per frame,
+matching the WebSocket default; raw-mode relays keep their raw framing.
+
+These defaults are protective starting values, not final commercial quotas;
+tune them to the expected relay load.
+
+## HBBS admission and message limits
+
+HBBS bounds its own state so a burst or a hostile peer cannot grow sockets,
+tasks or the internal control queue without limit. These are protective
+infrastructure bounds, independent of any commercial license:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HBBS_MAX_CONNECTIONS` | 2048 | Concurrent accepted TCP, WebSocket and NAT connections |
+| `HBBS_MAX_CONNECTIONS_PER_IP` | 512 | Concurrent connections per source IP |
+| `HBBS_MAX_MESSAGE_BYTES` | 1048576 | Largest accepted control message on raw TCP and WebSocket connections |
+| `HBBS_MAX_PEERS_IN_MEMORY` | 100000 | Entries kept in the in-memory peer cache |
+| `HBBS_MAX_REGISTERED_PEERS` | 0 (unlimited) | Optional cap on persisted registrations; 0 disables it |
+| `HBBS_MAX_TRACKED_IPS` | 100000 | Entries kept in each per-IP rate-limit map |
+| `HBBS_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted |
+
+Positive integers only (`HBBS_MAX_REGISTERED_PEERS` is the exception: 0 means
+unlimited); a zero or invalid value for a numeric limit logs a warning and
+falls back to its default. Invalid `HBBS_TRUSTED_PROXIES` entries
+are ignored with a warning; an explicitly empty value trusts no proxy. Excess
+connections are closed immediately and the hbbs log names the rejected limit
+(for example `admission rejected: per-ip connection cap`); rejection logging
+is rate-limited (the first and every 1000th) so a connection flood cannot
+flood the log. Existing
+connections are never evicted. The loopback admin CLI on the NAT port
+(`HBBS_PORT - 1`) is exempt from admission.
+
+The per-IP default is deliberately generous: hbbs connections are long-lived
+per device, and all devices of a NAT organization share one source address.
+`X-Real-IP` wins over `X-Forwarded-For`, and headers are honored only when the
+TCP peer matches `HBBS_TRUSTED_PROXIES`; `X-Forwarded-For` is read
+right-to-left, skipping trusted proxies, so a client-supplied prefix cannot
+spoof its address and multi-hop values keep the real client. A trusted proxy
+must overwrite `X-Real-IP` with the address it observed (and append to
+`X-Forwarded-For`): a client-supplied header is otherwise trusted as if the
+proxy had sent it. IPv4-mapped IPv6 addresses (for example
+`::ffff:10.1.2.3` from a dual-stack proxy) are normalized to IPv4 before
+matching and are returned as IPv4. On WebSocket
+upgrades the per-IP reservation moves from the socket address to the resolved
+client address, releasing the socket reservation first.
+
+Two internal bounds are fixed rather than configurable: the control queue
+holds at most 1024 pending messages, and at most 256
+concurrent database-backed punch-hole lookups run (further requests are
+dropped and counted). Connection tasks apply backpressure by awaiting a free
+queue slot; only the consumer loop, which would deadlock awaiting its own
+queue, drops messages when it is full (the drop count is logged). Outbound
+writes to a peer time out after 30 seconds.
+
+`HBBS_MAX_MESSAGE_BYTES` bounds both raw TCP framing and WebSocket traffic: on
+the WebSocket upgrade it sets the message and frame limit (tungstenite would
+otherwise allow 64 MiB per message and 16 MiB per frame), and on raw TCP it
+bounds the codec that would otherwise accept a frame header of up to 1 GiB.
+Bulk session data never passes through hbbs, so 1 MiB is far above any
+legitimate rendezvous control message.
+
+### HBBS in-memory peer cache
+
+`HBBS_MAX_PEERS_IN_MEMORY` bounds the peer cache that hbbs keeps in memory.
+The cache holds peers that are online and peers seen recently; the database is
+the durable source of truth, so an evicted peer is simply re-read from it when
+it is needed again. When an insert would exceed the cap, hbbs sweeps entries
+that are provably safe to drop: placeholders that never registered and cached
+database peers whose last registration is older than the 30 s registration
+timeout. A peer with a live online registration, or one whose registration is
+in flight, is never evicted. If the cap is reached and nothing is evictable, a
+new id with no registration yet is rejected with an explicit `TOO_FREQUENT`
+response (logged, rate-limited) instead of being accepted and later appearing
+unreachable; existing peers keep working. An id that already has a database
+registration is never shadowed by a placeholder or rejected for lack of a
+slot: it is cached when a slot becomes free during the attempt and otherwise
+served uncached from the database, so its registration updates in place. The
+sweep re-checks an entry under its write lock before removing it, so a
+registration that refreshed the entry concurrently is kept. The sweep runs at
+most once per second, so a registration flood at the cap cannot turn every
+attempt into a full scan. 100000 entries leave an order of magnitude of
+headroom over the thousands of devices a self-hosted deployment serves.
+
+Registration inputs are also bounded before anything is stored: the peer id
+must be 6-255 bytes of printable ASCII without whitespace (auto ids are at
+most 10 digits, but hbb_common can use the hostname as the id and an OS
+hostname reaches 255 bytes on macOS and Windows; the peer table's declared
+`id varchar(100)` is not enforced by SQLite), the machine UID 1-128 bytes, the
+public key 1-64 bytes (a curve25519 key is 32), and the server-written peer
+info at most 256 bytes. Out-of-shape registrations get
+`INVALID_ID_FORMAT`, are logged rate-limited and are never written to the
+database.
+
+`HBBS_MAX_REGISTERED_PEERS` optionally caps the number of persisted
+registrations. `0` (the default) means unlimited. When the cap is set and the
+peer table already holds that many rows, registrations of new ids are rejected
+with `TOO_FREQUENT` and a rate-limited log; an existing registration is still
+updated in place and registrations are never deleted to stay under the cap.
+This is an operator policy for a self-hosted server, not a commercial quota.
+
+`HBBS_MAX_TRACKED_IPS` bounds the two per-source-IP tracking maps used by the
+existing registration rate limits. Entries are pruned with their existing
+windows: an IP entry goes once both the 60 s attempt window and the 24 h
+id-set window are over, and an IP-change entry once its last change is older
+than two change windows (6 min). A background sweep every 60 s reclaims idle
+state, and an insert at the cap evicts the least recently active entry first.
+The loopback admin CLI commands `ib`/`ic` keep working and show the same
+entries.
+
+These defaults are protective starting values, not final commercial quotas;
+tune them to the expected number of devices.
+
+## Server metrics (admin CLI)
+
+Both servers expose aggregate runtime metrics as one line of JSON on their
+existing loopback admin CLI: `metrics`. On hbbs the CLI listens on the NAT port
+(`HBBS_PORT - 1`, for example 21115); on hbbr it is the relay port. The output is
+a flat object of snake_case keys whose values are strings, numbers or booleans:
+no peer id, IP address, UUID, session id or payload is ever included, so
+cardinality stays bounded no matter how many clients connect. Counters are
+process-lifetime aggregates since the last restart (64-bit, so they only wrap
+after extreme volumes); every field is read with a brief lock or a relaxed
+atomic load, so the document is a point-in-time report rather than a
+transactionally atomic snapshot across subsystems.
+
+The API collects both documents, together with its own protection counters, at
+`GET /api/admin/metrics` (see
+[Metrics endpoint](#metrics-endpoint)).
+
+These fields are the aggregate usage signals for the licensing and
+resource-governance work: they report current limits, consumption and
+refusals so later quota decisions can be based on them. They do not enforce
+anything themselves.
+
+### Common fields
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `version` | string | Server version. |
+| `uptime_secs` | seconds | Time since process start. Omitted when the start time was never recorded. |
+
+### hbbs fields
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `connections` | connections | Currently admitted TCP, WebSocket and NAT connections. |
+| `connections_limit` | connections | Configured cap (`HBBS_MAX_CONNECTIONS`). |
+| `per_ip_entries` | IPs | Distinct source IPs that currently hold a connection. |
+| `per_ip_limit` | connections | Configured per-IP cap (`HBBS_MAX_CONNECTIONS_PER_IP`). |
+| `peers_in_memory` | entries | Entries in the in-memory peer cache. |
+| `peers_in_memory_limit` | entries | Configured cache cap (`HBBS_MAX_PEERS_IN_MEMORY`). |
+| `registered_peers` | peers | Rows in the persisted peer table. Omitted when the database cannot be read, instead of reported as zero. |
+| `online_peers` | peers | Cached peers whose registration is younger than 30 s. |
+| `ip_blocker_entries` | entries | Source IPs tracked by the registration rate limiter. |
+| `ip_changes_entries` | peer ids | Peer ids tracked by the IP-change tracker. |
+| `ip_tracked_limit` | entries | Configured cap for each tracking map (`HBBS_MAX_TRACKED_IPS`). |
+| `data_queue_capacity` | messages | Bound of the internal control-message queue. |
+| `data_queue_drops` | messages | Control messages dropped because that queue was full. |
+| `punch_tasks_limit` | tasks | Maximum concurrent punch-hole lookup tasks. |
+| `punch_tasks_available` | tasks | Punch-hole lookup permits currently free. |
+| `punch_drops` | requests | Punch-hole requests dropped at the task cap. |
+| `admission_rejections` | connections | Connections refused by admission. |
+| `peer_map_rejections` | registrations | Registrations refused because the peer cache was at its cap with nothing evictable. |
+| `registered_peer_rejections` | registrations | Registrations refused by `HBBS_MAX_REGISTERED_PEERS`. |
+| `must_login` | boolean | Whether clients must present a login token. |
+| `always_use_relay` | boolean | Whether relay use is forced. |
+
+### hbbr fields
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `connections` | connections | Accepted relay connections currently admitted (TCP and WebSocket). |
+| `connections_limit` | connections | Configured cap (`RELAY_MAX_CONNECTIONS`). |
+| `pending` | pairs | Half-open pairings waiting for their peer. |
+| `pending_limit` | pairs | Configured cap (`RELAY_MAX_PENDING_PAIRS`). |
+| `active` | pairs | Concurrently relaying pairs. |
+| `active_limit` | pairs | Configured cap (`RELAY_MAX_ACTIVE_PAIRS`). |
+| `per_ip_entries` | IPs | Distinct source IPs that currently hold a relay connection. |
+| `per_ip_limit` | connections | Configured per-IP cap (`RELAY_MAX_CONNECTIONS_PER_IP`). |
+| `usage_entries` | pairs | Relaying pairs with per-pair usage tracking. |
+| `relay_sessions_total` | sessions | Pairs relayed since start. |
+| `relay_bytes_total` | bytes | Payload bytes relayed in both directions since start. |
+| `downgraded_sessions_total` | sessions | Sessions throttled to the downgrade cap since start. |
+| `admission_rejections` | connections | Connections refused by admission. |
+| `blacklist_entries` | IPs | Addresses on the blacklist (speed-limited). |
+| `blocklist_entries` | IPs | Addresses on the blocklist (refused). |
+| `total_bandwidth_limit` | bit/s | Aggregate relay bandwidth cap. |
+| `single_bandwidth_limit` | bit/s | Per-session bandwidth cap. |
+| `limit_speed` | bit/s | Cap applied to blacklisted or downgraded sessions. |
+| `downgrade_threshold` | ratio | Fraction of the single-session cap that triggers a downgrade (0.66 = 66%). |
+| `downgrade_start_check_secs` | seconds | Minimum session age before a downgrade can start. |
+
+The bandwidth settings are entered in Mb/s (`LIMIT_SPEED`,
+`TOTAL_BANDWIDTH`, `SINGLE_BANDWIDTH`) and reported here in bit/s, the unit
+the relay uses internally.
+
+## Load and capacity harness
+
+[`server/tests/load_limits.rs`](../server/tests/load_limits.rs) measures the
+actual CPU, memory, file-descriptor, database and traffic cost of the
+admission limits above. It drives the real `hbbs` and `hbbr` binaries over real
+sockets (no mocks), samples `/proc/<pid>/status` (VmRSS and the VmHWM
+high-water mark), `/proc/<pid>/fd`, `/proc/<pid>/stat` and the SQLite file, and
+reads the admin `limits`/`metrics` documents. Child environments are cleared
+and rebuilt, so a caller's `DB_URL`, bandwidth or limit variables cannot skew a
+run. It is opt-in and Linux only: it is `#[ignore]`d and additionally requires
+`DESKFORGE_LOAD_TEST=1`, so an ordinary `cargo test` never starts servers; the
+whole test crate is `cfg(target_os = "linux")`.
+
+```bash
+cd server
+DESKFORGE_LOAD_TEST=1 cargo test --test load_limits -- --ignored --nocapture
+```
+
+With the default (small) caps the run takes about a minute and a half, because
+each pending-cap cycle waits for the product's 30 s pending hold.
+
+Both servers run with an empty key (`-k ""`): no key exchange and no relay
+licence-key check, so the figures exclude cryptographic cost. The figures also
+come from an unoptimized debug build (whatever `cargo test` produced): CPU time
+and p95 latency are pessimistic compared with a release deployment, while the
+memory and descriptor figures are far less build-sensitive. A release-build
+run is a follow-up.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DESKFORGE_LOAD_PENDING_CAP` | 8 | hbbr pending-pair cap driven by scenario 1 |
+| `DESKFORGE_LOAD_ACTIVE_CAP` | 8 | hbbr active-pair cap driven by scenarios 2 and 5 |
+| `DESKFORGE_LOAD_HBBS_CONN_CAP` | 16 | hbbs connection cap driven by scenarios 3 and 5 |
+| `DESKFORGE_LOAD_REG_IPS` | 8 | source addresses (`127.0.0.2`...) used by the registration flood |
+| `DESKFORGE_LOAD_REG_ATTEMPTS_PER_IP` | 40 | `RegisterPk` attempts per source address |
+| `DESKFORGE_LOAD_LATENCY_SAMPLES` | 100 | clean round trips measured under load |
+| `DESKFORGE_LOAD_CYCLES` | 3 | fill/close cycles for the leak checks |
+| `DESKFORGE_LOAD_KEEP` | unset | `1` keeps the temporary workspace and server logs |
+
+Scenarios:
+
+1. **hbbr pending cap**: cap+4 half-pairs with distinct UUIDs; pending must
+   settle at the cap (the admitted-connection count settles at the cap too,
+   after any excess half releases its reservation), exactly the excess must be
+   closed - counted across all halves, because which half loses the pending
+   race is not ordered - and FDs and RSS stay bounded; after closing, the
+   counters return to zero and FDs/RSS to baseline; repeated
+   `DESKFORGE_LOAD_CYCLES` times.
+2. **hbbr active pairs**: the active cap is held, payloads are relayed both
+   ways, `relay_sessions_total`/`relay_bytes_total` must match, then everything
+   returns to zero.
+3. **hbbs connection cap**: cap idle TCP connections plus an excess; the
+   excess is closed, FDs/RSS bounded, then back to baseline.
+4. **hbbs registration flood**: `RegisterPk` for many ids from several
+   loopback source addresses; the per-source limiter must refuse attempts past
+   its window, the peer table must grow by exactly the accepted registrations
+   (and the database file with it), and a second flood in the same window must
+   write nothing - no new table rows and at most one SQLite page of file growth.
+5. **clean-client latency under load**: while hbbs holds the connection cap
+   minus one and hbbr holds the active cap (continuous two-way traffic on up
+   to 16 of the pairs), a clean client performs connect + `RegisterPeer` round
+   trips; p50/p95 are printed, and the held connection and active-pair counts
+   are re-read afterwards so a load that decayed during sampling fails the
+   run.
+
+The criteria are constants at the top of the harness, pinned before any
+measurement and printed with their justification at the start of every run:
+FDs must return to baseline + 8; peak RSS is bounded at baseline + 64 MiB +
+64 KiB per held connection and post-load RSS at baseline + 16 MiB + 32 KiB per
+closed connection (allocator retention), which may not grow 8 MiB + 16 KiB
+per connection between identical cycles after the first (also retention-aware:
+arenas keep freed per-connection buffers, so this bound is not proof of
+leak-freedom); server CPU must stay under 10 s for the
+admission-bound scenarios and the hbbs probe path; and p95 of the clean round
+trip under load must stay under 500 ms. Relay-traffic CPU is printed but not
+asserted: it is proportional to the payload the harness asks the relay to
+carry. These are generous safety bounds for detecting leaks and gross
+regressions, not hardware promises: **the numbers are machine-specific**. The
+scenario 5 row reports the larger hbbs/hbbr sample for RSS and FDs, and the
+sum of both processes' CPU.
+
+For a run at the shipped default caps:
+
+```bash
+DESKFORGE_LOAD_TEST=1 \
+DESKFORGE_LOAD_PENDING_CAP=512 DESKFORGE_LOAD_ACTIVE_CAP=1024 \
+DESKFORGE_LOAD_HBBS_CONN_CAP=2048 DESKFORGE_LOAD_CYCLES=2 \
+cargo test --test load_limits -- --ignored --nocapture
+```
+
+Keep at least two cycles: the first cycle is allocator warm-up and is exempt
+from the between-cycle growth check, so a one-cycle run only gets the
+return-to-baseline bound. That run needs a raised `nofile` (see [Sizing nofile
+for the admission caps](#sizing-nofile-for-the-admission-caps)): the harness
+sizes hbbr's connection cap at several times the active-pair cap, so allow at
+least `max(4 x DESKFORGE_LOAD_ACTIVE_CAP, DESKFORGE_LOAD_HBBS_CONN_CAP)` plus
+overhead per process. It takes about 100 seconds on the reference machine with
+two cycles and is meant for the machine class you deploy on. The harness is not
+wired into CI: it is a capacity tool, not a pass/fail unit test; CI integration
+is a follow-up.
+
+## Container resource limits
+
+The Compose files set no container limits: memory, CPU, pids and open files are
+bounded only by the host. Limits are optional and operator-sized through the
+[`compose.limits.yaml`](../compose.limits.yaml) override, which reads them from
+`.env`:
+
+```bash
+# plain deployment
+docker compose -f compose.yaml -f compose.limits.yaml up -d
+# standalone HTTPS
+docker compose -f compose.standalone.yaml -f compose.limits.yaml up -d
+```
+
+Nothing is applied unless that override is passed, so `docker compose up -d`
+alone is unchanged. The override ships no defaults: every limit is sized by the
+operator for this server's hardware and expected load. For an installed
+deployment, download [`compose.limits.yaml`](../compose.limits.yaml) beside the
+Compose file first, as with `compose.standalone.yaml`. Template entries are in
+[`.env.example`](../.env.example):
+
+| Variable | Meaning |
+| --- | --- |
+| `DESKFORGE_MEM_LIMIT` | Container memory limit in Docker size syntax (`4g`); unset or `0` = no limit |
+| `DESKFORGE_CPUS` | CPU limit in CPUs, fractional allowed (`1.5`); unset or `0` = no limit |
+| `DESKFORGE_PIDS_LIMIT` | Cap on processes and threads in the container; unset or `0` = no limit |
+| `DESKFORGE_NOFILE_SOFT` | Open-file limit applied to processes (required by the override) |
+| `DESKFORGE_NOFILE_HARD` | Hard ceiling, at least the soft value (required by the override) |
+
+Size memory for the API, the hbbs peer cache up to `HBBS_MAX_PEERS_IN_MEMORY`
+and client-builder downloads; CPU for peak relay throughput and API work; pids
+for every thread of hbbs, hbbr, the API and s6. When `mem_limit` is set without
+a swap limit, Docker also allows the same amount again as swap; add
+`memswap_limit` in your own override to cap memory+swap.
+
+### Sizing nofile for the admission caps
+
+Each accepted relay connection holds one socket file descriptor in hbbr, and
+each accepted TCP, WebSocket or NAT connection holds one in hbbs. The open-file
+limit must stay **above** `RELAY_MAX_CONNECTIONS` and `HBBS_MAX_CONNECTIONS`:
+otherwise the OS rejects connections with `EMFILE` (`too many open files`)
+before admission does, and even logging or closing them can fail for lack of
+descriptors.
+
+`RLIMIT_NOFILE` applies per process, and hbbs, hbbr and the API are separate
+processes in the one container, so the limit must cover the largest consumer,
+not their sum:
+
+```
+soft = hard >= max(RELAY_MAX_CONNECTIONS, HBBS_MAX_CONNECTIONS) + API connections + overhead
+```
+
+- *API connections*: peak concurrent API, admin panel, web client and reverse
+  proxy connections (the API has no connection cap of its own).
+- *overhead*: listeners, database files, logs and the s6 runtime - small, but
+  not zero.
+- Summing `RELAY_MAX_CONNECTIONS + HBBS_MAX_CONNECTIONS` instead of taking the
+  maximum is a safe over-estimate if you do not want to reason per process.
+
+`hard` must not exceed the Docker daemon's own hard limit (on systemd hosts the
+`LimitNOFILE` of `docker.service`); processes run under `soft`. If the
+container's current limit is already comfortably above the caps, keep it: the
+override requires explicit nofile values, so set them to the current (or
+computed) numbers when you use it for other limits. Check the effective value
+and per-process usage under load:
+
+```bash
+docker compose exec rustdesk sh -c 'ulimit -n'
+docker compose exec rustdesk sh -c 'for p in /proc/[0-9]*; do [ -r "$p/comm" ] || continue; printf "%s %s\n" "$(ls "$p/fd" 2>/dev/null | wc -l)" "$(cat "$p/comm")"; done | sort -rn'
+```
+
+Validate a configuration before recreating the service:
+
+```bash
+docker compose -f compose.yaml -f compose.limits.yaml config
+```
+
+The override applies only when its `-f` is passed: a later plain
+`docker compose up -d` (or an installer rerun) recreates the container without
+limits.
+
+## API request protection
+
+The Go API bounds request bodies and request rates, and trusts no proxy by
+default. These are protective infrastructure bounds, not final commercial
+quotas.
+
+### Request body limits
+
+`app.request-body-limit` (default 1048576 = 1 MiB) caps every API request
+body. Oversized requests are rejected with HTTP 413 and the standard response
+envelope before handlers run, so no downstream reader (including the
+server-command audit middleware) can consume an unbounded body. A declared
+`Content-Length` is checked first; chunked bodies are bounded while reading.
+
+Explicit route overrides:
+
+| Route | Bound | Reason |
+| --- | --- | --- |
+| `POST /api/admin/file/upload` | `app.request-body-limit-upload` (default 6291456 = 6 MiB) | 5 MiB PNG limit plus multipart overhead |
+| `POST /api/ab` | 8 MiB (fixed) | Native client address-book sync sends the whole book in one JSON body |
+
+The server-command audit middleware additionally caps its own buffered copy at
+1 MiB.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_REQUEST_BODY_LIMIT` | 1048576 | Default request body bound in bytes |
+| `RUSTDESK_API_APP_REQUEST_BODY_LIMIT_UPLOAD` | 6291456 | Bound for the admin PNG upload route |
+
+### Endpoint-class rate limits
+
+Each request is checked against every class boundary it crosses: public for all
+`/api` and `/api/admin` entry, user after authentication, admin on privileged
+admin groups, sensitive on selected expensive routes. Each class keeps its own
+bounded sliding window (two adjacent fixed windows, weighted) in three
+dimensions:
+
+- **per source IP** for every request;
+- **per authenticated account**, keyed by the stable user id, for the user,
+  admin and sensitive classes; anonymous requests have no account budget;
+- **process-wide**, one window per class shared by every source.
+
+The account budget is charged in addition to the per-IP one: two accounts
+behind one NAT do not share it, and one account cannot escape it by changing
+source address. The process-wide cap bounds address spraying or a distributed
+flood that would otherwise multiply the per-IP budget by the number of
+addresses. Each window is bounded by `max-entries` and periodically cleaned up.
+Rejections are HTTP 429 with `Retry-After` and the standard response envelope;
+the throttled log line names the reason (`ip`, `user` or `global`).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_RATE_LIMIT_WINDOW` | `1m` | Window for every class and dimension |
+| `RUSTDESK_API_APP_RATE_LIMIT_MAX_ENTRIES` | 10000 | Hard cap on distinct keys in each per-IP and per-user class window; new keys are rejected while full |
+| `RUSTDESK_API_APP_RATE_LIMIT_DISABLE` | false | Disable the class limits |
+
+Per-class per-IP budgets (every request):
+
+| Variable | Default | Class |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_RATE_LIMIT_PUBLIC` | 6000 | Unauthenticated native/public API |
+| `RUSTDESK_API_APP_RATE_LIMIT_USER` | 3000 | Authenticated user API |
+| `RUSTDESK_API_APP_RATE_LIMIT_ADMIN` | 600 | Privileged administrator API |
+| `RUSTDESK_API_APP_RATE_LIMIT_SENSITIVE` | 120 | Audit writes, file upload, server-command send, GitHub provider calls, capability ZIP download |
+
+Per-class per-account budgets (authenticated requests only):
+
+| Variable | Default | Class |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_USER` | 1200 | One account across all its addresses |
+| `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_ADMIN` | 300 | One administrator account |
+| `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_SENSITIVE` | 60 | One account's uploads, commands and provider calls |
+
+Per-class process-wide caps (all sources together):
+
+| Variable | Default | Class |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_PUBLIC` | 60000 | Unauthenticated native/public API |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_USER` | 30000 | Authenticated user API |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_ADMIN` | 6000 | Privileged administrator API |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_SENSITIVE` | 1200 | Sensitive operations |
+
+Default justification:
+
+- public 6000/min: a RustDesk client heartbeats about every 40 s (1.5/min), so
+  2000 devices behind one NAT produce ~3000/min, leaving room for logins,
+  audit writes and panel traffic. Raise it for larger NAT aggregates.
+- user 3000/min: several hundred authenticated devices or admin panel
+  sessions behind one NAT.
+- admin 600/min: privileged operations are operator-driven.
+- sensitive 120/min: uploads, DB-writing audit endpoints, server commands and
+  outbound provider calls are expensive or abuse-prone; keep this strictest.
+  Raise it if a very large NAT aggregate reports throttled audit writes.
+- per-user values stay below their per-IP budget (1200 user, 300 admin,
+  60 sensitive per minute): one account is one identity whatever address it
+  uses, while a NAT still gets the aggregate per-IP budget.
+- global caps are ten times one saturated per-IP budget (60000 public,
+  30000 user, 6000 admin, 1200 sensitive per minute). A legitimate large
+  self-hosted fleet spread over several NAT aggregates stays below them, while
+  a spray is capped at what ten saturated aggregates imply. These are
+  protective starting values to confirm with load tests, not quotas.
+
+The existing login captcha/ban limiter (`captcha-threshold`, `ban-threshold`)
+is unchanged and independent; it keys on the same resolved client IP.
+
+### Metrics endpoint
+
+`GET /api/admin/metrics` (administrator session required) exposes the
+observability surface for these limits: rate-limit denials by class and scope,
+body-limit rejections, the login-limiter ban count, database pool statistics
+and the HBBS/HBBR `metrics` documents from
+[Server metrics (admin CLI)](#server-metrics-admin-cli). Add
+`?format=prometheus` for the Prometheus text exposition. The response carries
+aggregate counters only - no per-IP or per-user labels, peer ids or addresses -
+so its cardinality stays bounded. The schema and metric names are documented in
+the [API README](../api/README.md#metrics-endpoint).
+
+### Data growth bounds and retention
+
+List and batch endpoints are bounded so one request cannot materialize or
+mutate an unbounded set:
+
+- Every list query serves at most **10000 rows per page** (`page_size` is
+  clamped, `page` is capped so the OFFSET cannot overflow). The echoed
+  pagination reflects the clamped values. Admin UI option lists request 9999
+  rows and are served in full; export helpers request far more, so an export
+  larger than the cap is a partial CSV and the UI warns when it is truncated.
+- Batch delete/update/create endpoints accept at most **1000 identifiers**.
+  A larger list is rejected with the standard envelope
+  (`code: 101`, message stating the maximum); it is never truncated.
+
+Audit rows written by unauthenticated endpoints are also bounded per field
+(independently of the request-body limit): peer IDs 128 bytes, names 255, IPs
+64, session IDs 64, UUIDs 128, file paths 1024, file-info JSON 4096 (trimmed to
+the longest valid prefix of its file list). Values are cut on UTF-8
+boundaries.
+
+The stored columns hold those bounds: `audit_file.info` and `audit_file.path`
+are `text`. MySQL maps untagged strings to `varchar(256)` (the ORM's
+`DefaultStringSize`), which strict mode would reject for a legitimate bounded
+row. PostgreSQL already stored these as `text`, and SQLite does not enforce
+widths, so the database-version 288 migration only widens MySQL storage; it
+preserves existing rows. The startup migration and the bounded audit queries
+are exercised on SQLite by default and on real MySQL/PostgreSQL servers when
+`DESKFORGE_TEST_MYSQL_DSN`/`DESKFORGE_TEST_POSTGRES_DSN` point at disposable
+databases (see the
+[API README](../api/README.md#cross-engine-database-tests)). If an audit insert
+fails anyway, the API logs the error (with the peer id) instead of dropping it
+silently.
+
+Audit/login history is kept forever by default. Setting a positive
+`audit.retention-days` (`RUSTDESK_API_AUDIT_RETENTION_DAYS`) enables a daily
+maintenance pass that deletes older `audit_conn`, `audit_file`, `login_log`
+and `server_cmd_audit` rows in batches of 1000, at most 100 batches per table
+per run. Enabling retention is an **operator decision**: it permanently
+deletes history. The pass runs once at startup and then daily (containers
+often restart more often than that, so a ticker-only schedule would never
+run); each purge is logged, and hitting the batch cap is logged as a warning.
+
+The same pass always removes rows that can no longer be used: `user_token`
+rows whose `expired_at` is in the past (including legacy zero expiry, which
+the authentication check already rejects) and `mfa_challenge` rows whose
+`expires_at` is in the past. This needs no opt-in because no authentication
+path can accept those rows; it is bounded and logged the same way.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RUSTDESK_API_AUDIT_RETENTION_DAYS` | 0 | Days to keep audit/login history; 0 = forever, positive = daily bounded purge |
+
+### Trusted proxies
+
+When neither `DESKFORGE_DOMAIN` nor `gin.trust-proxy`
+(`RUSTDESK_API_GIN_TRUST_PROXY`) is set, the API calls
+`SetTrustedProxies(nil)`: Gin's trust-all default is disabled and `ClientIP`
+(used by rate limits, audit rows and the login limiter) is the direct peer
+address. Behind a reverse proxy, set `gin.trust-proxy` to the proxy IP/CIDR,
+otherwise all clients share the proxy address. Standalone TLS mode terminates
+at the API and never trusts forwarding headers; the WebSocket gateway follows
+the same policy.
+
+### HTTP server timeouts
+
+The API sets `ReadHeaderTimeout` 10 s (slow-header/Slowloris bound),
+`IdleTimeout` 120 s (keep-alive reuse across ~40 s client heartbeats and admin
+polling) and `MaxHeaderBytes` 1 MiB. It deliberately sets no `ReadTimeout` or
+`WriteTimeout`: those would abort legitimate large uploads and long-running
+build/download responses.
 
 ## Two-factor authentication
 
@@ -225,6 +827,219 @@ encryption key with database backups. Administrator-enforced enrollment is not
 part of this initial optional-account feature. Do not downgrade to a server
 version without 2FA enforcement while enrolled accounts exist; such a version
 will not enforce their factors. Follow the backup/restore procedure for rollback.
+
+## Commercial licensing
+
+Commercial mode is **opt-in**. A fresh or upgraded installation runs with the
+activation profile `off`: every feature is available, no quota applies and the
+license tables are inert. Only an administrator can change the profile, from
+the admin UI (`Server -> License`) or `POST /api/admin/license/profile` with
+`confirm: true`.
+
+### Offline license file
+
+A license is a JSON file:
+
+```json
+{
+  "payload": {
+    "version": 1,
+    "license_id": "lic_...",
+    "scope": { "type": "self_hosted", "identifier": "installation-..." },
+    "features": ["sso", "audit"],
+    "quotas": { "users": 50, "managed_devices": 500 },
+    "issued_at": 1767225600,
+    "not_before": 1767225600,
+    "expires_at": 1798761600,
+    "policy_version": "2026.1"
+  },
+  "signature": "<standard base64 Ed25519 signature>"
+}
+```
+
+- `version` must be `1`; a newer artifact is rejected as unsupported.
+- `scope.type` is `self_hosted` or `cloud` and must match the active profile.
+- `features` come from the bounded v1 vocabulary (`sso`, `ldap`, `audit`,
+  `web_client`, `custom_client_builder`, `address_book`, `device_groups`,
+  `api_tokens`, `multi_user`, `concurrent_relay_limit`,
+  `relay_bandwidth_limit`); an unknown id rejects the whole file.
+- `quotas` come from `users`, `managed_devices`, `relay_channels`,
+  `address_book_entries`, `assignments`. A value of `0` means **unset**, not
+  "zero allowed": it is dropped and a warning is logged.
+- Tariff values are never hard-coded: features and quotas come only from the
+  signed license or configuration.
+
+**Canonicalization.** The signature covers the exact UTF-8 bytes of the
+`payload` member as they appear in the file - the verifier never
+re-canonicalizes. Issuers must therefore serialize deterministically (sorted
+object keys, no insignificant whitespace, integers only, no duplicate keys).
+The verifier rejects duplicate object keys and excessive nesting before
+verifying, then parses exactly the bytes it verified.
+
+The artifact is at most 64 KiB. The file and its signature are verified and
+discarded; only payload fields and the SHA-256 of the signed payload bytes
+(`artifact_hash`) are stored. A failed import never replaces an applied
+license; renewal is replacement.
+
+### Public keys
+
+`license.public-keys` (`RUSTDESK_API_LICENSE_PUBLIC_KEYS`) is a comma-separated
+list of standard base64 Ed25519 **public** keys (32 bytes). Multiple keys allow
+rotation: a license is accepted when any configured key verifies it. There is
+no default key. A 64-byte private key is rejected by the length check, but a
+32-byte private **seed** is byte-for-byte indistinguishable from a public key
+and therefore cannot be structurally rejected: an operator who pastes a seed
+gets a key that simply never verifies anything. Only ever configure public
+keys. The private/issuance key never ships with the server. An empty
+configuration disables import.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RUSTDESK_API_LICENSE_PUBLIC_KEYS` | empty | Comma-separated base64 Ed25519 public keys for offline license verification |
+| `RUSTDESK_API_LICENSE_CLOCK_SKEW` | 5m | Tolerance before a clock rollback is declared |
+
+Free-tier quotas are a map and are configured only in the config file:
+`license.free-quotas` (`users`, `managed_devices`, `address_book_entries`,
+`assignments`; 0/unset = no limit).
+
+### State machine
+
+The effective state is recomputed from stored fields, the clock and the
+profile at every evaluation; the stored `state` column is only a snapshot and
+is never trusted to grant Pro.
+
+| State | Meaning | Pro |
+| --- | --- | --- |
+| `not_activated` | no license applied | no |
+| `valid` | inside `not_before .. expires_at` | yes |
+| `grace` | up to 14 days after `expires_at` | yes |
+| `expired` | after the grace period | no |
+| `invalid` | scope mismatch, unusable claims, not yet valid, or an unknown profile | no |
+| `revoked` | locally revoked by an administrator | no |
+| `clock_rollback` | clock is behind the persisted watermark beyond the skew | no |
+
+Precedence: revoked, then clock rollback, then scope/claims, then expiry.
+Grace can never extend past a detected rollback. Restart recovery recomputes
+everything from the database; the license row (with its watermark) is never
+deleted.
+
+Advance notifications use documented thresholds: 14, 7, 3 and 1 day before
+expiry, and 7, 3 and 1 day of remaining grace. They are returned in the status
+response (`warnings`) and shown in the admin UI; there are no mandatory
+client-side marketing screens.
+
+### Clock rollback and its limits
+
+The greatest observed UTC time is persisted as a watermark (`last_seen_at`)
+at startup and on license/profile changes. If the system clock is behind
+`watermark - clock_skew`, the state becomes `clock_rollback` and no commercial
+feature is granted until time catches up. This detects a rolled-back clock; it
+is **not absolute protection from the machine owner**, who controls the clock,
+the files and the process. The goal is honest drift detection for an honest
+operator, not tamper-proofing a hostile root.
+
+The watermark is monotonic but bounded: every write is clamped to
+`expires_at + grace + skew`, because past that instant the license is expired
+anyway and a larger watermark only turns a forward clock error into a long
+lockout. A poisoned watermark from an earlier clock error is clamped at
+startup too. If the corrected clock is still behind the clamped watermark, an
+administrator can recover with the confirmed `reset-clock` action below; it
+lowers only the watermark, never the license.
+
+### Feature gating
+
+With the activation profile on, commercial features are gated per existing
+route group. The policy lives in one table
+(`api/http/router/feature_policy.go`):
+
+| Feature id | Existing route groups |
+| --- | --- |
+| `sso` | `/api/admin/oauth/*` provider management only (`list`, `detail`, `create`, `update`, `delete`) |
+| `ldap` | No route enforcement point: LDAP is configured by file/env only, and its authentication entry is never gated |
+| `audit` | `/api/admin/audit_conn/*`, `/api/admin/audit_file/*` |
+| `web_client` | `/webclient/*`, `/webclient-config/index.js`, `/ws/id`, `/ws/relay`, `/api/shared-peer`, `/api/server-config`, `/api/server-config-v2`, `/api/admin/address_book/shareByWebClient` |
+| `custom_client_builder` | `/api/admin/custom_build/*`, `/api/admin/custom_preset/*`, `/api/admin/github_build_config/*`; public capability URLs (`/api/admin/custom_build/public/*`) stay usable |
+| `address_book` | `/api/admin/address_book_collection/*`, `/api/admin/address_book_collection_rule/*`, `/api/admin/my/address_book_collection/*`, `/api/admin/my/address_book_collection_rule/*` |
+| `device_groups` | `/api/admin/group/*`, `/api/admin/device_group/*` |
+| `api_tokens` | `/api/admin/user_token/*` |
+| `multi_user` | `/api/admin/user/*` (admin-only subset) |
+
+With the profile off every guard is a no-op and every route behaves exactly as
+before. Never gated: local login, LDAP authentication, and the OIDC login
+entry (`/api/oidc/*`, the `/api/oauth/*` callbacks, `/api/admin/oidc/*`, and
+`/api/admin/oauth/{confirm,bind,bindConfirm,unbind,info}`), 2FA, password
+reset, ACL enforcement, the admin console, license management, and the audit
+write endpoints - server-side audit logging always stays on. SSO/LDAP sign-in
+therefore works at every profile/license state; only SSO administration is a
+commercial feature. When password login is disabled, LDAP (if enabled) stays a
+password entry and the license status warns (`sso_login_entry`) that SSO
+remains the login entry even if the `sso` feature is not included. The public custom-build capability URLs
+(`/api/admin/custom_build/public/*`) are outside the guard as well: a link
+already issued to a client keeps working after a downgrade.
+
+A rejection is a standard envelope with code `402` and the message "feature
+not included in the current license", distinct from authentication (`403`)
+and ACL (`101`) errors; denials are logged with throttling. Native client
+routes keep their own `{"error": ...}` error shape.
+
+### Quotas
+
+Quotas come from the license (Pro), or from `license.free-quotas` when
+commercial mode is on without a valid license (Free). `0`/unset means **no
+limit** and logs a warning; it never means "zero allowed". Enforcement happens
+only on creation/mutation: at `N` used a create is rejected with envelope code
+`409`, at `N-1` it is accepted (the `N/N+1` boundary). There is no silent
+truncation: batches are rejected as a whole.
+
+| Quota | Counts |
+| --- | --- |
+| `users` | Account rows, on new account creation (register, admin create, SSO provisioning) |
+| `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group |
+| `address_book_entries` | Address-book entry rows, on create and bulk sync |
+| `assignments` | Devices assigned to an account |
+| `relay_channels` | Not enforced here; relay fair share is L3 |
+
+Anonymous HBBS registrations are not managed licensed devices: they never
+appear in the API device table and never count. The managed-device count is a
+single documented seam (`service.ManagedDeviceCount`) that the parallel Device
+Management v1.4 refactor replaces with its match/assignment policy. Login and
+device registration never fail on a quota: the account signs in and the device
+assignment is skipped with a warning. Session duration and P2P are never
+commercially limited. Audit retention stays a separate setting (0 by default).
+
+### Free tier
+
+When commercial mode is on and no valid license is present, the installation
+runs as Free. The feature set is fixed by the policy and the numbers come only
+from configuration:
+
+| Area | Free |
+| --- | --- |
+| Basic address-book entries | Available, subject to `address_book_entries` |
+| Device assignment | Available, subject to `assignments` |
+| Group/ACL configuration, audit views, SSO administration (SSO/LDAP sign-in itself always stays available), web client, custom client builder, API tokens, multi-user administration | Not included |
+
+### Downgrade
+
+After expiry, revocation or a lower license, nothing is deleted and no ACL is
+reset. Existing rows stay listable, readable, updatable and deletable; only
+new over-quota operations are blocked. Protected devices are never opened by a
+license: ACL enforcement is always authoritative and is never gated by a
+tariff. A Pro license with no ACL still cannot reach a device. The admin
+console and license management stay accessible, and the license page shows
+which quotas are over their limit.
+
+### Admin API
+
+All routes require an administrator session (`api-token`):
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/admin/license/status` | Secret-free status: profile, evaluated state, features, denied features, quotas, usage, over-quota, expiry, grace, warnings |
+| `POST /api/admin/license/import` | `{"artifact": "<file contents>"}` - verify and apply/replace |
+| `POST /api/admin/license/profile` | `{"profile": "off|self_hosted|cloud", "confirm": true}` - non-off requires confirmation |
+| `POST /api/admin/license/revoke` | `{"confirm": true}` - revoke locally, keep the record |
+| `POST /api/admin/license/reset-clock` | `{"confirm": true}` - lower a poisoned clock watermark, keep the license |
 
 ## Updates and backups
 

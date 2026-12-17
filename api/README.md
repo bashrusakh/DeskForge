@@ -6,8 +6,9 @@ uses Go ACME on ports 80/443 when `DESKFORGE_DOMAIN` is set (see [Deployment](..
 from `admin-ui/dist` into `/app/resources/admin`; Gin serves it at `/admin/`.
 
 **Stack:** Go 1.25 · Gin 1.9 · GORM 1.25 · JWT · LDAP · OIDC · Swagger.
-**Databases:** SQLite, MySQL, PostgreSQL (`RUSTDESK_API_GORM_TYPE`). Migrations are only
-tested on SQLite.
+**Databases:** SQLite, MySQL, PostgreSQL (`RUSTDESK_API_GORM_TYPE`). The Go test
+suite runs against SQLite by default; MySQL and PostgreSQL runs are opt-in (see
+[Cross-engine database tests](#cross-engine-database-tests)).
 
 ## Build and test
 
@@ -20,6 +21,36 @@ GOWORK=off go test ./...
 
 Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR` is set.
 
+### Cross-engine database tests
+
+The startup migration gate and the bounded query paths also run against real
+MySQL and PostgreSQL servers when their DSNs are supplied; each engine is
+skipped when its variable is unset. Docker example (use any disposable
+servers, not a real database):
+
+```bash
+docker run -d --name deskforge-test-mysql -e MYSQL_ROOT_PASSWORD=deskforge \
+  -e MYSQL_DATABASE=deskforge_test -p 33306:3306 mysql:8
+docker run -d --name deskforge-test-postgres -e POSTGRES_PASSWORD=deskforge \
+  -e POSTGRES_DB=deskforge_test -p 35432:5432 postgres:16
+
+cd api
+DESKFORGE_TEST_MYSQL_DSN='root:deskforge@tcp(127.0.0.1:33306)/deskforge_test?charset=utf8mb4&parseTime=True&loc=Local' \
+DESKFORGE_TEST_POSTGRES_DSN='host=127.0.0.1 port=35432 user=postgres password=deskforge dbname=deskforge_test sslmode=disable TimeZone=UTC' \
+GOWORK=off go test ./cmd -run TestDatabaseEngines -v
+
+docker rm -f deskforge-test-mysql deskforge-test-postgres
+```
+
+The DSNs must name **disposable databases**: the tests drop the tables this
+API creates before each run. They run the production model migration
+(`migrateSchemaAndRecordVersion`) and assert that every model migrates, that
+`DatabaseVersion` is recorded, that a pre-288 `audit_files` table with
+`varchar(256)` columns and an existing row is widened to `text` with the row
+preserved, and that a 4096-byte info / 1024-byte path row round-trips. They
+also exercise bounded pagination, batch delete by id list and the retention
+purge's select-then-delete.
+
 ## Endpoints
 
 | Path | Description |
@@ -30,6 +61,21 @@ Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR`
 | `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
 | `/ws/id`, `/ws/relay` | Same-origin WebSocket gateway to local HBBS/HBBR; enabled by standalone HTTPS or `DESKFORGE_WS_PROXY=1` |
+
+## Request protection
+
+The API bounds request bodies (1 MiB default; 6 MiB for the admin PNG upload;
+8 MiB for native address-book sync), rate-limits requests per source IP, per
+authenticated account and process-wide by endpoint class (public, user, admin,
+sensitive), caps list pages at 10000 rows (the admin UI warns when an export is
+truncated) and batch ID operations at 1000 IDs, and trusts no reverse proxy
+unless `RUSTDESK_API_GIN_TRUST_PROXY` is set. Audit fields are bounded per
+field and the audit-file columns are sized (`text`) to hold those bounds.
+Audit/login retention is opt-in via `RUSTDESK_API_AUDIT_RETENTION_DAYS` (0
+keeps history forever). These are protective infrastructure bounds, not
+commercial quotas. See
+[Deployment](../docs/DEPLOYMENT.md#api-request-protection) for every setting,
+default and rationale.
 
 ## Local server commands
 
@@ -68,6 +114,62 @@ require server-administrator privileges.
   Direct P2P connections do not traverse HBBR.
 
 The shared server public key does not identify a user or organization.
+
+## Metrics endpoint
+
+`GET /api/admin/metrics` is the single observability surface for the protective
+limits. It requires server-administrator privileges, like the dashboard routes.
+
+The default JSON response contains `timestamp`, `api`, `id_server` and
+`relay_server`:
+
+- `api`: `version` (omitted when the version resource cannot be read),
+  `uptime_seconds` (omitted when the process start time is unknown, never a
+  measured zero), `rate_limit_denials` (the complete
+  `class` x `scope` matrix: public/user/admin/sensitive x ip/user/global,
+  counters since process start), `body_limit_rejections`, `banned_sources`
+  (login-limiter ban count, omitted when no limiter exists) and `database`
+  pool statistics (`max_open_connections`, `open_connections`, `in_use`,
+  `idle`, `wait_count`, `wait_duration_ms`, and the closed-connection
+  counters).
+- `id_server` / `relay_server`: `available` and `port`, plus the parsed
+  HBBS/HBBR `metrics` document (see
+  [Server metrics](../docs/DEPLOYMENT.md#server-metrics-admin-cli)); when the
+  command fails, the JSON is invalid or the response exceeds 1 MiB, they are
+  `{"available": false, "port": ..., "error": "..."}`. An unavailable server is
+  unknown, never a measured zero.
+
+`GET /api/admin/metrics?format=prometheus` returns the same snapshot as
+Prometheus text exposition (`text/plain; version=0.0.4`) instead of the JSON
+envelope. Metric names:
+
+| Metric | Type | Labels | Unit |
+| --- | --- | --- | --- |
+| `deskforge_api_info` | gauge | `version` | 1 |
+| `deskforge_api_uptime_seconds` | gauge | | seconds |
+| `deskforge_api_rate_limit_denials_total` | counter | `class`, `scope` | requests |
+| `deskforge_api_body_limit_rejections_total` | counter | | requests |
+| `deskforge_api_banned_sources` | gauge | | sources |
+| `deskforge_api_db_connections` | gauge | `state` (open/in_use/idle) | connections |
+| `deskforge_api_db_max_open_connections` | gauge | | connections |
+| `deskforge_api_db_wait_total` | counter | | waits |
+| `deskforge_api_db_wait_duration_seconds_total` | counter | | seconds |
+| `deskforge_api_db_max_idle_closed_total` | counter | | connections |
+| `deskforge_api_db_max_idle_time_closed_total` | counter | | connections |
+| `deskforge_api_db_max_lifetime_closed_total` | counter | | connections |
+| `deskforge_server_metric` | gauge | `server` (id/relay), `field` | per field |
+
+Labels are bounded: no peer id, IP address, user id or free-form value is
+exported. Only numeric and boolean server fields become
+`deskforge_server_metric` (booleans as 1/0); string fields such as `version`
+remain in the JSON document. Unknown values are omitted rather than zeroed: an
+unavailable server contributes no `deskforge_server_metric` series,
+`deskforge_api_info` is absent when the version cannot be read and
+`deskforge_api_uptime_seconds` is absent when the uptime is unknown. The server
+family is declared once (one `HELP`/`TYPE` pair) before the samples of every
+available server, so the text parses with a strict Prometheus parser. The
+server payload is bounded at 1 MiB and the command channel keeps its 2-second
+deadline, so the endpoint cannot block the admin request indefinitely.
 
 ## Account 2FA
 
@@ -193,17 +295,82 @@ the local `pending → building` write fails, because there is no outbox or dist
 See the [Client Builder setup](../github-build/README.md#1-prepare-github-once) for the
 required fine-grained PAT permissions.
 
+## Commercial license API
+
+Commercial mode is opt-in and **off by default**: with the activation profile
+`off` every feature is available and no quota applies. The profile and the
+applied license are persisted per installation; evaluation is
+`service.AllService.LicenseService.Entitlements()`, a pure function of the
+stored license, the activation profile and the clock, safe for concurrent use
+and free of per-request database writes.
+
+Settings (`api/conf/config.yaml`, `license:` section):
+
+| Setting | Env | Default | Meaning |
+| --- | --- | --- | --- |
+| `public-keys` | `RUSTDESK_API_LICENSE_PUBLIC_KEYS` | empty | Comma-separated standard base64 Ed25519 **public** keys (32 bytes). Multiple keys support rotation. No default key; a 64-byte private key is rejected, but a 32-byte seed cannot be distinguished from a public key - only configure public keys. The issuance key never ships with the server. Empty disables import. |
+| `clock-skew` | `RUSTDESK_API_LICENSE_CLOCK_SKEW` | `5m` | Tolerance before the system clock is considered rolled back relative to the persisted watermark. |
+| `free-quotas` | (config file only; map value) | empty | Quotas applied in commercial mode without a valid license (Free tier). 0/unset = no limit (warning). |
+
+Artifact (at most 64 KiB):
+
+```json
+{"payload": {"version": 1, "license_id": "...", "scope": {"type": "self_hosted", "identifier": "..."},
+             "features": ["sso"], "quotas": {"users": 10}, "issued_at": 0, "not_before": 0,
+             "expires_at": 0, "policy_version": "..."},
+ "signature": "<base64 Ed25519>"}
+```
+
+The signature covers the **exact payload bytes as they appear in the file**;
+the verifier never re-canonicalizes. Issuers serialize deterministically
+(sorted keys, no insignificant whitespace, no duplicate keys). Duplicate keys
+and excessive nesting are rejected before verification. `version` must be `1`.
+Features and quota names must belong to the bounded v1 vocabulary; a zero quota
+is unset (never a limit). Only payload fields and the payload SHA-256 are
+stored - never the file or signature.
+
+States (`not_activated`, `valid`, `grace`, `expired`, `invalid`, `revoked`,
+`clock_rollback`): Pro is granted only in `valid` and in the 14-day `grace`
+window after expiry. The stored state is a snapshot; evaluation recomputes it
+and never trusts it. A clock behind `watermark - skew` yields
+`clock_rollback` (never Pro, even in grace) until time catches up. This is
+drift detection, **not absolute protection from the machine owner**.
+
+Feature gating and quota enforcement live in the same service layer:
+`LicenseService.CheckFeature` backs `middleware.RequireFeature`, whose route
+policy is the single table `api/http/router/feature_policy.go`, and
+`LicenseService.WithQuotas` / `WithQuotasAdditional` wrap creation of users,
+managed devices, address-book entries and assignments, serializing
+count-check-create. Quotas are checked only on new operations; existing rows
+stay manageable after a downgrade. Login entries (local login, LDAP
+authentication and the OIDC sign-in exchange) are never gated: an SSO-only or
+LDAP-only deployment can always sign in, and only SSO administration is
+commercial. Managed-device counting is
+the single seam `service.ManagedDeviceCount` (peer rows assigned to an account
+or device group - anonymous HBBS registrations never count), which the Device
+Management v1.4 refactor replaces. Rejections use envelope codes `402`
+(feature not included) and `409` (quota exceeded), distinct from auth (`403`)
+and ACL (`101`); native client routes keep the legacy `{"error": ...}` shape.
+
+Admin-only routes: `GET /api/admin/license/status`,
+`POST /api/admin/license/import` (`{"artifact": "..."}`),
+`POST /api/admin/license/profile` (`{"profile": "off|self_hosted|cloud",
+"confirm": true}`), `POST /api/admin/license/revoke` (`{"confirm": true}`),
+`POST /api/admin/license/reset-clock` (`{"confirm": true}`).
+See [Deployment](../docs/DEPLOYMENT.md#commercial-licensing) for the operator
+view.
+
 ## Secrets and schema
 
 New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-The current schema is **287** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
+The current schema is **289** (see `DatabaseVersion` in `cmd/apimain.go`). Migration
 283 rejects duplicate preset owner/name rows before adding a unique index; 284 adds
 preset provenance snapshots; 285 validates existing branding fields before migration;
-286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration.
+286 adds account 2FA state, short-lived login challenges and an absolute Unix login timestamp. Migration 287 adds delegated-session provenance and unique OAuth identities; duplicate existing identities must be resolved explicitly before migration. Migration 288 widens `audit_file.info`/`audit_file.path` to `text` so bounded audit rows fit on MySQL, preserving existing rows. Migration 289 adds the `licenses` and `license_activations` tables for commercial mode (profile off by default); it must be renumbered if it is integrated alongside another branch's migration.
 Sessions issued before migration require a new login to change 2FA settings.
-SQLite migration tests exist; equivalent MySQL/PostgreSQL migration and read/write
-coverage is not established by those tests.
+The migration gate runs on SQLite in the default test suite; MySQL and PostgreSQL
+migration and read/write coverage runs opt-in through the DSNs above.
 
 User setup: [Client Builder](../github-build/README.md).
