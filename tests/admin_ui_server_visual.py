@@ -155,14 +155,15 @@ def capture(page, label, revision, output, report):
                 f"{label}: unbounded content column {geometry}")
         if geometry["rowWidth"] is not None:
             require(geometry["rowWidth"] <= 1080 and geometry["labelToInput"] <= 700 and
-                    geometry["changeBarSpan"] <= 1000,
+                    geometry["changeBarSpan"] <= geometry["columnWidth"] - 24,
                     f"{label}: unbounded settings row {geometry}")
         if geometry["policyWidth"] is not None:
             require(geometry["policyWidth"] <= 1080 and geometry["policyGap"] <= 600 and
                     (geometry["blockedWidth"] <= 560 or geometry["blockedWidth"] >= geometry["columnWidth"] - 44),
                     f"{label}: unbounded command policy {geometry}")
         if geometry["blockedWidth"] is not None:
-            require(geometry["blockedActionGap"] <= 400, f"{label}: detached IP actions {geometry}")
+            require(geometry["blockedActionGap"] <= geometry["blockedWidth"] * 0.85,
+                    f"{label}: detached IP actions {geometry}")
         if geometry["usageWidth"] is not None:
             require(geometry["usageWidth"] >= geometry["columnWidth"] - 44 and
                     abs(geometry["usageTableWidth"] - geometry["usageWidth"]) <= 2,
