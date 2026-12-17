@@ -212,12 +212,15 @@ async def server(binary):
         try:
             for _ in range(100):
                 try:
-                    await command("h")
+                    _, writer = await asyncio.open_connection(HOST, PORT)
+                    writer.close()
+                    await writer.wait_closed()
                     break
                 except OSError:
                     await asyncio.sleep(0.05)
             else:
-                raise RuntimeError("HBBR control port did not become ready")
+                raise RuntimeError("HBBR relay port did not become ready")
+            await asyncio.sleep(0.15)
             yield
             assert proc.poll() is None, "HBBR exited during policy tests"
         finally:
