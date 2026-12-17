@@ -472,8 +472,6 @@ jobs:
       # Follow-up: tighten to `-D warnings` once the warning baseline is visible in CI.
       - run: cargo clippy --all-targets
         working-directory: server
-        env:
-          SQLX_OFFLINE: 'true'
 
   docker:
     timeout-minutes: 60
