@@ -987,8 +987,8 @@ impl StreamTrait for FramedStream {
                 let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
                 read_parts.read_buf = parts.read_buf;
                 read_parts.write_buf = parts.write_buf;
-                let reader = Framed::from_parts(read_parts)
-                    .map(|result| result.map(|bytes| bytes.freeze()));
+                let reader =
+                    Framed::from_parts(read_parts).map(|result| result.map(|bytes| bytes.freeze()));
                 let writer = hbb_common::futures_util::sink::unfold(
                     writer,
                     |mut writer, mut bytes: Bytes| async move {
