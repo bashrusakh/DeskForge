@@ -325,6 +325,21 @@ fn verified_operator(token: &str) -> Result<u32, ()> {
         .map_err(|_| ())
 }
 
+/// The relay request as the target device may see it: the controller's session
+/// material (bearer token, permission overrides, audit context) is cleared,
+/// because the target must not receive the controller's live session and the
+/// relay server supplies those values itself. The licence key and the switch
+/// code stay part of the relayed handshake.
+fn relay_request_for_peer(request: RequestRelay, addr: SocketAddr) -> RequestRelay {
+    RequestRelay {
+        socket_addr: AddrMangle::encode(addr).into(),
+        token: String::new(),
+        control_permissions: MessageField::none(),
+        controlled_context: MessageField::none(),
+        ..request
+    }
+}
+
 /// Punch refusal for an admission deny or an unavailable policy. It carries
 /// only a generic failure text: no socket address, key, relay server, NAT type
 /// or local address is disclosed before an allow.
@@ -883,9 +898,8 @@ impl RendezvousServer {
                             Instant::now(),
                         );
                         let mut msg_out = RendezvousMessage::new();
-                        rf.socket_addr = AddrMangle::encode(addr).into();
                         rf.relay_server = relay_server;
-                        msg_out.set_request_relay(rf);
+                        msg_out.set_request_relay(relay_request_for_peer(rf, addr));
                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
                     } else {
                         log::debug!("Drop relay request for unadmitted peer {}", rf.id);
@@ -2663,11 +2677,10 @@ struct PeerRegistrationPageJson {
 const MAX_RESPONSE_PEER_ID_BYTES: usize = crate::command_line::MAX_PEER_ID_BYTES;
 /// Longest uuid (in bytes) echoed in a registration item.
 const MAX_RESPONSE_UUID_BYTES: usize = 64;
-/// Longest registration public key (in bytes) echoed in a `peer-get` item. An
-/// Ed25519 public key is 32 bytes and registration does not enforce that
-/// length, so cap the field: one stored oversized value must not exceed the
-/// command response limit and abort the API projection sync.
-const MAX_RESPONSE_PK_BYTES: usize = 32;
+/// Length of one Ed25519 registration public key in bytes. Registration does
+/// not enforce it, and the API parser accepts an empty key or exactly this
+/// many bytes as hex, never a truncated one.
+const ED25519_PK_BYTES: usize = 32;
 
 /// Wire status: 0 = enabled, 1 = disabled. HBBS stores an optional marker in
 /// `peer.status`; NULL or zero means enabled, any other value is disabled.
@@ -2692,13 +2705,20 @@ fn peer_registration_json(record: &PeerRecord, online: bool) -> PeerRegistration
     }
 }
 
-/// The `peer-get` item: the shared projection plus the public key hex, capped
-/// at one Ed25519 key like the id/uuid fields are capped.
+/// The `peer-get` item: the shared projection plus the registration public key
+/// as lower-case hex. Only a complete Ed25519 key is echoed: registration does
+/// not enforce the length, and the API parser accepts an empty key or exactly
+/// one key, never a truncated one. An empty string keeps a stored short or
+/// oversized value from breaking the command response and the projection sync.
 fn peer_get_json(record: &PeerRecord, online: bool) -> PeerGetJson {
-    let pk = &record.pk[..record.pk.len().min(MAX_RESPONSE_PK_BYTES)];
+    let pk = if record.pk.len() == ED25519_PK_BYTES {
+        bin2hex(&record.pk)
+    } else {
+        String::new()
+    };
     PeerGetJson {
         registration: peer_registration_json(record, online),
-        pk: bin2hex(pk),
+        pk,
     }
 }
 
@@ -2831,7 +2851,7 @@ mod tests {
             status: None,
             created_at: 42,
             last_seen: 1700000042,
-            pk: vec![0xcd; MAX_RESPONSE_PK_BYTES],
+            pk: vec![0xcd; ED25519_PK_BYTES],
         };
         let value = serde_json::to_value(peer_registration_json(&record, true)).unwrap();
         assert_eq!(value["guid"], "abababababababababababababababab");
@@ -2847,7 +2867,7 @@ mod tests {
 
         // The peer-get item adds the registration public key, lower-case hex.
         let value = serde_json::to_value(peer_get_json(&record, true)).unwrap();
-        assert_eq!(value["pk"], "cd".repeat(MAX_RESPONSE_PK_BYTES));
+        assert_eq!(value["pk"], "cd".repeat(ED25519_PK_BYTES));
         assert_eq!(value["guid"], "abababababababababababababababab");
 
         let long = PeerRecord {
@@ -2869,20 +2889,64 @@ mod tests {
         assert_eq!(value["last_seen"], 0);
     }
 
-    /// One stored oversized public key must not grow the peer-get answer past
-    /// the fixed 32-byte projection: the API parser requires exactly 64
-    /// lower-case hex characters, and an unbounded field would break the
-    /// command response limit and abort the sync of every peer.
+    /// A stored key is echoed only when it is exactly one Ed25519 key: the API
+    /// parser accepts an empty key or exactly 64 lower-case hex characters,
+    /// and a truncated key deterministically breaks switch-grant/claim/import
+    /// and aborts the projection absence pass.
     #[test]
-    fn peer_get_pk_is_capped_at_an_ed25519_key() {
+    fn peer_get_pk_is_exactly_an_ed25519_key_or_empty() {
+        for len in [
+            0,
+            1,
+            ED25519_PK_BYTES - 1,
+            ED25519_PK_BYTES + 1,
+            ED25519_PK_BYTES + 8,
+        ] {
+            let record = PeerRecord {
+                pk: vec![0xcd; len],
+                ..Default::default()
+            };
+            let value = serde_json::to_value(peer_get_json(&record, false)).unwrap();
+            assert_eq!(value["pk"], "", "a {len}-byte key must not be echoed");
+        }
         let record = PeerRecord {
-            pk: vec![0xcd; MAX_RESPONSE_PK_BYTES + 8],
+            pk: vec![0xcd; ED25519_PK_BYTES],
             ..Default::default()
         };
         let value = serde_json::to_value(peer_get_json(&record, false)).unwrap();
-        let pk = value["pk"].as_str().unwrap();
-        assert_eq!(pk.len(), MAX_RESPONSE_PK_BYTES * 2);
-        assert_eq!(pk, "cd".repeat(MAX_RESPONSE_PK_BYTES));
+        assert_eq!(value["pk"], "cd".repeat(ED25519_PK_BYTES));
+    }
+
+    /// The target never receives the controller's session: the forwarded relay
+    /// request keeps the relayed handshake fields only.
+    #[test]
+    fn relay_request_for_peer_clears_the_controller_session() {
+        let addr: SocketAddr = "127.0.0.9:5000".parse().unwrap();
+        let request = RequestRelay {
+            id: "123456789".to_owned(),
+            uuid: "relay-uuid".to_owned(),
+            token: "controller-session".to_owned(),
+            licence_key: "licence".to_owned(),
+            switch_code: "switch".to_owned(),
+            control_permissions: MessageField::some(ControlPermissions {
+                permissions: 0b101,
+                ..Default::default()
+            }),
+            controlled_context: MessageField::some(ControlledContext {
+                conn_audit_ref: "audit-ref".to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let forwarded = relay_request_for_peer(request, addr);
+        assert_eq!(AddrMangle::decode(&forwarded.socket_addr), addr);
+        assert!(forwarded.token.is_empty());
+        assert!(forwarded.control_permissions.is_none());
+        assert!(forwarded.controlled_context.is_none());
+        assert_eq!(forwarded.licence_key, "licence");
+        assert_eq!(forwarded.switch_code, "switch");
+        assert_eq!(forwarded.id, "123456789");
+        assert_eq!(forwarded.uuid, "relay-uuid");
     }
 
     struct TestServer {
@@ -3231,6 +3295,48 @@ mod tests {
         );
         // A database failure must not cache a placeholder for the id.
         assert!(ts.server.pm.get_in_memory("123456789").await.is_none());
+    }
+
+    /// A failed public-key write for an existing registration is answered as
+    /// SERVER_ERROR on the wire, never OK.
+    #[tokio::test]
+    async fn register_pk_update_failure_is_answered_as_an_error() {
+        use register_pk_response::Result::{OK, SERVER_ERROR};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.15:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &Bytes::from_static(b"pk"))
+            )
+            .await,
+            OK
+        );
+        ts.server.pm.db.close_for_test();
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        let mut msg = RendezvousMessage::new();
+        msg.set_register_pk(register_pk_msg(
+            "123456789",
+            "",
+            &uuid,
+            &Bytes::from_static(b"pk2"),
+        ));
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut sink, addr, "", false)
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RegisterPkResponse(res)) = response.union else {
+            panic!("unexpected register-pk response");
+        };
+        assert_eq!(res.result.enum_value().unwrap(), SERVER_ERROR);
     }
 
     #[tokio::test]
@@ -5104,6 +5210,65 @@ mod tests {
         let command = timeout(1000, chosen.recv()).await.unwrap().unwrap();
         assert!(command.starts_with("relay-grant relay-uuid "));
         assert!(other.try_recv().is_err());
+    }
+
+    /// The target receives the relay attempt, not the controller's session:
+    /// the forwarded request keeps routing and handshake fields while the
+    /// bearer token, permission overrides and audit context are cleared. The
+    /// admission decision before forwarding still sees the switch code.
+    #[tokio::test]
+    async fn relay_request_is_forwarded_without_the_controller_session() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.66:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.67:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        ts.server.relay_servers = Arc::new(vec!["relay.example:21117".to_owned()]);
+
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            licence_key: "licence".to_owned(),
+            switch_code: "switch".to_owned(),
+            control_permissions: MessageField::some(ControlPermissions {
+                permissions: 0b101,
+                ..Default::default()
+            }),
+            controlled_context: MessageField::some(ControlledContext {
+                conn_audit_ref: "audit-ref".to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            ts.server
+                .handle_tcp(&bytes, &mut None, controller, "", false)
+                .await
+        );
+
+        // The decision before forwarding still saw the switch code.
+        let calls = ts.policy.admission_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].switch_code.as_deref(), Some("switch"));
+
+        // Target-facing routing is unchanged.
+        let Ok(Data::Msg(forwarded, to)) = ts.rx.try_recv() else {
+            panic!("relay request not forwarded");
+        };
+        assert_eq!(to, target);
+        let Some(rendezvous_message::Union::RequestRelay(rf)) = forwarded.union else {
+            panic!("unexpected forwarded message");
+        };
+        assert_eq!(AddrMangle::decode(&rf.socket_addr), controller);
+        assert_eq!(rf.relay_server, "relay.example:21117");
+        assert_eq!(rf.id, "123456789");
+        // Controller session material never reaches the target.
+        assert!(rf.token.is_empty());
+        assert!(rf.control_permissions.is_none());
+        assert!(rf.controlled_context.is_none());
+        // The licence key and switch code remain part of the handshake.
+        assert_eq!(rf.licence_key, "licence");
+        assert_eq!(rf.switch_code, "switch");
     }
 
     #[tokio::test]

@@ -282,16 +282,37 @@ impl PeerMap {
     /// Drop every cached registration carrying `guid` after its persisted row
     /// was deleted. A later registration for the same id starts from a fresh
     /// placeholder instead of inheriting the deleted identity.
+    ///
+    /// The map lock is not held while a peer lock is awaited: a peer lock held
+    /// across a policy exchange would otherwise stall every map access. The
+    /// snapshot is revalidated by identity before removal, so an id
+    /// re-registered in between is not removed by this sweep.
     pub(crate) async fn remove_cached_by_guid(&self, guid: &[u8]) {
-        let mut map = self.map.write().await;
+        let peers: Vec<(String, LockPeer)> = self
+            .map
+            .read()
+            .await
+            .iter()
+            .map(|(id, peer)| (id.clone(), peer.clone()))
+            .collect();
         let mut stale = Vec::new();
-        for (id, peer) in map.iter() {
-            if peer.read().await.guid == guid {
-                stale.push(id.clone());
+        for (id, peer) in peers {
+            let matches = peer.read().await.guid == guid;
+            if matches {
+                stale.push((id, peer));
             }
         }
-        for id in stale {
-            map.remove(&id);
+        if stale.is_empty() {
+            return;
+        }
+        let mut map = self.map.write().await;
+        for (id, peer) in stale {
+            if map
+                .get(&id)
+                .is_some_and(|current| Arc::ptr_eq(current, &peer))
+            {
+                map.remove(&id);
+            }
         }
     }
 
@@ -2008,6 +2029,61 @@ mod tests {
             pm.db.get_peer("222222222").await.unwrap().unwrap().guid,
             second_guid
         );
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The sweep must release the map lock before waiting for a peer lock: a
+    /// peer lock held across a policy exchange would otherwise stall every
+    /// map access, including the admission path that needs the map.
+    #[tokio::test]
+    async fn remove_cached_by_guid_releases_the_map_before_waiting_on_a_peer() {
+        use hbb_common::tokio::time::timeout;
+
+        let (pm, path) = test_peer_map().await;
+        let pk = Bytes::from_static(b"pk");
+        register(
+            &pm,
+            "111111111",
+            &Bytes::from_static(b"uuid-a"),
+            &pk,
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        register(
+            &pm,
+            "222222222",
+            &Bytes::from_static(b"uuid-b"),
+            &pk,
+            "127.0.0.1:1001",
+            "127.0.0.1",
+        )
+        .await;
+        let guid = pm.db.get_peer("111111111").await.unwrap().unwrap().guid;
+        let first = pm.get_in_memory("111111111").await.unwrap();
+
+        // Hold the peer lock the way a policy exchange would.
+        let held = first.write().await;
+        let mut sweep = Box::pin(pm.remove_cached_by_guid(&guid));
+        // Let the sweep reach the peer-lock wait while we still hold it.
+        assert!(timeout(Duration::from_millis(200), &mut sweep)
+            .await
+            .is_err());
+        // The rest of the map stays usable meanwhile.
+        assert!(
+            timeout(Duration::from_millis(500), pm.get_in_memory("222222222"))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        drop(held);
+        timeout(Duration::from_secs(5), &mut sweep)
+            .await
+            .expect("the sweep never finished");
+        drop(sweep);
+        assert!(pm.get_in_memory("111111111").await.is_none());
+        assert!(pm.get_in_memory("222222222").await.is_some());
         drop(pm);
         let _ = std::fs::remove_file(path);
     }
