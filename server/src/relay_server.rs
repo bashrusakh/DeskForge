@@ -2184,6 +2184,21 @@ mod tests {
         assert!(peers.is_empty());
     }
 
+    #[tokio::test]
+    async fn relay_list_mutations_normalize_equivalent_ip_keys() {
+        let set = RwLock::new(HashSet::new());
+        insert_ips(&set, "::ffff:192.0.2.1|2001:0DB8:0:0:0:0:0:1").await;
+        {
+            let entries = set.read().await;
+            assert_eq!(entries.len(), 2);
+            assert!(entries.contains("192.0.2.1"));
+            assert!(entries.contains("2001:db8::1"));
+        }
+
+        remove_ips(&set, "192.0.2.1|2001:db8::1").await;
+        assert!(set.read().await.is_empty());
+    }
+
     #[test]
     fn relay_ip_keys_normalize_mapped_and_canonical_ipv6_addresses() {
         for (input, expected) in [
