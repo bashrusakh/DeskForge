@@ -1,0 +1,38 @@
+name: Generate Bun lockfiles (509)
+
+on:
+  push:
+    branches:
+      - chore/509-migrate-to-bun
+
+permissions:
+  contents: write
+
+jobs:
+  lockfiles:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - name: Generate frozen dependency locks
+        shell: bash
+        run: |
+          set -euo pipefail
+          for package in admin-ui web-client-ui api/resources/web/js api/swagger-ui; do
+            (cd "$package" && bun install --lockfile-only --ignore-scripts)
+          done
+          rm admin-ui/package-lock.json web-client-ui/package-lock.json api/resources/web/js/package-lock.json api/swagger-ui/package-lock.json api/resources/web/js/yarn.lock
+          git add admin-ui/bun.lock web-client-ui/bun.lock api/resources/web/js/bun.lock api/swagger-ui/bun.lock
+          git add -u -- '*/package-lock.json' 'api/resources/web/js/yarn.lock'
+          if git diff --cached --quiet; then
+            echo "No lockfile changes"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "build: migrate JavaScript lockfiles to Bun"
+          git push
