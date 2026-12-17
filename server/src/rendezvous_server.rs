@@ -2688,7 +2688,7 @@ mod tests {
             ..Default::default()
         };
         let (message, target) = server
-            .handle_punch_hole_request(initiator_addr, request, "", false)
+            .handle_punch_hole_request(initiator_addr, request, "", false, true)
             .await
             .unwrap();
 
@@ -2741,7 +2741,7 @@ mod tests {
             ..Default::default()
         };
         let (message, target) = server
-            .handle_punch_hole_request("198.51.100.10:30000".parse().unwrap(), request, "", false)
+            .handle_punch_hole_request("198.51.100.10:30000".parse().unwrap(), request, "", false, true)
             .await
             .unwrap();
 
@@ -2763,7 +2763,7 @@ mod tests {
             ..Default::default()
         };
         let (message, target) = server
-            .handle_punch_hole_request("10.0.0.10:30000".parse().unwrap(), request, "", false)
+            .handle_punch_hole_request("10.0.0.10:30000".parse().unwrap(), request, "", false, true)
             .await
             .unwrap();
         assert_eq!(target, Some(peer_addr));
@@ -2867,15 +2867,17 @@ mod tests {
             .await);
         assert!(webrtc_sink.is_some(), "a live WebRTC offer needs its TCP sink");
 
+        let (relay_addr, _relay_receiver, _relay_read) = tcp_sink_pair(&server).await;
+        let mut relay_sink = server.tcp_punch.lock().await.get(&relay_addr).cloned();
         let mut relay = RendezvousMessage::new();
         relay.set_request_relay(RequestRelay {
             id: "123456789".to_owned(),
             ..Default::default()
         });
         assert!(server
-            .handle_tcp(&relay.write_to_bytes().unwrap(), &mut webrtc_sink, webrtc_addr, "", true)
+            .handle_tcp(&relay.write_to_bytes().unwrap(), &mut relay_sink, relay_addr, "", true)
             .await);
-        assert!(webrtc_sink.is_some(), "RequestRelay must retain an active WebRTC signaling sink");
+        assert!(relay_sink.is_none(), "RequestRelay uses a fresh one-shot rendezvous connection");
 
         let (legacy_addr, _legacy_receiver, _legacy_read) = tcp_sink_pair(&server).await;
         let mut legacy_sink = server.tcp_punch.lock().await.get(&legacy_addr).cloned();
