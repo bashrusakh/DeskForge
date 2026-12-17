@@ -11,15 +11,14 @@ schema. It feeds both generated copies, which must stay byte-identical:
 > was re-vendored from RustDesk `6e556f7e1751a3a709cd5cca0df7268ba3cb1c48`;
 > see
 > [Update 2026-12-15](#update-2026-12-15-messageproto-re-vendored-for-the-modern-client-stack).
-> `rendezvous.proto` provenance is unchanged. The text below is kept
-> verbatim as history.
+> **SUPERSEDED for rendezvous and IdPk (2026-12-17):** see the
+> [WebRTC schema update](#update-2026-12-17-webrtc-schema). Earlier source
+> and byte-identity statements are historical.
 
 It is **not** the server schema. Do not confuse it with
 `libs/hbb_common/protos/rendezvous.proto` (30 messages, used by the Rust
-server build). The browser schema legitimately has fewer messages
-(18 in `rendezvous.proto` here vs 30 upstream today) and must not be
-"updated" from current RustDesk without a separate wire-compatibility
-review.
+server build). The browser schema is independently vendored and must not be updated
+from RustDesk without a separate wire-compatibility review.
 
 ## Source
 
@@ -167,3 +166,11 @@ Wire-compatibility audit of the change (vs the previously vendored file):
 Both generated copies (`api/resources/web/js/src` and
 `admin-ui/src/utils/webclient`) were regenerated with the repository's
 ts-proto v2 pipeline (`python3 ts_proto.py`) and are byte-identical.
+
+## Update 2026-12-17: WebRTC schema
+
+For #464, use [hbb_common `4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae`](https://github.com/rustdesk/hbb_common/blob/4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae/protos/rendezvous.proto), the revision pinned by RustDesk 1.5.5. Compared all 98 existing rendezvous field/enum declarations by enclosing type, oneof, tag, type and name; no existing declaration changed. The new fields and enum members are additive.
+
+The upstream `IdPk` definition is retained in browser `message.proto` rather than duplicated in `rendezvous.proto`: both browser files declare package `hbb`, and existing callers import `message.IdPk`. Its existing fields 1/2 are unchanged; `dtls_fingerprint = 3` and `kx_version = 4` are copied verbatim from the pinned upstream definition. Apart from this placement, the rendezvous schema is the pinned upstream file. Other `message.proto` definitions remain unchanged; the pinned upstream `message.proto` could not be retrieved through GitHub in this review, so no unverified PublicKey tag is added. WebRTC uses key exchange version zero (absent/default on the wire); WSS behavior is unchanged.
+
+Generated code must be produced by `python3 ts_proto.py` and both copies must match. Legacy golden fixtures are retained; new fixtures cover SDP offer/answer, ICE, signed identity and rendezvous key exchange. No runtime WebRTC activation is included.

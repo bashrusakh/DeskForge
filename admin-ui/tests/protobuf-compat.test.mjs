@@ -214,3 +214,26 @@ test('consumer-facing API shape is preserved', () => {
   assert.equal(message.controlKeyFromJSON('Shift'), ControlKey.Shift)
   assert.equal(message.controlKeyFromJSON('no-such-key'), ControlKey.UNRECOGNIZED)
 })
+
+// Independent wire fixtures derived from the pinned upstream field numbers.
+test('WebRTC rendezvous fixtures decode and re-encode exactly', () => {
+  const fixtures = [
+    ['offer', '421f0a047065657210023205312e352e35620e7765627274633a2f2f6f66666572', { punch_hole_request: { id: 'peer', nat_type: NatType.SYMMETRIC, version: '1.5.5', webrtc_sdp_offer: 'webrtc://offer' } }],
+    ['punch answer', '5a11620f7765627274633a2f2f616e73776572', { punch_hole_response: { webrtc_sdp_answer: 'webrtc://answer' } }],
+    ['relay answer', '9a011e1204757569643a05312e352e35620f7765627274633a2f2f616e73776572', { relay_response: { uuid: 'uuid', version: '1.5.5', webrtc_sdp_answer: 'webrtc://answer' } }],
+    ['ICE candidate', 'ea01120a0470656572120201021a02667022027b7d', { ice_candidate: { id: 'peer', socket_addr: bytes(1, 2), session_key: 'fp', candidate: '{}' } }],
+    ['key exchange', 'ca010a0a02010210011a020304', { key_exchange: { keys: [bytes(1, 2)], version: 1, signed_params: bytes(3, 4) } }],
+  ]
+  for (const [name, wire, literal] of fixtures) {
+    const decoded = rendezvous.RendezvousMessage.decode(fromHex(wire))
+    assert.deepEqual(norm(decoded), norm(rendezvous.RendezvousMessage.fromPartial(literal)), name)
+    assert.equal(toHex(rendezvous.RendezvousMessage.encode(decoded).finish()), wire, name)
+  }
+})
+
+test('signed identity preserves the legacy fields and new fingerprint/version', () => {
+  const wire = '0a0470656572120201021a0d7368612d3235362041413a42422001'
+  const decoded = message.IdPk.decode(fromHex(wire))
+  assert.deepEqual(norm(decoded), norm(message.IdPk.fromPartial({ id: 'peer', pk: bytes(1, 2), dtls_fingerprint: 'sha-256 AA:BB', kx_version: 1 })))
+  assert.equal(toHex(message.IdPk.encode(decoded).finish()), wire)
+})
