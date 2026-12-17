@@ -752,6 +752,57 @@
                 }
             }
         },
+        "/devices/cli": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The stock client's --assign flow, authenticated by a device API token with devices:write. Resolves the id/uuid claim against the HBBS registration and applies user_name (exact account; empty unassigns), device_group_name (exact device group; empty clears), device_name (administrator display name), note and device_username in one transaction. strategy_name, address_book_* and any other parameter are answered as not supported, never as applied. The answer is plain text, one line per requested field; unknown user/group or an invalid value aborts the whole transaction.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "Device"
+                ],
+                "summary": "Assign a device from the stock client CLI",
+                "parameters": [
+                    {
+                        "description": "Device CLI assignment",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.DeviceCliForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Per-field plain-text result",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unusable device API token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "403": {
+                        "description": "Token lacks devices:write",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/devices/deploy": {
             "post": {
                 "security": [
@@ -1478,6 +1529,35 @@
                 },
                 "type": {
                     "type": "integer"
+                },
+                "uuid": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.DeviceCliForm": {
+            "type": "object",
+            "properties": {
+                "device_group_name": {
+                    "type": "string"
+                },
+                "device_name": {
+                    "type": "string"
+                },
+                "device_username": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "strategy_name": {
+                    "type": "string"
+                },
+                "user_name": {
+                    "type": "string"
                 },
                 "uuid": {
                     "type": "string"
