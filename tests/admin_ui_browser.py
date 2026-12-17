@@ -476,9 +476,9 @@ def verify_refresh_stability(browser):
 
         kpi = page.locator(".kpi-grid")
         expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0")
-        stats = dict.fromkeys(("online_ids", "registered_ids", "online_peers", "total_peers",
+        stats = dict.fromkeys(("online_peers", "total_peers", "offline_peers", "unknown_peers",
                                "total_users", "total_groups", "recent_logins", "total_logins"), 0)
-        stats.update(online_ids=2, registered_ids=3)
+        stats.update(online_peers=2, offline_peers=1, total_peers=3)
         verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta button"),
                                kpi, stats,
                                lambda: expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0"))

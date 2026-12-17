@@ -41,13 +41,13 @@
       </div>
       <div v-else-if="statsSnapshot.loading" role="status" :class="statsSnapshot.receivedAt ? 'visually-hidden' : 'dashboard-load-state'">{{ T('DashboardLoading') }}</div>
       <div class="kpi-grid">
-        <div class="kpi-tile" :title="T('DashboardIdInventoryHelp')">
-          <strong class="kpi-value">{{ stats.online_ids ?? '—' }} / {{ stats.registered_ids ?? '—' }}</strong>
-          <span class="kpi-label">{{ T('HBBSOnlineIDs') }} / {{ T('HBBSRegisteredIDs') }}</span>
-        </div>
-        <div class="kpi-tile" :title="T('DashboardApiInventoryHelp')">
+        <div class="kpi-tile" :title="T('DashboardPresenceHelp')">
           <strong class="kpi-value">{{ stats.online_peers ?? '—' }} / {{ stats.total_peers ?? '—' }}</strong>
-          <span class="kpi-label">{{ T('APIOnlineDevices') }} / {{ T('APIDevices') }}</span>
+          <span class="kpi-label">{{ T('DeviceOnline') }} / {{ T('DashboardTotalDevices') }}</span>
+        </div>
+        <div class="kpi-tile" :title="T('DashboardPresenceHelp')">
+          <strong class="kpi-value">{{ stats.offline_peers ?? '—' }} / {{ stats.unknown_peers ?? '—' }}</strong>
+          <span class="kpi-label">{{ T('DeviceOffline') }} / {{ T('DashboardUnknown') }}</span>
         </div>
         <div class="kpi-tile">
           <strong class="kpi-value">{{ stats.total_users ?? '—' }}</strong>
