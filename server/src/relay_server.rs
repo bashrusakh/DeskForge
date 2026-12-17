@@ -1841,7 +1841,8 @@ mod tests {
     async fn relay_raw_sink_drop_does_not_retry_partial_write() {
         let addr = "192.0.2.1:12345".parse().unwrap();
         let (destination, mut receiver) = tokio::io::duplex(32);
-        let (reader, mut writer) = Box::new(FramedStream::from(destination, addr)).into_halves(true);
+        let stream = FramedStream::from(destination, addr);
+        let (reader, mut writer) = Box::new(stream).into_halves(true);
         let payload = Bytes::from(vec![9; 128]);
         let mut prefix = [0; 1];
         {
