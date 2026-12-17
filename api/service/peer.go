@@ -39,6 +39,13 @@ func (ps *PeerService) claimLookup() PeerClaimLookup {
 	return ServerCmdRegistrationSource{Cmd: &ServerCmdService{}}
 }
 
+// RegistrationLookup exposes the HBBS point-read seam to the device
+// deployment endpoint: the injected lookup in tests, the local loopback
+// command client in production.
+func (ps *PeerService) RegistrationLookup() PeerClaimLookup {
+	return ps.claimLookup()
+}
+
 // FindById id
 func (ps *PeerService) FindById(id string) *model.Peer {
 	p := &model.Peer{}

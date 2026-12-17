@@ -38,7 +38,7 @@ func newDeviceTokenTestDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.ServerAudit{}, &model.DeviceApiToken{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.ServerAudit{}, &model.DeviceApiToken{}, &model.DeviceDeployment{}); err != nil {
 		t.Fatalf("migrate device token tables: %v", err)
 	}
 	previousDB, previousServices, previousLogger, previousNow := DB, AllService, Logger, deviceTokenNow

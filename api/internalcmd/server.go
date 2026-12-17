@@ -44,6 +44,10 @@ const (
 const (
 	responseManaged   = `{"managed":true}`
 	responseUnmanaged = `{"managed":false}`
+	// responseDeployAllow and responseDeployDeny are the exact deployment
+	// answers: HBBS may accept the registration only on an allow.
+	responseDeployAllow = `{"allow":true}`
+	responseDeployDeny  = `{"allow":false}`
 	// responseError tells HBBS that policy is unavailable; it must fail
 	// closed rather than treat the device as unmanaged or admitted.
 	responseError = "ERROR"
@@ -64,6 +68,13 @@ type Handler interface {
 	// secret-bearing: implementations must not log them or include them in
 	// errors.
 	Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (decision model.AccessDecision, err error)
+	// DeployPolicy decides whether a registration of id with the given
+	// canonical lower-case hex UUID (empty for none) and public key may
+	// proceed. With the deployment gate off it allows without side effects;
+	// with it on an allow consumes the matching deployment record exactly
+	// once. A non-nil error means the decision is unavailable and is reported
+	// to HBBS as ERROR.
+	DeployPolicy(ctx context.Context, id, uuidHex, pkHex string) (allow bool, err error)
 }
 
 // Logger is the subset of the application logger used here. Every message is
@@ -178,7 +189,13 @@ func (s *Server) handle(conn net.Conn) {
 		s.respond(conn, s.answerAdmission(ctx, admission, token, switchCode))
 		return
 	}
-	if isPeerPolicyCommand(line) || isAdmissionCommand(line) {
+	if deploy, ok := ParseDeployPolicy(line); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), s.handlerDeadline())
+		defer cancel()
+		s.respond(conn, s.answerDeployPolicy(ctx, deploy))
+		return
+	}
+	if isPeerPolicyCommand(line) || isAdmissionCommand(line) || isDeployPolicyCommand(line) {
 		// The command is recognized but its identifiers are not: policy is
 		// undetermined, so HBBS must fail closed instead of reading silence
 		// as an empty answer.
@@ -316,6 +333,45 @@ func (s *Server) answerAdmission(ctx context.Context, admission Admission, token
 		return admissionResponse(r.decision)
 	case <-ctx.Done():
 		s.warn("internal command: admission lookup timed out")
+		return responseError
+	}
+}
+
+// answerDeployPolicy maps one valid deploy-policy request to its exact answer
+// with the same bounded handler behavior as answer: the handler runs in its own
+// goroutine and a deadline frees the connection slot even when it ignores
+// cancellation. A handler error or a late result answers ERROR so HBBS fails
+// closed.
+func (s *Server) answerDeployPolicy(ctx context.Context, request DeployPolicy) string {
+	if s.handler == nil {
+		s.warn("internal command: policy handler unavailable")
+		return responseError
+	}
+	type result struct {
+		allow bool
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		allow, err := s.handler.DeployPolicy(ctx, request.Id, request.UuidHex, request.PkHex)
+		done <- result{allow: allow, err: err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			s.warn("internal command: deployment lookup failed")
+			return responseError
+		}
+		if ctx.Err() != nil {
+			s.warn("internal command: deployment lookup timed out")
+			return responseError
+		}
+		if r.allow {
+			return responseDeployAllow
+		}
+		return responseDeployDeny
+	case <-ctx.Done():
+		s.warn("internal command: deployment lookup timed out")
 		return responseError
 	}
 }

@@ -12,11 +12,13 @@ import (
 )
 
 // PolicyHandler serves the loopback internal command channel. PeerService
-// answers the peer-policy continuity query and AccessService the typed
-// admission decision; both are stateless and read the package database.
+// answers the peer-policy continuity query, AccessService the typed admission
+// decision and DeviceDeploymentService the registration deployment check; all
+// are stateless and read the package database.
 type PolicyHandler struct {
 	PeerService
 	AccessService
+	DeviceDeploymentService
 }
 
 // Admission is the admission command as served by the loopback listener: the

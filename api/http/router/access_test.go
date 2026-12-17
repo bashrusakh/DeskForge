@@ -150,15 +150,22 @@ func TestAccessRoutesRequireServerAdmin(t *testing.T) {
 	if code := call(http.MethodGet, "/api/admin/access/policy", "admin", ""); code != 0 {
 		t.Fatalf("admin policy read code = %d, want success", code)
 	}
-	if code := call(http.MethodPost, "/api/admin/access/policy", "admin", `{"unassigned":"any"}`); code != 0 {
+	if code := call(http.MethodPost, "/api/admin/access/policy", "admin",
+		`{"unassigned":"any","require_deployment":true}`); code != 0 {
 		t.Fatalf("admin policy update code = %d, want success", code)
 	}
 	var policy model.AccessPolicy
 	if err := db.Where("id = ?", model.AccessPolicyID).First(&policy).Error; err != nil {
 		t.Fatalf("load policy: %v", err)
 	}
-	if policy.Unassigned != model.AccessUnassignedAny || policy.SwitchBypass {
-		t.Fatalf("policy = %+v, want any with bypass off", policy)
+	if policy.Unassigned != model.AccessUnassignedAny || policy.SwitchBypass || !policy.RequireDeployment {
+		t.Fatalf("policy = %+v, want any with bypass off and deployment required", policy)
+	}
+
+	// A non-boolean require_deployment is a binding error, not a coerced value.
+	if code := call(http.MethodPost, "/api/admin/access/policy", "admin",
+		`{"unassigned":"any","require_deployment":"yes"}`); code == 0 {
+		t.Fatal("string require_deployment accepted")
 	}
 	var audits int64
 	if err := db.Model(&model.ServerAudit{}).Where("action = ?", model.ServerAuditActionAccessPolicyUpdate).

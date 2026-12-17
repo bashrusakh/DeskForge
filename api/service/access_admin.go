@@ -106,6 +106,9 @@ type AccessPolicyView struct {
 	Unassigned string `json:"unassigned"`
 	// SwitchBypass is read-only here: it stays disabled by decision.
 	SwitchBypass bool `json:"switch_bypass"`
+	// RequireDeployment gates only new registrations on a consumed device
+	// deployment; enabling it does not cancel existing registrations.
+	RequireDeployment bool `json:"require_deployment"`
 	// Configured is false while Unassigned is empty or unknown, which the
 	// evaluator treats as fail-closed.
 	Configured bool `json:"configured"`
@@ -115,7 +118,7 @@ type AccessPolicyView struct {
 func (as *AccessService) Policy() (AccessPolicyView, error) {
 	var view AccessPolicyView
 	var policy model.AccessPolicy
-	err := DB.Select("id", "unassigned", "switch_bypass").
+	err := DB.Select("id", "unassigned", "switch_bypass", "require_deployment").
 		Where("id = ?", model.AccessPolicyID).First(&policy).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return view, nil
@@ -125,46 +128,68 @@ func (as *AccessService) Policy() (AccessPolicyView, error) {
 	}
 	view.Unassigned = policy.Unassigned
 	view.SwitchBypass = policy.SwitchBypass
+	view.RequireDeployment = policy.RequireDeployment
 	view.Configured = model.AccessUnassignedModeValid(policy.Unassigned)
 	return view, nil
 }
 
-// UpdateUnassigned sets only the unassigned mode of the singleton policy and
-// records one access_policy_update audit entry in the same transaction.
-// SwitchBypass is never written. A request storing the current mode is an
-// idempotent success without a second audit entry.
+// UpdateUnassigned sets only the unassigned mode of the singleton policy.
+// It is UpdatePolicy without a deployment flag change.
 func (as *AccessService) UpdateUnassigned(mode string, operator *model.User) error {
+	return as.UpdatePolicy(mode, nil, operator)
+}
+
+// UpdatePolicy sets the unassigned mode and, when requireDeployment is not
+// nil, the device deployment gate. One access_policy_update audit entry is
+// recorded in the same transaction with the old->new context of every changed
+// field. SwitchBypass is never written. A request storing the current values is
+// an idempotent success without a second audit entry.
+func (as *AccessService) UpdatePolicy(mode string, requireDeployment *bool, operator *model.User) error {
 	if !model.AccessUnassignedModeValid(mode) {
 		return ErrAccessPolicyModeInvalid
 	}
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		var policy model.AccessPolicy
 		found := true
-		previous := ""
 		err := tx.Where("id = ?", model.AccessPolicyID).First(&policy).Error
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			found = false
 		case err != nil:
 			return err
-		default:
-			previous = policy.Unassigned
 		}
-		if found && policy.Unassigned == mode {
+		nextRequire := policy.RequireDeployment
+		if requireDeployment != nil {
+			nextRequire = *requireDeployment
+		}
+		if found && policy.Unassigned == mode && policy.RequireDeployment == nextRequire {
 			return nil
 		}
 		if !found {
 			if err := tx.Create(&model.AccessPolicy{
-				Id: model.AccessPolicyID, Unassigned: mode,
+				Id: model.AccessPolicyID, Unassigned: mode, RequireDeployment: nextRequire,
 			}).Error; err != nil {
 				return err
 			}
-		} else if err := tx.Model(&model.AccessPolicy{}).
-			Where("id = ?", model.AccessPolicyID).
-			Update("unassigned", mode).Error; err != nil {
-			return err
+		} else {
+			updates := map[string]any{}
+			if policy.Unassigned != mode {
+				updates["unassigned"] = mode
+			}
+			if policy.RequireDeployment != nextRequire {
+				updates["require_deployment"] = nextRequire
+			}
+			if len(updates) > 0 {
+				if err := tx.Model(&model.AccessPolicy{}).
+					Where("id = ?", model.AccessPolicyID).
+					Updates(updates).Error; err != nil {
+					return err
+				}
+			}
 		}
-		return recordServerAudit(tx, accessPolicyAuditEntry(operator, previous, mode))
+		return recordServerAudit(tx, accessPolicyAuditEntry(
+			operator, policy.Unassigned, mode, policy.RequireDeployment, nextRequire,
+		))
 	})
 	if outcome.txErr == nil {
 		return nil
@@ -181,15 +206,22 @@ func (as *AccessService) UpdateUnassigned(mode string, operator *model.User) err
 }
 
 // accessPolicyAuditEntry is the success entry of one policy update. previous
-// is the stored mode before the update (empty when the row did not exist).
-func accessPolicyAuditEntry(operator *model.User, previous, mode string) ServerAuditEntry {
+// and previousRequire are the stored values before the update (the zero values
+// when the row did not exist); only fields that actually changed are named.
+func accessPolicyAuditEntry(operator *model.User, previous, mode string, previousRequire, require bool) ServerAuditEntry {
 	entry := ServerAuditEntry{
 		Operator: operator,
 		Action:   model.ServerAuditActionAccessPolicyUpdate,
 		ObjectId: strconv.FormatUint(uint64(model.AccessPolicyID), 10),
 		Result:   model.ServerAuditResultSuccess,
 	}
-	entry.Context.Transition("unassigned", previous, mode)
+	if previous != mode {
+		entry.Context.Transition("unassigned", previous, mode)
+	}
+	if previousRequire != require {
+		entry.Context.Transition("require_deployment",
+			strconv.FormatBool(previousRequire), strconv.FormatBool(require))
+	}
 	return entry
 }
 

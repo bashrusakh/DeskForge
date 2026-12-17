@@ -181,9 +181,10 @@ func (ds *DeviceTokenService) touchLastUsed(token *model.DeviceApiToken, now tim
 	}
 }
 
-// Revoke marks one token revoked and records a device_token_revoke audit entry
-// in the same transaction. Revoking an already revoked token is an idempotent
-// success without a second audit entry.
+// Revoke marks one token revoked, invalidates its outstanding deployments and
+// records a device_token_revoke audit entry, all in the same transaction.
+// Revoking an already revoked token is an idempotent success without a second
+// audit entry, but it still reconciles leftover deployment rows.
 func (ds *DeviceTokenService) Revoke(id uint, operator *model.User) error {
 	if id == 0 {
 		return ErrDeviceTokenNotFound
@@ -196,11 +197,22 @@ func (ds *DeviceTokenService) Revoke(id uint, operator *model.User) error {
 			}
 			return err
 		}
-		if token.RevokedAt != 0 {
-			return nil
+		alreadyRevoked := token.RevokedAt != 0
+		if !alreadyRevoked {
+			if err := tx.Model(&token).Update("revoked_at", deviceTokenNow().Unix()).Error; err != nil {
+				return err
+			}
 		}
-		if err := tx.Model(&token).Update("revoked_at", deviceTokenNow().Unix()).Error; err != nil {
+		// A revoked token must not leave a usable deployment behind: an
+		// unconsumed row would still pass the loopback deploy-policy check,
+		// so a stolen token could deploy after revocation. Consumed rows are
+		// already unusable and stay as history.
+		if err := tx.Where("token_id = ? AND consumed_at = 0", token.Id).
+			Delete(&model.DeviceDeployment{}).Error; err != nil {
 			return err
+		}
+		if alreadyRevoked {
+			return nil
 		}
 		entry := ServerAuditEntry{
 			Operator: operator,

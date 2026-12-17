@@ -60,7 +60,7 @@ func TestDeviceTokenAdminRoutes(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(
-		&model.User{}, &model.UserToken{}, &model.DeviceApiToken{}, &model.ServerAudit{},
+		&model.User{}, &model.UserToken{}, &model.DeviceApiToken{}, &model.ServerAudit{}, &model.DeviceDeployment{},
 	); err != nil {
 		t.Fatalf("migrate tables: %v", err)
 	}

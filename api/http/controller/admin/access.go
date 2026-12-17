@@ -33,7 +33,7 @@ func accessFailed(c *gin.Context, err error) {
 // unassigned devices (fail-closed).
 // @Tags Access
 // @Summary Get the access policy
-// @Description Returns the singleton unassigned-device mode, the read-only switch bypass flag and whether the stored mode is valid.
+// @Description Returns the singleton unassigned-device mode, the read-only switch bypass flag, the new-registration deployment gate and whether the stored mode is valid.
 // @Accept  json
 // @Produce  json
 // @Success 200 {object} response.Response{data=service.AccessPolicyView}
@@ -49,11 +49,11 @@ func (ct *Access) Policy(c *gin.Context) {
 	response.Success(c, view)
 }
 
-// UpdatePolicy sets only the unassigned-device mode. switch_bypass is not an
-// editable field.
+// UpdatePolicy sets the unassigned-device mode and, when present, the device
+// deployment gate. switch_bypass is not an editable field.
 // @Tags Access
-// @Summary Update the unassigned-device mode
-// @Description Updates only AccessPolicy.Unassigned after validating any, logged_in or admin_only. switch_bypass stays read-only.
+// @Summary Update the access policy
+// @Description Updates AccessPolicy.Unassigned after validating any, logged_in or admin_only, and RequireDeployment when the optional boolean is present. RequireDeployment gates only new registrations; enabling it does not cancel existing ones. switch_bypass stays read-only.
 // @Accept  json
 // @Produce  json
 // @Param body body admin.AccessPolicyForm true "Access policy payload"
@@ -72,8 +72,8 @@ func (ct *Access) UpdatePolicy(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	if err := service.AllService.AccessService.UpdateUnassigned(
-		f.Unassigned, service.AllService.UserService.CurUser(c),
+	if err := service.AllService.AccessService.UpdatePolicy(
+		f.Unassigned, f.RequireDeployment, service.AllService.UserService.CurUser(c),
 	); err != nil {
 		accessFailed(c, err)
 		return

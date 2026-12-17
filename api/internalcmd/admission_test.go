@@ -204,6 +204,10 @@ func (f *fakeAdmissionHandler) Admission(ctx context.Context, guid string, opera
 	return decision, err
 }
 
+func (f *fakeAdmissionHandler) DeployPolicy(_ context.Context, _, _, _ string) (bool, error) {
+	return false, nil
+}
+
 func (f *fakeAdmissionHandler) set(decision model.AccessDecision, err error, block bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

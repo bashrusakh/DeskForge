@@ -6,6 +6,7 @@ import (
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
 	"net/http"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 )
 
@@ -66,6 +67,10 @@ func ApiInit(g *gin.Engine) {
 		frg.POST("/audit/file", middleware.PreLoginReportLimiter(utils.LimiterClassReport), au.AuditFile)
 	}
 
+	// Device management authenticates with a device API token, not a user
+	// session, so it is bound before the user-session middleware.
+	DeviceBind(frg)
+
 	frg.Use(middleware.RustAuth())
 	{
 		u := &api.User{}
@@ -86,6 +91,17 @@ func ApiInit(g *gin.Engine) {
 	PersonalRoutes(frg)
 
 	g.StaticFS("/upload", http.Dir(global.Config.Gin.ResourcesPath+"/public/upload"))
+}
+
+// DeviceBind exposes the device management API. Its credential is a device API
+// token with the devices scope, never a user session; a read token cannot call
+// the write routes.
+func DeviceBind(frg *gin.RouterGroup) {
+	aR := frg.Group("/devices")
+	{
+		cont := &api.Device{}
+		aR.POST("/deploy", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), cont.Deploy)
+	}
 }
 
 func PersonalRoutes(frg *gin.RouterGroup) {

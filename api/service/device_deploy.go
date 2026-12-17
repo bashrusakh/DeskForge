@@ -1,0 +1,398 @@
+package service
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"rustdesk-server/api/model"
+)
+
+// DeviceDeploymentService owns the stock client deployment handshake: the
+// pending identity tuple of one peer id and the one-shot consumption HBBS
+// performs through the loopback deploy-policy command.
+type DeviceDeploymentService struct{}
+
+// DeviceDeployResult is one stock-client deployment answer code. The answer
+// body is exactly {"result":"<CODE>"}.
+type DeviceDeployResult string
+
+const (
+	// DeviceDeployResultOK means the identity is deployed: a matching HBBS
+	// registration exists, or the deployment row now carries this tuple.
+	DeviceDeployResultOK DeviceDeployResult = "OK"
+	// DeviceDeployResultNotEnabled means RequireDeployment is off, so no
+	// deployment row is needed.
+	DeviceDeployResultNotEnabled DeviceDeployResult = "NOT_ENABLED"
+	// DeviceDeployResultInvalidInput means the id, UUID or public key is
+	// malformed.
+	DeviceDeployResultInvalidInput DeviceDeployResult = "INVALID_INPUT"
+	// DeviceDeployResultIDTaken means the peer id is already bound to a
+	// different identity (an HBBS registration or an unconsumed deployment).
+	DeviceDeployResultIDTaken DeviceDeployResult = "ID_TAKEN"
+	// DeviceDeployResultServerError means the answer could not be decided: a
+	// transport failure talking to HBBS or a database failure.
+	DeviceDeployResultServerError DeviceDeployResult = "SERVER_ERROR"
+)
+
+// DeviceDeployTTL bounds how long an unconsumed deployment stays usable.
+// Expiry is not a permission lifetime: the record is consumed once by a
+// successful registration check, and a consumed or expired record is replaced
+// by the next deployment of the same peer id.
+const DeviceDeployTTL = 24 * time.Hour
+
+// deviceDeployNow is the clock seam for deployment expiry and consumption.
+var deviceDeployNow = time.Now
+
+// NormalizeDeviceDeployTuple validates one stock deploy body and returns the
+// stored forms: the UUID as canonical lower-case hex and the 32-byte public key
+// as lower-case hex. The id uses the peer-id grammar, the UUID accepts the same
+// bounded hex/base64 representations as a device claim, and the public key must
+// be standard base64 of exactly 32 bytes.
+func NormalizeDeviceDeployTuple(id, uuid, pk string) (normalizedUuid, pkHex string, err error) {
+	normalizedUuid, err = validatePeerClaim(id, uuid)
+	if err != nil {
+		return "", "", err
+	}
+	if len(pk) == 0 || len(pk) > 64 {
+		return "", "", fmt.Errorf("%w: pk must be standard base64 of 32 bytes", ErrPeerClaimInvalid)
+	}
+	raw, err := base64.StdEncoding.DecodeString(pk)
+	if err != nil || len(raw) != 32 {
+		return "", "", fmt.Errorf("%w: pk must be standard base64 of 32 bytes", ErrPeerClaimInvalid)
+	}
+	return normalizedUuid, hex.EncodeToString(raw), nil
+}
+
+// requireDeploymentEnabled reads the singleton gate. An absent policy row is
+// the zero policy, so the gate is off.
+func requireDeploymentEnabled(db *gorm.DB) (bool, error) {
+	var policy model.AccessPolicy
+	err := db.Select("require_deployment").Where("id = ?", model.AccessPolicyID).First(&policy).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return policy.RequireDeployment, nil
+}
+
+// Deploy handles one POST /api/devices/deploy request and returns the answer
+// code. token is the authenticated device API token; lookup is the HBBS
+// point-read seam.
+//
+// Rules, in order:
+//
+//  1. A malformed id, UUID or public key is INVALID_INPUT and writes nothing.
+//  2. An HBBS registration for the id decides the identity: a different UUID
+//     or public key is ID_TAKEN, a matching one is OK (idempotent), and an
+//     unreachable HBBS is SERVER_ERROR.
+//  3. With RequireDeployment off the answer is NOT_ENABLED: no row is written.
+//  4. Otherwise the one row for the id is created or reused in one audited
+//     transaction: the same tuple is OK, a different unconsumed tuple is
+//     ID_TAKEN, and a consumed or expired row is replaced with a bounded
+//     expiry. A database failure is SERVER_ERROR.
+//
+// The deployment never creates or changes an HBBS registration. Every answer
+// is recorded as a device_deploy server audit entry carrying the token id and
+// the result code, never the UUID, public key or secret.
+func (ds *DeviceDeploymentService) Deploy(id, uuid, pk string, token *model.DeviceApiToken, lookup PeerClaimLookup) DeviceDeployResult {
+	tokenId := uint(0)
+	if token != nil {
+		tokenId = token.Id
+	}
+	normalizedUuid, pkHex, err := NormalizeDeviceDeployTuple(id, uuid, pk)
+	if err != nil {
+		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, "", DeviceDeployResultInvalidInput))
+		return DeviceDeployResultInvalidInput
+	}
+	if lookup == nil || DB == nil {
+		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError))
+		return DeviceDeployResultServerError
+	}
+	registration, lookupErr := lookup.GetRegistrationById(id)
+	switch {
+	case lookupErr == nil:
+		if registration == nil {
+			recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError))
+			return DeviceDeployResultServerError
+		}
+		registrationUuid, normalizeErr := normalizePeerUuid(registration.Uuid)
+		if normalizeErr != nil || registrationUuid != normalizedUuid ||
+			!strings.EqualFold(registration.Pk, pkHex) {
+			recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultIDTaken))
+			return DeviceDeployResultIDTaken
+		}
+		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultOK))
+		return DeviceDeployResultOK
+	case errors.Is(lookupErr, ErrPeerNotFound):
+		// Not registered yet: the deployment row is what HBBS will check at
+		// registration time.
+	default:
+		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError))
+		return DeviceDeployResultServerError
+	}
+
+	require, err := requireDeploymentEnabled(DB)
+	if err != nil {
+		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError))
+		return DeviceDeployResultServerError
+	}
+	if !require {
+		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultNotEnabled))
+		return DeviceDeployResultNotEnabled
+	}
+	return upsertDeviceDeployment(id, normalizedUuid, pkHex, tokenId)
+}
+
+// loadDeviceDeployment returns the one deployment row for the peer id, or nil
+// when it does not exist yet. The peer id is the unique external identity; the
+// surrogate RowId is never used for lookup.
+func loadDeviceDeployment(tx *gorm.DB, id string) (*model.DeviceDeployment, error) {
+	var row model.DeviceDeployment
+	err := tx.Where("id = ?", id).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// decideDeviceDeployment answers one deploy request against the stored row:
+// the same live tuple is an idempotent OK, a different live tuple is ID_TAKEN,
+// and a consumed or expired row is replaced with the new tuple.
+//
+// The replacement is a compare-and-swap on the state that was read (row id,
+// consumption instant and expiry): a concurrent deploy that already replaced
+// the row makes it match zero rows, so this request cannot overwrite it and
+// audit OK for a tuple the table no longer stores. On zero rows the row is
+// re-read and the request answers for the stored state; a row removed by a
+// concurrent revocation is answered as unavailable and is never recreated.
+// When the re-read still shows the pre-update snapshot (MySQL REPEATABLE
+// READ), the whole transaction is retried once. A replacement failure is
+// returned as an error, never as an answer.
+func decideDeviceDeployment(tx *gorm.DB, row *model.DeviceDeployment, id, uuidHex, pkHex string, tokenId uint, now, expiresAt int64) (DeviceDeployResult, error) {
+	for attempt := 0; ; attempt++ {
+		if row.ConsumedAt == 0 && row.ExpiresAt > now {
+			if row.UuidHex == uuidHex && row.PkHex == pkHex {
+				return DeviceDeployResultOK, nil
+			}
+			return DeviceDeployResultIDTaken, nil
+		}
+		res := tx.Model(&model.DeviceDeployment{}).
+			Where("row_id = ? AND consumed_at = ? AND expires_at = ?", row.RowId, row.ConsumedAt, row.ExpiresAt).
+			Updates(map[string]any{
+				"uuid_hex":    uuidHex,
+				"pk_hex":      pkHex,
+				"token_id":    tokenId,
+				"expires_at":  expiresAt,
+				"consumed_at": 0,
+			})
+		if res.Error != nil {
+			return DeviceDeployResultServerError, res.Error
+		}
+		if res.RowsAffected == 1 {
+			return DeviceDeployResultOK, nil
+		}
+		next, err := loadDeviceDeployment(tx, id)
+		if err != nil {
+			return DeviceDeployResultServerError, err
+		}
+		if next == nil {
+			// Revocation is the only remover of a deployment row, and it
+			// runs in the same transaction as the token revoke. Recreating
+			// the row here would undo that revocation, so answer with the
+			// undecidable failure code instead and leave it removed.
+			return DeviceDeployResultServerError, nil
+		}
+		if attempt == 1 {
+			return DeviceDeployResultServerError, errDeviceDeployRace
+		}
+		row = next
+	}
+}
+
+// errDeviceDeployRace asks for one retry of the deployment transaction in a
+// fresh snapshot: a concurrent deploy won the unique-id insert or replaced the
+// row this request was deciding, and the winner is not visible to this
+// transaction's snapshot (MySQL REPEATABLE READ keeps the snapshot of the
+// first read). A fresh transaction reads the committed row.
+var errDeviceDeployRace = errors.New("device deployment: concurrent update")
+
+// upsertDeviceDeployment keeps exactly one row per peer id. The row and its
+// audit entry commit together, so a failed audit write does not leave a
+// deployment that was never recorded.
+//
+// A concurrent first deploy of the same id is decided by the unique peer id
+// index, not by the preceding read: the losing insert writes nothing, and the
+// row is re-read so the request answers for the stored tuple (idempotent OK or
+// ID_TAKEN) instead of a database error. The insert itself never fails on the
+// duplicate: ON CONFLICT DO NOTHING also keeps a PostgreSQL or SQLite
+// transaction usable after the conflict, where a unique violation would abort
+// it. On MySQL, GORM renders the same clause as ON DUPLICATE KEY UPDATE
+// row_id = row_id, which likewise swallows a duplicate on any unique key, not
+// just the peer id. That is acceptable for this table because it has exactly
+// two unique keys: the surrogate row_id primary key (auto-assigned; the insert
+// never supplies it) and id (the peer id, the one conflict this insert is
+// meant to absorb). When the winner is still invisible to the snapshot, the
+// whole transaction is retried once.
+func upsertDeviceDeployment(id, uuidHex, pkHex string, tokenId uint) DeviceDeployResult {
+	for attempt := 0; ; attempt++ {
+		result, outcome := auditedDeviceDeploymentUpsert(id, uuidHex, pkHex, tokenId)
+		switch {
+		case errors.Is(outcome.closureErr, errDeviceDeployRace) && attempt == 0:
+			continue
+		case outcome.txErr == nil:
+			return result
+		}
+		recordServerAuditBestEffort(serverAuditFailedEntry(
+			deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError),
+			outcome, serverAuditFailureReason(outcome.closureErr), false,
+		))
+		return DeviceDeployResultServerError
+	}
+}
+
+// auditedDeviceDeploymentUpsert is one attempt of upsertDeviceDeployment; the
+// returned answer is meaningful only when the outcome carries no error.
+func auditedDeviceDeploymentUpsert(id, uuidHex, pkHex string, tokenId uint) (DeviceDeployResult, serverAuditTxResult) {
+	result := DeviceDeployResultServerError
+	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		now := deviceDeployNow().Unix()
+		expiresAt := now + int64(DeviceDeployTTL/time.Second)
+		row, err := loadDeviceDeployment(tx, id)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.DeviceDeployment{
+				Id: id, UuidHex: uuidHex, PkHex: pkHex, TokenId: tokenId, ExpiresAt: expiresAt,
+			}).Error; err != nil {
+				return err
+			}
+			row, err = loadDeviceDeployment(tx, id)
+			if err != nil {
+				return err
+			}
+			if row == nil {
+				return errDeviceDeployRace
+			}
+		}
+		result, err = decideDeviceDeployment(tx, row, id, uuidHex, pkHex, tokenId, now, expiresAt)
+		if err != nil {
+			return err
+		}
+		return recordServerAudit(tx, deviceDeployAuditEntry(tokenId, id, result))
+	})
+	return result, outcome
+}
+
+// deviceDeployAuditEntry builds the bounded audit entry of one deploy answer:
+// the token id and the result code, never the UUID, public key or secret.
+func deviceDeployAuditEntry(tokenId uint, id string, result DeviceDeployResult) ServerAuditEntry {
+	entry := ServerAuditEntry{
+		Action:   model.ServerAuditActionDeviceDeploy,
+		ObjectId: id,
+		Result:   model.ServerAuditResultFailure,
+	}
+	if result == DeviceDeployResultOK {
+		entry.Result = model.ServerAuditResultSuccess
+	}
+	entry.Context.Count("token_id", int64(tokenId))
+	entry.Context.State("deploy_result", string(result))
+	return entry
+}
+
+// validateDeployPolicyTuple checks the canonical hex tuple HBBS presents on
+// the loopback channel. The empty UUID is the "-" form.
+func validateDeployPolicyTuple(id, uuidHex, pkHex string) error {
+	if err := ruleServerPeerID(id); err != nil {
+		return fmt.Errorf("%w: invalid peer id", ErrPeerClaimInvalid)
+	}
+	if uuidHex != "" && (len(uuidHex) > maxPeerUuidHexBytes || len(uuidHex)%2 != 0 || !isLowerHex(uuidHex)) {
+		return fmt.Errorf("%w: uuid must be 1..%d lower-case hex characters", ErrPeerClaimInvalid, maxPeerUuidHexBytes)
+	}
+	if len(pkHex) != peerPkHexChars || !isLowerHex(pkHex) {
+		return fmt.Errorf("%w: pk must be %d lower-case hex characters", ErrPeerClaimInvalid, peerPkHexChars)
+	}
+	return nil
+}
+
+// DeployPolicyDecision answers one loopback deploy-policy query.
+//
+// With RequireDeployment off it allows (Auto mode) and writes nothing. With it
+// on, exactly one unconsumed unexpired row for the id must match both the UUID
+// and the public key; a guarded update consumes it and only an update that
+// consumed exactly one row allows. The consumption and its
+// device_deploy_consume audit entry commit together. A mismatching, missing,
+// expired or already consumed row denies. A database failure is an error so
+// HBBS answers ERROR and fails closed.
+//
+// The guarded update is the concurrency control: concurrent queries for one
+// record serialize on the row and exactly one observes consumed_at = 0.
+func DeployPolicyDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (bool, error) {
+	if db == nil {
+		return false, errors.New("deploy policy: no database")
+	}
+	if err := validateDeployPolicyTuple(id, uuidHex, pkHex); err != nil {
+		return false, err
+	}
+	require, err := requireDeploymentEnabled(db.WithContext(ctx))
+	if err != nil {
+		return false, fmt.Errorf("deploy policy: read policy: %w", err)
+	}
+	if !require {
+		return true, nil
+	}
+	allow := false
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := deviceDeployNow().Unix()
+		res := tx.Model(&model.DeviceDeployment{}).
+			Where(
+				"id = ? AND consumed_at = 0 AND expires_at > ? AND uuid_hex = ? AND pk_hex = ?",
+				id, now, uuidHex, pkHex,
+			).
+			Updates(map[string]any{"consumed_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return nil
+		}
+		var row model.DeviceDeployment
+		if err := tx.Where("id = ?", id).First(&row).Error; err != nil {
+			return err
+		}
+		entry := ServerAuditEntry{
+			Action:   model.ServerAuditActionDeviceDeployConsume,
+			ObjectId: id,
+			Result:   model.ServerAuditResultSuccess,
+		}
+		entry.Context.Count("token_id", int64(row.TokenId))
+		if err := recordServerAudit(tx, entry); err != nil {
+			return err
+		}
+		allow = true
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("deploy policy: consume deployment: %w", err)
+	}
+	return allow, nil
+}
+
+// DeployPolicy is the loopback handler entry point: the same decision as
+// DeployPolicyDecision, bounded by the caller's context deadline.
+func (ds *DeviceDeploymentService) DeployPolicy(ctx context.Context, id, uuidHex, pkHex string) (bool, error) {
+	return DeployPolicyDecision(ctx, DB, id, uuidHex, pkHex)
+}

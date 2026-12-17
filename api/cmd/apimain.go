@@ -26,6 +26,13 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 305 adds DeviceDeployment, the pending identity deployment of one peer id
+// (one row per id, consumed once by the deploy-policy registration check), and
+// AccessPolicy.RequireDeployment, the gate that requires it for NEW
+// registrations. It is a table and column addition only with no data
+// transform: AutoMigrate adds the table and the false-default column, so
+// existing registrations are not affected. The 304 migration below is not
+// rerun by it.
 // 304 adds DeviceApiToken, the separate credential for the stock device
 // deployment/assignment endpoints. It is a new table only with no data
 // transform: the row stores a SHA-256 hash and the scope list, never the
@@ -131,7 +138,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 304
+	DatabaseVersion                         = 305
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
@@ -885,6 +892,7 @@ func Migrate(version uint) error {
 			&model.User{},
 			&model.UserToken{},
 			&model.DeviceApiToken{},
+			&model.DeviceDeployment{},
 			&model.MFAChallenge{},
 			&model.Tag{},
 			&model.AddressBook{},

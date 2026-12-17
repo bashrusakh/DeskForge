@@ -36,10 +36,19 @@ func AccessUnassignedModeValid(mode string) bool {
 // an allow (see EvaluateAccess). It defaults to false, so a switch code never
 // widens access until an administrator opts in. It is initialized and edited
 // only by a later admin stage: no current endpoint creates or changes it.
+//
+// RequireDeployment gates only NEW registrations: when true, HBBS must present
+// a matching unconsumed deployment record for the registering peer id (see the
+// deploy-policy internal command) before it accepts the registration. It
+// defaults to false. Enabling it does not cancel, rewrite or re-check existing
+// registrations: they keep working, and the requirement applies to a later
+// registration attempt. The deployment record is created by
+// POST /api/devices/deploy.
 type AccessPolicy struct {
-	Id           uint   `json:"id" gorm:"primaryKey;autoIncrement:false"`
-	Unassigned   string `json:"unassigned" gorm:"default:'';not null"`
-	SwitchBypass bool   `json:"switch_bypass" gorm:"default:false;not null"`
+	Id                uint   `json:"id" gorm:"primaryKey;autoIncrement:false"`
+	Unassigned        string `json:"unassigned" gorm:"default:'';not null"`
+	SwitchBypass      bool   `json:"switch_bypass" gorm:"default:false;not null"`
+	RequireDeployment bool   `json:"require_deployment" gorm:"default:false;not null"`
 }
 
 // UserGroupRule is one directional group-to-group access rule: when a row

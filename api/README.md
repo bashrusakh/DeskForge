@@ -159,6 +159,21 @@ denies with `session_invalid` and never falls back to anonymous. A claimed
 operator without a token and a token without a claimed operator are also
 denied. The route is reserved: it does not change the current matrix.
 
+The same listener accepts
+`deploy-policy <id> <uuid-hex> <pk-hex>`: a peer id of 1–128 characters from
+`A-Z a-z 0-9 . _ -`, a UUID of 1–128 lower-case hex characters in whole bytes
+(or `-` for none) and a 64-character lower-case hex Ed25519 public key. The
+answer is exactly `{"allow":true}` or `{"allow":false}`, or `ERROR` when the
+decision is unavailable (database failure or the 2-second deadline; HBBS
+fails closed). With `AccessPolicy.RequireDeployment` off the answer is always
+allow (Auto mode) and nothing is written. With it on, one unconsumed
+unexpired deployment row for the id must match both the UUID and the public
+key; a single guarded update consumes it and only that update allows the
+registration. A mismatching, missing, expired or already consumed row denies,
+and concurrent queries for one row yield exactly one allow. A consumed row
+followed by a failed HBBS registration is gone: re-run
+`POST /api/devices/deploy` before retrying.
+
 HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
 key is empty, no presented token can be verified and every one is refused (fail
 closed; the stock server accepted any token when the key was empty). A request
@@ -240,8 +255,8 @@ Endpoints under `/api/admin/access` (all administrator-only):
 
 | Method and path | Behavior |
 | --- | --- |
-| `GET /policy` | `{unassigned, switch_bypass, configured}`; `configured=false` while the stored mode is empty/unknown |
-| `POST /policy` | `{unassigned}` updates only the unassigned mode after validating `any`, `logged_in` or `admin_only`; `switch_bypass` stays read-only (disabled by decision) |
+| `GET /policy` | `{unassigned, switch_bypass, require_deployment, configured}`; `configured=false` while the stored mode is empty/unknown |
+| `POST /policy` | `{unassigned, require_deployment?}` updates the unassigned mode after validating `any`, `logged_in` or `admin_only`, and the deployment gate when the optional boolean is present; an omitted `require_deployment` keeps its stored value. `switch_bypass` stays read-only (disabled by decision) |
 | `GET /user_group_rule/list` | page of directional rules; filters `from_group_id`, `to_group_id` |
 | `POST /user_group_rule/create` | `{from_group_id,to_group_id}`; both groups must exist and the pair must be unique; a self pair is the intra-group rule |
 | `POST /user_group_rule/delete` | `{id}` |
@@ -256,9 +271,16 @@ are the effective values (`page=0` is served and echoed as page 1).
 Every mutation writes a server-observed audit entry (`access_policy_update`,
 `user_group_rule_create`/`_delete`, `device_group_grant_create`/`_delete`) with
 the actual operator, the observed result and bounded id context, in the same
-transaction as the mutation. A policy update records the mode transition
-(`unassigned=old->new`, with an empty old mode when the row did not exist). A
-rejected request (unknown group, duplicate pair/triple) writes nothing.
+transaction as the mutation. A policy update records every changed field's
+transition (`unassigned=old->new`, with an empty old mode when the row did not
+exist, and `require_deployment=old->new` for a boolean change). A rejected
+request (unknown group, duplicate pair/triple) writes nothing.
+
+`require_deployment` gates only **new** registrations: when on, HBBS must
+present a matching deployment record for a peer id it is about to register
+(see [Device deployment](#device-deployment)). Enabling it does not cancel,
+rewrite or re-check existing registrations; they keep working. Turning it off
+returns registration to the unconditional path.
 
 Lifecycle cleanup runs in the deletion transaction: deleting a user group
 removes its `user_group_rules` in both directions and its grants as the `group`
@@ -443,7 +465,7 @@ a user session (`api-token`/JWT). Administration is under
 | --- | --- |
 | `GET /list` | page of token metadata (`name`, canonical `scopes`, creator, expiry, revocation and last use); never the secret or hash |
 | `POST /create` | `{name, scopes, expires_at?}`; returns the row plus the plaintext `secret` exactly once |
-| `POST /revoke` | `{id}`; marks the token revoked (an already revoked token is an idempotent success) |
+| `POST /revoke` | `{id}`; marks the token revoked (an already revoked token is an idempotent success) and removes its unconsumed deployment rows in the same transaction |
 
 A secret is `dfd_` followed by 32 random bytes in unpadded base64url. Only its
 SHA-256 hex hash is stored: the plaintext is returned once and is never
@@ -455,6 +477,64 @@ revoked or expired tokens are rejected, and a token without the required scope
 is denied. `last_used_at` is refreshed at most once per five minutes. Create
 and revoke write `device_token_create` / `device_token_revoke` server-observed
 audit entries; the secret and hash are never part of an audit row.
+
+### Device deployment
+
+`POST /api/devices/deploy` (device token with `devices:write`) is the stock
+client's deployment handshake, sent before registration:
+
+```json
+{"id":"<device id>","uuid":"<uuid>","pk":"<base64 public key>"}
+```
+
+`id` must be a peer id (1–128 characters from `A-Z a-z 0-9 . _ -`), `uuid` is
+normalized from its bounded hex or base64 form to canonical lower-case hex, and
+`pk` must be standard base64 of exactly 32 bytes (stored as lower-case hex). The
+answer is exactly `{"result":"<CODE>"}`:
+
+| Code | Meaning |
+| --- | --- |
+| `OK` | The identity is deployed: HBBS already has a matching registration, or the deployment row now carries this tuple. |
+| `NOT_ENABLED` | `require_deployment` is off; no deployment row is needed or written. |
+| `INVALID_INPUT` | The id, UUID or public key is malformed; nothing is written. |
+| `ID_TAKEN` | The id is bound to another identity: an HBBS registration with a different UUID or key, or a different unconsumed deployment. |
+| `SERVER_ERROR` | The answer could not be decided: an HBBS transport failure or a database failure. |
+
+When HBBS answers `RegisterPkResponse::NOT_DEPLOYED`, the client deploys and
+retries registration. Deployment never creates or changes an HBBS
+registration; it only records the pending identity. One row per peer id is
+kept: the same tuple is idempotent, a different unconsumed tuple is
+`ID_TAKEN`, and a consumed or expired row is replaced with a fresh 24-hour
+expiry. A consumed record followed by a failed HBBS registration is gone, so
+the client re-runs deploy before retrying. Each answer writes a
+`device_deploy` server-observed audit entry with the token id and the result
+code; a successful deploy-policy consumption writes a
+`device_deploy_consume` entry in the same transaction, naming the peer id and
+the announcing token id. The UUID, public key and token secret are never part
+of an audit row.
+
+Known limits of the P1 deployment check:
+
+- **Consume-once depends on HBBS asking only for a genuinely new
+  registration.** deploy-policy must be consulted only when HBBS is about to
+  register a peer id it does not already have; a re-registration of an existing
+  identity must not consume a record. The Rust integration pins this.
+- **A failed registration after a consume needs a new deploy.** Once
+  deploy-policy has consumed a record and the following HBBS registration
+  fails, the record is gone: re-run `POST /api/devices/deploy` before retrying.
+- **Old clients cannot deploy.** A client that cannot call deploy is denied
+  while `require_deployment` is on and keeps retrying registration; an
+  administrator must turn the mode off or use a supported client.
+- **Bearer trust, not key possession.** A `devices:write` token is bearer
+  authority: deploy proves that such a token announced this UUID/public-key
+  tuple, not that the client owns the private key. The later `RegisterPk`
+  presents the same public key without proof of possession either, so a token
+  holder can announce any key pair it generated.
+- **No per-token rate limit.** Device API requests are not rate-limited per
+  token: every deploy request can create or replace one `device_deployments`
+  row and writes one `server_audits` row, so a token holder can grow both
+  tables. Revocation is the containment for a leaked token; it also removes
+  the token's unconsumed deployments.
 
 ## Device presence and catalog
 
@@ -723,6 +803,8 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 305 adds `device_deployments` (one pending identity deployment per peer id: UUID and public key as hex, the requesting token id, a bounded expiry and a consumption instant) and `access_policies.require_deployment` (false by default; it gates only new registrations and enabling it does not cancel existing ones). The 304 migration below is not rerun by it.
 
 Schema 304 adds the `device_api_tokens` table for the separate device API credential (`devices:read`/`devices:write` scopes; only the SHA-256 hash of a `dfd_` secret is stored, never the secret); it is a table addition only with no data transform. The 303 migration below is not rerun by it.
 

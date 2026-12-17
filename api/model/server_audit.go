@@ -33,6 +33,15 @@ const (
 	// secret and its hash are never part of an audit row.
 	ServerAuditActionDeviceTokenCreate = "device_token_create"
 	ServerAuditActionDeviceTokenRevoke = "device_token_revoke"
+	// ServerAuditActionDeviceDeploy is one device deployment request. The
+	// context carries the requesting token id and the answer code; the UUID,
+	// public key and token secret are never part of an audit row.
+	ServerAuditActionDeviceDeploy = "device_deploy"
+	// ServerAuditActionDeviceDeployConsume is one consumed deployment
+	// record: deploy-policy accepted the announced identity, so the record
+	// can never be consumed again. The context carries the announcing token
+	// id; the UUID and public key are never part of an audit row.
+	ServerAuditActionDeviceDeployConsume = "device_deploy_consume"
 )
 
 // ServerAudit records what a trusted server process actually did: the real

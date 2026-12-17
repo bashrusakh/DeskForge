@@ -276,6 +276,70 @@ func TestAccessPolicyAdmin(t *testing.T) {
 	}
 }
 
+// TestAccessPolicyAdminRequireDeployment pins the deployment gate as an
+// optional editable field of the same policy update: an omitted value
+// preserves it, a present one changes it, and the audit names the boolean
+// transition without noise for unchanged fields.
+func TestAccessPolicyAdminRequireDeployment(t *testing.T) {
+	db := newAccessAdminTestDB(t)
+	operator := accessOperator()
+
+	if err := AllService.AccessService.UpdatePolicy(model.AccessUnassignedAny, boolPtr(true), operator); err != nil {
+		t.Fatalf("enable deployment gate: %v", err)
+	}
+	policy := mustLoadAccessPolicy(t, db)
+	if policy.Unassigned != model.AccessUnassignedAny || !policy.RequireDeployment || policy.SwitchBypass {
+		t.Fatalf("policy = %+v, want any with the deployment gate on", policy)
+	}
+	view, err := AllService.AccessService.Policy()
+	if err != nil {
+		t.Fatalf("read policy: %v", err)
+	}
+	if view.Unassigned != model.AccessUnassignedAny || !view.RequireDeployment || !view.Configured {
+		t.Fatalf("policy view = %+v", view)
+	}
+
+	// An omitted require_deployment preserves the stored value.
+	if err := AllService.AccessService.UpdateUnassigned(model.AccessUnassignedLoggedIn, operator); err != nil {
+		t.Fatalf("update mode: %v", err)
+	}
+	policy = mustLoadAccessPolicy(t, db)
+	if policy.Unassigned != model.AccessUnassignedLoggedIn || !policy.RequireDeployment {
+		t.Fatalf("policy = %+v, want logged_in with the gate preserved", policy)
+	}
+
+	// A no-op request writes no second entry.
+	if err := AllService.AccessService.UpdatePolicy(
+		model.AccessUnassignedLoggedIn, boolPtr(true), operator,
+	); err != nil {
+		t.Fatalf("no-op update: %v", err)
+	}
+	rows := loadAccessAuditRows(t, db)
+	if len(rows) != 2 {
+		t.Fatalf("audit rows = %d, want one per actual change", len(rows))
+	}
+	if rows[0].Context != "unassigned=->any require_deployment=false->true" {
+		t.Fatalf("first audit context = %q", rows[0].Context)
+	}
+	if rows[1].Context != "unassigned=any->logged_in" {
+		t.Fatalf("second audit context = %q", rows[1].Context)
+	}
+
+	// Disabling the gate is a transition too.
+	if err := AllService.AccessService.UpdatePolicy(
+		model.AccessUnassignedLoggedIn, boolPtr(false), operator,
+	); err != nil {
+		t.Fatalf("disable deployment gate: %v", err)
+	}
+	rows = loadAccessAuditRows(t, db)
+	if len(rows) != 3 || rows[2].Context != "require_deployment=true->false" {
+		t.Fatalf("third audit row = %+v", rows[2])
+	}
+	if policy := mustLoadAccessPolicy(t, db); policy.RequireDeployment {
+		t.Fatalf("policy = %+v, want the gate off", policy)
+	}
+}
+
 // TestUserGroupRuleAdmin covers create/list/delete, uniqueness, existence
 // checks, the allowed self pair, and the audit entries.
 func TestUserGroupRuleAdmin(t *testing.T) {

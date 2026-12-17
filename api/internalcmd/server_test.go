@@ -15,10 +15,12 @@ import (
 )
 
 type fakeHandler struct {
-	mu      sync.Mutex
-	managed bool
-	err     error
-	guids   []string
+	mu          sync.Mutex
+	managed     bool
+	deployAllow bool
+	err         error
+	guids       []string
+	deployCalls []DeployPolicy
 }
 
 func (f *fakeHandler) ManagedRegistration(_ context.Context, guid string) (bool, error) {
@@ -34,6 +36,13 @@ func (f *fakeHandler) Admission(_ context.Context, _ string, _ uint, _ model.Acc
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return model.AccessDecision{}, f.err
+}
+
+func (f *fakeHandler) DeployPolicy(_ context.Context, id, uuidHex, pkHex string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deployCalls = append(f.deployCalls, DeployPolicy{Id: id, UuidHex: uuidHex, PkHex: pkHex})
+	return f.deployAllow, f.err
 }
 
 func (f *fakeHandler) set(managed bool, err error) {
@@ -73,6 +82,12 @@ func (h *stubbornHandler) ManagedRegistration(_ context.Context, _ string) (bool
 
 func (h *stubbornHandler) Admission(_ context.Context, _ string, _ uint, _ model.AccessRoute, _, _ string) (model.AccessDecision, error) {
 	return model.AccessDecision{}, nil
+}
+
+func (h *stubbornHandler) DeployPolicy(_ context.Context, _, _, _ string) (bool, error) {
+	h.started <- struct{}{}
+	<-h.release
+	return true, nil
 }
 
 type recordingLogger struct {
@@ -338,6 +353,10 @@ func (h *switchHandler) ManagedRegistration(ctx context.Context, _ string) (bool
 
 func (h *switchHandler) Admission(_ context.Context, _ string, _ uint, _ model.AccessRoute, _, _ string) (model.AccessDecision, error) {
 	return model.AccessDecision{Allow: true, Reason: model.AccessReasonOwnDevice}, nil
+}
+
+func (h *switchHandler) DeployPolicy(_ context.Context, _, _, _ string) (bool, error) {
+	return true, nil
 }
 
 // TestServerHandlerTimeout proves the handler runs under a context deadline

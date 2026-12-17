@@ -1,9 +1,12 @@
 package admin
 
-// AccessPolicyForm updates the unassigned-device mode of the singleton policy.
-// There is deliberately no switch_bypass field: it stays read-only.
+// AccessPolicyForm updates the unassigned-device mode of the singleton policy
+// and, optionally, the device deployment gate. There is deliberately no
+// switch_bypass field: it stays read-only. RequireDeployment is a pointer so an
+// omitted field leaves the stored flag unchanged.
 type AccessPolicyForm struct {
-	Unassigned string `json:"unassigned" validate:"required,oneof=any logged_in admin_only"`
+	Unassigned        string `json:"unassigned" validate:"required,oneof=any logged_in admin_only"`
+	RequireDeployment *bool  `json:"require_deployment"`
 }
 
 // UserGroupRuleForm creates one directional group rule. Equal ids are allowed
