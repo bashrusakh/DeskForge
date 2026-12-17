@@ -33,7 +33,7 @@ DESKFORGE_DOMAIN=desk.example.org docker compose -f compose.standalone.yaml conf
 
 # Start both isolated containers in parallel so the Docker health interval is
 # paid once. IDs rather than fixed names also keep cleanup scoped to this run.
-proxy="$(docker run --detach --network none -e DESKFORGE_DOMAIN= "$image")"
+proxy="$(docker run --detach --network none -e DESKFORGE_DOMAIN= -e MAX_MESSAGE_KB=256 "$image")"
 containers+=("$proxy")
 standalone="$(docker run --detach --network none -e DESKFORGE_DOMAIN=desk.example.org "$image")"
 containers+=("$standalone")
@@ -55,6 +55,18 @@ wait_healthy() {
 
 wait_healthy "$proxy" reverse-proxy
 wait_healthy "$standalone" standalone
+
+# Verify the actual supervised HBBS process receives the deployment override,
+# and a fresh deployment retains the upstream default.
+proxy_logs="$(docker logs "$proxy" 2>&1)"
+standalone_logs="$(docker logs "$standalone" 2>&1)"
+[[ "$proxy_logs" == *"MAX_MESSAGE_KB=256"* ]]
+[[ "$standalone_logs" == *"MAX_MESSAGE_KB=64"* ]]
+if invalid_limit_logs="$(timeout 10s docker exec -w /tmp -e MAX_MESSAGE_KB=0 "$proxy" /usr/bin/hbbs 2>&1)"; then
+  echo "$platform: invalid HBBS limit was accepted" >&2
+  exit 1
+fi
+[[ "$invalid_limit_logs" == *"MAX_MESSAGE_KB must be an integer"* ]]
 
 # The running API must report the release tag (or the source version for non-release builds).
 for container in "$proxy" "$standalone"; do
