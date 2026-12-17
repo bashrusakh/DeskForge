@@ -1399,7 +1399,7 @@ impl RendezvousServer {
         );
         let mut msg_out = RendezvousMessage::new();
         let mut p = PunchHoleResponse::default();
-        match self.get_pk(&phs.version, peer_id).await {
+        match self.get_pk(&phs.version, peer_id.clone()).await {
             Ok(pk) => {
                 p.socket_addr = AddrMangle::encode(addr).into();
                 p.relay_server = phs.relay_server.clone();
