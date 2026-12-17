@@ -107,6 +107,19 @@ export function natTypeToJSON(object: NatType): string {
   }
 }
 
+export interface IdPk {
+  id: string;
+  pk: Uint8Array;
+  /**
+   * DTLS certificate fingerprint of the signer's WebRTC endpoint, signed together with id/pk so
+   * a WebRTC peer's DTLS channel can be bound to its verified identity (defeats a rendezvous/relay
+   * that swaps SDP fingerprints). Empty for non-WebRTC handshakes.
+   */
+  dtls_fingerprint: string;
+  /** Newest key exchange version the signer speaks; absent, i.e. 0, is the original scheme. */
+  kx_version: number;
+}
+
 export interface RegisterPeer {
   id: string;
   serial: number;
@@ -584,6 +597,123 @@ export interface RendezvousMessage {
   http_proxy_response?: HttpProxyResponse | undefined;
   ice_candidate?: IceCandidate | undefined;
 }
+
+function createBaseIdPk(): IdPk {
+  return { id: "", pk: new Uint8Array(0), dtls_fingerprint: "", kx_version: 0 };
+}
+
+export const IdPk: MessageFns<IdPk> = {
+  encode(message: IdPk, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.pk.length !== 0) {
+      writer.uint32(18).bytes(message.pk);
+    }
+    if (message.dtls_fingerprint !== "") {
+      writer.uint32(26).string(message.dtls_fingerprint);
+    }
+    if (message.kx_version !== 0) {
+      writer.uint32(32).uint32(message.kx_version);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): IdPk {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseIdPk();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.pk = reader.bytes();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.dtls_fingerprint = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.kx_version = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): IdPk {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      pk: isSet(object.pk) ? bytesFromBase64(object.pk) : new Uint8Array(0),
+      dtls_fingerprint: isSet(object.dtls_fingerprint) ? globalThis.String(object.dtls_fingerprint) : "",
+      kx_version: isSet(object.kx_version) ? globalThis.Number(object.kx_version) : 0,
+    };
+  },
+
+  toJSON(message: IdPk): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.pk.length !== 0) {
+      obj.pk = base64FromBytes(message.pk);
+    }
+    if (message.dtls_fingerprint !== "") {
+      obj.dtls_fingerprint = message.dtls_fingerprint;
+    }
+    if (message.kx_version !== 0) {
+      obj.kx_version = Math.round(message.kx_version);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<IdPk>, I>>(base?: I): IdPk {
+    return IdPk.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<IdPk>, I>>(object: I): IdPk {
+    const message = createBaseIdPk();
+    message.id = object.id ?? "";
+    message.pk = object.pk ?? new Uint8Array(0);
+    message.dtls_fingerprint = object.dtls_fingerprint ?? "";
+    message.kx_version = object.kx_version ?? 0;
+    return message;
+  },
+};
 
 function createBaseRegisterPeer(): RegisterPeer {
   return { id: "", serial: 0 };
