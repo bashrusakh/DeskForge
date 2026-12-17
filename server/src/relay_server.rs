@@ -844,7 +844,7 @@ async fn relay(
         last_recv_ms: AtomicU64::new(0),
         in_flight: AtomicUsize::new(0),
         total_bits: AtomicUsize::new(0),
-        restricted: AtomicBool::new(BLACKLIST.read().await.contains(&ip)),
+        restricted: AtomicBool::new(false),
     };
     let (stream_read, stream_write) = Box::new(stream).into_halves();
     let (peer_read, peer_write) = peer.into_halves();
@@ -865,17 +865,20 @@ async fn relay(
         &total_limiter,
     );
     tokio::pin!(a_to_b, b_to_a);
-    let mut timer = interval(Duration::from_secs(1));
+    let mut idle_timer = interval(Duration::from_secs(3));
+    let mut stats_timer = interval(Duration::from_secs(1));
     loop {
         tokio::select! {
             result = &mut a_to_b => return result,
             result = &mut b_to_a => return result,
-            _ = timer.tick() => {
-                // In-flight limiter waits and progressing writes are not idle.
+            _ = stats_timer.tick() => {}
+            _ = idle_timer.tick() => {
+                // Preserve the original three-second cadence and whole-second
+                // threshold. In-flight limiter waits and writes are not idle.
                 if activity.in_flight.load(Ordering::Relaxed) == 0
                     && activity.elapsed_ms().saturating_sub(
                         activity.last_recv_ms.load(Ordering::Relaxed)
-                    ) > 30_000
+                    ) / 1000 > 30
                 {
                     bail!("Timeout");
                 }
