@@ -56,7 +56,7 @@ const groups = computed(() => partitionRowActions(props.actions))
   flex: 0 0 auto;
 }
 .row-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.row-actions__trigger { flex: 0 0 auto; padding: 2px; }
-.row-actions :deep(.el-button.row-actions__trigger) { padding: 2px; }
-.row-actions__trigger :deep(.el-icon) { font-size: 16px; }
+.row-actions__trigger { flex: 0 0 auto; }
+.row-actions :deep(.el-button.row-actions__trigger) { padding: 2px; min-width: var(--control-size-small); min-height: var(--control-size-small); }
+.row-actions__trigger :deep(.el-icon) { font-size: var(--control-icon-size); }
 </style>

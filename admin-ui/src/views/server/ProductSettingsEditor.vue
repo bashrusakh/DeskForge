@@ -34,17 +34,22 @@
                 <div v-for="field in section.fields.filter(item => visibleField(item, rows[item.name], drafts))"
                      :key="field.name" class="setting-row">
                   <div class="setting-copy">
-                    <label :for="'product-' + field.name" class="setting-label">{{ T(field.label) }}</label>
+                    <div class="setting-heading">
+                      <label :for="'product-' + field.name" class="setting-label">{{ T(field.label) }}</label>
+                      <info-hint :label="T(field.label) + ': ' + T('ProductFieldDetails')">
+                        <span v-if="!criticalHelp.has(field.name)">{{ T(field.help) }}</span>
+                        <span>{{ T('ProductDesiredSource', { value: T(sourceLabels[rows[field.name].desired_source] || 'ProductSourceDefault') }) }}</span>
+                        <span v-if="rows[field.name].pending">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source] || 'ProductSourceDefault') }) }}</span>
+                      </info-hint>
+                    </div>
                     <span v-if="criticalHelp.has(field.name)" class="setting-hint">{{ T(field.help) }}</span>
                     <span v-if="rows[field.name].locked" class="setting-hint">{{ T('ProductSourceLocked') }}</span>
                     <span v-else-if="rows[field.name].saved" class="setting-hint">{{ T('ProductSourceOverride') }}</span>
                     <span v-if="isDirty(field, rows[field.name], drafts)" class="setting-hint">{{ T('ProductDraftField') }}</span>
-                    <details class="setting-details">
-                      <summary :aria-label="T(field.label) + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary>
-                      <span v-if="!criticalHelp.has(field.name)" class="setting-hint">{{ T(field.help) }}</span>
+                    <template v-if="rows[field.name].pending && rows[field.name].source !== rows[field.name].desired_source">
                       <span class="setting-hint">{{ T('ProductDesiredSource', { value: T(sourceLabels[rows[field.name].desired_source] || 'ProductSourceDefault') }) }}</span>
-                      <span v-if="rows[field.name].pending" class="setting-hint">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source] || 'ProductSourceDefault') }) }}</span>
-                    </details>
+                      <span class="setting-hint">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source] || 'ProductSourceDefault') }) }}</span>
+                    </template>
                     <el-tag v-if="rows[field.name].pending" type="warning" size="small">{{ T('ProductPendingField') }}</el-tag>
                     <span v-if="rows[field.name].pending && isDirty(field, rows[field.name], drafts) && !rows[field.name].redacted" class="setting-hint">
                       {{ T('ProductSavedValue', { value: activeDisplay(field, rows[field.name].desired) }) }}
@@ -81,11 +86,11 @@
                               :aria-label="T(field.label)" :disabled="busy || rows[field.name].locked" />
                     </div>
                     <div v-if="!rows[field.name].locked && (isDirty(field, rows[field.name], drafts) || rows[field.name].saved || (field.type === 'secret' && rows[field.name].desired))" class="setting-buttons">
-                      <el-button v-if="isDirty(field, rows[field.name], drafts)" size="small" type="primary" :disabled="busy || !validDraft(field, drafts[field.name])"
+                      <el-button v-if="isDirty(field, rows[field.name], drafts)" type="primary" :disabled="busy || !validDraft(field, drafts[field.name])"
                                  @click="save(field, $event)">{{ T('Save') }}</el-button>
-                      <el-button v-if="field.type === 'secret' && rows[field.name].desired" size="small" text :disabled="busy"
+                      <el-button v-if="field.type === 'secret' && rows[field.name].desired" text :disabled="busy"
                                  @click="clearSecret(field, $event)">{{ T('ProductSecretClear') }}</el-button>
-                      <el-button v-if="rows[field.name].saved" size="small" text :disabled="busy" @click="reset(field, $event)">{{ T('Reset') }}</el-button>
+                      <el-button v-if="rows[field.name].saved" text :disabled="busy" @click="reset(field, $event)">{{ T('Reset') }}</el-button>
                     </div>
                   </div>
                 </div>
@@ -139,6 +144,7 @@ import { useUserStore } from '@/store/user'
 import { useAppStore } from '@/store/app'
 import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings, connectionDiagnostics } from '@/api/config'
 import PageSection from '@/components/ui/PageSection.vue'
+import InfoHint from '@/components/ui/InfoHint.vue'
 import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField } from './productSettings.mjs'
 import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 
@@ -445,7 +451,7 @@ async function probeGateway (event) {
 .setting-value { flex: 1 1 220px; max-width: 480px; }
 .setting-value--boolean { flex: 0 1 auto; flex-direction: row; align-items: center; gap: 8px; }
 .setting-value :deep(.el-input), .setting-value :deep(.el-select) { width: 100%; }
-.setting-buttons { flex: 0 1 auto; min-width: 0; }
+.setting-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; min-width: 0; }
 .setting-buttons :deep(.el-button + .el-button), .product-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .setting-label { font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
 .setting-hint { color: var(--color-muted); font-size: var(--font-size-secondary); overflow-wrap: anywhere; }
@@ -457,9 +463,8 @@ async function probeGateway (event) {
   background-color: var(--color-warning-soft);
   border-color: var(--color-warning);
 }
-.setting-details { color: var(--color-muted); font-size: var(--font-size-secondary); max-width: 100%; }
-.setting-details > summary, .settings-mapping > summary { cursor: pointer; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
-.setting-details > span { display: block; margin-top: 4px; }
+.setting-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); min-width: 0; }
+.settings-mapping > summary { cursor: pointer; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
 .settings-mapping { border-top: 1px solid var(--color-border); padding-top: 12px; }
 .settings-mapping > summary { font-weight: 600; }
 .settings-mapping[open] > summary { margin-bottom: 12px; }

@@ -46,6 +46,19 @@ $primaryColor: #2563eb;
   --color-table-header-bg: #f6f8fc;
   --color-table-row-hover: #f1f6fe;
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 28px rgba(15, 23, 42, 0.08);
+  --control-size-small: 24px;
+  --control-size-default: 32px;
+  --control-size-large: 40px;
+  --control-icon-size: 16px;
+  --control-radius: 10px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --el-component-size-small: var(--control-size-small);
+  --el-component-size: var(--control-size-default);
+  --el-component-size-large: var(--control-size-large);
   --radius-lg: 18px;
   --radius-md: 12px;
   --spacing-page: 24px;
@@ -276,8 +289,19 @@ body {
 }
 
 .el-button {
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   font-weight: 600;
+}
+
+.el-button.is-link {
+  min-height: var(--control-size-small);
+}
+
+.el-button:focus-visible,
+.copyable-text:focus-visible,
+.info-hint__trigger:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .el-table__fixed-right,
@@ -295,7 +319,7 @@ body {
 .el-input__wrapper,
 .el-select__wrapper,
 .el-textarea__inner {
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   background-color: var(--color-input-bg);
   color: var(--color-text);
 }

@@ -50,7 +50,8 @@
   align-items: center;
   gap: 4px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--control-radius);
+  min-height: var(--control-size-small);
   background: var(--color-code-bg);
   color: var(--color-text);
   cursor: pointer;
@@ -64,7 +65,6 @@
   &:focus-visible {
     background: var(--color-primary-soft);
     color: var(--color-primary);
-    outline: none;
   }
 }
 
@@ -75,6 +75,7 @@
 }
 
 .copyable-text__icon {
+  font-size: var(--control-icon-size);
   flex: 0 0 auto;
 }
 </style>
