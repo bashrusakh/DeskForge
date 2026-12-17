@@ -409,7 +409,7 @@
 .command-groups {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: start;
   min-width: 0;
 }
@@ -423,7 +423,7 @@
 .command-list-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: 16px;
+  gap: var(--space-4);
   align-items: start;
   min-width: 0;
 }
@@ -434,8 +434,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
   align-items: center;
-  gap: 4px 16px;
-  padding: 12px 0;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--color-border);
 }
 .command-policies :deep(.command-panel:first-child) { border-top: 0; padding-top: 0; }
@@ -446,7 +446,7 @@
 .command-policies :deep(.command-toggle-form) { justify-content: flex-end; }
 .command-policies :deep(.command-panel .el-form-item__content) { justify-content: flex-end; }
 @media (max-width: 1000px) {
-  .command-policies :deep(.command-panel) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .command-policies :deep(.command-panel) { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .command-policies :deep(.command-panel > .el-form) { grid-column: 1; grid-row: auto; justify-self: start; }
   .command-policies :deep(.command-toggle-form), .command-policies :deep(.command-panel .el-form-item__content) { justify-content: flex-start; }
 }
@@ -457,10 +457,10 @@
   .card-header {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 12px;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
     min-width: 0;
-    margin-bottom: 8px;
+    margin-bottom: var(--space-2);
   }
   .card-title {
     margin: 0;
@@ -468,23 +468,20 @@
     line-height: var(--line-height-section);
     font-weight: 600;
   }
-  > p, .command-details, .command-ip-list > p {
-    margin: 0 0 8px;
+  > p, .command-ip-list > p {
+    margin: 0 0 var(--space-2);
     color: var(--color-muted);
     font-size: var(--font-size-secondary);
     line-height: var(--line-height-secondary);
   }
-  .command-details > summary { cursor: pointer; }
-  .command-details > p { margin: 4px 0 0; }
-  .command-panel-actions { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .command-panel-actions { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
   .command-panel-actions > .card-header { margin-bottom: 0; }
-  .card-tech { font-family: var(--font-mono); overflow-wrap: anywhere; }
-  .el-form-item__content { min-width: 0; gap: 8px; flex-wrap: wrap; }
+  .el-form-item__content { min-width: 0; gap: var(--space-2); flex-wrap: wrap; }
   .el-form-item { margin-bottom: 10px; min-width: 0; }
   .el-form-item:last-child { margin-bottom: 0; }
   .el-button + .el-button { margin-left: 0; }
   .data-table { width: 100%; min-width: 0; }
-  .command-toggle-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .command-toggle-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .command-toggle-form .el-form-item { margin: 0; }
   .command-ip-list { width: 100%; max-height: 220px; overflow: auto; min-height: 48px; }
   .command-ip-list ul { margin: 0; padding: 0; list-style: none; }
@@ -492,9 +489,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-2);
     flex-wrap: wrap;
-    padding: 4px 0;
+    padding: var(--space-1) 0;
     border-bottom: 1px solid var(--color-border);
     overflow-wrap: anywhere;
   }
@@ -525,7 +522,7 @@
 }
 
 .command-target-alert {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 
 .command-result-wrap {
@@ -540,9 +537,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface-2);
   color: var(--color-muted);
