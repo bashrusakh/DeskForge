@@ -8,7 +8,13 @@ import (
 // Logger
 func Logger() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		global.Logger.Debug("Request", "uri", c.Request.URL, "ip", c.ClientIP(), "method", c.Request.Method)
+		// Route templates retain useful diagnostics without logging query
+		// credentials (OAuth state, codes) or secret path parameters.
+		route := c.FullPath()
+		if route == "" {
+			route = "(unmatched)"
+		}
+		global.Logger.Debug("Request", "uri", route, "ip", c.ClientIP(), "method", c.Request.Method)
 		c.Next()
 	}
 }

@@ -19,12 +19,12 @@
         <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
       </div>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
-        <template #default="{ disabled, selected }">
+        <template #default="{ disabled }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
-            {{ T('BatchAddToAB') }} ({{ selected.length }})
+            {{ T('BatchAddToAB') }}
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+            {{ T('DeleteSelected') }}
           </el-button>
         </template>
       </actions-toolbar>

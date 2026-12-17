@@ -11,9 +11,9 @@
         </template>
       </filter-bar>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
-        <template #default="{ disabled, selected }">
+        <template #default="{ disabled }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="toBatchDelete">
-            {{ T('RevokeSession') }} ({{ selected.length }})
+            {{ T('RevokeSession') }}
           </el-button>
         </template>
       </actions-toolbar>

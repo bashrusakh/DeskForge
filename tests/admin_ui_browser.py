@@ -449,7 +449,12 @@ def verify_refresh_stability(browser):
         verify_delayed_refresh(page, "peer/list", devices.locator(".filter-bar__actions button").first,
                                devices.locator(".data-table"), next_peers, during_devices)
         expect(rows.first).to_contain_text("987654321")
-        expect(actions).to_have_count(0)
+        # A refresh clears selection, not the persistent bulk-action toolbar.
+        expect(actions).to_have_count(2)
+        for action in actions.all():
+            expect(action).to_be_disabled()
+        expect(devices.locator(".actions-toolbar__count strong")).to_have_text("0")
+        require_stable_geometry(footer_before, footer.bounding_box(), "device pagination after refresh")
         require(not devices.locator(".data-table__scroller").evaluate("element => element.inert"),
                 "successful refresh left the table blocked")
 
@@ -1369,6 +1374,146 @@ def verify_oauth_secret_recovery(browser):
     print("PASS OAuth secret recovery: localized failure, explicit replacement and blank preservation (en, ru, zh-CN)", flush=True)
 
 
+
+def verify_required_admin_mfa(browser):
+    # Exercise the compiled UI; the Go router tests cover actual TOTP,
+    # challenge consumption and session issuance independently.
+    for primary in ("password", "oidc"):
+        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 800}) as context:
+            context.set_default_timeout(20000)
+            context.add_init_script("localStorage.setItem('lang', 'en')")
+            if primary == "oidc":
+                context.add_init_script("""localStorage.setItem('oidc_code', 'fixture-oidc-state');
+                    localStorage.setItem('oidc_code_expiry', String(Date.now() + 60000))""")
+            enrolled = False
+            issued = False
+            attempts = []
+            premature = []
+            codes = [f"fixture-recovery-{i}" for i in range(10)]
+            enrollment = {
+                "mfa_required": True, "challenge": "enroll:fixture",
+                "enrollment": {
+                    "secret": "JBSWY3DPEHPK3PXP",
+                    "qr": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'/%3E",
+                    "proof": "fixture-proof",
+                },
+            }
+            user = {"id": 1, "username": "sidebar-test", "token": "sidebar-test-token",
+                    "route_names": ["*"], "role": "admin"}
+
+            def api(route):
+                nonlocal enrolled, issued
+                request = route.request
+                path = request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+                if not issued and request.headers.get("api-token"):
+                    premature.append(path)
+                if path == "login-options":
+                    data = {"ops": ["oidc"] if primary == "oidc" else [],
+                            "disable_pwd": False, "register": False,
+                            "need_captcha": False, "auto_oidc": False}
+                elif path in ("login", "oidc/auth-query"):
+                    attempts.append(path)
+                    data = ({"mfa_required": True, "challenge": "fixture-verify"}
+                            if enrolled else enrollment)
+                elif path == "login/2fa":
+                    payload = request.post_data_json
+                    attempts.append(payload)
+                    if payload == {"challenge": "enroll:fixture", "code": "123456",
+                                   "proof": "fixture-proof"} and not enrolled:
+                        enrolled = True
+                        data = {"recovery_codes": codes}
+                    elif payload == {"challenge": "fixture-verify", "code": codes[0]} and enrolled and not issued:
+                        issued = True
+                        data = user
+                    else:
+                        route.fulfill(json={"code": 400, "message": "Invalid authentication code"})
+                        return
+                else:
+                    mock_sidebar_api(route)
+                    return
+                route.fulfill(json={"code": 0, "data": data})
+
+            context.route("**/api/admin/**", api)
+            page = context.new_page()
+            pageerrors = []
+            page.on("pageerror", lambda error: pageerrors.append(str(error)))
+            page.goto(BASE + "/admin/#/login", wait_until="domcontentloaded")
+            card = page.locator(".login-card")
+            username = card.locator('input[autocomplete="username"]')
+            password = card.locator('input[autocomplete="current-password"]')
+            code = card.locator('input[autocomplete="one-time-code"]')
+            confirm = card.get_by_role("button", name="Confirm", exact=True)
+
+            def password_login():
+                expect(username).to_be_visible()
+                expect(card.locator(".login-options-status")).to_have_count(0)
+                username.fill("sidebar-test")
+                password.fill("fixture-password")
+                card.locator('button[type="submit"]').click()
+
+            def require_no_session():
+                expect(page).to_have_url(re.compile(r"#/login(\?|$)"))
+                require(page.evaluate("""() => localStorage.getItem('access_token') === null
+                    && localStorage.getItem('user_info') === null"""), "premature account session")
+
+            if primary == "password":
+                password_login()
+            expect(card.get_by_alt_text("TOTP QR")).to_be_visible()
+            expect(card.locator("input[readonly]")).to_have_value(enrollment["enrollment"]["secret"])
+            expect(password).to_have_count(0)
+            require_no_session()
+
+            code.fill("000000")
+            confirm.click()
+            expect(page.get_by_text("Invalid authentication code", exact=True)).to_be_visible()
+            expect(code).to_have_value("")
+            expect(card.get_by_alt_text("TOTP QR")).to_be_visible()
+            require_no_session()
+
+            card.get_by_role("button", name="Cancel", exact=True).click()
+            expect(username).to_be_visible()
+            expect(card.get_by_alt_text("TOTP QR")).to_have_count(0)
+            require_no_session()
+            password_login()
+            expect(card.get_by_alt_text("TOTP QR")).to_be_visible()
+            code.fill("123456")
+            confirm.click()
+            recovery = card.locator("textarea")
+            expect(recovery).to_be_visible()
+            expect(recovery).to_have_value("\n".join(codes))
+            require_no_session()
+            require(page.evaluate("() => !JSON.stringify(localStorage).includes('fixture-recovery-')"),
+                    "recovery codes persisted")
+            require(page.evaluate("() => !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))"),
+                    "unacknowledged recovery codes do not protect navigation")
+            card.get_by_role("button", name="I saved the codes — sign in again", exact=True).click()
+            expect(recovery).to_have_count(0)
+            require_no_session()
+
+            # Enrollment is not authentication: fresh primary login and a
+            # second factor are required. Recovery codes must work here.
+            password_login()
+            expect(code).to_be_visible()
+            expect(card.get_by_alt_text("TOTP QR")).to_have_count(0)
+            require_no_session()
+            code.fill(codes[0])
+            confirm.click()
+            expect(page).to_have_url(re.compile(r"#/dashboard$"))
+            require(page.evaluate("localStorage.getItem('access_token')") == user["token"],
+                    "completed MFA did not establish the session")
+            require(attempts == [
+                "login" if primary == "password" else "oidc/auth-query",
+                {"challenge": "enroll:fixture", "code": "000000", "proof": "fixture-proof"},
+                "login",
+                {"challenge": "enroll:fixture", "code": "123456", "proof": "fixture-proof"},
+                "login",
+                {"challenge": "fixture-verify", "code": codes[0]},
+            ], f"{primary}: unexpected MFA request sequence")
+            require(not premature, f"{primary}: premature token sent to {premature}")
+            require(not pageerrors, f"{primary}: pageerror during MFA: {pageerrors}")
+    print("PASS required admin MFA: password/OIDC challenge, retry, cancel, enrollment, recovery acknowledgement and fresh login (mock API)", flush=True)
+
+
 def main():
     pageerrors = []
     channel = os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL") or None
@@ -1429,6 +1574,7 @@ def main():
         verify_command_error_feedback(browser)
         verify_app_dialog_consumer(browser)
         verify_oauth_secret_recovery(browser)
+        verify_required_admin_mfa(browser)
         verify_server_ui_contrast(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)

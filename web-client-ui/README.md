@@ -74,9 +74,20 @@ Older peers may ignore the FPS field; RustDesk remains responsible for native
 adaptation. No browser-side QoS controller is introduced.
 
 Settings offer Auto or a preferred codec among the browser's advertised
-capabilities. RustDesk negotiates the actual stream; a preference is not a
-forced encoder selection. WebCodecs requires a secure browser context; OGV
-software VP9 remains available when WebCodecs cannot decode the stream.
+capabilities. Auto ranks WebCodecs-supported codec configurations using
+browser-reported smoothness and power efficiency when available, rechecking
+on connection and remote display changes. MediaCapabilities is advisory
+(container playback, using a representative 30 FPS workload when the stream
+rate is unknown). The codec level is chosen for the requested picture size
+and frame rate using the existing profiles; this is a capability estimate,
+not bitstream-level negotiation. A hardware preference is not proof of
+hardware decoding. On decoder failure the worker retries the accepted
+default configuration once before declaring the codec dead. Changed
+configurations replace only the affected decoder at the next key frame.
+RustDesk negotiates the actual stream; a preference is not a forced encoder
+selection. WebCodecs requires a secure browser context; OGV software VP9
+remains available when WebCodecs cannot decode the stream. Fatal decoder
+failures remain excluded until reconnect.
 The optional local quality monitor uses peer TestDelay messages as its sample
 clock and reports the incoming codec, decoded FPS, encoded video payload
 bitrate, peer-reported delay and target bitrate. Missing measurements show —.

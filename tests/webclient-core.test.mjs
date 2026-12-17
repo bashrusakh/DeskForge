@@ -166,5 +166,5 @@ test('modern peer frames from a previous monitor are acknowledged and dropped be
   assert.match(methodBody(connection, 'handleVideoFrame('),
     /if \(!acceptsDisplayFrame\([^)]*\)\) \{\s*this\.sendVideoReceived\(\);\s*return;/);
   assert.match(methodBody(connection, 'handleMisc('),
-    /current_display: misc\.switch_display\.display[\s\S]*this\.loadVideoDecoder\(\)/);
+    /this\._setDecoderDisplay\(display, width, height\);[\s\S]*this\.loadVideoDecoder\(\)/);
 });

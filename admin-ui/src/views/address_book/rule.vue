@@ -6,9 +6,9 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
       <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
-        <template #default="{ disabled, selected }">
+        <template #default="{ disabled }">
           <el-button type="danger" :disabled="disabled || listRes.loading || listRes.error" @click="bulkDel">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+            {{ T('DeleteSelected') }}
           </el-button>
         </template>
       </actions-toolbar>

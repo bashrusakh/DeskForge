@@ -1,10 +1,9 @@
 <template>
-  <div v-if="selected.length" class="actions-toolbar">
+  <div class="actions-toolbar">
     <div class="actions-toolbar__buttons">
       <slot :selected="selected" :disabled="busy || !selected.length"></slot>
     </div>
-    <span class="actions-toolbar__count">
-      <el-icon><Check /></el-icon>
+    <span class="actions-toolbar__count" aria-hidden="true">
       <strong>{{ selected.length }}</strong>
       <span class="actions-toolbar__count-label">{{ T('Selected') }}</span>
     </span>
@@ -14,7 +13,6 @@
 
 <script setup>
   import { computed } from 'vue'
-  import { Check } from '@element-plus/icons-vue'
   import { T } from '@/utils/i18n'
 
   const props = defineProps({
@@ -47,6 +45,8 @@
 }
 
 .actions-toolbar__count {
+  flex: 0 0 auto;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -55,6 +55,11 @@
 }
 
 .actions-toolbar__count strong {
+  // Table selection is page-scoped (page sizes up to 100). A stable numeric
+  // width keeps the action group from wrapping at 9 -> 10 -> 100 rows.
+  min-inline-size: 3ch;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text);
   font-weight: 600;
 }
@@ -70,6 +75,22 @@
   min-width: 0;
   max-width: 100%;
   gap: 8px;
+}
+
+// A wrapping flex group alone cannot shrink Element Plus's nowrap buttons.
+// Allow a long localized action to wrap inside its own button, not outside
+// the workspace. Keep the standard control height for single-line labels.
+.actions-toolbar__buttons :deep(.el-button) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--el-component-size, 32px);
+  height: auto;
+  white-space: normal;
+}
+
+.actions-toolbar__buttons :deep(.el-button > span) {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .actions-toolbar__buttons :deep(.el-button + .el-button) {

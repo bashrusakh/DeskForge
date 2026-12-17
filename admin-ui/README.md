@@ -37,6 +37,11 @@ bash tests/admin_ui_browser.sh
 The script serves local build artifacts and uses mocked API responses; no running
 Go API or Docker container is needed. It checks admin navigation, menu visibility
 and both Swagger specifications, including authenticated request construction.
+The list regression matrix checks selection geometry and action availability
+on rendered lists across the supported viewport, locale and theme combinations.
+For comparable base/head screenshots and geometry reports, set
+`DESKFORGE_VISUAL_BASE_DIST` to a built base revision's admin-ui/dist and
+`DESKFORGE_VISUAL_OUTPUT` to an output directory before running the same script.
 
 ## Layout
 
@@ -45,6 +50,13 @@ and both Swagger specifications, including authenticated request construction.
 - `src/store/` — Pinia stores
 - `src/api/` — REST client wrappers
 - `src/utils/i18n/` — locale JSON (English, Russian, Chinese)
+
+Selectable lists use the shared `ActionsToolbar` above `DataTable`. Keep
+bulk actions visible in the same position, disabled with no selection or while
+unavailable. The toolbar owns the selection count and its accessible live
+announcement; action labels remain constant. Do not mount/unmount the toolbar
+or insert selection-dependent content that shifts the table. Preserve each
+consumer's authorization, confirmation and selection scope.
 
 The authenticated shell (`src/layout/index.vue`, `.app-main`) owns the available
 workspace and page gutters. Operational and configuration pages use that
