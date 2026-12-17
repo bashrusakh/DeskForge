@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // preserveDefault restores the process-wide slog default after a test that
@@ -62,10 +63,46 @@ func TestNewUnknownLevelFallsBackToDebugWithWarning(t *testing.T) {
 	}
 }
 
-func TestFormatTimeGuardsNonTimeValue(t *testing.T) {
+func TestFormatAttrGuardsNonTimeValue(t *testing.T) {
 	a := slog.Attr{Key: slog.TimeKey, Value: slog.StringValue("not a time")}
-	if got := formatTime(nil, a); got.Value.String() != "not a time" {
-		t.Fatalf("formatTime changed a non-time value: %v", got)
+	if got := formatAttr(nil, a); got.Value.String() != "not a time" {
+		t.Fatalf("formatAttr changed a non-time value: %v", got)
+	}
+}
+
+func TestFormatAttrTime(t *testing.T) {
+	ts := time.Date(2026, 12, 17, 4, 40, 57, 123456789, time.FixedZone("test", 11*60*60))
+	a := slog.Time(slog.TimeKey, ts)
+	if got := formatAttr(nil, a).Value.String(); got != "[2026-12-17 04:40:57.123456 +11:00]" {
+		t.Fatalf("unexpected timestamp: %q", got)
+	}
+	if got := formatAttr([]string{"details"}, a); !got.Equal(a) {
+		t.Fatalf("formatAttr changed a grouped attribute: %v", got)
+	}
+}
+
+func TestNewTextPresentation(t *testing.T) {
+	preserveDefault(t)
+	for _, reportCaller := range []bool{false, true} {
+		var out bytes.Buffer
+		l := newWithStdout(&Config{Level: "info", ReportCaller: reportCaller}, &out)
+		l.Warn("example warning", "user_id", 42)
+		got := out.String()
+		if !strings.Contains(got, "level=WARN") ||
+			!strings.Contains(got, "component=api") ||
+			!strings.Contains(got, "user_id=42") ||
+			!strings.Contains(got, `msg="example warning"`) {
+			t.Fatalf("missing standard log fields: %q", got)
+		}
+		if strings.Contains(got, "source=") != reportCaller {
+			t.Fatalf("reportCaller=%v: %q", reportCaller, got)
+		}
+		if reportCaller && !strings.Contains(got, "source=logger_test.go:") {
+			t.Fatalf("expected short source file and line: %q", got)
+		}
+		if strings.Count(got, "\n") != 1 {
+			t.Fatalf("expected one physical log line: %q", got)
+		}
 	}
 }
 
