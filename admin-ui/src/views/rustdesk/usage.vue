@@ -1,5 +1,5 @@
 <template>
-  <section class="command-panel">
+  <section ref="panel" class="command-panel">
     <div class="command-panel-actions">
       <div class="card-header">
         <h2 class="card-title">{{ T('CommandUsage') }}</h2>
@@ -12,7 +12,7 @@
     <el-form v-if="canSend && (loaded || !failed)" :disabled="!canSend || loading">
       <el-form-item>
         <div class="usage-views">
-          <div class="usage-table-view">
+          <div v-if="narrow === false" class="usage-table-view">
             <data-table
                 :data="form.list"
                 :loading="loading"
@@ -20,11 +20,9 @@
                 row-key="0"
                 :columns="columns"
                 size="small"
-            >
-              <template #empty><span class="usage-empty-placeholder" hidden></span></template>
-            </data-table>
+            />
           </div>
-          <div class="usage-record-view" :aria-busy="loading">
+          <div v-else-if="narrow === true" class="usage-record-view" :aria-busy="loading">
             <p v-if="loading && !form.list.length" class="usage-record-status" role="status">{{ T('TableLoading') }}</p>
             <span v-else-if="loading" class="visually-hidden" role="status">{{ T('TableLoading') }}</span>
             <dl v-if="form.list.length" class="usage-records">
@@ -35,8 +33,8 @@
                 </template>
               </div>
             </dl>
+            <empty-state v-else-if="!loading && loaded" :title="T('TableNoRecords')" />
           </div>
-          <empty-state v-if="!loading && loaded && !form.list.length" :title="T('TableNoRecords')" />
         </div>
       </el-form-item>
     </el-form>
@@ -46,10 +44,11 @@
 
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
-  import { computed, nextTick, reactive, ref, watch } from 'vue'
+  import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
+  import { getColumnProps } from '@/components/ui/dataTableColumns.mjs'
   import EmptyState from '@/components/ui/EmptyState.vue'
   import { parseUsage, usageColumns } from './usage.mjs'
 
@@ -61,6 +60,9 @@
   const failed = ref(false)
   const loaded = ref(false)
   const refreshButton = ref(null)
+  const panel = ref(null)
+  const narrow = ref(null)
+  let observer
   let generation = 0
   const form = reactive({
     get_cmd: 'u',
@@ -68,6 +70,19 @@
     target: RELAY_TARGET,
   })
   const columns = computed(() => usageColumns(T))
+  const tableMinWidth = computed(() => columns.value.reduce((sum, column) => {
+    const { width, minWidth } = getColumnProps(column)
+    return sum + Number(width ?? minWidth)
+  }, 0))
+  onMounted(() => {
+    observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width
+      // Hidden tabs have zero width; retain their last valid presentation.
+      if (width > 0) narrow.value = width < tableMinWidth.value
+    })
+    observer.observe(panel.value)
+  })
+  onBeforeUnmount(() => observer?.disconnect())
   const getList = async () => {
     if (!props.canSend || loading.value) return
     const current = generation
@@ -108,7 +123,7 @@
 </script>
 <style scoped lang="scss">
 .command-panel {
-  container: usage / inline-size;
+  container-type: inline-size;
   min-width: 0;
 }
 
@@ -117,21 +132,6 @@
 .usage-record-view {
   width: 100%;
   min-width: 0;
-}
-
-.usage-record-view {
-  display: none;
-}
-
-/* Six usage columns require 786px before the shared table starts scrolling. */
-@container usage (width < 786px) {
-  .usage-table-view {
-    display: none;
-  }
-
-  .usage-record-view {
-    display: block;
-  }
 }
 
 .usage-record-status {
@@ -176,7 +176,4 @@
   overflow-wrap: anywhere;
 }
 
-:deep(.data-table__empty:has(.usage-empty-placeholder)) {
-  display: none;
-}
 </style>
