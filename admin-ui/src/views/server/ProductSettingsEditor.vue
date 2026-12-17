@@ -280,7 +280,11 @@ function fail (e, fallback) {
 async function refresh () {
   if (busy.value || loading.value) return
   if (dirty.value) {
-    try { await ElMessageBox.confirm(T('ProductDiscardConfirm'), T('Confirm'), { type: 'warning' }) } catch (_) { return }
+    try {
+      await ElMessageBox.confirm(T('ProductDiscardConfirm'), T('Confirm'), {
+        confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning',
+      })
+    } catch (_) { return }
   }
   busy.value = loading.value = true
   error.value = ''
@@ -299,7 +303,11 @@ async function mutate (field, remove, clear = false) {
   if (!remove && !clear && !validDraft(field, drafts[field.name])) return
   if (clear && field.type !== 'secret') return
   if (remove || clear) {
-    try { await ElMessageBox.confirm(T(clear ? 'ProductSecretClearConfirm' : 'ProductResetConfirm'), T('Confirm'), { type: 'warning' }) } catch (_) { return }
+    try {
+      await ElMessageBox.confirm(T(clear ? 'ProductSecretClearConfirm' : 'ProductResetConfirm'), T('Confirm'), {
+        confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning',
+      })
+    } catch (_) { return }
   }
   busy.value = true
   error.value = notice.value = ''
@@ -329,7 +337,11 @@ const clearSecret = (field, event) => runFocused(event, () => mutate(field, fals
 async function signInAgain () {
   if (busy.value) return
   if (dirty.value) {
-    try { await ElMessageBox.confirm(T('ProductDiscardConfirm'), T('Confirm'), { type: 'warning' }) } catch (_) { return }
+    try {
+      await ElMessageBox.confirm(T('ProductDiscardConfirm'), T('Confirm'), {
+        confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning',
+      })
+    } catch (_) { return }
   }
   busy.value = true
   await useUserStore().logout()
@@ -339,7 +351,11 @@ async function signInAgain () {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function applyChanges () {
   if (busy.value || dirty.value || !pending.value || !snapshot.value?.restart_available) return
-  try { await ElMessageBox.confirm(T('ProductApplyConfirm'), T('ProductApply'), { type: 'warning' }) } catch (_) { return }
+  try {
+    await ElMessageBox.confirm(T('ProductApplyConfirm'), T('ProductApply'), {
+      confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning',
+    })
+  } catch (_) { return }
   busy.value = applying.value = true
   reauth.value = false
   error.value = notice.value = ''

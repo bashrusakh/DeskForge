@@ -8,8 +8,8 @@
     </el-button>
     <el-dropdown v-if="groups.overflow.length" trigger="click"
                  popper-class="row-actions-menu" :disabled="busy"
-                 @command="id => invokeRowAction(actions, id, busy)">
-      <el-button link class="row-actions__trigger" :disabled="busy" :aria-label="T('Actions')" :title="T('Actions')">
+                 @command="invokeOverflowAction">
+      <el-button ref="triggerRef" link class="row-actions__trigger" :disabled="busy" :aria-label="T('Actions')" :title="T('Actions')">
         <el-icon><MoreFilled /></el-icon>
       </el-button>
       <template #dropdown>
@@ -27,15 +27,24 @@
 </template>
 
 <script setup>
-import { computed, inject, unref } from 'vue'
+import { computed, inject, ref, unref } from 'vue'
 import { MoreFilled } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
+import { focusElement } from '@/utils/focus.mjs'
 import { partitionRowActions, invokeRowAction, tableActionBusyKey } from './rowActions.mjs'
 
 const props = defineProps({ actions: { type: Array, required: true } })
 const tableBusy = inject(tableActionBusyKey, false)
 const busy = computed(() => unref(tableBusy))
 const groups = computed(() => partitionRowActions(props.actions))
+const triggerRef = ref(null)
+// Overflow commands run from a teleported menu item that unmounts; restore the
+// surviving row trigger first so dialogs and message boxes return focus to it.
+const invokeOverflowAction = id => {
+  const trigger = triggerRef.value?.$el
+  if (trigger) focusElement(trigger)
+  return invokeRowAction(props.actions, id, busy.value)
+}
 </script>
 
 <style scoped>

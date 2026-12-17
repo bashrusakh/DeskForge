@@ -273,7 +273,7 @@
   }
   onMounted(getList)
   const del = async (row) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
+    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), T('Delete'), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
       type: 'warning',
@@ -367,7 +367,7 @@
     const payload = { cmd: customCmd.cmd, option: customCmd.option, target: customCmd.target }
     try {
       const cf = await ElMessageBox.confirm(T('CommandConfirmSend', { target: targetLabel(payload.target) }) + '\n' +
-        payload.cmd + (payload.option ? ' ' + payload.option : ''), {
+        payload.cmd + (payload.option ? ' ' + payload.option : ''), T('SendCmd'), {
         confirmButtonText: T('Send'), cancelButtonText: T('Cancel'), type: 'warning',
       }).catch(() => false)
       if (!cf || !canSendCmd(payload.target)) return
