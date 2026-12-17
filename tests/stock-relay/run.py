@@ -97,6 +97,26 @@ def run(relay):
             until(lambda:close_reasons()>before,30,"explicit CloseReason received by controlled RustDesk")
             docker("exec","-d","relay-e2e-controller","bash","-c",
                    'source /tmp/session.env; exec rustdesk --connect 987654321 --password "$TEST_PASSWORD" --relay')
+            # The second relay pair and peer-info (and 1.5.5's first video
+            # frame) were present in the failed baseline run. Explicitly
+            # activate the local reused remote window rather than assuming
+            # the X11 root capture shows it on top of the main window.
+            until(relay_established,30,"new relay TCP legs")
+            def remote_window():
+                result=exec_ui("relay-e2e-controller","wmctrl -l")
+                if result.returncode:
+                    return None
+                for line in result.stdout.splitlines():
+                    fields=line.split(maxsplit=3)
+                    if len(fields)==4 and "987654321" in fields[3] and "Remote Desktop" in fields[3]:
+                        return fields[0]
+                return None
+            window=until(remote_window,30,"reopened remote window")
+            print("reconnected local windows:",exec_ui("relay-e2e-controller","wmctrl -l").stdout)
+            result=exec_ui("relay-e2e-controller","wmctrl -ia "+window)
+            assert result.returncode==0,result.stdout
+            until(lambda:exec_ui("relay-e2e-controller","xdotool getactivewindow").stdout.strip()==str(int(window,16)),10,"reopened remote window active")
+            assert screen("relay-e2e-target","purple"),"controlled desktop no longer purple"
             xy=until(lambda:screen("relay-e2e-controller","purple") if relay_established() else None,90,"reconnected desktop")
             x,y,_=xy.split()
             assert exec_ui("relay-e2e-controller",f"xdotool mousemove {x} {y} click 1 key b").returncode==0
@@ -106,9 +126,10 @@ def run(relay):
             print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"desktop":"pass","remote_keyboard":"pass","updated_pixels":"pass","relay_tcp_both_legs":"pass","close_reason":"pass","reconnect_and_new_input":"pass"}))
         finally:
             print("screen diagnostics",SCREEN_ERRORS)
+            print("controller windows:",exec_ui("relay-e2e-controller","wmctrl -lG; xdotool getactivewindow getwindowname").stdout)
             for role in ("target","controller"):
                 name="relay-e2e-"+role
-                print(name,docker("logs","--tail","40",name,check=False).stdout[-4000:])
+                print(name,docker("logs","--tail","80",name,check=False).stdout[-8000:].replace(password,"[test password]"))
                 print(exec_ui(name,"xdotool search --onlyvisible --name \".*\" getwindowname %@; cat /tmp/xvfb.log /tmp/openbox.log; test -f /tmp/rustdesk.log && tail -n 15 /tmp/rustdesk.log").stdout[-4000:])
                 p=exec_ui(name,"find ~/.local/share/logs -type f -name '*.log' -exec tail -n 25 {} \\;")
                 print(p.stdout[-6000:].replace(password,"[test password]"))
@@ -125,7 +146,8 @@ def run(relay):
 docker("network","create","--internal","--subnet","172.31.97.0/24","--gateway","172.31.97.1","relay-e2e")
 try:
     failures=[]
-    for relay in ("/tmp/hbbr-base","/tmp/hbbr-head"):
+    # Repeat in opposite order to separate order/runner effects.
+    for relay in ("/tmp/hbbr-head","/tmp/hbbr-base","/tmp/hbbr-base","/tmp/hbbr-head"):
         try:
             run(relay)
         except Exception as e:
