@@ -624,11 +624,6 @@ impl RendezvousServer {
                     self.handle_hole_sent(phs, addr, Some(socket), false)
                         .await?;
                 }
-                Some(rendezvous_message::Union::IceCandidate(ice)) => {
-                    if !ice.id.is_empty() {
-                        let _ = self.handle_ice_candidate_from_offerer(ice, addr).await?;
-                    }
-                }
                 Some(rendezvous_message::Union::LocalAddr(la)) => {
                     self.handle_local_addr(la, addr, Some(socket)).await?;
                 }
@@ -731,23 +726,15 @@ impl RendezvousServer {
                     return true;
                 }
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
-                    if let Some(sink) = sink.as_ref() {
-                        self.tcp_punch
-                            .lock()
-                            .await
-                            .insert(try_into_v4(addr), sink.clone());
+                    if let Some(sink) = sink.take() {
+                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
                     }
-                    let mut keep_signaling = false;
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
-                        keep_signaling = self.has_webrtc_route_for_initiator(addr, &rf.id).await;
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
                         msg_out.set_request_relay(rf);
                         let peer_addr = peer.read().await.socket_addr;
                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
-                    }
-                    if !keep_signaling {
-                        sink.take();
                     }
                     return true;
                 }
@@ -790,14 +777,11 @@ impl RendezvousServer {
                     }
                     msg_out.set_relay_response(rr);
                     if keep_webrtc_signaling {
-                        if !self.send_to_tcp_keep(msg_out.clone(), addr_b).await {
-                            if let Err(err) = self.tx.send(Data::Msg(msg_out.into(), addr_b)) {
-                                log::warn!(
-                                    "failed to return WebRTC relay answer to UDP initiator {}: {}",
-                                    addr_b,
-                                    err
-                                );
-                            }
+                        if !self.send_to_tcp_keep(msg_out, addr_b).await {
+                            log::debug!(
+                                "dropping WebRTC relay answer for {} because its TCP signaling connection is gone",
+                                addr_b
+                            );
                         }
                     } else {
                         allow_err!(self.send_to_tcp_sync(msg_out, addr_b).await);
@@ -979,20 +963,6 @@ impl RendezvousServer {
         true
     }
 
-    async fn has_webrtc_route_for_initiator(
-        &self,
-        initiator_addr: SocketAddr,
-        peer_id: &str,
-    ) -> bool {
-        self.cleanup_expired_webrtc_routes().await;
-        let initiator_addr = try_into_v4(initiator_addr);
-        self.webrtc_routes
-            .lock()
-            .await
-            .values()
-            .any(|route| route.initiator_addr == initiator_addr && route.peer_id == peer_id)
-    }
-
     async fn note_webrtc_answer(
         &self,
         peer_id: &str,
@@ -1111,17 +1081,16 @@ impl RendezvousServer {
         };
         let mut msg = RendezvousMessage::new();
         msg.set_ice_candidate(ice);
-        let sink = self
+        let Some(sink) = self
             .tcp_punch
             .lock()
             .await
             .get(&try_into_v4(route.initiator_addr))
-            .cloned();
-        if let Some(sink) = sink {
-            Self::send_to_shared_sink(sink, msg).await;
-        } else {
-            self.tx.send(Data::Msg(msg.into(), route.initiator_addr))?;
-        }
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        Self::send_to_shared_sink(sink, msg).await;
         Ok(true)
     }
 
@@ -1481,13 +1450,18 @@ impl RendezvousServer {
         // The controller keeps its TCP/WSS rendezvous socket for WebRTC signaling,
         // even when the answerer returned the answer over UDP. Prefer that retained
         // channel so subsequent trickled ICE arrives on the same signaling session.
-        if has_webrtc_answer && self.send_to_tcp_keep(msg_out.clone(), addr_a).await {
+        if has_webrtc_answer {
+            if self.send_to_tcp_keep(msg_out, addr_a).await {
+                return Ok(());
+            }
+            log::debug!(
+                "dropping WebRTC answer for {} because its TCP signaling connection is gone",
+                addr_a
+            );
             return Ok(());
         }
         if let Some(socket) = socket {
             socket.send(&msg_out, addr_a).await?;
-        } else if has_webrtc_answer {
-            self.tx.send(Data::Msg(msg_out.into(), addr_a))?;
         } else {
             self.send_to_tcp(msg_out, addr_a).await;
         }
@@ -1539,8 +1513,14 @@ impl RendezvousServer {
         ph: PunchHoleRequest,
         key: &str,
         ws: bool,
+        allow_webrtc: bool,
     ) -> ResultType<(RendezvousMessage, Option<SocketAddr>)> {
         let mut ph = ph;
+        // RustDesk 1.5.5 carries WebRTC signaling over its authenticated TCP/WSS
+        // rendezvous stream. UDP rendezvous remains the legacy hole-punch path.
+        if !allow_webrtc {
+            ph.webrtc_sdp_offer.clear();
+        }
         if !key.is_empty() && ph.licence_key != key {
             let mut msg_out = RendezvousMessage::new();
             msg_out.set_punch_hole_response(PunchHoleResponse {
@@ -1793,7 +1773,7 @@ impl RendezvousServer {
         key: &str,
         ws: bool,
     ) -> ResultType<bool> {
-        let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, ws).await?;
+        let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, ws, true).await?;
         if let Some(peer_addr) = to_addr {
             let keep_signaling = matches!(
                 &msg.union,
@@ -1814,7 +1794,7 @@ impl RendezvousServer {
         ph: PunchHoleRequest,
         key: &str,
     ) -> ResultType<()> {
-        let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, false).await?;
+        let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, false, false).await?;
         if let Some(peer_addr) = to_addr {
             let keep_ws = matches!(
                 &msg.union,
