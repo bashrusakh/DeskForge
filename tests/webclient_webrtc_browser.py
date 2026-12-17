@@ -53,7 +53,41 @@ EXCHANGE = """async () => {
     const b = received(channel);
     remote.send(Uint8Array.of(7,8,9));
     assert(JSON.stringify(await b) === '[7,8,9]', 'reverse data');
-    return 'PASS: offer/answer, ordered reliable bootstrap and bidirectional binary data';
+    const {WebRtcStream} = await import('/webrtc-stream.js');
+    const data = Uint8Array.from({length: 480001}, (_, i) => i % 251);
+    const incomingMessages = [];
+    let completeReceive, failReceive;
+    const inbound = new Promise((resolve, reject) => {completeReceive = resolve; failReceive = reject});
+    const stream = new WebRtcStream(peer, channel, 1000000, bytes => {
+      incomingMessages.push(Array.from(bytes));
+      if (incomingMessages.length === 2) completeReceive();
+    }, failReceive);
+    const frames = [];
+    const outbound = new Promise(resolve => remote.addEventListener('message', e => {
+      frames.push(new Uint8Array(e.data));
+      if (frames.filter(frame => frame[0] === 0).length === 2) resolve();
+    }));
+    let settled = false;
+    const first = stream.send(data).then(() => {settled = true});
+    const second = stream.send(Uint8Array.of(255,254));
+    await Promise.resolve();
+    assert(!settled && channel.bufferedAmount <= 256*1024, 'native buffer backpressure');
+    await Promise.all([first, second, outbound]);
+    let offset = 0;
+    for (const frame of frames.slice(0,-1)) {
+      assert(frame.length <= 60001, 'fragment size');
+      assert(frame[0] === (offset+frame.length-1 === data.length ? 0 : 1), 'fragment marker');
+      assert(frame.subarray(1).every((byte,i) => byte === data[offset+i]), 'fragment payload');
+      offset += frame.length-1;
+    }
+    assert(offset === data.length && JSON.stringify(Array.from(frames.at(-1))) === '[0,255,254]', 'serialized messages');
+    remote.send(Uint8Array.of(1,10,11));
+    remote.send(Uint8Array.of(0,12,13));
+    remote.send(Uint8Array.of(0));
+    await inbound;
+    assert(JSON.stringify(incomingMessages) === '[[10,11,12,13],[]]', 'native wire reassembly');
+    stream.close();
+    return 'PASS: offer/answer, ordered reliable bootstrap, framing and native backpressure';
   };
   let timer;
   try {
@@ -74,6 +108,7 @@ if __name__ == "__main__":
             str(root / "web-client-ui/node_modules/.bin/tsc"),
             "--strict", "--target", "ES2020", "--module", "ESNext", "--outDir", output,
             str(root / "api/resources/web/js/src/webrtc.ts"),
+            str(root / "api/resources/web/js/src/webrtc-stream.ts"),
         ], check=True, cwd=root)
         Path(output, "index.html").write_text("<!doctype html><title>WebRTC test</title>")
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=output)
