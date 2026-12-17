@@ -104,7 +104,30 @@ def build_variants(worktree, scratch, sizes):
     return binaries, Path(executables[0])
 
 
-def measure(binary, client, topology, workload, scratch, host):
+def read_syscall_summary(path):
+    # With -D the tracee is our child; strace writes its summary just after
+    # the tracee exits. Wait for the complete totals row, not a partial file.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if path.exists():
+            summary = path.read_text()
+            rows = {}
+            for line in summary.splitlines():
+                fields = line.split()
+                if len(fields) in (2, 3) and fields[0].isdigit():
+                    if fields[-1] == "total":
+                        if not rows or int(fields[0]) != sum(row["calls"] for row in rows.values()):
+                            raise RuntimeError(f"incomplete strace summary:\n{summary}")
+                        return rows
+                    rows[fields[-1]] = {
+                        "calls": int(fields[0]),
+                        "errors": int(fields[1]) if len(fields) == 3 else 0,
+                    }
+        time.sleep(0.05)
+    raise RuntimeError("strace did not produce a complete syscall summary")
+
+
+def measure(binary, client, topology, workload, scratch, host, syscall_profile=False):
     port = free_port()
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         cwd = Path(directory)
@@ -114,8 +137,18 @@ def measure(binary, client, topology, workload, scratch, host):
         env = dict(os.environ, RUST_LOG="info", SINGLE_BANDWIDTH=str(single),
                    TOTAL_BANDWIDTH=str(total), MAX_RELAY_CONNECTIONS="4096")
         with (cwd / "server.log").open("w+") as log:
+            command = [str(binary), "--port", str(port), "--key", ""]
+            trace_path = cwd / "syscalls.txt"
+            if syscall_profile:
+                command = [
+                    "strace", "-D", "-f", "-c",
+                    "--summary-columns=calls,errors,name",
+                    "-e", "trace=read,readv,recvfrom,recvmsg,recvmmsg,write,writev,"
+                          "sendto,sendmsg,sendmmsg,epoll_wait,epoll_pwait,epoll_pwait2,futex",
+                    "-o", str(trace_path), *command,
+                ]
             server = subprocess.Popen(
-                [str(binary), "--port", str(port), "--key", ""],
+                command,
                 cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
             )
             succeeded = False
@@ -138,7 +171,6 @@ def measure(binary, client, topology, workload, scratch, host):
                 metrics = json.loads(lines[0])
                 metrics.update(single_mibits_s=single, total_mibits_s=total)
                 succeeded = True
-                return metrics
             except subprocess.CalledProcessError as error:
                 print(error.stdout, flush=True)
                 raise
@@ -153,6 +185,17 @@ def measure(binary, client, topology, workload, scratch, host):
                 output = log.read()
                 if output and not succeeded:
                     print(output, flush=True)
+            if syscall_profile:
+                # Trace includes setup/teardown; timing under ptrace is not
+                # performance evidence and must not be mixed with plain runs.
+                metrics = {
+                    "pairs": metrics["pairs"],
+                    "payload_bytes": metrics["payload_bytes"],
+                    "syscalls": read_syscall_summary(trace_path),
+                    "single_mibits_s": single,
+                    "total_mibits_s": total,
+                }
+            return metrics
 
 
 def main():
@@ -160,7 +203,10 @@ def main():
     parser.add_argument("--repetitions", type=int, default=10)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sizes", type=int, nargs="+", default=SIZES)
-    parser.add_argument("--bulk-confirmation", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--syscall-profile", action="store_true",
+                       help="trace server syscalls separately from performance measurements")
+    modes.add_argument("--bulk-confirmation", action="store_true",
                         help="repeat only extended bulk and default-rate bulk workloads")
     args = parser.parse_args()
     if (args.repetitions < 1 or 64 not in args.sizes or len(set(args.sizes)) != len(args.sizes)
@@ -192,12 +238,16 @@ def main():
                                        if line.startswith("model name")), None),
                     "sizes_kib": args.sizes, "repetitions": args.repetitions,
                     "bulk_confirmation": args.bulk_confirmation, "write_kib": 64,
+                    "syscall_profile": args.syscall_profile,
                     "address_mode": "local non-loopback IPv4",
                     "latency": {"interactive": "RTT", "slow": "reverse one-way",
                                 "slow_ws_to_tcp": "reverse one-way"},
                 })
                 for repetition in range(args.repetitions):
-                    if args.bulk_confirmation:
+                    if args.syscall_profile:
+                        cases = [(t, w) for t in ("ws", "mixed")
+                                 for w in ("interactive", "bulk")]
+                    elif args.bulk_confirmation:
                         cases = [(t, w) for t in ("ws", "mixed")
                                  for w in ("bulk_long", "bulk_default_rate")]
                     else:
@@ -211,7 +261,10 @@ def main():
                         for size in order:
                             print(f"CASE repetition={repetition + 1} topology={topology} "
                                   f"workload={workload} read_kib={size}", flush=True)
-                            metrics = measure(binaries[size], client, topology, workload, scratch, host)
+                            metrics = measure(
+                                binaries[size], client, topology, workload, scratch, host,
+                                syscall_profile=args.syscall_profile,
+                            )
                             metrics.update(kind="sample", repetition=repetition + 1,
                                            topology=topology, workload=workload, read_kib=size)
                             record(metrics)
