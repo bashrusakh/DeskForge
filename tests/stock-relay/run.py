@@ -30,8 +30,9 @@ def relay_established():
     return all(re.search(re.escape(ip)+r"\]?:\d+",s) for ip in ("172.31.97.10","172.31.97.11"))
 def cleanup():
     docker("rm","-f","relay-e2e-target","relay-e2e-controller",check=False)
-def run(relay):
+def run(relay, label):
     cleanup()
+    SCREEN_ERRORS.clear()
     with tempfile.TemporaryDirectory() as tmp,open(tmp+"/hbbs.log","w+") as hbbslog,open(tmp+"/hbbr.log","w+") as hbbrlog:
         env=dict(os.environ,RUST_LOG="debug",ALWAYS_USE_RELAY="Y")
         env.pop("DESKFORGE_NATIVE_STATE_FILE",None)
@@ -79,6 +80,14 @@ def run(relay):
             until(lambda:screen("relay-e2e-controller","purple"),30,"updated remote pixels after input")
             assert relay_established(),"relay disconnected during input"
             print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"desktop":"pass","remote_keyboard":"pass","updated_pixels":"pass","relay_tcp_both_legs":"pass","connect_to_pixels_s":connect_seconds,"input_to_pixels_s":time.monotonic()-input_started,"duration_s":time.monotonic()-started,"hbbs":proc_stats(hbbs.pid),"hbbr":proc_stats(hbbr.pid)}))
+        except Exception:
+            # Preserve the actual display at failure, before destroying the clients.
+            for role in ("target", "controller"):
+                name = "relay-e2e-" + role
+                p = exec_ui(name, "import -window root /tmp/failure.png")
+                if p.returncode == 0:
+                    docker("cp", name+":/tmp/failure.png", f"/tmp/stock-failure-{label}-{role}.png", check=False)
+            raise
         finally:
             print("screen diagnostics",SCREEN_ERRORS)
             for role in ("target","controller"):
@@ -100,14 +109,19 @@ def run(relay):
 docker("network","create","--internal","--subnet","172.31.97.0/24","--gateway","172.31.97.1","relay-e2e")
 try:
     failures=[]
-    for relay in ("/tmp/hbbr-base","/tmp/hbbr-head"):
-        try:
-            with capture(relay):
-                run(relay)
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            failures.append((relay,repr(e)))
+    for round_no in range(int(os.environ.get("STOCK_ROUNDS", "1"))):
+        order = ("base", "head") if round_no % 2 == 0 else ("head", "base")
+        for version in order:
+            relay = "/tmp/hbbr-" + version
+            label = f"{round_no}-{version}"
+            print(json.dumps({"test":"stock_attempt", "round":round_no, "relay":relay}), flush=True)
+            try:
+                with capture(relay):
+                    run(relay, label)
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                failures.append((label,relay,repr(e)))
     assert not failures,failures
 finally:
     cleanup()

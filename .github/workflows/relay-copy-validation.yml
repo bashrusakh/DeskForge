@@ -1,13 +1,13 @@
-name: HBBR framed browser and vectored validation
+name: HBBR final integrated comparison
 on:
   push:
-    branches: [chore/496-browser-and-vectored-validation]
+    branches: [chore/496-final-integrated-validation]
 permissions:
   contents: read
 env:
-  # Preliminary comparison at the exact #496 baseline and candidate.
-  BASE: 456aa33969fc0a3f232b04603cf90eda9f6258d9
-  HEAD: 60eda8c54618254df6ac10b69a384816842336d4
+  # Final comparison after #492 and #495; isolate only the #496 change.
+  BASE: 87c82020d0b54b720c172de3424ed44858c3fef5
+  HEAD: b2df43bf364607b079e8e88a37aff5dea0775a83
 jobs:
   compare:
     runs-on: ubuntu-26.04
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [syscalls]
+        phase: [regression, metrics, syscalls]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 50
     env:
-      BROWSER: 49e76b9ebbb2779511aa3a37f7873438a4ff5add
+      BROWSER: 87c82020d0b54b720c172de3424ed44858c3fef5
       VERSION: "1.5.5"
       SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
     steps:
@@ -122,4 +122,62 @@ jobs:
           path: |
             /tmp/browser-relay.log
             /tmp/browser-relay-evidence/
+          if-no-files-found: warn
+
+  stock:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "1.5.1"
+            sha256: b5d682ad90cb7571ecbdbf26eef58d3c4514e726a74ef6d08ce3f0b114ef0bd9
+          - version: "1.5.5"
+            sha256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build exact release revisions with identical HBBS
+        run: |
+          set -euxo pipefail
+          test "$(git diff --name-only "$BASE" "$HEAD")" = "$(printf '%s\n' libs/hbb_common/UPSTREAM.md libs/hbb_common/src/bytes_codec.rs libs/hbb_common/src/tcp.rs server/src/relay_server.rs)"
+          git worktree add --detach /tmp/base "$BASE"
+          git worktree add --detach /tmp/head "$HEAD"
+          (cd /tmp/base/server; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbs --bin hbbr)
+          cp /tmp/relay-target/release/hbbs /tmp/hbbs
+          cp /tmp/relay-target/release/hbbr /tmp/hbbr-base
+          (cd /tmp/head/server; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+          cp /tmp/relay-target/release/hbbr /tmp/hbbr-head
+          sha256sum /tmp/hbbs /tmp/hbbr-base /tmp/hbbr-head
+      - name: Install original stock release and capture tools
+        env:
+          VERSION: ${{ matrix.version }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euxo pipefail
+          if ! command -v tshark || ! command -v tcpdump; then
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark tcpdump
+          fi
+          curl -fL --retry 3 "https://github.com/rustdesk/rustdesk/releases/download/$VERSION/rustdesk-$VERSION-x86_64.deb" -o tests/stock-relay/rustdesk.deb
+          echo "$SHA256  tests/stock-relay/rustdesk.deb" | sha256sum -c
+          docker build --tag stock-rustdesk-e2e tests/stock-relay
+          docker run --rm --entrypoint /usr/bin/rustdesk stock-rustdesk-e2e --version
+      - name: Verify live stock desktop and measure server interaction
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          STOCK_ROUNDS=3 python3 -u tests/stock-relay/run.py | tee /tmp/stock-copy-$VERSION.log
+      - name: Save stock measurements and evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: stock-copy-${{ matrix.version }}
+          path: |
+            /tmp/stock-copy-${{ matrix.version }}.log
+            /tmp/stock-failure-*.png
           if-no-files-found: warn

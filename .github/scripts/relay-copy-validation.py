@@ -371,7 +371,7 @@ async def main():
             # verified TLS connections through stock nginx, with no product change.
             with tls_proxy():
                 tests=[(f"duplex_{k}",lambda pid,k=k:cases["duplex_recovery"](k,pid))
-                       for k in ("tt","tw","wt","ww","ts","st","ss")]
+                       for k in ("tt","tw","wt","ww","ts","st","ss","ss","ss")]
                 tests.extend((("slow_receiver",cases["slow_receiver"]),
                               ("ping",lambda pid:cases["websocket_control"](pid,False)),
                               ("close",lambda pid:cases["websocket_control"](pid,True)),
