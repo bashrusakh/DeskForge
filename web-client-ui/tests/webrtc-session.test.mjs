@@ -35,8 +35,9 @@ class Channel extends EventTarget {
   bufferedAmount = 0
   sent = []
   send(bytes) { this.sent.push(bytes.slice()) }
-  receive(bytes) {
+  receive(bytes, more = false) {
     const frame = new Uint8Array(bytes.length+1)
+    frame[0] = Number(more)
     frame.set(bytes,1)
     this.dispatchEvent(new MessageEvent('message', {data:frame.buffer}))
   }
@@ -188,4 +189,84 @@ test('reconnect retires WebRTC authentication without affecting the replacement'
   assert.equal(peer.closes,1)
   release()
   await second
+})
+
+test('a replaced transport cannot report errors or close its successor in the same attempt', async t => {
+  t.mock.method(globalThis.localStorage,'getItem', name => name === 'key' ? Buffer.from(f.serverKey).toString('base64') : null)
+  for (const ready of [false,true]) {
+    const a=setup(), b=setup(), events=[]
+    const c=new Connection({emit:e=>events.push(e),msgbox:(...args)=>events.push(args)})
+    c._start=async (id,attempt)=>{c._id=id; await c.connectWebRtc(a.session,f.signedPeerKey,attempt,true)}
+    const first=c.start('peer')
+    if (ready) {
+      a.channel.receive(f.firstMessage)
+      while (!events.length) await new Promise(setImmediate)
+    }
+    const second=c.connectWebRtc(b.session,f.signedPeerKey,c._attempt,false)
+    await first
+    assert.equal(c._ws,b.session)
+    assert.equal(a.peer.closes,1)
+    assert.equal(b.peer.closes,0)
+    b.channel.receive(f.firstMessage)
+    b.channel.receive(encode(chat('replacement')))
+    b.channel.receive(encode({misc:{close_reason:'done'}}))
+    await second
+    assert.deepEqual(events.slice(ready?1:0),[
+      {name:'connection_ready',payload:{secure:true,direct:false}},
+      {name:'chat_client_mode',payload:'replacement'},
+      ['error','Connection Error','done'],
+    ])
+    assert.equal(b.peer.closes,1)
+  }
+})
+
+test('orderly remote close drains complete messages; local close and faults discard them', async () => {
+  for (const ending of ['remote','local','error','partial']) {
+    const {peer,channel,session}=setup()
+    channel.receive(f.firstMessage)
+    await auth(session)
+    channel.receive(encode(chat('first')))
+    channel.receive(encode(chat('second')))
+    if (ending==='partial') channel.receive(Uint8Array.of(1),true)
+    if (ending==='local') session.close()
+    else channel.dispatchEvent(new Event(ending==='error'?'error':'close'))
+    if (ending==='remote') {
+      assert.equal((await session.next()).misc.chat_message.text,'first')
+      assert.equal((await session.next()).misc.chat_message.text,'second')
+    }
+    await assert.rejects(session.next())
+    session.close()
+    assert.equal(peer.closes,1)
+  }
+  const {channel,session}=setup()
+  channel.receive(f.firstMessage)
+  await auth(session)
+  const pending=session.next()
+  channel.receive(encode(chat('delivered')))
+  channel.dispatchEvent(new Event('close'))
+  assert.equal((await pending).misc.chat_message.text,'delivered')
+  await assert.rejects(session.next(),/channel closed/)
+})
+
+test('fragmented receive charges backing capacity, reclaims it on read and fails closed on overflow', async () => {
+  const {peer,channel,session}=setup()
+  channel.receive(f.firstMessage)
+  await auth(session)
+  const size=17*1024*1024
+  const packet=encode({clipboard:{content:new Uint8Array(size)}})
+  const deliver=()=>{
+    for(let offset=0;offset<packet.length;offset+=60000){
+      const end=Math.min(offset+60000,packet.length)
+      channel.receive(packet.subarray(offset,end),end<packet.length)
+    }
+  }
+  deliver(); deliver()
+  assert.equal(peer.closes,0)
+  assert.equal((await session.next()).clipboard.content.byteLength,size)
+  deliver()
+  assert.equal(peer.closes,0)
+  // Three logical payloads fit 64 MiB, but their doubled backing buffers do not.
+  deliver()
+  assert.equal(peer.closes,1)
+  await assert.rejects(session.next(),/queue overflow/)
 })

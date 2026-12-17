@@ -345,12 +345,12 @@ test('paired WSS queue benchmark', {skip: !process.env.DESKFORGE_WSS_BENCH_BASE}
   const root = fileURLToPath(new URL('../../',import.meta.url))
   const path = 'api/resources/web/js/src/websock.ts'
   const source = execFileSync('git',['show',base+':'+path],{cwd:root,encoding:'utf8'})
-  const input = join(root,path), out = join(dir,'base-websock.mjs')
+  const input = join(root,path), baseDir = join(dir,'base'), out = join(baseDir,'websock.mjs')
   let loaded = false
-  const build = await rolldown({input,plugins:[{
+  const build = await rolldown({input:{websock:input,crypto:fileURLToPath(new URL('../../api/resources/web/js/src/crypto.ts',import.meta.url))},plugins:[{
     name:'exact-base-websocket', load(id) {if (id === input) {loaded = true; return source}},
   }]})
-  try { await build.write({file:out,format:'esm'}) } finally {await build.close()}
+  try { await build.write({dir:baseDir,format:'esm',entryFileNames:'[name].mjs',chunkFileNames:'[name]-[hash].mjs'}) } finally {await build.close()}
   assert.ok(loaded,'exact base source was used')
   // Each sample has an independent heap, JIT warmup and identical workload.
   const worker = join(dir,'wss-bench-worker.mjs')
@@ -361,16 +361,25 @@ test('paired WSS queue benchmark', {skip: !process.env.DESKFORGE_WSS_BENCH_BASE}
     ${FakeWebSocket.toString()}
     globalThis.WebSocket = FakeWebSocket
     globalThis.window = {ArrayBuffer}
-    const [module,mode,trial] = process.argv.slice(2)
+    const [module,cryptoModule,mode,trial,scenario] = process.argv.slice(2)
     const {default:Socket} = await import(pathToFileURL(module).href)
     const ws = new Socket('wss://example.test',false)
     const opening = ws.open()
     ws._websocket.opened()
     await opening
-    ws.sendMessage({clipboard:{content:new Uint8Array(64*1024)}})
-    const large = ws._websocket.sent.pop()
-    ws.sendMessage({misc:{chat_message:{text:'control'}}})
-    const small = ws._websocket.sent.pop()
+    const {verify,genSecretKey}=await import(pathToFileURL(cryptoModule).href)
+    ${transportKey.toString()}
+    const secret=scenario==='encrypted' ? await transportKey() : undefined
+    const sender=new Socket('wss://example.test',false)
+    if(secret) sender.setSecretKey(secret)
+    const packets=[]
+    for(let n=0;n<64;n++){
+      sender.sendMessage({clipboard:{content:new Uint8Array(64*1024)}})
+      sender.sendMessage({misc:{chat_message:{text:'control'}}})
+    }
+    sender.sendMessage({misc:{chat_message:{text:'control'}}})
+    packets.push(...sender._websocket.sent)
+    sender.close()
     let bytes=0, frames=0
     const deliver = packet => {
       ws._websocket.receive(packet.slice().buffer)
@@ -378,13 +387,15 @@ test('paired WSS queue benchmark', {skip: !process.env.DESKFORGE_WSS_BENCH_BASE}
       frames++
     }
     const batch = async () => {
-      for(let i=0;i<64;i++){deliver(large);deliver(small)}
+      // Replay one valid nonce sequence per synthetic batch; encryption of fixtures is outside timing.
+      if(secret) ws.setSecretKey(secret)
+      for(let i=0;i<128;i++) deliver(packets[i])
       for(let i=0;i<64;i++){
         assert.equal((await ws.next()).clipboard.content.byteLength,64*1024)
         assert.equal((await ws.next()).misc.chat_message.text,'control')
       }
       const pending=ws.next()
-      deliver(small)
+      deliver(packets[128])
       assert.equal((await pending).misc.chat_message.text,'control')
     }
     try {
@@ -402,17 +413,19 @@ test('paired WSS queue benchmark', {skip: !process.env.DESKFORGE_WSS_BENCH_BASE}
       const elapsedMs=performance.now()-start
       const usage=process.cpuUsage(cpu)
       assert.equal(frames%129,0)
-      console.log(JSON.stringify({mode,trial:Number(trial),elapsedMs,
+      console.log(JSON.stringify({mode,scenario,trial:Number(trial),elapsedMs,
         cpuMs:(usage.user+usage.system)/1000,peakRss,peakRssGrowth:peakRss-rssStart,
         bytes,frames,mibPerSecond:bytes/1048576/(elapsedMs/1000),
         messagesPerSecond:frames/(elapsedMs/1000)}))
     } finally {ws.close()}
   `)
-  for (let trial=1;trial<=10;trial++) {
-    const variants=trial%2 ? [[out,'base'],[outfile,'candidate']] : [[outfile,'candidate'],[out,'base']]
-    for(const [module,mode] of variants) {
-      const result=execFileSync(process.execPath,['--expose-gc',worker,module,mode,String(trial)],{encoding:'utf8',timeout:60000})
-      console.log('WSS_QUEUE_METRIC '+result.trim())
+  const variants = [[out,join(baseDir,'crypto.mjs'),'base'],[outfile,join(dir,'crypto.mjs'),'candidate']]
+  for(const scenario of ['plaintext','encrypted']) {
+    for(let trial=1;trial<=10;trial++) {
+      for(const [module,cryptoModule,mode] of (trial%2 ? variants : [...variants].reverse())) {
+        const result=execFileSync(process.execPath,['--expose-gc',worker,module,cryptoModule,mode,String(trial),scenario],{encoding:'utf8',timeout:60000})
+        console.log('WSS_QUEUE_METRIC '+result.trim())
+      }
     }
   }
 })

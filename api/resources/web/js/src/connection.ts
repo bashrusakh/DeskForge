@@ -66,6 +66,7 @@ export default class Connection {
   private _quality = new QualityMonitor();
   _closed: boolean;
   _attempt: number;
+  private sessionAttempt?: number;
   //_cursors: { [name: number]: any };
 
   constructor(sink: SessionSink, share?: SharedPeer) {
@@ -107,7 +108,7 @@ export default class Connection {
       // User close() / reconnect: the pending open()/next() rejects with the
       // socket status. That is not a peer error, so no dialog and no phase
       // flip. A genuine remote close keeps the original reporting.
-      if (this._closed || attempt !== this._attempt) return;
+      if (!this.ownsAttempt(attempt) || this.sessionAttempt === attempt) return;
       this.msgbox(
         "error",
         "Connection Error",
@@ -116,7 +117,7 @@ export default class Connection {
     } finally {
       // A refused, failed or completed attempt must release its socket,
       // but never the socket installed by a newer attempt.
-      if (this.ownsAttempt(attempt)) this.close();
+      if (this.ownsAttempt(attempt) && this.sessionAttempt !== attempt) this.close();
     }
   }
 
@@ -223,34 +224,51 @@ export default class Connection {
     const uuid = rr.uuid;
     console.log(new Date() + ": Connecting to relay server: " + uri);
     const ws = new Websock(uri, false);
-    // Own the relay while it is CONNECTING, not only after it opens.
-    this._ws = ws;
-    await ws.open();
-    if (!this.ownsAttempt(attempt, ws)) return;
-    console.log(new Date() + ": Connected to relay server");
-    const request_relay = rendezvous.RequestRelay.fromPartial({
-      licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
-      uuid,
+    await this.withSession(ws, attempt, async () => {
+      await ws.open();
+      if (!this.ownsAttempt(attempt, ws)) return;
+      console.log(new Date() + ": Connected to relay server");
+      const request_relay = rendezvous.RequestRelay.fromPartial({
+        licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
+        uuid,
+      });
+      ws.sendRendezvous({ request_relay });
+      const secure = (await this.secure(pk, ws, attempt)) || false;
+      if (!this.ownsAttempt(attempt, ws)) return;
+      await this.runSession(ws, attempt, secure, false);
     });
-    ws.sendRendezvous({ request_relay });
-    const secure = (await this.secure(pk, ws, attempt)) || false;
-    if (!this.ownsAttempt(attempt, ws)) return;
-    await this.runSession(ws, attempt, secure, false);
   }
 
-  // Called by the future signaling path after it selects the WebRTC peer.
-  // Route classification comes from ICE selection, not the transport name.
+  // Called by signaling after it selects a peer; ICE determines the route.
   async connectWebRtc(ws: WebRtcSession, signedPeerKey: Uint8Array, attempt: number, direct: boolean) {
+    await this.withSession(ws, attempt, async () => {
+      const serverKey = (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK;
+      await ws.authenticate(this._id, serverKey, signedPeerKey, () => this.ownsAttempt(attempt, ws));
+      if (!this.ownsAttempt(attempt, ws)) return;
+      await this.runSession(ws, attempt, true, direct);
+    });
+  }
+
+  // Once selected, only this transport can report failure or end its session.
+  private async withSession(ws: SessionTransport, attempt: number, run: () => Promise<void>) {
     if (!this.ownsAttempt(attempt)) {
       ws.close();
       return;
     }
-    if (this._ws !== ws) this._ws?.close();
+    if (this.sessionAttempt === attempt && this._ws === ws) return;
+    const previous = this._ws;
+    this.sessionAttempt = attempt;
     this._ws = ws;
-    const serverKey = (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK;
-    await ws.authenticate(this._id, serverKey, signedPeerKey, () => this.ownsAttempt(attempt, ws));
-    if (!this.ownsAttempt(attempt, ws)) return;
-    await this.runSession(ws, attempt, true, direct);
+    try {
+      if (previous !== ws) previous?.close();
+      if (this.ownsAttempt(attempt, ws)) await run();
+    } catch (e: any) {
+      if (this.ownsAttempt(attempt, ws)) {
+        this.msgbox("error", "Connection Error", e?.type == "close" ? "Reset by the peer" : String(e));
+      }
+    } finally {
+      if (this.ownsAttempt(attempt, ws)) this.close();
+    }
   }
 
   private async runSession(ws: SessionTransport, attempt: number, secure: boolean, direct: boolean) {

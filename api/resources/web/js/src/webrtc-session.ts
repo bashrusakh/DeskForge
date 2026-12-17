@@ -1,6 +1,6 @@
 import { Message, type DeepPartial } from "./message";
 import { PacketInbox, MAX_QUEUED_BYTES } from "./packet-inbox";
-import { WebRtcStream } from "./webrtc-stream";
+import { WebRtcStream, WebRtcRemoteClose } from "./webrtc-stream";
 import { createWebRtcKeyReply } from "./webrtc-handshake";
 
 const HANDSHAKE_TIMEOUT_MS = 12_000;
@@ -9,7 +9,7 @@ export class WebRtcSession {
   private readonly inbox = new PacketInbox<Uint8Array>(
     bytes => bytes, reason => this.fail(reason), "WebRTC");
   private readonly stream: WebRtcStream;
-  private state: "new" | "authenticating" | "ready" | "closed" = "new";
+  private state: "new" | "authenticating" | "ready" | "draining" | "closed" = "new";
   private failure?: Error;
   private cancelHandshake?: (reason: Error) => void;
 
@@ -17,7 +17,7 @@ export class WebRtcSession {
   // as the channel opens. The stream owns the peer until the session closes.
   constructor(private readonly peer: RTCPeerConnection, channel: RTCDataChannel) {
     this.stream = new WebRtcStream(peer, channel, MAX_QUEUED_BYTES,
-      bytes => this.inbox.push(bytes), reason => this.fail(reason));
+      bytes => this.inbox.push(bytes), reason => this.streamEnded(reason));
     peer.addEventListener("connectionstatechange", this.connectionChanged);
   }
 
@@ -51,9 +51,12 @@ export class WebRtcSession {
   }
 
   async next(timeout = 12000): Promise<Message> {
-    if (this.state !== "ready") throw this.failure ?? new Error("WebRTC session is not authenticated");
-    const bytes = await this.inbox.next(timeout);
-    this.checkActive();
+    if (this.state !== "ready" && this.state !== "draining") {
+      throw this.failure ?? new Error("WebRTC session is not authenticated");
+    }
+    const bytes = await this.inbox.next(timeout, this.failure ? { reason: this.failure } : undefined);
+    // A local cancellation or fatal fault must discard even a resolved read.
+    if (this.isClosed()) throw this.failure;
     try {
       return Message.decode(bytes);
     } catch (error) {
@@ -67,15 +70,30 @@ export class WebRtcSession {
     if (this.state !== "ready") return;
     try {
       void this.stream.send(Message.encode(Message.fromPartial(value)).finish())
-        .catch(reason => this.fail(reason));
+        .catch(reason => { if (this.state === "ready") this.fail(reason); });
     } catch (reason) {
       this.fail(reason);
     }
   }
 
+  private isClosed(): boolean {
+    return this.state === "closed";
+  }
+
   private checkActive(isCurrent?: () => boolean) {
     if (this.failure) throw this.failure;
     if (isCurrent && !isCurrent()) throw new Error("WebRTC attempt retired");
+  }
+
+  private streamEnded(reason: Error) {
+    if (reason instanceof WebRtcRemoteClose && this.state === "ready") {
+      this.state = "draining";
+      this.failure = reason;
+      this.peer.removeEventListener("connectionstatechange", this.connectionChanged);
+      this.inbox.end(reason, false);
+    } else {
+      this.fail(reason);
+    }
   }
 
   private connectionChanged = () => {
