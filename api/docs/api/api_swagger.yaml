@@ -114,6 +114,24 @@ definitions:
       version:
         type: string
     type: object
+  api.SwitchGrantAnswer:
+    properties:
+      accepted:
+        type: boolean
+      server_time:
+        type: integer
+    type: object
+  api.SwitchGrantForm:
+    properties:
+      id:
+        type: string
+      signature:
+        type: string
+      switch_code_verifier:
+        type: string
+      timestamp:
+        type: string
+    type: object
   api.UserPayload:
     properties:
       email:
@@ -929,6 +947,30 @@ paths:
       summary: Exchange a web-client share token
       tags:
       - WEBCLIENT
+  /switch-grant:
+    post:
+      consumes:
+      - application/json
+      description: Answers {"accepted":true} on success, {"accepted":false} for an
+        unknown id, unusable key, bad signature or malformed field, and {"accepted":false,"server_time":<now>}
+        when the timestamp is outside the 300 s window. The verifier is kept in memory
+        for 10 minutes and never persisted.
+      parameters:
+      - description: Switch grant registration
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.SwitchGrantForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SwitchGrantAnswer'
+      tags:
+      - System
   /sysinfo:
     post:
       consumes:

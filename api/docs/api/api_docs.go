@@ -1143,6 +1143,39 @@ const docTemplateapi = `{
                 }
             }
         },
+        "/switch-grant": {
+            "post": {
+                "description": "Answers {\"accepted\":true} on success, {\"accepted\":false} for an unknown id, unusable key, bad signature or malformed field, and {\"accepted\":false,\"server_time\":\u003cnow\u003e} when the timestamp is outside the 300 s window. The verifier is kept in memory for 10 minutes and never persisted.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "parameters": [
+                    {
+                        "description": "Switch grant registration",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SwitchGrantForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SwitchGrantAnswer"
+                        }
+                    }
+                }
+            }
+        },
         "/sysinfo": {
             "post": {
                 "description": "Inventory fields are bounded in bytes: hostname, username and os at most 255, cpu and memory at most 128, version at most 64. Over-cap values and NUL/control characters are rejected, never truncated. The request body is limited to 64 KiB.",
@@ -1503,6 +1536,34 @@ const docTemplateapi = `{
                     "type": "string"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SwitchGrantAnswer": {
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "type": "boolean"
+                },
+                "server_time": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.SwitchGrantForm": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "signature": {
+                    "type": "string"
+                },
+                "switch_code_verifier": {
+                    "type": "string"
+                },
+                "timestamp": {
                     "type": "string"
                 }
             }
