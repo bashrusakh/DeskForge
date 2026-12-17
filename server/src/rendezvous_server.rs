@@ -2679,9 +2679,8 @@ mod tests {
             Some(rendezvous_message::Union::PunchHole(punch)) => {
                 assert_eq!(punch.webrtc_sdp_offer, offer);
                 assert_eq!(punch.nat_type.enum_value().unwrap(), NatType::SYMMETRIC);
-                assert_eq!(punch.udp_port, 52123);
+                assert_eq!((punch.udp_port, punch.upnp_port), (52123, 21118));
                 assert!(punch.force_relay);
-                assert_eq!(punch.upnp_port, 21118);
                 assert_eq!(
                     AddrMangle::decode(&punch.socket_addr_v6),
                     "[2001:db8::1]:52123".parse::<SocketAddr>().unwrap()
