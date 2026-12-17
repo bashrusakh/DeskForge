@@ -246,15 +246,17 @@ async def main():
         await assert_active_blacklist(
             "tcp", HOST6, None, "2001:0DB8:0:0:0:0:0:1", "2001:db8::1", "2001:db8::1"
         )
+        # The socket peer is IPv6; policy identity comes from the forwarded mapped IPv4.
         await assert_active_blacklist(
-            "ws", HOST, {"X-Real-IP": "::ffff:" + HOST}, HOST, "::ffff:" + HOST, "::ffff:" + HOST
+            "ws", HOST6, {"X-Real-IP": "::ffff:" + HOST}, HOST, "::ffff:" + HOST, "::ffff:" + HOST
         )
         await assert_blocklist("tcp", HOST, None, "::ffff:" + HOST, HOST, HOST)
         await assert_blocklist(
             "tcp", HOST6, None, "2001:0DB8:0:0:0:0:0:1", "2001:db8::1", "2001:db8::1"
         )
+        # The socket peer is not blocked; the forwarded client address is.
         await assert_blocklist(
-            "ws", HOST, {"X-Real-IP": "::ffff:" + HOST}, HOST, "::ffff:" + HOST, "::ffff:" + HOST
+            "ws", HOST6, {"X-Real-IP": "::ffff:" + HOST}, HOST, "::ffff:" + HOST, "::ffff:" + HOST
         )
         await assert_blocklist(
             "ws",
