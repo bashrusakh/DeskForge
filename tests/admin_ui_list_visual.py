@@ -72,6 +72,11 @@ def exercise(page, route, expected_rows, protected_first, revision, translate, l
     rows = table.locator(".el-table__body-wrapper tbody tr")
     expect(rows).to_have_count(expected_rows)
     page.wait_for_load_state("networkidle")
+    # Row count alone does not establish readiness: My Collections inserts its
+    # built-in row before the async list finishes. Wait for the real table.
+    expect(table.locator(".el-table")).to_have_attribute("aria-busy", "false")
+    require(not table.locator(".data-table__scroller").evaluate("element => element.inert"),
+            f"{label}: table is still blocked before selection")
     toolbar = section.locator(".actions-toolbar")
     count = toolbar.locator(".actions-toolbar__count strong")
     buttons = toolbar.locator("button")
@@ -107,15 +112,23 @@ def exercise(page, route, expected_rows, protected_first, revision, translate, l
                             full_page=True, animations="disabled")
 
     record("none", 0, True)
-    # Use keyboard for the first selection; subsequent selections use the
-    # actual row and header checkbox controls.
-    first.locator("input").focus()
-    page.keyboard.press("Space")
-    record("one", 1, protected_first)
-    second.click()
+    # Exercise keyboard selection on an actionable row, then the protected
+    # row independently. A real user can select either using the checkbox.
+    keyboard_row = second if protected_first else first
+    other_row = first if protected_first else second
+    keyboard_input = keyboard_row.locator("input")
+    expect(keyboard_input).to_be_enabled()
+    keyboard_input.focus()
+    expect(keyboard_input).to_be_focused()
+    keyboard_input.press("Space")
+    expect(keyboard_input).to_be_checked()
+    record("one", 1, False)
+    other_row.click()
+    expect(other_row.locator("input")).to_be_checked()
     record("two", 2, protected_first)
     if protected_first:
-        first.click()
+        other_row.click()
+        expect(other_row.locator("input")).not_to_be_checked()
         record("other-only", 1, False)
     select_all.click()
     record("all", expected_rows, protected_first)
