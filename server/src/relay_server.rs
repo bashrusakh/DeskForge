@@ -1178,16 +1178,20 @@ mod tests {
         let mut writer = with_write_stall_timeout(writer, deadline);
         let payload = vec![7u8; 320];
         let start = tokio::time::Instant::now();
-        let (sent, received) = tokio::join!(writer.write_all(&payload), async {
-            let mut received = Vec::new();
-            for _ in 0..10 {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                let mut chunk = [0; 32];
-                reader.read_exact(&mut chunk).await.unwrap();
-                received.extend_from_slice(&chunk);
-            }
-            received
-        });
+        let (sent, received) = timeout(3000, async {
+            tokio::join!(writer.write_all(&payload), async {
+                let mut received = Vec::new();
+                for _ in 0..10 {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let mut chunk = [0; 32];
+                    reader.read_exact(&mut chunk).await.unwrap();
+                    received.extend_from_slice(&chunk);
+                }
+                received
+            })
+        })
+        .await
+        .unwrap();
         sent.unwrap();
         assert_eq!(received, payload);
         assert!(start.elapsed() > deadline);
@@ -1258,6 +1262,40 @@ mod tests {
             ..Default::default()
         });
         tcp.send(&request).await.unwrap();
+        timeout(5000, async {
+            while !PEERS.lock().await.contains_key(&uuid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(slots.available_permits(), 0);
+
+        // A new unrelated UUID must be rejected, but the matching second
+        // connection below must still enter with the full session budget.
+        let mut unrelated = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let rejected = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter.clone(),
+            false,
+            handshakes.clone().try_acquire_owned().unwrap(),
+            slots.clone(),
+        ));
+        let mut unrelated_request = RendezvousMessage::new();
+        unrelated_request.set_request_relay(RequestRelay {
+            uuid: uuid::Uuid::new_v4().to_string(),
+            ..Default::default()
+        });
+        unrelated.send(&unrelated_request).await.unwrap();
+        timeout(5000, rejected).await.unwrap().unwrap().unwrap();
+        assert!(!matches!(
+            timeout(5000, unrelated.next()).await.unwrap(),
+            Some(Ok(_))
+        ));
+        assert_eq!(slots.available_permits(), 0);
 
         let ws = TcpStream::connect(addr).await.unwrap();
         let (socket, peer_addr) = listener.accept().await.unwrap();
@@ -1308,6 +1346,113 @@ mod tests {
         timeout(5000, first).await.unwrap().unwrap().unwrap();
         timeout(5000, second).await.unwrap().unwrap().unwrap();
         assert_eq!(handshakes.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn relay_stalled_socket_exits_without_retrying_partial_frame() {
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        let (client, source) = tokio::io::duplex(1024);
+        let (destination, mut receiver) = tokio::io::duplex(32);
+        let mut stream = FramedStream::from(source, addr);
+        let mut peer: Box<dyn StreamTrait> = Box::new(FramedStream::from(
+            with_write_stall_timeout(destination, Duration::from_millis(100)),
+            addr,
+        ));
+        let mut client = FramedStream::from(client, addr);
+        let task = tokio::spawn(async move {
+            relay(
+                addr,
+                &mut stream,
+                &mut peer,
+                Limiter::new(1024. * 1024. * 1024.),
+                uuid::Uuid::new_v4().to_string(),
+            )
+            .await
+        });
+        client.send_bytes(Bytes::from(vec![7; 128])).await.unwrap();
+        // Confirm that the write has started, then stop draining its bounded
+        // destination. The actual relay loop must close on a write stall.
+        let mut prefix = [0; 1];
+        timeout(1000, receiver.read_exact(&mut prefix))
+            .await
+            .unwrap()
+            .unwrap();
+        let err = timeout(2000, task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<Error>().unwrap().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
+
+    #[tokio::test]
+    async fn relay_slow_receiver_preserves_both_directions_after_drain() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        let (client, source) = tokio::io::duplex(1024);
+        let (destination, mut receiver) = tokio::io::duplex(32);
+        let mut stream = FramedStream::from(source, addr);
+        let mut peer: Box<dyn StreamTrait> = Box::new(FramedStream::from(
+            with_write_stall_timeout(destination, Duration::from_secs(2)),
+            addr,
+        ));
+        let mut client = FramedStream::from(client, addr);
+        let task = tokio::spawn(async move {
+            relay(
+                addr,
+                &mut stream,
+                &mut peer,
+                Limiter::new(1024. * 1024. * 1024.),
+                uuid::Uuid::new_v4().to_string(),
+            )
+            .await
+        });
+        let payload = Bytes::from(vec![7; 128]);
+        let mut expected = BytesMut::new();
+        BytesCodec::new()
+            .encode(payload.clone(), &mut expected)
+            .unwrap();
+        client.send_bytes(payload).await.unwrap();
+        let mut forward = vec![0; expected.len()];
+        timeout(1000, receiver.read_exact(&mut forward[..1]))
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Send reverse input while the forward frame is blocked by the
+        // receiver's small buffer. Record latency but do not encode today's
+        // head-of-line blocking as a required behavior.
+        let reverse = Bytes::from_static(b"input");
+        let mut reverse_frame = BytesMut::new();
+        BytesCodec::new()
+            .encode(reverse.clone(), &mut reverse_frame)
+            .unwrap();
+        let start = tokio::time::Instant::now();
+        receiver.write_all(&reverse_frame).await.unwrap();
+        let ((received, reverse_latency), drained) = tokio::join!(
+            async {
+                let received = client.next_timeout(5000).await.unwrap().unwrap();
+                (received, start.elapsed())
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                timeout(5000, receiver.read_exact(&mut forward[1..])).await
+            }
+        );
+        drained.unwrap().unwrap();
+        assert_eq!(received.as_ref(), reverse.as_ref());
+        assert_eq!(forward.as_slice(), expected.as_ref());
+        eprintln!(
+            "relay reverse latency with 100 ms delayed receiver: {:?}",
+            reverse_latency
+        );
+        drop(client);
+        drop(receiver);
+        timeout(5000, task).await.unwrap().unwrap().unwrap();
     }
 
     #[test]
