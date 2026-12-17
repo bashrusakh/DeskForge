@@ -138,9 +138,8 @@ export class CanvasFrameSink implements FrameSink {
       // Keep the library's availability check (including its stripe-texture
       // compatibility detection) and its original context attributes.
       if (!YUVCanvas.WebGLFrameSink.isAvailable()) return;
-      this.yuvCanvas = YUVCanvas.attach(this.legacyCanvas, { webGL: true });
-      this.gl = (this.legacyCanvas.getContext("webgl") ||
-        this.legacyCanvas.getContext("experimental-webgl")) as WebGLRenderingContext ?? undefined;
+      this.gl = YUVCanvas.WebGLFrameSink.contextForCanvas(this.legacyCanvas) ?? undefined;
+      if (this.gl) this.yuvCanvas = YUVCanvas.attach(this.legacyCanvas, { webGL: true });
     } catch (e) {
       console.warn("[DeskForge] YUVCanvas WebGL attach failed; falling back to yuv.js", e);
       this.releaseWebGL();

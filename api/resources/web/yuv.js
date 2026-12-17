@@ -34,7 +34,8 @@ function I420ToARGB(yb) {
   var w = yb.format.width;
   var h = yb.format.height;
   n = w * h * 4;
-  if (outPtrLen != n) {
+  const newOutput = outPtrLen !== n;
+  if (newOutput) {
     if (outPtr) free(outPtr);
     outPtrLen = n;
     outPtr = malloc(n);
@@ -44,7 +45,7 @@ function I420ToARGB(yb) {
   HEAPU8.set(yb.y.bytes, yPtr);
   HEAPU8.set(yb.u.bytes, uPtr);
   HEAPU8.set(yb.v.bytes, vPtr);
-  HEAPU8.fill(255, outPtr, outPtr + n);
+  if (newOutput) HEAPU8.fill(255, outPtr, outPtr + n);
   // var res = wasmExports.I420ToARGB(yPtr, yb.y.stride, uPtr, yb.u.stride, vPtr, yb.v.stride, outPtr, w * 4, w, h);
   // var res = wasmExports.AVX_YUV_to_ARGB(outPtr, yPtr, yb.y.stride, uPtr, yb.u.stride, vPtr, yb.v.stride, w, h);
   var res = wasmExports.yuv420_rgb24_std(w, h, yPtr, uPtr, vPtr, yb.y.stride, yb.v.stride, outPtr, w * 4, 1);

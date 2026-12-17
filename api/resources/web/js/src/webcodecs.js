@@ -358,6 +358,7 @@ async function extract(codec, st, frame) {
         decoded = 0;
         return;
       } catch (e) {
+        if (!current()) return;
         bitmap = false;
       } finally {
         if (image) image.close();

@@ -666,7 +666,7 @@ function loadCanvasSink(withWebGL = false) {
     Worker: FakeWorker, ImageData: FakeImageData,
     console: { warn() {} },
     YUVCanvas: withWebGL ? {
-      WebGLFrameSink: { isAvailable: () => true },
+      WebGLFrameSink: { isAvailable: () => true, contextForCanvas: () => gl },
       attach: canvas => {
         assert.equal(canvas, legacyCanvas);
         return { drawFrame: frame => yuvDraws.push(frame) };

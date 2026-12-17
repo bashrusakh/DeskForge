@@ -103,4 +103,14 @@ test('the yuv worker recreates its heap view after malloc grows memory', async (
   } });
   assert.equal(posted[0][0], 123);
   assert.equal(posted[0][3], 255);
+  const pages = memory.buffer.byteLength;
+  listeners.message({ data: {
+    y: { bytes: new Uint8Array([10, 11, 12, 13]), stride: 2 },
+    u: { bytes: new Uint8Array([20]), stride: 1 },
+    v: { bytes: new Uint8Array([30]), stride: 1 },
+    format: { width: 2, height: 2 },
+  } });
+  assert.equal(memory.buffer.byteLength, pages); // same-size frames reuse buffers
+  assert.equal(posted[1][0], 123);
+  assert.equal(posted[1][3], 255);
 });
