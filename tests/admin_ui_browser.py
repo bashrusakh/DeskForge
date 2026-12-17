@@ -72,10 +72,6 @@ def wait_pending_count(page, pending, count, message):
     require(len(pending) == count, message)
 
 
-def require_dialog_focus(dialog, message):
-    require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"), message)
-
-
 def require_localized_message_box(page, message_box, *, title, message, buttons, close_label, lang):
     expect(message_box).to_be_visible()
     wrapper = page.locator(".el-overlay-message-box:visible")
@@ -1087,11 +1083,7 @@ def verify_server_commands(browser):
             hint.focus()
             expect(popup).to_be_visible()
             expect(popup).to_contain_text(alias)
-            expect(hint).to_have_attribute("aria-describedby", re.compile(r"^el-id-"))
-            require(hint.evaluate("""el => {
-                const popup = document.getElementById(el.getAttribute('aria-describedby'))
-                return !!popup && popup.classList.contains('info-hint-popper') && popup.getClientRects().length > 0
-            }"""), f"{title}: accessible description does not reference its visible tooltip")
+            expect(hint).to_have_attribute("aria-describedby", popup.get_attribute("id"))
             page.keyboard.press("Escape")
             expect(popup).to_have_count(0)
             expect(hint).to_be_focused()
@@ -1104,54 +1096,32 @@ def verify_server_commands(browser):
         require(abs(usage.bounding_box()["width"] - policies_width) <= 2,
                 f"Usage panel is not full width: {usage.bounding_box()['width']} vs {policies_width}")
 
-        refresh = blocked.get_by_role("button", name="Refresh")
-        add = blocked.get_by_role("button", name="Add", exact=True)
-        bulk_delete = blocked.get_by_role("button", name="Delete", exact=True)
-        clear = blocked.get_by_role("button", name="Clear list")
-        refresh.scroll_into_view_if_needed()
-        button_before = refresh.bounding_box()
-        hold.append("blocklist")
-        refresh.focus()
-        page.keyboard.press("Enter")
-        expect(refresh).to_be_disabled()
-        wait_pending()
-        require_stable_geometry(button_before, refresh.bounding_box(), "blocklist refresh button")
-        for control in (refresh, add, bulk_delete, clear,
-                        blocked.get_by_role("button", name="Delete: 192.0.2.10", exact=True)):
-            expect(control).to_be_disabled()
-        release("\n".join(entries["blocklist"]))
-        expect(refresh).to_be_enabled()
-        expect(add).to_be_enabled()
-        expect(clear).to_be_enabled()
-        expect(refresh).to_be_focused()
-
-        limited_refresh = limited.get_by_role("button", name="Refresh")
-        limited_add = limited.get_by_role("button", name="Add", exact=True)
-        limited_refresh.scroll_into_view_if_needed()
-        button_before = limited_refresh.bounding_box()
-        hold.append("blacklist")
-        limited_refresh.focus()
-        page.keyboard.press("Enter")
-        expect(limited_refresh).to_be_disabled()
-        wait_pending()
-        require_stable_geometry(button_before, limited_refresh.bounding_box(), "blacklist refresh button")
-        expect(limited_add).to_be_disabled()
-        release("\n".join(entries["blacklist"]))
-        expect(limited_add).to_be_enabled()
-        expect(limited_refresh).to_be_focused()
-
-        usage_refresh = usage.get_by_role("button", name="Refresh")
-        usage_refresh.scroll_into_view_if_needed()
-        button_before = usage_refresh.bounding_box()
-        hold.append("u")
-        usage_refresh.focus()
-        page.keyboard.press("Enter")
-        expect(usage_refresh).to_be_disabled()
-        wait_pending()
-        require_stable_geometry(button_before, usage_refresh.bounding_box(), "u refresh button")
-        release("192.0.2.10 1 2 3 4 5")
-        expect(usage_refresh).to_be_enabled()
-        expect(usage_refresh).to_be_focused()
+        for panel, command, response in (
+            (blocked, "blocklist", "\n".join(entries["blocklist"])),
+            (limited, "blacklist", "\n".join(entries["blacklist"])),
+            (usage, "u", "192.0.2.10 1 2 3 4 5"),
+        ):
+            refresh = panel.get_by_role("button", name="Refresh")
+            refresh.scroll_into_view_if_needed()
+            button_before = refresh.bounding_box()
+            hold.append(command)
+            refresh.focus()
+            page.keyboard.press("Enter")
+            expect(refresh).to_be_disabled()
+            wait_pending()
+            require_stable_geometry(button_before, refresh.bounding_box(), f"{command} refresh button")
+            if command in entries:
+                for control in (panel.get_by_role("button", name="Add", exact=True),
+                                panel.get_by_role("button", name="Delete", exact=True),
+                                panel.get_by_role("button", name="Clear list"),
+                                panel.get_by_role("button", name="Delete: " + entries[command][0], exact=True)):
+                    expect(control).to_be_disabled()
+            release(response)
+            expect(refresh).to_be_enabled()
+            if command in entries:
+                expect(panel.get_by_role("button", name="Add", exact=True)).to_be_enabled()
+                expect(panel.get_by_role("button", name="Clear list")).to_be_enabled()
+            expect(refresh).to_be_focused()
 
         relay_panel = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Relay servers"))
         relay_input = relay_panel.get_by_role("textbox", name="Relay servers")
@@ -1236,209 +1206,138 @@ def verify_server_commands(browser):
         expect(always_save).to_be_disabled()
         expect(always_switch).to_be_focused()
 
-        clear.focus()
-        page.keyboard.press("Enter")
-        clear_dialog = page.get_by_role("dialog", name="Clear list")
-        expect(clear_dialog).to_be_visible()
-        expect(clear_dialog).to_contain_text("Remove every entry from Blocked IPs?")
-        clear_dialog.get_by_role("button", name="Cancel").click()
-        require(not writes, "cancel sent a destructive command")
-        add.click()
-        dialog = page.get_by_role("dialog", name="Add: Blocked IPs")
-        expect(dialog).to_be_visible()
-        dialog.get_by_role("textbox").fill("192.0.2.12|192.0.2.13")
-        dialog.get_by_role("button", name="Confirm").click()
-        expect(blocked.locator(".command-ip-list li")).to_have_count(4)
-        require(writes[-1]["option"] == "192.0.2.12|192.0.2.13", "multi-IP payload changed")
-        row_delete = blocked.get_by_role("button", name="Delete: 192.0.2.12", exact=True)
-        row_delete.focus()
-        page.keyboard.press("Enter")
-        dialog = page.get_by_role("dialog")
-        expect(dialog.get_by_role("textbox", name="IP")).to_have_value("192.0.2.12")
-        dialog.get_by_role("button", name="Confirm").click()
-        expect(blocked.locator(".command-ip-list li")).to_have_count(3)
-        require(writes[-1]["option"] == "192.0.2.12", "row deletion changed payload")
-        expect(refresh).to_be_focused()
+        for panel, command, title, first, second, failed_ip in (
+            (blocked, "blocklist", "Blocked IPs", "192.0.2.12", "192.0.2.13", "192.0.2.20"),
+            (limited, "blacklist", "Speed-limited IPs", "203.0.113.9", "203.0.113.10", "203.0.113.11"),
+        ):
+            refresh = panel.get_by_role("button", name="Refresh")
+            add = panel.get_by_role("button", name="Add", exact=True)
+            clear = panel.get_by_role("button", name="Clear list")
+            rows = panel.locator(".command-ip-list li")
+            initial_count = len(entries[command])
 
-        add.click()
-        dialog = page.get_by_role("dialog", name="Add: Blocked IPs")
-        expect(dialog).to_be_visible()
-        dialog.get_by_role("textbox").fill("192.0.2.20")
-        hold.append("blocklist-add")
-        dialog.get_by_role("button", name="Confirm").click()
-        expect(dialog).to_be_visible()
-        wait_pending()
-        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
-                "dialog lost focus to body while busy")
-        page.keyboard.press("Tab")
-        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
-                "Tab escaped a busy dialog")
-        page.keyboard.press("Shift+Tab")
-        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
-                "Shift+Tab escaped a busy dialog")
-        fail_pending("Write failed")
-        expect(dialog).to_be_visible()
-        expect(dialog.get_by_role("textbox", name="IP")).to_be_focused()
-        expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
-        page.wait_for_timeout(50)
-        require(page.locator(".el-message--error").filter(has_text="Write failed").count() == 0,
-                "blocklist write failure leaked the raw server message into a toast")
-        page.keyboard.press("Tab")
-        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
-                "Tab escaped a dialog after failure")
-        page.keyboard.press("Shift+Tab")
-        require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
-                "Shift+Tab escaped a dialog after failure")
-        dialog.get_by_role("button", name="Cancel").click()
-        expect(dialog).not_to_be_visible()
-        expect(add).to_be_focused()
+            add.click()
+            dialog = page.get_by_role("dialog", name="Add: " + title)
+            expect(dialog).to_be_visible()
+            writes_before = len(writes)
+            for value in ("", "  all  "):
+                dialog.get_by_role("textbox").fill(value)
+                dialog.get_by_role("button", name="Confirm").click()
+                expect(page.locator(".el-message--warning").filter(has_text="Enter IP addresses").last).to_be_visible()
+                require(len(writes) == writes_before, f"{command}: invalid input sent a command")
+            dialog.get_by_role("button", name="Cancel").click()
+            expect(dialog).not_to_be_visible()
+            expect(add).to_be_focused()
 
-        row_delete = blocked.get_by_role("button", name="Delete: 192.0.2.10", exact=True)
-        row_delete.focus()
-        page.keyboard.press("Enter")
-        delete_dialog = page.get_by_role("dialog", name="Delete: Blocked IPs")
-        expect(delete_dialog).to_be_visible()
-        hold.append("blocklist-remove")
-        delete_dialog.get_by_role("button", name="Confirm").click()
-        wait_pending()
-        require(delete_dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
-                "row delete dialog lost focus while busy")
-        page.keyboard.press("Tab")
-        require(delete_dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
-                "Tab escaped a busy row delete dialog")
-        fail_pending("Remove failed")
-        expect(delete_dialog).to_be_visible()
-        expect(delete_dialog.get_by_role("textbox", name="IP")).to_be_focused()
-        expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
-        page.wait_for_timeout(50)
-        require(page.locator(".el-message--error").filter(has_text="Remove failed").count() == 0,
-                "blocklist delete failure leaked the raw server message into a toast")
-        delete_dialog.get_by_role("button", name="Cancel").click()
-        expect(delete_dialog).not_to_be_visible()
-        expect(row_delete).to_be_focused()
-        fail_reads[0] = True
-        refresh.focus()
-        page.keyboard.press("Enter")
-        expect(blocked.get_by_role("alert")).to_contain_text("Refresh failed")
-        require(page.locator(".el-message--error").filter(has_text="Read failed").count() == 0,
-                "blocklist refresh failure duplicated its inline alert with an interceptor toast")
-        expect(blocked.locator(".command-ip-list li")).to_have_count(3)
-        expect(clear).to_be_disabled()
-        expect(refresh).to_be_focused()
-        fail_reads[0] = False
-        refresh.focus()
-        page.keyboard.press("Enter")
-        expect(clear).to_be_enabled()
-        clear.focus()
-        page.keyboard.press("Enter")
-        clear_dialog = page.get_by_role("dialog", name="Clear list")
-        expect(clear_dialog).to_be_visible()
-        expect(clear_dialog).to_contain_text("Remove every entry from Blocked IPs?")
-        clear_dialog.get_by_role("button", name="Clear list").click()
-        expect(blocked.get_by_text("No entries", exact=True)).to_be_visible()
-        require(writes[-1]["option"] == "all", "clear payload changed")
-        expect(clear).to_be_disabled()
-        expect(refresh).to_be_focused()
+            add.click()
+            expect(dialog).to_be_visible()
+            option = first + "|" + second
+            dialog.get_by_role("textbox").fill(option)
+            dialog.get_by_role("button", name="Confirm").click()
+            expect(rows).to_have_count(initial_count + 2)
+            require(writes[-1]["cmd"] == command + "-add" and writes[-1]["option"] == option,
+                    f"{command}: add payload changed")
 
-        # Speed-limited IP list parity: validation, add/delete, failure, stale read and clear.
-        writes_before = len(writes)
-        limited_add.click()
-        limited_dialog = page.get_by_role("dialog", name="Add: Speed-limited IPs")
-        expect(limited_dialog).to_be_visible()
-        limited_dialog.get_by_role("button", name="Confirm").click()
-        expect(page.locator(".el-message--warning").filter(has_text="Enter IP addresses")).to_be_visible()
-        require(len(writes) == writes_before, "empty blacklist input sent a command")
-        limited_dialog.get_by_role("textbox").fill("  all  ")
-        limited_dialog.get_by_role("button", name="Confirm").click()
-        page.wait_for_timeout(50)
-        expect(page.locator(".el-message--warning").filter(has_text="Enter IP addresses").last).to_be_visible()
-        require(len(writes) == writes_before, "all sentinel blacklist input sent a command")
-        limited_dialog.get_by_role("button", name="Cancel").click()
-        expect(limited_dialog).not_to_be_visible()
-        expect(limited_add).to_be_focused()
+            row_delete = panel.get_by_role("button", name="Delete: " + first, exact=True)
+            row_delete.focus()
+            page.keyboard.press("Enter")
+            delete_dialog = page.get_by_role("dialog", name="Delete: " + title)
+            expect(delete_dialog).to_be_visible()
+            expect(delete_dialog.get_by_role("textbox", name="IP")).to_have_value(first)
+            delete_dialog.get_by_role("button", name="Confirm").click()
+            expect(rows).to_have_count(initial_count + 1)
+            require(writes[-1]["cmd"] == command + "-remove" and writes[-1]["option"] == first,
+                    f"{command}: row deletion payload changed")
+            expect(refresh).to_be_focused()
 
-        limited_add.click()
-        limited_dialog = page.get_by_role("dialog", name="Add: Speed-limited IPs")
-        expect(limited_dialog).to_be_visible()
-        limited_dialog.get_by_role("textbox").fill("203.0.113.9|203.0.113.10")
-        limited_dialog.get_by_role("button", name="Confirm").click()
-        expect(limited.locator(".command-ip-list li")).to_have_count(3)
-        require(writes[-1]["cmd"] == "blacklist-add" and writes[-1]["option"] == "203.0.113.9|203.0.113.10",
-                "blacklist add payload changed")
+            expect(page.locator(".el-message--error")).to_have_count(0, timeout=5000)
+            add.click()
+            expect(dialog).to_be_visible()
+            dialog.get_by_role("textbox").fill(failed_ip)
+            hold.append(command + "-add")
+            dialog.get_by_role("button", name="Confirm").click()
+            expect(dialog).to_be_visible()
+            wait_pending()
+            require_focus_within(dialog, f"{command}: dialog lost focus while busy")
+            for key in ("Tab", "Shift+Tab"):
+                page.keyboard.press(key)
+                require_focus_within(dialog, f"{command}: {key} escaped a busy dialog")
+            fail_pending("Write failed")
+            expect(dialog).to_be_visible()
+            expect(dialog.get_by_role("textbox", name="IP")).to_have_value(failed_ip)
+            expect(dialog.get_by_role("textbox", name="IP")).to_be_focused()
+            errors = page.locator(".el-message--error")
+            expect(errors.filter(has_text="Operation failed")).to_be_visible()
+            page.wait_for_timeout(50)
+            require(errors.locator(".el-message__content").all_inner_texts() == ["Operation failed"],
+                    f"{command}: write failure did not show one localized error")
+            require(page.locator(".el-message").filter(has_text="Write failed").count() == 0,
+                    f"{command}: write failure leaked the raw message")
+            for key in ("Tab", "Shift+Tab"):
+                page.keyboard.press(key)
+                require_focus_within(dialog, f"{command}: {key} escaped the dialog after failure")
+            dialog.get_by_role("button", name="Cancel").click()
+            expect(dialog).not_to_be_visible()
+            expect(add).to_be_focused()
+            expect(rows).to_have_count(initial_count + 1)
 
-        limited_row_delete = limited.get_by_role("button", name="Delete: 203.0.113.9", exact=True)
-        limited_row_delete.focus()
-        page.keyboard.press("Enter")
-        delete_dialog = page.get_by_role("dialog", name="Delete: Speed-limited IPs")
-        expect(delete_dialog).to_be_visible()
-        expect(delete_dialog.get_by_role("textbox", name="IP")).to_have_value("203.0.113.9")
-        delete_dialog.get_by_role("button", name="Confirm").click()
-        expect(limited.locator(".command-ip-list li")).to_have_count(2)
-        require(writes[-1]["cmd"] == "blacklist-remove" and writes[-1]["option"] == "203.0.113.9",
-                "blacklist delete payload changed")
-        expect(limited_refresh).to_be_focused()
+            row_delete = panel.get_by_role("button", name="Delete: " + entries[command][0], exact=True)
+            row_delete.focus()
+            page.keyboard.press("Enter")
+            expect(delete_dialog).to_be_visible()
+            hold.append(command + "-remove")
+            delete_dialog.get_by_role("button", name="Confirm").click()
+            wait_pending()
+            require_focus_within(delete_dialog, f"{command}: row delete dialog lost focus while busy")
+            page.keyboard.press("Tab")
+            require_focus_within(delete_dialog, f"{command}: Tab escaped a busy row delete dialog")
+            fail_pending("Remove failed")
+            expect(delete_dialog).to_be_visible()
+            expect(delete_dialog.get_by_role("textbox", name="IP")).to_be_focused()
+            expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
+            page.wait_for_timeout(50)
+            require(page.locator(".el-message--error").filter(has_text="Remove failed").count() == 0,
+                    f"{command}: delete failure leaked the raw message")
+            delete_dialog.get_by_role("button", name="Cancel").click()
+            expect(delete_dialog).not_to_be_visible()
+            expect(row_delete).to_be_focused()
 
-        expect(page.locator(".el-message--error")).to_have_count(0, timeout=5000)
-        limited_add.click()
-        limited_dialog = page.get_by_role("dialog", name="Add: Speed-limited IPs")
-        expect(limited_dialog).to_be_visible()
-        limited_dialog.get_by_role("textbox").fill("203.0.113.11")
-        hold.append("blacklist-add")
-        limited_dialog.get_by_role("button", name="Confirm").click()
-        expect(limited_dialog).to_be_visible()
-        wait_pending()
-        fail_pending("Write failed")
-        expect(limited_dialog).to_be_visible()
-        expect(limited_dialog.get_by_role("textbox", name="IP")).to_have_value("203.0.113.11")
-        limited_errors = page.locator(".el-message--error")
-        expect(limited_errors.filter(has_text="Operation failed")).to_be_visible()
-        page.wait_for_timeout(50)
-        require(limited_errors.count() == 1,
-                f"blacklist write failure showed {limited_errors.count()} error toasts instead of one")
-        require(limited_errors.locator(".el-message__content").all_inner_texts() == ["Operation failed"],
-                "blacklist write failure did not show only the localized error toast")
-        require(page.locator(".el-message").filter(has_text="Write failed").count() == 0,
-                "blacklist write failure leaked the raw server message into a toast")
-        limited_dialog.get_by_role("button", name="Cancel").click()
-        expect(limited_dialog).not_to_be_visible()
-        expect(limited.locator(".command-ip-list li")).to_have_count(2)
+            fail_reads[0] = True
+            refresh.focus()
+            page.keyboard.press("Enter")
+            expect(panel.get_by_role("alert")).to_contain_text("Refresh failed; showing the last loaded list.")
+            require(page.locator(".el-message").filter(has_text="Read failed").count() == 0,
+                    f"{command}: refresh failure duplicated its inline alert")
+            expect(rows).to_have_count(initial_count + 1)
+            expect(add).to_be_disabled()
+            expect(clear).to_be_disabled()
+            expect(refresh).to_be_focused()
+            fail_reads[0] = False
+            refresh.focus()
+            page.keyboard.press("Enter")
+            expect(add).to_be_enabled()
+            expect(clear).to_be_enabled()
+            expect(rows).to_have_count(initial_count + 1)
 
-        fail_reads[0] = True
-        limited_refresh.focus()
-        page.keyboard.press("Enter")
-        expect(limited.get_by_role("alert")).to_contain_text("Refresh failed; showing the last loaded list.")
-        require(page.locator(".el-message").filter(has_text="Read failed").count() == 0,
-                "blacklist refresh failure duplicated its inline alert with an interceptor toast")
-        expect(limited.locator(".command-ip-list li")).to_have_count(2)
-        expect(limited_add).to_be_disabled()
-        expect(limited_refresh).to_be_focused()
-        fail_reads[0] = False
-        limited_refresh.focus()
-        page.keyboard.press("Enter")
-        expect(limited_add).to_be_enabled()
-        expect(limited.locator(".command-ip-list li")).to_have_count(2)
-
-        writes_before = len(writes)
-        limited_clear = limited.get_by_role("button", name="Clear list")
-        limited_clear.focus()
-        page.keyboard.press("Enter")
-        limited_clear_dialog = page.get_by_role("dialog", name="Clear list")
-        expect(limited_clear_dialog).to_be_visible()
-        expect(limited_clear_dialog).to_contain_text("Remove every entry from Speed-limited IPs?")
-        limited_clear_dialog.get_by_role("button", name="Cancel").click()
-        expect(limited_clear_dialog).not_to_be_visible()
-        require(len(writes) == writes_before, "blacklist clear cancel sent a destructive command")
-        expect(limited.locator(".command-ip-list li")).to_have_count(2)
-        limited_clear.focus()
-        page.keyboard.press("Enter")
-        limited_clear_dialog = page.get_by_role("dialog", name="Clear list")
-        expect(limited_clear_dialog).to_contain_text("Remove every entry from Speed-limited IPs?")
-        limited_clear_dialog.get_by_role("button", name="Clear list").click()
-        expect(limited.get_by_text("No entries", exact=True)).to_be_visible()
-        require(writes[-1]["cmd"] == "blacklist-remove" and writes[-1]["option"] == "all",
-                "blacklist clear payload changed")
-        expect(limited_clear).to_be_disabled()
-        expect(limited_refresh).to_be_focused()
+            writes_before = len(writes)
+            clear.focus()
+            page.keyboard.press("Enter")
+            clear_dialog = page.get_by_role("dialog", name="Clear list")
+            expect(clear_dialog).to_be_visible()
+            expect(clear_dialog).to_contain_text(f"Remove every entry from {title}?")
+            clear_dialog.get_by_role("button", name="Cancel").click()
+            expect(clear_dialog).not_to_be_visible()
+            require(len(writes) == writes_before, f"{command}: clear cancel sent a destructive command")
+            expect(rows).to_have_count(initial_count + 1)
+            clear.focus()
+            page.keyboard.press("Enter")
+            expect(clear_dialog).to_contain_text(f"Remove every entry from {title}?")
+            clear_dialog.get_by_role("button", name="Clear list").click()
+            expect(panel.get_by_text("No entries", exact=True)).to_be_visible()
+            require(writes[-1]["cmd"] == command + "-remove" and writes[-1]["option"] == "all",
+                    f"{command}: clear payload changed")
+            expect(clear).to_be_disabled()
+            expect(refresh).to_be_focused()
 
         controls.get_by_role("tab", name="Advanced").click()
         expect(controls.get_by_text("Command catalog", exact=True)).to_be_visible()
@@ -1449,7 +1348,7 @@ def verify_server_commands(browser):
 
 
 def verify_usage_states(browser):
-    state = {"fail": True, "data": "192.0.2.10 1 2 3 4 5", "available": True}
+    state = {"fail": True, "data": "192.0.2.10 1 2 3 4 5", "available": True, "reads": 0}
 
     def commands_api(route):
         payload = route.request.post_data_json
@@ -1463,6 +1362,7 @@ def verify_usage_states(browser):
         elif cmd == "ml":
             data = "MUST_LOGIN: false"
         elif cmd == "u":
+            state["reads"] += 1
             if state["fail"]:
                 route.fulfill(json={"code": 101, "message": "Usage failed"})
                 return
@@ -1519,12 +1419,23 @@ def verify_usage_states(browser):
         controls.get_by_role("button", name="Check availability").click()
         expect(usage.locator(".usage-table-view")).to_be_visible()
         expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
-        expect(usage.locator(".usage-record-view")).not_to_be_visible()
-        expect(usage.locator(".usage-records")).not_to_be_visible()
+        expect(usage.locator(".usage-record-view")).to_have_count(0)
+        reads = state["reads"]
+        try:
+            usage.evaluate("el => el.style.width = '785px'")
+            expect(usage.locator(".usage-record-view")).to_be_visible()
+            expect(usage.locator(".usage-table-view")).to_have_count(0)
+            expect(usage.locator(".usage-record dd").first).to_have_text("192.0.2.10")
+            usage.evaluate("el => el.style.width = '786px'")
+            expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
+            expect(usage.locator(".usage-record-view")).to_have_count(0)
+        finally:
+            usage.evaluate("el => el.style.removeProperty('width')")
+        require(state["reads"] == reads, "usage container resize refetched data")
         original_viewport = page.viewport_size
         try:
             page.set_viewport_size({"width": 390, "height": 844})
-            expect(usage.locator(".usage-table-view")).not_to_be_visible()
+            expect(usage.locator(".usage-table-view")).to_have_count(0)
             expect(usage.locator(".usage-record-view")).to_be_visible()
             records = usage.locator(".usage-records")
             expect(records).to_be_visible()
@@ -1540,6 +1451,19 @@ def verify_usage_states(browser):
             require(usage.evaluate("el => el.scrollWidth - el.clientWidth") <= 1,
                     "usage narrow layout overflowed the usage panel")
             save_browser_screenshot(page, "usage-records-390x844-en-light", full_page=True)
+            require(state["reads"] == reads, "usage viewport resize refetched data")
+            state["data"] = "\n".join(f"192.0.2.{i} 1 2 3 4 5" for i in range(1, 101))
+            usage.get_by_role("button", name="Refresh").click()
+            expect(records.locator(".usage-record")).to_have_count(100)
+            expect(usage.locator(".usage-table-view")).to_have_count(0)
+            reads = state["reads"]
+            page.set_viewport_size(original_viewport)
+            expect(usage.locator(".usage-table-view .el-table__body tbody tr")).to_have_count(100)
+            expect(usage.locator(".usage-record-view")).to_have_count(0)
+            require(state["reads"] == reads, "usage resize with populated data refetched data")
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(records.locator(".usage-record")).to_have_count(100)
+            expect(usage.locator(".usage-table-view")).to_have_count(0)
             state["data"] = ""
             usage.get_by_role("button", name="Refresh").click()
             expect(usage.get_by_text("No records", exact=True)).to_have_count(1)
@@ -1737,6 +1661,19 @@ def verify_public_key_fallback(browser):
     print("PASS settings public key fallback hidden during load and retained on failed load", flush=True)
 
 
+def command_responses():
+    return {
+        "h": "must-login\nalways-use-relay",
+        "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
+        "rs": "",
+        "aur": "ALWAYS_USE_RELAY: false",
+        "ml": "MUST_LOGIN: false",
+        "u": "192.0.2.10 1 2 3 4 5",
+        "blocklist": "",
+        "blacklist": "",
+    }
+
+
 def verify_command_error_feedback(browser):
     expected = {"en": "Operation failed", "ru": "Операция не выполнена", "zh-CN": "操作失败"}
     for lang, message in expected.items():
@@ -1749,15 +1686,7 @@ def verify_command_error_feedback(browser):
                 if cmd == "rs":
                     route.fulfill(json={"code": 101, "message": "Save failed"})
                     return
-                values = {
-                    "h": "must-login\nalways-use-relay",
-                    "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
-                    "aur": "ALWAYS_USE_RELAY: false",
-                    "ml": "MUST_LOGIN: false",
-                    "u": "192.0.2.10 1 2 3 4 5",
-                    "blocklist": "",
-                    "blacklist": "",
-                }
+                values = command_responses()
                 route.fulfill(json={"code": 0, "data": values[cmd]})
 
             context.route("**/api/admin/**", mock_sidebar_api)
@@ -1856,10 +1785,10 @@ def verify_app_dialog_consumer(browser):
         page.keyboard.press("Enter")
         expect(confirm).to_be_disabled()
         wait_pending(page, pending, "group create request was not held")
-        require_dialog_focus(dialog, "async group dialog lost focus to body while busy")
+        require_focus_within(dialog, "async group dialog lost focus to body while busy")
         for key in ("Tab", "Shift+Tab"):
             page.keyboard.press(key)
-            require_dialog_focus(dialog, f"{key} escaped a busy group dialog")
+            require_focus_within(dialog, f"{key} escaped a busy group dialog")
         page.keyboard.press("Escape")
         expect(dialog).to_be_visible()
         pending.pop().fulfill(json={"code": 101, "message": "Create failed"})
@@ -1867,7 +1796,7 @@ def verify_app_dialog_consumer(browser):
         expect(name).to_be_focused()
         for key in ("Tab", "Shift+Tab"):
             page.keyboard.press(key)
-            require_dialog_focus(dialog, f"{key} escaped a group dialog after failure")
+            require_focus_within(dialog, f"{key} escaped a group dialog after failure")
         dialog.get_by_role("button", name="Cancel").click()
         expect(dialog).not_to_be_visible()
         expect(create_button).to_be_focused()
@@ -1949,16 +1878,7 @@ def verify_catalog(browser):
                     return
                 route.fulfill(json={"code": 0, "data": "result line 1\nresult line 2"})
                 return
-            values = {
-                "h": "must-login\nalways-use-relay",
-                "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
-                "rs": "",
-                "aur": "ALWAYS_USE_RELAY: false",
-                "ml": "MUST_LOGIN: false",
-                "u": "192.0.2.10 1 2 3 4 5",
-                "blocklist": "",
-                "blacklist": "",
-            }
+            values = command_responses()
             route.fulfill(json={"code": 0, "data": values[cmd]})
             return
         mock_sidebar_api(route)
@@ -3220,16 +3140,7 @@ def verify_design_system(browser):
     def send_api(route):
         payload = route.request.post_data_json
         cmd = payload["cmd"]
-        values = {
-            "h": "must-login\nalways-use-relay",
-            "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
-            "rs": "",
-            "aur": "ALWAYS_USE_RELAY: false",
-            "ml": "MUST_LOGIN: false",
-            "u": "192.0.2.10 1 2 3 4 5",
-            "blocklist": "",
-            "blacklist": "",
-        }
+        values = command_responses()
         route.fulfill(json={"code": 0, "data": values[cmd]})
 
     with authenticated_context(browser, viewport=(1280, 900)) as context:
@@ -3700,16 +3611,7 @@ def capture_dialog_evidence(browser):
             return
         if path == "rustdesk/sendCmd":
             payload = route.request.post_data_json
-            values = {
-                "h": "must-login\nalways-use-relay",
-                "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
-                "rs": "",
-                "aur": "ALWAYS_USE_RELAY: false",
-                "ml": "MUST_LOGIN: false",
-                "u": "192.0.2.10 1 2 3 4 5",
-                "blocklist": "",
-                "blacklist": "",
-            }
+            values = command_responses()
             route.fulfill(json={"code": 0, "data": values[payload["cmd"]]})
             return
         mock_sidebar_api(route)
