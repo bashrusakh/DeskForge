@@ -11,7 +11,7 @@ type ShareRecord struct {
 	PeerId       string `json:"peer_id" gorm:"default:'';not null;index"`
 	ShareToken   string `json:"-" gorm:"default:'';not null;index"`
 	PasswordType string `json:"password_type" gorm:"default:'';not null;"`
-	Password     string `json:"-" gorm:"default:'';not null;"`
+	Password     string `json:"-" gorm:"type:text;not null;"` // encrypted in storage
 	Expire       int64  `json:"expire" gorm:"default:0;not null;"`
 	TimeModel
 }

@@ -76,7 +76,11 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		return
 	}
 	pp := &api.WebClientPeerPayload{}
-	pp.FromShareRecord(sr)
+	if err := pp.FromShareRecord(sr); err != nil {
+		response.Fail(c, 101, "failed to load share credentials")
+		return
+	}
+	c.Header("Cache-Control", "no-store")
 	pp.Info.Username = ab.Username
 	pp.Info.Hostname = ab.Hostname
 	response.Success(c, gin.H{

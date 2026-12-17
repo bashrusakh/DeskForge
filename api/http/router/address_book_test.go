@@ -25,9 +25,11 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/model/custom_types"
 	"rustdesk-server/api/service"
+	"rustdesk-server/api/utils"
 )
 
 func TestModernAddressBooksWithObsoleteConfiguration(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	t.Setenv("RUSTDESK_API_RUSTDESK_PERSONAL", "0")
@@ -70,7 +72,16 @@ func TestModernAddressBooksWithObsoleteConfiguration(t *testing.T) {
 		Type: model.ShareAddressBookRuleTypePersonal, Rule: model.ShareAddressBookRuleRuleRead,
 	})
 	for _, cid := range []uint{0, shared.Id} {
-		create(&model.AddressBook{UserId: owner.Id, CollectionId: cid, Id: "same-peer", Alias: "original", Tags: custom_types.AutoJson([]byte("[]"))})
+		entry := &model.AddressBook{UserId: owner.Id, CollectionId: cid, Id: "same-peer", Alias: "original", Tags: custom_types.AutoJson([]byte("[]"))}
+		if cid == 0 {
+			entry.Hash, err = utils.EncryptSecretValue("personal-protocol-hash")
+		} else {
+			entry.Password, err = utils.EncryptSecretValue("shared-protocol-password")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		create(entry)
 		create(&model.Tag{UserId: owner.Id, CollectionId: cid, Name: "original", Color: 42})
 	}
 
@@ -176,7 +187,19 @@ func TestModernAddressBooksWithObsoleteConfiguration(t *testing.T) {
 		call(http.MethodDelete, "/api/ab/tag/"+guid, `["renamed"]`, ownerToken, http.StatusOK)
 		call(http.MethodDelete, "/api/ab/peer/"+guid, `["new-peer"]`, ownerToken, http.StatusOK)
 	}
-	call(http.MethodPost, "/api/ab/peers?ab="+sharedGUID, "", readerToken, http.StatusOK)
+	personalPeers := call(http.MethodPost, "/api/ab/peers?ab="+personalGUID, "", ownerToken, http.StatusOK)
+	if !strings.Contains(personalPeers, `"hash":"personal-protocol-hash"`) || strings.Contains(personalPeers, "enc:v1:") || strings.Contains(personalPeers, "shared-protocol-password") {
+		t.Fatal("personal credential handoff is not preserved")
+	}
+	sharedPeers := call(http.MethodPost, "/api/ab/peers?ab="+sharedGUID, "", readerToken, http.StatusOK)
+	if !strings.Contains(sharedPeers, `"password":"shared-protocol-password"`) || strings.Contains(sharedPeers, "enc:v1:") || strings.Contains(sharedPeers, "personal-protocol-hash") {
+		t.Fatal("shared credential handoff is not preserved")
+	}
+	call(http.MethodPut, "/api/ab/peer/update/"+personalGUID, `{"id":"same-peer","hash":42}`, ownerToken, http.StatusBadRequest)
+	call(http.MethodPut, "/api/ab/peer/update/"+personalGUID, `{"id":42}`, ownerToken, http.StatusBadRequest)
+	t.Setenv(utils.SecretEncryptionKeyEnv, "wrong-key")
+	call(http.MethodPost, "/api/ab/peers?ab="+sharedGUID, "", readerToken, http.StatusInternalServerError)
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
 	call(http.MethodPost, "/api/ab/tags/"+sharedGUID, "", readerToken, http.StatusOK)
 	call(http.MethodPost, "/api/ab/peers?ab="+personalGUID, "", readerToken, http.StatusBadRequest)
 	call(http.MethodPut, "/api/ab/peer/update/"+sharedGUID, `{"id":"same-peer","alias":"forbidden"}`, readerToken, http.StatusBadRequest)

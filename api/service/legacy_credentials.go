@@ -23,8 +23,12 @@ const legacyCredentialMigrationName = "legacy-credentials-v1"
 // No model hooks or SQL logging are used: stored representations, rather than
 // decrypted models, are the migration inputs.
 func MigrateLegacyCredentials(db *gorm.DB) error {
+	return runCredentialMigration(db, legacyCredentialMigrationName, convertLegacyCredentialColumns)
+}
+
+func runCredentialMigration(db *gorm.DB, name string, convert func(*gorm.DB) error) error {
 	session := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
-	completed, err := legacyCredentialMigrationCompleted(session)
+	completed, err := credentialMigrationCompleted(session, name)
 	if err != nil {
 		return fmt.Errorf("credential migration: read completion marker failed: %w", err)
 	}
@@ -34,27 +38,27 @@ func MigrateLegacyCredentials(db *gorm.DB) error {
 	return session.Transaction(func(tx *gorm.DB) error {
 		// Re-check before scanning in case completion committed before the
 		// transaction snapshot began.
-		completed, err := legacyCredentialMigrationCompleted(tx)
+		completed, err := credentialMigrationCompleted(tx, name)
 		if err != nil {
 			return fmt.Errorf("credential migration: read completion marker failed: %w", err)
 		}
 		if completed {
 			return nil
 		}
-		if err := convertLegacyCredentialColumns(tx); err != nil {
+		if err := convert(tx); err != nil {
 			return err
 		}
-		if err := tx.Create(&model.DataMigration{Name: legacyCredentialMigrationName}).Error; err != nil {
+		if err := tx.Create(&model.DataMigration{Name: name}).Error; err != nil {
 			return fmt.Errorf("credential migration: record completion failed: %w", err)
 		}
 		return nil
 	})
 }
 
-func legacyCredentialMigrationCompleted(db *gorm.DB) (bool, error) {
+func credentialMigrationCompleted(db *gorm.DB, name string) (bool, error) {
 	var count int64
 	if err := db.Model(&model.DataMigration{}).
-		Where("name = ?", legacyCredentialMigrationName).Count(&count).Error; err != nil {
+		Where("name = ?", name).Count(&count).Error; err != nil {
 		return false, err
 	}
 	return count > 0, nil
@@ -72,7 +76,7 @@ func convertLegacyCredentialColumns(tx *gorm.DB) error {
 		{"custom_presets", "custom_json", migrateCustomJSON},
 		{"users", "mfa_secret", validateStoredSecret},
 	} {
-		if err := migrateCredentialColumn(tx, field.table, field.column, field.convert); err != nil {
+		if err := migrateCredentialColumn(tx, field.table, "id", field.column, field.convert); err != nil {
 			return err
 		}
 	}
@@ -103,7 +107,7 @@ func convertLegacyCredentialColumns(tx *gorm.DB) error {
 
 // Keyset batches are bounded and release result rows before updating. The
 // fixed column/table names come from the closed list above, not user input.
-func migrateCredentialColumn(tx *gorm.DB, table, column string, convert func(string) (string, error)) error {
+func migrateCredentialColumn(tx *gorm.DB, table, primaryKey, column string, convert func(string) (string, error)) error {
 	const batchSize = 128
 	type storedRow struct {
 		Id          uint
@@ -113,10 +117,10 @@ func migrateCredentialColumn(tx *gorm.DB, table, column string, convert func(str
 	first := true
 	for {
 		var rows []storedRow
-		query := tx.Table(table).Select("id, " + column + " AS stored_value").
-			Order("id ASC").Limit(batchSize).Clauses(clause.Locking{Strength: "UPDATE"})
+		query := tx.Table(table).Select(primaryKey + " AS id, " + column + " AS stored_value").
+			Order(primaryKey + " ASC").Limit(batchSize).Clauses(clause.Locking{Strength: "UPDATE"})
 		if !first {
-			query = query.Where("id > ?", after)
+			query = query.Where(primaryKey+" > ?", after)
 		}
 		if err := query.Find(&rows).Error; err != nil {
 			return fmt.Errorf("credential migration: read %s.%s failed", table, column)
@@ -127,7 +131,7 @@ func migrateCredentialColumn(tx *gorm.DB, table, column string, convert func(str
 				return fmt.Errorf("credential migration: %s.%s row %d: %w", table, column, row.Id, err)
 			}
 			if next != row.StoredValue.String {
-				result := tx.Table(table).Where("id = ?", row.Id).UpdateColumn(column, next)
+				result := tx.Table(table).Where(primaryKey+" = ?", row.Id).UpdateColumn(column, next)
 				if result.Error != nil || result.RowsAffected != 1 {
 					return fmt.Errorf("credential migration: update %s.%s row %d failed", table, column, row.Id)
 				}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 	"time"
 )
 
@@ -30,15 +31,20 @@ func (wcpp *WebClientPeerPayload) FromAddressBook(a *model.AddressBook) {
 	}
 }
 
-func (wcpp *WebClientPeerPayload) FromShareRecord(sr *model.ShareRecord) {
+func (wcpp *WebClientPeerPayload) FromShareRecord(sr *model.ShareRecord) error {
+	password, err := utils.DecryptSecret(sr.Password)
+	if err != nil {
+		return err
+	}
 	wcpp.ViewStyle = "shrink"
 	//24
 	wcpp.Tm = time.Now().UnixNano()
-	wcpp.Tmppwd = sr.Password
+	wcpp.Tmppwd = password
 	wcpp.Info = WebClientPeerInfoPayload{
 		Username: "",
 		Hostname: "",
 		Platform: "",
 		Id:       sr.PeerId,
 	}
+	return nil
 }

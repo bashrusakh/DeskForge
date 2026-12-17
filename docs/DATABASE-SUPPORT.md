@@ -36,7 +36,8 @@ All three GORM backends are supported and were exercised at runtime.
 - `Migrate` also runs data preflights before `AutoMigrate` (custom-preset
   duplicate names, custom-build branding fields, OAuth identity duplicates),
   applies explicit schema changes after `AutoMigrate`, then records the version.
-  Schema 292 drops the retired Builder configuration column if present; see
+  Schema 293 widens protocol credential columns before the separate startup
+  data migration; schema 292 drops the retired Builder configuration column if present; see
   [API secrets and schema](../api/README.md#secrets-and-schema).
 - MySQL only: if the target database does not exist, `DatabaseAutoUpdate`
   opens a DSN without a database on a separate connection and runs
@@ -135,7 +136,8 @@ Consequently the automated test results for MySQL/PostgreSQL are **not verified*
 
 - The runtime matrix above records schema 287, not validation of subsequent
   migrations. Live MySQL/PostgreSQL upgrades past schema 287 remain unverified;
-  schema 292's Builder column drop has SQLite regression coverage only.
+  schema 292's Builder column drop and schema 293's protocol credential
+  migration have SQLite regression tests; live MySQL/PostgreSQL validation remains outstanding.
 - MySQL `CREATE DATABASE IF NOT EXISTS` fallback (database pre-created in the test).
 - PostgreSQL database/role provisioning (manual by design; not automated).
 - Automated tests on MySQL/PostgreSQL (no DB-selection support in the suite).

@@ -2,6 +2,9 @@
 
 import (
 	"fmt"
+	"errors"
+
+	"rustdesk-server/api/utils"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -99,8 +102,29 @@ func (srs *ShareRecordService) ListSafeChecked(page, pageSize uint, order clause
 
 // Create 
 func (srs *ShareRecordService) Create(u *model.ShareRecord) error {
-	res := DB.Create(u).Error
-	return res
+	stored, err := encryptedShareRecord(u)
+	if err != nil {
+		return err
+	}
+	if err := DB.Create(stored).Error; err != nil {
+		return errors.New("failed to create share record")
+	}
+	u.Id = stored.Id
+	u.TimeModel = stored.TimeModel
+	return nil
+}
+
+func encryptedShareRecord(u *model.ShareRecord) (*model.ShareRecord, error) {
+	if u == nil {
+		return nil, gorm.ErrInvalidData
+	}
+	stored := *u
+	var err error
+	stored.Password, err = utils.EncryptSecretValue(u.Password)
+	if err != nil {
+		return nil, err
+	}
+	return &stored, nil
 }
 func (srs *ShareRecordService) Delete(u *model.ShareRecord) error {
 	return DB.Delete(u).Error
@@ -108,7 +132,14 @@ func (srs *ShareRecordService) Delete(u *model.ShareRecord) error {
 
 // Update 
 func (srs *ShareRecordService) Update(u *model.ShareRecord) error {
-	return DB.Model(u).Updates(u).Error
+	stored, err := encryptedShareRecord(u)
+	if err != nil {
+		return err
+	}
+	if err := DB.Model(stored).Updates(stored).Error; err != nil {
+		return errors.New("failed to update share record")
+	}
+	return nil
 }
 
 func (srs *ShareRecordService) BatchDelete(ids []uint) error {

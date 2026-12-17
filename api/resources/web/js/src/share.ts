@@ -30,11 +30,11 @@ export async function exchangeShareToken(
     });
     data = await res.json();
   } catch (e) {
-    console.warn("[DeskForge] share token exchange failed", e);
+    console.warn("[DeskForge] share token exchange failed");
     return null;
   }
   if (!data || data.code !== 0 || !data.data || !data.data.peer || !data.data.peer.info) {
-    console.warn("[DeskForge] share token rejected", data);
+    console.warn("[DeskForge] share token rejected");
     return null;
   }
   const idServer: string = data.data.id_server;

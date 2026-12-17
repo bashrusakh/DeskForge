@@ -22,12 +22,12 @@ type AddressBook struct {
 	RowId            uint                   `gorm:"primaryKey" json:"row_id"`
 	Id               string                 `json:"id" gorm:"default:0;not null;index"`
 	Username         string                 `json:"username" gorm:"default:'';not null;"`
-	Password         string                 `json:"-" gorm:"default:'';not null;"`
+	Password         string                 `json:"-" gorm:"type:text;not null;"` // encrypted in storage
 	Hostname         string                 `json:"hostname" gorm:"default:'';not null;"`
 	Alias            string                 `json:"alias" gorm:"default:'';not null;"`
 	Platform         string                 `json:"platform" gorm:"default:'';not null;"`
 	Tags             custom_types.AutoJson  `json:"tags" gorm:"not null;" swaggertype:"array,string"`
-	Hash             string                 `json:"-" gorm:"default:'';not null;"`
+	Hash             string                 `json:"-" gorm:"type:text;not null;"` // encrypted in storage
 	UserId           uint                   `json:"user_id" gorm:"default:0;not null;index"`
 	ForceAlwaysRelay bool                   `json:"forceAlwaysRelay" gorm:"default:0;not null;"`
 	RdpPort          string                 `json:"rdpPort" gorm:"default:'';not null;"`
