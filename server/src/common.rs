@@ -137,6 +137,7 @@ mod arg_env_tests {
                 "RENDEZVOUS_SERVERS",
             ),
             ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
+            ("max-message-kb", "MAX-MESSAGE-KB", "MAX_MESSAGE_KB"),
         ] {
             let from_alias = resolve_arg(name, "default".into(), |key| {
                 (key == alias).then(|| "alias".into())

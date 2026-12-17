@@ -2008,29 +2008,47 @@ mod tests {
     async fn bounded_nat_helper_accepts_large_native_online_query() {
         let path = temp_db_path("bounded-online-query");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (server, _rx) = test_server(db).await;
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap())
-            .await
-            .unwrap();
-        let (socket, _) = listener.accept().await.unwrap();
-        // Exercise the non-management path of the NAT helper with loopback
-        // sockets, independent of external network availability.
-        let addr = "192.0.2.1:12345".parse().unwrap();
-        server.handle_listener2(socket, addr).await;
-        let mut client = FramedStream::from(client, addr);
+        let (mut server, _rx) = test_server(db).await;
+        for (limit_kb, count, accepted) in
+            [(64, 5000, true), (64, 10000, false), (256, 10000, true)]
+        {
+            server.max_message = parse_max_message_kb(&limit_kb.to_string()).unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (socket, _) = listener.accept().await.unwrap();
+            // Exercise the non-management path of the NAT helper with loopback
+            // sockets, independent of external network availability.
+            let addr = "192.0.2.1:12345".parse().unwrap();
+            server.handle_listener2(socket, addr).await;
+            let mut client = FramedStream::from(client, addr);
 
-        let mut request = RendezvousMessage::new();
-        request.set_online_request(OnlineRequest {
-            id: "1234567890".to_owned(),
-            peers: (0..5000).map(|id| format!("{id:010}")).collect(),
-            ..Default::default()
-        });
-        assert!(request.write_to_bytes().unwrap().len() <= server.max_message);
-        client.send(&request).await.unwrap();
-        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
-        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(response.online_response().states.len(), 625);
+            let mut request = RendezvousMessage::new();
+            request.set_online_request(OnlineRequest {
+                id: "1234567890".to_owned(),
+                peers: (0..count).map(|id| format!("{id:010}")).collect(),
+                ..Default::default()
+            });
+            assert_eq!(
+                request.write_to_bytes().unwrap().len() <= server.max_message,
+                accepted
+            );
+            // The oversized request may be rejected before the full frame has
+            // been written, depending on the socket buffer and scheduling.
+            let sent = client.send(&request).await;
+            if accepted {
+                sent.unwrap();
+                let bytes = client.next_timeout(5000).await.unwrap().unwrap();
+                let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+                assert_eq!(response.online_response().states.len(), count / 8);
+            } else {
+                assert!(!matches!(
+                    timeout(5000, client.next()).await.unwrap(),
+                    Some(Ok(_))
+                ));
+            }
+        }
         drop(server);
         let _ = std::fs::remove_file(path);
     }
