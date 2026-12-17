@@ -14,7 +14,7 @@ use hbb_common::{
         self,
         io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
         net::{TcpListener, TcpStream},
-        sync::{oneshot, Mutex, OwnedSemaphorePermit, RwLock, Semaphore},
+        sync::{oneshot, Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore},
         time::{interval, Duration},
     },
     ResultType,
@@ -796,11 +796,21 @@ async fn forward(
     mut source: RelayRead,
     mut destination: RelayWrite,
     activity: &RelayActivity,
+    stop: &Notify,
     limiter: &Limiter,
     blacklist_limiter: &Limiter,
     total_limiter: &Limiter,
 ) -> ResultType<()> {
-    while let Some(Ok(bytes)) = source.next().await {
+    loop {
+        let bytes = tokio::select! {
+            biased;
+            _ = stop.notified() => return Ok(()),
+            item = source.next() => match item {
+                Some(Ok(bytes)) => bytes,
+                Some(Err(err)) => return Err(err.into()),
+                None => return Ok(()),
+            },
+        };
         activity
             .last_recv_ms
             .store(activity.elapsed_ms(), Ordering::Relaxed);
@@ -818,7 +828,6 @@ async fn forward(
         }
         activity.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
-    Ok(())
 }
 
 async fn relay(
@@ -848,10 +857,12 @@ async fn relay(
     };
     let (stream_read, stream_write) = Box::new(stream).into_halves();
     let (peer_read, peer_write) = peer.into_halves();
+    let stop = Notify::new();
     let a_to_b = forward(
         stream_read,
         peer_write,
         &activity,
+        &stop,
         &limiter,
         &blacklist_limiter,
         &total_limiter,
@@ -860,17 +871,28 @@ async fn relay(
         peer_read,
         stream_write,
         &activity,
+        &stop,
         &limiter,
         &blacklist_limiter,
         &total_limiter,
     );
     tokio::pin!(a_to_b, b_to_a);
+    let mut a_done = false;
+    let mut b_done = false;
     let mut idle_timer = interval(Duration::from_secs(3));
     let mut stats_timer = interval(Duration::from_secs(1));
     loop {
         tokio::select! {
-            result = &mut a_to_b => return result,
-            result = &mut b_to_a => return result,
+            result = &mut a_to_b, if !a_done => {
+                result?;
+                a_done = true;
+                stop.notify_one();
+            }
+            result = &mut b_to_a, if !b_done => {
+                result?;
+                b_done = true;
+                stop.notify_one();
+            }
             _ = stats_timer.tick() => {}
             _ = idle_timer.tick() => {
                 // Preserve the original three-second cadence and whole-second
@@ -885,6 +907,11 @@ async fn relay(
             }
         }
 
+        // A normal EOF stops new reads, not an already accepted payload.
+        // Fatal errors and blocklist enforcement still abort both directions.
+        if a_done && b_done {
+            return Ok(());
+        }
         let n = tm.elapsed().as_millis() as usize;
         if n >= 1_000 {
             if BLOCKLIST.read().await.contains(&ip) {
