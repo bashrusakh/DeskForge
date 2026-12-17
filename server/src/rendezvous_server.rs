@@ -4221,6 +4221,23 @@ mod tests {
             "a WebRTC answer must not be sent to a UDP socket when its TCP signaling sink is gone"
         );
 
+        server
+            .handle_hole_sent(
+                PunchHoleSent {
+                    socket_addr: AddrMangle::encode(initiator_addr).into(),
+                    id: "123456789".to_owned(),
+                    version: "test".to_owned(),
+                    webrtc_sdp_answer: test_webrtc_answer_endpoint(),
+                    ..Default::default()
+                },
+                peer_addr,
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        assert!(timeout(100, rx.recv()).await.is_err());
+
         let answerer_ice = IceCandidate {
             socket_addr: AddrMangle::encode(initiator_addr).into(),
             session_key: session_key.to_owned(),
