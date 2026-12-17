@@ -95,7 +95,16 @@ async def open_peer(kind, host, headers=None):
             close_timeout=2,
         )
         return Peer(ws=ws)
-    reader, writer = await asyncio.open_connection(host, PORT, local_addr=(host, 0))
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock.setblocking(False)
+    if family == socket.AF_INET6:
+        sock.bind((host, 0, 0, 0))
+        address = (host, PORT, 0, 0)
+    else:
+        address = (host, PORT)
+    await asyncio.get_running_loop().sock_connect(sock, address)
+    reader, writer = await asyncio.open_connection(sock=sock)
     return Peer(reader=reader, writer=writer)
 
 
