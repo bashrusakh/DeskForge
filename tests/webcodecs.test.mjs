@@ -626,10 +626,16 @@ test('native transfer closes on receipt, including obsolete codec and detached p
   }
 });
 
-function loadCanvasSink() {
+function loadCanvasSink(withWebGL = false) {
   const source = readFileSync(new URL('../api/resources/web/js/src/frame-sink.ts', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('export interface YuvFormat')).replace(/export /g, '');
-  const workers = [], drawn = [], sizes = [];
+  const workers = [], drawn = [], sizes = [], surfaces = [], yuvDraws = [];
+  let glLost = false, glReleased = false;
+  const gl = {
+    isContextLost: () => glLost,
+    getExtension: () => ({ loseContext: () => { glReleased = true; } }),
+  };
+  const legacyCanvas = { getContext: () => gl };
   class FakeWorker {
     constructor() { workers.push(this); this.sent = []; }
     postMessage(frame) { this.sent.push(frame); }
@@ -647,15 +653,28 @@ function loadCanvasSink() {
   };
   const ctx = {
     Worker: FakeWorker, ImageData: FakeImageData,
+    console: { warn() {} },
+    YUVCanvas: withWebGL ? {
+      WebGLFrameSink: { isAvailable: () => true },
+      attach: canvas => {
+        assert.equal(canvas, legacyCanvas);
+        return { drawFrame: frame => yuvDraws.push(frame) };
+      },
+    } : undefined,
     webAssetUrl: value => value,
     document: { createElement: () => ({
       width: 0, height: 0, getContext: () => ({ putImageData() {} }),
     }) },
   };
-  const Sink = vm.runInNewContext(stripTypeScriptTypes(body, { mode: 'transform' }) + '\nCanvasFrameSink;', ctx);
-  const sink = new Sink((w, h) => sizes.push([w, h]));
-  sink.attach(canvas);
-  return { sink, canvas, workers, drawn, sizes };
+  const Sink = vm.runInNewContext(stripTypeScriptTypes(body) + '\nCanvasFrameSink;', ctx);
+  const sink = new Sink((w, h, surface) => {
+    sizes.push([w, h]);
+    surfaces.push(surface);
+  });
+  sink.attach(canvas, legacyCanvas);
+  return { sink, canvas, workers, drawn, sizes, surfaces, yuvDraws,
+    loseGL: () => { glLost = true; }, glReleased: () => glReleased };
+
 }
 
 function yuv(value, width = 4, height = 2, crop = {}) {
@@ -723,4 +742,28 @@ test('canvas sink accepts an explicit dropped completion without wedging the que
   assert.equal(drawn.length, 0);
   worker.onmessage({ data: new Uint8Array(4 * 2 * 4) });
   assert.equal(sink.takePresentedFrames(), 1);
+});
+
+test('native and legacy WebGL draw directly to their own visible surfaces', () => {
+  const { sink, workers, drawn, surfaces, yuvDraws, loseGL, glReleased } = loadCanvasSink(true);
+  const frame = yuv(1);
+  sink.draw(frame);
+  assert.deepEqual(yuvDraws, [frame]);
+  assert.equal(drawn.length, 0); // no legacy WebGL to 2D copy
+  assert.equal(workers.length, 0);
+  assert.deepEqual(surfaces, ['webgl']);
+  const native = { displayWidth: 4, displayHeight: 2 };
+  assert.equal(sink.drawNativeFrame(native), true);
+  assert.equal(drawn[0][0], native);
+  assert.deepEqual(surfaces, ['webgl', '2d']);
+  sink.reset();
+  sink.draw(frame);
+  assert.deepEqual(surfaces, ['webgl', '2d', 'webgl']);
+  loseGL();
+  sink.draw(frame);
+  assert.equal(workers.length, 1);
+  workers[0].onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  assert.deepEqual(surfaces, ['webgl', '2d', 'webgl', '2d']);
+  assert.equal(glReleased(), true);
+  sink.detach();
 });

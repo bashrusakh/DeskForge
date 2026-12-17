@@ -13,28 +13,24 @@ function I420ToARGB(yb) {
   if (!wasmExports) return;
   var tm0 = new Date().getTime();
   var { malloc, free, memory } = wasmExports;
-  var HEAPU8 = new Uint8Array(memory.buffer);
   let n = yb.y.bytes.length;
   if (yPtrLen != n) {
     if (yPtr) free(yPtr);
     yPtrLen = n;
     yPtr = malloc(n);
   }
-  HEAPU8.set(yb.y.bytes, yPtr);
   n = yb.u.bytes.length;
   if (uPtrLen != n) {
     if (uPtr) free(uPtr);
     uPtrLen = n;
     uPtr = malloc(n);
   }
-  HEAPU8.set(yb.u.bytes, uPtr);
   n = yb.v.bytes.length;
   if (vPtrLen != n) {
     if (vPtr) free(vPtr);
     vPtrLen = n;
     vPtr = malloc(n);
   }
-  HEAPU8.set(yb.v.bytes, vPtr);
   var w = yb.format.width;
   var h = yb.format.height;
   n = w * h * 4;
@@ -42,8 +38,13 @@ function I420ToARGB(yb) {
     if (outPtr) free(outPtr);
     outPtrLen = n;
     outPtr = malloc(n);
-    HEAPU8.fill(255, outPtr, outPtr + n);
   }
+  // malloc may grow WASM memory and detach the preceding buffer.
+  var HEAPU8 = new Uint8Array(memory.buffer);
+  HEAPU8.set(yb.y.bytes, yPtr);
+  HEAPU8.set(yb.u.bytes, uPtr);
+  HEAPU8.set(yb.v.bytes, vPtr);
+  HEAPU8.fill(255, outPtr, outPtr + n);
   // var res = wasmExports.I420ToARGB(yPtr, yb.y.stride, uPtr, yb.u.stride, vPtr, yb.v.stride, outPtr, w * 4, w, h);
   // var res = wasmExports.AVX_YUV_to_ARGB(outPtr, yPtr, yb.y.stride, uPtr, yb.u.stride, vPtr, yb.v.stride, w, h);
   var res = wasmExports.yuv420_rgb24_std(w, h, yPtr, uPtr, vPtr, yb.y.stride, yb.v.stride, outPtr, w * 4, 1);
@@ -57,27 +58,13 @@ function I420ToARGB(yb) {
   return out;
 }
 
-var currentFrame;
-self.addEventListener('message', (e) => {
-  currentFrame = e.data;
-});
-
 var droppedBeforeReady = false;
-function run() {
-  if (currentFrame) {
-    var out = I420ToARGB(currentFrame);
-    currentFrame = undefined;
-    // Always return one completion (null for a dropped frame) so the
-    // sink never queues another conversion until this one finishes.
-    self.postMessage(out || null, out ? [out.buffer] : []);
-    if (!out && !droppedBeforeReady) {
-      // WASM is not initialized yet: I420ToARGB returned nothing. Drop the
-      // frame and report completion without pixel data.
-      droppedBeforeReady = true;
-      console.warn('yuv: dropped frame before wasm init');
-    }
+self.addEventListener('message', (e) => {
+  var out = I420ToARGB(e.data);
+  // Exactly one completion per submission, including a not-yet-ready drop.
+  self.postMessage(out || null, out ? [out.buffer] : []);
+  if (!out && !droppedBeforeReady) {
+    droppedBeforeReady = true;
+    console.warn('yuv: dropped frame before wasm init');
   }
-  setTimeout(run, 1);
-}
-
-run();
+});

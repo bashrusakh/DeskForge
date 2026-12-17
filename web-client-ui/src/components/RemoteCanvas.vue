@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSessionStore } from '../store/session'
 import { sessionFrameSink, onFrameFormat } from '../session/frame-bus'
+import type { CanvasSurface } from '@core/frame-sink'
 import { getCursor } from '../session/cursor-cache'
 import { localCursor, remoteCursorRect } from '../session/cursor-presentation'
 import { fitDisplayRect } from '../session/pointer'
@@ -15,6 +16,8 @@ const { remoteWidth, remoteHeight, cursor, cursorEmbedded } = storeToRefs(store)
 
 const container = ref<HTMLDivElement>()
 const remoteCanvas = ref<HTMLCanvasElement>()
+const legacyCanvas = ref<HTMLCanvasElement>()
+const surface = ref<CanvasSurface>('2d')
 const frameSize = ref({ width: 0, height: 0 })
 const hostSize = ref({ width: 0, height: 0 })
 const pointerInside = ref(false)
@@ -64,9 +67,10 @@ function measure(): void {
 }
 
 onMounted(() => {
-  if (remoteCanvas.value) sessionFrameSink.attach(remoteCanvas.value)
-  detachFormat = onFrameFormat((width, height) => {
+  if (remoteCanvas.value) sessionFrameSink.attach(remoteCanvas.value, legacyCanvas.value)
+  detachFormat = onFrameFormat((width, height, nextSurface) => {
     frameSize.value = { width, height }
+    surface.value = nextSurface
   })
   resizeObserver = new ResizeObserver(measure)
   if (container.value) resizeObserver.observe(container.value)
@@ -82,7 +86,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="container" class="remote-canvas" @pointerenter="pointerInside = true" @pointerleave="pointerInside = false">
-    <canvas ref="remoteCanvas" class="remote-canvas__video" :style="{ cursor: pointerStyle }" :aria-label="t('RemoteScreen')"></canvas>
+    <canvas v-show="surface === '2d'" ref="remoteCanvas" class="remote-canvas__video" :style="{ cursor: pointerStyle }" :aria-label="t('RemoteScreen')"></canvas>
+    <canvas v-show="surface === 'webgl'" ref="legacyCanvas" class="remote-canvas__video" :style="{ cursor: pointerStyle }" :aria-label="t('RemoteScreen')"></canvas>
     <img v-if="peerCursor" class="remote-canvas__cursor" :src="peerCursor.url" :style="peerCursor.style" alt="" aria-hidden="true" draggable="false">
   </div>
 </template>

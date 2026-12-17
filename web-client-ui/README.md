@@ -56,6 +56,9 @@ canvas without explicit I420 readback. The decode worker retains at most one
 pending decoded frame alongside one extraction or unconsumed result; obsolete
 pending frames are discarded without affecting encoded-frame acknowledgements.
 The I420 conversion path remains available if native transfer or drawing fails.
+Native/2D and legacy WebGL rendering use separate canvas contexts, with only
+the last successfully drawn surface visible. The WebGL path retains direct
+YUV rendering without an additional canvas-to-canvas copy.
 Decoder FPS reflects output counts reported by the worker, which may arrive
 later under load; canvas draw FPS does not measure compositor refresh or
 end-to-end latency.

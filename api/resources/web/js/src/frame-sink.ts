@@ -28,8 +28,10 @@ export interface YuvFrame {
   format: YuvFormat;
 }
 
+export type CanvasSurface = "2d" | "webgl";
+
 export interface FrameSink {
-  attach(canvas: HTMLCanvasElement): void;
+  attach(canvas: HTMLCanvasElement, legacyCanvas?: HTMLCanvasElement): void;
   draw(frame: YuvFrame): void;
   drawNativeFrame?(frame: VideoFrame): boolean;
   reset?(): void;
@@ -37,23 +39,33 @@ export interface FrameSink {
   detach(): void;
 }
 
-// Keep one visible canvas (including for capture), with a lazily created
-// YUV conversion surface only when the legacy path is actually needed.
+// Canvas context types cannot be changed after creation. Give the native/2D
+// and legacy WebGL renderers their own surfaces; the UI exposes only the
+// surface that actually received the latest draw. No inter-canvas blit for
+// either normal path.
 export class CanvasFrameSink implements FrameSink {
   private canvas?: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null = null;
+  private legacyCanvas?: HTMLCanvasElement;
+  private gl?: WebGLRenderingContext;
   private yuvCanvas: any;
+  private webglAttempted = false;
   private conversionCanvas?: HTMLCanvasElement;
   private worker?: Worker;
   private inFlight?: YuvFormat;
   private pending?: YuvFrame;
   private presented = 0;
 
-  constructor(private readonly onPresented?: (width: number, height: number) => void) {}
+  private readonly onPresented?: (width: number, height: number, surface: CanvasSurface) => void;
 
-  attach(canvas: HTMLCanvasElement): void {
+  constructor(onPresented?: (width: number, height: number, surface: CanvasSurface) => void) {
+    this.onPresented = onPresented;
+  }
+
+  attach(canvas: HTMLCanvasElement, legacyCanvas?: HTMLCanvasElement): void {
     this.detach();
     this.canvas = canvas;
+    this.legacyCanvas = legacyCanvas;
     this.ctx = canvas.getContext("2d", { alpha: false });
   }
 
@@ -63,9 +75,9 @@ export class CanvasFrameSink implements FrameSink {
     if (this.canvas.height !== height) this.canvas.height = height;
   }
 
-  private didPresent(width: number, height: number): void {
+  private didPresent(width: number, height: number, surface: CanvasSurface): void {
     this.presented++;
-    this.onPresented?.(width, height);
+    this.onPresented?.(width, height, surface);
   }
 
   drawNativeFrame(frame: VideoFrame): boolean {
@@ -81,21 +93,29 @@ export class CanvasFrameSink implements FrameSink {
       return false;
     }
     // A previous OGV/I420 conversion must not overwrite this newer output.
-    if (this.worker || this.yuvCanvas) this.reset();
-    this.didPresent(width, height);
+    if (this.worker) this.reset();
+    this.didPresent(width, height, "2d");
     return true;
   }
 
   draw(frame: YuvFrame): void {
-    if (!this.canvas || !this.ctx) return;
-    if (!this.yuvCanvas && !this.worker) this.startYuv();
+    if (!this.canvas) return;
+    if (!this.webglAttempted) this.startWebGL();
     const { displayWidth: width, displayHeight: height } = frame.format;
-    if (this.yuvCanvas && this.conversionCanvas) {
-      this.yuvCanvas.drawFrame(frame);
-      this.size(width, height);
-      this.ctx.drawImage(this.conversionCanvas, 0, 0, width, height);
-      this.didPresent(width, height);
-    } else if (this.worker) {
+    if (this.yuvCanvas) {
+      try {
+        if (this.gl?.isContextLost()) throw new Error("WebGL context lost");
+        this.yuvCanvas.drawFrame(frame);
+        this.didPresent(width, height, "webgl");
+        return;
+      } catch (e) {
+        console.warn("[DeskForge] YUVCanvas WebGL draw failed; falling back to yuv.js", e);
+        this.releaseWebGL();
+      }
+    }
+    if (!this.ctx) return;
+    if (!this.worker) this.startYuvWorker();
+    if (this.worker) {
       if (this.inFlight) {
         // OGV owns and may reuse its plane storage; retain an independent
         // snapshot only for the newest frame waiting for conversion.
@@ -109,17 +129,23 @@ export class CanvasFrameSink implements FrameSink {
     }
   }
 
-  private startYuv(): void {
-    if (typeof YUVCanvas !== "undefined" && YUVCanvas.WebGLFrameSink.isAvailable()) {
-      try {
-        this.conversionCanvas = document.createElement("canvas");
-        this.yuvCanvas = YUVCanvas.attach(this.conversionCanvas, { webGL: true });
-        return;
-      } catch (e) {
-        console.warn("[DeskForge] YUVCanvas WebGL attach failed; falling back to yuv.js", e);
-        this.releaseConversionCanvas(true);
-      }
+  private startWebGL(): void {
+    this.webglAttempted = true;
+    if (!this.legacyCanvas || typeof YUVCanvas === "undefined") return;
+    try {
+      // Keep the library's availability check (including its stripe-texture
+      // compatibility detection) and its original context attributes.
+      if (!YUVCanvas.WebGLFrameSink.isAvailable()) return;
+      this.yuvCanvas = YUVCanvas.attach(this.legacyCanvas, { webGL: true });
+      this.gl = (this.legacyCanvas.getContext("webgl") ||
+        this.legacyCanvas.getContext("experimental-webgl")) as WebGLRenderingContext ?? undefined;
+    } catch (e) {
+      console.warn("[DeskForge] YUVCanvas WebGL attach failed; falling back to yuv.js", e);
+      this.releaseWebGL();
     }
+  }
+
+  private startYuvWorker(): void {
     const worker = new Worker(webAssetUrl("yuv.js"));
     this.worker = worker;
     worker.onmessage = (e: MessageEvent) => {
@@ -170,17 +196,13 @@ export class CanvasFrameSink implements FrameSink {
       ctx.putImageData(image, 0, 0);
       this.ctx.drawImage(canvas, cropLeft, cropTop, cropWidth, cropHeight, 0, 0, displayWidth, displayHeight);
     }
-    this.didPresent(displayWidth, displayHeight);
+    this.didPresent(displayWidth, displayHeight, "2d");
   }
 
-  private releaseConversionCanvas(webgl = !!this.yuvCanvas): void {
-    if (webgl && this.conversionCanvas) {
-      const gl = this.conversionCanvas.getContext("webgl") ||
-        this.conversionCanvas.getContext("experimental-webgl") as WebGLRenderingContext | null;
-      gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    }
+  private releaseWebGL(): void {
+    this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    this.gl = undefined;
     this.yuvCanvas = undefined;
-    this.conversionCanvas = undefined;
   }
 
   reset(): void {
@@ -188,7 +210,7 @@ export class CanvasFrameSink implements FrameSink {
     this.worker = undefined;
     this.inFlight = undefined;
     this.pending = undefined;
-    this.releaseConversionCanvas();
+    this.conversionCanvas = undefined;
   }
 
   takePresentedFrames(): number {
@@ -199,6 +221,9 @@ export class CanvasFrameSink implements FrameSink {
 
   detach(): void {
     this.reset();
+    this.releaseWebGL();
+    this.webglAttempted = false;
+    this.legacyCanvas = undefined;
     this.ctx = null;
     this.canvas = undefined;
     this.presented = 0;
