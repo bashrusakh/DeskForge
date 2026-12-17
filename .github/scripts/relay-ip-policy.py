@@ -111,8 +111,9 @@ async def open_peer(kind, host, headers=None):
 async def pair(kind, host, headers=None):
     peers = [await open_peer(kind, host, headers), await open_peer(kind, host, headers)]
     try:
-        await peers[0].send(relay_request())
-        await peers[1].send(relay_request())
+        request = relay_request()
+        await peers[0].send(request)
+        await peers[1].send(request)
         probe = b"ip-policy-pair"
         await peers[0].send(probe)
         assert await asyncio.wait_for(peers[1].recv(len(probe)), 5) == probe
