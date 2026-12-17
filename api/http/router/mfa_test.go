@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,8 +17,11 @@ import (
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/text/language"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
@@ -30,8 +34,36 @@ import (
 )
 
 func TestAccountMFALoginRoutes(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		testAccountMFALoginRoutes(t, sqlite.Open(filepath.Join(t.TempDir(), "mfa.sqlite")+"?_journal_mode=WAL&_busy_timeout=5000"))
+	})
+	for _, tc := range []struct {
+		name string
+		env  string
+		open func(string) gorm.Dialector
+	}{
+		{"mysql", "DESKFORGE_TEST_MYSQL_DSN", func(dsn string) gorm.Dialector {
+			return mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256})
+		}},
+		{"postgresql", "DESKFORGE_TEST_POSTGRES_DSN", postgres.Open},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if dsn == "" {
+				t.Skip("external test database not configured")
+			}
+			testAccountMFALoginRoutes(t, tc.open(dsn))
+		})
+	}
+}
+
+func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
+	t.Helper()
 	t.Setenv("SECRET_ENCRYPTION_KEY", "mfa-route-test-key")
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "mfa.sqlite")+"?_journal_mode=WAL&_busy_timeout=5000"), &gorm.Config{})
+	db, err := gorm.Open(dialector, &gorm.Config{
+		DisableForeignKeyConstraintWhenMigrating: true,
+		Logger:                                  gormlogger.Default.LogMode(gormlogger.Silent),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +72,14 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(4)
-	defer sqlDB.Close()
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	tables, err := db.Migrator().GetTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) != 0 {
+		t.Fatal("MFA fixture requires a disposable empty database")
+	}
 	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}, &model.Oauth{}, &model.UserThird{}); err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +590,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	}
 	setupPayload, _ := json.Marshal(map[string]string{"challenge": challenge, "proof": enrollment["proof"].(string), "code": confirmation})
 	// Redeem the same enrollment proof concurrently. Both requests enter the
-	// real HTTP handler using separate SQLite connections.
+	// real HTTP handler using separate database connections.
 	enrollmentStart := make(chan struct{})
 	enrollmentResults := make(chan *httptest.ResponseRecorder, 2)
 	var enrollmentReady sync.WaitGroup
@@ -623,4 +662,85 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		t.Fatal("required administrator could disable MFA")
 	}
 
+	// The first account was blocked above. Exercise operator unlock, a real
+	// authenticator login, cross-challenge replay protection and persisted
+	// escalation using the same account on every database engine.
+	us := service.AllService.UserService
+	if err := us.UnlockMFA(u.Username); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&current, u.Id).Error; err != nil || current.MFASecret == "" || current.MFAFailures != 0 || current.MFABlockedUntil != 0 {
+		t.Fatal("operator unlock changed the factor or failed to clear lockout")
+	}
+	nativeChallenge := func() string {
+		t.Helper()
+		result := request(http.MethodPost, "/api/login", `{"username":"test","password":"valid-password","type":"account"}`)
+		value, _ := result["secret"].(string)
+		if value == "" || result["access_token"] != "" {
+			t.Fatal("native login did not return an MFA challenge")
+		}
+		return value
+	}
+	nativeVerify := func(challenge, code string) map[string]interface{} {
+		t.Helper()
+		payload, err := json.Marshal(map[string]string{"type": "email_code", "secret": challenge, "tfaCode": code})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request(http.MethodPost, "/api/login", string(payload))
+	}
+	challenge = nativeChallenge()
+	authenticatorCode, err := totp.GenerateCode(key.Secret(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticated := nativeVerify(challenge, authenticatorCode)
+	totpToken, _ := authenticated["access_token"].(string)
+	if totpToken == "" {
+		t.Fatal("authenticator login failed")
+	}
+	checkProtected(totpToken, http.StatusNoContent)
+	if replay := nativeVerify(nativeChallenge(), authenticatorCode); replay["error"] == nil {
+		t.Fatal("authenticator code replay accepted")
+	}
+	for i := 0; i < 4; i++ {
+		if result := nativeVerify(nativeChallenge(), "invalid"); result["error"] == nil {
+			t.Fatal("invalid second factor accepted")
+		}
+	}
+	if err := db.First(&current, u.Id).Error; err != nil || current.MFAFailures != 5 || current.MFABlockedUntil <= time.Now().Unix() {
+		t.Fatal("account lockout did not persist across challenges")
+	}
+
+	// Recovery regeneration and local reset must invalidate persisted
+	// credentials and sessions without disabling mandatory enrollment policy.
+	replacement, err := us.RegenerateRecoveryCodes(required.Id, requiredToken)
+	if err != nil || len(replacement) != 10 {
+		t.Fatalf("recovery regeneration failed: %v", err)
+	}
+	checkProtected(requiredToken, http.StatusOK)
+	first = request(http.MethodPost, "/api/admin/login", `{"username":"required-admin","password":"valid-password"}`)
+	data, _ = first["data"].(map[string]interface{})
+	challenge, _ = data["challenge"].(string)
+	if challenge == "" || service.IsMFAEnrollmentChallenge(challenge) {
+		t.Fatal("recovery regeneration changed enrollment")
+	}
+	verifyPayload, _ = json.Marshal(map[string]string{"challenge": challenge, "code": recovery[1].(string)})
+	if result := request(http.MethodPost, "/api/admin/login/2fa", string(verifyPayload)); result["code"] == float64(0) {
+		t.Fatal("replaced recovery code accepted")
+	}
+	verifyPayload, _ = json.Marshal(map[string]string{"challenge": challenge, "code": replacement[0]})
+	verified = request(http.MethodPost, "/api/admin/login/2fa", string(verifyPayload))
+	verifiedData, _ = verified["data"].(map[string]interface{})
+	requiredToken, _ = verifiedData["token"].(string)
+	if requiredToken == "" {
+		t.Fatal("replacement recovery code did not authorize")
+	}
+	if err := us.ResetMFA(required.Username); err != nil {
+		t.Fatal(err)
+	}
+	checkProtected(requiredToken, http.StatusOK)
+	if result := request(http.MethodPost, "/api/login", `{"username":"required-admin","password":"valid-password","type":"account"}`); result["error"] != service.ErrMFAEnrollmentRequired.Error() {
+		t.Fatal("operator reset bypassed mandatory enrollment")
+	}
 }
