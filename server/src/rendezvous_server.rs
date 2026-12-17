@@ -1954,6 +1954,87 @@ mod tests {
         assert!(control_codec(limit).decode(&mut frame).is_err());
     }
 
+    #[tokio::test]
+    async fn bounded_control_transport_preserves_legacy_encrypted_nat_query() {
+        let path = temp_db_path("bounded-encrypted-nat");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let (sign_pk, sign_sk) = sign::KeyPair::generate().unwrap().into_tuple();
+        Arc::make_mut(&mut server.inner).sk = Some(sign_sk);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (socket, addr) = listener.accept().await.unwrap();
+        let task = tokio::spawn(async move {
+            server
+                .handle_listener_inner(socket, addr, "server-key", false)
+                .await
+                .unwrap();
+        });
+        let mut client = FramedStream::from(client, addr);
+
+        // Stock-client version 0 exchange: verify the signed public key,
+        // return our public key and the sealed symmetric key, then encrypt.
+        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
+        let challenge = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        let signed = &challenge.key_exchange().keys[0];
+        let verified = sign::verify(signed, &sign_pk).unwrap();
+        let remote_pk = box_::PublicKey::from_bytes(&verified).unwrap();
+        let (pk, sk) = box_::KeyPair::generate().into_tuple();
+        let key = libsodium_rs::crypto_secretbox::Key::generate();
+        let nonce = box_::Nonce::from_bytes_exact([0; box_::NONCEBYTES]);
+        let sealed = box_::seal(key.as_bytes(), &nonce, &remote_pk, &sk).unwrap();
+        let mut exchange = RendezvousMessage::new();
+        exchange.set_key_exchange(KeyExchange {
+            keys: vec![Bytes::copy_from_slice(pk.as_bytes()), Bytes::from(sealed)],
+            ..Default::default()
+        });
+        client.send(&exchange).await.unwrap();
+        client.set_key(key);
+
+        let mut request = RendezvousMessage::new();
+        request.set_test_nat_request(TestNatRequest::new());
+        client.send(&request).await.unwrap();
+        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        assert_eq!(response.test_nat_response().port, i32::from(addr.port()));
+        timeout(5000, task).await.unwrap().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn bounded_nat_helper_accepts_large_native_online_query() {
+        let path = temp_db_path("bounded-online-query");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (socket, _) = listener.accept().await.unwrap();
+        // Exercise the non-management path of the NAT helper with loopback
+        // sockets, independent of external network availability.
+        let addr = "192.0.2.1:12345".parse().unwrap();
+        server.handle_listener2(socket, addr).await;
+        let mut client = FramedStream::from(client, addr);
+
+        let mut request = RendezvousMessage::new();
+        request.set_online_request(OnlineRequest {
+            id: "1234567890".to_owned(),
+            peers: (0..5000).map(|id| format!("{id:010}")).collect(),
+            ..Default::default()
+        });
+        assert!(request.write_to_bytes().unwrap().len() <= server.max_message);
+        client.send(&request).await.unwrap();
+        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        assert_eq!(response.online_response().states.len(), 625);
+        drop(server);
+        let _ = std::fs::remove_file(path);
+    }
+
     async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
         test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
     }
