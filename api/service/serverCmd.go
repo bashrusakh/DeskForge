@@ -108,6 +108,18 @@ func relayListCommand(cmd string) (list string, add bool, ok bool) {
 	}
 }
 
+// normalizeRelayListIP gives equivalent IP spellings one stable persistence key.
+func normalizeRelayListIP(value string) string {
+	ip := net.ParseIP(value)
+	if ip == nil {
+		return value
+	}
+	if ipv4 := ip.To4(); ipv4 != nil {
+		return ipv4.String()
+	}
+	return ip.String()
+}
+
 // hbbr uses cmd.trim().split(' ') and reads only the first argument.
 func relayListArgument(option string) string {
 	// Trim the complete wire command, not the argument in isolation:
@@ -142,6 +154,7 @@ func persistRelayList(target, list string, add bool, option string) error {
 				return
 			}
 			for _, ip := range strings.Split(arg, "|") {
+				ip = normalizeRelayListIP(ip)
 				if ip == "" {
 					continue
 				}

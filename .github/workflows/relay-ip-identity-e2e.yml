@@ -1,0 +1,115 @@
+name: Relay IP identity E2E
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "libs/hbb_common/**"
+      - ".github/scripts/relay_fixture.py"
+      - ".github/scripts/relay-ip-identity.py"
+      - ".github/workflows/relay-ip-identity-e2e.yml"
+      - "tests/stock-relay/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-ip-identity-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: HBBR IP policy (IPv4, IPv6, WebSocket proxy)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build HBBR
+        run: |
+          set -eux
+          (cd server && CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+          cp /tmp/relay-target/release/hbbr /tmp/hbbr
+
+      - name: Prepare isolated IPv4 and IPv6 endpoints
+        run: |
+          set -eux
+          sudo ip netns add df516
+          sudo ip -n df516 link set lo up
+          sudo ip -n df516 addr add 192.0.2.1/32 dev lo
+          sudo ip -n df516 -6 addr add 2001:db8::1/128 dev lo
+
+      - name: Install WebSocket test dependency
+        run: |
+          python3 -m venv /tmp/relay-test-venv
+          /tmp/relay-test-venv/bin/pip install --disable-pip-version-check websockets==15.0.1
+
+      - name: Verify IPv4 TCP and proxied WebSocket policy
+        run: |
+          set -euo pipefail
+          for mode in blacklist blocklist ws-blacklist ws-blocklist; do
+            sudo ip netns exec df516 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-test-venv/bin/python -u .github/scripts/relay-ip-identity.py /tmp/hbbr "$mode"
+          done
+
+      - name: Verify native IPv6 policy
+        run: |
+          set -euo pipefail
+          for mode in blacklist blocklist; do
+            sudo ip netns exec df516 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=2001:db8::1 /tmp/relay-test-venv/bin/python -u .github/scripts/relay-ip-identity.py /tmp/hbbr "$mode"
+          done
+
+      - name: Remove test network namespace
+        if: always()
+        run: sudo ip netns delete df516 2>/dev/null || true
+
+  stock-rustdesk:
+    name: Official RustDesk ${{ matrix.version }} compatibility
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "1.5.1"
+            sha256: b5d682ad90cb7571ecbdbf26eef58d3c4514e726a74ef6d08ce3f0b114ef0bd9
+          - version: "1.5.5"
+            sha256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build base and pull-request relay binaries
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eux
+          git worktree add --detach /tmp/base "$BASE_SHA"
+          git worktree add --detach /tmp/head "$HEAD_SHA"
+          (cd /tmp/head/server; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbs --bin hbbr)
+          cp /tmp/relay-target/release/hbbs /tmp/hbbs
+          cp /tmp/relay-target/release/hbbr /tmp/hbbr-head
+          (cd /tmp/base/server; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+          cp /tmp/relay-target/release/hbbr /tmp/hbbr-base
+
+      - name: Install unchanged official RustDesk client
+        env:
+          VERSION: ${{ matrix.version }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -eux
+          curl -fL --retry 3 "https://github.com/rustdesk/rustdesk/releases/download/$VERSION/rustdesk-$VERSION-x86_64.deb" -o tests/stock-relay/rustdesk.deb
+          echo "$SHA256  tests/stock-relay/rustdesk.deb" | sha256sum -c
+          docker build --tag stock-rustdesk-e2e tests/stock-relay
+          docker run --rm --entrypoint /usr/bin/rustdesk stock-rustdesk-e2e --version
+
+      - name: Verify desktop, remote input and reconnect through both relay binaries
+        env:
+          VERSION: ${{ matrix.version }}
+        run: python3 -u tests/stock-relay/run.py

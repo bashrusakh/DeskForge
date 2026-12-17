@@ -24,7 +24,7 @@ use std::{
     collections::{hash_map::Entry, HashMap, HashSet},
     io::prelude::*,
     io::Error,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -95,6 +95,22 @@ const BLOCKLIST_FILE: &str = "blocklist.txt";
 // rename call, and admin commands are rare.
 static DISK_WRITE_LOCK: Mutex<()> = Mutex::const_new(());
 
+fn canonical_ip(ip: IpAddr) -> IpAddr {
+    ip.to_canonical()
+}
+
+fn normalize_ip_key(value: &str) -> String {
+    value
+        .parse::<IpAddr>()
+        .map(canonical_ip)
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|_| value.to_owned())
+}
+
+fn is_ip_listed(set: &HashSet<String>, ip: IpAddr) -> bool {
+    set.contains(&canonical_ip(ip).to_string())
+}
+
 async fn write_set_to_file(file: &str, lock: &RwLock<HashSet<String>>) {
     // Lock BEFORE reading the snapshot so two concurrent writers serialize
     // completely: writer A reads {A,B,C}, writes, releases; writer B reads
@@ -126,7 +142,7 @@ async fn write_set_to_file(file: &str, lock: &RwLock<HashSet<String>>) {
 async fn insert_ips(set: &RwLock<HashSet<String>>, ips: &str) {
     let mut w = set.write().await;
     for ip in ips.split('|') {
-        w.insert(ip.to_owned());
+        w.insert(normalize_ip_key(ip));
     }
 }
 
@@ -136,7 +152,7 @@ async fn remove_ips(set: &RwLock<HashSet<String>>, ips: &str) {
         w.clear();
     } else {
         for ip in ips.split('|') {
-            w.remove(ip);
+            w.remove(&normalize_ip_key(ip));
         }
     }
 }
@@ -166,7 +182,7 @@ fn load_list_file(file: &str) -> HashSet<String> {
         if handle.read_to_string(&mut contents).is_ok() {
             for x in contents.split('\n') {
                 if let Some(ip) = x.trim().split(' ').next() {
-                    set.insert(ip.to_owned());
+                    set.insert(normalize_ip_key(ip));
                 }
             }
         }
@@ -388,7 +404,10 @@ async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
         }
         Some("blacklist" | "b") => {
             if let Some(ip) = fds.next() {
-                res = format!("{}\n", BLACKLIST.read().await.get(ip).is_some());
+                res = format!(
+                    "{}\n",
+                    BLACKLIST.read().await.contains(&normalize_ip_key(ip))
+                );
             } else {
                 for ip in BLACKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
@@ -407,7 +426,10 @@ async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
         }
         Some("blocklist" | "B") => {
             if let Some(ip) = fds.next() {
-                res = format!("{}\n", BLOCKLIST.read().await.get(ip).is_some());
+                res = format!(
+                    "{}\n",
+                    BLOCKLIST.read().await.contains(&normalize_ip_key(ip))
+                );
             } else {
                 for ip in BLOCKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
@@ -575,8 +597,7 @@ async fn handle_connection(
         });
         return;
     }
-    let ip = ip.to_string();
-    if BLOCKLIST.read().await.get(&ip).is_some() {
+    if is_ip_listed(&*BLOCKLIST.read().await, ip) {
         log::info!("{} blocked", ip);
         return;
     }
@@ -671,8 +692,8 @@ async fn make_pair(
         )
         .await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
-        let ip = hbb_common::try_into_v4(addr).ip().to_string();
-        if BLOCKLIST.read().await.contains(&ip) {
+        let ip = hbb_common::try_into_v4(addr).ip();
+        if is_ip_listed(&*BLOCKLIST.read().await, ip) {
             log::info!("{} blocked", ip);
             return Ok(());
         }
@@ -839,7 +860,8 @@ async fn relay(
     total_limiter: Limiter,
     id: String,
 ) -> ResultType<()> {
-    let ip = addr.ip().to_string();
+    // Canonicalize once per session; the policy checks below run every second.
+    let ip = canonical_ip(addr.ip()).to_string();
     let mut tm = std::time::Instant::now();
     let mut elapsed = 0;
     let mut last_total = 0;
@@ -1170,7 +1192,7 @@ mod tests {
         fs::write(blocklist_file, "192.0.2.2\n").unwrap();
         blacklist.write().await.insert("192.0.2.1".to_owned());
         blocklist.write().await.insert("192.0.2.2".to_owned());
-        let commands = vec!["blocklist-add 192.0.2.3".to_owned()];
+        let commands = vec!["blocklist-add ::ffff:192.0.2.3".to_owned()];
         let policy = crate::startup::validate_relay_commands(&commands).unwrap();
         initialize_relay_lists(
             Some(&policy),
@@ -1198,7 +1220,11 @@ mod tests {
         let dir = temp_dir("standalone");
         let blacklist_file = dir.join("blacklist.txt");
         let blocklist_file = dir.join("blocklist.txt");
-        fs::write(&blacklist_file, "192.0.2.1\n192.0.2.9\n").unwrap();
+        fs::write(
+            &blacklist_file,
+            "192.0.2.1\n192.0.2.9\n::ffff:192.0.2.10\n2001:0db8:0:0::1\n",
+        )
+        .unwrap();
         fs::write(&blocklist_file, "192.0.2.2\n").unwrap();
         let blacklist_file = blacklist_file.to_str().unwrap();
         let blocklist_file = blocklist_file.to_str().unwrap();
@@ -1210,13 +1236,55 @@ mod tests {
         let blocklist_set = blocklist.read().await;
         assert!(blacklist_set.contains("192.0.2.1"));
         assert!(blacklist_set.contains("192.0.2.9"));
+        assert!(blacklist_set.contains("192.0.2.10"));
+        assert!(blacklist_set.contains("2001:db8::1"));
         assert!(blocklist_set.contains("192.0.2.2"));
         assert_eq!(
             fs::read_to_string(blacklist_file).unwrap(),
-            "192.0.2.1\n192.0.2.9\n"
+            "192.0.2.1\n192.0.2.9\n::ffff:192.0.2.10\n2001:0db8:0:0::1\n"
         );
         assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "192.0.2.2\n");
 
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn relay_list_normalization_covers_lookup_removal_and_persistence() {
+        let dir = temp_dir("normalized");
+        let file_path = dir.join("blacklist.txt");
+        fs::write(&file_path, "::ffff:192.0.2.1\n2001:0db8:0:0::1").unwrap();
+        let file = file_path.to_str().unwrap();
+        let set = RwLock::new(load_list_file(file));
+
+        {
+            let entries = set.read().await;
+            assert!(entries.contains("192.0.2.1"));
+            assert!(entries.contains("2001:db8::1"));
+            let proxy_forwarded_ip = "::ffff:192.0.2.1".parse::<IpAddr>().unwrap();
+            assert!(is_ip_listed(&*entries, proxy_forwarded_ip));
+            assert!(is_ip_listed(
+                &*entries,
+                "192.0.2.1".parse::<IpAddr>().unwrap()
+            ));
+            assert!(is_ip_listed(
+                &*entries,
+                "2001:0db8:0:0::1".parse::<IpAddr>().unwrap()
+            ));
+        }
+
+        insert_ips(&set, "::ffff:192.0.2.2").await;
+        {
+            let entries = set.read().await;
+            assert!(is_ip_listed(
+                &*entries,
+                "192.0.2.2".parse::<IpAddr>().unwrap()
+            ));
+        }
+
+        set_remove(file, &set, "192.0.2.1|2001:db8::1|192.0.2.2", true).await;
+        assert!(set.read().await.is_empty());
+        assert_eq!(fs::read_to_string(file).unwrap(), "");
+        assert_eq!(normalize_ip_key("not-an-ip"), "not-an-ip");
         fs::remove_dir_all(dir).unwrap();
     }
 

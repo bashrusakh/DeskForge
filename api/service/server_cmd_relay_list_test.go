@@ -50,10 +50,10 @@ func TestRelayListReplayPersistence(t *testing.T) {
 
 	// Legacy rows can contain packed arguments and short aliases.
 	for _, row := range []model.ServerCmdState{
-		{Target: target, Cmd: "blocklist-add", Option: "192.0.2.1|192.0.2.2"},
+		{Target: target, Cmd: "blocklist-add", Option: "::ffff:192.0.2.1|192.0.2.2|2001:0db8:0:0::1"},
 		{Target: target, Cmd: "Ba", Option: "192.0.2.3"},
 		{Target: target, Cmd: "Br", Option: "192.0.2.3"},
-		{Target: target, Cmd: "blacklist-add", Option: "192.0.2.1"},
+		{Target: target, Cmd: "blacklist-add", Option: "::ffff:192.0.2.1"},
 		{Target: model.ServerCmdTargetIdServer, Cmd: "rs", Option: "example.com"},
 	} {
 		if err := db.Create(&row).Error; err != nil {
@@ -61,10 +61,16 @@ func TestRelayListReplayPersistence(t *testing.T) {
 		}
 	}
 	persist("Br", "192.0.2.1")
+	assertOptions("blocklist-add", "192.0.2.2", "2001:db8::1")
+	persist("blocklist-remove", "2001:db8::1")
 	assertOptions("blocklist-add", "192.0.2.2")
 	assertOptions("Ba")
 	assertOptions("Br")
 	persist("Ba", "192.0.2.2|192.0.2.4")
+	assertOptions("blocklist-add", "192.0.2.2", "192.0.2.4")
+	persist("Ba", "::ffff:192.0.2.5|2001:0db8:0:0::2")
+	assertOptions("blocklist-add", "192.0.2.2", "192.0.2.4", "192.0.2.5", "2001:db8::2")
+	persist("Br", "192.0.2.5|2001:db8::2")
 	assertOptions("blocklist-add", "192.0.2.2", "192.0.2.4")
 	persist("blocklist-remove", "192.0.2.2|192.0.2.4")
 	assertOptions("blocklist-add")
