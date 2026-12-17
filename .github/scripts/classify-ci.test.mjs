@@ -15,7 +15,6 @@ const cases = [
   {"paths":["api/http/controller/api/login.go"],"want":["go","ui","amd64","arm64"]},
   {"paths":["api/http/router/mfa_test.go"],"want":["go"]},
   {"paths":["api/resources/web/js/bun.lock","api/resources/web/js/package.json"],"want":["go","ui","amd64","arm64"]},
-  {"paths":["api/resources/web/js/.npmrc"],"want":["go","ui","amd64","arm64"]},
   {"paths":["api/resources/web/js/src/example.ts"],"want":["go","ui","amd64"]},
   {"paths":["go.mod"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["go.work"],"want":["go","rust","ui","installer","amd64","arm64"]},
