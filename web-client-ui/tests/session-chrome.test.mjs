@@ -173,15 +173,15 @@ test('permission badges only appear for channels the peer reported', () => {
 test('clipboard copy failures are recorded for the toast host', async () => {
   const { store } = setup()
   const syncSink = createVueSink({ store, frameSink, copyText: () => false })
-  assert.equal(syncSink.copyToClipboard('text'), false)
+  assert.equal(syncSink.copyToClipboard('text', () => true), false)
   assert.equal(store.clipboardFailures, 1)
 
   const okSink = createVueSink({ store, frameSink, copyText: () => true })
-  assert.equal(okSink.copyToClipboard('text'), true)
+  assert.equal(okSink.copyToClipboard('text', () => true), true)
   assert.equal(store.clipboardFailures, 1)
 
   const asyncSink = createVueSink({ store, frameSink, copyText: () => Promise.resolve(false) })
-  assert.equal(await asyncSink.copyToClipboard('text'), false)
+  assert.equal(await asyncSink.copyToClipboard('text', () => true), false)
   assert.equal(store.clipboardFailures, 2)
 })
 
