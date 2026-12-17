@@ -5,12 +5,11 @@ import vm from 'node:vm';
 
 // api/resources/web/yuv.js is a classic worker script, not a module. Run it in
 // a vm sandbox with a stubbed worker surface so the message loop can be driven
-// synchronously: setTimeout only queues the next run() tick.
+// synchronously.
 function loadYuv(overrides = {}) {
   const posted = [];
   const warnings = [];
   const listeners = {};
-  const timers = [];
   const context = {
     fetch: () => new Promise(() => {}),
     console: { log() {}, warn: (...args) => warnings.push(args.join(' ')) },
@@ -20,33 +19,30 @@ function loadYuv(overrides = {}) {
       },
       postMessage: (message) => posted.push(message),
     },
-    setTimeout: (fn) => {
-      timers.push(fn);
-    },
     ...overrides,
   };
   vm.runInNewContext(
     readFileSync(new URL('../api/resources/web/yuv.js', import.meta.url), 'utf8'),
     context
   );
-  const tick = () => timers.shift()?.();
-  return { posted, warnings, listeners, tick };
+  const receive = listeners.message;
+  listeners.message = ({data}) => receive({data: {...data, presentationGeneration: 1, presentationVersion: 2}});
+  return { posted, warnings, listeners };
 }
 
 test('the yuv worker drops frames instead of posting undefined before wasm init', () => {
-  const { posted, warnings, listeners, tick } = loadYuv();
+  const { posted, warnings, listeners } = loadYuv();
   const frame = { y: {}, u: {}, v: {}, format: {} };
 
   listeners.message({ data: frame });
-  tick();
-  assert.deepEqual(posted, []);
+  assert.deepEqual(posted.map(x => x.pixels), [null]);
+  assert.equal(posted[0].generation, 1);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /dropped frame before wasm init/);
 
   // A second early frame is dropped without repeating the notice.
   listeners.message({ data: frame });
-  tick();
-  assert.deepEqual(posted, []);
+  assert.deepEqual(posted.map(x => x.pixels), [null, null]);
   assert.equal(warnings.length, 1);
 });
 
@@ -57,7 +53,7 @@ test('the yuv worker still posts converted frames once wasm is ready', async () 
     free: () => {},
     yuv420_rgb24_std: () => 0,
   };
-  const { posted, listeners, tick } = loadYuv({
+  const { posted, listeners } = loadYuv({
     fetch: () => Promise.resolve({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
     WebAssembly: { instantiate: () => Promise.resolve({ instance: { exports } }) },
   });
@@ -69,11 +65,55 @@ test('the yuv worker still posts converted frames once wasm is ready', async () 
       y: { bytes: new Uint8Array(4), stride: 2 },
       u: { bytes: new Uint8Array(1), stride: 1 },
       v: { bytes: new Uint8Array(1), stride: 1 },
-      format: { displayWidth: 2, displayHeight: 2 },
+      format: { width: 2, height: 2, displayWidth: 2, displayHeight: 2 },
     },
   });
-  tick();
   assert.equal(posted.length, 1);
   // Cross-realm Uint8Array: check the shape, not instanceof.
-  assert.equal(posted[0].byteLength, 2 * 2 * 4);
+  assert.equal(posted[0].pixels.byteLength, 2 * 2 * 4);
+});
+
+test('the yuv worker recreates its heap view after malloc grows memory', async () => {
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  let offset = 0;
+  const exports = {
+    memory,
+    malloc(size) {
+      memory.grow(1);
+      const pointer = offset;
+      offset += size;
+      return pointer;
+    },
+    free() {},
+    yuv420_rgb24_std(w, h, y, u, v, ys, vs, out) {
+      const heap = new Uint8Array(memory.buffer);
+      assert.deepEqual([...heap.slice(y, y + 4)], [10, 11, 12, 13]);
+      assert.equal(heap[u], 20);
+      assert.equal(heap[v], 30);
+      heap[out] = 123;
+    },
+  };
+  const { posted, listeners } = loadYuv({
+    fetch: () => Promise.resolve({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
+    WebAssembly: { instantiate: () => Promise.resolve({ instance: { exports } }) },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  listeners.message({ data: {
+    y: { bytes: new Uint8Array([10, 11, 12, 13]), stride: 2 },
+    u: { bytes: new Uint8Array([20]), stride: 1 },
+    v: { bytes: new Uint8Array([30]), stride: 1 },
+    format: { width: 2, height: 2 },
+  } });
+  assert.equal(posted[0].pixels[0], 123);
+  assert.equal(posted[0].pixels[3], 255);
+  const pages = memory.buffer.byteLength;
+  listeners.message({ data: {
+    y: { bytes: new Uint8Array([10, 11, 12, 13]), stride: 2 },
+    u: { bytes: new Uint8Array([20]), stride: 1 },
+    v: { bytes: new Uint8Array([30]), stride: 1 },
+    format: { width: 2, height: 2 },
+  } });
+  assert.equal(memory.buffer.byteLength, pages); // same-size frames reuse buffers
+  assert.equal(posted[1].pixels[0], 123);
+  assert.equal(posted[1].pixels[3], 255);
 });

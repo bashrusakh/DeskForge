@@ -23,11 +23,12 @@ export function remoteCursorRect(
   const y = position.y - origin.y
   if (x < 0 || y < 0 || x >= remote.width || y >= remote.height ||
       !display.width || !display.height) return
-  const scale = display.width / remote.width
+  const scaleX = display.width / remote.width
+  const scaleY = display.height / remote.height
   return {
-    left: display.left + (x - shape.hotx) * scale,
-    top: display.top + (y - shape.hoty) * scale,
-    width: shape.width * scale,
-    height: shape.height * scale,
+    left: display.left + (x - shape.hotx) * scaleX,
+    top: display.top + (y - shape.hoty) * scaleY,
+    width: shape.width * scaleX,
+    height: shape.height * scaleY,
   }
 }
