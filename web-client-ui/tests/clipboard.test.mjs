@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { copyTextToClipboard } from '../src/session/clipboard.ts'
+import { createVueSink } from '../src/session/vue-sink.ts'
 import {
   CLIPBOARD_FAILURE_NOTICE_MS,
   shouldNotifyClipboardFailure,
@@ -136,4 +137,50 @@ test('clipboard failure warnings are throttled without dropping failures', () =>
   assert.equal(shouldNotifyClipboardFailure(1, 0, 2100, 0), true)
   // An unchanged counter (e.g. a re-render) does not warn.
   assert.equal(shouldNotifyClipboardFailure(1, 1, 999999, 0), false)
+})
+
+test('expired clipboard writes do not enter either fallback after a delayed rejection', async () => {
+  for (const legacy of [false, true]) {
+    const { doc, events } = fakeDocument()
+    let reject
+    let current = true
+    let legacyCalls = 0
+    const env = {
+      isSecureContext: true,
+      clipboard: { writeText: () => new Promise((_, fail) => { reject = fail }) },
+      clipboardData: legacy ? { setData: () => { legacyCalls++; return true } } : undefined,
+      document: doc,
+    }
+    const pending = copyTextToClipboard('old', env, () => current)
+    current = false
+    reject(Error('denied'))
+    assert.equal(await pending, false)
+    assert.equal(legacyCalls, 0)
+    assert.deepEqual(events, [])
+    assert.equal(await copyTextToClipboard('already stale', env, () => current), false)
+  }
+})
+
+test('clipboard failure feedback belongs only to the current session', async () => {
+  let failures = 0
+  let current = true
+  let settle
+  let copies = 0
+  const sink = createVueSink({
+    store: { recordClipboardFailure: () => failures++ },
+    frameSink: {},
+    copyText: () => { copies++; return new Promise(resolve => { settle = resolve }) },
+  })
+  const stale = sink.copyToClipboard('old', () => current)
+  current = false
+  settle(false)
+  await stale
+  assert.equal(failures, 0)
+  await sink.copyToClipboard('already stale', () => current)
+  assert.equal(copies, 1)
+  current = true
+  const active = sink.copyToClipboard('new', () => current)
+  settle(false)
+  await active
+  assert.equal(failures, 1)
 })

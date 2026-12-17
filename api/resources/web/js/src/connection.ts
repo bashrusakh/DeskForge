@@ -92,10 +92,12 @@ export default class Connection {
   async start(id: string) {
     // Each start (including reconnect) owns its attempt: a pending message
     // loop from a closed socket must not report into a newer session.
+    if (this._ws) this.close();
     const attempt = ++this._attempt;
     this._closed = false;
+    this._hash = undefined;
     try {
-      await this._start(id);
+      await this._start(id, attempt);
     } catch (e: any) {
       // User close() / reconnect: the pending open()/next() rejects with the
       // socket status. That is not a peer error, so no dialog and no phase
@@ -104,12 +106,21 @@ export default class Connection {
       this.msgbox(
         "error",
         "Connection Error",
-        e.type == "close" ? "Reset by the peer" : String(e)
+        e?.type == "close" ? "Reset by the peer" : String(e)
       );
+    } finally {
+      // A refused, failed or completed attempt must release its socket,
+      // but never the socket installed by a newer attempt.
+      if (this.ownsAttempt(attempt)) this.close();
     }
   }
 
-  async _start(id: string) {
+  private ownsAttempt(attempt: number, ws?: Websock): boolean {
+    return !this._closed && this._attempt === attempt &&
+      (ws === undefined || this._ws === ws);
+  }
+
+  async _start(id: string, attempt: number) {
     if (!this._options) {
       this._options = getPeers()[id] || {};
       // A stale temporary credential from an older web client must not bypass a token exchange.
@@ -145,6 +156,7 @@ export default class Connection {
       new Date() + ": Conntecting to rendezvoous server: " + uri + ", for " + id
     );
     await ws.open();
+    if (!this.ownsAttempt(attempt, ws)) return;
     console.log(new Date() + ": Connected to rendezvoous server");
     const conn_type = rendezvous.ConnType.DEFAULT_CONN;
     const nat_type = rendezvous.NatType.SYMMETRIC;
@@ -159,6 +171,7 @@ export default class Connection {
     });
     ws.sendRendezvous({ punch_hole_request });
     const msg = (await ws.next()) as rendezvous.RendezvousMessage;
+    if (!this.ownsAttempt(attempt, ws)) return;
     ws.close();
     console.log(new Date() + ": Got relay response", msg);
     const phr = msg.punch_hole_response;
@@ -189,11 +202,12 @@ export default class Connection {
         this.msgbox("error", "Error", "Remote version is low, not support web");
         return;
       }
-      await this.connectRelay(rr);
+      await this.connectRelay(rr, attempt);
     }
   }
 
-  async connectRelay(rr: rendezvous.RelayResponse) {
+  async connectRelay(rr: rendezvous.RelayResponse, attempt: number) {
+    if (!this.ownsAttempt(attempt)) return;
     const pk = rr.pk;
     let uri = rr.relay_server;
     if (uri) {
@@ -204,27 +218,33 @@ export default class Connection {
     const uuid = rr.uuid;
     console.log(new Date() + ": Connecting to relay server: " + uri);
     const ws = new Websock(uri, false);
-    await ws.open();
-    console.log(new Date() + ": Connected to relay server");
+    // Own the relay while it is CONNECTING, not only after it opens.
     this._ws = ws;
+    await ws.open();
+    if (!this.ownsAttempt(attempt, ws)) return;
+    console.log(new Date() + ": Connected to relay server");
     const request_relay = rendezvous.RequestRelay.fromPartial({
       licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
       uuid,
     });
     ws.sendRendezvous({ request_relay });
-    const secure = (await this.secure(pk)) || false;
+    const secure = (await this.secure(pk, ws, attempt)) || false;
+    if (!this.ownsAttempt(attempt, ws)) return;
     this._sink.emit({ name: "connection_ready", payload: { secure, direct: false } });
-    await this.msgLoop();
+    await this.msgLoop(ws, attempt);
   }
 
-  async secure(pk: Uint8Array | undefined) {
+  async secure(pk: Uint8Array | undefined, ws: Websock, attempt: number) {
+    if (!this.ownsAttempt(attempt, ws)) return;
+    const peerId = this._id;
     if (pk) {
       const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
       try {
         pk = await verify(pk, (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK);
+        if (!this.ownsAttempt(attempt, ws)) return;
         if (pk) {
           const idpk = message.IdPk.decode(pk);
-          if (idpk.id == this._id) {
+          if (idpk.id == peerId) {
             pk = idpk.pk;
           }
         }
@@ -232,6 +252,7 @@ export default class Connection {
           pk = undefined;
         }
       } catch (e) {
+        if (!this.ownsAttempt(attempt, ws)) return;
         console.error(e);
         pk = undefined;
       }
@@ -243,34 +264,37 @@ export default class Connection {
     if (!pk) {
       // send an empty message out in case server is setting up secure and waiting for first message
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
-    const msg = (await this._ws?.next()) as message.Message;
+    const msg = (await ws.next()) as message.Message;
+    if (!this.ownsAttempt(attempt, ws)) return;
     let signedId: any = msg?.signed_id;
     if (!signedId) {
       console.error("Handshake failed: invalid message type");
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
     try {
       signedId = await verify(signedId.id, Uint8Array.from(pk!));
+      if (!this.ownsAttempt(attempt, ws)) return;
     } catch (e) {
+      if (!this.ownsAttempt(attempt, ws)) return;
       console.error(e);
       // fall back to non-secure connection in case pk mismatch
       console.error("pk mismatch, fall back to non-secure");
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
     const idpk = message.IdPk.decode(signedId);
     const id = idpk.id;
     const theirPk = idpk.pk;
-    if (id != this._id!) {
+    if (id != peerId) {
       console.error("Handshake failed: sign failure");
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
     if (theirPk.length != 32) {
@@ -278,7 +302,7 @@ export default class Connection {
         "Handshake failed: invalid public box key length from peer"
       );
       const public_key = message.PublicKey.fromPartial({});
-      this._ws?.sendMessage({ public_key });
+      ws.sendMessage({ public_key });
       return;
     }
     const [mySk, asymmetric_value] = genBoxKeyPair();
@@ -288,15 +312,16 @@ export default class Connection {
       asymmetric_value,
       symmetric_value,
     });
-    this._ws?.sendMessage({ public_key });
-    this._ws?.setSecretKey(secret_key);
+    ws.sendMessage({ public_key });
+    ws.setSecretKey(secret_key);
     console.log("secured");
     return true;
   }
 
-  async msgLoop() {
-    while (true) {
-      const msg = (await this._ws?.next()) as message.Message;
+  async msgLoop(ws: Websock, attempt: number) {
+    while (this.ownsAttempt(attempt, ws)) {
+      const msg = (await ws.next()) as message.Message;
+      if (!this.ownsAttempt(attempt, ws)) return;
       // console.log("msg", msg);
       if (msg?.hash) {
         this._hash = msg?.hash;
@@ -310,7 +335,7 @@ export default class Connection {
       } else if (msg?.test_delay) {
         const test_delay = msg?.test_delay;
         if (!test_delay.from_client) {
-          this._ws?.sendMessage({ test_delay });
+          ws.sendMessage({ test_delay });
           this._sink.emit({ name: "quality_status", payload: this._quality.sample(
             performance.now(), test_delay.last_delay, test_delay.target_bitrate,
             this._sink.takePresentedFrames?.()
@@ -346,12 +371,13 @@ export default class Connection {
         const cb = msg?.clipboard;
         if (cb.compress) {
           const c = await decompress(cb.content);
+          if (!this.ownsAttempt(attempt, ws)) return;
           if (!c) continue;
           cb.content = c;
         }
         const text = new TextDecoder().decode(cb.content);
         try {
-          this._sink.copyToClipboard(text);
+          this._sink.copyToClipboard(text, () => this.ownsAttempt(attempt, ws));
         } catch (e) {
           console.error(e);
         }
@@ -361,6 +387,7 @@ export default class Connection {
       } else if (msg?.cursor_data) {
         const cd = msg?.cursor_data;
         const c = await decompress(cd.colors);
+        if (!this.ownsAttempt(attempt, ws)) return;
         if (!c) continue;
         cd.colors = c;
         this._sink.emit({ name: "cursor_data", payload: cd });
@@ -429,6 +456,8 @@ export default class Connection {
     this._sink.takePresentedFrames?.();
     this._attempt++;
     this._ws?.close();
+    this._ws = undefined;
+    this._hash = undefined;
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
     this._decoderGeneration++;
@@ -445,6 +474,7 @@ export default class Connection {
   }
 
   login(password: string | undefined = undefined) {
+    if (!this._ws || this._closed || !this._hash) return;
     if (password) {
       const salt = this._hash?.salt;
       let p = passwordHash(password, salt!);
@@ -692,7 +722,7 @@ export default class Connection {
     return "";
   }
 
-  handleMisc(misc: message.Misc) {
+  handleMisc(misc: message.Misc): boolean {
     if (misc.audio_format) {
       this._sink.initAudio(
         misc.audio_format.channels,
@@ -715,7 +745,7 @@ export default class Connection {
           name = "audio";
           break;
         default:
-          return;
+          return true;
       }
       this._sink.emit({ name: "permission", payload: { [name]: p.enabled } });
     } else if (misc.switch_display) {
@@ -819,15 +849,21 @@ export default class Connection {
   }
 
   async inputOsPassword(seq: string) {
+    const ws = this._ws;
+    const attempt = this._attempt;
+    if (!ws || !this.ownsAttempt(attempt, ws)) return;
     this.inputMouse();
     await sleep(50);
+    if (!this.ownsAttempt(attempt, ws)) return;
     this.inputMouse(0, 3, 3);
     await sleep(50);
+    if (!this.ownsAttempt(attempt, ws)) return;
     this.inputMouse(1 | (1 << 3));
     this.inputMouse(2 | (1 << 3));
     await sleep(1200);
+    if (!this.ownsAttempt(attempt, ws)) return;
     const key_event = message.KeyEvent.fromPartial({ press: true, seq });
-    this._ws?.sendMessage({ key_event });
+    ws.sendMessage({ key_event });
   }
 
   lockScreen() {
