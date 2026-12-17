@@ -5,7 +5,8 @@ on:
 permissions:
   contents: read
 env:
-  BASE: c08e1aaf6ac706d6a98a092e10a9ebddab36893e
+  # Preliminary comparison: actual merge base, not newer unrelated main tree.
+  BASE: a84713228eaefa9d973b4610ab83d2a46954de5d
   HEAD: b934d315785d73019a537e1c68aea1d2cc1dc002
 jobs:
   compare:
