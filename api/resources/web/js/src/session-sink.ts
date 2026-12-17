@@ -2,7 +2,7 @@
 // layer. The Vue shell implements the same interface with reactive state
 // instead of window callbacks.
 import type * as message from "./message";
-import type { YuvFrame } from "./frame-sink";
+import type { NativeFrame, YuvFrame } from "./frame-sink";
 import type { DecodePath } from "./decode-path";
 import type { QualityStatus } from "./quality-monitor";
 export type { QualityStatus } from "./quality-monitor";
@@ -42,7 +42,7 @@ export interface SessionSink {
   // Separate channel from the event union: frame data is hot and carries
   // transferable buffers.
   drawFrame(frame: YuvFrame): void;
-  drawNativeFrame?(frame: VideoFrame): boolean;
+  drawNativeFrame?(frame: NativeFrame): boolean;
   resetFrames?(): void;
   takePresentedFrames?(): number;
   copyToClipboard(text: string): void | boolean | Promise<void | boolean>;

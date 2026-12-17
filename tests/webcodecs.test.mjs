@@ -10,7 +10,7 @@ const CODECS = Object.fromEntries(Object.entries(mod.CODEC_STRINGS).map(([name, 
   [name, { codec, optimizeForLatency: true }]));
 
 // Run the shipped worker source against stub WebCodecs objects.
-function loadWorker(native = false, rejectTransfer = false) {
+function loadWorker(native = false, rejectTransfer = false, createBitmap) {
   const posted = [];
   const chunks = [];
   const instances = [];
@@ -33,6 +33,7 @@ function loadWorker(native = false, rejectTransfer = false) {
   const sandbox = {
     VideoDecoder: FakeVideoDecoder,
     EncodedVideoChunk: FakeChunk,
+    createImageBitmap: createBitmap,
     self: {
       addEventListener: (ev, cb) => { handler = cb; },
       postMessage: (m) => {
@@ -51,6 +52,7 @@ function loadWorker(native = false, rejectTransfer = false) {
 
 function fakeFrame() {
   return {
+    format: 'I420',
     codedWidth: 4, codedHeight: 2, displayWidth: 4, displayHeight: 2,
     visibleRect: {x: 0, y: 0, width: 4, height: 2},
     closed: false,
@@ -122,6 +124,8 @@ test('worker extracts I420 planes in decode order and closes the frame', async (
   assert.equal(yuv.y.byteLength, 8);
   assert.equal(yuv.u.byteLength, 2);
   assert.equal(yuv.v.byteLength, 2);
+  assert.equal(yuv.y.buffer, yuv.u.buffer);
+  assert.equal(yuv.y.buffer, yuv.v.buffer);
   assert.equal(yuv.yStride, 4);
   assert.equal(yuv.uStride, 2);
   assert.equal(yuv.width, 4);
@@ -139,6 +143,7 @@ test('worker sizes visible planes from visibleRect, not coded dimensions', async
   // 4x2 visible region inside an 8x6 coded frame (alignment padding):
   // copyTo() only copies the visible rectangle.
   const frame = {
+    format: 'I420',
     codedWidth: 8, codedHeight: 6, displayWidth: 4, displayHeight: 2,
     visibleRect: {x: 2, y: 2, width: 4, height: 2},
     closed: false,
@@ -173,10 +178,11 @@ test('worker sizes visible planes from visibleRect, not coded dimensions', async
   assert.equal(frame.closed, true);
 });
 
-test('worker clamps plane slices to the copyTo allocation size', async () => {
+test('worker rejects a truncated I420 layout and releases the frame', async () => {
   const w = loadWorker();
   w.frame('vp9', true, 0);
   const frame = {
+    format: 'I420',
     codedWidth: 4, codedHeight: 2, displayWidth: 4, displayHeight: 2,
     visibleRect: {x: 0, y: 0, width: 4, height: 2},
     closed: false,
@@ -190,13 +196,13 @@ test('worker clamps plane slices to the copyTo allocation size', async () => {
         {stride: 2, offset: 12, allocationSize: 2},
       ];
     },
-    close() {},
+    close() { this.closed = true; },
   };
   w.instances[0].callbacks.output(frame);
   await new Promise((r) => setTimeout(r, 10));
-  const yuv = w.posted.find((m) => m.t === 'yuv');
-  assert.ok(yuv);
-  assert.equal(yuv.y.byteLength, 10); // clamped, never reads past the plane
+  assert.equal(w.posted.some(m => m.t === 'yuv'), false);
+  assert.match(w.posted.find(m => m.t === 'error').message, /Invalid I420 plane layout/);
+  assert.equal(frame.closed, true);
 });
 
 test('worker posts a per-codec fatal error when decode throws', () => {
@@ -605,19 +611,24 @@ test('native transfer closes on receipt, including obsolete codec and detached p
     pipeline.start(CODECS);
     pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
     const a = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', decoded: 1, frame: a } });
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, decoded: 1, frame: a } });
     assert.equal(a.closed, true);
     assert.deepEqual(presented, [a]);
     assert.deepEqual(decoded, [1]);
     assert.equal(worker.sent.at(-1).t, 'consumed');
+    pipeline.setConfigs({ ...CODECS, vp9: { ...CODECS.vp9, codedWidth: 3840 } });
+    const outdated = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, decoded: 1, frame: outdated } });
+    assert.equal(outdated.closed, true);
+    assert.deepEqual(presented, [a]);
     pipeline.pushFrames('av1', [{ data: new Uint8Array(2), key: true }]);
     const old = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', decoded: 1, frame: old } });
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, decoded: 1, frame: old } });
     assert.equal(old.closed, true);
     assert.deepEqual(presented, [a]);
     pipeline.close();
     const late = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'av1', decoded: 1, frame: late } });
+    worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, decoded: 1, frame: late } });
     assert.equal(late.closed, true);
     assert.equal(worker.terminated, true);
   } finally {
@@ -766,4 +777,41 @@ test('native and legacy WebGL draw directly to their own visible surfaces', () =
   assert.deepEqual(surfaces, ['webgl', '2d', 'webgl', '2d']);
   assert.equal(glReleased(), true);
   sink.detach();
+});
+
+test('native transfer failure uses browser bitmap conversion before I420', async () => {
+  const image = { width: 8, height: 6, closed: false, close() { this.closed = true; } };
+  const frame = fakeFrame();
+  frame.format = 'NV12';
+  frame.displayWidth = 8;
+  frame.displayHeight = 6;
+  frame.copyTo = () => { throw new Error('unexpected plane extraction'); };
+  const w = loadWorker(true, true, async (source, options) => {
+    assert.equal(source, frame);
+    assert.equal(options.resizeWidth, 8);
+    assert.equal(options.resizeHeight, 6);
+    return image;
+  });
+  w.frame('vp9', true, 0);
+  w.instances[0].callbacks.output(frame);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(w.posted[0].t, 'bitmap');
+  assert.equal(w.posted[0].frame, image);
+  assert.equal(frame.closed, true);
+  assert.equal(image.closed, false);
+});
+
+test('obsolete bitmap is closed instead of transferred after decoder reconfiguration', async () => {
+  let complete;
+  const w = loadWorker(true, true, () => new Promise(resolve => { complete = resolve; }));
+  w.frame('vp9', true, 0);
+  const old = fakeFrame();
+  w.instances[0].callbacks.output(old);
+  const image = { closed: false, close() { this.closed = true; } };
+  w.send({ t: 'init', codecs: { ...CODECS, vp9: { ...CODECS.vp9, codedWidth: 3840 } } });
+  complete(image);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(old.closed, true);
+  assert.equal(image.closed, true);
+  assert.equal(w.posted.some(m => m.t === 'bitmap'), false);
 });

@@ -2,7 +2,7 @@
 // store, frames go to the canvas frame sink, and cursor bitmaps go to the
 // non-reactive cursor cache.
 import type { SessionEvent, SessionSink, DecodePath } from '@core/session-sink'
-import type { FrameSink, YuvFrame } from '@core/frame-sink'
+import type { FrameSink, NativeFrame, YuvFrame } from '@core/frame-sink'
 import type { CursorDataLike } from './cursor-cache'
 import { copyTextToClipboard } from './clipboard.ts'
 
@@ -53,7 +53,7 @@ export class VueSink implements SessionSink {
     this.options.frameSink.draw(frame)
   }
 
-  drawNativeFrame(frame: VideoFrame): boolean {
+  drawNativeFrame(frame: NativeFrame): boolean {
     return this.options.frameSink.drawNativeFrame?.(frame) ?? false
   }
 

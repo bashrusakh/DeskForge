@@ -7,7 +7,7 @@ import { passwordHash, credentialHash, challengeResponse } from "./password";
 import type { SharedPeer, ShareCredential } from "./share";
 import { SessionSink } from "./session-sink";
 import { toDecodePath } from "./decode-path";
-import type { YuvFrame } from "./frame-sink";
+import type { NativeFrame, YuvFrame } from "./frame-sink";
 import { QualityMonitor } from "./quality-monitor";
 import { decompress, mapKey, sleep } from "./common";
 import { getPeers, setPeer } from "./peers-store";
@@ -1011,7 +1011,7 @@ export default class Connection {
         onYuvFrame: (frame: YuvFrame, codec: string) => {
           if (generation === this._decoderGeneration && this._presentationSource === "webcodecs:" + codec) this.draw(frame);
         },
-        onNativeFrame: (frame: VideoFrame, codec: string) =>
+        onNativeFrame: (frame: NativeFrame, codec: string) =>
           generation !== this._decoderGeneration || this._presentationSource !== "webcodecs:" + codec ||
           (this._sink.drawNativeFrame?.(frame) ?? false),
         onDecoded: (count: number) => {

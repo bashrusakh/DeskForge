@@ -29,11 +29,12 @@ export interface YuvFrame {
 }
 
 export type CanvasSurface = "2d" | "webgl";
+export type NativeFrame = VideoFrame | ImageBitmap;
 
 export interface FrameSink {
   attach(canvas: HTMLCanvasElement, legacyCanvas?: HTMLCanvasElement): void;
   draw(frame: YuvFrame): void;
-  drawNativeFrame?(frame: VideoFrame): boolean;
+  drawNativeFrame?(frame: NativeFrame): boolean;
   reset?(): void;
   takePresentedFrames?(): number;
   detach(): void;
@@ -80,11 +81,12 @@ export class CanvasFrameSink implements FrameSink {
     this.onPresented?.(width, height, surface);
   }
 
-  drawNativeFrame(frame: VideoFrame): boolean {
-    // The pipeline owns the VideoFrame and closes it after this call.
+  drawNativeFrame(frame: NativeFrame): boolean {
+    // The pipeline owns the transferred frame/bitmap and closes it after this call.
     if (!this.canvas) return true; // no attached consumer
     if (!this.ctx) return false;
-    const { displayWidth: width, displayHeight: height } = frame;
+    const width = "displayWidth" in frame ? frame.displayWidth : frame.width;
+    const height = "displayHeight" in frame ? frame.displayHeight : frame.height;
     try {
       this.size(width, height);
       // Canvas uses the VideoFrame's visible rectangle and color space.
