@@ -592,7 +592,11 @@ async fn make_pair(
         let ws_stream = crate::common::accept_websocket(
             stream,
             callback,
-            64 * 1024,
+            tungstenite::protocol::WebSocketConfig::default()
+                .max_message_size(Some(64 << 20))
+                .max_frame_size(Some(16 << 20))
+                .read_buffer_size(64 * 1024)
+                .write_buffer_size(64 * 1024),
             crate::common::WS_HANDSHAKE_TIMEOUT_MS,
         )
         .await?;
