@@ -1512,6 +1512,11 @@ export interface TestDelay {
 export interface PublicKey {
   asymmetric_value: Uint8Array;
   symmetric_value: Uint8Array;
+  /**
+   * The key exchange version the controller picked, the highest both sides speak; absent,
+   * i.e. 0, is the original scheme.
+   */
+  kx_version: number;
 }
 
 export interface SignedId {
@@ -10503,7 +10508,7 @@ export const TestDelay: MessageFns<TestDelay> = {
 };
 
 function createBasePublicKey(): PublicKey {
-  return { asymmetric_value: new Uint8Array(0), symmetric_value: new Uint8Array(0) };
+  return { asymmetric_value: new Uint8Array(0), symmetric_value: new Uint8Array(0), kx_version: 0 };
 }
 
 export const PublicKey: MessageFns<PublicKey> = {
@@ -10513,6 +10518,9 @@ export const PublicKey: MessageFns<PublicKey> = {
     }
     if (message.symmetric_value.length !== 0) {
       writer.uint32(18).bytes(message.symmetric_value);
+    }
+    if (message.kx_version !== 0) {
+      writer.uint32(24).uint32(message.kx_version);
     }
     return writer;
   },
@@ -10546,6 +10554,14 @@ export const PublicKey: MessageFns<PublicKey> = {
             message.symmetric_value = reader.bytes();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.kx_version = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -10562,6 +10578,7 @@ export const PublicKey: MessageFns<PublicKey> = {
     return {
       asymmetric_value: isSet(object.asymmetric_value) ? bytesFromBase64(object.asymmetric_value) : new Uint8Array(0),
       symmetric_value: isSet(object.symmetric_value) ? bytesFromBase64(object.symmetric_value) : new Uint8Array(0),
+      kx_version: isSet(object.kx_version) ? globalThis.Number(object.kx_version) : 0,
     };
   },
 
@@ -10573,6 +10590,9 @@ export const PublicKey: MessageFns<PublicKey> = {
     if (message.symmetric_value.length !== 0) {
       obj.symmetric_value = base64FromBytes(message.symmetric_value);
     }
+    if (message.kx_version !== 0) {
+      obj.kx_version = Math.round(message.kx_version);
+    }
     return obj;
   },
 
@@ -10583,6 +10603,7 @@ export const PublicKey: MessageFns<PublicKey> = {
     const message = createBasePublicKey();
     message.asymmetric_value = object.asymmetric_value ?? new Uint8Array(0);
     message.symmetric_value = object.symmetric_value ?? new Uint8Array(0);
+    message.kx_version = object.kx_version ?? 0;
     return message;
   },
 };
