@@ -37,9 +37,15 @@ remote sessions, but the connect screen renders without one.
 ## Session video and quality monitor
 
 Settings offer Auto or a preferred codec among the browser's advertised
-capabilities. RustDesk negotiates the actual stream; a preference is not a
-forced encoder selection. WebCodecs requires a secure browser context; OGV
-software VP9 remains available when WebCodecs cannot decode the stream.
+capabilities. Auto ranks WebCodecs-supported codec configurations using
+browser-reported smoothness and power efficiency when available, rechecking
+on connection and remote display changes. MediaCapabilities is advisory
+(container playback, using a representative 30 FPS workload when the stream
+rate is unknown); a hardware preference is not proof of hardware decoding.
+RustDesk negotiates the actual stream; a preference is not a forced encoder
+selection. WebCodecs requires a secure browser context; OGV software VP9
+remains available when WebCodecs cannot decode the stream. Fatal decoder
+failures remain excluded until reconnect.
 The optional local quality monitor uses peer TestDelay messages as its sample
 clock and reports the incoming codec, decoded FPS, encoded video payload
 bitrate, peer-reported delay and target bitrate. Missing measurements show —.

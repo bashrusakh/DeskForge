@@ -23,10 +23,8 @@
 // when probed (owner ranking) but a fatal HEVC decode error marks the
 // codec dead for the session and re-advertises without it.
 
-// Advertisement preference (owner ranking); the wire format has no
-// ordered list, only ability bits + a single `prefer` enum, so the
-// preference is encoded as: abilities for every probed codec, prefer =
-// highest-ranked probed-and-alive codec.
+// Deterministic fallback order when browser efficiency information is absent
+// or tied. The wire format carries abilities and one preference, not a list.
 export const CODEC_PREFERENCE = ['av1', 'vp9', 'h264', 'h265', 'vp8'];
 
 export const CODEC_STRINGS = {
@@ -45,53 +43,85 @@ const PREFER_ENUM = { av1: 5, vp9: 1, h264: 2, h265: 3, vp8: 4 };
 // next key frame instead of letting display latency grow without bound.
 export const MAX_DECODE_QUEUE = 30;
 
-let probePromise = null;
+// MediaCapabilities describes container playback, not raw WebCodecs streams.
+// Use it only to rank configurations already accepted by VideoDecoder.
+const CONTENT_TYPES = {
+  av1: 'video/mp4', vp9: 'video/webm', h264: 'video/mp4',
+  h265: 'video/mp4', vp8: 'video/webm',
+};
 
-async function probeOne(VD, codecString) {
+async function supports(VD, config) {
   try {
-    const res = await VD.isConfigSupported({ codec: codecString, optimizeForLatency: true });
-    return res.supported === true;
+    return (await VD.isConfigSupported(config)).supported === true;
   } catch {
     return false;
   }
 }
 
-// Probe every codec once per page load and cache the promise. Returns
-// {av1,vp9,h264,h265,vp8:boolean}. Non-secure context or no VideoDecoder
-// resolves to all-false (OGV VP9 path). Never advertise a codec whose
-// probe is false (see buildSupportedDecoding).
-export function probeDecoding() {
-  if (!probePromise) {
-    probePromise = (async () => {
-      const none = { av1: false, vp9: false, h264: false, h265: false, vp8: false };
-      try {
-        if (globalThis.isSecureContext !== true) return none;
-        const VD = globalThis.VideoDecoder;
-        if (typeof VD === 'undefined' || !VD || typeof VD.isConfigSupported !== 'function') return none;
-        const entries = await Promise.all(
-          CODEC_PREFERENCE.map(async (c) => [c, await probeOne(VD, CODEC_STRINGS[c])])
-        );
-        return Object.fromEntries(entries);
-      } catch {
-        return none;
-      }
-    })();
-  }
-  return probePromise;
+async function probeOne(VD, codec, size) {
+  const config = { codec: CODEC_STRINGS[codec], optimizeForLatency: true, ...size };
+  if (!await supports(VD, config)) return null;
+  const hardware = { ...config, hardwareAcceleration: 'prefer-hardware' };
+  // Acceptance of a hardware preference is NOT evidence of hardware decoding.
+  return await supports(VD, hardware) ? hardware : config;
 }
 
-// Build the wire SupportedDecoding object (message.ts shape) from a
-// probe map + set of codecs dead this session. ability_vp9 is always 1:
-// the OGV software decoder guarantees VP9 decode even when WebCodecs
-// VP9 is absent/dead. prefer = highest-ranked probed-and-alive codec
-// (VP9 when none, i.e. the OGV baseline), unless an available explicit
-// preference is selected. prefer_chroma 0 = I420.
-export function buildSupportedDecoding(probed, deadCodecs, preferred = 'auto') {
+async function efficiency(codec, size, workload) {
+  if (!size.codedWidth) return 1;
+  try {
+    const mc = globalThis.navigator?.mediaCapabilities;
+    if (typeof mc?.decodingInfo !== 'function') return 1;
+    // The RustDesk peer does not advertise an exact encoded frame rate or
+    // bitrate at login. Use a representative workload, not measured output
+    // FPS (which would create a feedback loop when a decoder is overloaded).
+    const framerate = workload?.framerate > 0 ? workload.framerate : 30;
+    const bitrate = workload?.bitrate > 0 ? workload.bitrate :
+      Math.min(50_000_000, Math.max(1, Math.round(size.codedWidth * size.codedHeight * framerate * 0.1)));
+    const info = await mc.decodingInfo({
+      type: 'file',
+      video: {
+        contentType: CONTENT_TYPES[codec] + '; codecs="' + CODEC_STRINGS[codec] + '"',
+        width: size.codedWidth, height: size.codedHeight, framerate, bitrate,
+      },
+    });
+    // Unsupported container playback or an incomplete result is unknown for
+    // WebCodecs. Smooth, efficient > smooth > unknown > reported non-smooth.
+    if (info?.supported !== true || typeof info.smooth !== 'boolean') return 1;
+    return info.smooth ? (info.powerEfficient === true ? 3 : 2) : 0;
+  } catch {
+    return 1;
+  }
+}
+
+// No page-wide cache: probe the configured codec/profile again for a new
+// session or display. Only WebCodecs determines the advertised abilities.
+// The returned configurations are also used by the lazy worker decoders.
+export async function probeDecoding(display, workload) {
+  const empty = { configs: {}, preference: CODEC_PREFERENCE };
+  const VD = globalThis.VideoDecoder;
+  if (globalThis.isSecureContext !== true || typeof VD?.isConfigSupported !== 'function') return empty;
+  const width = display?.width, height = display?.height;
+  const size = Number.isSafeInteger(width) && width > 0 &&
+    Number.isSafeInteger(height) && height > 0 ? { codedWidth: width, codedHeight: height } : {};
+  const entries = await Promise.all(CODEC_PREFERENCE.map(async (codec) => {
+    const config = await probeOne(VD, codec, size);
+    return { codec, config, score: config ? await efficiency(codec, size, workload) : -1 };
+  }));
+  const supported = entries.filter((entry) => entry.config);
+  return {
+    configs: Object.fromEntries(supported.map(({ codec, config }) => [codec, config])),
+    // ECMAScript's stable sort preserves the existing fallback order on ties.
+    preference: supported.sort((a, b) => b.score - a.score).map(({ codec }) => codec),
+  };
+}
+
+// The wire carries abilities for accepted, live decoders. VP9 is always
+// available through OGV, even when WebCodecs is unavailable or has failed.
+export function buildSupportedDecoding(probed, deadCodecs, preferred = 'auto', ranking = CODEC_PREFERENCE) {
   const dead = new Set(deadCodecs || []);
   const alive = (c) => !!(probed && probed[c]) && !dead.has(c);
-  // VP9 remains available via OGV even if its WebCodecs probe failed.
   const requested = preferred === 'vp9' || (CODEC_PREFERENCE.includes(preferred) && alive(preferred));
-  const preferCodec = requested ? preferred : CODEC_PREFERENCE.find(alive) || 'vp9';
+  const preferCodec = requested ? preferred : ranking.find(alive) || 'vp9';
   return {
     ability_vp9: 1,
     ability_av1: alive('av1') ? 1 : 0,
@@ -134,7 +164,7 @@ export function yuvFrameFromPlanes(p) {
 // avoiding Vite worker-asset emission (dist/assets/, root-absolute
 // URLs). One VideoDecoder per codec, created lazily on the first frame
 // of that codec; await-key and queue-drop state are per decoder.
-// Protocol in: {t:'init', codecs:{av1:'...',...}} /
+// Protocol in: {t:'init', codecs:{av1:VideoDecoderConfig,...}} /
 // {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
 // Out: {t:'yuv', codec, ...planes} (buffers transferred),
 // {t:'need-key', codec}, {t:'error', codec, message}.
@@ -160,8 +190,8 @@ function postError(codec, e) {
 }
 function getState(codec) {
   if (decoders[codec]) return decoders[codec];
-  var str = CODECS[codec];
-  if (!str) { postError(codec, 'no codec string for ' + codec); return null; }
+  var config = CODECS[codec];
+  if (!config) { postError(codec, 'no decoder config for ' + codec); return null; }
   var st = { dec: null, awaitingKey: true };
   try {
     if (typeof VideoDecoder === 'undefined') throw new Error('VideoDecoder unavailable in worker');
@@ -169,9 +199,9 @@ function getState(codec) {
       output: function (frame) { onOutput(frame); },
       error: function (e) { postError(codec, e); }
     });
-    dec.configure({ codec: str, optimizeForLatency: true });
     st.dec = dec;
     decoders[codec] = st;
+    dec.configure(config);
     return st;
   } catch (e) {
     postError(codec, e);
@@ -279,7 +309,13 @@ export class WebCodecsPipeline {
     worker.onerror = (e) => {
       if (!this._disposed) this._onError('unknown', e);
     };
-    worker.postMessage({ t: 'init', codecs: codecs || {} });
+    this.setConfigs(codecs);
+  }
+
+  // Update configurations for future lazy decoders without interrupting an
+  // already decoding stream. Display changes recreate the worker as before.
+  setConfigs(codecs) {
+    this._worker?.postMessage({ t: 'init', codecs: codecs || {} });
   }
 
   pushFrames(codec, frames) {

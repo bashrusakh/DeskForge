@@ -35,6 +35,9 @@ export default class Connection {
   _videoDecoder: any;
   _webcodecs: any;
   _probedDecoding: any;
+  _codecRanking: string[] = CODEC_PREFERENCE;
+  _display: { width: number; height: number } | undefined;
+  _capabilityRevision = 0;
   _deadCodecs: Set<string>;
   _usedCodecs: Set<string>;
   _warnedCodecs: Set<string>;
@@ -120,6 +123,13 @@ export default class Connection {
         }
       }
     }
+    // Decoder failures and browser capabilities belong to this connection,
+    // not to the page or a previous reconnect.
+    this._probedDecoding = null;
+    this._deadCodecs = new Set();
+    this._codecRanking = CODEC_PREFERENCE;
+    this._display = undefined;
+    this._loginSent = false;
     this.loadVideoDecoder();
     const uri = this.guest?.idServer ? getrUriFromRs(this.guest.idServer) : getDefaultUri();
     const ws = new Websock(uri, true);
@@ -601,6 +611,11 @@ export default class Connection {
     // PeerInfo establishes the session. Do not cover live controls with a
     // fixed-duration success modal; the session screen owns the viewport.
     this._sink.emit({ name: "peer_info", payload: pi });
+    const display = pi.displays[pi.current_display];
+    if (display && (display.width !== this._display?.width || display.height !== this._display?.height)) {
+      this._display = display;
+      this._refreshDecodingCapabilities();
+    }
     const p = this.shouldAutoLogin();
     if (p) this.inputOsPassword(p);
     const username = this.getOption("info")?.username;
@@ -656,6 +671,7 @@ export default class Connection {
       }
       this._sink.emit({ name: "permission", payload: { [name]: p.enabled } });
     } else if (misc.switch_display) {
+      this._display = misc.switch_display;
       this.loadVideoDecoder();
       this._sink.emit({ name: "switch_display", payload: misc.switch_display });
     } else if (misc.close_reason) {
@@ -867,8 +883,7 @@ export default class Connection {
   setCodecPreference(value: string) {
     if (value !== "auto" && !this._availableCodecs().includes(value)) return;
     this.setOption("codec-preference", value);
-    this._updateSupportedDecoding();
-    if (this._loginSent) this._sendSupportedDecodingUpdate();
+    if (this._updateSupportedDecoding() && this._loginSent) this._sendSupportedDecodingUpdate();
   }
 
   _availableCodecs(): string[] {
@@ -876,24 +891,27 @@ export default class Connection {
   }
 
   _updateSupportedDecoding() {
+    const previous = this._supportedDecoding;
     this._supportedDecoding = buildSupportedDecoding(
-      this._probedDecoding, this._deadCodecs, this._options?.["codec-preference"]
+      this._probedDecoding, this._deadCodecs, this._options?.["codec-preference"], this._codecRanking
     );
     this._sink.emit({ name: "available_codecs", payload: this._availableCodecs() });
+    return previous.prefer !== this._supportedDecoding.prefer || CODEC_PREFERENCE.some(
+      (codec: string) => previous["ability_" + codec] !== this._supportedDecoding["ability_" + codec]
+    );
   }
 
   loadVideoDecoder() {
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
     this._stopWebCodecs();
-    this._probedDecoding = null;
-    this._deadCodecs = new Set();
+    // A display switch resets decoder state, not session-wide codec
+    // failures or the last advertisement while fresh probes are pending.
     this._usedCodecs = new Set();
     this._warnedCodecs = new Set();
-    this._updateSupportedDecoding();
+    if (!this._probedDecoding) this._updateSupportedDecoding();
     this._webcodecsFailureLogged = false;
-    // A new decoder generation (reconnect or display switch) probes
-    // again and may end on a different path: report it afresh.
+    // Report the new decoder generation's path afresh.
     this._decodePathLogged = false;
     this._ogvAwaitingKey = false;
     const generation = ++this._decoderGeneration;
@@ -909,45 +927,70 @@ export default class Connection {
       console.log("vp9 loaded");
       console.log(decoder);
     });
-    // Probe once (result cached in webcodecs.js). Until it resolves,
-    // VP9 frames take the OGV path exactly as before and the login
-    // advertisement is the VP9-only OGV baseline.
-    probeDecoding().then((probed: any) => {
-      if (generation !== this._decoderGeneration) return;
-      this._probedDecoding = probed;
-      const wanted = CODEC_PREFERENCE.filter((c: string) => probed[c] && !this._deadCodecs.has(c));
-      if (wanted.length === 0) {
-        this._updateSupportedDecoding();
-        this._logDecodePath("ogv-vp9");
-        if (this._loginSent) this._sendSupportedDecodingUpdate();
-        return;
+    if (this._probedDecoding) {
+      // Keep decoding already advertised codecs during the asynchronous
+      // display probe. Do not reuse the previous display's size hints.
+      const transitional: any = {};
+      for (const codec of CODEC_PREFERENCE) {
+        if (this._probedDecoding[codec]) {
+          transitional[codec] = { codec: (CODEC_STRINGS as any)[codec], optimizeForLatency: true };
+        }
       }
-      try {
-        const pipeline = new WebCodecsPipeline({
-          onYuvFrame: (frame: any) => {
-            if (generation === this._decoderGeneration) this.draw(frame);
-          },
-          onNeedKey: (_codec: string) => {
-            if (generation === this._decoderGeneration) this._requestRefresh();
-          },
-          onError: (codec: string, err: any) => {
-            if (generation === this._decoderGeneration) this._onCodecDead(codec, err);
-          },
-        });
-        const codecs: any = {};
-        for (const c of wanted) codecs[c] = (CODEC_STRINGS as any)[c];
-        pipeline.start(codecs);
-        this._webcodecs = pipeline;
-        this._updateSupportedDecoding();
-        this._logDecodePath("webcodecs(" + wanted.join("+") + ")+ogv-vp9");
-      } catch (e) {
-        this._onCodecDead("unknown", e);
-        return;
+      this._installWebCodecs(generation, transitional);
+    }
+    this._refreshDecodingCapabilities();
+  }
+
+  _refreshDecodingCapabilities() {
+    const generation = this._decoderGeneration;
+    const revision = ++this._capabilityRevision;
+    probeDecoding(this._display).then(({ configs, preference }: any) => {
+      if (generation !== this._decoderGeneration || revision !== this._capabilityRevision || this._closed) return;
+      const previousVp9 = this._webCodecsActiveFor("vp9");
+      this._probedDecoding = configs;
+      this._codecRanking = preference;
+      this._installWebCodecs(generation, configs);
+      if (previousVp9 && !this._webCodecsActiveFor("vp9") && this._usedCodecs.has("vp9")) {
+        this._ogvAwaitingKey = true;
+        this._requestRefresh();
       }
-      // If login already sent the baseline advertisement, push the
-      // probed one now (Misc{option.supported_decoding}).
-      if (this._loginSent) this._sendSupportedDecodingUpdate();
+      if (this._updateSupportedDecoding() && this._loginSent) this._sendSupportedDecodingUpdate();
+      // Report available decode paths, never inferred hardware status.
+      this._decodePathLogged = false;
+      const alive = CODEC_PREFERENCE.filter((codec: string) => this._webCodecsActiveFor(codec));
+      this._logDecodePath(alive.length ? "webcodecs(" + alive.join("+") + ")+ogv-vp9" : "ogv-vp9");
     });
+  }
+
+  _installWebCodecs(generation: number, configs: any) {
+    const wanted = CODEC_PREFERENCE.filter((codec: string) => configs[codec] && !this._deadCodecs.has(codec));
+    if (!wanted.length) {
+      this._stopWebCodecs();
+      return;
+    }
+    const codecs: any = {};
+    for (const codec of wanted) codecs[codec] = configs[codec];
+    try {
+      if (this._webcodecs) {
+        this._webcodecs.setConfigs(codecs);
+        return;
+      }
+      const pipeline = new WebCodecsPipeline({
+        onYuvFrame: (frame: any) => {
+          if (generation === this._decoderGeneration) this.draw(frame);
+        },
+        onNeedKey: (_codec: string) => {
+          if (generation === this._decoderGeneration) this._requestRefresh();
+        },
+        onError: (codec: string, err: any) => {
+          if (generation === this._decoderGeneration) this._onCodecDead(codec, err);
+        },
+      });
+      this._webcodecs = pipeline;
+      pipeline.start(codecs);
+    } catch (e) {
+      this._onCodecDead("unknown", e);
+    }
   }
 
   _sendSupportedDecodingUpdate() {
@@ -991,9 +1034,7 @@ export default class Connection {
   // switching to a codec this client still advertises (or VP9, which
   // always has the OGV fallback). The client cannot force that switch.
   _onCodecDead(codec: string, err: any) {
-    const targets = codec === "unknown"
-      ? CODEC_PREFERENCE.filter((c: string) => this._probedDecoding?.[c])
-      : [codec];
+    const targets = codec === "unknown" ? CODEC_PREFERENCE : [codec];
     let newlyDead = false;
     for (const c of targets) {
       if (!this._deadCodecs.has(c)) newlyDead = true;
@@ -1016,14 +1057,13 @@ export default class Connection {
     // VP9 resync only if WebCodecs VP9 actually consumed frames: a
     // failure before the first frame leaves OGV pristine, and a
     // refresh this early could hit the rendezvous socket.
-    if (this._usedCodecs.has("vp9")) {
+    if (targets.includes("vp9") && this._usedCodecs.has("vp9")) {
       this._ogvAwaitingKey = true;
     }
     if (targets.some((c: string) => this._usedCodecs.has(c))) {
       this._requestRefresh();
     }
-    this._updateSupportedDecoding();
-    if (this._loginSent) this._sendSupportedDecodingUpdate();
+    if (this._updateSupportedDecoding() && this._loginSent) this._sendSupportedDecodingUpdate();
     // A codec leaving the WebCodecs set changes the effective path (VP9
     // death leaves OGV only, another codec leaves the rest alive):
     // re-report it so the display tracks the session instead of keeping

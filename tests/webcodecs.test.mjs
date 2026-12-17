@@ -4,7 +4,8 @@ import vm from 'node:vm';
 
 const modUrl = new URL('../api/resources/web/js/src/webcodecs.js', import.meta.url);
 const mod = await import(modUrl.href);
-const CODECS = {vp9: 'vp09.00.10.08', av1: 'av01.0.08M.08', h264: 'avc1.640033', vp8: 'vp8'};
+const CODECS = Object.fromEntries(Object.entries(mod.CODEC_STRINGS).map(([name, codec]) =>
+  [name, { codec, optimizeForLatency: true }]));
 
 // Run the shipped worker source against stub WebCodecs objects.
 function loadWorker() {
@@ -210,29 +211,91 @@ test('worker posts a per-codec fatal error when decode throws', () => {
   assert.equal(w.instances[1].config.codec, 'av01.0.08M.08');
 });
 
-test('probe is secure-context gated, checks each codec once and caches', async () => {
+test('probe is secure-context gated and does not cache across displays or sessions', async () => {
   const seen = [];
   globalThis.isSecureContext = true;
   globalThis.VideoDecoder = {
     isConfigSupported: async (cfg) => {
-      seen.push(cfg.codec);
+      seen.push(cfg);
       assert.equal(cfg.optimizeForLatency, true);
-      return {supported: true};
+      return { supported: true };
     },
   };
-  const fresh = await import(modUrl.href + '?probe-all');
-  const probed = await fresh.probeDecoding();
-  assert.deepEqual(probed, {av1: true, vp9: true, h264: true, h265: true, vp8: true});
-  assert.equal(seen.length, 5);
-  assert.deepEqual(new Set(seen), new Set(Object.values(fresh.CODEC_STRINGS)));
-  assert.equal(seen.length, 5); // cached, no re-probe
+  try {
+    const first = await mod.probeDecoding();
+    assert.deepEqual(Object.keys(first.configs), mod.CODEC_PREFERENCE);
+    assert.deepEqual(first.preference, mod.CODEC_PREFERENCE);
+    assert.equal(first.configs.h264.hardwareAcceleration, 'prefer-hardware');
+    assert.equal(seen.length, 10);
+    await mod.probeDecoding({ width: 1920, height: 1080 });
+    assert.equal(seen.length, 20);
+    assert.ok(seen.slice(10).every(c => c.codedWidth === 1920 && c.codedHeight === 1080));
+    globalThis.isSecureContext = false;
+    assert.deepEqual((await mod.probeDecoding()).configs, {});
+    assert.equal(seen.length, 20);
+  } finally {
+    delete globalThis.isSecureContext;
+    delete globalThis.VideoDecoder;
+  }
+});
 
-  globalThis.isSecureContext = false;
-  const insecure = await import(modUrl.href + '?probe-insecure');
-  assert.deepEqual(await insecure.probeDecoding(), {av1: false, vp9: false, h264: false, h265: false, vp8: false});
-  assert.equal(seen.length, 5);
-  delete globalThis.isSecureContext;
-  delete globalThis.VideoDecoder;
+test('Auto ranks smooth, efficient codecs, but only advertises supported WebCodecs profiles', async () => {
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const mediaQueries = [];
+  globalThis.isSecureContext = true;
+  globalThis.VideoDecoder = {
+    isConfigSupported: async cfg => {
+      if (cfg.codec === mod.CODEC_STRINGS.av1) return { supported: false };
+      if (cfg.codec === mod.CODEC_STRINGS.h264 && cfg.hardwareAcceleration) throw Error('hint rejected');
+      if (cfg.codec === mod.CODEC_STRINGS.h265 && cfg.codedWidth > 1920) return { supported: false };
+      return { supported: true };
+    },
+  };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    mediaCapabilities: { decodingInfo: async ({ type, video }) => {
+      assert.equal(type, 'file');
+      mediaQueries.push(video);
+      if (video.contentType.includes(mod.CODEC_STRINGS.h264)) return { supported: true, smooth: true, powerEfficient: true };
+      if (video.contentType.includes(mod.CODEC_STRINGS.vp9)) return { supported: true, smooth: false, powerEfficient: false };
+      if (video.contentType.includes(mod.CODEC_STRINGS.h265)) return { supported: false };
+      throw Error('media query rejected');
+    } },
+  } });
+  try {
+    const result = await mod.probeDecoding({ width: 1920, height: 1080 }, { framerate: 60, bitrate: 4000000 });
+    assert.equal(result.configs.h264.hardwareAcceleration, undefined);
+    assert.equal(result.configs.av1, undefined);
+    assert.deepEqual(result.preference, ['h264', 'h265', 'vp8', 'vp9']);
+    assert.ok(mediaQueries.every(v => v.width === 1920 && v.height === 1080 && v.framerate === 60 && v.bitrate === 4000000));
+    const build = (dead, explicit) => mod.buildSupportedDecoding(result.configs, dead, explicit, result.preference);
+    assert.equal(build([], 'auto').prefer, 2);
+    assert.equal(build([], 'vp9').prefer, 1);
+    assert.equal(build([], 'h265').prefer, 3);
+    assert.equal(build([], 'av1').ability_av1, 0);
+    assert.equal(build([], 'av1').prefer, 2);
+    assert.equal(build(['h264'], 'auto').prefer, 3);
+    assert.equal(build(['h264'], 'h264').prefer, 3);
+    const larger = await mod.probeDecoding({ width: 3840, height: 2160 });
+    assert.equal(larger.configs.h265, undefined);
+    assert.equal(mod.buildSupportedDecoding(larger.configs, [], 'h265', larger.preference).ability_h265, 0);
+  } finally {
+    delete globalThis.isSecureContext;
+    delete globalThis.VideoDecoder;
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete globalThis.navigator;
+  }
+});
+
+test('worker uses accepted configuration updates only for future lazy decoders', () => {
+  const w = loadWorker();
+  w.frame('vp9', true, 0);
+  const existing = w.instances[0].config;
+  const h264 = { ...CODECS.h264, codedWidth: 1920, codedHeight: 1080, hardwareAcceleration: 'prefer-hardware' };
+  w.send({ t: 'init', codecs: { ...CODECS, h264 } });
+  w.frame('h264', true, 0);
+  assert.equal(w.instances[1].config, h264);
+  assert.equal(w.instances[0].config, existing);
+  assert.equal(w.instances.length, 2);
 });
 
 test('advertisement builder encodes ranking, dead codecs and the OGV VP9 baseline', () => {
