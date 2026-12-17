@@ -118,7 +118,7 @@
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
+            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenAbsolute(row) || '—' }}</span>
           </div>
         </template>
         <template #lastSysinfoAt="{ row }">
@@ -435,7 +435,7 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel } = usePeerSnapshot(listQuery, listRes, list)
   const matchStateOptions = computed(() => [0, 1, 2, 3].map(value => ({ value, label: T(peerMatchStateKey(value)) })))
   const matchStateLabel = value => T(peerMatchStateKey(value))
   const matchStateTagType = value => value === 1 ? 'success' : value === 2 ? 'danger' : value === 3 ? 'warning' : 'info'

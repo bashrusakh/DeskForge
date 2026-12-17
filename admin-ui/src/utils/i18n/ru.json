@@ -1721,9 +1721,6 @@
   "DeviceSnapshotAt": {
     "One": "Снимок присутствия (UTC): {time}"
   },
-  "DeviceSnapshotStale": {
-    "One": "Данные устарели или недоступны; обновите для проверки статуса."
-  },
   "DeviceOnline": {
     "One": "В сети"
   },

@@ -1690,9 +1690,6 @@
   "DeviceSnapshotAt": {
     "One": "在线状态快照（UTC）：{time}"
   },
-  "DeviceSnapshotStale": {
-    "One": "数据已过时或不可用；请刷新以查看当前状态。"
-  },
   "DeviceOnline": {
     "One": "在线"
   },

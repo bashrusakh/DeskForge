@@ -70,7 +70,7 @@
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
+            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenAbsolute(row) || '—' }}</span>
           </div>
         </template>
         <template #rowActions="{ row }">
@@ -260,7 +260,7 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)

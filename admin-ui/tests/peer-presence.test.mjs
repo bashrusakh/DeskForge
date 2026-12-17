@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { peerInstant, peerMatchStateKey, peerPresenceValue, peerSnapshotStale } from '../src/utils/peerPresence.mjs'
+import * as peerPresence from '../src/utils/peerPresence.mjs'
 import { createLatestListLoader } from '../src/utils/serverSort.mjs'
 
+const { peerInstant, peerMatchStateKey, peerPresenceValue } = peerPresence
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 
 test('presence is the API classification; a missing value is unknown, never offline', () => {
@@ -15,18 +16,41 @@ test('presence is the API classification; a missing value is unknown, never offl
   }
   const state = src('composables/usePeerSnapshot.js')
   assert.match(state, /peerPresenceValue\(row\?\.presence\)/)
-  assert.match(state, /snapshotStale\.value/)
   assert.doesNotMatch(state, /peerPresence\(row\.last_online_time/)
 })
 
-test('snapshot metadata is stale when absent or older than the server presence window', () => {
-  assert.equal(peerSnapshotStale(1000, 30, 0), false)
-  assert.equal(peerSnapshotStale(1000, 30, 29999), false)
-  assert.equal(peerSnapshotStale(1000, 30, 30000), true)
-  assert.equal(peerSnapshotStale(0, 30, 0), true)
-  assert.equal(peerSnapshotStale(1000, null, 0), true)
+test('no client-side presence window or timer can keep a row online past the snapshot', () => {
+  // The server owns the freshness window: the UI has no stale-snapshot
+  // computation left to gate or override the row presence.
+  assert.equal('peerSnapshotStale' in peerPresence, false)
+  assert.equal('validPeerSnapshot' in peerPresence, false)
+  const state = src('composables/usePeerSnapshot.js')
+  for (const pattern of [
+    /setInterval/, /clearInterval/, /performance\.now/,
+    /presence_window_seconds/, /snapshotStale/, /elapsed/,
+  ]) {
+    assert.doesNotMatch(state, pattern)
+  }
+  // Presence is a function of the server field alone: no snapshot age,
+  // request time or activity timestamp can be passed in to flip it.
+  assert.equal(peerPresenceValue.length, 1)
+  const row = { presence: 'offline', last_online_time: 2_000_000_000, last_hbbs_seen: 2_000_000_000 }
+  assert.equal(peerPresenceValue(row.presence), 'offline')
+  const onlineRow = { ...row, presence: 'online' }
+  assert.equal(peerPresenceValue(onlineRow.presence), 'online')
+})
+
+test('the snapshot time is informational and never gates presence', () => {
   assert.equal(peerInstant(0), null)
   assert.equal(peerInstant(1000), '1970-01-01 00:16:40 UTC')
+  const state = src('composables/usePeerSnapshot.js')
+  assert.match(state, /snapshotLabel = computed\(\(\) => peerInstant\(snapshot\.value\)\)/)
+  for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
+    const text = src(path)
+    assert.match(text, /DeviceSnapshotAt/)
+    assert.match(text, /DashboardPresenceSnapshotUnavailable/)
+    assert.doesNotMatch(text, /DeviceSnapshotStale|snapshotStale/)
+  }
 })
 
 test('only the accepted list generation may publish its snapshot metadata', async () => {
