@@ -2632,7 +2632,10 @@ mod tests {
             udp_port: 52123,
             force_relay: true,
             upnp_port: 21118,
-            socket_addr_v6: vec![0x20, 0x01, 0x0d, 0xb8].into(),
+            socket_addr_v6: AddrMangle::encode(
+                "[2001:db8::1]:52123".parse::<SocketAddr>().unwrap(),
+            )
+            .into(),
             webrtc_sdp_offer: offer.clone(),
             ..Default::default()
         };
@@ -2649,7 +2652,10 @@ mod tests {
                 assert_eq!(punch.udp_port, 52123);
                 assert!(punch.force_relay);
                 assert_eq!(punch.upnp_port, 21118);
-                assert_eq!(punch.socket_addr_v6.as_ref(), &[0x20, 0x01, 0x0d, 0xb8]);
+                assert_eq!(
+                    AddrMangle::decode(&punch.socket_addr_v6),
+                    "[2001:db8::1]:52123".parse::<SocketAddr>().unwrap()
+                );
             }
             other => panic!("expected PunchHole with SDP offer, got {other:?}"),
         }
