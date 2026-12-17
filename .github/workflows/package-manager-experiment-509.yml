@@ -57,6 +57,16 @@ jobs:
                 npm) ;;
                 pnpm)
                   rm -f yarn.lock
+                  # Match the existing npm lock's known native build scripts.
+                  # Swagger retains its explicit no-scripts policy.
+                  case "$package" in
+                    admin-ui|web-client-ui)
+                      printf 'allowBuilds:\n  "@parcel/watcher@2.6.0": true\n' > pnpm-workspace.yaml ;;
+                    api/resources/web/js)
+                      printf 'allowBuilds:\n  "@bufbuild/buf@1.76.0": true\n' > pnpm-workspace.yaml ;;
+                    api/swagger-ui)
+                      printf 'allowBuilds:\n  "@scarf/scarf@1.4.0": false\n' > pnpm-workspace.yaml ;;
+                  esac
                   pnpm import
                   test -s pnpm-lock.yaml
                   rm package-lock.json
@@ -70,6 +80,11 @@ jobs:
                 yarn)
                   # Yarn modern is exploratory where no Yarn lock exists:
                   # a fresh resolution is not an equivalent npm dependency graph.
+                  # Yarn requires the root to supply Pinia's mandatory peer.
+                  # Reuse the version already installed by npm; disposable only.
+                  if [[ "$package" == admin-ui || "$package" == web-client-ui ]]; then
+                    node --input-type=module -e 'import fs from "node:fs"; const p=JSON.parse(fs.readFileSync("package.json")); const l=JSON.parse(fs.readFileSync("package-lock.json")); p.dependencies["@vue/devtools-api"]=l.packages["node_modules/@vue/devtools-api"].version; fs.writeFileSync("package.json", JSON.stringify(p,null,2)+"\n")'
+                  fi
                   rm package-lock.json
                   printf 'nodeLinker: node-modules\n' > .yarnrc.yml
                   if [[ "$package" == api/swagger-ui ]]; then
