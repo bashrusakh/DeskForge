@@ -694,8 +694,8 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authenticated := nativeVerify(challenge, authenticatorCode)
-	totpToken, _ := authenticated["access_token"].(string)
+	verifiedTOTP := nativeVerify(challenge, authenticatorCode)
+	totpToken, _ := verifiedTOTP["access_token"].(string)
 	if totpToken == "" {
 		t.Fatal("authenticator login failed")
 	}
