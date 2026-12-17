@@ -190,6 +190,12 @@ func TestOauthAdminRecoveryWithUnreadableSecret(t *testing.T) {
 	if rawSecret() != broken {
 		t.Fatal("failed preservation changed the stored secret")
 	}
+	t.Setenv("SECRET_ENCRYPTION_KEY", "")
+	call(ct.Update, update("replacement-secret"), http.StatusOK, false)
+	if rawSecret() != broken {
+		t.Fatal("replacement without an installation key modified the old secret")
+	}
+	t.Setenv("SECRET_ENCRYPTION_KEY", "oauth-test-key")
 	call(ct.Update, update("replacement-secret"), http.StatusOK, true)
 	saved, err := service.AllService.OauthService.InfoById(provider.Id)
 	if err != nil || saved.ClientSecret != "replacement-secret" || saved.ClientId != "updated" || !strings.HasPrefix(rawSecret(), "enc:v1:") {
