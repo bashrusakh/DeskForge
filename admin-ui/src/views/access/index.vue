@@ -1,0 +1,690 @@
+<template>
+  <div class="access-page">
+    <page-header :title="T('AccessControl')" :subtitle="T('AccessControlHelp')">
+      <template #actions>
+        <el-button @click="refreshAll">{{ T('Refresh') }}</el-button>
+      </template>
+    </page-header>
+
+    <!-- Policy -->
+    <page-section class="mb-20" :title="T('AccessPolicy')" :subtitle="T('AccessPolicyHelp')">
+      <div v-if="policyState.loading" role="status">{{ T('TableLoading') }}</div>
+      <div v-else-if="policyState.error" role="alert" class="inline-error">
+        {{ T('FailedToLoad') }}
+        <el-button text @click="loadPolicy">{{ T('Refresh') }}</el-button>
+      </div>
+      <el-form v-else label-position="top" @submit.prevent="savePolicy">
+        <div class="policy-grid">
+          <el-form-item :label="T('UnassignedMode')">
+            <el-select v-model="policyForm.unassigned" class="mode-select" :placeholder="T('AccessPolicyUnset')">
+              <el-option v-if="!policyForm.unassigned" :label="T('AccessPolicyUnset')" value="" disabled/>
+              <el-option
+                  v-for="mode in UNASSIGNED_MODES"
+                  :key="mode"
+                  :label="T(unassignedModeLabelKey(mode))"
+                  :value="mode"
+              />
+            </el-select>
+            <p class="field-hint">{{ T('UnassignedModeHelp') }}</p>
+          </el-form-item>
+          <el-form-item :label="T('RequireDeployment')">
+            <el-switch v-model="policyForm.require_deployment"/>
+            <p class="field-hint">{{ T('RequireDeploymentHelp') }}</p>
+          </el-form-item>
+          <el-form-item :label="T('SwitchBypass')">
+            <el-switch :model-value="!!policyState.data?.switch_bypass" disabled/>
+            <p class="field-hint">{{ T('SwitchBypassReadOnly') }}</p>
+          </el-form-item>
+        </div>
+        <el-alert
+            v-if="policyState.data && !policyState.data.configured"
+            class="mb-10"
+            type="warning"
+            :closable="false"
+            :title="T('AccessPolicyUnconfiguredWarning')"
+        />
+        <div class="policy-footer">
+          <el-button type="primary" native-type="submit" :loading="policyState.saving">{{ T('Save') }}</el-button>
+          <el-tag v-if="policyState.outcome" :type="policyOutcomeTagType(policyState.outcome)">
+            {{ T(policyOutcomeKey(policyState.outcome)) }}
+          </el-tag>
+        </div>
+      </el-form>
+    </page-section>
+
+    <!-- User-group rules -->
+    <page-section class="mb-20" :title="T('AccessUserGroupRules')" :subtitle="T('AccessUserGroupRulesHelp')">
+      <div class="section-toolbar">
+        <el-button type="primary" @click="openRuleDialog">{{ T('AccessAddRule') }}</el-button>
+        <el-button @click="getRuleList">{{ T('Refresh') }}</el-button>
+      </div>
+      <div v-if="directoryError.groups" role="alert" class="inline-error">
+        {{ T('Group') }}: {{ T('FailedToLoad') }}
+        <el-button text @click="loadGroups">{{ T('Refresh') }}</el-button>
+      </div>
+      <data-table
+          :data="ruleListRes.list"
+          :loading="ruleListRes.loading"
+          :error="ruleListRes.error"
+          row-key="id"
+          :columns="ruleColumns"
+          @retry="getRuleList"
+      >
+        <template #from="{ row }">{{ groupName(row.from_group_id) }}</template>
+        <template #to="{ row }">{{ groupName(row.to_group_id) }}</template>
+        <template #actions="{ row }">
+          <row-actions :actions="[
+            { id: 'delete', label: T('Delete'), danger: true, run: () => deleteRule(row) }
+          ]"/>
+        </template>
+      </data-table>
+      <div class="list-page">
+        <el-pagination
+            background
+            layout="prev, pager, next, sizes, jumper"
+            :page-sizes="[10, 20, 50, 100]"
+            v-model:page-size="ruleQuery.page_size"
+            v-model:current-page="ruleQuery.page"
+            :total="ruleListRes.total"
+        />
+      </div>
+    </page-section>
+
+    <!-- Device-group grants -->
+    <page-section class="mb-20" :title="T('AccessDeviceGroupGrants')" :subtitle="T('AccessDeviceGroupGrantsHelp')">
+      <div class="section-toolbar">
+        <el-button type="primary" @click="openGrantDialog">{{ T('AccessAddGrant') }}</el-button>
+        <el-button @click="getGrantList">{{ T('Refresh') }}</el-button>
+      </div>
+      <div v-if="directoryError.deviceGroups" role="alert" class="inline-error">
+        {{ T('DeviceGroup') }}: {{ T('FailedToLoad') }}
+        <el-button text @click="loadDeviceGroups">{{ T('Refresh') }}</el-button>
+      </div>
+      <data-table
+          :data="grantListRes.list"
+          :loading="grantListRes.loading"
+          :error="grantListRes.error"
+          row-key="id"
+          :columns="grantColumns"
+          @retry="getGrantList"
+      >
+        <template #deviceGroup="{ row }">{{ deviceGroupName(row.device_group_id) }}</template>
+        <template #granteeType="{ row }">
+          <el-tag effect="plain">{{ T(granteeLabelKey(row.grantee_type)) }}</el-tag>
+        </template>
+        <template #grantee="{ row }">
+          {{ row.grantee_type === 'group' ? groupName(row.grantee_id) : userName(row.grantee_id) }}
+        </template>
+        <template #actions="{ row }">
+          <row-actions :actions="[
+            { id: 'delete', label: T('Delete'), danger: true, run: () => deleteGrant(row) }
+          ]"/>
+        </template>
+      </data-table>
+      <div class="list-page">
+        <el-pagination
+            background
+            layout="prev, pager, next, sizes, jumper"
+            :page-sizes="[10, 20, 50, 100]"
+            v-model:page-size="grantQuery.page_size"
+            v-model:current-page="grantQuery.page"
+            :total="grantListRes.total"
+        />
+      </div>
+    </page-section>
+
+    <!-- Pre-activation report -->
+    <page-section :title="T('AccessReport')" :subtitle="T('AccessReportHelp')">
+      <div v-if="reportState.loading" role="status">{{ T('TableLoading') }}</div>
+      <div v-else-if="reportState.error" role="alert" class="inline-error inline-error--block">
+        <strong>{{ reportState.hbbsUnavailable ? T('AccessReportUnavailable') : T('AccessReportFailed') }}</strong>
+        <el-button text @click="getReport">{{ T('Refresh') }}</el-button>
+      </div>
+      <template v-else-if="reportState.data">
+        <div class="report-summary">
+          <div class="report-summary__item">
+            <span class="report-summary__label">{{ T('MustLogin') }}</span>
+            <el-tag :type="reportState.data.must_login ? 'warning' : 'info'">
+              {{ T(mustLoginLabelKey(reportState.data.must_login)) }}
+            </el-tag>
+          </div>
+          <div class="report-summary__item">
+            <span class="report-summary__label">{{ T('UnassignedMode') }}</span>
+            <el-tag>{{ T(reportModeState.key) }}</el-tag>
+            <el-tag type="info" effect="plain">{{ T(reportModeState.labelKey) }}</el-tag>
+          </div>
+        </div>
+        <div class="report-counts">
+          <div v-for="row in reportCountRows(reportState.data.counts)" :key="row.field" class="report-count">
+            <div class="report-count__value">{{ row.value }}</div>
+            <div class="report-count__label">{{ T(row.key) }}</div>
+          </div>
+        </div>
+        <div class="report-unverified">
+          <div class="section-toolbar">
+            <strong>{{ T('AccessUnverifiedList') }}</strong>
+            <span class="field-hint">{{ T('RecordCount', { count: reportState.data.unverified?.total || 0 }) }}</span>
+          </div>
+          <data-table
+              :data="reportState.data.unverified?.list || []"
+              row-key="row_id"
+              :empty-title="T('AccessNoUnverified')"
+              :columns="unverifiedColumns"
+          >
+            <template #guid="{ row }">{{ row.guid || '—' }}</template>
+            <template #before="{ row }">
+              <span class="consequence consequence--before">{{ row.before }}</span>
+            </template>
+            <template #after="{ row }">
+              <span class="consequence consequence--after">{{ row.after }}</span>
+            </template>
+          </data-table>
+          <div class="list-page">
+            <el-pagination
+                background
+                layout="prev, pager, next, sizes"
+                :page-sizes="[10, 20, 50, 100]"
+                v-model:page-size="reportState.query.page_size"
+                v-model:current-page="reportState.query.page"
+                :total="reportState.data.unverified?.total || 0"
+            />
+          </div>
+        </div>
+      </template>
+    </page-section>
+
+    <!-- Rule create -->
+    <app-dialog
+        v-model="ruleDialog.visible"
+        :title="T('AccessAddRule')"
+        :loading="ruleDialog.submitting"
+        :confirm-text="T('Create')"
+        width="480"
+        @confirm="submitRule"
+    >
+      <el-form label-position="top" :disabled="ruleDialog.submitting" @submit.prevent="submitRule">
+        <el-form-item :label="T('FromGroup')" required>
+          <el-select v-model="ruleDialog.from_group_id" filterable>
+            <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('ToGroup')" required>
+          <el-select v-model="ruleDialog.to_group_id" filterable>
+            <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id"/>
+          </el-select>
+        </el-form-item>
+      </el-form>
+    </app-dialog>
+
+    <!-- Grant create -->
+    <app-dialog
+        v-model="grantDialog.visible"
+        :title="T('AccessAddGrant')"
+        :loading="grantDialog.submitting"
+        :confirm-text="T('Create')"
+        width="480"
+        @confirm="submitGrant"
+    >
+      <el-form label-position="top" :disabled="grantDialog.submitting" @submit.prevent="submitGrant">
+        <el-form-item :label="T('DeviceGroup')" required>
+          <el-select v-model="grantDialog.device_group_id" filterable>
+            <el-option v-for="group in deviceGroups" :key="group.id" :label="group.name" :value="group.id"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('GranteeType')" required>
+          <el-select v-model="grantDialog.grantee_type">
+            <el-option
+                v-for="type in GRANTEE_TYPES"
+                :key="type"
+                :label="T(granteeLabelKey(type))"
+                :value="type"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('Grantee')" required>
+          <el-select v-model="grantDialog.grantee_id" filterable>
+            <el-option
+                v-for="item in granteeOptions"
+                :key="item.id"
+                :label="item.name || item.username"
+                :value="item.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+    </app-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { T } from '@/utils/i18n'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import PageSection from '@/components/ui/PageSection.vue'
+import DataTable from '@/components/ui/DataTable.vue'
+import AppDialog from '@/components/ui/AppDialog.vue'
+import RowActions from '@/components/ui/RowActions.vue'
+import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { loadAllUsers } from '@/global'
+import { list as groupList } from '@/api/group'
+import { list as deviceGroupList } from '@/api/device_group'
+import {
+  deviceGroupGrantCreate,
+  deviceGroupGrantDelete,
+  deviceGroupGrantList,
+  policy as fetchPolicy,
+  report as fetchReport,
+  updatePolicy,
+  userGroupRuleCreate,
+  userGroupRuleDelete,
+  userGroupRuleList,
+} from '@/api/access'
+import {
+  GRANTEE_TYPES,
+  POLICY_OUTCOME,
+  UNASSIGNED_MODES,
+  buildGrantPayload,
+  buildRulePayload,
+  granteeLabelKey,
+  mustLoginLabelKey,
+  normalizeReportPage,
+  policyOutcomeKey,
+  policyOutcomeTagType,
+  policyPayload,
+  policySaveOutcome,
+  reportCountRows,
+  reportMode,
+  unassignedModeLabelKey,
+} from './accessAdmin.mjs'
+
+// Option sources for the id columns and the two create dialogs.
+const groups = ref([])
+const deviceGroups = ref([])
+const directoryError = reactive({ groups: false, deviceGroups: false })
+const { allUsers, getAllUsers } = loadAllUsers()
+
+const loadGroups = async () => {
+  directoryError.groups = false
+  const res = await groupList({ page_size: 9999 }).catch(() => false)
+  if (res?.data) groups.value = res.data.list || []
+  else directoryError.groups = true
+}
+
+const loadDeviceGroups = async () => {
+  directoryError.deviceGroups = false
+  const res = await deviceGroupList({ page_size: 9999 }).catch(() => false)
+  if (res?.data) deviceGroups.value = res.data.list || []
+  else directoryError.deviceGroups = true
+}
+
+const groupName = id => groups.value.find(group => group.id === Number(id))?.name || '#' + id
+const deviceGroupName = id => deviceGroups.value.find(group => group.id === Number(id))?.name || '#' + id
+const userName = id => allUsers.value.find(user => user.id === Number(id))?.username || '#' + id
+
+// Policy ------------------------------------------------------------------
+const policyState = reactive({
+  data: null, loading: false, error: false, saving: false, outcome: '',
+})
+const policyForm = reactive({ unassigned: '', require_deployment: false })
+
+const loadPolicy = async () => {
+  policyState.loading = true
+  policyState.error = false
+  policyState.outcome = ''
+  const res = await fetchPolicy().catch(() => false)
+  if (res?.data) {
+    policyState.data = res.data
+    policyForm.unassigned = res.data.unassigned || ''
+    policyForm.require_deployment = !!res.data.require_deployment
+  } else {
+    policyState.error = true
+  }
+  policyState.loading = false
+}
+
+const savePolicy = async () => {
+  if (policyState.saving) return
+  const payload = policyPayload(policyForm.unassigned, policyForm.require_deployment)
+  if (!payload) {
+    ElMessage.warning(T('AccessPolicyModeRequired'))
+    return
+  }
+  policyState.saving = true
+  policyState.outcome = ''
+  try {
+    const res = await updatePolicy(payload).catch(() => false)
+    if (!res) {
+      policyState.outcome = POLICY_OUTCOME.ERROR
+      return
+    }
+    // A POST success alone does not prove the stored value: re-read it and
+    // report saved / not applied / error from the actual server state.
+    const view = await fetchPolicy().then(answer => answer?.data || null).catch(() => null)
+    if (view) {
+      policyState.data = view
+      policyForm.unassigned = view.unassigned || ''
+      policyForm.require_deployment = !!view.require_deployment
+    }
+    policyState.outcome = policySaveOutcome(view, payload.unassigned, payload.require_deployment)
+    // The saved mode is an input of the report's would-be mode.
+    if (policyState.outcome === POLICY_OUTCOME.SAVED) getReport()
+  } finally {
+    policyState.saving = false
+  }
+}
+
+// User-group rules --------------------------------------------------------
+const ruleListRes = reactive({ list: [], total: 0, loading: false, error: false })
+const ruleQuery = reactive({ page: 1, page_size: 10 })
+const getRuleList = createLatestListLoader(ruleQuery, ruleListRes, userGroupRuleList)
+const ruleColumns = computed(() => [
+  { label: T('FromGroup'), slot: 'from', align: 'left', minWidth: 160 },
+  { label: T('ToGroup'), slot: 'to', align: 'left', minWidth: 160 },
+  { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 190 },
+  { label: T('Actions'), slot: 'actions', align: 'right', width: 120 },
+])
+const ruleDialog = reactive({
+  visible: false, submitting: false, from_group_id: null, to_group_id: null,
+})
+
+const openRuleDialog = () => {
+  ruleDialog.from_group_id = null
+  ruleDialog.to_group_id = null
+  ruleDialog.visible = true
+}
+
+const submitRule = async () => {
+  if (ruleDialog.submitting) return
+  const payload = buildRulePayload(ruleDialog.from_group_id, ruleDialog.to_group_id)
+  if (!payload) {
+    ElMessage.warning(T('AccessRuleSelectGroups'))
+    return
+  }
+  ruleDialog.submitting = true
+  try {
+    const res = await userGroupRuleCreate(payload).catch(() => false)
+    if (res) {
+      ElMessage.success(T('OperationSuccess'))
+      ruleDialog.visible = false
+      getRuleList()
+    }
+  } finally {
+    ruleDialog.submitting = false
+  }
+}
+
+const deleteRule = async row => {
+  const confirmed = await ElMessageBox.confirm(
+    T('AccessDeleteRuleConfirm', { from: groupName(row.from_group_id), to: groupName(row.to_group_id) }),
+    { confirmButtonText: T('Delete'), cancelButtonText: T('Cancel'), type: 'warning' },
+  ).catch(() => false)
+  if (!confirmed) return
+  const res = await userGroupRuleDelete(row.id).catch(() => false)
+  if (res) {
+    ElMessage.success(T('OperationSuccess'))
+    getRuleList()
+  }
+}
+
+// Device-group grants -----------------------------------------------------
+const grantListRes = reactive({ list: [], total: 0, loading: false, error: false })
+const grantQuery = reactive({ page: 1, page_size: 10 })
+const getGrantList = createLatestListLoader(grantQuery, grantListRes, deviceGroupGrantList)
+const grantColumns = computed(() => [
+  { label: T('DeviceGroup'), slot: 'deviceGroup', align: 'left', minWidth: 160 },
+  { label: T('GranteeType'), slot: 'granteeType', align: 'center', width: 140 },
+  { label: T('Grantee'), slot: 'grantee', align: 'left', minWidth: 160 },
+  { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 190 },
+  { label: T('Actions'), slot: 'actions', align: 'right', width: 120 },
+])
+const grantDialog = reactive({
+  visible: false, submitting: false, device_group_id: null, grantee_type: 'user', grantee_id: null,
+})
+const granteeOptions = computed(() => grantDialog.grantee_type === 'group' ? groups.value : allUsers.value)
+
+const openGrantDialog = () => {
+  grantDialog.device_group_id = null
+  grantDialog.grantee_type = 'user'
+  grantDialog.grantee_id = null
+  grantDialog.visible = true
+}
+
+watch(() => grantDialog.grantee_type, () => { grantDialog.grantee_id = null })
+
+const submitGrant = async () => {
+  if (grantDialog.submitting) return
+  const payload = buildGrantPayload(grantDialog.device_group_id, grantDialog.grantee_type, grantDialog.grantee_id)
+  if (!payload) {
+    ElMessage.warning(T('AccessGrantSelect'))
+    return
+  }
+  grantDialog.submitting = true
+  try {
+    const res = await deviceGroupGrantCreate(payload).catch(() => false)
+    if (res) {
+      ElMessage.success(T('OperationSuccess'))
+      grantDialog.visible = false
+      getGrantList()
+    }
+  } finally {
+    grantDialog.submitting = false
+  }
+}
+
+const grantLabel = row => row.grantee_type === 'group'
+  ? groupName(row.grantee_id)
+  : userName(row.grantee_id)
+
+const deleteGrant = async row => {
+  const confirmed = await ElMessageBox.confirm(
+    T('AccessDeleteGrantConfirm', {
+      group: deviceGroupName(row.device_group_id),
+      grantee: grantLabel(row),
+    }),
+    { confirmButtonText: T('Delete'), cancelButtonText: T('Cancel'), type: 'warning' },
+  ).catch(() => false)
+  if (!confirmed) return
+  const res = await deviceGroupGrantDelete(row.id).catch(() => false)
+  if (res) {
+    ElMessage.success(T('OperationSuccess'))
+    getGrantList()
+  }
+}
+
+// Pre-activation report ---------------------------------------------------
+const reportState = reactive({
+  data: null, loading: false, error: false, hbbsUnavailable: false,
+  query: { page: 1, page_size: 20 },
+})
+const reportModeState = computed(() => reportMode(reportState.data))
+const unverifiedColumns = computed(() => [
+  { prop: 'id', label: T('DeviceId'), align: 'left', minWidth: 150 },
+  { prop: 'user_id', label: T('UserId'), align: 'center', width: 100 },
+  { label: T('Guid'), slot: 'guid', align: 'left', minWidth: 150 },
+  { label: T('AccessUnverifiedBefore'), slot: 'before', align: 'left', minWidth: 220 },
+  { label: T('AccessUnverifiedAfter'), slot: 'after', align: 'left', minWidth: 260 },
+])
+let reportGeneration = 0
+
+const getReport = async () => {
+  const current = ++reportGeneration
+  const params = normalizeReportPage(reportState.query.page, reportState.query.page_size)
+  reportState.loading = true
+  reportState.error = false
+  reportState.hbbsUnavailable = false
+  try {
+    const res = await fetchReport(params)
+    if (current !== reportGeneration) return
+    if (!res?.data) throw new Error('Invalid report response')
+    reportState.data = res.data
+  } catch (error) {
+    if (current !== reportGeneration) return
+    // An unreachable HBBS is an error state, never a zero-filled report.
+    reportState.data = null
+    reportState.error = true
+    reportState.hbbsUnavailable = error?.response?.status === 503 ||
+      String(error?.message || '').includes('MUST_LOGIN')
+  } finally {
+    if (current === reportGeneration) reportState.loading = false
+  }
+}
+
+const refreshAll = () => {
+  loadPolicy()
+  loadGroups()
+  loadDeviceGroups()
+  getRuleList()
+  getGrantList()
+  getReport()
+}
+
+watch(() => ruleQuery.page, getRuleList)
+watch(() => ruleQuery.page_size, () => {
+  if (ruleQuery.page === 1) getRuleList()
+  else ruleQuery.page = 1
+})
+watch(() => grantQuery.page, getGrantList)
+watch(() => grantQuery.page_size, () => {
+  if (grantQuery.page === 1) getGrantList()
+  else grantQuery.page = 1
+})
+watch(() => reportState.query.page, getReport)
+watch(() => reportState.query.page_size, () => {
+  if (reportState.query.page === 1) getReport()
+  else reportState.query.page = 1
+})
+
+onMounted(() => {
+  getAllUsers()
+  refreshAll()
+})
+</script>
+
+<style scoped lang="scss">
+.access-page {
+  .mb-20 {
+    margin-bottom: 20px;
+  }
+
+  .mb-10 {
+    margin-bottom: 10px;
+  }
+
+  .mode-select {
+    --el-select-width: 280px;
+  }
+}
+
+.policy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px 24px;
+}
+
+.policy-footer,
+.section-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.section-toolbar {
+  margin-bottom: 12px;
+}
+
+.field-hint {
+  max-width: 560px;
+  margin: 6px 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.inline-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--color-danger);
+  font-size: 13px;
+}
+
+.inline-error--block {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.list-page {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.report-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin-bottom: 16px;
+}
+
+.report-summary__item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.report-summary__label {
+  color: var(--color-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.report-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.report-count {
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.report-count__value {
+  color: var(--color-text);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.report-count__label {
+  margin-top: 4px;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.report-unverified {
+  margin-top: 8px;
+}
+
+.consequence {
+  display: inline-block;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.consequence--before {
+  color: var(--color-muted);
+}
+
+.consequence--after {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+</style>

@@ -13,7 +13,7 @@ const admin = [
   { ...root('AdminUsers', ['UserList']), children: [leaf('UserList'), leaf('UserAdd', true), leaf('UserEdit', true)] },
   root('AdminGroups', ['UserGroup']),
   root('AdminAddressBook', ['UserAddressBookName', 'UserAddressBook', 'UserTag']),
-  root('AdminSecurity', ['Oauth', 'UserToken']),
+  root('AdminSecurity', ['Oauth', 'UserToken', 'AccessControl', 'DeviceToken']),
   root('AdminMonitoring', ['LoginLog', 'AuditConn', 'AuditFile', 'ShareRecord']),
   root('AdminCustomClient', ['CustomClientBuilds']),
   root('AdminServer', ['ServerCmd', 'ServerConfig', 'GithubBuildSettings']),
