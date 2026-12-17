@@ -74,7 +74,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 293
+	DatabaseVersion                         = 294
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289

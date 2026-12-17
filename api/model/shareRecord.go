@@ -5,6 +5,13 @@ import "time"
 // MaxShareExpirySeconds is the largest whole-second duration representable by time.Duration.
 const MaxShareExpirySeconds int64 = (1<<63 - 1) / int64(time.Second)
 
+// Share credentials are either a legacy precomputed salted hash (base64) or
+// a device password to be hashed by the client when it receives the peer salt.
+const (
+	ShareCredentialHash     = "hash"
+	ShareCredentialPassword = "password"
+)
+
 type ShareRecord struct {
 	IdModel
 	UserId       uint   `json:"user_id" gorm:"default:0;not null;index"`
@@ -12,6 +19,7 @@ type ShareRecord struct {
 	ShareToken   string `json:"-" gorm:"default:'';not null;index"`
 	PasswordType string `json:"password_type" gorm:"default:'';not null;"`
 	Password     string `json:"-" gorm:"type:text;not null;"` // encrypted in storage
+	CredentialFormat string `json:"-" gorm:"size:16;not null;default:hash"`
 	Expire       int64  `json:"expire" gorm:"default:0;not null;"`
 	TimeModel
 }

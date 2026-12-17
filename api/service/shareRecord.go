@@ -119,6 +119,12 @@ func encryptedShareRecord(u *model.ShareRecord) (*model.ShareRecord, error) {
 		return nil, gorm.ErrInvalidData
 	}
 	stored := *u
+	if stored.CredentialFormat == "" {
+		stored.CredentialFormat = model.ShareCredentialHash
+	}
+	if stored.CredentialFormat != model.ShareCredentialHash && stored.CredentialFormat != model.ShareCredentialPassword {
+		return nil, errors.New("invalid share credential format")
+	}
 	var err error
 	stored.Password, err = utils.EncryptSecretValue(u.Password)
 	if err != nil {

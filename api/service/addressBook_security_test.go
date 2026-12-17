@@ -55,4 +55,20 @@ func TestAddressBookUpdateAllPreservesCredentialsOmittedBySafeResponse(t *testin
 	if plain, err := utils.DecryptSecret(loaded.Hash); err != nil || plain != stored.Hash {
 		t.Fatal("hash was not preserved")
 	}
+	for _, scope := range []model.AddressBook{
+		{Id: "another-peer"}, {Id: "peer-id", UserId: 7}, {Id: "peer-id", CollectionId: 5},
+	} {
+		entry := &model.AddressBook{Id: "peer-id", Hash: "hash", Password: "password"}
+		if err := (&AddressBookService{}).Create(entry); err != nil {
+			t.Fatal(err)
+		}
+		scope.RowId = entry.RowId
+		if err := (&AddressBookService{}).UpdateAll(&scope); err != nil {
+			t.Fatal(err)
+		}
+		var moved model.AddressBook
+		if err := db.First(&moved, entry.RowId).Error; err != nil || moved.Hash != "" || moved.Password != "" {
+			t.Fatal("identity transition transferred credentials")
+		}
+	}
 }

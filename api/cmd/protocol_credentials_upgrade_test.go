@@ -201,6 +201,7 @@ func verifyProtocolCredentialUpgrade(t *testing.T, db *gorm.DB, engine string) {
 		check(record.Password, before.Password)
 		if record.Id != before.Id || record.PeerId != before.PeerId || record.UserId != before.UserId ||
 			record.ShareToken != before.ShareToken || record.PasswordType != before.PasswordType || record.Expire != before.Expire ||
+			record.CredentialFormat != model.ShareCredentialHash ||
 			!time.Time(record.CreatedAt).Equal(time.Time(before.CreatedAt)) || !time.Time(record.UpdatedAt).Equal(time.Time(before.UpdatedAt)) {
 			t.Fatal("share identity, expiry or timestamps changed")
 		}
