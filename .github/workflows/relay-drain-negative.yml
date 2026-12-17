@@ -1,0 +1,40 @@
+name: Relay drain negative control
+on:
+  push:
+    branches: [chore/491-relay-drain-validation]
+permissions:
+  contents: read
+jobs:
+  compare-tests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run identical regression tests on pre-fix code
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git worktree add --detach /tmp/negative d6050d9a1a22e7ec9475c4b3924a3c7b61947913
+          export CARGO_TARGET_DIR=/tmp/relay-drain-target
+          cd /tmp/negative/server
+          cargo test --release --locked --bin hbbr relay_finishes_ --no-run
+          set +e
+          cargo test --release --locked --bin hbbr relay_finishes_ -- --nocapture > /tmp/negative.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/negative.log
+          test "$rc" -ne 0
+          grep -F 'test relay_server::tests::relay_finishes_accepted_write_after_reverse_eof ... FAILED' /tmp/negative.log
+          grep -F 'test relay_server::tests::relay_finishes_shared_reservation_after_reverse_eof ... FAILED' /tmp/negative.log
+          grep -F '2 failed' /tmp/negative.log
+      - name: Run identical regression tests and full relay suite on candidate
+        run: |
+          set -euxo pipefail
+          git worktree add --detach /tmp/candidate ad7d4c272ef6449fe22bd91d8f9087084aeaefa9
+          export CARGO_TARGET_DIR=/tmp/relay-drain-target
+          cd /tmp/candidate/server
+          cargo test --release --locked --bin hbbr relay_finishes_ -- --nocapture
+          cargo test --release --locked --bin hbbr relay_server::tests:: -- --nocapture

@@ -1,0 +1,47 @@
+name: Stock RustDesk drain regression E2E
+on:
+  push:
+    branches: [chore/491-relay-drain-validation]
+permissions:
+  contents: read
+jobs:
+  stock:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "1.5.1"
+            sha256: b5d682ad90cb7571ecbdbf26eef58d3c4514e726a74ef6d08ce3f0b114ef0bd9
+          - version: "1.5.5"
+            sha256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build server release binaries
+        run: |
+          set -eux
+          git worktree add --detach /tmp/base a84713228eaefa9d973b4610ab83d2a46954de5d
+          git worktree add --detach /tmp/head ad7d4c272ef6449fe22bd91d8f9087084aeaefa9
+          (cd /tmp/head/server; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbs --bin hbbr)
+          cp /tmp/relay-target/release/hbbs /tmp/hbbs
+          cp /tmp/relay-target/release/hbbr /tmp/hbbr-head
+          (cd /tmp/base/server; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+          cp /tmp/relay-target/release/hbbr /tmp/hbbr-base
+      - name: Install unmodified official release in isolated test image
+        env:
+          VERSION: ${{ matrix.version }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -eux
+          curl -fL --retry 3 "https://github.com/rustdesk/rustdesk/releases/download/$VERSION/rustdesk-$VERSION-x86_64.deb" -o tests/stock-relay/rustdesk.deb
+          echo "$SHA256  tests/stock-relay/rustdesk.deb" | sha256sum -c
+          docker build --tag stock-rustdesk-e2e tests/stock-relay
+          docker run --rm --entrypoint /usr/bin/rustdesk stock-rustdesk-e2e --version
+      - name: Verify live desktop and remote input through the relay
+        env:
+          VERSION: ${{ matrix.version }}
+        run: python3 -u tests/stock-relay/run.py
