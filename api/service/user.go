@@ -62,7 +62,26 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		return &model.User{}
 	}
 	if newHash != "" {
-		DB.Model(u).Update("password", newHash)
+		// Upgrade only the credential that was actually verified. A concurrent
+		// password change must never be overwritten by a legacy hash migration.
+		result := DB.Model(&model.User{}).Where("id = ? AND password = ?", u.Id, u.Password).Update("password", newHash)
+		if result.Error != nil {
+			return &model.User{}
+		}
+		if result.RowsAffected == 0 {
+			// Another valid login may have upgraded the same password first.
+			// Recheck the current credential rather than authenticating the
+			// stale snapshot or retrying an unconditional write.
+			var current model.User
+			if err := DB.First(&current, u.Id).Error; err != nil {
+				return &model.User{}
+			}
+			ok, replacement, err := utils.VerifyPassword(current.Password, password)
+			if err != nil || !ok || replacement != "" {
+				return &model.User{}
+			}
+			return &current
+		}
 		u.Password = newHash
 	}
 	return u
