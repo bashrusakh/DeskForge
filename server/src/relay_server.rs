@@ -2191,6 +2191,8 @@ mod tests {
             ("[::ffff:192.0.2.1]:21117", "192.0.2.1"),
             ("[::ffff:127.0.0.1]:21117", "127.0.0.1"),
             ("[::192.0.2.1]:21117", "192.0.2.1"),
+            ("[::127.0.0.1]:21117", "127.0.0.1"),
+            ("[::]:21117", "0.0.0.0"),
             ("[2001:0DB8:0:0:0:0:0:1]:21117", "2001:db8::1"),
             ("[::1]:21117", "::1"),
         ] {
@@ -2198,6 +2200,7 @@ mod tests {
             assert_eq!(relay_ip_key(addr), expected, "{input}");
             assert_eq!(normalize_relay_ip(&addr.ip().to_string()), expected, "{input}");
         }
+        assert_eq!(normalize_relay_ip("::"), "0.0.0.0");
         assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
     }
 
