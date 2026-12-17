@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Focused browser acceptance for video presentation changes. The test uses
+# the real Vue session UI and shipped media assets, without a remote peer.
+set -euo pipefail
+
+root=$(pwd)
+output="${RUNNER_TEMP:-/tmp}/deskforge-video-acceptance"
+tmp=$(mktemp -d)
+base=""
+cleanup() {
+  if [[ -n "$base" ]]; then git worktree remove --force "$base" || true; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
+  git fetch --no-tags --depth=1 origin "$VIDEO_BASE_SHA"
+  if git diff --quiet "$VIDEO_BASE_SHA" HEAD -- \
+    api/resources/web/js/src/frame-sink.ts api/resources/web/js/src/webcodecs.js \
+    api/resources/web/js/src/connection.ts api/resources/web/yuv.js \
+    web-client-ui/src/components/RemoteCanvas.vue web-client-ui/src/components/QualityMonitor.vue \
+    web-client-ui/src/session/frame-bus.ts tests/webclient_video_browser.py; then
+    echo "No video presentation changes"
+    exit 0
+  fi
+fi
+mkdir -p "$output"
+if python3 -c 'import playwright' >/dev/null 2>&1; then
+  python=python3
+else
+  python3 -m venv "$tmp/venv"
+  python="$tmp/venv/bin/python"
+  timeout 120s "$python" -m pip install playwright==1.66.0
+fi
+if command -v google-chrome >/dev/null 2>&1; then
+  export DESKFORGE_TEST_BROWSER_CHANNEL="${DESKFORGE_TEST_BROWSER_CHANNEL:-chrome}"
+fi
+"$python" tests/webclient_video_browser.py "$root" "$output/head" head
+if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
+  base="$tmp/base"
+  git worktree add --detach "$base" "$VIDEO_BASE_SHA"
+  npm --prefix "$base/web-client-ui" ci --prefer-offline
+  npm --prefix "$base/api/resources/web/js" ci --prefer-offline
+  "$python" tests/webclient_video_browser.py "$base" "$output/base" base
+fi

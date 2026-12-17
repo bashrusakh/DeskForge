@@ -28,4 +28,4 @@ These rules supplement [PROJECT_RULES.md](PROJECT_RULES.md) and are mandatory fo
 
 ## Sources of truth
 
-These rules own cross-surface UI/UX requirements. Configuration semantics remain in [CONFIGURATION_RULES.md](CONFIGURATION_RULES.md). Surface-specific code owns tokens, components and implementation details; see [Admin UI](../admin-ui/README.md) and [Web Client UI](../web-client-ui/README.md). Historical audits and PRs record evidence, not a second normative specification.
+These rules own cross-surface UI/UX requirements. Configuration semantics remain in [CONFIGURATION_RULES.md](CONFIGURATION_RULES.md). [UI Component Rules](UI_COMPONENT_RULES.md) define the mandatory Admin UI component standard. Surface-specific code owns token values and component implementation; see [Admin UI](../admin-ui/README.md) and [Web Client UI](../web-client-ui/README.md). Historical audits and PRs record evidence, not a second normative specification.

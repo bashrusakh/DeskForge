@@ -2,7 +2,7 @@
 // layer. The Vue shell implements the same interface with reactive state
 // instead of window callbacks.
 import type * as message from "./message";
-import type { YuvFrame } from "./frame-sink";
+import type { NativeFrame, YuvFrame } from "./frame-sink";
 import type { DecodePath } from "./decode-path";
 import type { QualityStatus } from "./quality-monitor";
 export type { QualityStatus } from "./quality-monitor";
@@ -26,6 +26,7 @@ export interface CursorIdPayload {
 export type SessionEvent =
   | { name: "connection_ready"; payload: ConnectionReadyPayload }
   | { name: "peer_info"; payload: message.PeerInfo }
+  | { name: "displays_changed"; payload: message.DisplayInfo[] }
   | { name: "switch_display"; payload: message.SwitchDisplay }
   | { name: "permission"; payload: PermissionPayload }
   | { name: "cursor_data"; payload: message.CursorData }
@@ -42,6 +43,9 @@ export interface SessionSink {
   // Separate channel from the event union: frame data is hot and carries
   // transferable buffers.
   drawFrame(frame: YuvFrame): void;
+  drawNativeFrame?(frame: NativeFrame): boolean;
+  resetFrames?(): void;
+  takePresentedFrames?(): number;
   copyToClipboard(text: string): void | boolean | Promise<void | boolean>;
   initAudio(channels: number, sampleRate: number): void;
   playAudio(packet: Uint8Array): void;
