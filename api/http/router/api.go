@@ -101,6 +101,7 @@ func DeviceBind(frg *gin.RouterGroup) {
 	{
 		cont := &api.Device{}
 		aR.POST("/deploy", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), cont.Deploy)
+		aR.POST("/cli", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), cont.Cli)
 	}
 }
 

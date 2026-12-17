@@ -42,6 +42,13 @@ const (
 	// can never be consumed again. The context carries the announcing token
 	// id; the UUID and public key are never part of an audit row.
 	ServerAuditActionDeviceDeployConsume = "device_deploy_consume"
+	// ServerAuditActionDeviceCli is one stock-client CLI assignment. The
+	// context carries the requesting token id, the CLI result class, the
+	// names of the fields that were applied, the names of unsupported
+	// parameters and, for a request rejected before any write, a bounded
+	// cause class; field values (account, group, alias, note, inventory
+	// username) are never part of an audit row.
+	ServerAuditActionDeviceCli = "device_cli"
 )
 
 // ServerAudit records what a trusted server process actually did: the real
