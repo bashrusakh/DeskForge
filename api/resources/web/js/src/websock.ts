@@ -5,10 +5,18 @@ import { encrypt, decrypt } from "./crypto";
 type Keys = "message" | "open" | "close" | "error";
 type Packet = rendezvous.RendezvousMessage | message.Message;
 
+// Keep one server-sized message (the relay's 64 MiB limit) admissible,
+// and cap tiny/empty messages independently of their byte size.
+const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
+const MAX_QUEUED_PACKETS = 1024;
+
 export default class Websock {
   _websocket: WebSocket;
   _eventHandlers: { [key in Keys]: Function };
-  _buf: Packet[];
+  private readonly queue: Array<Uint8Array | undefined> = new Array(MAX_QUEUED_PACKETS);
+  private queueHead = 0;
+  private queueCount = 0;
+  private queuedBytes = 0;
   private pendingRead?: { resolve: (value: Packet) => void; reject: (reason: any) => void };
   private cancelOpen?: (reason: any) => void;
   private opening?: Promise<Websock>;
@@ -28,7 +36,6 @@ export default class Websock {
     };
     this._uri = uri;
     this._status = "";
-    this._buf = [];
     this._websocket = new WebSocket(uri);
     this._websocket.onmessage = this._recv_message.bind(this);
     this._websocket.binaryType = "arraybuffer";
@@ -137,7 +144,19 @@ export default class Websock {
   next(timeout = 12000): Promise<Packet> {
     // The RustDesk session has one sequential reader. Deliver queued packets
     // first (including packets received just before a remote close).
-    if (this._buf.length) return Promise.resolve(this._buf.shift()!);
+    if (this.queueCount) {
+      const bytes = this.queue[this.queueHead]!;
+      this.queue[this.queueHead] = undefined;
+      this.queueHead = (this.queueHead + 1) % MAX_QUEUED_PACKETS;
+      this.queueCount--;
+      this.queuedBytes -= bytes.byteLength;
+      try {
+        return Promise.resolve(this.parsePacket(bytes));
+      } catch (error) {
+        this.failReceive(error);
+        return Promise.reject(error);
+      }
+    }
     if (this._status !== "open") return Promise.reject(this._status);
     if (this.pendingRead) return Promise.reject(new Error("Concurrent WebSocket read"));
 
@@ -155,12 +174,19 @@ export default class Websock {
   }
 
   close() {
+    this.terminate("");
+  }
+
+  private terminate(reason: unknown) {
     if (this.closed) return;
     this.closed = true;
-    this._status = "";
-    this.cancelOpen?.(this._status);
-    this.pendingRead?.reject(this._status);
-    this._buf.length = 0;
+    this._status = reason;
+    this.cancelOpen?.(reason);
+    this.pendingRead?.reject(reason);
+    this.queue.fill(undefined);
+    this.queueHead = 0;
+    this.queueCount = 0;
+    this.queuedBytes = 0;
     this._websocket.onmessage = null;
     if (
       this._websocket.readyState === WebSocket.OPEN ||
@@ -170,22 +196,44 @@ export default class Websock {
     }
   }
 
+  private parsePacket(bytes: Uint8Array): Packet {
+    return this._isRendezvous ? this.parseRendezvous(bytes) : this.parseMessage(bytes);
+  }
+
+  private failReceive(reason: unknown) {
+    this.terminate(reason);
+    this._eventHandlers.error(reason);
+  }
+
   _recv_message(e: any) {
     if (this.closed || this._status !== "open") return;
     if (e.data instanceof window.ArrayBuffer) {
-      let bytes = new Uint8Array(e.data);
-      const k = this._secretKey;
-      if (k) {
-        k[2] += 1;
-        bytes = decrypt(bytes, k[2], k[0]);
+      // Check the (possibly encrypted) wire size before allocating plaintext.
+      if (!this.pendingRead && (this.queueCount === MAX_QUEUED_PACKETS ||
+          e.data.byteLength > MAX_QUEUED_BYTES - this.queuedBytes)) {
+        this.failReceive(new Error("WebSocket receive queue overflow"));
+        return;
       }
-      const packet = this._isRendezvous
-        ? this.parseRendezvous(bytes)
-        : this.parseMessage(bytes);
-      if (this.pendingRead) {
-        this.pendingRead.resolve(packet);
-      } else {
-        this._buf.push(packet);
+      try {
+        let bytes = new Uint8Array(e.data);
+        // Decrypt on arrival, before a handshake can change the active key.
+        const k = this._secretKey;
+        if (k) {
+          k[2] += 1;
+          bytes = decrypt(bytes, k[2], k[0]);
+        }
+        if (this.pendingRead) {
+          this.pendingRead.resolve(this.parsePacket(bytes));
+        } else {
+          // Retain payloads, not expanded protobuf object graphs.
+          const tail = (this.queueHead + this.queueCount) % MAX_QUEUED_PACKETS;
+          this.queue[tail] = bytes;
+          this.queueCount++;
+          this.queuedBytes += bytes.byteLength;
+        }
+      } catch (error) {
+        this.failReceive(error);
+        return;
       }
     }
     this._eventHandlers.message(e.data);
