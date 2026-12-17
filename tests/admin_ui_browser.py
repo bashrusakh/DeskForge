@@ -449,7 +449,12 @@ def verify_refresh_stability(browser):
         verify_delayed_refresh(page, "peer/list", devices.locator(".filter-bar__actions button").first,
                                devices.locator(".data-table"), next_peers, during_devices)
         expect(rows.first).to_contain_text("987654321")
-        expect(actions).to_have_count(0)
+        # A refresh clears selection, not the persistent bulk-action toolbar.
+        expect(actions).to_have_count(2)
+        for action in actions.all():
+            expect(action).to_be_disabled()
+        expect(devices.locator(".actions-toolbar__count strong")).to_have_text("0")
+        require_stable_geometry(footer_before, footer.bounding_box(), "device pagination after refresh")
         require(not devices.locator(".data-table__scroller").evaluate("element => element.inert"),
                 "successful refresh left the table blocked")
 

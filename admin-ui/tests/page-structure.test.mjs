@@ -65,9 +65,11 @@ test('FilterBar Reset invokes field change hooks before emitting filter', () => 
   assert.match(reset, /for \(const field of props\.fields\) invokeResetHandler\(field\)/)
 })
 
-test('ActionsToolbar only renders with a selection and stays frameless', () => {
+test('ActionsToolbar remains mounted and frameless regardless of selection', () => {
   const text = src('components/ui/ActionsToolbar.vue')
-  assert.match(text, /<div v-if="selected\.length" class="actions-toolbar">/)
+  assert.match(text, /<div class="actions-toolbar">/)
+  assert.match(text, /:disabled="busy \|\| !selected\.length"/)
+  assert.match(style(text, ".actions-toolbar__count strong"), /font-variant-numeric:\s*tabular-nums/)
   assert.doesNotMatch(text, /SelectRowsToAction/)
   const css = style(text, '.actions-toolbar')
   assert.match(css, /justify-content:\s*flex-start/)
@@ -77,15 +79,15 @@ test('ActionsToolbar only renders with a selection and stays frameless', () => {
   assert.match(css, /background:\s*transparent/)
 })
 
-test('ActionsToolbar keeps the live region outside the selection v-if', () => {
+test('ActionsToolbar keeps a single accessible selection announcement', () => {
   const text = src('components/ui/ActionsToolbar.vue')
   const template = text.slice(0, text.indexOf('</template>'))
-  const toolbar = template.indexOf('<div v-if="selected.length" class="actions-toolbar">')
-  assert.ok(toolbar >= 0, 'toolbar keeps its selection v-if')
+  const toolbar = template.indexOf('<div class="actions-toolbar">')
+  assert.ok(toolbar >= 0, 'toolbar remains mounted')
   const toolbarEnd = template.indexOf('</div>', template.indexOf('class="actions-toolbar__count"'))
   const live = template.indexOf('<span class="actions-toolbar__live"')
   assert.ok(toolbarEnd >= 0, 'toolbar closes after the count')
-  assert.ok(live > toolbarEnd, 'live region must be a sibling rendered after the v-if toolbar')
+  assert.ok(live > toolbarEnd, 'live region must be a sibling rendered after the toolbar')
   const liveTag = template.match(/<span class="actions-toolbar__live"[^>]*>/)?.[0] || ''
   assert.doesNotMatch(liveTag, /v-if|v-show/)
   assert.match(liveTag, /role="status"/)
@@ -94,6 +96,7 @@ test('ActionsToolbar keeps the live region outside the selection v-if', () => {
   assert.match(template, /\{\{ liveMessage \}\}/)
   const countTag = template.match(/<span class="actions-toolbar__count"[^>]*>/)?.[0] || ''
   assert.doesNotMatch(countTag, /aria-live/)
+  assert.match(countTag, /aria-hidden="true"/)
   const css = style(text, '.actions-toolbar__live')
   for (const rule of [
     /position:\s*absolute/,
@@ -217,4 +220,16 @@ test('more, fewer and endpoint headings exist in every locale', () => {
       assert.ok(typeof catalog[key]?.One === 'string' && catalog[key].One.trim(), `${lang} ${key}`)
     }
   }
+})
+
+
+test('bulk action consumers delegate selection count to the stable toolbar', () => {
+  for (const file of viewFiles()) {
+    const text = src('views/' + file)
+    for (const [toolbar] of text.matchAll(/<actions-toolbar\b[\s\S]*?<\/actions-toolbar>/g)) {
+      assert.doesNotMatch(toolbar, /\{\{\s*selected\.length/, file)
+      assert.doesNotMatch(toolbar, /<actions-toolbar\b[^>]*\bv-if=/, file)
+    }
+  }
+  assert.match(src('views/user/index.vue'), /<span class="account-action-hint">/)
 })
