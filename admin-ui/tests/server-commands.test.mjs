@@ -33,6 +33,10 @@ test('parseUsage splits lines on CRLF, trims each line and splits columns on whi
       ['198.51.100.27', '6', '7', '8', '9', '10'],
     ],
   )
+  assert.deepEqual(parseUsage('192.0.2.10: 30s 12.50MB 128kb/s 41kb/s 52kb/s\n2001:db8::1: 60s 840.00MB 96kb/s 28kb/s 31kb/s\n'), [
+    ['192.0.2.10:', '30s', '12.50MB', '128kb/s', '41kb/s', '52kb/s'],
+    ['2001:db8::1:', '60s', '840.00MB', '96kb/s', '28kb/s', '31kb/s'],
+  ])
   assert.deepEqual(parseUsage('single'), [['single']])
 })
 
