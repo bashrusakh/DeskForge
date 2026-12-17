@@ -17,7 +17,7 @@ export interface ConnectionReadyPayload {
 export type PermissionPayload = Partial<Record<"keyboard" | "clipboard" | "audio", boolean>>;
 
 export interface CursorIdPayload {
-  id: number;
+  id: string;
 }
 
 // Typed event channel. Payloads are what the presentation layer consumes:

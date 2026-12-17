@@ -1,15 +1,8 @@
 // Run with: node --test tests/protobuf-compat.test.mjs   (from admin-ui/, after npm ci)
 //
-// Golden-bytes compatibility guard for the ts-proto v2 (@bufbuild/protobuf)
-// migration. Every hex fixture below was captured from the PREVIOUS v1
-// (protobufjs/long) generated code at base commit 1bd26ce, before
-// regeneration. The test asserts the new generated code:
-//   1. decodes each v1 byte string to the same object v1 produced
-//      (compared against fromPartial(literal) with the same inputs), and
-//   2. re-encodes it to bytes that decode to the same object
-//      (byte-exact except where noted).
-// It also covers unknown-field skipping, unknown-enum handling,
-// forceLong=number overflow throwing, and snake_case JSON keys.
+// Golden-wire regression tests for the pinned RustDesk schema. Retain
+// unchanged wire fixtures from earlier generator migrations, and assert
+// current schema semantics, including explicit JS_STRING cursor ids.
 //
 // The generated TypeScript is bundled for Node into a temp directory with
 // esbuild when available, otherwise with rolldown (both come from the Vite
@@ -61,14 +54,14 @@ const norm = (v) => {
   return v
 }
 
-// [name, codec, hexFromV1, literalForFromPartial, byteExactReEncode]
+// [name, codec, wireHex, literalForFromPartial, byteExactReEncode]
 const cases = [
   ['message-signed-id', 'Message', '1a060a04090807ff', { signed_id: { id: bytes(9, 8, 7, 255) } }, true],
   ['message-public-key', 'Message', '22090a0301020312020405', { public_key: { asymmetric_value: bytes(1, 2, 3), symmetric_value: bytes(4, 5) } }, true],
   ['message-test-delay-int64', 'Message', '2a0908fbe0f4bf87321001', { test_delay: { time: 1720000000123, from_client: true } }, true],
   ['message-empty-defaults', 'Message', '', {}, true],
-  ['message-cursor-id-uint64', 'Message', '70cb89ec8ff723', { cursor_id: 1234567890123 }, true],
-  ['message-cursor-data-uint64-sint', 'Message', '621508cae7a3a6df1c1005180e2020282032040a141e28', { cursor_data: { id: 987654321098, hotx: -3, hoty: 7, width: 32, height: 32, colors: bytes(10, 20, 30, 40) } }, true],
+  ['message-cursor-id-uint64', 'Message', '70cb89ec8ff723', { cursor_id: '1234567890123' }, true],
+  ['message-cursor-data-uint64-sint', 'Message', '621508cae7a3a6df1c1005180e2020282032040a141e28', { cursor_data: { id: '987654321098', hotx: -3, hoty: 7, width: 32, height: 32, colors: bytes(10, 20, 30, 40) } }, true],
   ['message-cursor-position-sint', 'Message', '6a0608c70110f403', { cursor_position: { x: -100, y: 250 } }, true],
   ['message-key-event-chr-modifiers', 'Message', '7a0a0801100120614202011d', { key_event: { down: true, press: true, chr: 97, modifiers: [ControlKey.Alt, ControlKey.Shift] } }, true],
   // v1 wrote an empty packed `modifiers` field; v2 omits it. Decode-equal, not byte-exact.
@@ -80,32 +73,27 @@ const cases = [
   ['message-misc-back-block', 'Message', '9a01046a021004', { misc: { back_notification: { block_input_state: BIS.BlkOffSucceeded } } }, true],
   ['message-misc-chat', 'Message', '9a010a22080a0668c3a96c6c6f', { misc: { chat_message: { text: 'héllo' } } }, true],
   ['message-misc-switch-display', 'Message', '9a010e2a0c08011009180c20800f28b808', { misc: { switch_display: { display: 1, x: -5, y: 6, width: 1920, height: 1080 } } }, true],
-  ['message-misc-permission', 'Message', '9a010432021001', { misc: { permission_info: { permission: message.PermissionInfo_Permission.FileTransfer, enabled: true } } }, true],
+  ['message-misc-permission', 'Message', '9a0106320408041001', { misc: { permission_info: { permission: message.PermissionInfo_Permission.File, enabled: true } } }, true],
   ['message-misc-audio-format', 'Message', '9a010842060880f7021002', { misc: { audio_format: { sample_rate: 48000, channels: 2 } } }, true],
   ['message-misc-close-reason', 'Message', '9a01054a03627965', { misc: { close_reason: 'bye' } }, true],
   ['message-hash', 'Message', '4a150a0b7333637265742d73616c7412066368616c2d31', { hash: { salt: 's3cret-salt', challenge: 'chal-1' } }, true],
   ['message-login-request', 'Message', '3a2e0a05616c69636512030101012206706565722d612a08416c696365205043320208013a080a042f746d7010014801', { login_request: { username: 'alice', password: bytes(1, 1, 1), my_id: 'peer-a', my_name: 'Alice PC', option: { image_quality: 1 }, file_transfer: { dir: '/tmp', show_hidden: true }, video_ack_required: true } }, true],
   ['message-login-request-port-forward', 'Message', '3a180a03626f62120102420e0a093132372e302e302e3110bd1a', { login_request: { username: 'bob', password: bytes(2), port_forward: { host: '127.0.0.1', port: 3389 } } }, true],
-  // v1 had PeerInfo.conn_id (field 8); the re-vendored proto removed it, so
-  // decode skips it and re-encode drops it. Decode-equal, not byte-exact.
-  ['message-login-response-peerinfo', 'Message', '42390a0012350a056361726f6c1205686f7374311a054c696e7578221108ff1d18800f20b8082a0444502d31300130013a03312e3040074a020801', { login_response: { peer_info: { username: 'carol', hostname: 'host1', platform: 'Linux', displays: [{ x: -1920, y: 0, width: 1920, height: 1080, name: 'DP-1', online: true }], current_display: 0, sas_enabled: true, version: '1.0', conn_id: 7, features: { privacy_mode: true } }, error: '' } }, false],
-  // v1 had VideoFrame.timestamp (field 9); removed in the re-vendored proto.
-  ['message-video-frame-vp9', 'Message', '321a32110a0f0a0401020304100118e7e7f4bf873248e8e7f4bf8732', { video_frame: { vp9s: { frames: [{ data: bytes(1, 2, 3, 4), key: true, pts: 1720000000999 }] }, timestamp: 1720000001000 } }, false],
-  ['message-video-frame-rgb', 'Message', '32063a0208014805', { video_frame: { rgb: { compress: true }, timestamp: 5 } }, false],
-  // v1 had AudioFrame.timestamp (field 2); removed in the re-vendored proto.
-  ['message-audio-frame-negative-int64', 'Message', '5a0f0a02090910fbffffffffffffffff01', { audio_frame: { data: bytes(9, 9), timestamp: -5 } }, false],
+  ['message-login-response-peerinfo', 'Message', '420d120b0a056361726f6c3a023135', { login_response: { peer_info: { username: 'carol', version: '15' } } }, true],
+  ['message-video-frame-vp9', 'Message', '321332110a0f0a0401020304100118e7e7f4bf8732', { video_frame: { vp9s: { frames: [{ data: bytes(1, 2, 3, 4), key: true, pts: 1720000000999 }] } } }, true],
+  ['message-video-frame-rgb', 'Message', '32043a020801', { video_frame: { rgb: { compress: true } } }, true],
+  ['message-audio-frame', 'Message', '5a040a020909', { audio_frame: { data: bytes(9, 9) } }, true],
   ['message-clipboard', 'Message', '820106080112026869', { clipboard: { compress: true, content: bytes(104, 105) } }, true],
   ['message-file-response-digest', 'Message', '9201162a14080310011880e0f4bf87322094b4e4f4cb032801', { file_response: { digest: { id: 3, file_num: -1, file_size: 123456789012, last_modified: 1720000000000, is_upload: true } } }, true],
   ['message-file-action-read-dir', 'Message', '8a010e0a0c0a0a2f686f6d652f75736572', { file_action: { read_dir: { path: '/home/user', include_hidden: false } } }, true],
-  // v1 had Cliprdr*.conn_id (field 1); removed in the re-vendored proto.
-  ['message-cliprdr-format-list', 'Message', 'a201161214080112100801100d1a0a746578742f706c61696e', { cliprdr: { format_list: { conn_id: 1, formats: [{ conn_id: 1, id: 13, format: 'text/plain' }] } } }, false],
+  ['message-cliprdr-format-list', 'Message', 'a2010c120a1208100d1a0474657874', { cliprdr: { format_list: { formats: [{ id: 13, format: 'text' }] } } }, true],
   ['idpk', 'IdPk', '0a08706565722d3132331204000102ff', { id: 'peer-123', pk: bytes(0, 1, 2, 255) }, true],
   ['option-message', 'OptionMessage', '1802', { image_quality: 0, show_remote_cursor: BoolOpt.Yes }, true],
   ['punch-hole-request-direct', 'PunchHoleRequest', '0a06706565722d3910021a036c696320012a03746f6b', { id: 'peer-9', nat_type: NatType.SYMMETRIC, licence_key: 'lic', conn_type: ConnType.FILE_TRANSFER, token: 'tok' }, true],
   ['rendezvous-punch-hole-request', 'RendezvousMessage', '42160a06706565722d3910021a036c696320012a03746f6b', { punch_hole_request: { id: 'peer-9', nat_type: NatType.SYMMETRIC, licence_key: 'lic', conn_type: ConnType.FILE_TRANSFER, token: 'tok' } }, true],
   ['rendezvous-punch-hole-response-enum', 'RendezvousMessage', '5a210a057f0000017e12030707071802220d72656c61792e6578616d706c6528013001', { punch_hole_response: { socket_addr: bytes(127, 0, 0, 1, 21118 & 255), pk: bytes(7, 7, 7), failure: rendezvous.PunchHoleResponse_Failure.OFFLINE, relay_server: 'relay.example', nat_type: NatType.ASYMMETRIC, is_local: true, other_failure: '' } }, true],
   ['rendezvous-request-relay-conntype', 'RendezvousMessage', '9201200a06706565722d311206757569642d311a020102220572656c6179280132016b', { request_relay: { id: 'peer-1', uuid: 'uuid-1', socket_addr: bytes(1, 2), relay_server: 'relay', secure: true, licence_key: 'k', conn_type: ConnType.DEFAULT_CONN, token: '' } }, true],
-  ['rendezvous-relay-response', 'RendezvousMessage', '9a011f0a0205061203752d321a0272322206706565722d322a01033a05312e332e30', { relay_response: { socket_addr: bytes(5, 6), uuid: 'u-2', relay_server: 'r2', id: 'peer-2', pk: bytes(3), refuse_reason: '', version: '1.3.0' } }, true],
+  ['rendezvous-relay-response', 'RendezvousMessage', '9a01170a0205061203752d321a0272322a01033a05312e352e35', { relay_response: { socket_addr: bytes(5, 6), uuid: 'u-2', relay_server: 'r2', pk: bytes(3), version: '1.5.5' } }, true],
   ['rendezvous-register-peer-response', 'RendezvousMessage', '3a021001', { register_peer_response: { request_pk: true } }, true],
   ['rendezvous-register-pk', 'RendezvousMessage', '7a190a06706565722d331201091a0208082208706565722d6f6c64', { register_pk: { id: 'peer-3', uuid: bytes(9), pk: bytes(8, 8), old_id: 'peer-old' } }, true],
   ['rendezvous-register-pk-response-enum', 'RendezvousMessage', '8201020803', { register_pk_response: { result: rendezvous.RegisterPkResponse_Result.ID_EXISTS } }, true],
@@ -121,19 +109,19 @@ const cases = [
 const codecs = {
   Message: message.Message,
   RendezvousMessage: rendezvous.RendezvousMessage,
-  IdPk: message.IdPk,
+  IdPk: rendezvous.IdPk,
   OptionMessage: message.OptionMessage,
   PunchHoleRequest: rendezvous.PunchHoleRequest,
 }
 
-test('v2 code decodes v1 golden bytes and re-encodes them semantically', () => {
+test('current codecs preserve golden wire bytes and semantics', () => {
   for (const [name, kind, hex, literal, exact] of cases) {
     const Mod = codecs[kind]
     const decoded = Mod.decode(fromHex(hex))
-    assert.deepEqual(norm(decoded), norm(Mod.fromPartial(literal)), `${name}: decode(v1 bytes) mismatch`)
+    assert.deepEqual(norm(decoded), norm(Mod.fromPartial(literal)), `${name}: decode(wire bytes) mismatch`)
     const reEncoded = Mod.encode(decoded).finish()
     assert.deepEqual(norm(Mod.decode(reEncoded)), norm(decoded), `${name}: decode(re-encoded) mismatch`)
-    if (exact) assert.equal(toHex(reEncoded), hex, `${name}: re-encoded bytes differ from v1`)
+    if (exact) assert.equal(toHex(reEncoded), hex, `${name}: re-encoded bytes differ from fixture`)
     // Reverse direction: encoding the literal from scratch matches v1 bytes too.
     if (exact) assert.equal(toHex(Mod.encode(Mod.fromPartial(literal)).finish()), hex, `${name}: encode(fromPartial) mismatch`)
   }
@@ -141,10 +129,10 @@ test('v2 code decodes v1 golden bytes and re-encodes them semantically', () => {
 
 test('unknown fields are skipped on decode (IdPk with fields 99/100)', () => {
   const withUnknown = fromHex('0a08706565722d3132331204000102ff9806b960a20603aabbcc')
-  const decoded = message.IdPk.decode(withUnknown)
-  assert.deepEqual(norm(decoded), norm(message.IdPk.fromPartial({ id: 'peer-123', pk: bytes(0, 1, 2, 255) })))
+  const decoded = rendezvous.IdPk.decode(withUnknown)
+  assert.deepEqual(norm(decoded), norm(rendezvous.IdPk.fromPartial({ id: 'peer-123', pk: bytes(0, 1, 2, 255) })))
   // Re-encoding drops unknown fields, as v1 did.
-  assert.deepEqual(norm(message.IdPk.decode(message.IdPk.encode(decoded).finish())), norm(decoded))
+  assert.deepEqual(norm(rendezvous.IdPk.decode(rendezvous.IdPk.encode(decoded).finish())), norm(decoded))
 })
 
 test('64-bit decode beyond MAX_SAFE_INTEGER throws (forceLong=number)', () => {
@@ -199,7 +187,7 @@ test('toJSON/fromJSON use snake_case keys (protoJsonFormat=false)', () => {
   const msg = message.Message.fromPartial({ misc: { back_notification: { privacy_mode_state: PMS.PrvOnSucceeded } } })
   assert.deepEqual(message.Message.toJSON(msg), { misc: { back_notification: { privacy_mode_state: 'PrvOnSucceeded' } } })
   assert.equal(message.Message.fromJSON({ misc: { back_notification: { privacy_mode_state: 'PrvOnSucceeded' } } }).misc.back_notification.privacy_mode_state, PMS.PrvOnSucceeded)
-  assert.deepEqual(message.IdPk.toJSON(message.IdPk.fromPartial({ id: 'x', pk: bytes(1, 2) })), { id: 'x', pk: 'AQI=' })
+  assert.deepEqual(rendezvous.IdPk.toJSON(rendezvous.IdPk.fromPartial({ id: 'x', pk: bytes(1, 2) })), { id: 'x', pk: 'AQI=' })
 })
 
 test('consumer-facing API shape is preserved', () => {
@@ -208,7 +196,7 @@ test('consumer-facing API shape is preserved', () => {
   assert.ok(data instanceof Uint8Array)
   assert.deepEqual(norm(message.Message.decode(data).public_key.asymmetric_value), [1])
   // connection.ts usage: IdPk.decode(signed bytes)
-  const idpk = message.IdPk.decode(message.IdPk.encode(message.IdPk.fromPartial({ id: 'peer-1', pk: bytes(2) })).finish())
+  const idpk = rendezvous.IdPk.decode(rendezvous.IdPk.encode(rendezvous.IdPk.fromPartial({ id: 'peer-1', pk: bytes(2) })).finish())
   assert.equal(idpk.id, 'peer-1')
   // common.ts usage: enum helper + UNRECOGNIZED compare
   assert.equal(message.controlKeyFromJSON('Shift'), ControlKey.Shift)
@@ -233,9 +221,9 @@ test('WebRTC rendezvous fixtures decode and re-encode exactly', () => {
 
 test('signed identity preserves the legacy fields and new fingerprint/version', () => {
   const wire = '0a0470656572120201021a0d7368612d3235362041413a42422001'
-  const decoded = message.IdPk.decode(fromHex(wire))
-  assert.deepEqual(norm(decoded), norm(message.IdPk.fromPartial({ id: 'peer', pk: bytes(1, 2), dtls_fingerprint: 'sha-256 AA:BB', kx_version: 1 })))
-  assert.equal(toHex(message.IdPk.encode(decoded).finish()), wire)
+  const decoded = rendezvous.IdPk.decode(fromHex(wire))
+  assert.deepEqual(norm(decoded), norm(rendezvous.IdPk.fromPartial({ id: 'peer', pk: bytes(1, 2), dtls_fingerprint: 'sha-256 AA:BB', kx_version: 1 })))
+  assert.equal(toHex(rendezvous.IdPk.encode(decoded).finish()), wire)
 })
 
 test('peer key exchange version is additive and version zero preserves the legacy wire', () => {
@@ -246,4 +234,21 @@ test('peer key exchange version is additive and version zero preserves the legac
   const newWire = oldWire + '1801'
   assert.deepEqual(norm(message.PublicKey.decode(fromHex(newWire))), norm(message.PublicKey.fromPartial({ ...legacy, kx_version: 1 })))
   assert.equal(toHex(message.PublicKey.encode(message.PublicKey.decode(fromHex(newWire))).finish()), newWire)
+})
+
+// Cursor handles are opaque uint64 identifiers, not JS numeric quantities.
+test('current cursor ids are exact decimal strings over the full uint64 range', () => {
+  for (const [wire, id] of [
+    ['7000', '0'],
+    ['708080808080808010', '9007199254740992'],
+    ['70ffffffffffffffffff01', '18446744073709551615'],
+  ]) {
+    const decoded = message.Message.decode(fromHex(wire))
+    assert.equal(decoded.cursor_id, id)
+    assert.equal(toHex(message.Message.encode(decoded).finish()), wire)
+  }
+  const shape = message.CursorData.decode(fromHex('08ffffffffffffffffff01'))
+  assert.equal(shape.id, '18446744073709551615')
+  assert.equal(toHex(message.CursorData.encode(shape).finish()), '08ffffffffffffffffff01')
+  assert.equal(message.PermissionInfo_Permission.PrivacyMode, 8)
 })

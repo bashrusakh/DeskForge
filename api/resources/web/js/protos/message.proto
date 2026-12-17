@@ -35,17 +35,6 @@ message VideoFrame {
   int32 display = 14;
 }
 
-message IdPk {
-  string id = 1;
-  bytes pk = 2;
-  // DTLS certificate fingerprint of the signer's WebRTC endpoint, signed together with id/pk so
-  // a WebRTC peer's DTLS channel can be bound to its verified identity (defeats a rendezvous/relay
-  // that swaps SDP fingerprints). Empty for non-WebRTC handshakes.
-  string dtls_fingerprint = 3;
-  // Newest key exchange version the signer speaks; absent, i.e. 0, is the original scheme.
-  uint32 kx_version = 4;
-}
-
 message DisplayInfo {
   sint32 x = 1;
   sint32 y = 2;
@@ -61,6 +50,7 @@ message DisplayInfo {
 message PortForward {
   string host = 1;
   int32 port = 2;
+  bool multiplex = 3;
 }
 
 message FileTransfer {
@@ -85,6 +75,7 @@ message LoginRequest {
     FileTransfer file_transfer = 7;
     PortForward port_forward = 8;
     ViewCamera view_camera = 15;
+    Terminal terminal = 16;
   }
   bool video_ack_required = 9;
   uint64 session_id = 10;
@@ -92,17 +83,27 @@ message LoginRequest {
   OSLogin os_login = 12;
   string my_platform = 13;
   bytes hwid = 14;
+  string avatar = 17;
+  bytes trusted_device_v2_token = 18;
+  bool trusted_device_v2_supported = 19;
+}
+
+message Terminal {
+  string service_id = 1;  // Service ID for reconnecting to existing session
 }
 
 message Auth2FA {
   string code = 1;
   bytes hwid = 2;
+  bool trust_this_device = 3;
 }
 
 message ChatMessage { string text = 1; }
 
 message Features {
   bool privacy_mode = 1;
+  bool terminal = 2;
+  bool port_forward_mux = 3;
 }
 
 message CodecAbility {
@@ -149,6 +150,8 @@ message LoginResponse {
     PeerInfo peer_info = 2;
   }
   bool enable_trusted_devices = 3;
+  bool trusted_device_v2_supported = 4;
+  bytes trusted_device_v2_token = 5;
 }
 
 message TouchScaleUpdate {
@@ -312,7 +315,9 @@ message KeyEvent {
 }
 
 message CursorData {
-  uint64 id = 1;
+  // A string in JS: a Windows peer before 1.5.0 sends its cursor handle, sign-extended above
+  // 2^53 when its top bit is set, which a JS number cannot hold.
+  uint64 id = 1 [jstype = JS_STRING];
   sint32 hotx = 2;
   sint32 hoty = 3;
   int32 width = 4;
@@ -437,6 +442,11 @@ message FileTransferDigest {
   uint64 file_size = 4;
   bool is_upload = 5;
   bool is_identical = 6;
+  uint64 transferred_size = 7; // For resume. Indicates the size of the file already transferred
+  bool is_resume = 8;          // For resume. Indicates if the transfer is a resume.
+                               // `is_resume` can let the controlled side know whether to check the `.digest` file.
+                               // When `is_resume` is false, `.digest` exists, the same file does not exist,
+                               // the controlled side should not check `.digest`, it should confirm with a new transfer request.
 }
 
 message FileTransferBlock {
@@ -556,6 +566,16 @@ message CliprdrFileContentsResponse {
 message CliprdrTryEmpty {
 }
 
+// Clipobard file message for audit.
+message CliprdrFile {
+  string name = 1;
+  uint64 size = 2;
+}
+
+message CliprdrFiles {
+  repeated CliprdrFile files = 1;
+}
+
 message Cliprdr {
   oneof union {
     CliprdrMonitorReady ready = 1;
@@ -566,6 +586,7 @@ message Cliprdr {
     CliprdrFileContentsRequest file_contents_request = 6;
     CliprdrFileContentsResponse file_contents_response = 7;
     CliprdrTryEmpty try_empty = 8;
+    CliprdrFiles files = 9;
   }
 }
 
@@ -618,7 +639,7 @@ message PermissionInfo {
     Restart = 5;
     Recording = 6;
     BlockInput = 7;
-    Camera = 8;
+    PrivacyMode = 8;
   }
 
   Permission permission = 1;
@@ -677,6 +698,8 @@ message OptionMessage {
   BoolOption follow_remote_cursor = 15;
   BoolOption follow_remote_window = 16;
   BoolOption disable_camera = 17;
+  BoolOption terminal_persistent = 18;
+  BoolOption show_my_cursor = 19;
 }
 
 message TestDelay {
@@ -843,6 +866,12 @@ message Misc {
     DisplayResolution change_display_resolution = 36;
     MessageQuery message_query = 37;
     int32 follow_current_display = 38;
+    // Since 1.5.0: send the CursorData of this id again. No controller sends this yet; it is
+    // here so a controller can one day bound its own shape store and ask for the shape the
+    // peer just selected. The peer answers with what it holds then: a shape its cache dropped
+    // is rebuilt, and held again, the next time it is shown, before any connection names it
+    // by id again, so the shape just selected is always there to give.
+    uint64 request_cursor_data = 39;
   }
 }
 
@@ -872,6 +901,107 @@ message ScreenshotResponse {
   bytes data = 3;
 }
 
+// Terminal messages - standalone feature like FileAction
+message OpenTerminal {
+  int32 terminal_id = 1;  // 0 for default terminal
+  uint32 rows = 2;
+  uint32 cols = 3;
+}
+
+message ResizeTerminal {
+  int32 terminal_id = 1;
+  uint32 rows = 2;
+  uint32 cols = 3;
+}
+
+message TerminalData {
+  int32 terminal_id = 1;
+  bytes data = 2;
+  bool compressed = 3;
+}
+
+message CloseTerminal {
+  int32 terminal_id = 1;
+}
+
+message TerminalAction {
+  oneof union {
+    OpenTerminal open = 1;
+    TerminalData data = 2;
+    ResizeTerminal resize = 3;
+    CloseTerminal close = 4;
+  }
+}
+
+message TerminalOpened {
+  int32 terminal_id = 1;
+  bool success = 2;
+  string message = 3;
+  uint32 pid = 4;
+  string service_id = 5;  // Service ID for persistent sessions
+  repeated int32 persistent_sessions = 6; // Used to restore the persistent sessions.
+  bool replay_terminal_output = 7; // Whether the next data response replays buffered terminal output.
+}
+
+message TerminalClosed {
+  int32 terminal_id = 1;
+  int32 exit_code = 2;
+}
+
+message TerminalError {
+  int32 terminal_id = 1;
+  string message = 2;
+}
+
+message TerminalResponse {
+  oneof union {
+    TerminalOpened opened = 1;
+    TerminalData data = 2;
+    TerminalClosed closed = 3;
+    TerminalError error = 4;
+  }
+}
+
+message PortForwardOpen {
+  int32 channel_id = 1;
+  string host = 2;
+  int32 port = 3;
+  uint32 window = 4;
+}
+
+message PortForwardOpened {
+  int32 channel_id = 1;
+  bool success = 2;
+  string message = 3;
+  uint32 window = 4;
+}
+
+message PortForwardData {
+  int32 channel_id = 1;
+  bytes data = 2;
+}
+
+message PortForwardClose {
+  int32 channel_id = 1;
+}
+
+message PortForwardWindowUpdate {
+  int32 channel_id = 1;
+  uint32 add = 2;
+}
+
+// One symmetric message for both directions. `open` only travels controller -> controlled,
+// `opened` only controlled -> controller; a frame in the wrong direction is ignored.
+message PortForwardChannel {
+  oneof union {
+    PortForwardOpen open = 1;
+    PortForwardOpened opened = 2;
+    PortForwardData data = 3;
+    PortForwardClose close = 4;
+    PortForwardWindowUpdate window_update = 5;
+  }
+}
+
 message Message {
   oneof union {
     SignedId signed_id = 3;
@@ -885,7 +1015,7 @@ message Message {
     AudioFrame audio_frame = 11;
     CursorData cursor_data = 12;
     CursorPosition cursor_position = 13;
-    uint64 cursor_id = 14;
+    uint64 cursor_id = 14 [jstype = JS_STRING]; // as CursorData.id
     KeyEvent key_event = 15;
     Clipboard clipboard = 16;
     FileAction file_action = 17;
@@ -902,5 +1032,10 @@ message Message {
     MultiClipboards multi_clipboards = 28;
     ScreenshotRequest screenshot_request = 29;
     ScreenshotResponse screenshot_response= 30;
+    TerminalAction terminal_action = 31;
+    TerminalResponse terminal_response = 32;
+    PortForwardChannel port_forward_channel = 33;
+    // Auto Login: the peer types the password only if it is at its logon or lock screen.
+    OSLogin os_login = 34;
   }
 }
