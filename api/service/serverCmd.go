@@ -283,6 +283,10 @@ const (
 // blocklist|B [IP] | downgrade-threshold|dt [rate] |
 // downgrade-start-check|t [seconds] | limit-speed|ls [rate] |
 // total-bandwidth|tb [rate] | single-bandwidth|sb [rate]
+//
+// Response ids are not command arguments: HBBS registration accepts arbitrary
+// UTF-8, so peer-get/peer-list answers validate stored ids with
+// ruleStoredPeerID (any non-empty UTF-8, at most 128 bytes).
 const (
 	maxServerCommandLineBytes = 1024
 	maxServerCommandNameBytes = 64
@@ -699,6 +703,19 @@ func ruleServerPeerID(arg string) error {
 	return nil
 }
 
+// ruleStoredPeerID validates a peer id echoed by HBBS, not one claimed by a
+// client or passed as a command argument. Registration accepts any id of at
+// least 6 bytes (schema varchar(100)), and the daemon truncates it to
+// maxServerPeerIDBytes on a character boundary, so the answer can carry
+// arbitrary UTF-8. The narrower request grammar (ruleServerPeerID) must not
+// reject a stored registration.
+func ruleStoredPeerID(arg string) error {
+	if arg == "" || len(arg) > maxServerPeerIDBytes || !utf8.ValidString(arg) {
+		return fmt.Errorf("invalid stored peer id %q", arg)
+	}
+	return nil
+}
+
 func ruleServerIndexOrPeerID(arg string) error {
 	if isASCIIDigits(arg) {
 		if err := ruleServerIndex(arg); err == nil {
@@ -904,10 +921,12 @@ func exchangeServerCommand(conn net.Conn, cmd string, timeout time.Duration) (st
 }
 
 // PeerRegistration is the non-secret HBBS registration projection. Guid is
-// 32 lower-case hex characters; Uuid is lower-case hex and may be empty. Pk is
-// the registration public key as lower-case hex: peer-get answers carry it,
-// while peer-list answers may omit it (it stays empty there). It is public
-// material, never a private key. Status is 0 for enabled and 1 for disabled,
+// 32 lower-case hex characters; Id is the stored registration id (arbitrary
+// UTF-8, at most 128 bytes) and Uuid is lower-case hex and may be empty. Pk is
+// the registration public key as lower-case hex: peer-get answers carry it
+// (empty when the stored key is not exactly one Ed25519 key), while peer-list
+// answers may omit it (it stays empty there). It is public material, never a
+// private key. Status is 0 for enabled and 1 for disabled,
 // Online uses the same freshness predicate as admission, CreatedAt is unix
 // seconds (0 when unavailable) and LastSeen is the last accepted registration
 // in unix seconds (0 when unknown).
@@ -936,8 +955,9 @@ const (
 	peerGuidHexChars    = 32
 	maxPeerUuidHexBytes = 128
 	// peerPkHexChars is one Ed25519 registration public key as lower-case
-	// hex. HBBS caps its peer-get field at the same 32 bytes, so every
-	// well-formed answer carries exactly this many characters.
+	// hex. HBBS emits an empty pk when the stored key is not exactly 32
+	// bytes, so a well-formed answer carries either this many characters or
+	// none.
 	peerPkHexChars = 64
 )
 
@@ -1143,8 +1163,15 @@ type peerRegistrationPageWire struct {
 	Items  []json.RawMessage `json:"items"`
 }
 
+// validPeerPk accepts the empty key or exactly one Ed25519 key as lower-case
+// hex. HBBS sends an empty pk when its stored key is not exactly 32 bytes.
+func validPeerPk(pk string) bool {
+	return pk == "" || (len(pk) == peerPkHexChars && isLowerHex(pk))
+}
+
 // decodePeerRegistration decodes one registration item. requirePk is set for
-// peer-get, whose answer always carries the public key; peer-list may omit it.
+// peer-get, whose answer always carries the public key field; peer-list may
+// omit it.
 func decodePeerRegistration(data []byte, requirePk bool) (PeerRegistration, error) {
 	var wire peerRegistrationWire
 	if err := decodePeerJSON(data, &wire); err != nil {
@@ -1158,9 +1185,10 @@ func decodePeerRegistration(data []byte, requirePk bool) (PeerRegistration, erro
 	pk := ""
 	if wire.Pk != nil {
 		pk = *wire.Pk
-		// The answer is either absent (peer-list) or exactly one 32-byte key:
-		// a shorter, longer or non-hex value is malformed, never truncated.
-		if len(pk) != peerPkHexChars || !isLowerHex(pk) {
+		// The answer is either absent (peer-list), empty, or exactly one
+		// 32-byte key: a shorter, longer or non-hex value is malformed,
+		// never truncated.
+		if !validPeerPk(pk) {
 			return PeerRegistration{}, fmt.Errorf("%w: invalid pk", ErrPeerResponseMalformed)
 		}
 	} else if requirePk {
@@ -1186,13 +1214,13 @@ func (p PeerRegistration) validate() error {
 	if len(p.Guid) != peerGuidHexChars || !isLowerHex(p.Guid) {
 		return fmt.Errorf("%w: invalid guid %q", ErrPeerResponseMalformed, p.Guid)
 	}
-	if err := ruleServerPeerID(p.Id); err != nil {
+	if err := ruleStoredPeerID(p.Id); err != nil {
 		return fmt.Errorf("%w: id: %v", ErrPeerResponseMalformed, err)
 	}
 	if len(p.Uuid) > maxPeerUuidHexBytes || len(p.Uuid)%2 != 0 || !isLowerHex(p.Uuid) {
 		return fmt.Errorf("%w: invalid uuid %q", ErrPeerResponseMalformed, p.Uuid)
 	}
-	if p.Pk != "" && (len(p.Pk) != peerPkHexChars || !isLowerHex(p.Pk)) {
+	if !validPeerPk(p.Pk) {
 		return fmt.Errorf("%w: invalid pk", ErrPeerResponseMalformed)
 	}
 	if p.Status != 0 && p.Status != 1 {

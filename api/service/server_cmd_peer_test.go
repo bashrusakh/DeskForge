@@ -136,7 +136,37 @@ func TestPeerGetResponses(t *testing.T) {
 		{name: "upper guid", response: peerJSON(strings.Repeat("A", 32), "123456789", "", 0, true, 0), wantErr: ErrPeerResponseMalformed},
 		{name: "non hex guid", response: peerJSON(strings.Repeat("g", 32), "123456789", "", 0, true, 0), wantErr: ErrPeerResponseMalformed},
 		{name: "empty id", response: peerJSON(guid, "", "", 0, true, 0), wantErr: ErrPeerResponseMalformed},
-		{name: "bad id", response: peerJSON(guid, "a/b", "", 0, true, 0), wantErr: ErrPeerResponseMalformed},
+		{
+			name:     "stored unicode id",
+			response: peerJSON(guid, "устройство-1", "", 0, true, 0),
+			byGuid:   true,
+			want: &PeerRegistration{
+				Guid: guid, Id: "устройство-1", Pk: peerPkHex, Online: true,
+			},
+		},
+		{
+			name:     "stored slash id",
+			response: peerJSON(guid, "a/b", "", 0, true, 0),
+			byGuid:   true,
+			want: &PeerRegistration{
+				Guid: guid, Id: "a/b", Pk: peerPkHex, Online: true,
+			},
+		},
+		{
+			name:     "stored id at limit",
+			response: peerJSON(guid, strings.Repeat("a", maxServerPeerIDBytes-2)+"я", "", 0, true, 0),
+			byGuid:   true,
+			want: &PeerRegistration{
+				Guid: guid, Id: strings.Repeat("a", maxServerPeerIDBytes-2) + "я",
+				Pk: peerPkHex, Online: true,
+			},
+		},
+		{
+			name:     "stored id too long",
+			response: peerJSON(guid, strings.Repeat("a", maxServerPeerIDBytes+1), "", 0, true, 0),
+			byGuid:   true,
+			wantErr:  ErrPeerResponseMalformed,
+		},
 		{name: "odd uuid", response: peerJSON(guid, "123456789", "abc", 0, true, 0), wantErr: ErrPeerResponseMalformed},
 		{name: "upper uuid", response: peerJSON(guid, "123456789", "AB", 0, true, 0), wantErr: ErrPeerResponseMalformed},
 		{
@@ -150,9 +180,15 @@ func TestPeerGetResponses(t *testing.T) {
 		{name: "missing last seen", response: strings.Replace(valid, `,"last_seen":0`, "", 1), wantErr: ErrPeerResponseMalformed},
 		{name: "missing pk", response: strings.Replace(valid, `,"pk":"`+peerPkHex+`"`, "", 1), wantErr: ErrPeerResponseMalformed},
 		{name: "odd pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"abc"`, 1), wantErr: ErrPeerResponseMalformed},
-		{name: "short pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"`+peerPkHex[:32]+`"`, 1), wantErr: ErrPeerResponseMalformed},
-		{name: "long pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"`+peerPkHex+`ab"`, 1), wantErr: ErrPeerResponseMalformed},
-		{name: "empty pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":""`, 1), wantErr: ErrPeerResponseMalformed},
+		{name: "short pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"`+peerPkHex[:63]+`"`, 1), wantErr: ErrPeerResponseMalformed},
+		{name: "long pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"`+peerPkHex+`a"`, 1), wantErr: ErrPeerResponseMalformed},
+		{
+			name:     "empty pk",
+			response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":""`, 1),
+			want: &PeerRegistration{
+				Guid: guid, Id: "123456789", Uuid: "0011", Online: true, CreatedAt: 1700000000,
+			},
+		},
 		{name: "upper pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"`+strings.ToUpper(peerPkHex)+`"`, 1), wantErr: ErrPeerResponseMalformed},
 		{name: "missing field", response: `{"guid":"` + guid + `"}`, wantErr: ErrPeerResponseMalformed},
 		{
@@ -217,6 +253,7 @@ func TestPeerListResponses(t *testing.T) {
 		wantTotal int
 		wantOn    int
 		wantItems int
+		wantIds   []string
 		wantErr   error
 	}{
 		{
@@ -227,6 +264,31 @@ func TestPeerListResponses(t *testing.T) {
 			wantTotal: 10,
 			wantOn:    3,
 			wantItems: 2,
+		},
+		{
+			name:      "stored unicode id",
+			response:  page(0, 2, 1, 0, peerListJSON(strings.Repeat("a", 32), "устройство-1", "", 0, true, 1)),
+			offset:    0,
+			limit:     2,
+			wantTotal: 1,
+			wantItems: 1,
+			wantIds:   []string{"устройство-1"},
+		},
+		{
+			name:      "stored slash id",
+			response:  page(0, 2, 1, 0, peerListJSON(strings.Repeat("b", 32), "a/b", "", 0, true, 1)),
+			offset:    0,
+			limit:     2,
+			wantTotal: 1,
+			wantItems: 1,
+			wantIds:   []string{"a/b"},
+		},
+		{
+			name:     "stored id too long",
+			response: page(0, 2, 1, 0, peerListJSON(strings.Repeat("a", 32), strings.Repeat("a", maxServerPeerIDBytes+1), "", 0, true, 1)),
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
 		},
 		{
 			name:     "empty page",
@@ -312,6 +374,16 @@ func TestPeerListResponses(t *testing.T) {
 				}
 				if got.Offset != tt.offset || got.Limit != tt.limit {
 					t.Fatalf("paging window = %d/%d, want %d/%d", got.Offset, got.Limit, tt.offset, tt.limit)
+				}
+				if len(tt.wantIds) > 0 {
+					if len(got.Items) != len(tt.wantIds) {
+						t.Fatalf("items = %d, want ids %v", len(got.Items), tt.wantIds)
+					}
+					for i, want := range tt.wantIds {
+						if got.Items[i].Id != want {
+							t.Fatalf("item %d id = %q, want %q", i, got.Items[i].Id, want)
+						}
+					}
 				}
 			} else if got != nil {
 				t.Fatalf("error case returned data: %+v", got)
@@ -454,6 +526,9 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 		func() (ServerCommand, error) { return PeerGetByIdCommand("") },
 		func() (ServerCommand, error) { return PeerGetByIdCommand("a b") },
 		func() (ServerCommand, error) { return PeerGetByIdCommand("a/b") },
+		// A stored id may be arbitrary UTF-8, but a client-claimed id stays
+		// inside the request grammar.
+		func() (ServerCommand, error) { return PeerGetByIdCommand("устройство-1") },
 		func() (ServerCommand, error) { return PeerGetByGuidCommand("") },
 		func() (ServerCommand, error) { return PeerGetByGuidCommand("0123") },
 		func() (ServerCommand, error) { return PeerGetByGuidCommand(strings.Repeat("g", 32)) },
@@ -502,6 +577,7 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 	}
 	for _, command := range []ServerCommand{
 		{target: idTarget, name: "peer-get", arg: "id a/b"},
+		{target: idTarget, name: "peer-get", arg: "id устройство-1"},
 		{target: idTarget, name: "peer-get", arg: "guid zz"},
 		{target: idTarget, name: "peer-get", arg: "name 123456789"},
 		{target: idTarget, name: "peer-list", arg: "0 101"},
