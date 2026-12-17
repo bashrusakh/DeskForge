@@ -1,10 +1,12 @@
 """Real HBBR processes, native wire framing and RFC6455 clients. Test only."""
-import asyncio, contextlib, hashlib, json, math, os, random, socket, subprocess, sys, tempfile, time, uuid
+import asyncio, contextlib, hashlib, json, math, os, random, socket, ssl, subprocess, sys, tempfile, time, uuid
 from websockets.asyncio.client import connect
 
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-    probe.connect(("192.0.2.1",9))
-    HOST=probe.getsockname()[0]
+HOST = os.environ.get("RELAY_TEST_HOST")
+if not HOST:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1",9))
+        HOST=probe.getsockname()[0]
 PORT = 32117
 HZ = os.sysconf("SC_CLK_TCK")
 
@@ -30,13 +32,16 @@ class Leg:
         self.raw,self.reader,self.writer,self.ws=raw,reader,writer,ws
     @classmethod
     async def open(cls,kind,raw=False,small=False):
-        if kind=="w":
+        if kind in ("w", "s"):
+            port = PORT + (4 if kind == "s" else 2)
+            scheme = "wss" if kind == "s" else "ws"
+            tls = {"ssl": ssl.create_default_context(cafile=os.environ["RELAY_TEST_CA"])} if kind == "s" else {}
             sock=socket.socket()
             sock.setblocking(False)
             if small:
                 sock.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4096)
-            await asyncio.get_running_loop().sock_connect(sock,(HOST,PORT+2))
-            ws=await connect(f"ws://{HOST}:{PORT+2}",sock=sock,proxy=None,compression=None,max_size=None,max_queue=1 if small else 16,ping_interval=None,close_timeout=5)
+            await asyncio.get_running_loop().sock_connect(sock,(HOST,port))
+            ws=await connect(f"{scheme}://{HOST}:{port}",sock=sock,proxy=None,compression=None,max_size=None,max_queue=1 if small else 16,ping_interval=None,close_timeout=5,**tls)
             return cls(ws=ws)
         sock=socket.socket()
         sock.setblocking(False)
