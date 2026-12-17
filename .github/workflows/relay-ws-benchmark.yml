@@ -1,0 +1,30 @@
+name: HBBR WebSocket buffer experiment
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    if: github.event.pull_request.head.ref == 'research/497-hbbr-ws-buffers' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: rustup show
+      - name: Run 10 interleaved repetitions
+        run: python3 tests/relay-ws-benchmark.py --repetitions 10 --output "${RUNNER_TEMP}/relay-ws-results.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: relay-ws-results
+          path: ${{ runner.temp }}/relay-ws-results.jsonl
+          if-no-files-found: warn
+          retention-days: 14
