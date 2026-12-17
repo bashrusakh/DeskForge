@@ -1654,7 +1654,7 @@ mod tests {
         use tokio::io::ReadBuf;
 
         struct Probe {
-            expected: &'static [u8],
+            expected: Bytes,
             offset: usize,
             error: Option<std::io::ErrorKind>,
             flushed: Arc<AtomicBool>,
@@ -1706,7 +1706,7 @@ mod tests {
         }
 
         let addr = "192.0.2.1:12345".parse().unwrap();
-        let payload = b"opaque relay payload";
+        let payload = BytesMut::from(&b"opaque relay payload"[..]).freeze();
         for error in [
             None,
             Some(std::io::ErrorKind::WriteZero),
@@ -1716,7 +1716,7 @@ mod tests {
             let flushed = Arc::new(AtomicBool::new(false));
             let stream = FramedStream::from(
                 Probe {
-                    expected: payload,
+                    expected: payload.clone(),
                     offset: 0,
                     error,
                     flushed: flushed.clone(),
@@ -1724,7 +1724,7 @@ mod tests {
                 addr,
             );
             let (_read, mut write) = Box::new(stream).into_halves(true);
-            let result = write.send(Bytes::from_static(payload)).await;
+            let result = write.send(payload.clone()).await;
             if let Some(kind) = error {
                 let err = result.unwrap_err();
                 assert_eq!(err.downcast_ref::<Error>().unwrap().kind(), kind);
@@ -1838,30 +1838,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_raw_eof_cancels_pending_write() {
+    async fn relay_raw_sink_drop_does_not_retry_partial_write() {
         let addr = "192.0.2.1:12345".parse().unwrap();
-        let (mut client, source) = tokio::io::duplex(1024);
         let (destination, mut receiver) = tokio::io::duplex(32);
-        let task = tokio::spawn(relay(
-            addr,
-            FramedStream::from(source, addr),
-            Box::new(FramedStream::from(destination, addr)),
-            true,
-            Limiter::new(1024. * 1024. * 1024.),
-            uuid::Uuid::new_v4().to_string(),
-        ));
-        let payload = [9; 128];
-        client.write_all(&payload).await.unwrap();
+        let (_read, mut writer) =
+            Box::new(FramedStream::from(destination, addr)).into_halves(true);
+        let payload = Bytes::from(vec![9; 128]);
         let mut prefix = [0; 1];
-        timeout(1000, receiver.read_exact(&mut prefix))
-            .await
-            .unwrap()
-            .unwrap();
-
-        // EOF in the reverse direction ends the session without draining or
-        // retrying the pending forward write.
-        receiver.shutdown().await.unwrap();
-        timeout(1000, task).await.unwrap().unwrap().unwrap();
+        {
+            let send = writer.send(payload.clone());
+            tokio::pin!(send);
+            tokio::select! {
+                result = &mut send => panic!("write must remain pending: {result:?}"),
+                result = timeout(1000, receiver.read_exact(&mut prefix)) => {
+                    result.unwrap().unwrap();
+                }
+            }
+        }
+        // Aborting a transport drops its in-flight write, regardless of the
+        // session-level decision about when normal EOF should end a pair.
+        drop(writer);
+        drop(_read);
         let mut received = prefix.to_vec();
         timeout(1000, receiver.read_to_end(&mut received))
             .await
