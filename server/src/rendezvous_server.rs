@@ -2529,6 +2529,7 @@ mod tests {
     fn test_webrtc_offer_endpoint(session_key: &str) -> String {
         let payload = serde_json::json!({
             "type": "offer",
+            "ice_policy": "all",
             "sdp": format!(
                 "v=0\r\na=fingerprint:{session_key}\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
             )
@@ -2590,6 +2591,7 @@ mod tests {
         let offer = test_webrtc_offer_endpoint(session_key);
         let request = PunchHoleRequest {
             id: "123456789".to_owned(),
+            nat_type: NatType::SYMMETRIC.into(),
             udp_port: 52123,
             force_relay: true,
             upnp_port: 21118,
@@ -2606,6 +2608,7 @@ mod tests {
         match message.union {
             Some(rendezvous_message::Union::PunchHole(punch)) => {
                 assert_eq!(punch.webrtc_sdp_offer, offer);
+                assert_eq!(punch.nat_type.enum_value().unwrap(), NatType::SYMMETRIC);
                 assert_eq!(punch.udp_port, 52123);
                 assert!(punch.force_relay);
                 assert_eq!(punch.upnp_port, 21118);
@@ -2614,6 +2617,59 @@ mod tests {
             other => panic!("expected PunchHole with SDP offer, got {other:?}"),
         }
         assert!(server.webrtc_routes.lock().await.contains_key(session_key));
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+
+    #[tokio::test]
+    async fn server_forced_relay_suppresses_the_webrtc_offer() {
+        let path = temp_db_path("webrtc-server-relay-policy");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        server.inner = Arc::new(Inner {
+            mask: Some(Ipv4Network::new(Ipv4Addr::new(10, 0, 0, 0), 24).unwrap()),
+            ..(*server.inner).clone()
+        });
+        let peer_addr: SocketAddr = "10.0.0.20:21116".parse().unwrap();
+        server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", "{\"ip\":\"10.0.0.20\"}")
+            .await
+            .unwrap();
+        let peer = server.pm.get_or("123456789").await.unwrap();
+        {
+            let mut peer = peer.write().await;
+            peer.socket_addr = peer_addr;
+            peer.last_reg_time = Instant::now();
+        }
+
+        let request = PunchHoleRequest {
+            id: "123456789".to_owned(),
+            webrtc_sdp_offer: test_webrtc_offer_endpoint("sha-256 AA:BB:CC:DD"),
+            ..Default::default()
+        };
+        let (message, target) = server
+            .handle_punch_hole_request(
+                "198.51.100.10:30000".parse().unwrap(),
+                request,
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(target, Some(peer_addr));
+        match message.union {
+            Some(rendezvous_message::Union::PunchHole(punch)) => {
+                assert!(punch.webrtc_sdp_offer.is_empty());
+                assert_eq!(punch.nat_type.enum_value().unwrap(), NatType::SYMMETRIC);
+            }
+            other => panic!("expected legacy PunchHole fallback, got {other:?}"),
+        }
+        assert!(server.webrtc_routes.lock().await.is_empty());
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
