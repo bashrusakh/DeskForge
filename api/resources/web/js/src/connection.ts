@@ -944,12 +944,10 @@ export default class Connection {
       this._logDecodePath(alive.length ? "webcodecs(" + alive.join("+") + ")+ogv-vp9" : "ogv-vp9");
       return;
     }
-    if (this._probedDecoding) {
-      // Keep the last accepted configuration provisionally until the
-      // new display's probe completes. The worker replaces changed
-      // configurations at a key frame; do not synthesize unprobed ones.
-      this._installWebCodecs(generation, this._probedDecoding);
-    }
+    // On a changed display, don't configure a fresh decoder with the old
+    // display's level/size. Keep the last advertisement until the new probe
+    // settles; the normal frame path acknowledges pending frames and asks
+    // for a key frame (VP9 can use OGV in the meantime).
     this._refreshDecodingCapabilities();
   }
 

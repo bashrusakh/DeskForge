@@ -432,8 +432,10 @@ test('connection rejects stale probes, retains fatal failures across displays an
   conn.handleMisc({ switch_display: { display: 1, width: 3840, height: 2160 } });
   assert.equal(pipelines[0].closed, true);
   assert.equal(pending.length, 3);
+  assert.equal(conn._webcodecs, undefined); // never start with the old display's config
   assert.equal(conn._supportedDecoding.ability_h264, 0);
   await resolve(2, ['h264', 'vp9']);
+  assert.ok(conn._webcodecs);
   assert.equal(conn._supportedDecoding.ability_h264, 0);
   assert.equal(conn._supportedDecoding.ability_vp9, 1);
   assert.equal(advertisements.length, 2);
