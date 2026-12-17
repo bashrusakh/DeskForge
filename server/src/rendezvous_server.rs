@@ -165,7 +165,6 @@ struct WebRtcRoute {
     peer_id: String,
     peer_addr: SocketAddr,
     initiator_addr: SocketAddr,
-    answerer_ip: Option<IpAddr>,
     expires_at: Instant,
     offerer_candidates: usize,
     answerer_candidates: usize,
@@ -951,7 +950,6 @@ impl RendezvousServer {
                 peer_id: peer_id.to_owned(),
                 peer_addr,
                 initiator_addr,
-                answerer_ip: None,
                 expires_at: now + WEBRTC_ROUTE_TTL,
                 offerer_candidates: 0,
                 answerer_candidates: 0,
@@ -970,8 +968,8 @@ impl RendezvousServer {
         let initiator_addr = try_into_v4(initiator_addr);
         let answerer_addr = try_into_v4(answerer_addr);
         let now = Instant::now();
-        let mut routes = self.webrtc_routes.lock().await;
-        let Some(route) = routes.values_mut().find(|route| {
+        let routes = self.webrtc_routes.lock().await;
+        let Some(route) = routes.values().find(|route| {
             route.expires_at > now
                 && route.peer_id == peer_id
                 && route.initiator_addr == initiator_addr
@@ -980,17 +978,12 @@ impl RendezvousServer {
         };
         // A WSS answer must come from the exact registered peer connection.
         // Native TCP/UDP answer paths use a separate socket, so bind those to
-        // the registered peer IP and retain the observed answerer IP for ICE.
-        let participant_matches = if ws {
+        // the registered peer IP.
+        if ws {
             answerer_addr == route.peer_addr
         } else {
             answerer_addr.ip() == route.peer_addr.ip()
-        };
-        if !participant_matches {
-            return false;
         }
-        route.answerer_ip = Some(answerer_addr.ip());
-        true
     }
 
     async fn authorize_webrtc_candidate(
@@ -1032,7 +1025,6 @@ impl RendezvousServer {
                     source_addr == route.peer_addr
                 } else {
                     source_addr.ip() == route.peer_addr.ip()
-                        || route.answerer_ip == Some(source_addr.ip())
                 })
                 || route.answerer_candidates >= MAX_WEBRTC_CANDIDATES_PER_DIRECTION
             {
@@ -2859,6 +2851,23 @@ mod tests {
             }
             other => panic!("expected ICE candidate to be routed to the offerer, got {other:?}"),
         }
+
+        assert!(
+            !server
+                .handle_tcp(
+                    &answerer_message.write_to_bytes().unwrap(),
+                    &mut None,
+                    "203.0.113.20:21117".parse().unwrap(),
+                    "",
+                    true
+                )
+                .await,
+            "WSS answerer signaling must match the registered peer connection, not just its IP"
+        );
+        assert!(
+            timeout(20, rx.recv()).await.is_err(),
+            "a candidate from another WSS connection must not be forwarded"
+        );
 
         assert!(
             !server
