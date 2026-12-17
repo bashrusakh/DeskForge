@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -32,6 +33,21 @@ func TestModernAddressBookSwaggerContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, doc := range []spec{file, embedded, yamlDoc} {
+		for path, fields := range map[string][]string{
+			"/ab/peers": {"hash", "password", "HTTP 500"},
+			"/shared-peer": {"peer.tmppwd", "nonzero response code"},
+		} {
+			operation, ok := doc.Paths[path]["post"].(map[string]any)
+			if !ok {
+				t.Fatalf("missing credential handoff operation %s", path)
+			}
+			description, _ := operation["description"].(string)
+			for _, field := range fields {
+				if !strings.Contains(description, field) {
+					t.Fatalf("missing credential handoff documentation %s: %s", path, field)
+				}
+			}
+		}
 		if _, ok := doc.Paths["/ab"]; ok {
 			t.Fatal("legacy snapshot route is documented")
 		}

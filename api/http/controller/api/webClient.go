@@ -44,8 +44,8 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 
 // SharedPeer peer
 // @Tags WEBCLIENT
-// @Summary peer
-// @Description peer
+// @Summary Exchange a web-client share token
+// @Description Exchanges a valid share token for server settings and the original peer.tmppwd after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.
 // @Accept  json
 // @Produce  json
 // @Success 200 {object} response.Response

@@ -275,9 +275,9 @@ The safe configuration view does not return secrets. See [Deployment](../docs/DE
 Schema 293 widens the address-book password/hash and share-record password
 columns for authenticated encryption using the existing installation key. The
 separate one-time data migration preserves opaque protocol values exactly and
-records completion atomically. Startup checks populated credential columns for
-key availability/authentication; the runtime protocol handoffs authenticate each
-stored value. Tokens, expiry durations and identities are unchanged.
+records completion atomically. Startup samples one value per populated protocol credential column and, when
+configured, existing encrypted installation credentials for key authentication;
+runtime protocol handoffs authenticate each returned value. Tokens, expiry durations and identities are unchanged.
 
 Schema 292 removes the unused `github_build_configs.workflow_filename` column.
 The migration is idempotent and does not rewrite build history.

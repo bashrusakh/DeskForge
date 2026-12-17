@@ -563,15 +563,19 @@ can access the data.
 Schema 293 separately migrates stored personal address-book hashes, shared
 address-book passwords and web-share passwords using the same key and envelope.
 Their original protocol bytes, ownership, share tokens and durations are retained.
-The migration is transactional with its own completion marker. On subsequent
-starts, populated protocol credential columns are checked against the configured
-key; individual authorized reads always authenticate ciphertext.
+The protocol conversion and its completion marker share one transaction,
+separate from the earlier legacy credential migration and schema DDL. Startup
+samples one stored value per populated protocol credential column and, when a
+key is configured, existing encrypted installation credential columns. This is
+a key check, not a full integrity scan; individual authorized reads always
+authenticate ciphertext.
 
 A missing key when stored credentials require encryption or decryption, failed
 authentication of existing ciphertext, unknown encryption
-version, malformed custom JSON or database failure prevents API startup and rolls
-back both credential changes and the completion marker, so a later startup retries
-the migration. Restore the original key or repair/restore the affected
+version, malformed custom JSON or database failure prevents API startup.
+A failing data migration rolls back its own credential changes and completion
+marker; earlier committed migrations and schema changes are not undone.
+A later startup retries incomplete migrations. Restore the original key or repair/restore the affected
 record from a trusted backup; local recovery commands remain available without
 applying credential migration. An
 installation with only legacy plaintext has no ciphertext with which to verify a

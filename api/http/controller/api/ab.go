@@ -429,8 +429,8 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 
 // Peers
 // @Tags [Personal]
-// @Summary
-// @Description
+// @Summary List authorized address book peers
+// @Description Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
 // @Accept  json
 // @Produce  json
 // @Param current query int false "Current page number for address book peers"
