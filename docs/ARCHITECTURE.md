@@ -72,8 +72,8 @@ routes sit under the authenticated group without `AdminPrivilege`.
 version/heartbeat, login and OIDC callbacks, `POST /sysinfo` /
 `/sysinfo_ver` peer reports, audit ingestion (`/audit/conn`, `/audit/file`),
 and — when the web client is enabled — `POST /shared-peer` plus the
-`RustAuth`-gated `/server-config(-v2)` routes. From `frg.Use(RustAuth())`
-onwards (`/user/info`, `/currentUser`, `/logout`, `/users`, `/peers`,
+`RustAuth`-gated `/server-config` route. From `frg.Use(RustAuth())`
+onwards (`/currentUser`, `/logout`, `/users`, `/peers`,
 `/device-group/accessible`, `/ab*` address-book sync) every route requires
 the native-client credential checked by
 [`api/http/middleware/rustauth.go`](../api/http/middleware/rustauth.go).
@@ -124,10 +124,11 @@ Both sides sign and verify HS256 tokens:
   (refusing to rotate a partial pair).
 - The API reads only the public half: `rustdesk.key-file` defaults to
   `/data/id_ed25519.pub` ([`api/conf/config.yaml`](../api/conf/config.yaml),
-  `RUSTDESK_API_KEY_FILE` in `.env.example`), loaded by
+  `RUSTDESK_API_RUSTDESK_KEY_FILE` in `.env.example`), loaded by
   `LoadKeyFile` in [`api/config/rustdesk.go`](../api/config/rustdesk.go)
-  (strips only CR/LF, then requires canonical base64 for 32 bytes at
-  capability time). The API `key-secret` dependency ordering in s6 (`api`
+  (strips only trailing CR/LF and validates canonical base64 for 32 bytes
+  before exposing the key). A legacy raw input is checked for continuity but
+  cannot replace the file; see [retired configuration](DEPLOYMENT.md#retired-configuration). The API `key-secret` dependency ordering in s6 (`api`
   depends on `hbbs`, whose run script also depends on `key-secret`) exists
   because of this file. The loaded key is what the API hands to clients and
   embeds in custom-client builds as the server identity key.

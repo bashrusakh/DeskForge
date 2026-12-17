@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"rustdesk-server/api/global"
 	requstform "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/http/response/api"
@@ -17,89 +16,6 @@ import (
 )
 
 type Ab struct {
-}
-
-// Ab
-// @Tags
-// @Summary
-// @Description
-// @Accept  json
-// @Produce  json
-// @Success 200 {object} response.Response
-// @Failure 500 {object} response.ErrorResponse
-// @Router /ab [get]
-// @Security BearerAuth
-func (a *Ab) Ab(c *gin.Context) {
-	user := service.AllService.UserService.CurUser(c)
-
-	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(user.Id, 0, 1, 1000)
-	tags := service.AllService.TagService.ListByUserIdAndCollectionId(user.Id, 0)
-
-	tagColors := map[string]uint{}
-	//tagsname
-	var tagNames []string
-	for _, tag := range tags.Tags {
-		tagNames = append(tagNames, tag.Name)
-		tagColors[tag.Name] = tag.Color
-	}
-	tgc, _ := json.Marshal(tagColors)
-	res := &api.AbList{
-		Peers:     al.Safe().AddressBooks,
-		Tags:      tagNames,
-		TagColors: string(tgc),
-	}
-	data, _ := json.Marshal(res)
-	c.JSON(http.StatusOK, gin.H{
-		"data": string(data),
-		//"licensed_devices": 999,
-	})
-}
-
-// UpAb
-// @Tags
-// @Summary
-// @Description
-// @Accept  json
-// @Produce  json
-// @Param body body requstform.AddressBookForm true "Address book request form payload"
-// @Success 200 {string} string "null"
-// @Failure 500 {object} response.ErrorResponse
-// @Router /ab [post]
-// @Security BearerAuth
-func (a *Ab) UpAb(c *gin.Context) {
-	abf := &requstform.AddressBookForm{}
-	err := c.ShouldBindJSON(&abf)
-	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
-		return
-	}
-	abd := &requstform.AddressBookFormData{}
-	err = json.Unmarshal([]byte(abf.Data), abd)
-	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
-		return
-	}
-	peers := make([]*model.AddressBook, 0, len(abd.Peers))
-	for _, peer := range abd.Peers {
-		peers = append(peers, peer.ToAddressBook())
-	}
-	tc := map[string]uint{}
-	err = json.Unmarshal([]byte(abd.TagColors), &tc)
-	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
-		return
-	}
-	user := service.AllService.UserService.CurUser(c)
-
-	err = service.AllService.AddressBookService.UpdateAddressBook(peers, user.Id)
-	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
-		return
-	}
-
-	service.AllService.TagService.UpdateTags(user.Id, tc)
-
-	c.JSON(http.StatusOK, nil)
 }
 
 // PTags
@@ -340,25 +256,11 @@ func (a *Ab) TagDel(c *gin.Context) {
 // @Security BearerAuth
 func (a *Ab) Personal(c *gin.Context) {
 	user := service.AllService.UserService.CurUser(c)
-	/**
-	guid = json['guid'] ?? '',
-	       name = json['name'] ?? '',
-	       owner = json['owner'] ?? '',
-	       note = json['note'] ?? '',
-	       rule = json['rule'] ?? 0;
-	*/
-	if global.Config.Rustdesk.Personal == 1 {
-		guid := a.ComposeGuid(user.GroupId, user.Id, 0)
-		//guidпјЊ
-		c.JSON(http.StatusOK, gin.H{
-			"guid": guid,
-			"name": user.Username,
-			"rule": 3,
-		})
-	} else {
-		c.JSON(http.StatusOK, nil)
-	}
-
+	c.JSON(http.StatusOK, gin.H{
+		"guid": a.ComposeGuid(user.GroupId, user.Id, 0),
+		"name": user.Username,
+		"rule": 3,
+	})
 }
 
 // Settings

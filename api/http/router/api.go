@@ -37,13 +37,7 @@ func ApiInit(g *gin.Engine) {
 		frg.POST("/oidc/auth", o.OidcAuth)
 		// [method:GET] [uri:/api/oidc/auth-query?code=abc&id=xxxxx&uuid=xxxxx]
 		frg.GET("/oidc/auth-query", o.OidcAuthQuery)
-		//api/oauth/callback
-		frg.GET("/oauth/callback", o.OauthCallback)
-		frg.GET("/oauth/login", o.OauthCallback)
-		frg.GET("/oauth/msg", o.Message)
-
 		frg.GET("/oidc/callback", o.OauthCallback)
-		frg.GET("/oidc/login", o.OauthCallback)
 		frg.GET("/oidc/msg", o.Message)
 	}
 	{
@@ -68,7 +62,6 @@ func ApiInit(g *gin.Engine) {
 	frg.Use(middleware.RustAuth())
 	{
 		u := &api.User{}
-		frg.GET("/user/info", u.Info)
 		frg.POST("/currentUser", u.Info)
 	}
 	{
@@ -81,14 +74,6 @@ func ApiInit(g *gin.Engine) {
 		frg.GET("/peers", gr.Peers)
 		// /api/device-group/accessible?current=1&pageSize=100
 		frg.GET("/device-group/accessible", gr.Device)
-	}
-
-	{
-		ab := &api.Ab{}
-
-		frg.GET("/ab", ab.Ab)
-
-		frg.POST("/ab", ab.UpAb)
 	}
 
 	PersonalRoutes(frg)
@@ -134,7 +119,6 @@ func WebClientRoutes(frg *gin.RouterGroup) {
 	}
 	{
 		frg.POST("/server-config", middleware.RustAuth(), w.ServerConfig)
-		frg.POST("/server-config-v2", middleware.RustAuth(), w.ServerConfigV2)
 	}
 
 }

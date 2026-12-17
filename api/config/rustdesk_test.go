@@ -10,26 +10,30 @@ import (
 
 func TestLoadKeyFileRemovesOnlyTrailingLineEndings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "id_ed25519.pub")
-	if err := os.WriteFile(path, []byte("public\nkey\r\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=\r\n"), 0600); err != nil {
 		t.Fatalf("write key file: %v", err)
 	}
 
 	rd := Rustdesk{KeyFile: path}
-	rd.LoadKeyFile()
-	if rd.Key != "public\nkey" {
+	if err := rd.LoadKeyFile(); err != nil {
+		t.Fatal(err)
+	}
+	if rd.Key != "5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=" {
 		t.Fatalf("loaded key = %q, want only trailing CR/LF removed", rd.Key)
 	}
 }
 
-func TestLoadKeyNormalizesConfiguredTrailingLineEndings(t *testing.T) {
+func TestLoadKeyFileNeverUsesAnExistingRuntimeKey(t *testing.T) {
 	const valid = "5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM="
-	rd := Rustdesk{Key: valid + "\r\n"}
-	rd.LoadKeyFile()
-	if rd.Key != valid {
-		t.Fatalf("configured key = %q, want trailing CR/LF removed", rd.Key)
+	rd := Rustdesk{Key: valid}
+	if err := rd.LoadKeyFile(); err != nil {
+		t.Fatal(err)
 	}
-	if err := rd.RequirePublicKey(); err != nil {
-		t.Fatalf("RequirePublicKey() error = %v, want normalized RustDesk key accepted", err)
+	if rd.Key != "" {
+		t.Fatal("runtime key bypassed file reader")
+	}
+	if err := rd.RequirePublicKey(); err == nil {
+		t.Fatal("missing file accepted")
 	}
 }
 
@@ -46,8 +50,7 @@ func TestLoadKeyFileFailsClosedOnlyAtCapabilityTime(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, wantErr: "file is empty"},
-		{name: "empty configured value", setup: func(rd *Rustdesk) { rd.Key = "\r\n" }, wantErr: "configured value is empty"},
-		{name: "not configured", setup: func(*Rustdesk) {}, wantErr: "no key or key-file is configured"},
+		{name: "not configured", setup: func(*Rustdesk) {}, wantErr: "no key-file is configured"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			rd := Rustdesk{}
@@ -98,9 +101,13 @@ func TestValidatePublicKeyMaterialUsesRustDeskEd25519Base64Format(t *testing.T) 
 func TestRequirePublicKeyFailsClosedForMalformedConfiguredMaterial(t *testing.T) {
 	for _, value := range []string{" \t", "public\x00key", "public-key", "cHVibGljLWtleQ=="} {
 		t.Run(value, func(t *testing.T) {
-			rd := Rustdesk{Key: value}
-			if err := rd.LoadKeyFile(); err != nil {
-				t.Fatalf("LoadKeyFile() error = %v, want deferred capability validation", err)
+			path := filepath.Join(t.TempDir(), "id_ed25519.pub")
+			if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rd := Rustdesk{KeyFile: path}
+			if err := rd.LoadKeyFile(); err == nil || rd.Key != "" {
+				t.Fatal("invalid file provided a runtime key")
 			}
 			var keyErr *PublicKeyConfigurationError
 			if err := rd.RequirePublicKey(); !errors.As(err, &keyErr) {

@@ -9,24 +9,24 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http"
 	"rustdesk-server/api/http/controller/admin"
-	"rustdesk-server/api/lib/cache"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
 	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/lib/orm"
-	"rustdesk-server/api/lib/upload"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
 )
 
+// 292 drops the unused Builder workflow_filename configuration column.
+// 291 adds durable completion tracking for the one-time legacy credential
+// migration so later starts skip the credential scan.
 // 290 widens OAuth client secrets for authenticated encryption at rest.
 // 289 retires historical unbounded custom-build download capabilities.
 // 288 adds explicit product setting overrides; no environment values are imported.
@@ -73,10 +73,11 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 290
+	DatabaseVersion                         = 292
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
-	buildCapabilityMigrationVersion          = 289
+	buildCapabilityMigrationVersion         = 289
+	builderWorkflowFilenameRemovalVersion   = 292
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
@@ -104,9 +105,10 @@ var rootCmd = &cobra.Command{
 		return InitGlobal(cmd == cmd.Root())
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// Migrate legacy credentials before loading settings or starting any
-		// request-serving goroutine. Keep local recovery commands available:
-		// they run through PersistentPreRunE, not this server-only RunE.
+		// Migrate legacy credentials once before loading settings or starting
+		// any request-serving goroutine; completion is recorded atomically with
+		// the data. Keep local recovery commands available: they run through
+		// PersistentPreRunE, not this server-only RunE.
 		if err := service.MigrateLegacyCredentials(global.DB); err != nil {
 			return err
 		}
@@ -259,12 +261,28 @@ var resetProductSettingCmd = &cobra.Command{
 }
 
 // The s6 preparation step completes schema migrations before either native
-// service reads server_cmd_states. The same initialization is used by the API.
+// service reads server_cmd_states. It also requires the configured public-key
+// file so bundled startup fails closed when the key is missing or invalid. The
+// same initialization is used by the API.
 var prepareNativeCmd = &cobra.Command{
 	Use:   "prepare-native",
-	Short: "Prepare the API database before native services start",
+	Short: "Validate the configured public key and prepare the API database",
 	Args:  cobra.NoArgs,
-	Run:   func(cmd *cobra.Command, args []string) {},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return global.Config.Rustdesk.RequirePublicKey()
+	},
+}
+
+// Check only deployment configuration before generating a first native keypair.
+// No database or application initialization belongs in this preflight.
+var checkKeyGenerationCmd = &cobra.Command{
+	Use:               "check-key-generation",
+	Hidden:            true,
+	Args:              cobra.NoArgs,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error { return nil },
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return config.CheckKeyGeneration(global.ConfigPath)
+	},
 }
 
 var exportNativeStateCmd = &cobra.Command{
@@ -278,11 +296,13 @@ var exportNativeStateCmd = &cobra.Command{
 
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd, checkKeyGenerationCmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		global.Logger.Error(err.Error())
+		if global.Logger != nil {
+			global.Logger.Error(err.Error())
+		}
 		os.Exit(1)
 	}
 }
@@ -305,19 +325,6 @@ func InitGlobal(serve bool) error {
 
 	global.InitI18n()
 
-	//cache
-	if global.Config.Cache.Type == cache.TypeFile {
-		fc := cache.NewFileCache()
-		fc.SetDir(global.Config.Cache.FileDir)
-		global.Cache = fc
-	} else if global.Config.Cache.Type == cache.TypeRedis {
-		global.Cache = cache.NewRedis(&redis.Options{
-			Protocol: 2,
-			Addr:     global.Config.Cache.RedisAddr,
-			Password: global.Config.Cache.RedisPwd,
-			DB:       global.Config.Cache.RedisDb,
-		})
-	}
 	//gorm
 	if global.Config.Gorm.Type == config.TypeMysql {
 
@@ -359,16 +366,6 @@ func InitGlobal(serve bool) error {
 
 	//validator
 	global.ApiInitValidator()
-
-	//oss
-	global.Oss = &upload.Oss{
-		AccessKeyId:     global.Config.Oss.AccessKeyId,
-		AccessKeySecret: global.Config.Oss.AccessKeySecret,
-		Host:            global.Config.Oss.Host,
-		CallbackUrl:     global.Config.Oss.CallbackUrl,
-		ExpireTime:      global.Config.Oss.ExpireTime,
-		MaxByte:         global.Config.Oss.MaxByte,
-	}
 
 	//jwt
 	global.Jwt = jwt.NewJwt(global.Config.Jwt.Key, global.Config.Jwt.ExpireDuration)
@@ -481,6 +478,15 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	}
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
+	}
+	if version >= builderWorkflowFilenameRemovalVersion &&
+		db.Migrator().HasTable(&model.GithubBuildConfig{}) &&
+		db.Migrator().HasColumn(&model.GithubBuildConfig{}, "workflow_filename") {
+		// Use native DROP COLUMN on all supported engines; SQLite's table-copy
+		// migrator is unnecessary for the bundled SQLite version.
+		if err := db.Exec("ALTER TABLE github_build_configs DROP COLUMN workflow_filename").Error; err != nil {
+			return fmt.Errorf("drop retired builder workflow filename: %w", err)
+		}
 	}
 	// Keep data changes and the version marker atomic. Schema DDL remains
 	// outside the transaction because MySQL may implicitly commit DDL.
@@ -620,6 +626,7 @@ func Migrate(version uint) error {
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
 		return db.AutoMigrate(
 			&model.Version{},
+			&model.DataMigration{},
 			&model.User{},
 			&model.UserToken{},
 			&model.MFAChallenge{},

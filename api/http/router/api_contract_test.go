@@ -1,0 +1,194 @@
+package router
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
+	apiResp "rustdesk-server/api/http/response/api"
+	"rustdesk-server/api/lib/jwt"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/service"
+)
+
+func TestNativeAndWebClientRouteContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Chdir("../..") // ApiInit loads the production templates relative to the API root.
+	previous := global.Config
+	t.Cleanup(func() { global.Config = previous })
+
+	for _, enabled := range []int{0, 1} {
+		global.Config = config.Config{App: config.App{WebClient: enabled}}
+		r := gin.New()
+		ApiInit(r)
+		routes := make(map[string]bool)
+		for _, route := range r.Routes() {
+			routes[route.Method+" "+route.Path] = true
+		}
+
+		for _, route := range []string{
+			"GET /api/", "GET /api/version", "GET /api/login-options",
+			"POST /api/login", "POST /api/logout", "POST /api/currentUser",
+			"POST /api/oidc/auth", "GET /api/oidc/auth-query",
+			"GET /api/oidc/callback", "GET /api/oidc/msg",
+			"POST /api/heartbeat", "POST /api/sysinfo", "POST /api/sysinfo_ver",
+			"POST /api/audit/conn", "POST /api/audit/file",
+			"GET /api/users", "GET /api/peers", "GET /api/device-group/accessible",
+		} {
+			if !routes[route] {
+				t.Errorf("missing supported route %s", route)
+			}
+		}
+
+		for _, route := range []struct {
+			method string
+			path   string
+		}{
+			{http.MethodGet, "/api/user/info"},
+			{http.MethodGet, "/api/oauth/callback"},
+			{http.MethodGet, "/api/oauth/login"},
+			{http.MethodGet, "/api/oauth/msg"},
+			{http.MethodGet, "/api/oidc/login"},
+			{http.MethodPost, "/api/server-config-v2"},
+		} {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(route.method, route.path, nil))
+			if w.Code != http.StatusNotFound {
+				t.Errorf("retired %s %s returned %d", route.method, route.path, w.Code)
+			}
+		}
+
+		for _, path := range []string{"/api/server-config", "/api/shared-peer"} {
+			if routes["POST "+path] != (enabled == 1) {
+				t.Errorf("%s registration with web client=%d", path, enabled)
+			}
+		}
+		protected := []string{"/api/currentUser", "/api/logout"}
+		if enabled == 1 {
+			protected = append(protected, "/api/server-config")
+		}
+		for _, path := range protected {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("unauthenticated POST %s returned %d", path, w.Code)
+			}
+		}
+	}
+}
+
+func TestCanonicalWebClientPeerContracts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Chdir("../..")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	defer func() { _ = sqlDB.Close() }()
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.AddressBook{}, &model.ShareRecord{}); err != nil {
+		t.Fatal(err)
+	}
+
+	oldConfig, oldJWT := global.Config, global.Jwt
+	oldDB, oldServices, oldServiceConfig, oldServiceJWT := service.DB, service.AllService, service.Config, service.Jwt
+	t.Cleanup(func() {
+		global.Config, global.Jwt = oldConfig, oldJWT
+		service.DB, service.AllService, service.Config, service.Jwt = oldDB, oldServices, oldServiceConfig, oldServiceJWT
+	})
+	global.Config = config.Config{
+		App:      config.App{WebClient: 1, TokenExpire: time.Hour},
+		Rustdesk: config.Rustdesk{IdServer: "id.example.test", Key: "public-key"},
+	}
+	global.Jwt = jwt.NewJwt("route-test-key", time.Hour)
+	service.DB, service.Config, service.Jwt = db, &global.Config, global.Jwt
+	service.AllService = &service.Service{
+		UserService:        &service.UserService{},
+		AddressBookService: &service.AddressBookService{},
+	}
+
+	user := &model.User{Username: "web-user", Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(user).Error; err != nil {
+		t.Fatal(err)
+	}
+	token := global.Jwt.GenerateToken(user.Id)
+	if err := db.Create(&model.UserToken{
+		UserId: user.Id, Token: token, ExpiredAt: time.Now().Add(time.Hour).Unix(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	peers := []model.AddressBook{
+		{Id: "my-peer", UserId: user.Id, Username: "alice", Hostname: "workstation", Platform: "Linux", Password: "stored-password", Hash: "stored-hash"},
+		{Id: "other-peer", UserId: user.Id + 1, Username: "other"},
+	}
+	if err := db.Create(&peers).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ShareRecord{
+		UserId: user.Id, PeerId: "my-peer", ShareToken: "test-share", Password: "temporary-share-password",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	ApiInit(r)
+	post := func(path, body, bearer string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		r.ServeHTTP(w, req)
+		return w
+	}
+	type payload struct {
+		Code int `json:"code"`
+		Data struct {
+			IDServer string                                 `json:"id_server"`
+			Key      string                                 `json:"key"`
+			Peers    map[string]apiResp.WebClientPeerPayload `json:"peers"`
+			Peer     apiResp.WebClientPeerPayload            `json:"peer"`
+		} `json:"data"`
+	}
+	decode := func(w *httptest.ResponseRecorder) payload {
+		t.Helper()
+		var result payload
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != http.StatusOK || result.Code != 0 {
+			t.Fatalf("unexpected web-client response: status=%d body=%s err=%v", w.Code, w.Body, err)
+		}
+		if result.Data.IDServer != "id.example.test" || result.Data.Key != "public-key" {
+			t.Fatalf("missing server configuration: %s", w.Body)
+		}
+		for _, forbidden := range []string{"stored-password", "stored-hash", `"password"`, `"hash"`} {
+			if strings.Contains(w.Body.String(), forbidden) {
+				t.Fatalf("response exposed %q", forbidden)
+			}
+		}
+		return result
+	}
+	conf := decode(post("/api/server-config", "", token))
+	peer, exists := conf.Data.Peers["my-peer"]
+	if len(conf.Data.Peers) != 1 || !exists || peer.Info.Username != "alice" ||
+		peer.Info.Hostname != "workstation" || peer.Info.Platform != "Linux" || peer.Tmppwd != "" {
+		t.Fatal("server-config did not return only the authenticated user's peer metadata")
+	}
+	shared := decode(post("/api/shared-peer", `{"share_token":"test-share"}`, ""))
+	if shared.Data.Peer.Info.Id != "my-peer" || shared.Data.Peer.Info.Hostname != "workstation" ||
+		shared.Data.Peer.Info.Username != "alice" || shared.Data.Peer.Tmppwd != "temporary-share-password" {
+		t.Fatal("share-token exchange did not return the authorized peer and temporary password")
+	}
+}

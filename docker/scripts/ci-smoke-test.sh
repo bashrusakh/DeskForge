@@ -16,6 +16,12 @@ cleanup() {
     docker rm -fv "$container" >/dev/null 2>&1 || true
   done
   rm -f .env
+  if [[ -n "${key_guard_data:-}" ]]; then
+    rm -rf -- "$key_guard_data"
+  fi
+  if [[ -n "${invalid_key_data:-}" ]]; then
+    rm -rf -- "$invalid_key_data"
+  fi
 }
 trap cleanup EXIT
 cp .env.example .env
@@ -47,6 +53,69 @@ wait_healthy() {
 
 wait_healthy "$proxy" reverse-proxy
 wait_healthy "$standalone" standalone
+
+# A legacy public-key override is not permission to generate a new identity.
+# Use isolated storage to verify that startup fails before creating either key.
+key_guard_data=$(mktemp -d)
+rejected="$(docker create --network none \
+  -e RUSTDESK_API_RUSTDESK_KEY=5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM= \
+  --mount "type=bind,source=$key_guard_data,target=/data" "$image")"
+containers+=("$rejected")
+docker start "$rejected" >/dev/null
+for attempt in $(seq 1 30); do
+  [[ "$(docker inspect --format '{{.State.Running}}' "$rejected")" == false ]] && break
+  sleep 1
+done
+test "$(docker inspect --format '{{.State.Running}}' "$rejected")" = false
+rejected_exit="$(docker inspect --format '{{.State.ExitCode}}' "$rejected")"
+if [[ "$rejected_exit" == 0 ]]; then
+  echo "$platform: rejected legacy key container exited zero" >&2
+  exit 1
+fi
+guard_logs="$(docker logs "$rejected" 2>&1)"
+case "$guard_logs" in
+  *'refusing to generate a new identity'*) ;;
+  *)
+    echo "$platform: legacy key guard did not refuse a new identity" >&2
+    printf '%s\n' "$guard_logs" >&2
+    exit 1
+    ;;
+esac
+test ! -e "$key_guard_data/id_ed25519"
+test ! -e "$key_guard_data/id_ed25519.pub"
+rmdir "$key_guard_data"
+
+# An invalid existing public-key file must also fail bundled startup without
+# generating or replacing key material.
+invalid_key_data=$(mktemp -d)
+printf 'invalid-private-key\n' > "$invalid_key_data/id_ed25519"
+printf 'invalid-public-key\n' > "$invalid_key_data/id_ed25519.pub"
+invalid_key="$(docker create --network none \
+  --mount "type=bind,source=$invalid_key_data,target=/data" "$image")"
+containers+=("$invalid_key")
+docker start "$invalid_key" >/dev/null
+for attempt in $(seq 1 30); do
+  [[ "$(docker inspect --format '{{.State.Running}}' "$invalid_key")" == false ]] && break
+  sleep 1
+done
+test "$(docker inspect --format '{{.State.Running}}' "$invalid_key")" = false
+invalid_key_exit="$(docker inspect --format '{{.State.ExitCode}}' "$invalid_key")"
+if [[ "$invalid_key_exit" == 0 ]]; then
+  echo "$platform: invalid public key container exited zero" >&2
+  exit 1
+fi
+invalid_key_logs="$(docker logs "$invalid_key" 2>&1)"
+case "$invalid_key_logs" in
+  *'public key'*) ;;
+  *)
+    echo "$platform: invalid public key startup did not report validation failure" >&2
+    printf '%s\n' "$invalid_key_logs" >&2
+    exit 1
+    ;;
+esac
+test "$(cat "$invalid_key_data/id_ed25519")" = 'invalid-private-key'
+test "$(cat "$invalid_key_data/id_ed25519.pub")" = 'invalid-public-key'
+rm -rf -- "$invalid_key_data"
 docker exec "$proxy" sh -ec '
   test "$(curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:21114/admin/)" = 200
   for prefix in swagger admin/swagger; do
@@ -57,7 +126,7 @@ docker exec "$proxy" sh -ec '
   test -s /app/resources/swagger/LICENSE
   test -s /app/resources/swagger/NOTICE
 '
-docker exec "$proxy" curl -fsS http://127.0.0.1:21114/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths | has("/user/info")) and (.paths | has("/admin/config/all") | not)' >/dev/null
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths["/currentUser"] | has("post")) and (.paths | has("/user/info") | not) and (.paths | has("/admin/config/all") | not)' >/dev/null
 docker exec "$proxy" curl -fsS http://127.0.0.1:21114/admin/swagger/doc.json | jq -e '.swagger == "2.0" and (.paths | has("/admin/config/all"))' >/dev/null
 docker exec "$standalone" sh -ec '
   curl -fsS -D /tmp/headers -o /dev/null http://127.0.0.1/admin/
@@ -69,6 +138,27 @@ docker exec "$standalone" sh -ec '
 # Verify the saved policy on the first successful query after an independent
 # native-service restart. Do not restart the API or wait for its legacy replay.
 docker exec "$proxy" /app/apimain reset-admin-pwd native-policy-test-password >/dev/null
+# Exercise the canonical native and web-client contracts on the packaged API.
+native_token="$(docker exec "$proxy" curl -fsS -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"native-policy-test-password","type":"account"}' \
+  http://127.0.0.1:21114/api/login |
+  jq -er 'select(.type == "access_token") | .access_token | select(type == "string" and length > 0)')"
+docker exec "$proxy" curl -fsS -X POST -H "Authorization: Bearer $native_token" \
+  http://127.0.0.1:21114/api/currentUser |
+  jq -e '.name == "admin" and .is_admin == true' >/dev/null
+docker exec "$proxy" curl -fsS -X POST -H "Authorization: Bearer $native_token" \
+  http://127.0.0.1:21114/api/server-config |
+  jq -e '.code == 0 and (.data.id_server | type == "string") and (.data.key | type == "string") and (.data.peers | type == "object")' >/dev/null
+docker exec "$proxy" curl -fsS -X POST -H "Authorization: Bearer $native_token" \
+  http://127.0.0.1:21114/api/logout >/dev/null
+test "$(docker exec "$proxy" curl -sS -X POST -o /dev/null -w '%{http_code}' \
+  -H "Authorization: Bearer $native_token" http://127.0.0.1:21114/api/currentUser)" = 401
+unset native_token
+callback="$(docker exec "$proxy" curl -fsS http://127.0.0.1:21114/api/oidc/callback)"
+grep -Fq 'data-message="ParamIsEmpty"' <<<"$callback"
+grep -Fq '/api/oidc/msg' <<<"$callback"
+unset callback
+
 token="$(docker exec "$proxy" curl -fsS -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"native-policy-test-password"}' \
   http://127.0.0.1:21114/api/admin/login |

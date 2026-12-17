@@ -437,11 +437,10 @@ func TestResumePendingPollsUsesStoredProvenanceAndGuardsIncompleteRows(t *testin
 	})
 
 	if err := db.Create(&model.GithubBuildConfig{
-		IdModel:          model.IdModel{Id: 1},
-		Repo:             "owner/repo-b",
-		WorkflowFilename: "workflow-b.yml",
-		Branch:           "ref-b",
-		Token:            "current-token",
+		IdModel: model.IdModel{Id: 1},
+		Repo:    "owner/repo-b",
+		Branch:  "ref-b",
+		Token:   "current-token",
 	}).Error; err != nil {
 		t.Fatalf("create mutable global config: %v", err)
 	}

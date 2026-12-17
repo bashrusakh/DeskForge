@@ -62,6 +62,9 @@ func TestAllConfigExposesPublicAddressKeysAdditively(t *testing.T) {
 				t.Fatalf("invalid response: %v", err)
 			}
 			got := payload.Data
+			if _, ok := got["personal"]; ok {
+				t.Fatal("obsolete personal address-book mode is still exposed")
+			}
 
 			// Additive contract: always present, empty string when unset.
 			for key, want := range map[string]string{

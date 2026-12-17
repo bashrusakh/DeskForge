@@ -1323,9 +1323,6 @@
   "ConfigWebClient": {
     "One": "Веб-клиент"
   },
-  "ConfigPersonalApi": {
-    "One": "Личный API"
-  },
   "ConfigLanguage": {
     "One": "Язык"
   },

@@ -268,7 +268,7 @@ RUN mkdir -p /etc/s6-overlay/s6-rc.d/key-secret && \
     chmod +x /etc/s6-overlay/scripts/key-secret && \
     touch /etc/s6-overlay/s6-rc.d/user/contents.d/key-secret
 
-# --- config-init: prepare the shared policy database before native listeners ---
+# --- config-init: validate deployment configuration and prepare the shared policy database before native listeners ---
 COPY docker/scripts/config-init.sh /etc/s6-overlay/scripts/config-init
 RUN mkdir -p /etc/s6-overlay/s6-rc.d/config-init && \
     printf 'oneshot\n' > /etc/s6-overlay/s6-rc.d/config-init/type && \
