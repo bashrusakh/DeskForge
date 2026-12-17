@@ -8363,6 +8363,15 @@ const docTemplateadmin = `{
                 "password_type"
             ],
             "properties": {
+                "credential_format": {
+                    "description": "hash (legacy base64) or password (exact device password)",
+                    "type": "string",
+                    "default": "hash",
+                    "enum": [
+                        "hash",
+                        "password"
+                    ]
+                },
                 "expire": {
                     "type": "integer"
                 },

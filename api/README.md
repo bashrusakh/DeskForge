@@ -97,8 +97,27 @@ The native API supports the personal and shared address-book contract (`/api/ab/
 The authorized `/api/ab/peers` response returns the original personal `hash`
 or shared `password` protocol value according to the requested book. Personal
 hashes are reusable authentication material, not account password verifiers.
-Ordinary admin and personal directory responses omit both fields. The web-share
-exchange returns its original `tmppwd` only after token, expiry and peer checks.
+Ordinary admin and personal directory responses omit both fields. Blank
+credentials in administrative edits preserve stored values only while the
+device ID, owner and collection remain unchanged; a move clears omitted
+credentials. The editor accepts a precomputed hash for personal books and
+a device password for shared books.
+
+## Web-share credential contract
+
+New links from the admin UI submit `credential_format: "password"` to
+`POST /api/admin/address_book/shareByWebClient` with the exact device password.
+The token exchange returns `peer.device_password` only for this format, after
+token, expiry and peer checks. The browser uses the normal RustDesk salted
+SHA-256 challenge-response login, with the password held in session memory.
+Neither the guest credential nor its derived hash is saved in browser storage.
+
+An omitted format (or explicit `"hash"`) retains the legacy Base64
+precomputed credential contract: exchange returns the original `peer.tmppwd`.
+Schema 294 labels existing links as legacy hash without changing their stored
+credential bytes, token or expiry. Previously valid links continue to work.
+Older links created with an ordinary password but treated as a hash were
+already broken and must be recreated; their format cannot be inferred safely.
 
 ## Shared-session lists
 
@@ -278,6 +297,8 @@ on update preserves the existing credential only if it can be read; an
 explicit new secret can replace a damaged credential using the installation
 key. Removing a provider does not require decrypting its secret, but still
 requires a successful check that no accounts are linked to it.
+
+Schema 294 adds the explicit web-share credential format (legacy hash by default).
 
 Schema 293 widens the address-book password/hash and share-record password
 columns for authenticated encryption using the existing installation key. The

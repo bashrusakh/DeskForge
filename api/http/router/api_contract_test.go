@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/middleware"
 	apiResp "rustdesk-server/api/http/response/api"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/model"
@@ -146,8 +147,13 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	previousValidator := global.Validator
+	global.ApiInitValidator()
+	t.Cleanup(func() { global.Validator = previousValidator })
 	r := gin.New()
 	ApiInit(r)
+	group := r.Group("/api/admin").Use(middleware.BackendUserAuth())
+	AddressBookBind(group)
 	post := func(path, body, bearer string) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -155,6 +161,7 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		if bearer != "" {
 			req.Header.Set("Authorization", "Bearer "+bearer)
+			req.Header.Set("api-token", bearer)
 		}
 		r.ServeHTTP(w, req)
 		return w
@@ -194,6 +201,46 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 	if shared.Data.Peer.Info.Id != "my-peer" || shared.Data.Peer.Info.Hostname != "workstation" ||
 		shared.Data.Peer.Info.Username != "alice" || shared.Data.Peer.Tmppwd != "temporary-share-password" {
 		t.Fatal("share-token exchange did not return the authorized peer and temporary password")
+	}
+	// Create through the real admin route and exchange through the public route.
+	for _, password := range []string{"123456", "p@ssword!", " 密码 🔑 "} {
+		body, err := json.Marshal(map[string]any{
+			"id": "my-peer", "password_type": "once", "credential_format": "password",
+			"password": password, "expire": 0,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := post("/api/admin/address_book/shareByWebClient", string(body), token)
+		var created struct {
+			Code int `json:"code"`
+			Data struct {
+				ShareToken string `json:"share_token"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.Code != 0 || created.Data.ShareToken == "" {
+			t.Fatal("raw password share creation failed")
+		}
+		var stored model.ShareRecord
+		if err := db.Where("share_token = ?", created.Data.ShareToken).First(&stored).Error; err != nil ||
+			stored.CredentialFormat != model.ShareCredentialPassword || !utils.IsEncryptedSecret(stored.Password) {
+			t.Fatal("raw credential format or encrypted storage missing")
+		}
+		request, _ := json.Marshal(map[string]string{"share_token": created.Data.ShareToken})
+		exchange := post("/api/shared-peer", string(request), "")
+		result := decode(exchange)
+		if result.Data.Peer.DevicePassword != password || result.Data.Peer.Tmppwd != "" ||
+			exchange.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("password exchange lost its format or exact bytes")
+		}
+		if err := db.Model(&stored).Updates(map[string]any{"expire": 1, "created_at": time.Now().Add(-time.Hour)}).Error; err != nil {
+			t.Fatal(err)
+		}
+		var expired payload
+		if err := json.Unmarshal(post("/api/shared-peer", string(request), "").Body.Bytes(), &expired); err != nil ||
+			expired.Code == 0 || expired.Data.Peer.DevicePassword != "" {
+			t.Fatal("expired share exposed a password")
+		}
 	}
 	t.Setenv(utils.SecretEncryptionKeyEnv, "wrong-key")
 	rejected := post("/api/shared-peer", `{"share_token":"test-share"}`, "")
