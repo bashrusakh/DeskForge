@@ -18,13 +18,15 @@ def until(fn,seconds,description):
     raise RuntimeError(f"timeout: {description}, last={last}")
 def exec_ui(name,command):
     return docker("exec",name,"bash","-c","source /tmp/session.env; "+command,check=False)
+SCREEN_ERRORS={}
 def screen(name,color):
     p=exec_ui(name,"python3 /e2e/pixel.py "+color)
     if p.returncode==0:
         return p.stdout.strip()
+    SCREEN_ERRORS[name]=p.stdout.strip()
 def relay_established():
     s=sh("ss","-Htn","state","established","( sport = :21117 )").stdout
-    return all(ip+":" in s for ip in ("172.31.97.10","172.31.97.11"))
+    return all(re.search(re.escape(ip)+r"\]?:\d+",s) for ip in ("172.31.97.10","172.31.97.11"))
 def cleanup():
     docker("rm","-f","relay-e2e-target","relay-e2e-controller",check=False)
 def run(relay):
@@ -45,6 +47,7 @@ def run(relay):
                 docker("run","-d","--name","relay-e2e-"+role,"--network","relay-e2e","--ip",ip,"--shm-size=256m",
                        "-e","TEST_ROLE="+role,"-e","TEST_ID="+id_,"-e","TEST_HOST=172.31.97.1",
                        "-e","TEST_KEY="+key,"-e","TEST_PASSWORD="+password,"stock-rustdesk-e2e")
+            until(lambda:exec_ui("relay-e2e-target", "xdotool search --onlyvisible --name \"Relay E2E target\" windowactivate --sync").returncode==0,30,"target application window")
             until(lambda:screen("relay-e2e-target","green"),45,"target X11 desktop")
             until(lambda:exec_ui("relay-e2e-controller","xdotool search --onlyvisible --name RustDesk").returncode==0,60,"controller application window")
             # Wait for the target to be registered in the real HBBS database.
@@ -72,9 +75,11 @@ def run(relay):
             assert relay_established(),"relay disconnected during input"
             print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"desktop":"pass","remote_keyboard":"pass","updated_pixels":"pass","relay_tcp_both_legs":"pass"}))
         finally:
+            print("screen diagnostics",SCREEN_ERRORS)
             for role in ("target","controller"):
                 name="relay-e2e-"+role
                 print(name,docker("logs","--tail","40",name,check=False).stdout[-4000:])
+                print(exec_ui(name,"xdotool search --onlyvisible --name \".*\" getwindowname %@; cat /tmp/xvfb.log /tmp/openbox.log; test -f /tmp/rustdesk.log && tail -n 15 /tmp/rustdesk.log").stdout[-4000:])
                 p=exec_ui(name,"find ~/.local/share/logs -type f -name '*.log' -exec tail -n 25 {} \\;")
                 print(p.stdout[-6000:].replace(password,"[test password]"))
             cleanup()
