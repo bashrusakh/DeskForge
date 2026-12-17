@@ -102,6 +102,7 @@ async def open_peer(kind, host, headers=None):
         sock.bind((host, 0, 0, 0))
         address = (host, PORT, 0, 0)
     else:
+        sock.bind((host, 0))
         address = (host, PORT)
     await asyncio.get_running_loop().sock_connect(sock, address)
     reader, writer = await asyncio.open_connection(sock=sock)
@@ -159,8 +160,8 @@ async def assert_blocklist(kind, host, headers, add_ip, query_ip, remove_ip):
         await asyncio.gather(*(peer.close() for peer in peers), return_exceptions=True)
 
 
-async def assert_active_blacklist():
-    peers = await pair("tcp", HOST)
+async def assert_active_blacklist(kind, host, headers, add_ip, query_ip, remove_ip):
+    peers = await pair(kind, host, headers)
     transferred = 0
     chunk = random.Random(516).randbytes(32768)
 
@@ -177,25 +178,31 @@ async def assert_active_blacklist():
         await asyncio.sleep(3)
         rate = (transferred - before) * 8 / (time.monotonic() - started) / 2**20
         assert expected * 0.75 <= rate <= expected * 1.25, (label, rate, expected)
-        print(json.dumps({"test": "active_blacklist", "phase": label, "expected_mibit_s": expected, "actual_mibit_s": rate}), flush=True)
+        print(json.dumps({
+            "test": "active_blacklist",
+            "transport": kind,
+            "host": host,
+            "phase": label,
+            "expected_mibit_s": expected,
+            "actual_mibit_s": rate,
+        }), flush=True)
 
     task = asyncio.create_task(pump())
     try:
         await asyncio.sleep(2)
         await sample("unrestricted", 8)
-        await command("ba " + HOST)
-        assert await command("b ::ffff:" + HOST) == "true"
+        await command("ba " + add_ip)
+        assert await command("b " + query_ip) == "true"
         await asyncio.sleep(2)
         await sample("blacklisted", 2)
-        await command("br ::ffff:" + HOST)
-        assert await command("b " + HOST) == "false"
+        await command("br " + remove_ip)
+        assert await command("b " + query_ip) == "false"
         await asyncio.sleep(2)
         await sample("restored", 8)
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await asyncio.gather(*(peer.close() for peer in peers), return_exceptions=True)
-
 
 @contextlib.asynccontextmanager
 async def server(binary):
@@ -232,7 +239,13 @@ async def server(binary):
 
 async def main():
     async with server(sys.argv[1]):
-        await assert_active_blacklist()
+        await assert_active_blacklist("tcp", HOST, None, HOST, "::ffff:" + HOST, "::ffff:" + HOST)
+        await assert_active_blacklist(
+            "tcp", HOST6, None, "2001:0DB8:0:0:0:0:0:1", "2001:db8::1", "2001:db8::1"
+        )
+        await assert_active_blacklist(
+            "ws", HOST, {"X-Real-IP": "::ffff:" + HOST}, HOST, "::ffff:" + HOST, "::ffff:" + HOST
+        )
         await assert_blocklist("tcp", HOST, None, "::ffff:" + HOST, HOST, HOST)
         await assert_blocklist(
             "tcp", HOST6, None, "2001:0DB8:0:0:0:0:0:1", "2001:db8::1", "2001:db8::1"
