@@ -86,11 +86,16 @@ func TestDeviceCliRouteCredentialClass(t *testing.T) {
 	if err := service.AllService.DeviceTokenService.Revoke(revokedToken.Id, nil); err != nil {
 		t.Fatalf("revoke token: %v", err)
 	}
-	_, expiredSecret, err := service.AllService.DeviceTokenService.Create(
-		"expired", []string{model.DeviceTokenScopeDevicesWrite}, time.Now().Add(-time.Hour).Unix(), nil,
+	expiredToken, expiredSecret, err := service.AllService.DeviceTokenService.Create(
+		"expired", []string{model.DeviceTokenScopeDevicesWrite}, time.Now().Add(time.Hour).Unix(), nil,
 	)
 	if err != nil {
-		t.Fatalf("create expired token: %v", err)
+		t.Fatalf("create expiring token: %v", err)
+	}
+	// Creation rejects an already-passed expiry, so age the row afterwards to
+	// exercise the authentication rejection.
+	if err := db.Model(expiredToken).Update("expires_at", time.Now().Add(-time.Hour).Unix()).Error; err != nil {
+		t.Fatalf("expire token: %v", err)
 	}
 	user := &model.User{Username: "user", Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(user).Error; err != nil {

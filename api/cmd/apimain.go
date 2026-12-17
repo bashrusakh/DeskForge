@@ -448,8 +448,9 @@ func InitGlobal(serve bool) error {
 	service.New(&global.Config, global.DB, global.Logger, global.Jwt, global.Lock)
 
 	global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
-		HeartbeatRatePerMinute: global.Config.App.HeartbeatRatePerMinute,
-		ReportRatePerMinute:    global.Config.App.ReportRatePerMinute,
+		HeartbeatRatePerMinute:   global.Config.App.HeartbeatRatePerMinute,
+		ReportRatePerMinute:      global.Config.App.ReportRatePerMinute,
+		SwitchGrantRatePerMinute: global.Config.App.SwitchGrantRatePerMinute,
 	})
 	if err := DatabaseAutoUpdate(); err != nil {
 		return err

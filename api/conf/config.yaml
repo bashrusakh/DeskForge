@@ -12,9 +12,10 @@ app:
   require-admin-mfa: false # true forces administrator enrollment before login
   download-key-ttl: 168h # custom-build download capability URL lifetime; <=0 => 7d default
   # Pre-login report budgets per client IP (token bucket refilled each minute).
-  # Separate classes keep heartbeat traffic from starving sysinfo/audit.
+  # Separate classes keep one flood from starving the others.
   heartbeat-rate-per-minute: 1200 # POST /api/heartbeat
   report-rate-per-minute: 300 # POST /api/sysinfo, /api/audit/conn, /api/audit/file
+  switch-grant-rate-per-minute: 60 # POST /api/switch-grant (HBBS lookup before signature check)
 
 admin:
   title: "DeskForge Admin"

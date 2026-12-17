@@ -44,10 +44,12 @@ func TestResolveClaimCreatesMissingProjectionRowOnly(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	usePeerClaimDB(t, db)
 	registration := PeerRegistration{
-		Guid:   projectionGuid(0x11),
-		Id:     "100",
-		Uuid:   projectionHexUuid(11),
-		Status: 1,
+		Guid:     projectionGuid(0x11),
+		Id:       "100",
+		Uuid:     projectionHexUuid(11),
+		Status:   1,
+		Online:   true,
+		LastSeen: 1712345678,
 	}
 	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{"100": registration}}
 
@@ -81,11 +83,19 @@ func TestResolveClaimCreatesMissingProjectionRowOnly(t *testing.T) {
 			claim.Peer.HbbsStatus, claim.Peer.HbbsStatusAt, registration.Status,
 		)
 	}
+	// HBBS presence facts are stored from the same registration read, exactly
+	// as the projection sync stores them.
+	if !claim.Peer.HbbsOnline || claim.Peer.LastHbbsSeen != registration.LastSeen {
+		t.Fatalf(
+			"projection presence = online %v last seen %d, want %v/%d",
+			claim.Peer.HbbsOnline, claim.Peer.LastHbbsSeen, registration.Online, registration.LastSeen,
+		)
+	}
 	if claim.Peer.UserId != 0 || claim.Peer.GroupId != 0 || claim.Peer.Alias != "" ||
 		claim.Peer.Hostname != "" || claim.Peer.Cpu != "" || claim.Peer.Memory != "" ||
 		claim.Peer.Os != "" || claim.Peer.Username != "" || claim.Peer.Version != "" ||
 		claim.Peer.LastOnlineTime != 0 || claim.Peer.LastSysinfoAt != 0 {
-		t.Fatalf("projection row carries owner, inventory or presence: %+v", claim.Peer)
+		t.Fatalf("projection row carries owner or inventory: %+v", claim.Peer)
 	}
 	if count := countPeers(t, db); count != 1 {
 		t.Fatalf("peer count = %d, want one projection row", count)

@@ -32,10 +32,12 @@ type PeerUpdateForm struct {
 	Version  string  `json:"version"`
 	Hostname *string `json:"hostname"`
 	Username *string `json:"username"`
-	Alias    *string `json:"alias"`
+	// Alias is bounded by its 255-byte identifier column and Note by the
+	// 512-byte note column: an overlong value is rejected, never truncated.
+	Alias *string `json:"alias" validate:"omitempty,max=255"`
 	// Note is administrator-owned metadata. The pointer distinguishes an
 	// omitted field (keep) from an explicit empty string (clear).
-	Note *string `json:"note"`
+	Note *string `json:"note" validate:"omitempty,max=512"`
 }
 
 // ToPeer projects the editable metadata for UpdateAdmin. The row id selects the

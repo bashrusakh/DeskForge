@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -76,8 +77,8 @@ func TestRevokeUserDeviceSessions(t *testing.T) {
 		t.Fatalf("second revoke = %d, %v; want 0, nil", again, err)
 	}
 	unknown, err := AllService.PeerService.RevokeUserDeviceSessions(peer.RowId+1000, &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"})
-	if err != nil || unknown != 0 {
-		t.Fatalf("unknown row revoke = %d, %v; want 0, nil", unknown, err)
+	if !errors.Is(err, gorm.ErrRecordNotFound) || unknown != 0 {
+		t.Fatalf("unknown row revoke = %d, %v; want 0 and a not-found error matching the audit", unknown, err)
 	}
 }
 
@@ -94,10 +95,11 @@ func TestRevokeUserDeviceSessionsBatch(t *testing.T) {
 	createTestToken(t, db, 2, "other-user-a", projectionBase64Uuid(50))
 
 	revoked, err := AllService.PeerService.RevokeUserDeviceSessionsBatch([]uint{peerA.RowId, 9999, peerB.RowId}, &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"})
-	if err != nil || revoked != 3 {
-		t.Fatalf("batch revoke = %d, %v; want 3, nil", revoked, err)
+	if !errors.Is(err, gorm.ErrRecordNotFound) || revoked != 0 {
+		t.Fatalf("batch revoke = %d, %v; want 0 and a not-found error", revoked, err)
 	}
-	want := []string{"own-unrelated", "other-user-a"}
+	// The missing row aborts the batch: no token is revoked.
+	want := []string{"own-a-base64", "own-a-hex", "own-b-base64", "own-unrelated", "other-user-a"}
 	if got := remainingTokenNames(t, db); !reflect.DeepEqual(got, want) {
 		t.Fatalf("remaining tokens = %v, want %v", got, want)
 	}

@@ -103,6 +103,36 @@ func TestPeerAdminUpdateOptionalMetadata(t *testing.T) {
 	if got.Note != "" {
 		t.Fatalf("explicit empty note not cleared: %+v", got)
 	}
+
+	// Overlong Alias/Note values are rejected at the request boundary, never
+	// truncated or stored.
+	reject := func(fields string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(fmt.Sprintf(`{"row_id":%d,%s}`, peer.RowId, fields)))
+		c.Request.Header.Set("Content-Type", "application/json")
+		(&Peer{}).Update(c)
+		var payload struct {
+			Code int `json:"code"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode rejection %q: %v", w.Body.String(), err)
+		}
+		if payload.Code == 0 {
+			t.Fatalf("overlong payload accepted: %s", w.Body.String())
+		}
+	}
+	reject(fmt.Sprintf(`"alias":%q`, strings.Repeat("a", 256)))
+	reject(fmt.Sprintf(`"note":%q`, strings.Repeat("n", 513)))
+	var afterReject model.Peer
+	if err := db.First(&afterReject, peer.RowId).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterReject.Alias != "" || afterReject.Note != "" {
+		t.Fatalf("rejected payload changed the row: %+v", afterReject)
+	}
+
 	var assignmentAudits int64
 	if err := db.Model(&model.ServerAudit{}).
 		Where("action = ?", model.ServerAuditActionPeerAssign).Count(&assignmentAudits).Error; err != nil {

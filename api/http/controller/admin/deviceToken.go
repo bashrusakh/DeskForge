@@ -61,7 +61,7 @@ func (ct *DeviceToken) List(c *gin.Context) {
 // Create
 // @Tags DeviceToken
 // @Summary Create a device API token
-// @Description Creates one token with canonical scopes and an optional Unix expiry. The response contains the plaintext secret exactly once; only its SHA-256 hash is stored. The creation is audited.
+// @Description Creates one token with canonical scopes and an optional future Unix expiry (a passed or exactly-now expiry is rejected). The response contains the plaintext secret exactly once; only its SHA-256 hash is stored. The creation is audited.
 // @Accept  json
 // @Produce  json
 // @Param body body admin.DeviceTokenCreateForm true "Device token payload"

@@ -92,7 +92,8 @@ func (ct *Peer) List(c *gin.Context) {
 }
 
 // Delete revokes the caller's own sessions for one device row. It never
-// deletes the device or touches another user's sessions.
+// deletes the device or touches another user's sessions. A row that no longer
+// exists is an error (the audit records not_found), never a success.
 // @Tags
 // @Summary
 // @Description
@@ -127,7 +128,8 @@ func (ct *Peer) Delete(c *gin.Context) {
 }
 
 // BatchDelete revokes the caller's own sessions for every requested device
-// row and aggregates the count. Unknown rows revoke nothing.
+// row and aggregates the count. A requested row that no longer exists fails
+// the whole batch and rolls back the other revocations.
 // @Tags
 // @Summary
 // @Description

@@ -100,6 +100,7 @@ func TestImportPeerRegistrationsCreatesMinimalProjection(t *testing.T) {
 	db := newPeerAdminTestDB(t)
 	registration := PeerRegistration{
 		Guid: projectionGuid(0xa2), Id: "101", Uuid: projectionHexUuid(2), Status: 1,
+		Online: true, LastSeen: 987654,
 	}
 	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{"101": registration}}
 	usePeerImportLookup(t, lookup)
@@ -125,6 +126,7 @@ func TestImportPeerRegistrationsCreatesMinimalProjection(t *testing.T) {
 		created.MatchState != model.PeerMatchStateMatched ||
 		created.AssignmentState != model.PeerAssignmentStateNone ||
 		created.HbbsStatus == nil || *created.HbbsStatus != 1 || created.HbbsStatusAt == 0 ||
+		!created.HbbsOnline || created.LastHbbsSeen != registration.LastSeen ||
 		created.Alias != "imported" || created.Note != "" {
 		t.Fatalf("created projection = %+v", created)
 	}

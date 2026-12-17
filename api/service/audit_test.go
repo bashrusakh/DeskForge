@@ -410,7 +410,9 @@ func TestRecordAuditConnPrefersPayloadSessionId(t *testing.T) {
 	}
 }
 
-func TestRecordAuditConnSessionPreferenceFallsBack(t *testing.T) {
+// A payload session id that matches no open row makes the event stale: it is
+// a no-op, never a reason to guess a different row.
+func TestRecordAuditConnSessionMismatchIsNoMatch(t *testing.T) {
 	db := newAuditTestDB(t)
 	guid := projectionGuid(0x2f)
 	for _, session := range []string{"42", "99"} {
@@ -421,14 +423,14 @@ func TestRecordAuditConnSessionPreferenceFallsBack(t *testing.T) {
 			t.Fatalf("seed session %s: %v", session, err)
 		}
 	}
-	// No row carries the payload session id, so the general match still sees
-	// two candidates: ambiguous, not silently missing.
+	// No row carries the payload session id; the two UUID-matching rows must
+	// not be treated as ambiguous or as a fallback target.
 	err := (&AuditService{}).RecordAuditConn(&model.AuditConn{
 		Action: "", ConnId: 13, Uuid: "fallback-uuid", SessionId: "missing", FromName: "clobber",
 		RegistrationGuid: auditGuidPtr(guid),
 	})
-	if !errors.Is(err, ErrAuditAmbiguous) {
-		t.Fatalf("update error = %v, want ErrAuditAmbiguous", err)
+	if !errors.Is(err, ErrAuditNoMatch) {
+		t.Fatalf("update error = %v, want ErrAuditNoMatch", err)
 	}
 	var rows []model.AuditConn
 	if err := db.Find(&rows).Error; err != nil {
@@ -436,33 +438,130 @@ func TestRecordAuditConnSessionPreferenceFallsBack(t *testing.T) {
 	}
 	for _, row := range rows {
 		if row.FromName != "" {
-			t.Fatalf("ambiguous row was updated: %+v", row)
+			t.Fatalf("stale session event changed a row: %+v", row)
 		}
 	}
 }
 
-func TestRecordAuditConnSessionPreferenceFallsBackToUniqueRow(t *testing.T) {
+// A payload session id selects its row even when several open rows share the
+// registration GUID, conn_id and UUID.
+func TestRecordAuditConnSessionSelectsItsRow(t *testing.T) {
 	db := newAuditTestDB(t)
-	guid := projectionGuid(0x30)
+	guid := projectionGuid(0x38)
+	rows := make([]*model.AuditConn, 0, 2)
+	for _, session := range []string{"42", "99"} {
+		row := &model.AuditConn{
+			Action: model.AuditActionNew, ConnId: 15, Uuid: "session-uuid", SessionId: session,
+			RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient,
+		}
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("seed session %s: %v", session, err)
+		}
+		rows = append(rows, row)
+	}
+	if err := (&AuditService{}).RecordAuditConn(&model.AuditConn{
+		Action: "", ConnId: 15, Uuid: "session-uuid", SessionId: "99", FromName: "chosen",
+		RegistrationGuid: auditGuidPtr(guid),
+	}); err != nil {
+		t.Fatalf("update session 99: %v", err)
+	}
+	for i, row := range rows {
+		var stored model.AuditConn
+		if err := db.First(&stored, row.Id).Error; err != nil {
+			t.Fatalf("load row %d: %v", i, err)
+		}
+		want := ""
+		if row.SessionId == "99" {
+			want = "chosen"
+		}
+		if stored.FromName != want {
+			t.Fatalf("session %s from_name = %q, want %q", row.SessionId, stored.FromName, want)
+		}
+	}
+}
+
+// The payload UUID and the stored UUID may use different client
+// representations of the same bytes (base64 vs legacy hex); matching is by
+// bytes, and the guarded write still reaches the row.
+func TestRecordAuditConnMatchesUuidByBytesAcrossRepresentations(t *testing.T) {
+	db := newAuditTestDB(t)
+	guid := projectionGuid(0x39)
 	row := &model.AuditConn{
-		Action: model.AuditActionNew, ConnId: 14, Uuid: "unique-uuid", SessionId: "42",
+		Action: model.AuditActionNew, ConnId: 16, Uuid: projectionHexUuid(0x39),
 		RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient,
 	}
 	if err := db.Create(row).Error; err != nil {
-		t.Fatalf("seed row: %v", err)
+		t.Fatalf("seed hex row: %v", err)
 	}
-	if err := (&AuditService{}).RecordAuditConn(&model.AuditConn{
-		Action: "", ConnId: 14, Uuid: "unique-uuid", SessionId: "missing", FromName: "updated",
+	audits := &AuditService{}
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: "", ConnId: 16, Uuid: projectionBase64Uuid(0x39), FromName: "renamed",
 		RegistrationGuid: auditGuidPtr(guid),
 	}); err != nil {
-		t.Fatalf("update with a non-matching session id: %v", err)
+		t.Fatalf("update with base64 representation: %v", err)
+	}
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: model.AuditActionClose, ConnId: 16, Uuid: projectionBase64Uuid(0x39),
+		RegistrationGuid: auditGuidPtr(guid),
+	}); err != nil {
+		t.Fatalf("close with base64 representation: %v", err)
 	}
 	var stored model.AuditConn
 	if err := db.First(&stored, row.Id).Error; err != nil {
 		t.Fatalf("load row: %v", err)
 	}
-	if stored.FromName != "updated" {
-		t.Fatalf("row = %+v, want the fallback update", stored)
+	if stored.FromName != "renamed" || stored.CloseTime == 0 {
+		t.Fatalf("row = %+v, want the update and close applied", stored)
+	}
+	// A different UUID never matches, whatever its representation.
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: "", ConnId: 16, Uuid: projectionBase64Uuid(0x3a), FromName: "wrong",
+		RegistrationGuid: auditGuidPtr(guid),
+	}); !errors.Is(err, ErrAuditNoMatch) {
+		t.Fatalf("different uuid error = %v, want ErrAuditNoMatch", err)
+	}
+}
+
+// A guarded UPDATE that loses to a concurrent close reports no-match instead of
+// confirming an unsaved write.
+func TestRecordAuditConnGuardedUpdateReportsLostRace(t *testing.T) {
+	db := newAuditTestDB(t)
+	guid := projectionGuid(0x3b)
+	row := &model.AuditConn{
+		Action: model.AuditActionNew, ConnId: 17, Uuid: "race-uuid",
+		RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient,
+	}
+	if err := db.Create(row).Error; err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+	injected := false
+	callback := "test:concurrent_audit_close"
+	if err := db.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if injected || tx.Statement.Table != "audit_conns" {
+			return
+		}
+		injected = true
+		if err := tx.Exec("UPDATE audit_conns SET close_time = 999 WHERE id = ?", row.Id).Error; err != nil {
+			t.Errorf("inject concurrent close: %v", err)
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove(callback) })
+
+	audits := &AuditService{}
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: "", ConnId: 17, Uuid: "race-uuid", FromName: "late",
+		RegistrationGuid: auditGuidPtr(guid),
+	}); !errors.Is(err, ErrAuditNoMatch) {
+		t.Fatalf("update error = %v, want ErrAuditNoMatch after a concurrent close", err)
+	}
+	var stored model.AuditConn
+	if err := db.First(&stored, row.Id).Error; err != nil {
+		t.Fatalf("load row: %v", err)
+	}
+	if stored.FromName != "" {
+		t.Fatalf("late update was applied to a closed row: %+v", stored)
 	}
 }
 
@@ -501,6 +600,38 @@ func TestRecordAuditFileCorrelatesAndDeduplicates(t *testing.T) {
 	}
 }
 
+// Every file event key includes the connection id, even zero: otherwise
+// conn_id=0, nonce="7:x" and conn_id=7, nonce="x" would share "<guid>:7:x" and
+// one event would be dropped as a duplicate of the other.
+func TestRecordAuditFileDedupKeyAlwaysIncludesConnId(t *testing.T) {
+	db := newAuditTestDB(t)
+	guid := projectionGuid(0x31)
+	audits := &AuditService{}
+	for _, event := range []*model.AuditFile{
+		{PeerId: "100", Uuid: "uuid-file", ConnId: 0, Nonce: "7:x",
+			RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient},
+		{PeerId: "100", Uuid: "uuid-file", ConnId: 7, Nonce: "x",
+			RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient},
+	} {
+		if err := audits.RecordAuditFile(event); err != nil {
+			t.Fatalf("record conn %d nonce %q: %v", event.ConnId, event.Nonce, err)
+		}
+	}
+	var rows []model.AuditFile
+	if err := db.Order("id").Find(&rows).Error; err != nil {
+		t.Fatalf("load file rows: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("file rows = %d, want two distinct events: %+v", len(rows), rows)
+	}
+	want := []string{guid + ":0:7:x", guid + ":7:x"}
+	for i, row := range rows {
+		if row.DedupKey == nil || *row.DedupKey != want[i] {
+			t.Fatalf("row %d dedup key = %v, want %q", i, row.DedupKey, want[i])
+		}
+	}
+}
+
 func TestRecordAuditFileDedupKeyUsesConnIdWhenPresent(t *testing.T) {
 	db := newAuditTestDB(t)
 	guid := projectionGuid(0x31)
@@ -524,7 +655,7 @@ func TestRecordAuditFileDedupKeyUsesConnIdWhenPresent(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("file rows = %d, want one per distinct key", len(rows))
 	}
-	want := []string{guid + ":7:shared-nonce", guid + ":8:shared-nonce", guid + ":shared-nonce"}
+	want := []string{guid + ":7:shared-nonce", guid + ":8:shared-nonce", guid + ":0:shared-nonce"}
 	for i, row := range rows {
 		if row.DedupKey == nil || *row.DedupKey != want[i] {
 			t.Fatalf("row %d dedup key = %v, want %q", i, row.DedupKey, want[i])

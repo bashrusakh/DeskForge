@@ -340,6 +340,53 @@ func TestAccessPolicyAdminRequireDeployment(t *testing.T) {
 	}
 }
 
+// TestAccessPolicyUpdateGuardsAgainstConcurrentWriter pins the guarded
+// read-modify-write: when a concurrent update changes the singleton between the
+// read and the write, this request must not audit a transition from the stale
+// value. The guarded UPDATE loses, the re-check sees the winner's value and the
+// request becomes an idempotent success without a second success entry.
+func TestAccessPolicyUpdateGuardsAgainstConcurrentWriter(t *testing.T) {
+	db := newAccessAdminTestDB(t)
+	operator := accessOperator()
+	if err := db.Create(&model.AccessPolicy{
+		Id: model.AccessPolicyID, Unassigned: model.AccessUnassignedAny,
+	}).Error; err != nil {
+		t.Fatalf("seed policy: %v", err)
+	}
+	injected := false
+	callback := "test:concurrent_access_policy_update"
+	if err := db.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if injected || tx.Statement.Table != "access_policies" {
+			return
+		}
+		injected = true
+		// The winner's update becomes visible to the guarded write, as a
+		// concurrently committed transaction would.
+		if err := tx.Exec(
+			"UPDATE access_policies SET unassigned = ? WHERE id = ?",
+			model.AccessUnassignedLoggedIn, model.AccessPolicyID,
+		).Error; err != nil {
+			t.Errorf("inject concurrent policy update: %v", err)
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove(callback) })
+
+	if err := AllService.AccessService.UpdatePolicy(model.AccessUnassignedLoggedIn, nil, operator); err != nil {
+		t.Fatalf("update policy: %v", err)
+	}
+	if !injected {
+		t.Fatal("the concurrent update was not injected; the guard was not exercised")
+	}
+	if policy := mustLoadAccessPolicy(t, db); policy.Unassigned != model.AccessUnassignedLoggedIn {
+		t.Fatalf("policy = %+v, want the winner's mode", policy)
+	}
+	if rows := loadAccessAuditRows(t, db); len(rows) != 0 {
+		t.Fatalf("audit rows = %+v, want no success entry from the stale read", rows)
+	}
+}
+
 // TestUserGroupRuleAdmin covers create/list/delete, uniqueness, existence
 // checks, the allowed self pair, and the audit entries.
 func TestUserGroupRuleAdmin(t *testing.T) {

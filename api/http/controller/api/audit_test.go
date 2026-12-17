@@ -477,6 +477,46 @@ func TestAuditConnCloseAndUpdateNoMatchIs404(t *testing.T) {
 	}
 }
 
+// A payload session id that matches no open row is stale: it is 404 and never
+// falls back to another row sharing the GUID, conn_id and UUID.
+func TestAuditConnStaleSessionIdDoesNotFallBack(t *testing.T) {
+	db, lookup := setupAuditController(t)
+	registration := service.PeerRegistration{Guid: claimGuid(0x46), Id: "100", Uuid: claimHexUuid(1)}
+	lookup.registrations["100"] = registration
+	row := seedAuditConnRow(t, db, registration.Guid, 7, claimBase64Uuid(1))
+	if err := db.Model(row).Update("session_id", "42").Error; err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+
+	recorder := callPeerClaimHandler(t, (&Audit{}).AuditConn, auditJSON(t, map[string]any{
+		"conn_id": 7, "id": "100", "uuid": claimBase64Uuid(1),
+		"session_id": 777, "peer": []string{"from-peer", "clobber"},
+	}))
+	if recorder.Code != http.StatusNotFound || recorder.Body.String() != "" {
+		t.Fatalf("response = %d %q, want empty 404", recorder.Code, recorder.Body.String())
+	}
+	var stored model.AuditConn
+	if err := db.First(&stored, row.Id).Error; err != nil {
+		t.Fatalf("load row: %v", err)
+	}
+	if stored.FromName != "" || stored.SessionId != "42" {
+		t.Fatalf("stale session event changed the row: %+v", stored)
+	}
+
+	// The matching session still selects the row.
+	recorder = callPeerClaimHandler(t, (&Audit{}).AuditConn, auditJSON(t, map[string]any{
+		"conn_id": 7, "id": "100", "uuid": claimBase64Uuid(1),
+		"session_id": 42, "peer": []string{"from-peer", "renamed"},
+	}))
+	assertAuditEmptyBody(t, recorder)
+	if err := db.First(&stored, row.Id).Error; err != nil {
+		t.Fatalf("reload row: %v", err)
+	}
+	if stored.FromName != "renamed" {
+		t.Fatalf("row = %+v, want the session-selected update", stored)
+	}
+}
+
 func TestAuditConnCloseAndUpdateAmbiguousIs409(t *testing.T) {
 	db, lookup := setupAuditController(t)
 	registration := service.PeerRegistration{Guid: claimGuid(0x44), Id: "100", Uuid: claimHexUuid(1)}
@@ -516,6 +556,21 @@ func TestAuditConnStoreFailureIs500(t *testing.T) {
 	}
 	body := auditJSON(t, auditConnPayload("100", claimBase64Uuid(1), "nonce-1", ""))
 	recorder := callPeerClaimHandler(t, (&Audit{}).AuditConn, body)
+	if recorder.Code != http.StatusInternalServerError || recorder.Body.String() != "" {
+		t.Fatalf("response = %d %q, want empty 500", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestAuditFileStoreFailureIs500(t *testing.T) {
+	db, lookup := setupAuditController(t)
+	lookup.registrations["100"] = service.PeerRegistration{
+		Guid: claimGuid(0x47), Id: "100", Uuid: claimHexUuid(1),
+	}
+	if err := db.Migrator().DropTable(&model.AuditFile{}); err != nil {
+		t.Fatalf("drop audit file table: %v", err)
+	}
+	body := auditJSON(t, auditFilePayload("100", claimBase64Uuid(1), "file-nonce", ""))
+	recorder := callPeerClaimHandler(t, (&Audit{}).AuditFile, body)
 	if recorder.Code != http.StatusInternalServerError || recorder.Body.String() != "" {
 		t.Fatalf("response = %d %q, want empty 500", recorder.Code, recorder.Body.String())
 	}

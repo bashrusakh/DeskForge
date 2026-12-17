@@ -1,6 +1,8 @@
 ﻿package admin
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
@@ -58,7 +60,9 @@ func (a *Audit) ConnList(c *gin.Context) {
 			tx.Where("from_peer like ?", "%"+query.FromPeer+"%")
 		}
 		if query.Guid != "" {
-			tx.Where("registration_guid = ?", query.Guid)
+			// Stored registration GUIDs are canonical lower-case hex; match
+			// that form so a differently cased filter still selects the row.
+			tx.Where("registration_guid = ?", strings.ToLower(query.Guid))
 		}
 		if query.Source != "" {
 			tx.Where("source = ?", query.Source)
@@ -184,7 +188,9 @@ func (a *Audit) FileList(c *gin.Context) {
 			tx.Where("from_peer like ?", "%"+query.FromPeer+"%")
 		}
 		if query.Guid != "" {
-			tx.Where("registration_guid = ?", query.Guid)
+			// Stored registration GUIDs are canonical lower-case hex; match
+			// that form so a differently cased filter still selects the row.
+			tx.Where("registration_guid = ?", strings.ToLower(query.Guid))
 		}
 		if query.Source != "" {
 			tx.Where("source = ?", query.Source)

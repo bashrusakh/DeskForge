@@ -33,6 +33,7 @@ type SwitchGrantAnswer struct {
 // @Produce  json
 // @Param body body requstform.SwitchGrantForm true "Switch grant registration"
 // @Success 200 {object} SwitchGrantAnswer
+// @Failure 429 {string} string "Rate limit exceeded; Retry-After carries the wait"
 // @Router /switch-grant [post]
 func (s *SwitchGrant) Grant(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSwitchGrantBodyBytes)

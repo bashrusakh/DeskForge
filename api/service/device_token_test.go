@@ -140,6 +140,35 @@ func TestDeviceTokenCreateReturnsSecretOnceAndStoresOnlyHash(t *testing.T) {
 	}
 }
 
+// An expiry that has already passed (or is exactly now) would create an
+// immediately dead token: it is rejected before any row or audit is written.
+// A future expiry stays accepted.
+func TestDeviceTokenCreateRejectsPastExpiry(t *testing.T) {
+	db := newDeviceTokenTestDB(t)
+	base := time.Unix(1_700_000_000, 0)
+	deviceTokenNow = func() time.Time { return base }
+
+	for _, expiresAt := range []int64{base.Unix() - 1, base.Unix()} {
+		if _, _, err := AllService.DeviceTokenService.Create(
+			"deploy", []string{model.DeviceTokenScopeDevicesRead}, expiresAt, deviceTokenOperator(),
+		); !errors.Is(err, ErrDeviceTokenExpiryInvalid) {
+			t.Fatalf("expires_at %d error = %v, want ErrDeviceTokenExpiryInvalid", expiresAt, err)
+		}
+	}
+	if count := countAuditRows(t, db, &model.DeviceApiToken{}); count != 0 {
+		t.Fatalf("token rows = %d, want none for a rejected expiry", count)
+	}
+	if audits := loadDeviceTokenAudits(t, db); len(audits) != 0 {
+		t.Fatalf("audit rows = %+v, want none for a rejected expiry", audits)
+	}
+
+	if _, _, err := AllService.DeviceTokenService.Create(
+		"deploy", []string{model.DeviceTokenScopeDevicesRead}, base.Unix()+1, deviceTokenOperator(),
+	); err != nil {
+		t.Fatalf("future expiry rejected: %v", err)
+	}
+}
+
 // TestDeviceTokenOperationsNeverLogSecrets captures the service logger across
 // create, authenticate (valid and unknown) and revoke: neither the secret nor
 // the stored hash may appear.

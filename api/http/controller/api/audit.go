@@ -58,7 +58,7 @@ func failAuditRecord(c *gin.Context, err error) {
 // AuditConn
 // @Tags
 // @Summary
-// @Description Client-reported connection audit. The report is correlated with the HBBS registration for id/uuid; nonce and conn_audit_ref are optional printable ASCII references of at most 128 bytes. A stored event and an already-recorded duplicate return an empty 200 body. An unknown registration or an unreachable HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference is 400. A nonce makes a "new" event idempotent; close/update affect only the single open row matching the resolved GUID, conn_id and payload UUID (preferring a payload session id when it identifies exactly one row): no match is 404, an ambiguous match is 409, a store failure is 500.
+// @Description Client-reported connection audit. The report is correlated with the HBBS registration for id/uuid; nonce and conn_audit_ref are optional printable ASCII references of at most 128 bytes. A stored event and an already-recorded duplicate return an empty 200 body. An unknown registration or an unreachable HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference is 400. A nonce makes a "new" event idempotent; close/update affect only the single open row matching the resolved GUID, conn_id and payload UUID bytes. A non-empty payload session id is required to match that row: when no open row carries it the event is stale and answers 404, never a fallback to another row. No match is 404, an ambiguous match is 409, a store failure is 500.
 // @Accept  json
 // @Produce  json
 // @Param body body request.AuditConnForm true "Audit connection form payload"
@@ -105,7 +105,7 @@ func (a *Audit) AuditConn(c *gin.Context) {
 // AuditFile
 // @Tags
 // @Summary
-// @Description Client-reported file audit. Correlation, reference bounds, deduplication and response mapping follow /audit/conn: the row is stored under the resolved registration GUID with a client source marker and the client conn_id (part of the dedup key when non-zero). A stored event and an already-recorded duplicate return an empty 200 body; an unknown registration or unreachable HBBS returns 503; a mismatched UUID, malformed claim/reference or negative conn_id is 400.
+// @Description Client-reported file audit. Correlation, reference bounds, deduplication and response mapping follow /audit/conn: the row is stored under the resolved registration GUID with a client source marker and the client conn_id, which is always part of the dedup key (zero included). A stored event and an already-recorded duplicate return an empty 200 body; an unknown registration or unreachable HBBS returns 503; a mismatched UUID, malformed claim/reference or negative conn_id is 400.
 // @Accept  json
 // @Produce  json
 // @Param body body request.AuditFileForm true "Audit file form payload"

@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"gorm.io/gorm"
@@ -179,7 +180,9 @@ func accountRollbackVerified(id uint) bool {
 
 // RevokeUserDeviceSessions revokes only the operator's sessions associated
 // with the device row and audits the outcome. The peer row itself is read,
-// never changed.
+// never changed. A requested row that no longer exists is an error, matching
+// the not_found audit entry written for it: the API never reports success for
+// a row it did not find.
 func (ps *PeerService) RevokeUserDeviceSessions(rowId uint, operator *model.User) (int64, error) {
 	return ps.RevokeUserDeviceSessionsBatch([]uint{rowId}, operator)
 }
@@ -190,8 +193,11 @@ func (ps *PeerService) RevokeUserDeviceSessions(rowId uint, operator *model.User
 // ids are one requested row. The audit shares the deletion transaction, so a
 // failed audit write revokes nothing. A transaction error alone does not prove
 // the rollback, so the post-rollback entries are verified failures or unknown
-// outcomes. Unknown rows revoke nothing. Matching compares UUID representations
-// by bytes (normalizePeerUuid), so base64 and legacy hex device values agree.
+// outcomes. A requested row that no longer exists fails the whole batch with a
+// not-found error and rolls back the other revocations, so the API answer and
+// the audit agree instead of reporting success next to a not_found entry.
+// Matching compares UUID representations by bytes (normalizePeerUuid), so
+// base64 and legacy hex device values agree.
 func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *model.User) (int64, error) {
 	if operator == nil || operator.Id == 0 {
 		return 0, nil
@@ -203,17 +209,19 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 	userId := operator.Id
 	var revoked int64
 	// attemptedTokenIds is the rollback verification state: it is captured
-	// inside the transaction but checked after it.
+	// inside the transaction but checked after it. peerSnapshots keeps the
+	// identity read inside the transaction so a post-rollback entry can still
+	// carry the known GUID/device id instead of only the row number.
 	var attemptedTokenIds []uint
+	peerSnapshots := make(map[uint]model.Peer, len(requested))
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		var peers []model.Peer
 		if err := tx.Select("row_id", "id", "uuid", "guid").
 			Where("row_id in (?)", requested).Find(&peers).Error; err != nil {
 			return err
 		}
-		byRow := make(map[uint]model.Peer, len(peers))
 		for _, peer := range peers {
-			byRow[peer.RowId] = peer
+			peerSnapshots[peer.RowId] = peer
 		}
 		var tokens []model.UserToken
 		if err := tx.Select("id", "device_uuid").Where("user_id = ?", userId).Find(&tokens).Error; err != nil {
@@ -228,12 +236,11 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 			tokenIdsByDevice[normalized] = append(tokenIdsByDevice[normalized], token.Id)
 		}
 		for _, id := range requested {
-			peer, ok := byRow[id]
+			peer, ok := peerSnapshots[id]
 			if !ok {
-				if err := recordServerAudit(tx, peerAuditFailure(operator, model.ServerAuditActionMySessionRevoke, id, ServerAuditReasonNotFound)); err != nil {
-					return err
-				}
-				continue
+				// The row vanished; the whole batch fails so no success
+				// answer is returned next to a not_found audit entry.
+				return fmt.Errorf("%w: peer row %d", gorm.ErrRecordNotFound, id)
 			}
 			var ids []uint
 			if normalized, err := normalizePeerUuid(peer.Uuid); err == nil && normalized != "" {
@@ -264,7 +271,11 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 	reason := serverAuditFailureReason(outcome.closureErr)
 	rollbackVerified := tokenRollbackVerified(attemptedTokenIds)
 	for _, id := range requested {
-		entry := serverAuditFailedEntry(peerAuditRequested(operator, model.ServerAuditActionMySessionRevoke, id), outcome, reason, rollbackVerified)
+		entry := peerAuditRequested(operator, model.ServerAuditActionMySessionRevoke, id)
+		if peer, ok := peerSnapshots[id]; ok {
+			entry = peerAuditEntry(operator, model.ServerAuditActionMySessionRevoke, &peer)
+		}
+		entry = serverAuditFailedEntry(entry, outcome, reason, rollbackVerified)
 		recordServerAuditBestEffort(entry)
 	}
 	return 0, outcome.txErr

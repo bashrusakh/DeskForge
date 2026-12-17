@@ -66,6 +66,34 @@ func TestPreLoginReportLimiterRejectsWithRetryAfterAndNoHandler(t *testing.T) {
 	}
 }
 
+// The switch-grant class has its own fail-closed budget: a limited request
+// answers 429 with Retry-After and never reaches the handler (and therefore
+// never performs its HBBS lookup).
+func TestPreLoginReportLimiterSwitchGrantClassFailsClosed(t *testing.T) {
+	withReportLimiter(t, utils.ReportLimiterConfig{
+		HeartbeatRatePerMinute:   1 << 20,
+		ReportRatePerMinute:      1 << 20,
+		SwitchGrantRatePerMinute: 1,
+		MaxKeysPerClass:          4,
+	})
+	calls := 0
+	engine := newReportEngine(t, nil, utils.LimiterClassSwitchGrant, func(c *gin.Context) {
+		calls++
+		c.Status(http.StatusOK)
+	})
+	if got := serveReport(engine, "203.0.113.9:1000", "").Code; got != http.StatusOK {
+		t.Fatalf("first status = %d, want 200", got)
+	}
+	recorder := serveReport(engine, "203.0.113.9:1000", "")
+	if recorder.Code != http.StatusTooManyRequests || recorder.Header().Get("Retry-After") == "" {
+		t.Fatalf("second status = %d retry-after %q, want 429 with Retry-After",
+			recorder.Code, recorder.Header().Get("Retry-After"))
+	}
+	if calls != 1 {
+		t.Fatalf("handler ran %d times, want 1 (limited request must not reach it)", calls)
+	}
+}
+
 func TestPreLoginReportLimiterIgnoresForwardedForWithoutTrustedProxy(t *testing.T) {
 	withReportLimiter(t, utils.ReportLimiterConfig{HeartbeatRatePerMinute: 1, ReportRatePerMinute: 1, MaxKeysPerClass: 4})
 	engine := newReportEngine(t, nil, utils.LimiterClassReport, func(c *gin.Context) { c.Status(http.StatusOK) })

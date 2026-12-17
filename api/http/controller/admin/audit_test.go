@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -79,7 +80,9 @@ func TestAuditConnListFiltersByGuidAndSource(t *testing.T) {
 	}{
 		{query: "", want: 4},
 		{query: "?guid=" + firstGuid, want: 2},
+		{query: "?guid=" + strings.ToUpper(firstGuid), want: 2},
 		{query: "?guid=" + firstGuid + "&source=client", want: 1},
+		{query: "?guid=" + strings.ToUpper(firstGuid) + "&source=client", want: 1},
 		{query: "?source=client", want: 2},
 		{query: "?guid=" + secondGuid + "&source=legacy", want: 0},
 	} {
@@ -120,7 +123,7 @@ func TestAuditFileListFiltersByGuidAndSource(t *testing.T) {
 			t.Fatalf("seed audit file: %v", err)
 		}
 	}
-	recorder := callAdminAuditList(t, (&Audit{}).FileList, "/api/admin/audit_file/list?guid="+guid+"&source=client")
+	recorder := callAdminAuditList(t, (&Audit{}).FileList, "/api/admin/audit_file/list?guid="+strings.ToUpper(guid)+"&source=client")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}

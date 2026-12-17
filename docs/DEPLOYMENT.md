@@ -626,17 +626,23 @@ during upgrades.
   which disables banning, but captcha still applies to all of them at 3
   attempts). Invalid entries stop the API at startup. Standalone HTTPS
   terminates TLS in the API and ignores the setting.
-- `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` (default `1200`) and
-  `RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE` (default `300`): per-client-IP
+- `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` (default `1200`),
+  `RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE` (default `300`) and
+  `RUSTDESK_API_APP_SWITCH_GRANT_RATE_PER_MINUTE` (default `60`): per-client-IP
   token-bucket budgets for the unauthenticated report endpoints
-  (`/api/heartbeat`; `/api/sysinfo`, `/api/audit/conn`, `/api/audit/file`).
+  (`/api/heartbeat`; `/api/sysinfo`, `/api/audit/conn`, `/api/audit/file`;
+  `/api/switch-grant`).
   Exceeding a budget answers HTTP 429 with `Retry-After` before any HBBS lookup
-  or database write. The classes are independent, so heartbeat traffic cannot
-  exhaust the sysinfo/audit budget. A configured `0` or negative value selects
+  or database write, so a limited switch-grant never reaches its loopback HBBS
+  registration read. The classes are independent, so heartbeat traffic cannot
+  exhaust the sysinfo/audit or switch-grant budget. A configured `0` or
+  negative value selects
   the default; it does not disable the limiter. At the defaults, 1200
   heartbeat/min covers about 300 idle or 60 active devices per IP (roughly 4 or
-  20 heartbeats/min each), and 300 report/min covers the far rarer
-  sysinfo/audit reports; raise both for larger shared NATs. Each class tracks at
+  20 heartbeats/min each), 300 report/min covers the far rarer
+  sysinfo/audit reports, and 60 switch-grant/min covers many devices behind one
+  NAT because a grant is registered only when a switch session starts; raise
+  them for larger shared NATs. Each class tracks at
   most 10000 IPs. While full, active entries are kept and new IPs are denied
   until idle entries are reclaimed, so a sustained flood can answer 429 to
   legitimate new IPs: that is an availability limit, not an authentication

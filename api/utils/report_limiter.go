@@ -15,6 +15,10 @@ const (
 	// LimiterClassReport covers the unauthenticated POST /api/sysinfo,
 	// /api/audit/conn and /api/audit/file reports.
 	LimiterClassReport LimiterClass = "report"
+	// LimiterClassSwitchGrant covers the unauthenticated POST
+	// /api/switch-grant registration, which performs a loopback HBBS lookup
+	// before it can verify the signature.
+	LimiterClassSwitchGrant LimiterClass = "switch_grant"
 )
 
 const (
@@ -29,6 +33,11 @@ const (
 	// reports are far rarer than heartbeats; a separate, lower budget keeps a
 	// heartbeat flood from starving them while still covering a large NAT.
 	DefaultReportRatePerMinute = 300
+	// DefaultSwitchGrantRatePerMinute is the per-IP switch-grant budget. One
+	// device registers a grant only when it starts a switch session, so a
+	// modest budget covers a large NAT while bounding the HBBS lookups a
+	// source address can trigger.
+	DefaultSwitchGrantRatePerMinute = 60
 	// DefaultReportLimiterMaxKeys hard-caps tracked IPs per class, so the map
 	// cannot grow with the source-address cardinality of a flood.
 	DefaultReportLimiterMaxKeys = 10000
@@ -185,22 +194,24 @@ func (l *TokenBucketLimiter) TrackedKeys() int {
 	return len(l.buckets)
 }
 
-// ReportLimiterConfig configures the two independent pre-login budgets.
+// ReportLimiterConfig configures the independent pre-login budgets.
 // Non-positive rates select the documented defaults.
 type ReportLimiterConfig struct {
-	HeartbeatRatePerMinute int
-	ReportRatePerMinute    int
-	MaxKeysPerClass        int
-	Window                 time.Duration
-	Now                    func() time.Time
+	HeartbeatRatePerMinute   int
+	ReportRatePerMinute      int
+	SwitchGrantRatePerMinute int
+	MaxKeysPerClass          int
+	Window                   time.Duration
+	Now                      func() time.Time
 }
 
-// ReportLimiter keeps the heartbeat and sysinfo/audit budgets independent so
-// one class cannot starve the other.
+// ReportLimiter keeps the heartbeat, sysinfo/audit and switch-grant budgets
+// independent so one class cannot starve another.
 type ReportLimiter struct {
-	window    time.Duration
-	heartbeat *TokenBucketLimiter
-	report    *TokenBucketLimiter
+	window      time.Duration
+	heartbeat   *TokenBucketLimiter
+	report      *TokenBucketLimiter
+	switchGrant *TokenBucketLimiter
 }
 
 func NewReportLimiter(cfg ReportLimiterConfig) *ReportLimiter {
@@ -215,6 +226,10 @@ func NewReportLimiter(cfg ReportLimiterConfig) *ReportLimiter {
 	if report <= 0 {
 		report = DefaultReportRatePerMinute
 	}
+	switchGrant := cfg.SwitchGrantRatePerMinute
+	if switchGrant <= 0 {
+		switchGrant = DefaultSwitchGrantRatePerMinute
+	}
 	newClass := func(rate int) *TokenBucketLimiter {
 		return NewTokenBucketLimiter(TokenBucketLimiterConfig{
 			RatePerWindow: rate,
@@ -224,9 +239,10 @@ func NewReportLimiter(cfg ReportLimiterConfig) *ReportLimiter {
 		})
 	}
 	return &ReportLimiter{
-		window:    cfg.Window,
-		heartbeat: newClass(heartbeat),
-		report:    newClass(report),
+		window:      cfg.Window,
+		heartbeat:   newClass(heartbeat),
+		report:      newClass(report),
+		switchGrant: newClass(switchGrant),
 	}
 }
 
@@ -237,6 +253,8 @@ func (l *ReportLimiter) Allow(class LimiterClass, ip string) (bool, time.Duratio
 		return l.heartbeat.Allow(ip)
 	case LimiterClassReport:
 		return l.report.Allow(ip)
+	case LimiterClassSwitchGrant:
+		return l.switchGrant.Allow(ip)
 	default:
 		return false, l.window
 	}
@@ -249,6 +267,8 @@ func (l *ReportLimiter) TrackedKeys(class LimiterClass) int {
 		return l.heartbeat.TrackedKeys()
 	case LimiterClassReport:
 		return l.report.TrackedKeys()
+	case LimiterClassSwitchGrant:
+		return l.switchGrant.TrackedKeys()
 	default:
 		return 0
 	}

@@ -572,7 +572,8 @@ func TestPeerBatchDeleteDevicesRollsBackWhenAuditFails(t *testing.T) {
 
 func TestMySessionRevokeRollsBackWhenAuditFails(t *testing.T) {
 	db := newServerAuditTestDB(t)
-	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(91)}
+	guid := projectionGuid(0xe2)
+	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(91), Guid: &guid}
 	mustCreatePeer(t, db, peer)
 	createTestToken(t, db, 1, "token-a", peer.Uuid)
 	mutationRan := traceMutationBeforeAudit(t, db, "user_tokens")
@@ -590,6 +591,10 @@ func TestMySessionRevokeRollsBackWhenAuditFails(t *testing.T) {
 	if len(rows) != 1 || rows[0].Result != model.ServerAuditResultFailure ||
 		!strings.Contains(rows[0].Context, "reason="+ServerAuditReasonAuditFailed) {
 		t.Fatalf("post-rollback entries = %+v, want one verified audit_failed failure", rows)
+	}
+	// The post-rollback entry keeps the identity read before the rollback.
+	if rows[0].ObjectGuid == nil || *rows[0].ObjectGuid != guid || rows[0].ObjectId != peer.Id {
+		t.Fatalf("post-rollback entry lost the known identity: %+v", rows[0])
 	}
 }
 

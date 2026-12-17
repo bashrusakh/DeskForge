@@ -208,7 +208,12 @@ unusable key, bad signature or malformed field), or
 than 300 s from the server clock; the client retries once with the new time.
 An accepted verifier is kept in memory for 10 minutes (bounded to 4096
 entries, purged on access) together with its registration GUID; nothing is
-persisted and neither the signature nor the verifier is logged.
+persisted and neither the signature nor the verifier is logged. Because the
+route is public and resolves `id` through a loopback HBBS lookup before it can
+verify the signature, it runs under its own bounded per-IP token bucket
+(`RUSTDESK_API_APP_SWITCH_GRANT_RATE_PER_MINUTE`, default 60/min): a limited
+request answers HTTP 429 with `Retry-After` and never reaches the lookup or the
+handler.
 
 Admission can use the grant only through `AccessPolicy.SwitchBypass`: with the
 flag off (the default) a presented switch code changes nothing. With it on, a
@@ -387,18 +392,22 @@ projection row before a later store failure).
 `nonce` and `conn_audit_ref` are optional printable ASCII references of at most
 128 bytes each; NUL, control characters and non-ASCII bytes are rejected with
 400. A non-empty `nonce` gives a `new` connection event (or a file event) a unique
-dedup key (`<guid>:<conn_id>:<nonce>` for connections; `<guid>:<conn_id>:<nonce>`
-for files, or `<guid>:<nonce>` when the client sent no `conn_id`), so a retry
+dedup key `<guid>:<conn_id>:<nonce>` (the connection id is always part of the
+key, `0` included, so a nonce that itself contains `:` cannot collide with a
+different connection), so a retry
 inserts once and is an idempotent success. Without a nonce there is no dedup key
 and a retry can insert another row.
 
 `close` and update events match only open rows (`close_time = 0`) with the same
-registration GUID, `conn_id` and payload UUID. When the payload carries a
-session id, a single open row matching it is preferred; otherwise exactly one
+registration GUID and `conn_id`, comparing the payload UUID by decoded bytes so
+a different client representation of the same UUID still matches. When the
+payload carries a session id, only rows carrying it are candidates: no such row
+is 404 and never falls back to a different row. Without a session id exactly one
 candidate is required. No candidate is 404; an ambiguous match is a logged
-no-op answered with 409. A closed row whose `conn_id` was reused is never
-rewritten. Rows with a NULL GUID (created before schema 290) are never matched,
-so no GUID is attributed retroactively.
+no-op answered with 409. A guarded update that loses to a concurrent close is
+also 404, never a confirmed success. A closed row whose `conn_id` was reused is
+never rewritten. Rows with a NULL GUID (created before schema 290) are never
+matched, so no GUID is attributed retroactively.
 
 These rows are untrusted historical client claims, not verified session facts:
 `source=client` marks the reporter. The admin audit lists are the only

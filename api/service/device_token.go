@@ -33,7 +33,8 @@ var (
 	ErrDeviceTokenNameInvalid = errors.New("device token: invalid name")
 	// ErrDeviceTokenScopeInvalid rejects an empty or unknown scope set.
 	ErrDeviceTokenScopeInvalid = errors.New("device token: invalid scopes")
-	// ErrDeviceTokenExpiryInvalid rejects a negative expiry.
+	// ErrDeviceTokenExpiryInvalid rejects a negative expiry or one that has
+	// already passed (an immediately dead token).
 	ErrDeviceTokenExpiryInvalid = errors.New("device token: invalid expiry")
 	// ErrDeviceTokenNotFound rejects a revocation of an unknown row.
 	ErrDeviceTokenNotFound = errors.New("device token: not found")
@@ -88,7 +89,9 @@ func (ds *DeviceTokenService) Create(name string, scopes []string, expiresAt int
 	if !ok {
 		return nil, "", ErrDeviceTokenScopeInvalid
 	}
-	if expiresAt < 0 {
+	if expiresAt < 0 || (expiresAt > 0 && expiresAt <= deviceTokenNow().Unix()) {
+		// An expiry that already passed (or is exactly now) would create an
+		// immediately dead credential; reject it instead of storing it.
 		return nil, "", ErrDeviceTokenExpiryInvalid
 	}
 	secret, hash, err := newDeviceTokenSecret()

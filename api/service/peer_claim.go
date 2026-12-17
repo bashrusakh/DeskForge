@@ -171,8 +171,10 @@ func findPeerProjectionByGuid(db *gorm.DB, guid string) (model.Peer, bool, error
 
 // createPeerProjectionRow inserts the minimal projection row for a registration
 // and treats a lost unique-GUID race as a read. The row carries the
-// registration's status marker and the instant of this HBBS read, so a claimed
-// device starts with a confirmed status projection rather than unknown. The insert is attempted in its
+// registration's status marker, its HBBS presence facts (online and last seen,
+// exactly as the projection sync stores them) and the instant of this HBBS
+// read, so a claimed device starts with a confirmed status projection rather
+// than unknown. The insert is attempted in its
 // own short transaction and, if it fails, the row is re-read in a fresh session
 // outside that transaction.
 //
@@ -192,6 +194,8 @@ func createPeerProjectionRow(db *gorm.DB, registration PeerRegistration, normali
 		Guid:            &guid,
 		MatchState:      model.PeerMatchStateMatched,
 		AssignmentState: model.PeerAssignmentStateNone,
+		HbbsOnline:      registration.Online,
+		LastHbbsSeen:    registration.LastSeen,
 		HbbsStatus:      &status,
 		HbbsStatusAt:    time.Now().Unix(),
 	}

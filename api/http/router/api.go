@@ -52,7 +52,10 @@ func ApiInit(g *gin.Engine) {
 	{
 		sg := &api.SwitchGrant{}
 		//[method:POST] [uri:/api/switch-grant]
-		frg.POST("/switch-grant", sg.Grant)
+		// The unauthenticated registration triggers a loopback HBBS lookup, so
+		// the bounded per-IP budget runs first: a limited request answers 429
+		// and never reaches the handler.
+		frg.POST("/switch-grant", middleware.PreLoginReportLimiter(utils.LimiterClassSwitchGrant), sg.Grant)
 	}
 
 	if global.Config.App.WebClient == 1 {

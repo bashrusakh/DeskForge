@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nicksnyder/go-i18n/v2/i18n"
+	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -37,12 +39,21 @@ func newMyPeerTest(t *testing.T) (*gorm.DB, *model.User) {
 	}
 	previousDB, previousServices := service.DB, service.AllService
 	previousGlobalDB := global.DB
+	previousLocalizer := global.Localizer
 	service.DB = db
 	global.DB = db
 	service.AllService = &service.Service{UserService: &service.UserService{}, PeerService: &service.PeerService{}}
+	bundle := i18n.NewBundle(language.English)
+	if err := bundle.AddMessages(language.English,
+		&i18n.Message{ID: "OperationFailed", Other: "Operation failed"},
+	); err != nil {
+		t.Fatalf("add messages: %v", err)
+	}
+	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
 	t.Cleanup(func() {
 		service.DB, service.AllService = previousDB, previousServices
 		global.DB = previousGlobalDB
+		global.Localizer = previousLocalizer
 	})
 	return db, &model.User{IdModel: model.IdModel{Id: 1}, Username: "caller"}
 }
@@ -139,6 +150,26 @@ func TestMyPeerDeleteRevokesOnlyOwnDeviceSessions(t *testing.T) {
 	}
 }
 
+// TestMyPeerDeleteMissingRowIsErrorEnvelope pins the API/audit agreement: a
+// requested row that no longer exists is audited as failure/not_found inside
+// the transaction, so the endpoint must answer an error envelope, not success.
+func TestMyPeerDeleteMissingRowIsErrorEnvelope(t *testing.T) {
+	db, caller := newMyPeerTest(t)
+	code, revoked := callMyPeerAction(t, caller, (&Peer{}).Delete, `{"row_id":9999}`)
+	if code == 0 || revoked != 0 {
+		t.Fatalf("missing row delete = code %d revoked %d; want an error envelope", code, revoked)
+	}
+	var rows []model.ServerAudit
+	if err := db.Order("id asc").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Action != model.ServerAuditActionMySessionRevoke ||
+		rows[0].Result != model.ServerAuditResultFailure ||
+		!strings.Contains(rows[0].Context, "reason=not_found") {
+		t.Fatalf("audit rows = %+v, want one failure/not_found entry", rows)
+	}
+}
+
 // TestMyPeerListShowsOnlyMatchedCatalogRows pins the catalog scope on the
 // legacy personal list: a quarantined or unreconciled row that retained a
 // user_id is not a device. Presence classification is not part of this test.
@@ -180,7 +211,11 @@ func TestMyPeerListShowsOnlyMatchedCatalogRows(t *testing.T) {
 	}
 }
 
-func TestMyPeerBatchDeleteAggregatesAndToleratesUnknownRows(t *testing.T) {
+// TestMyPeerBatchDeleteMissingRowFailsWholeBatch pins the API/audit agreement
+// for the batch route too: a requested row that no longer exists is a
+// not_found failure, so the endpoint answers an error envelope and the whole
+// batch is rolled back instead of silently revoking the other rows.
+func TestMyPeerBatchDeleteMissingRowFailsWholeBatch(t *testing.T) {
 	db, caller := newMyPeerTest(t)
 	first := &model.Peer{Id: "device-1", Uuid: deviceUuidBase64(3), UserId: caller.Id}
 	second := &model.Peer{Id: "device-2", Uuid: deviceUuidBase64(4), UserId: caller.Id}
@@ -196,12 +231,12 @@ func TestMyPeerBatchDeleteAggregatesAndToleratesUnknownRows(t *testing.T) {
 
 	code, revoked := callMyPeerAction(t, caller, (&Peer{}).BatchDelete,
 		fmt.Sprintf(`{"row_ids":[%d,9999,%d]}`, first.RowId, second.RowId))
-	if code != 0 || revoked != 2 {
-		t.Fatalf("batch delete = code %d revoked %d; want 0, 2", code, revoked)
+	if code == 0 || revoked != 0 {
+		t.Fatalf("batch delete = code %d revoked %d; want an error envelope", code, revoked)
 	}
-	want := []string{"own-unrelated", "other-user-first"}
+	want := []string{"own-first", "own-second", "own-unrelated", "other-user-first"}
 	if got := remainingMyPeerTokens(t, db); !reflect.DeepEqual(got, want) {
-		t.Fatalf("remaining tokens = %v, want %v", got, want)
+		t.Fatalf("remaining tokens = %v, want the rolled-back %v", got, want)
 	}
 	for _, peer := range []*model.Peer{first, second} {
 		var saved model.Peer

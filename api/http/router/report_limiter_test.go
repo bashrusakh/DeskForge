@@ -21,13 +21,15 @@ import (
 )
 
 // reportLimitedRoutes is the complete set of routes allowed to consume the
-// pre-login report budgets: /api/heartbeat uses the heartbeat class, the other
-// three use the report class.
+// pre-login report budgets: /api/heartbeat uses the heartbeat class, the three
+// audit/sysinfo routes use the report class and /api/switch-grant uses its own
+// switch-grant class.
 var reportLimitedRoutes = map[string]bool{
-	"POST /api/heartbeat":  true,
-	"POST /api/sysinfo":    true,
-	"POST /api/audit/conn": true,
-	"POST /api/audit/file": true,
+	"POST /api/heartbeat":    true,
+	"POST /api/sysinfo":      true,
+	"POST /api/audit/conn":   true,
+	"POST /api/audit/file":   true,
+	"POST /api/switch-grant": true,
 }
 
 // concreteRoutePath turns a registered route pattern into a request path.
@@ -98,9 +100,10 @@ func TestReportLimiterIsWiredToExactlyThePreLoginReportRoutes(t *testing.T) {
 	for _, route := range engine.Routes() {
 		// A fresh budget per route isolates each observation.
 		global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
-			HeartbeatRatePerMinute: 1,
-			ReportRatePerMinute:    1,
-			MaxKeysPerClass:        100,
+			HeartbeatRatePerMinute:   1,
+			ReportRatePerMinute:      1,
+			SwitchGrantRatePerMinute: 1,
+			MaxKeysPerClass:          100,
 		})
 		path := concreteRoutePath(route.Path)
 		first := serveRoute(engine, route.Method, path)

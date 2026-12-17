@@ -28,9 +28,11 @@ type App struct {
 	BanThreshold     int           `mapstructure:"ban-threshold"`
 	// Pre-login report budgets per client IP, in requests per minute. Each
 	// class has its own token bucket; non-positive values select the
-	// documented defaults in utils (heartbeat 1200, sysinfo/audit 300).
-	HeartbeatRatePerMinute int `mapstructure:"heartbeat-rate-per-minute"`
-	ReportRatePerMinute    int `mapstructure:"report-rate-per-minute"`
+	// documented defaults in utils (heartbeat 1200, sysinfo/audit 300,
+	// switch-grant 60).
+	HeartbeatRatePerMinute   int `mapstructure:"heartbeat-rate-per-minute"`
+	ReportRatePerMinute      int `mapstructure:"report-rate-per-minute"`
+	SwitchGrantRatePerMinute int `mapstructure:"switch-grant-rate-per-minute"`
 	// DownloadKeyTTL — время жизни capability-ссылки на скачивание билда
 	// <=0 => дефолт 7 дней (см. CustomBuild.Create).
 	DownloadKeyTTL time.Duration `mapstructure:"download-key-ttl"`

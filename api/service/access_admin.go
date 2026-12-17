@@ -22,6 +22,10 @@ var (
 	// ErrAccessPolicyModeInvalid rejects an unassigned mode outside the
 	// stored vocabulary.
 	ErrAccessPolicyModeInvalid = errors.New("access policy: invalid unassigned mode")
+	// ErrAccessPolicyUpdateConflict means a concurrent writer kept changing
+	// the singleton policy between the read and the guarded update, so this
+	// request applied nothing (and wrote no audit entry).
+	ErrAccessPolicyUpdateConflict = errors.New("access policy: concurrent update conflict")
 	// ErrAccessUserGroupRuleExists rejects a duplicate directional rule.
 	ErrAccessUserGroupRuleExists = errors.New("access user group rule: already exists")
 	// ErrAccessDeviceGroupGrantExists rejects a duplicate grant triple.
@@ -139,39 +143,61 @@ func (as *AccessService) UpdateUnassigned(mode string, operator *model.User) err
 	return as.UpdatePolicy(mode, nil, operator)
 }
 
+// accessPolicyUpdateAttempts bounds the read-check-write retries of one policy
+// update when a concurrent writer changes the singleton in between.
+const accessPolicyUpdateAttempts = 3
+
 // UpdatePolicy sets the unassigned mode and, when requireDeployment is not
 // nil, the device deployment gate. One access_policy_update audit entry is
 // recorded in the same transaction with the old->new context of every changed
 // field. SwitchBypass is never written. A request storing the current values is
 // an idempotent success without a second audit entry.
+//
+// The read-modify-write is guarded, not blind: the UPDATE repeats the exact
+// values the decision was based on, so a concurrent update cannot make this
+// request audit a transition from a stale old value. A lost guard re-reads and
+// re-checks; if the requested state is already stored (the winner's own audit
+// entry records it) this request succeeds without a second entry, otherwise it
+// retries with the current values and finally reports
+// ErrAccessPolicyUpdateConflict.
 func (as *AccessService) UpdatePolicy(mode string, requireDeployment *bool, operator *model.User) error {
 	if !model.AccessUnassignedModeValid(mode) {
 		return ErrAccessPolicyModeInvalid
 	}
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		var policy model.AccessPolicy
-		found := true
-		err := tx.Where("id = ?", model.AccessPolicyID).First(&policy).Error
-		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			found = false
-		case err != nil:
-			return err
-		}
-		nextRequire := policy.RequireDeployment
-		if requireDeployment != nil {
-			nextRequire = *requireDeployment
-		}
-		if found && policy.Unassigned == mode && policy.RequireDeployment == nextRequire {
-			return nil
-		}
-		if !found {
-			if err := tx.Create(&model.AccessPolicy{
-				Id: model.AccessPolicyID, Unassigned: mode, RequireDeployment: nextRequire,
-			}).Error; err != nil {
+		for attempt := 0; attempt < accessPolicyUpdateAttempts; attempt++ {
+			var policy model.AccessPolicy
+			found := true
+			err := tx.Where("id = ?", model.AccessPolicyID).First(&policy).Error
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				found = false
+			case err != nil:
 				return err
 			}
-		} else {
+			nextRequire := policy.RequireDeployment
+			if requireDeployment != nil {
+				nextRequire = *requireDeployment
+			}
+			if found && policy.Unassigned == mode && policy.RequireDeployment == nextRequire {
+				return nil
+			}
+			if !found {
+				err := tx.Create(&model.AccessPolicy{
+					Id: model.AccessPolicyID, Unassigned: mode, RequireDeployment: nextRequire,
+				}).Error
+				if err != nil {
+					if isDuplicateKeyError(err) {
+						// Another writer created the singleton first; re-read
+						// and re-check instead of reporting its value as ours.
+						continue
+					}
+					return err
+				}
+				return recordServerAudit(tx, accessPolicyAuditEntry(
+					operator, "", mode, false, nextRequire,
+				))
+			}
 			updates := map[string]any{}
 			if policy.Unassigned != mode {
 				updates["unassigned"] = mode
@@ -179,20 +205,34 @@ func (as *AccessService) UpdatePolicy(mode string, requireDeployment *bool, oper
 			if policy.RequireDeployment != nextRequire {
 				updates["require_deployment"] = nextRequire
 			}
-			if len(updates) > 0 {
-				if err := tx.Model(&model.AccessPolicy{}).
-					Where("id = ?", model.AccessPolicyID).
-					Updates(updates).Error; err != nil {
-					return err
-				}
+			if len(updates) == 0 {
+				return nil
 			}
+			res := tx.Model(&model.AccessPolicy{}).
+				Where(
+					"id = ? AND unassigned = ? AND require_deployment = ?",
+					model.AccessPolicyID, policy.Unassigned, policy.RequireDeployment,
+				).
+				Updates(updates)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				// A concurrent update won between our read and this write.
+				// Re-check on the next attempt: never audit from the stale row.
+				continue
+			}
+			return recordServerAudit(tx, accessPolicyAuditEntry(
+				operator, policy.Unassigned, mode, policy.RequireDeployment, nextRequire,
+			))
 		}
-		return recordServerAudit(tx, accessPolicyAuditEntry(
-			operator, policy.Unassigned, mode, policy.RequireDeployment, nextRequire,
-		))
+		return ErrAccessPolicyUpdateConflict
 	})
 	if outcome.txErr == nil {
 		return nil
+	}
+	if outcome.closureRan && !outcome.commitUnconfirmed() && accessMutationRejected(outcome.closureErr) {
+		return outcome.closureErr
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
@@ -230,6 +270,7 @@ func accessPolicyAuditEntry(operator *model.User, previous, mode string, previou
 func accessMutationRejected(err error) bool {
 	return errors.Is(err, gorm.ErrRecordNotFound) ||
 		errors.Is(err, ErrAccessPolicyModeInvalid) ||
+		errors.Is(err, ErrAccessPolicyUpdateConflict) ||
 		errors.Is(err, ErrAccessUserGroupRuleExists) ||
 		errors.Is(err, ErrAccessDeviceGroupGrantExists) ||
 		errors.Is(err, ErrAccessGranteeTypeInvalid)

@@ -15,10 +15,10 @@ import (
 // the router middleware.
 type Device struct{}
 
-// maxDeviceCliBodyBytes bounds the authenticated CLI assignment body before it
+// maxDeviceBodyBytes bounds an authenticated device-management body before it
 // is bound. The supported fields are small; 64 KiB matches the client report
 // endpoints and still allows a client to send many unimplemented parameters.
-const maxDeviceCliBodyBytes int64 = 64 << 10
+const maxDeviceBodyBytes int64 = 64 << 10
 
 // Cli
 // @Tags Device
@@ -38,7 +38,7 @@ func (d *Device) Cli(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxDeviceCliBodyBytes)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxDeviceBodyBytes)
 	f := &requstform.DeviceCliForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		c.String(http.StatusOK, "error: invalid request\n")
@@ -76,6 +76,7 @@ func (d *Device) Deploy(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxDeviceBodyBytes)
 	f := &requstform.DeviceDeployForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		c.JSON(http.StatusOK, model.DeviceDeployAnswer{Result: string(service.DeviceDeployResultInvalidInput)})

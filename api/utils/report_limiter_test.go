@@ -81,10 +81,11 @@ func TestTokenBucketLimiterRefillsAfterWindow(t *testing.T) {
 func TestReportLimiterClassesAreIndependent(t *testing.T) {
 	clock := newFakeClock()
 	l := NewReportLimiter(ReportLimiterConfig{
-		HeartbeatRatePerMinute: 2,
-		ReportRatePerMinute:    2,
-		MaxKeysPerClass:        4,
-		Now:                    clock.Now,
+		HeartbeatRatePerMinute:   2,
+		ReportRatePerMinute:      2,
+		SwitchGrantRatePerMinute: 2,
+		MaxKeysPerClass:          4,
+		Now:                      clock.Now,
 	})
 	for i := 0; i < 2; i++ {
 		if ok, _ := l.Allow(LimiterClassHeartbeat, "192.0.2.1"); !ok {
@@ -101,6 +102,14 @@ func TestReportLimiterClassesAreIndependent(t *testing.T) {
 	}
 	if ok, _ := l.Allow(LimiterClassReport, "192.0.2.1"); ok {
 		t.Fatal("report above budget allowed")
+	}
+	for i := 0; i < 2; i++ {
+		if ok, _ := l.Allow(LimiterClassSwitchGrant, "192.0.2.1"); !ok {
+			t.Fatal("switch grant denied by another class")
+		}
+	}
+	if ok, _ := l.Allow(LimiterClassSwitchGrant, "192.0.2.1"); ok {
+		t.Fatal("switch grant above budget allowed")
 	}
 	if ok, _ := l.Allow(LimiterClass("unknown"), "192.0.2.1"); ok {
 		t.Fatal("unknown class allowed")

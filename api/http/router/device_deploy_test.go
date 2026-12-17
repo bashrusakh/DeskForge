@@ -183,6 +183,14 @@ func TestDeviceDeployRouteCredentialClass(t *testing.T) {
 	if _, result, _ := call("Authorization", "Bearer "+writeSecret, `{"id":`); result != string(service.DeviceDeployResultInvalidInput) {
 		t.Fatalf("malformed body result = %q, want INVALID_INPUT", result)
 	}
+	// The body is bounded to 64 KiB like the CLI route: a larger well-formed
+	// body (valid fields plus a large ignored field) is rejected at binding
+	// instead of being read and deployed.
+	oversized := `{"id":"peer-1","uuid":"` + deployTestUuid(1) + `","pk":"` + deployTestPk(1) +
+		`","padding":"` + strings.Repeat("a", 64<<10) + `"}`
+	if _, result, _ := call("Authorization", "Bearer "+writeSecret, oversized); result != string(service.DeviceDeployResultInvalidInput) {
+		t.Fatalf("oversized body result = %q, want INVALID_INPUT", result)
+	}
 
 	// Gate on: a matching new deployment is stored and OK, and a second
 	// identity for the same id is ID_TAKEN.
