@@ -130,7 +130,14 @@ def capture(page, label, revision, output, report):
         const policyTitle = policy?.querySelector('.card-title'), policyInput = policy?.querySelector('.el-input')
         const blocked = document.querySelector('.command-list-grid .command-panel')
         const blockedTitle = blocked?.querySelector('.card-title'), blockedRefresh = blocked?.querySelector('button')
-        const table = document.querySelector('.command-panel .data-table'), usage = table?.closest('.command-panel')
+        const visible = el => !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0
+        const usageViews = document.querySelector('.usage-views')
+        const legacyTable = document.querySelector('.command-panel .data-table')
+        const usage = usageViews ? usageViews.closest('.command-panel') : legacyTable?.closest('.command-panel')
+        const table = usage?.querySelector('.data-table')
+        const records = usage?.querySelector('.usage-records') || usage?.querySelector('.usage-record-view')
+        const presentation = !usage ? null : visible(records) ? 'records' : visible(table) ? 'table' : null
+        const presentationElement = presentation === 'records' ? records : presentation === 'table' ? table : null
         const width = el => { const w = el?.getBoundingClientRect().width || 0; return w > 0 ? w : null }
         const gap = (from, to) => width(from) && width(to) ? to.getBoundingClientRect().x - from.getBoundingClientRect().x : null
         const actionGap = width(blockedTitle) && width(blockedRefresh) ? blockedRefresh.getBoundingClientRect().x - blockedTitle.getBoundingClientRect().right : null
@@ -152,7 +159,10 @@ def capture(page, label, revision, output, report):
             blockedWidth: width(blocked),
             blockedActionGap: actionGap,
             usageWidth: width(usage),
-            usageTableWidth: width(table),
+            usagePresentation: presentation,
+            usagePresentationWidth: width(presentationElement),
+            usageTableWidth: visible(table) ? width(table) : null,
+            usageRecordsWidth: visible(records) ? width(records) : null,
         }
     }""")
     report.append(dict(label=label, revision=revision, **geometry))
@@ -184,7 +194,9 @@ def capture(page, label, revision, output, report):
                     f"{label}: detached IP actions {geometry}")
         if geometry["usageWidth"] is not None:
             require(geometry["usageWidth"] >= geometry["columnWidth"] - 44 and
-                    abs(geometry["usageTableWidth"] - geometry["usageWidth"]) <= 2,
+                    geometry["usagePresentation"] is not None and
+                    geometry["usagePresentationWidth"] is not None and
+                    abs(geometry["usagePresentationWidth"] - geometry["usageWidth"]) <= 2,
                     f"{label}: usage not full width of shared workspace {geometry}")
 
 
@@ -309,6 +321,8 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         expect(editor.locator(".setting-row")).to_have_count(len(visual_settings()["settings"]))
         page.wait_for_load_state("networkidle")
         if revision == "head" or editor.get_by_role("tab").count() == len(GROUPS):
+        if revision == "head":
+            expect(editor.get_by_role("tablist")).to_have_accessible_name(translate("ServerConfig"))
             expect(editor.get_by_role("tab")).to_have_count(6)
             for key in GROUPS:
                 tab = editor.get_by_role("tab", name=re.compile("^" + re.escape(translate(key))))
@@ -327,8 +341,29 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
             capture(page, label + "-config", revision, output, report)
         page.goto(prefix + "#/admin/server/cmd", wait_until="domcontentloaded")
         controls = page.locator(".server-control-page")
-        expect(controls.locator(".data-table").first).to_contain_text("192.0.2.14")
+        expect(controls.locator(".usage-views, .command-panel .data-table").first).to_contain_text("192.0.2.14")
         page.wait_for_load_state("networkidle")
+        if revision == "head":
+            expect(controls.get_by_role("tablist")).to_have_accessible_name(translate("ServerCommands"))
+            if width >= 1280:
+                header_cell = controls.locator(".usage-table-view th.el-table__cell > .cell").first
+                expect(header_cell).to_be_visible()
+                header_style = header_cell.evaluate("""el => {
+                    const cs = getComputedStyle(el)
+                    return { overflowWrap: cs.overflowWrap, wordBreak: cs.wordBreak, maxHeight: cs.maxHeight }
+                }""")
+                require(header_style == {"overflowWrap": "normal", "wordBreak": "normal", "maxHeight": "32px"},
+                        f"{label}: usage table header contract changed {header_style}")
+            else:
+                records = controls.locator(".usage-records")
+                expect(records).to_be_visible()
+                localized = [translate(key) for key in (
+                    "CommandUsageIp", "CommandUsageTime", "CommandUsageTotal",
+                    "CommandUsageHighest", "CommandUsageAvg", "CommandUsageSpeed",
+                )]
+                labels = records.locator("dt").all_inner_texts()
+                require(labels[:6] == localized,
+                        f"{label}: usage records lost localized labels {labels[:6]} != {localized}")
         capture(page, label + "-commands-simple", revision, output, report)
         if output and (width, height, lang, theme) == (1280, 800, "en", "light"):
             capture_pending_commands(page, controls, revision, output, held_commands, pending)

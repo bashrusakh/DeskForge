@@ -12,16 +12,31 @@ The static dist directory is served under /admin/ by admin_ui_browser.sh.
 import json
 import os
 import re
+from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 
 BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
+CATALOG_DIR = Path(__file__).resolve().parents[1] / "admin-ui/src/utils/i18n"
+CATALOG_FILES = {"en": "en.json", "ru": "ru.json", "zh-CN": "zh_CN.json"}
+
+
+def catalog(lang):
+    return json.loads((CATALOG_DIR / CATALOG_FILES[lang]).read_text(encoding="utf-8"))
+
+
+def translate(catalog_data, key):
+    return catalog_data[key]["One"]
 
 
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
+
+
+def require_focus_within(locator, message):
+    require(locator.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"), message)
 
 
 def authenticated_context(browser, viewport=(1280, 900)):
@@ -272,6 +287,10 @@ def product_fixture(id_server="old.example", generation="generation-1"):
             setting("rustdesk.public-api-server", "https://desk.example", True),
             setting("proxy.enable", False),
             setting("proxy.host", "http://proxy.example:3128"),
+            setting("ldap.enable", False),
+            setting("ldap.bind-password", False),
+            setting("ldap.user.filter", "(objectClass=person)"),
+            setting("ldap.user.username", "uid"),
         ],
         "generation": generation, "restart_available": True, "domain": "",
     }
@@ -464,9 +483,11 @@ def verify_refresh_stability(browser):
         content.get_by_role("tab", name="Client connection", exact=False).click()
         endpoint = content.get_by_role("textbox", name="ID server address", exact=True)
         expect(endpoint).to_have_value("old.example")
+        def during_config():
+            expect(endpoint).to_have_value("old.example")
+            require_focus_within(config, "server config refresh dropped focus outside the workspace while pending")
         verify_delayed_refresh(page, "config/product_settings", config.locator(".page-header button"),
-                               content, product_fixture("new.example"),
-                               lambda: expect(endpoint).to_have_value("old.example"))
+                               content, product_fixture("new.example"), during_config)
         expect(endpoint).to_have_value("new.example")
         expect(config.locator(".page-header button")).to_be_focused()
         require(not pageerrors, f"pageerror during refresh scenarios: {pageerrors}")
@@ -517,12 +538,40 @@ def verify_product_settings(browser):
         editor = page.locator(".product-settings")
         title = editor.get_by_role("textbox", name="Server title", exact=True)
         expect(title).to_have_value("DeskForge")
+        expect(editor.get_by_role("tablist")).to_have_accessible_name("Server Config")
+        general_panel = editor.get_by_role("tabpanel")
+        expect(general_panel.locator(".page-section__title")).to_have_count(0)
+        expect(general_panel.locator(".page-section__subtitle")).to_contain_text("Panel appearance and available features.")
+        expect(general_panel.get_by_text("General", exact=True)).to_have_count(0)
         row = editor.locator(".setting-row").filter(has=page.get_by_role("textbox", name="Server title", exact=True))
+        details = row.locator("details.setting-details")
+        details_summary = details.locator("> summary")
+        expect(details_summary).to_have_accessible_name("Server title: Details")
+        require(not details.evaluate("el => el.open"), "setting details should start collapsed")
+        details_summary.focus()
+        page.keyboard.press("Enter")
+        require(details.evaluate("el => el.open"), "Enter did not expand setting details")
+        expect(details).to_contain_text("Saved source: Set during deployment")
         apply = editor.get_by_role("button", name="Apply and restart API")
         expect(apply).to_be_disabled()
         editor.get_by_role("tab", name="Client builder", exact=False).click()
         expect(editor.get_by_role("textbox", name="Public API server")).to_be_disabled()
         editor.get_by_role("tab", name="Client connection", exact=False).click()
+        connection_panel = editor.get_by_role("tabpanel")
+        connection_titles = connection_panel.locator(".page-section__title").all_inner_texts()
+        require("Connection status" in connection_titles and "Client connection" not in connection_titles,
+                f"connection tab titles lost diagnostics or duplicated the group title: {connection_titles}")
+        expect(connection_panel.locator(".page-section__subtitle").first).to_contain_text("Advertised addresses and browser connection mode.")
+        id_row = editor.locator(".setting-row").filter(has=page.get_by_role("textbox", name="ID server address", exact=True))
+        id_help = id_row.get_by_text("Host or host:port used by clients.", exact=True)
+        expect(id_help).to_be_visible()
+        id_details = id_row.locator("details.setting-details")
+        expect(id_details).not_to_contain_text("Host or host:port used by clients.")
+        id_details.locator("> summary").focus()
+        page.keyboard.press("Enter")
+        require(id_details.evaluate("el => el.open"), "critical setting details did not open")
+        expect(id_help).to_be_visible()
+        expect(id_details).not_to_contain_text("Host or host:port used by clients.")
         expect(editor.get_by_role("textbox", name="Direct WebSocket address")).to_have_count(0)
         editor.get_by_role("tab", name="External services", exact=False).click()
         expect(editor.get_by_role("textbox", name="Proxy address")).to_have_count(0)
@@ -542,6 +591,11 @@ def verify_product_settings(browser):
         expect(title).to_be_focused()
         expect(editor.get_by_role("tab", name=re.compile(r"^General"))).to_contain_text("(1)")
         require(writes[-1] == ("/save", {"name": "admin.title", "value": "Changed title"}), "unexpected saved setting")
+        if not details.evaluate("el => el.open"):
+            details_summary.focus()
+            page.keyboard.press("Enter")
+        expect(details).to_contain_text("Saved source: Saved in server settings")
+        expect(details).to_contain_text("Active source: Set during deployment")
         expect(apply).to_be_enabled()
         row.get_by_role("button", name="Reset", exact=True).click()
         page.locator(".el-message-box__btns .el-button--primary").click()
@@ -583,15 +637,83 @@ def verify_product_settings(browser):
         row.get_by_role("button", name="Save", exact=True).click()
         expect(editor.get_by_role("button", name="Sign in again")).to_be_visible()
         expect(title).to_have_value("Denied title")
+
+        denied[0] = False
+        page.reload(wait_until="domcontentloaded")
+        expect(title).to_have_value("New title")
+        editor.get_by_role("tab", name=re.compile(r"^LDAP directory")).click()
+        mapping = editor.locator(".settings-mapping")
+        mapping_summary = mapping.locator("> summary")
+        expect(mapping_summary).to_have_text("LDAP user attributes")
+        require(not mapping.evaluate("el => el.open"), "LDAP mapping should start collapsed without attention")
+        mapping_summary.click()
+        require(mapping.evaluate("el => el.open"), "LDAP mapping did not open")
+        username = mapping.get_by_role("textbox", name="Username attribute", exact=True)
+        expect(username).to_have_value("uid")
+        username.fill("uid2")
+        expect(mapping_summary).to_have_text("LDAP user attributes (1)")
+        mapping_row = mapping.locator(".setting-row").filter(has=page.get_by_role("textbox", name="Username attribute", exact=True))
+        expect(mapping_row).to_contain_text("Unsaved change")
+        save_mapping = mapping_row.get_by_role("button", name="Save", exact=True)
+        save_mapping.focus()
+        page.keyboard.press("Enter")
+        expect(mapping_row).to_contain_text("Pending restart")
+        require(writes[-1] == ("/save", {"name": "ldap.user.username", "value": "uid2"}), "unexpected LDAP mapping save")
+        require(mapping.evaluate("el => el.open"), "LDAP mapping closed after saving a field")
+        expect(mapping_row).not_to_contain_text("Unsaved change")
+        expect(mapping_summary).to_have_text("LDAP user attributes (1)")
+        expect(username).to_have_value("uid2")
+        require(page.evaluate(
+            "document.activeElement.id === 'product-ldap.user.username' && "
+            "!!document.activeElement.closest('.settings-mapping') && document.activeElement !== document.body"),
+            "LDAP mapping save did not retain focus on the mapping control")
+        mapping_summary.focus()
+        page.keyboard.press("Enter")
+        require(not mapping.evaluate("el => el.open"), "keyboard toggle did not close LDAP mapping")
+        filter_row = next(item for item in data["settings"] if item["name"] == "ldap.user.filter")
+        filter_row.update(desired="(objectClass=inetOrgPerson)", desired_source="override", saved=True, pending=True)
+        page.reload(wait_until="domcontentloaded")
+        expect(title).to_have_value("New title")
+        editor.get_by_role("tab", name=re.compile(r"^LDAP directory")).click()
+        mapping = editor.locator(".settings-mapping")
+        mapping_summary = mapping.locator("> summary")
+        require(mapping.evaluate("el => el.open"), "LDAP mapping with pending fields did not start open")
+        expect(mapping_summary).to_have_text("LDAP user attributes (2)")
+        mapping_summary.focus()
+        page.keyboard.press("Enter")
+        require(not mapping.evaluate("el => el.open"), "pending LDAP mapping did not close via keyboard")
+        mapping_summary.focus()
+        page.keyboard.press("Enter")
+        require(mapping.evaluate("el => el.open"), "pending LDAP mapping did not reopen via keyboard")
+
+        secret_row = editor.locator(".setting-row").filter(has=page.locator("label.setting-label", has_text="Bind password"))
+        secret_input = secret_row.locator("input[type='password']")
+        expect(secret_row).to_contain_text("No password configured")
+        expect(secret_input).to_have_value("")
+        secret_input.fill("replacement-secret")
+        secret_row.get_by_role("button", name="Save", exact=True).click()
+        expect(secret_row).to_contain_text("Password configured")
+        expect(secret_row).to_contain_text("Pending restart")
+        expect(secret_input).to_have_value("")
+        require(writes[-1] == ("/save", {"name": "ldap.bind-password", "value": "replacement-secret"}),
+                "unexpected secret save payload")
+        clear_secret = secret_row.get_by_role("button", name="Clear password", exact=True)
+        expect(clear_secret).to_be_visible()
+        clear_secret.click()
+        page.locator(".el-message-box__btns .el-button--primary").click()
+        expect(secret_row).to_contain_text("No password configured")
+        expect(secret_input).to_have_value("")
+        require(writes[-1] == ("/save", {"name": "ldap.bind-password", "value": ""}),
+                "unexpected secret clear payload")
         require(not pageerrors, f"pageerror during product settings: {pageerrors}")
-    print("PASS product settings save/reset/apply, locked fields and recent login", flush=True)
+    print("PASS product settings save/reset/apply, disclosures, LDAP mapping focus, locked fields and recent login", flush=True)
 
 
 
 def verify_server_commands(browser):
     with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 800}) as context:
         context.set_default_timeout(20000)
-        entries = {"blocklist": ["192.0.2.10", "192.0.2.11"], "blacklist": []}
+        entries = {"blocklist": ["192.0.2.10", "192.0.2.11"], "blacklist": ["203.0.113.8"]}
         relay_servers = ["relay.example:21117"]
         runtime = {"aur": "N", "ml": "N"}
         writes = []
@@ -646,14 +768,15 @@ def verify_server_commands(browser):
                     route.fulfill(json={"code": 101, "message": "Read failed"})
                     return
                 result = "\n".join(entries[cmd])
-            elif cmd in ("blocklist-add", "blocklist-remove"):
+            elif cmd in ("blocklist-add", "blocklist-remove", "blacklist-add", "blacklist-remove"):
                 writes.append(payload)
+                key = "blocklist" if cmd.startswith("blocklist") else "blacklist"
                 if cmd.endswith("-add"):
-                    entries["blocklist"].extend(option.split("|"))
+                    entries[key].extend(option.split("|"))
                 elif option == "all":
-                    entries["blocklist"].clear()
+                    entries[key].clear()
                 else:
-                    entries["blocklist"] = [ip for ip in entries["blocklist"] if ip not in option.split("|")]
+                    entries[key] = [ip for ip in entries[key] if ip not in option.split("|")]
                 result = ""
             else:
                 raise AssertionError(f"unexpected command: {payload}")
@@ -680,7 +803,8 @@ def verify_server_commands(browser):
         blocked = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Blocked IPs"))
         limited = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Speed-limited IPs"))
         expect(blocked.locator(".command-ip-list li")).to_have_count(2)
-        expect(limited.get_by_text("No entries", exact=True)).to_be_visible()
+        expect(limited.locator(".command-ip-list li")).to_have_count(1)
+        expect(limited.locator(".command-ip-list li")).to_contain_text("203.0.113.8")
         expect(controls.locator(".command-panel .data-table")).to_contain_text("192.0.2.10")
         expect(controls.get_by_role("heading", name="Server Commands", level=1)).to_be_visible()
         expect(blocked.get_by_role("heading", name="Blocked IPs", level=2)).to_be_visible()
@@ -688,6 +812,53 @@ def verify_server_commands(browser):
         runtime_alert = controls.locator(".command-runtime-alert")
         expect(runtime_alert).to_have_class(re.compile(r"\bel-alert--warning\b"))
         expect(runtime_alert.locator(".el-alert__title")).to_contain_text("Changes are sent to the running server")
+
+        expect(controls.get_by_role("tablist")).to_have_accessible_name("Server Commands")
+        expect(controls.locator(".command-policies .command-panel h2")).to_have_text(
+            ["Relay servers", "Always use relay", "Require login"])
+        grid = controls.locator(".command-list-grid")
+        expect(grid).to_have_attribute("role", "group")
+        expect(grid).to_have_attribute("aria-label", "IP access and speed limits")
+        expect(grid.locator(".command-panel h2")).to_have_text(["Blocked IPs", "Speed-limited IPs"])
+        panels = controls.locator(".command-panel")
+        expect(panels).to_have_count(6)
+        panel_specs = [
+            ("Relay servers", "RELAY", "Relay server addresses advertised by the ID server."),
+            ("Always use relay", "ALWAYS_USE_RELAY", "Use relay connections instead of direct connections."),
+            ("Require login", "MUST_LOGIN", "Require clients to log in before connecting."),
+            ("Blocked IPs", "BLOCK_LIST", "Reject relay connections from these IPs."),
+            ("Speed-limited IPs", "BLACK_LIST", "Apply the restricted relay speed to these IPs."),
+            ("Usage", "USAGE", None),
+        ]
+        for title, alias, help_text in panel_specs:
+            panel = panels.filter(has=page.get_by_role("heading", name=title, exact=True))
+            expect(panel.locator("h2.card-title")).to_have_count(1)
+            expect(panel.locator("h3")).to_have_count(0)
+            panel_details = panel.locator("details.command-details")
+            expect(panel_details).to_have_count(1)
+            summary = panel_details.locator("> summary")
+            expect(summary).to_have_accessible_name(title + ": Details")
+            expect(panel.locator(".card-tech")).not_to_be_visible()
+            if help_text:
+                help_locator = panel.get_by_text(help_text, exact=True)
+                expect(help_locator).to_be_visible()
+                expect(panel_details).not_to_contain_text(help_text)
+            summary.focus()
+            page.keyboard.press("Enter")
+            require(panel_details.evaluate("el => el.open"), f"{title}: Enter did not open disclosure")
+            expect(panel.locator(".card-tech")).to_have_text(alias)
+            expect(panel.locator(".card-tech")).to_be_visible()
+            if help_text:
+                expect(help_locator).to_be_visible()
+                expect(panel_details).not_to_contain_text(help_text)
+        usage = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Usage"))
+        require(usage.evaluate(
+            "el => !el.closest('.command-list-grid') && !el.closest('.command-policies') && "
+            "el.closest('.page-section')?.parentElement?.classList.contains('command-groups')"),
+            "Usage panel moved inside a constrained command grid")
+        policies_width = controls.locator(".command-policies").bounding_box()["width"]
+        require(abs(usage.bounding_box()["width"] - policies_width) <= 2,
+                f"Usage panel is not full width: {usage.bounding_box()['width']} vs {policies_width}")
 
         refresh = blocked.get_by_role("button", name="Refresh")
         add = blocked.get_by_role("button", name="Add", exact=True)
@@ -721,11 +892,10 @@ def verify_server_commands(browser):
         wait_pending()
         require_stable_geometry(button_before, limited_refresh.bounding_box(), "blacklist refresh button")
         expect(limited_add).to_be_disabled()
-        release("")
+        release("\n".join(entries["blacklist"]))
         expect(limited_add).to_be_enabled()
         expect(limited_refresh).to_be_focused()
 
-        usage = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Usage"))
         usage_refresh = usage.get_by_role("button", name="Refresh")
         usage_refresh.scroll_into_view_if_needed()
         button_before = usage_refresh.bounding_box()
@@ -826,6 +996,7 @@ def verify_server_commands(browser):
         page.keyboard.press("Enter")
         clear_dialog = page.get_by_role("dialog", name="Clear list")
         expect(clear_dialog).to_be_visible()
+        expect(clear_dialog).to_contain_text("Remove every entry from Blocked IPs?")
         clear_dialog.get_by_role("button", name="Cancel").click()
         require(not writes, "cancel sent a destructive command")
         add.click()
@@ -918,11 +1089,113 @@ def verify_server_commands(browser):
         page.keyboard.press("Enter")
         clear_dialog = page.get_by_role("dialog", name="Clear list")
         expect(clear_dialog).to_be_visible()
+        expect(clear_dialog).to_contain_text("Remove every entry from Blocked IPs?")
         clear_dialog.get_by_role("button", name="Clear list").click()
         expect(blocked.get_by_text("No entries", exact=True)).to_be_visible()
         require(writes[-1]["option"] == "all", "clear payload changed")
         expect(clear).to_be_disabled()
         expect(refresh).to_be_focused()
+
+        # Speed-limited IP list parity: validation, add/delete, failure, stale read and clear.
+        writes_before = len(writes)
+        limited_add.click()
+        limited_dialog = page.get_by_role("dialog", name="Add: Speed-limited IPs")
+        expect(limited_dialog).to_be_visible()
+        limited_dialog.get_by_role("button", name="Confirm").click()
+        expect(page.locator(".el-message--warning").filter(has_text="Enter IP addresses")).to_be_visible()
+        require(len(writes) == writes_before, "empty blacklist input sent a command")
+        limited_dialog.get_by_role("textbox").fill("  all  ")
+        limited_dialog.get_by_role("button", name="Confirm").click()
+        page.wait_for_timeout(50)
+        expect(page.locator(".el-message--warning").filter(has_text="Enter IP addresses").last).to_be_visible()
+        require(len(writes) == writes_before, "all sentinel blacklist input sent a command")
+        limited_dialog.get_by_role("button", name="Cancel").click()
+        expect(limited_dialog).not_to_be_visible()
+        expect(limited_add).to_be_focused()
+
+        limited_add.click()
+        limited_dialog = page.get_by_role("dialog", name="Add: Speed-limited IPs")
+        expect(limited_dialog).to_be_visible()
+        limited_dialog.get_by_role("textbox").fill("203.0.113.9|203.0.113.10")
+        limited_dialog.get_by_role("button", name="Confirm").click()
+        expect(limited.locator(".command-ip-list li")).to_have_count(3)
+        require(writes[-1]["cmd"] == "blacklist-add" and writes[-1]["option"] == "203.0.113.9|203.0.113.10",
+                "blacklist add payload changed")
+
+        limited_row_delete = limited.get_by_role("button", name="Delete: 203.0.113.9", exact=True)
+        limited_row_delete.focus()
+        page.keyboard.press("Enter")
+        delete_dialog = page.get_by_role("dialog", name="Delete: Speed-limited IPs")
+        expect(delete_dialog).to_be_visible()
+        expect(delete_dialog.get_by_role("textbox", name="IP")).to_have_value("203.0.113.9")
+        delete_dialog.get_by_role("button", name="Confirm").click()
+        expect(limited.locator(".command-ip-list li")).to_have_count(2)
+        require(writes[-1]["cmd"] == "blacklist-remove" and writes[-1]["option"] == "203.0.113.9",
+                "blacklist delete payload changed")
+        expect(limited_refresh).to_be_focused()
+
+        expect(page.locator(".el-message--error")).to_have_count(0, timeout=5000)
+        limited_add.click()
+        limited_dialog = page.get_by_role("dialog", name="Add: Speed-limited IPs")
+        expect(limited_dialog).to_be_visible()
+        limited_dialog.get_by_role("textbox").fill("203.0.113.11")
+        hold.append("blacklist-add")
+        limited_dialog.get_by_role("button", name="Confirm").click()
+        expect(limited_dialog).to_be_visible()
+        wait_pending()
+        fail_pending("Write failed")
+        expect(limited_dialog).to_be_visible()
+        expect(limited_dialog.get_by_role("textbox", name="IP")).to_have_value("203.0.113.11")
+        limited_errors = page.locator(".el-message--error")
+        expect(limited_errors.filter(has_text="Operation failed")).to_be_visible()
+        page.wait_for_timeout(50)
+        require(limited_errors.count() == 1,
+                f"blacklist write failure showed {limited_errors.count()} error toasts instead of one")
+        require(limited_errors.locator(".el-message__content").all_inner_texts() == ["Operation failed"],
+                "blacklist write failure did not show only the localized error toast")
+        require(page.locator(".el-message").filter(has_text="Write failed").count() == 0,
+                "blacklist write failure leaked the raw server message into a toast")
+        limited_dialog.get_by_role("button", name="Cancel").click()
+        expect(limited_dialog).not_to_be_visible()
+        expect(limited.locator(".command-ip-list li")).to_have_count(2)
+
+        fail_reads[0] = True
+        limited_refresh.focus()
+        page.keyboard.press("Enter")
+        expect(limited.get_by_role("alert")).to_contain_text("Refresh failed; showing the last loaded list.")
+        require(page.locator(".el-message").filter(has_text="Read failed").count() == 0,
+                "blacklist refresh failure duplicated its inline alert with an interceptor toast")
+        expect(limited.locator(".command-ip-list li")).to_have_count(2)
+        expect(limited_add).to_be_disabled()
+        expect(limited_refresh).to_be_focused()
+        fail_reads[0] = False
+        limited_refresh.focus()
+        page.keyboard.press("Enter")
+        expect(limited_add).to_be_enabled()
+        expect(limited.locator(".command-ip-list li")).to_have_count(2)
+
+        writes_before = len(writes)
+        limited_clear = limited.get_by_role("button", name="Clear list")
+        limited_clear.focus()
+        page.keyboard.press("Enter")
+        limited_clear_dialog = page.get_by_role("dialog", name="Clear list")
+        expect(limited_clear_dialog).to_be_visible()
+        expect(limited_clear_dialog).to_contain_text("Remove every entry from Speed-limited IPs?")
+        limited_clear_dialog.get_by_role("button", name="Cancel").click()
+        expect(limited_clear_dialog).not_to_be_visible()
+        require(len(writes) == writes_before, "blacklist clear cancel sent a destructive command")
+        expect(limited.locator(".command-ip-list li")).to_have_count(2)
+        limited_clear.focus()
+        page.keyboard.press("Enter")
+        limited_clear_dialog = page.get_by_role("dialog", name="Clear list")
+        expect(limited_clear_dialog).to_contain_text("Remove every entry from Speed-limited IPs?")
+        limited_clear_dialog.get_by_role("button", name="Clear list").click()
+        expect(limited.get_by_text("No entries", exact=True)).to_be_visible()
+        require(writes[-1]["cmd"] == "blacklist-remove" and writes[-1]["option"] == "all",
+                "blacklist clear payload changed")
+        expect(limited_clear).to_be_disabled()
+        expect(limited_refresh).to_be_focused()
+
         controls.get_by_role("tab", name="Advanced").click()
         expect(controls.get_by_text("Command catalog", exact=True)).to_be_visible()
         controls.get_by_role("tab", name="Simple").click()
@@ -991,8 +1264,191 @@ def verify_usage_states(browser):
         expect(usage.get_by_role("status")).to_contain_text("Unknown")
         expect(usage.get_by_text("Unknown", exact=True)).to_have_count(1)
         expect(usage.locator(".data-table")).to_have_count(0)
+
+        state["available"] = True
+        state["fail"] = False
+        state["data"] = "192.0.2.10 1 2 3 4 5"
+        controls.get_by_role("button", name="Check availability").click()
+        expect(usage.locator(".usage-table-view")).to_be_visible()
+        expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
+        expect(usage.locator(".usage-record-view")).not_to_be_visible()
+        expect(usage.locator(".usage-records")).not_to_be_visible()
+        original_viewport = page.viewport_size
+        try:
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(usage.locator(".usage-table-view")).not_to_be_visible()
+            expect(usage.locator(".usage-record-view")).to_be_visible()
+            records = usage.locator(".usage-records")
+            expect(records).to_be_visible()
+            expect(records.locator("dt")).to_have_count(6)
+            require(records.locator("dt").all_inner_texts() == ["IP", "Time", "Total", "Highest", "Average", "Speed"],
+                    f"usage records lost labels: {records.locator('dt').all_inner_texts()}")
+            require(records.locator("dd").all_inner_texts() == ["192.0.2.10", "1", "2", "3", "4", "5"],
+                    f"usage records lost values: {records.locator('dd').all_inner_texts()}")
+            require(page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1,
+                    "usage narrow layout overflowed the document")
+            require(page.locator(".app-main").evaluate("el => el.scrollWidth - el.clientWidth") <= 1,
+                    "usage narrow layout overflowed the main workspace")
+            require(usage.evaluate("el => el.scrollWidth - el.clientWidth") <= 1,
+                    "usage narrow layout overflowed the usage panel")
+            state["data"] = ""
+            usage.get_by_role("button", name="Refresh").click()
+            expect(usage.get_by_text("No records", exact=True)).to_have_count(1)
+            expect(usage.get_by_text("No records", exact=True)).to_be_visible()
+            expect(usage.locator(".usage-records")).to_have_count(0)
+        finally:
+            if original_viewport:
+                page.set_viewport_size(original_viewport)
         require(not pageerrors, f"pageerror during usage states: {pageerrors}")
-    print("PASS usage states: error, localized headers, empty, stale and unknown without duplicate copy", flush=True)
+    print("PASS usage states: error, localized headers, empty, stale, unknown and narrow records without duplicate copy", flush=True)
+
+
+def verify_command_capabilities(browser):
+    state = {"id": "always-use-relay", "relay": None, "aur": "ok"}
+
+    def commands_api(route):
+        payload = route.request.post_data_json
+        cmd = payload["cmd"]
+        option = payload.get("option", "")
+        if cmd == "h":
+            key = "id" if payload["target"] == "21115" else "relay"
+            if state[key] is None:
+                route.fulfill(json={"code": 101, "message": "Probe failed"})
+                return
+            route.fulfill(json={"code": 0, "data": state[key]})
+            return
+        if cmd in ("rsc", "rs"):
+            data = json.dumps({"servers": ["relay.example:21117"], "locked": False}) if cmd == "rsc" else ""
+        elif cmd == "aur":
+            if state["aur"] == "empty":
+                data = ""
+            elif state["aur"] == "save_fail" and option:
+                route.fulfill(json={"code": 101, "message": "Raw runtime failure"})
+                return
+            else:
+                data = "" if option else "ALWAYS_USE_RELAY: false"
+        elif cmd == "ml":
+            data = "" if option else "MUST_LOGIN: false"
+        elif cmd == "u":
+            data = "192.0.2.10 1 2 3 4 5"
+        elif cmd == "blocklist":
+            data = "192.0.2.10"
+        elif cmd == "blacklist":
+            data = "203.0.113.8"
+        else:
+            raise AssertionError(f"unexpected command: {payload}")
+        route.fulfill(json={"code": 0, "data": data})
+
+    with authenticated_context(browser) as context:
+        context.route("**/api/admin/rustdesk/sendCmd", commands_api)
+        context.route(re.compile(r"/api/admin/rustdesk/cmdList(?:\?.*)?$"),
+                      lambda route: route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}}))
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+        controls = page.locator(".server-control-page")
+        capabilities = controls.locator("div.mb-15[role='status']")
+        check = controls.get_by_role("button", name="Check availability")
+        panels = controls.locator(".command-panel")
+        relay_panel = panels.filter(has=page.get_by_role("heading", name="Relay servers"))
+        always = panels.filter(has=page.get_by_role("heading", name="Always use relay"))
+        must = panels.filter(has=page.get_by_role("heading", name="Require login"))
+        usage = panels.filter(has=page.get_by_role("heading", name="Usage"))
+        blocked = panels.filter(has=page.get_by_role("heading", name="Blocked IPs"))
+        limited = panels.filter(has=page.get_by_role("heading", name="Speed-limited IPs"))
+
+        # ID target available without a must-login line: must-login disabled, relay list works,
+        # relay-target lists stay unknown until the relay target answers.
+        expect(capabilities).to_contain_text("ID server: Available")
+        expect(capabilities).to_contain_text("Relay Server: Availability check failed")
+        expect(controls.get_by_text("This ID server does not advertise must-login support.", exact=True)).to_be_visible()
+        expect(must.get_by_role("status")).to_contain_text("Unknown")
+        expect(must.get_by_role("switch")).to_have_count(0)
+        expect(must.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+        expect(relay_panel.get_by_role("textbox", name="Relay servers")).to_have_value("relay.example:21117")
+        expect(relay_panel.get_by_role("button", name="Save", exact=True)).to_be_enabled()
+        expect(always).to_contain_text("Disabled")
+        expect(always.get_by_role("switch")).to_have_count(1)
+        for panel in (usage, blocked, limited):
+            expect(panel.get_by_role("status")).to_contain_text("Unknown")
+            expect(panel.get_by_role("button", name="Refresh", exact=True)).to_be_disabled()
+        expect(blocked.get_by_role("button", name="Add", exact=True)).to_be_disabled()
+        expect(limited.get_by_role("button", name="Add", exact=True)).to_be_disabled()
+        require(page.locator(".el-message--error").count() == 0, "capability probe failure showed an error toast")
+        require(page.locator(".el-message").filter(has_text="Probe failed").count() == 0,
+                "capability probe failure leaked the raw response")
+
+        # Relay target available only: relay-target operations work while ID-target controls stay unknown.
+        state["id"] = None
+        state["relay"] = "usage"
+        check.click()
+        expect(capabilities).to_contain_text("ID server: Availability check failed")
+        expect(capabilities).to_contain_text("Relay Server: Available")
+        expect(controls.get_by_text("This ID server does not advertise must-login support.", exact=True)).to_have_count(0)
+        expect(relay_panel.get_by_role("status")).to_contain_text("Unknown")
+        expect(relay_panel.get_by_role("textbox", name="Relay servers")).to_be_disabled()
+        expect(relay_panel.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+        expect(always.get_by_role("status")).to_contain_text("Unknown")
+        expect(always.get_by_role("switch")).to_have_count(0)
+        expect(must.get_by_role("status")).to_contain_text("Unknown")
+        expect(usage.locator(".data-table")).to_contain_text("192.0.2.10")
+        expect(blocked.locator(".command-ip-list li")).to_contain_text("192.0.2.10")
+        expect(limited.locator(".command-ip-list li")).to_contain_text("203.0.113.8")
+        expect(blocked.get_by_role("button", name="Add", exact=True)).to_be_enabled()
+        expect(limited.get_by_role("button", name="Add", exact=True)).to_be_enabled()
+        require(page.locator(".el-message--error").count() == 0, "relay-only capability probe showed an error toast")
+
+        # Both targets unavailable: all panels report unknown, probe failure stays inline.
+        state["id"] = None
+        state["relay"] = None
+        check.click()
+        expect(capabilities).to_contain_text("ID server: Availability check failed")
+        expect(capabilities).to_contain_text("Relay Server: Availability check failed")
+        for panel in (relay_panel, always, must, usage, blocked, limited):
+            expect(panel.get_by_role("status")).to_contain_text("Unknown")
+        for panel in (always, must):
+            expect(panel.get_by_role("switch")).to_have_count(0)
+        for panel in (usage, blocked, limited):
+            expect(panel.get_by_role("button", name="Refresh", exact=True)).to_be_disabled()
+        require(page.locator(".el-message--error").count() == 0, "unavailable probes showed an error toast")
+        require(page.locator(".el-message").filter(has_text="Probe failed").count() == 0,
+                "unavailable probes leaked the raw response")
+
+        # Invalid/empty runtime response keeps the toggle unknown and unavailable.
+        state["id"] = "must-login\nalways-use-relay"
+        state["relay"] = "usage"
+        state["aur"] = "empty"
+        check.click()
+        expect(capabilities).to_contain_text("ID server: Available")
+        expect(capabilities).to_contain_text("Relay Server: Available")
+        expect(always.get_by_role("status")).to_contain_text("Unknown")
+        expect(always.get_by_role("switch")).to_have_count(0)
+        expect(always.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+        expect(must.get_by_role("switch")).to_have_count(1)
+        require(page.locator(".el-message--error").count() == 0, "empty runtime response showed an error toast")
+
+        # Runtime save failure stays inline without a duplicate raw toast.
+        state["aur"] = "save_fail"
+        always.get_by_role("button", name="Refresh", exact=True).click()
+        expect(always.get_by_role("switch")).to_have_count(1)
+        expect(always).to_contain_text("Disabled")
+        always_switch = always.get_by_role("switch", name="Always use relay")
+        always_switch.focus()
+        page.keyboard.press("Space")
+        always_save = always.get_by_role("button", name="Save", exact=True)
+        expect(always_save).to_be_enabled()
+        always_save.focus()
+        page.keyboard.press("Enter")
+        expect(always.get_by_role("alert")).to_contain_text("Operation failed")
+        expect(always.get_by_role("status")).to_contain_text("Unknown")
+        expect(always.get_by_role("switch")).to_have_count(0)
+        expect(always_save).to_be_disabled()
+        require(page.locator(".el-message--error").count() == 0, "runtime save failure showed a duplicate error toast")
+        require(page.locator(".el-message").filter(has_text="Raw runtime failure").count() == 0,
+                "runtime save failure leaked the raw server message")
+        require(not pageerrors, f"pageerror during capability/runtime checks: {pageerrors}")
+    print("PASS command capabilities and runtime unknown/failure states", flush=True)
 
 
 def verify_public_key_fallback(browser):
@@ -1062,6 +1518,27 @@ def verify_command_error_feedback(browser):
             pageerrors = []
             page.on("pageerror", lambda error: pageerrors.append(str(error)))
             page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+            catalog_data = catalog(lang)
+            controls = page.locator(".server-control-page")
+            headings = controls.locator(".command-panel .card-title")
+            expect(headings).to_have_count(6)
+            expected_titles = [translate(catalog_data, key) for key in (
+                "CommandRelayServers", "CommandAlwaysRelay", "CommandMustLogin",
+                "CommandBlocklist", "CommandBlacklist", "CommandUsage")]
+            rendered_titles = headings.all_inner_texts()
+            require(rendered_titles == expected_titles,
+                    f"{lang}: command panel headings {rendered_titles} != {expected_titles}")
+            require(all("(" not in title and ")" not in title for title in rendered_titles),
+                    f"{lang}: command panel headings contain parenthesized aliases")
+            usage_panel = controls.locator(".command-panel").filter(
+                has=page.get_by_role("heading", name=expected_titles[-1], exact=True))
+            expect(usage_panel.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
+            expected_headers = [translate(catalog_data, key) for key in (
+                "CommandUsageIp", "CommandUsageTime", "CommandUsageTotal",
+                "CommandUsageHighest", "CommandUsageAvg", "CommandUsageSpeed")]
+            rendered_headers = usage_panel.locator(".usage-table-view .data-table th .cell").all_inner_texts()
+            require(rendered_headers == expected_headers,
+                    f"{lang}: usage table headers {rendered_headers} != {expected_headers}")
             panel = page.locator(".command-policies .command-panel").filter(has=page.locator(".el-input__inner"))
             expect(panel).to_have_count(1)
             relay_input = panel.locator("input.el-input__inner")
@@ -1076,7 +1553,7 @@ def verify_command_error_feedback(browser):
             require(toasts.locator(".el-message__content").all_inner_texts() == [message],
                     f"{lang}: relay save failure didn't show only the localized error toast")
             require(not pageerrors, f"pageerror during {lang} command error feedback: {pageerrors}")
-    print("PASS relay save failure shows one localized error toast without raw duplicate (en, ru, zh-CN)", flush=True)
+    print("PASS localized command headings/usage headers and one error toast without raw duplicate (en, ru, zh-CN)", flush=True)
 
 
 def verify_app_dialog_consumer(browser):
@@ -1135,16 +1612,430 @@ def verify_app_dialog_consumer(browser):
     print("PASS shared AppDialog consumer: group create busy, failure, cancel and success focus", flush=True)
 
 
+def verify_catalog(browser):
+    rows = [
+        {"id": 1, "cmd": "h", "alias": "help", "option": "", "target": "21115", "explain": "Help"},
+        {"id": 2, "cmd": "u", "alias": "usage", "option": "", "target": "21117", "explain": "Usage"},
+    ]
+    state = {
+        "list_fail": True,
+        "hold_list": False,
+        "create_fail": True,
+        "update_fail": True,
+        "delete_fail": True,
+        "next_id": 3,
+    }
+    pending, mutations, send_calls = [], [], []
+
+    def api(route):
+        path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+        if path == "rustdesk/cmdList":
+            if state["hold_list"]:
+                state["hold_list"] = False
+                pending.append(route)
+                return
+            if state["list_fail"]:
+                route.fulfill(json={"code": 101, "message": "Load failed"})
+                return
+            route.fulfill(json={"code": 0, "data": {"list": rows, "total": len(rows)}})
+            return
+        if path in ("rustdesk/cmdCreate", "rustdesk/cmdUpdate", "rustdesk/cmdDelete"):
+            payload = route.request.post_data_json
+            mutations.append((path, payload))
+            if path == "rustdesk/cmdCreate":
+                if state["create_fail"]:
+                    state["create_fail"] = False
+                    route.fulfill(json={"code": 101, "message": "Raw create failure"})
+                    return
+                created = dict(payload)
+                created["id"] = state["next_id"]
+                state["next_id"] += 1
+                rows.append(created)
+                route.fulfill(json={"code": 0, "data": None})
+                return
+            if path == "rustdesk/cmdUpdate":
+                if state["update_fail"]:
+                    state["update_fail"] = False
+                    route.fulfill(json={"code": 101, "message": "Raw update failure"})
+                    return
+                for row in rows:
+                    if row["id"] == payload["id"]:
+                        row.update(payload)
+                route.fulfill(json={"code": 0, "data": None})
+                return
+            if state["delete_fail"]:
+                state["delete_fail"] = False
+                route.fulfill(json={"code": 101, "message": "Raw delete failure"})
+                return
+            rows[:] = [row for row in rows if row["id"] != payload["id"]]
+            route.fulfill(json={"code": 0, "data": None})
+            return
+        if path == "rustdesk/sendCmd":
+            payload = route.request.post_data_json
+            cmd = payload["cmd"]
+            if cmd == "test":
+                send_calls.append(payload)
+                if state.get("send_fail"):
+                    route.fulfill(json={"code": 101, "message": "Raw send failure"})
+                    return
+                route.fulfill(json={"code": 0, "data": "result line 1\nresult line 2"})
+                return
+            values = {
+                "h": "must-login\nalways-use-relay",
+                "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
+                "rs": "",
+                "aur": "ALWAYS_USE_RELAY: false",
+                "ml": "MUST_LOGIN: false",
+                "u": "192.0.2.10 1 2 3 4 5",
+                "blocklist": "",
+                "blacklist": "",
+            }
+            route.fulfill(json={"code": 0, "data": values[cmd]})
+            return
+        mock_sidebar_api(route)
+
+    def dialog_metrics(locator):
+        return locator.evaluate("""el => {
+            const cs = getComputedStyle(el)
+            const rect = node => { const r = node.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom} }
+            const header = el.querySelector('.el-dialog__header')
+            const footer = el.querySelector('.el-dialog__footer')
+            const appFooter = el.querySelector('.app-dialog__footer')
+            const body = el.querySelector('.app-dialog__body')
+            const parse = value => {
+                const text = (value || '').trim()
+                const rgb = text.match(/^rgba?\\(([^)]+)\\)$/)
+                if (rgb) return rgb[1].split(/[,\\s/]+/).filter(Boolean).map(Number)
+                const srgb = text.match(/^color\\(srgb\\s+([^)]+)\\)$/)
+                return srgb ? srgb[1].trim().split(/[\\s/]+/).filter(Boolean).map(Number).slice(0, 3).map(v => v * 255) : []
+            }
+            const space = style => style.split(' ').map(part => parseFloat(part))
+            const hs = header ? getComputedStyle(header) : null
+            const fs = appFooter ? getComputedStyle(appFooter) : null
+            const bs = body ? getComputedStyle(body) : null
+            const overlay = el.closest('.el-overlay')
+            return {
+                box: rect(el),
+                maxWidth: cs.maxWidth,
+                headerPadding: hs ? [hs.paddingTop, hs.paddingRight, hs.paddingBottom, hs.paddingLeft].map(parseFloat) : null,
+                footerPadding: footer ? getComputedStyle(footer).padding : null,
+                appFooterPadding: fs ? [fs.paddingTop, fs.paddingRight, fs.paddingBottom, fs.paddingLeft].map(parseFloat) : null,
+                bodyMaxHeight: bs ? parseFloat(bs.maxHeight) : null,
+                bodyOverflowY: bs ? bs.overflowY : null,
+                bodyScrollHeight: body ? body.scrollHeight : null,
+                bodyClientHeight: body ? body.clientHeight : null,
+                footerButtons: Array.from(el.querySelectorAll('.app-dialog__footer .el-button')).map(rect),
+                overlayOverflow: overlay ? overlay.scrollWidth - overlay.clientWidth : null,
+                documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            }
+        }""")
+
+    with authenticated_context(browser, viewport=(1280, 900)) as context:
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
+        context.route("**/api/admin/**", api)
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+        controls = page.locator(".server-control-page")
+        controls.get_by_role("tab", name="Advanced", exact=True).click()
+        list_body = controls.locator(".list-body")
+        expect(list_body).to_be_visible()
+
+        error_alert = list_body.locator(".data-table__empty [role=alert]")
+        expect(error_alert).to_be_visible()
+        expect(error_alert).to_contain_text("Failed to load")
+        expect(list_body.get_by_role("alert")).to_have_count(1)
+        expect(list_body.get_by_text("No records", exact=True)).to_have_count(0)
+        expect(list_body.get_by_role("button", name="Refresh")).to_have_count(2)
+        require(page.locator(".el-message--error").count() == 0, "list load failure showed an interceptor toast")
+        require(page.locator(".el-message").filter(has_text="Load failed").count() == 0,
+                "list load failure leaked the raw server message")
+
+        state["list_fail"] = False
+        state["hold_list"] = True
+        retry = error_alert.get_by_role("button", name="Refresh", exact=True)
+        retry.focus()
+        page.keyboard.press("Enter")
+        wait_pending(page, pending, "list retry request was not held")
+        expect(list_body.locator(".el-loading-mask:visible").first).to_be_visible()
+        require_focus_within(list_body, "list retry dropped focus outside the catalog while loading")
+        pending.pop().fulfill(json={"code": 0, "data": {"list": rows, "total": len(rows)}})
+        pending.clear()
+        table_rows = list_body.locator(".el-table__body tbody tr")
+        expect(table_rows).to_have_count(2)
+        expect(list_body).to_contain_text("help")
+        require_focus_within(list_body, "list retry did not keep focus inside the catalog after rows rendered")
+
+        top_refresh = list_body.locator(".page-section__actions").get_by_role("button", name="Refresh", exact=True)
+        state["hold_list"] = True
+        top_refresh.focus()
+        page.keyboard.press("Enter")
+        expect(top_refresh).to_be_disabled()
+        wait_pending(page, pending, "catalog refresh request was not held")
+        require_focus_within(list_body, "catalog refresh dropped focus outside the catalog while loading")
+        pending.pop().fulfill(json={"code": 0, "data": {"list": rows, "total": len(rows)}})
+        pending.clear()
+        expect(top_refresh).to_be_enabled()
+        expect(top_refresh).to_be_focused()
+
+        # Create validation, failure and success.
+        list_body.get_by_role("button", name="Create command", exact=True).click()
+        create_dialog = page.get_by_role("dialog", name="Create command")
+        expect(create_dialog).to_be_visible()
+        mutations_before = len(mutations)
+        create_dialog.get_by_role("button", name="Create", exact=True).click()
+        expect(page.locator(".el-message--warning").filter(has_text="Enter a command and select a server.")).to_be_visible()
+        require(len(mutations) == mutations_before, "empty command creation sent a request")
+        create_dialog.get_by_role("textbox", name="Command", exact=True).fill("newcmd")
+        create_dialog.get_by_role("textbox", name="Alias", exact=True).fill("alias1")
+        create_dialog.get_by_role("textbox", name="Arguments / example", exact=True).fill("opt")
+        create_dialog.get_by_role("textbox", name="Description", exact=True).fill("explain")
+        create_dialog.locator(".el-radio", has_text="ID server").click()
+        create_dialog.get_by_role("button", name="Create", exact=True).click()
+        error_toasts = page.locator(".el-message--error")
+        expect(error_toasts.filter(has_text="Operation failed")).to_be_visible()
+        page.wait_for_timeout(50)
+        require(error_toasts.count() == 1, f"create failure showed {error_toasts.count()} error toasts instead of one")
+        require(error_toasts.locator(".el-message__content").all_inner_texts() == ["Operation failed"],
+                "create failure did not show only the localized error toast")
+        require(page.locator(".el-message").filter(has_text="Raw create failure").count() == 0,
+                "create failure leaked the raw server message into a toast")
+        expect(create_dialog).to_be_visible()
+        expect(create_dialog.get_by_role("textbox", name="Command", exact=True)).to_have_value("newcmd")
+        expect(create_dialog.get_by_role("textbox", name="Alias", exact=True)).to_have_value("alias1")
+        require(mutations[-1][0] == "rustdesk/cmdCreate" and mutations[-1][1]["cmd"] == "newcmd",
+                "create failure sent an unexpected payload")
+        create_dialog.get_by_role("button", name="Create", exact=True).click()
+        expect(page.locator(".el-message--success").filter(has_text="Operation Success")).to_be_visible()
+        expect(create_dialog).not_to_be_visible()
+        expect(table_rows).to_have_count(3)
+        expect(table_rows.filter(has_text="newcmd")).to_have_count(1)
+
+        # Edit failure and success through the row action menu.
+        row = table_rows.filter(has_text="newcmd")
+        row.locator(".row-actions__trigger").click()
+        edit_item = page.locator(".row-actions-menu:visible .el-dropdown-menu__item").filter(has_text="Edit")
+        expect(edit_item).to_be_visible()
+        edit_item.click()
+        edit_dialog = page.get_by_role("dialog", name="Edit command")
+        expect(edit_dialog).to_be_visible()
+        edit_inputs = edit_dialog.get_by_role("textbox")
+        edit_values = [edit_inputs.nth(index).input_value() for index in range(edit_inputs.count())]
+        require(edit_values == ["newcmd", "alias1", "opt", "explain"],
+                f"edit dialog did not prefill values: {edit_values}")
+        edit_inputs.nth(1).fill("alias2")
+        edit_dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
+        require(page.locator(".el-message").filter(has_text="Raw update failure").count() == 0,
+                "update failure leaked the raw server message into a toast")
+        expect(edit_dialog).to_be_visible()
+        expect(edit_inputs.nth(1)).to_have_value("alias2")
+        expect(table_rows.filter(has_text="newcmd")).to_contain_text("alias1")
+        edit_dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator(".el-message--success").filter(has_text="Operation Success").last).to_be_visible()
+        expect(edit_dialog).not_to_be_visible()
+        expect(table_rows.filter(has_text="newcmd")).to_contain_text("alias2")
+
+        # Delete failure keeps the row, success removes it.
+        row = table_rows.filter(has_text="newcmd")
+        row.locator(".row-actions__trigger").click()
+        delete_item = page.locator(".row-actions-menu:visible .el-dropdown-menu__item").filter(has_text="Delete")
+        expect(delete_item).to_be_visible()
+        delete_item.click()
+        delete_confirm = page.locator(".el-message-box:visible")
+        expect(delete_confirm).to_be_visible()
+        delete_confirm.get_by_role("button", name="Confirm", exact=True).click()
+        expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
+        require(page.locator(".el-message").filter(has_text="Raw delete failure").count() == 0,
+                "delete failure leaked the raw server message into a toast")
+        expect(table_rows).to_have_count(3)
+        expect(table_rows.filter(has_text="newcmd")).to_have_count(1)
+        row = table_rows.filter(has_text="newcmd")
+        row.locator(".row-actions__trigger").click()
+        delete_item = page.locator(".row-actions-menu:visible .el-dropdown-menu__item").filter(has_text="Delete")
+        expect(delete_item).to_be_visible()
+        delete_item.click()
+        delete_confirm = page.locator(".el-message-box:visible")
+        delete_confirm.get_by_role("button", name="Confirm", exact=True).click()
+        expect(page.locator(".el-message--success").filter(has_text="Operation Success").last).to_be_visible()
+        expect(table_rows).to_have_count(2)
+        expect(table_rows.filter(has_text="newcmd")).to_have_count(0)
+
+        # Send dialog from the toolbar: cancel, confirm success, copy/clear and inline failure.
+        list_body.get_by_role("button", name="Send to ID server", exact=True).click()
+        send_dialog = page.get_by_role("dialog", name="Send Cmd")
+        expect(send_dialog).to_be_visible()
+        send_inputs = send_dialog.locator("input")
+        send_inputs.nth(0).fill("test")
+        send_inputs.nth(1).fill("arg")
+        send_dialog.get_by_role("button", name="Send", exact=True).click()
+        send_confirm = page.locator(".el-message-box:visible")
+        expect(send_confirm).to_be_visible()
+        expect(send_confirm).to_contain_text("Send command to ID server?")
+        expect(send_confirm).to_contain_text("test arg")
+        send_confirm.get_by_role("button", name="Cancel", exact=True).click()
+        expect(send_confirm).not_to_be_visible()
+        require(not send_calls, "cancelled send still sent the command")
+        expect(send_dialog).to_be_visible()
+        send_dialog.get_by_role("button", name="Send", exact=True).click()
+        send_confirm = page.locator(".el-message-box:visible")
+        send_confirm.get_by_role("button", name="Send", exact=True).click()
+        toolbar = send_dialog.locator(".command-result-toolbar")
+        expect(toolbar).to_contain_text("Command sent")
+        result_area = send_dialog.locator(".command-result textarea")
+        expect(result_area).to_have_value("result line 1\nresult line 2")
+        require(result_area.get_attribute("readonly") is not None, "command result textarea is not read-only")
+        copy_button = send_dialog.get_by_role("button", name="Copy", exact=True)
+        clear_button = send_dialog.get_by_role("button", name="Clear", exact=True)
+        expect(copy_button).to_be_enabled()
+        expect(clear_button).to_be_enabled()
+        copy_button.click()
+        expect(page.locator(".el-message--success").filter(has_text="Copy Success")).to_be_visible()
+        require(page.evaluate("navigator.clipboard.readText()") == "result line 1\nresult line 2",
+                "copy did not place the command result on the clipboard")
+        clear_button.click()
+        expect(result_area).to_have_value("")
+        expect(copy_button).to_be_disabled()
+        expect(clear_button).to_be_disabled()
+        state["send_fail"] = True
+        send_inputs.nth(0).fill("test")
+        error_before = page.locator(".el-message--error").count()
+        send_dialog.get_by_role("button", name="Send", exact=True).click()
+        send_confirm = page.locator(".el-message-box:visible")
+        send_confirm.get_by_role("button", name="Send", exact=True).click()
+        expect(toolbar).to_contain_text("Failed to load")
+        expect(result_area).to_have_value("")
+        expect(copy_button).to_be_disabled()
+        expect(clear_button).to_be_disabled()
+        page.wait_for_timeout(100)
+        require(page.locator(".el-message--error").count() <= error_before,
+                "send failure showed an extra error toast")
+        require(page.locator(".el-message").filter(has_text="Raw send failure").count() == 0,
+                "send failure leaked the raw server message into a toast")
+
+        # Dialog geometry at desktop and 390x844, restoring the viewport afterwards.
+        dialog = page.locator(".el-dialog.app-dialog:visible")
+        desktop_send = dialog_metrics(dialog)
+        box = desktop_send["box"]
+        require(abs(box["width"] - 600) <= 2, f"desktop dialog width changed: {desktop_send}")
+        require(abs((box["x"] + box["right"]) / 2 - 640) <= 2, f"desktop dialog is not centered: {desktop_send}")
+        require(desktop_send["maxWidth"] != "none", "desktop dialog lost its responsive max-width")
+        require(abs(desktop_send["bodyMaxHeight"] - 540) <= 1 and desktop_send["bodyOverflowY"] == "auto",
+                f"desktop dialog body max-height/overflow changed: {desktop_send}")
+        require(desktop_send["bodyScrollHeight"] > desktop_send["bodyClientHeight"],
+                "send dialog body did not scroll within max-height")
+        require(desktop_send["headerPadding"] == [20, 64, 16, 24],
+                f"dialog header padding changed: {desktop_send}")
+        require(desktop_send["documentOverflow"] <= 1 and desktop_send["overlayOverflow"] <= 1,
+                f"desktop dialog overflowed: {desktop_send}")
+        page.keyboard.press("Escape")
+        expect(send_dialog).not_to_be_visible()
+
+        list_body.get_by_role("button", name="Create command", exact=True).click()
+        create_dialog = page.get_by_role("dialog", name="Create command")
+        expect(create_dialog).to_be_visible()
+        dialog = page.locator(".el-dialog.app-dialog:visible")
+        desktop_create = dialog_metrics(dialog)
+        require(abs(desktop_create["box"]["width"] - 600) <= 2 and abs((desktop_create["box"]["x"] + desktop_create["box"]["right"]) / 2 - 640) <= 2,
+                f"desktop create dialog geometry changed: {desktop_create}")
+        require(desktop_create["headerPadding"] == [20, 64, 16, 24], f"create dialog header padding changed: {desktop_create}")
+        require(desktop_create["footerPadding"] == "0px" and desktop_create["appFooterPadding"] == [16, 24, 16, 24],
+                f"create dialog footer padding changed: {desktop_create}")
+        require(abs(desktop_create["bodyMaxHeight"] - 540) <= 1 and desktop_create["bodyOverflowY"] == "auto",
+                f"create dialog body max-height/overflow changed: {desktop_create}")
+        require(len(desktop_create["footerButtons"]) == 2 and
+                all(button["x"] >= 0 and button["right"] <= 1280 and button["bottom"] <= 900 for button in desktop_create["footerButtons"]),
+                f"desktop dialog footer actions are unreachable: {desktop_create}")
+        require(desktop_create["documentOverflow"] <= 1 and desktop_create["overlayOverflow"] <= 1,
+                f"desktop create dialog overflowed: {desktop_create}")
+        page.keyboard.press("Escape")
+        expect(create_dialog).not_to_be_visible()
+
+        original_viewport = page.viewport_size
+        try:
+            page.set_viewport_size({"width": 390, "height": 844})
+            list_body.get_by_role("button", name="Create command", exact=True).click()
+            create_dialog = page.get_by_role("dialog", name="Create command")
+            expect(create_dialog).to_be_visible()
+            dialog = page.locator(".el-dialog.app-dialog:visible")
+            mobile_create = dialog_metrics(dialog)
+            box = mobile_create["box"]
+            require(box["x"] >= -1 and box["right"] <= 391 and box["width"] <= 390,
+                    f"mobile create dialog left the viewport: {mobile_create}")
+            require(mobile_create["maxWidth"] != "none" and abs(box["width"] - 342) <= 2,
+                    f"mobile dialog max-width was not applied: {mobile_create}")
+            require(mobile_create["headerPadding"] == [20, 64, 16, 24] and
+                    mobile_create["footerPadding"] == "0px" and mobile_create["appFooterPadding"] == [16, 24, 16, 24],
+                    f"mobile dialog padding changed: {mobile_create}")
+            require(abs(mobile_create["bodyMaxHeight"] - 506.4) <= 1 and mobile_create["bodyOverflowY"] == "auto",
+                    f"mobile dialog body max-height/overflow changed: {mobile_create}")
+            require(len(mobile_create["footerButtons"]) == 2 and
+                    all(button["x"] >= 0 and button["right"] <= 390 and button["y"] >= 0 and button["bottom"] <= 844
+                        for button in mobile_create["footerButtons"]),
+                    f"mobile dialog footer actions are unreachable: {mobile_create}")
+            require(mobile_create["documentOverflow"] <= 1 and mobile_create["overlayOverflow"] <= 1,
+                    f"mobile create dialog overflowed: {mobile_create}")
+            page.keyboard.press("Escape")
+            expect(create_dialog).not_to_be_visible()
+
+            list_body.get_by_role("button", name="Send to ID server", exact=True).click()
+            send_dialog = page.get_by_role("dialog", name="Send Cmd")
+            expect(send_dialog).to_be_visible()
+            dialog = page.locator(".el-dialog.app-dialog:visible")
+            mobile_send = dialog_metrics(dialog)
+            box = mobile_send["box"]
+            require(box["x"] >= -1 and box["right"] <= 391 and box["width"] <= 390,
+                    f"mobile send dialog left the viewport: {mobile_send}")
+            require(mobile_send["maxWidth"] != "none" and abs(box["width"] - 342) <= 2,
+                    f"mobile send dialog max-width was not applied: {mobile_send}")
+            require(abs(mobile_send["bodyMaxHeight"] - 506.4) <= 1 and mobile_send["bodyOverflowY"] == "auto",
+                    f"mobile send dialog body max-height/overflow changed: {mobile_send}")
+            require(mobile_send["bodyScrollHeight"] > mobile_send["bodyClientHeight"],
+                    "mobile send dialog body did not scroll within max-height")
+            require(mobile_send["documentOverflow"] <= 1 and mobile_send["overlayOverflow"] <= 1,
+                    f"mobile send dialog overflowed: {mobile_send}")
+        finally:
+            if original_viewport:
+                page.set_viewport_size(original_viewport)
+        require(not pageerrors, f"pageerror during catalog/send scenarios: {pageerrors}")
+    print("PASS command catalog retry, CRUD, send, copy/clear, inline failure and responsive dialog geometry", flush=True)
+
+
 CONTRAST_JS = r"""
 (el) => {
+  const oklabToSrgb = (L, a, b) => {
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b
+    const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3
+    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    const enc = v => { v = Math.max(0, Math.min(1, v)); return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055 }
+    return [enc(r) * 255, enc(g) * 255, enc(bl) * 255]
+  }
   const parse = value => {
     const text = (value || '').trim()
     const rgb = text.match(/^rgba?\(([^)]+)\)$/)
     if (rgb) { const p = rgb[1].split(/[,\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1] }
     const srgb = text.match(/^color\(srgb\s+([^)]+)\)$/)
-    if (!srgb) throw new Error('unsupported color: ' + text)
-    const p = srgb[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
-    return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]
+    if (srgb) {
+      const p = srgb[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]
+    }
+    const ok = text.match(/^oklab\(([^)]+)\)$/)
+    if (ok) {
+      const p = ok[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      return oklabToSrgb(p[0], p[1], p[2]).concat(p.length > 3 ? p[3] : 1)
+    }
+    const lch = text.match(/^oklch\(([^)]+)\)$/)
+    if (lch) {
+      const p = lch[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      const h = (p[2] || 0) * Math.PI / 180
+      return oklabToSrgb(p[0], p[1] * Math.cos(h), p[1] * Math.sin(h)).concat(p.length > 3 ? p[3] : 1)
+    }
+    throw new Error('unsupported color: ' + text)
   }
   const over = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3])).concat(1)
   const background = node => {
@@ -1174,7 +2065,274 @@ def require_contrast(measurement, label):
     return measurement["ratio"]
 
 
-def measure_toast(page, kind, message, label, measured):
+def oklab_to_srgb(lightness, a, b):
+    l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
+    m_ = lightness - 0.1055613458 * a - 0.0638541728 * b
+    s_ = lightness - 0.0894841775 * a - 1.2914855480 * b
+    l, m, s = l_ ** 3, m_ ** 3, s_ ** 3
+    r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+
+    def encode(value):
+        value = max(0.0, min(1.0, value))
+        return 12.92 * value if value <= 0.0031308 else 1.055 * (value ** (1 / 2.4)) - 0.055
+
+    return tuple(int(round(encode(channel) * 255)) for channel in (r, g, bl))
+
+
+def css_channels(value):
+    text = (value or "").strip()
+    match = re.match(r"^rgba?\(([^)]+)\)$", text)
+    if match:
+        parts = [part for part in re.split(r"[,\s/]+", match.group(1)) if part]
+        return tuple(int(round(float(parts[index]))) for index in range(3))
+    match = re.match(r"^color\(srgb\s+([^)]+)\)$", text)
+    if match:
+        parts = [part for part in re.split(r"[\s/]+", match.group(1).strip()) if part]
+        return tuple(int(round(float(parts[index]) * 255)) for index in range(3))
+    match = re.match(r"^oklab\(([^)]+)\)$", text)
+    if match:
+        parts = [part for part in re.split(r"[\s/]+", match.group(1).strip()) if part]
+        return oklab_to_srgb(float(parts[0]), float(parts[1]), float(parts[2]))
+    match = re.match(r"^oklch\(([^)]+)\)$", text)
+    if match:
+        parts = [part for part in re.split(r"[\s/]+", match.group(1).strip()) if part]
+        import math
+        hue = float(parts[2].replace("deg", "")) * math.pi / 180
+        return oklab_to_srgb(float(parts[0]), float(parts[1]) * math.cos(hue), float(parts[1]) * math.sin(hue))
+    raise AssertionError(f"unsupported color: {text}")
+
+
+def channels_differ(first, second, minimum=16):
+    return max(abs(first[index] - second[index]) for index in range(3)) >= minimum
+
+
+def channels_in_text(text):
+    return [css_channels(match.group(0)) for match in
+            re.finditer(r"rgba?\([^)]*\)|color\(srgb\s+[^)]*\)|oklab\([^)]*\)|oklch\([^)]*\)", text or "")]
+
+
+EFFECTIVE_BG_JS = r"""
+(el) => {
+  const oklabToSrgb = (L, a, b) => {
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b
+    const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3
+    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    const enc = v => { v = Math.max(0, Math.min(1, v)); return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055 }
+    return [enc(r) * 255, enc(g) * 255, enc(bl) * 255]
+  }
+  const parse = value => {
+    const text = (value || '').trim()
+    const rgb = text.match(/^rgba?\(([^)]+)\)$/)
+    if (rgb) { const p = rgb[1].split(/[,\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1] }
+    const srgb = text.match(/^color\(srgb\s+([^)]+)\)$/)
+    if (srgb) {
+      const p = srgb[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]
+    }
+    const ok = text.match(/^oklab\(([^)]+)\)$/)
+    if (ok) {
+      const p = ok[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      return oklabToSrgb(p[0], p[1], p[2]).concat(p.length > 3 ? p[3] : 1)
+    }
+    const lch = text.match(/^oklch\(([^)]+)\)$/)
+    if (lch) {
+      const p = lch[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      const h = (p[2] || 0) * Math.PI / 180
+      return oklabToSrgb(p[0], p[1] * Math.cos(h), p[1] * Math.sin(h)).concat(p.length > 3 ? p[3] : 1)
+    }
+    throw new Error('unsupported color: ' + text)
+  }
+  const over = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3])).concat(1)
+  const layers = []
+  for (let n = el; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c) }
+  let out = [255, 255, 255, 1]
+  for (let i = layers.length - 1; i >= 0; i--) out = over(layers[i], out)
+  return out.slice(0, 3).map(v => Math.round(v))
+}
+"""
+
+TOKEN_JS = r"""
+() => {
+  const probe = (prop, name) => {
+    const el = document.createElement('span')
+    el.style.position = 'absolute'
+    el.style.visibility = 'hidden'
+    el.style.left = '-9999px'
+    el.style[prop] = `var(${name})`
+    document.body.appendChild(el)
+    const value = getComputedStyle(el)[prop]
+    el.remove()
+    return value
+  }
+  return {
+    surface: probe('color', '--color-surface'),
+    bg: probe('color', '--color-bg'),
+    muted: probe('color', '--color-muted'),
+    border: probe('color', '--color-border'),
+    inputBg: probe('backgroundColor', '--color-input-bg'),
+    inputBorder: probe('color', '--color-input-border'),
+    tableHeaderBg: probe('backgroundColor', '--color-table-header-bg'),
+  }
+}
+"""
+
+FOCUS_RING_JS = r"""
+(el) => {
+  const oklabToSrgb = (L, a, b) => {
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b
+    const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3
+    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    const enc = v => { v = Math.max(0, Math.min(1, v)); return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055 }
+    return [enc(r) * 255, enc(g) * 255, enc(bl) * 255]
+  }
+  const parse = value => {
+    const text = (value || '').trim()
+    const rgb = text.match(/^rgba?\(([^)]+)\)$/)
+    if (rgb) { const p = rgb[1].split(/[,\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1] }
+    const srgb = text.match(/^color\(srgb\s+([^)]+)\)$/)
+    if (srgb) {
+      const p = srgb[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]
+    }
+    const ok = text.match(/^oklab\(([^)]+)\)$/)
+    if (ok) {
+      const p = ok[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      return oklabToSrgb(p[0], p[1], p[2]).concat(p.length > 3 ? p[3] : 1)
+    }
+    const lch = text.match(/^oklch\(([^)]+)\)$/)
+    if (lch) {
+      const p = lch[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
+      const h = (p[2] || 0) * Math.PI / 180
+      return oklabToSrgb(p[0], p[1] * Math.cos(h), p[1] * Math.sin(h)).concat(p.length > 3 ? p[3] : 1)
+    }
+    throw new Error('unsupported color: ' + text)
+  }
+  const over = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3])).concat(1)
+  const background = node => {
+    const layers = []
+    for (let n = node; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c) }
+    let out = over(parse(getComputedStyle(document.body).backgroundColor), [255, 255, 255, 1])
+    for (let i = layers.length - 1; i >= 0; i--) out = over(layers[i], out)
+    return out
+  }
+  const luminance = c => {
+    const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+  }
+  const cs = getComputedStyle(el)
+  const ring = parse(cs.outlineColor)
+  const base = background(el.parentElement || document.body)
+  const visible = ring[3] < 1 ? over(ring, base) : ring
+  const a = luminance(visible), b = luminance(base)
+  return {
+    focusVisible: el.matches(':focus-visible'),
+    outlineStyle: cs.outlineStyle,
+    outlineWidth: parseFloat(cs.outlineWidth),
+    outlineOffset: parseFloat(cs.outlineOffset),
+    ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    outlineColor: cs.outlineColor,
+  }
+}
+"""
+
+
+def check_focus_ring(target, label, measured):
+    info = target.evaluate(FOCUS_RING_JS)
+    require(info["focusVisible"], f"{label}: button is not :focus-visible")
+    require(info["outlineStyle"] == "solid" and info["outlineWidth"] >= 2 and info["outlineOffset"] >= 2,
+            f"{label}: focus outline is not visible {info}")
+    require(info["ratio"] >= 3.0,
+            f"{label}: focus ring contrast {info['ratio']:.2f}:1 ({info['outlineColor']})")
+    measured[label] = round(info["ratio"], 2)
+
+
+def verify_theme_surfaces(page, label, measured, dialog=None):
+    tokens = page.evaluate(TOKEN_JS)
+    body_bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    card_bg = page.locator(".page-section.el-card").first.evaluate("el => getComputedStyle(el).backgroundColor")
+    require(css_channels(body_bg) != css_channels(card_bg),
+            f"{label}: body and card surfaces do not differ ({body_bg} vs {card_bg})")
+    require(css_channels(body_bg) == css_channels(tokens["bg"]),
+            f"{label}: body background does not match theme bg token ({body_bg} vs {tokens['bg']})")
+    require(css_channels(card_bg) == css_channels(tokens["surface"]),
+            f"{label}: card surface does not match theme surface token ({card_bg} vs {tokens['surface']})")
+
+    table = page.locator(".usage-table-view .el-table")
+    expect(table).to_be_visible()
+    header = table.locator("th.el-table__cell").first
+    row = table.locator(".el-table__body tbody tr").first
+    expect(row).to_be_visible()
+    cell = row.locator("td.el-table__cell").first
+    header_bg = header.evaluate("el => getComputedStyle(el).backgroundColor")
+    surface = css_channels(tokens["surface"])
+    require(css_channels(header_bg) == css_channels(tokens["tableHeaderBg"]),
+            f"{label}: table header background does not match token ({header_bg} vs {tokens['tableHeaderBg']})")
+    require(channels_differ(css_channels(header_bg), surface, 4),
+            f"{label}: table header is not distinct from surface")
+    row_bg = cell.evaluate(EFFECTIVE_BG_JS)
+    require(tuple(row_bg) == surface, f"{label}: table body background {row_bg} != surface {surface}")
+    cell.scroll_into_view_if_needed()
+    row.hover()
+    page.wait_for_timeout(200)
+    hover_bg = cell.evaluate(EFFECTIVE_BG_JS)
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(50)
+    require(channels_differ(tuple(row_bg), tuple(hover_bg), 4),
+            f"{label}: table row hover did not change background ({row_bg} -> {hover_bg})")
+    measured[f"{label} table body"] = require_contrast(contrast(cell.locator(".cell")), f"{label} table body")
+    border = cell.evaluate("""el => {
+        const cs = getComputedStyle(el)
+        return { width: parseFloat(cs.borderBottomWidth), style: cs.borderBottomStyle, color: cs.borderBottomColor }
+    }""")
+    require(border["width"] >= 1 and border["style"] == "solid",
+            f"{label}: table cell border missing {border}")
+    require(css_channels(border["color"]) == css_channels(tokens["border"]),
+            f"{label}: table border color does not match border token {border}")
+    thead = table.locator("thead").evaluate("""el => {
+        const cs = getComputedStyle(el)
+        const th = el.querySelector('th.el-table__cell')
+        return {
+            textTransform: cs.textTransform,
+            fontWeight: cs.fontWeight,
+            color: cs.color,
+            thTextTransform: th ? getComputedStyle(th).textTransform : null,
+        }
+    }""")
+    require(thead["textTransform"] == "none" and thead["thTextTransform"] == "none",
+            f"{label}: table header text-transform is not none {thead}")
+    require(thead["fontWeight"] == "600", f"{label}: table header weight changed {thead}")
+    require(css_channels(thead["color"]) == css_channels(tokens["muted"]),
+            f"{label}: table header color does not resolve to muted token {thead}")
+
+    relay_input = page.locator(".server-control-page").get_by_role("textbox", name="Relay servers")
+    wrapper = relay_input.evaluate("""el => {
+        const wrapper = el.closest('.el-input').querySelector('.el-input__wrapper')
+        const cs = getComputedStyle(wrapper)
+        return { backgroundColor: cs.backgroundColor, boxShadow: cs.boxShadow }
+    }""")
+    require(css_channels(wrapper["backgroundColor"]) == css_channels(tokens["inputBg"]),
+            f"{label}: input wrapper background does not match input token {wrapper}")
+    require(any(color == css_channels(tokens["inputBorder"]) for color in channels_in_text(wrapper["boxShadow"])),
+            f"{label}: input wrapper border does not match input border token {wrapper}")
+    if dialog is not None:
+        expect(dialog).to_be_visible()
+        dialog_bg = dialog.evaluate("el => getComputedStyle(el).backgroundColor")
+        require(css_channels(dialog_bg) == surface,
+                f"{label}: dialog background {dialog_bg} does not match surface {tokens['surface']}")
+    return tokens
+
+
+def measure_toast(page, kind, message, label, measured, accents=None):
     toasts = page.locator(f".el-message--{kind}").filter(has_text=message)
     expect(toasts).to_be_visible()
     page.wait_for_timeout(50)
@@ -1190,6 +2348,27 @@ def measure_toast(page, kind, message, label, measured):
             f"{label} {kind} toast icon contrast {icon_measurement['ratio']:.2f}:1 "
             f"({icon_measurement['fg']} on {icon_measurement['bg']})")
     measured[f"{kind} toast icon"] = icon_measurement["ratio"]
+    toast_style = toasts.first.evaluate("""el => {
+        const cs = getComputedStyle(el)
+        return {
+            backgroundColor: cs.backgroundColor,
+            borderColor: cs.borderTopColor,
+            borderWidth: parseFloat(cs.borderTopWidth),
+            borderStyle: cs.borderTopStyle,
+        }
+    }""")
+    require(toast_style["borderWidth"] >= 1 and toast_style["borderStyle"] == "solid",
+            f"{label}: {kind} toast border is not visible {toast_style}")
+    background = css_channels(toast_style["backgroundColor"])
+    border_color = css_channels(toast_style["borderColor"])
+    require(channels_differ(background, border_color, 16),
+            f"{label}: {kind} toast border is not distinct from its surface {toast_style}")
+    measured[f"{kind} toast border"] = max(abs(background[index] - border_color[index]) for index in range(3))
+    if accents is not None:
+        accents[kind] = {
+            "border": border_color,
+            "icon": css_channels(icon_measurement["fg"]),
+        }
 
 
 def check_contrast_states(page, locator, label):
@@ -1279,43 +2458,382 @@ def verify_server_ui_contrast(browser):
                 "alert": require_contrast(contrast(alert.locator(".el-alert__title")),
                                           f"{theme} runtime alert"),
             }
+            accents = {}
+            tokens = verify_theme_surfaces(page, theme, measured)
+
             solid = blocked.locator("button.el-button--danger:not(.is-plain):not(.is-text)")
             plain = blocked.get_by_role("button", name="Clear list")
             row_danger = blocked.get_by_role("button", name="Delete: 192.0.2.10", exact=True)
+            blocked_add = blocked.get_by_role("button", name="Add", exact=True)
+            measured[f"{theme} primary button"] = check_contrast_states(page, blocked_add, f"{theme} primary button")
+            measured[f"{theme} default button"] = check_contrast_states(
+                page, blocked.get_by_role("button", name="Refresh", exact=True), f"{theme} default button")
             for label, locator in (("solid delete", solid), ("clear list", plain), ("row delete", row_danger)):
                 measured[label] = check_contrast_states(page, locator, f"{theme} {label}")
-            blocked.get_by_role("button", name="Add", exact=True).click()
-            warning_dialog = page.get_by_role("dialog", name="Add: Blocked IPs")
-            expect(warning_dialog).to_be_visible()
-            warning_dialog.get_by_role("button", name="Confirm").click()
-            measure_toast(page, "warning", "Enter IP addresses; use Clear list to remove all entries.",
-                          theme, measured)
-            warning_dialog.get_by_role("button", name="Cancel").click()
-            expect(warning_dialog).not_to_be_visible()
+
             relay_panel = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Relay servers"))
             relay_input = relay_panel.get_by_role("textbox", name="Relay servers")
+            relay_refresh = relay_panel.get_by_role("button", name="Refresh", exact=True)
             relay_save = relay_panel.get_by_role("button", name="Save", exact=True)
+            relay_input.focus()
+            page.keyboard.press("Tab")
+            expect(relay_refresh).to_be_focused()
+            check_focus_ring(relay_refresh, f"{theme} default focus ring", measured)
+            page.keyboard.press("Tab")
+            expect(relay_save).to_be_focused()
+            check_focus_ring(relay_save, f"{theme} primary focus ring", measured)
+            last_row_delete = blocked.get_by_role("button", name="Delete: 192.0.2.11", exact=True)
+            blocked_add.focus()
+            page.keyboard.press("Shift+Tab")
+            expect(last_row_delete).to_be_focused()
+            check_focus_ring(last_row_delete, f"{theme} row delete focus ring", measured)
+            blocked_add.focus()
+            page.keyboard.press("Tab")
+            expect(solid).to_be_focused()
+            check_focus_ring(solid, f"{theme} solid delete focus ring", measured)
+            page.keyboard.press("Tab")
+            expect(plain).to_be_focused()
+            check_focus_ring(plain, f"{theme} clear list focus ring", measured)
+
+            blocked_add.click()
+            warning_dialog = page.get_by_role("dialog", name="Add: Blocked IPs")
+            expect(warning_dialog).to_be_visible()
+            dialog_bg = page.locator(".el-dialog.app-dialog:visible").evaluate(
+                "el => getComputedStyle(el).backgroundColor")
+            require(css_channels(dialog_bg) == css_channels(tokens["surface"]),
+                    f"{theme}: dialog background {dialog_bg} does not match surface {tokens['surface']}")
+            warning_dialog.get_by_role("button", name="Confirm").click()
+            measure_toast(page, "warning", "Enter IP addresses; use Clear list to remove all entries.",
+                          theme, measured, accents)
+            warning_dialog.get_by_role("button", name="Cancel").click()
+            expect(warning_dialog).not_to_be_visible()
             relay_input.fill("relay2.example:21117")
             relay_save.click()
-            measure_toast(page, "success", "Operation Success", theme, measured)
+            measure_toast(page, "success", "Operation Success", theme, measured, accents)
             expect(relay_save).to_be_enabled()
             relay_input.fill("relay3.example:21117")
             relay_save.click()
-            measure_toast(page, "error", "Operation failed", theme, measured)
+            measure_toast(page, "error", "Operation failed", theme, measured, accents)
             expect(relay_save).to_be_enabled()
             page.goto(BASE + "/admin/#/admin/devices", wait_until="domcontentloaded")
             devices = page.locator(".devices-page")
             export_button = devices.get_by_role("button", name="Export", exact=True)
             expect(export_button).to_be_enabled()
             export_button.click()
-            measure_toast(page, "info", "No records", theme, measured)
+            measure_toast(page, "info", "No records", theme, measured, accents)
+            require(set(accents) == {"warning", "success", "error", "info"},
+                    f"{theme}: missing toast accent samples {sorted(accents)}")
+            require(len({value["border"] for value in accents.values()}) == 4,
+                    f"{theme}: toast border accents are not distinct per type {accents}")
+            require(len({value["icon"] for value in accents.values()}) == 4,
+                    f"{theme}: toast icon accents are not distinct per type {accents}")
+
+            page.goto(BASE + "/admin/#/register", wait_until="domcontentloaded")
+            register_submit = page.get_by_role("button", name="Submit", exact=True)
+            expect(register_submit).to_be_visible()
+            expect(register_submit).to_be_enabled()
+            measured[f"{theme} success button"] = check_contrast_states(
+                page, register_submit, f"{theme} success button")
+            register_passwords = page.locator(".login-form input[type='password']")
+            expect(register_passwords).to_have_count(2)
+            register_passwords.last.focus()
+            page.keyboard.press("Tab")
+            expect(register_submit).to_be_focused()
+            check_focus_ring(register_submit, f"{theme} success focus ring", measured)
+
             page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
             tag = page.locator(".product-settings .el-tag--warning")
             expect(tag).to_be_visible()
             measured["pending tag"] = require_contrast(contrast(tag), f"{theme} pending tag")
             require(not pageerrors, f"pageerror during {theme} contrast checks: {pageerrors}")
             summary[theme] = {key: round(value, 2) for key, value in measured.items()}
-    print(f"PASS server UI computed contrast {summary}", flush=True)
+    print(f"PASS server UI computed contrast and theme surfaces {summary}", flush=True)
+
+
+DESIGN_TOKENS_JS = r"""
+() => {
+  const probe = (prop, name) => {
+    const el = document.createElement('span')
+    el.style.position = 'absolute'
+    el.style.visibility = 'hidden'
+    el.style.left = '-9999px'
+    el.style[prop] = `var(${name})`
+    document.body.appendChild(el)
+    const value = getComputedStyle(el)[prop]
+    el.remove()
+    return value
+  }
+  const root = getComputedStyle(document.documentElement)
+  return {
+    ui: probe('fontFamily', '--font-ui'),
+    mono: probe('fontFamily', '--font-mono'),
+    surface: probe('color', '--color-surface'),
+    bg: probe('color', '--color-bg'),
+    muted: probe('color', '--color-muted'),
+    codeBg: probe('backgroundColor', '--color-code-bg'),
+    h1Size: root.getPropertyValue('--font-size-h1').trim(),
+    sectionSize: root.getPropertyValue('--font-size-section').trim(),
+    bodySize: root.getPropertyValue('--font-size-body').trim(),
+    secondarySize: root.getPropertyValue('--font-size-secondary').trim(),
+    lineHeightH1: root.getPropertyValue('--line-height-h1').trim(),
+    lineHeightSection: root.getPropertyValue('--line-height-section').trim(),
+    lineHeightSecondary: root.getPropertyValue('--line-height-secondary').trim(),
+  }
+}
+"""
+
+
+def element_style(locator):
+    return locator.evaluate("""el => {
+        const cs = getComputedStyle(el)
+        return {
+            fontFamily: cs.fontFamily,
+            fontSize: cs.fontSize,
+            textTransform: cs.textTransform,
+            color: cs.color,
+            backgroundColor: cs.backgroundColor,
+        }
+    }""")
+
+
+def verify_design_system(browser):
+    with browser.new_context(locale="en-US", viewport={"width": 1600, "height": 900}) as guest:
+        guest.set_default_timeout(20000)
+        page = guest.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/", wait_until="domcontentloaded")
+        expect(page.locator(".login-card .login-form")).to_be_visible()
+        login_kicker = page.locator(".visual-kicker")
+        expect(login_kicker).to_be_visible()
+        guest_tokens = page.evaluate(DESIGN_TOKENS_JS)
+        login_style = element_style(login_kicker)
+        require(login_style["fontFamily"] == guest_tokens["ui"],
+                f"login kicker is not UI font: {login_style['fontFamily']}")
+        require(login_style["textTransform"] == "none",
+                f"login kicker kept decorative uppercase: {login_style['textTransform']}")
+        page.goto(BASE + "/admin/#/register", wait_until="domcontentloaded")
+        expect(page.get_by_role("button", name="Submit", exact=True)).to_be_visible()
+        page.wait_for_timeout(100)
+        register_kicker = page.locator(".visual-kicker")
+        expect(register_kicker).to_be_visible()
+        register_style = element_style(register_kicker)
+        require(register_style["fontFamily"] == guest_tokens["ui"],
+                f"register kicker is not UI font: {register_style['fontFamily']}")
+        require(register_style["textTransform"] == "none",
+                f"register kicker kept decorative uppercase: {register_style['textTransform']}")
+        require(not pageerrors, f"pageerror during guest design checks: {pageerrors}")
+
+    health = {
+        "active_connections": 1,
+        "total_bandwidth": 100,
+        "single_bandwidth": 100,
+        "limit_speed": 100,
+        "current_total_kbps": 10,
+        "current_peak_kbps": 10,
+        "id_server": {"online": True, "port": 21116},
+        "relay_server": {"online": True, "port": 21117},
+        "database": {"online": True},
+        "usage": [{"ip": "192.0.2.10", "time": 30, "total": 12, "speed": 100}],
+    }
+
+    def send_api(route):
+        payload = route.request.post_data_json
+        cmd = payload["cmd"]
+        values = {
+            "h": "must-login\nalways-use-relay",
+            "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
+            "rs": "",
+            "aur": "ALWAYS_USE_RELAY: false",
+            "ml": "MUST_LOGIN: false",
+            "u": "192.0.2.10 1 2 3 4 5",
+            "blocklist": "",
+            "blacklist": "",
+        }
+        route.fulfill(json={"code": 0, "data": values[cmd]})
+
+    with authenticated_context(browser, viewport=(1280, 900)) as context:
+        context.route("**/api/admin/dashboard/health", lambda route: route.fulfill(json={"code": 0, "data": health}))
+        context.route("**/api/admin/rustdesk/sendCmd", send_api)
+        context.route(re.compile(r"/api/admin/rustdesk/cmdList(?:\?.*)?$"),
+                      lambda route: route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}}))
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/dashboard", wait_until="domcontentloaded")
+        expect(page.locator(".brand-subtitle")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        expect(page.locator(".top-ip")).to_be_visible()
+        tokens = page.evaluate(DESIGN_TOKENS_JS)
+        body_font = page.evaluate("getComputedStyle(document.body).fontSize")
+        require(body_font == "14px" and tokens["bodySize"] == "14px",
+                f"body typography is not 14px: {body_font} / {tokens['bodySize']}")
+        require(tokens["h1Size"] == "24px" and tokens["sectionSize"] == "16px" and tokens["secondarySize"] == "13px",
+                f"typography scale tokens changed: {tokens}")
+
+        for selector in (
+            ".brand-subtitle", ".header-status", ".quick-actions-label", ".section-label",
+            ".status-title", ".bw-label span:first-child", ".bw-label span:last-child", ".top-table th",
+        ):
+            locator = page.locator(selector).first
+            expect(locator).to_be_visible()
+            style = element_style(locator)
+            require(style["fontFamily"] == tokens["ui"], f"{selector} is not UI font: {style['fontFamily']}")
+        for selector in (".header-status", ".quick-actions-label", ".section-label", ".top-table th"):
+            require(element_style(page.locator(selector).first)["textTransform"] == "none",
+                    f"{selector} kept decorative uppercase")
+        top_ip_style = element_style(page.locator(".top-ip").first)
+        require(top_ip_style["fontFamily"] == tokens["mono"], f"top-ip is not mono: {top_ip_style['fontFamily']}")
+
+        page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
+        editor = page.locator(".product-settings")
+        expect(editor.get_by_role("textbox", name="Server title", exact=True)).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        header = page.locator(".page-header")
+        header_info = header.evaluate("""el => {
+            const h1 = el.querySelector('h1')
+            const p = el.querySelector('p')
+            const hcs = getComputedStyle(h1)
+            const pcs = getComputedStyle(p)
+            return {
+                h1Size: hcs.fontSize,
+                h1LineHeight: parseFloat(hcs.lineHeight),
+                pSize: pcs.fontSize,
+                pLineHeight: parseFloat(pcs.lineHeight),
+                pWhiteSpace: pcs.whiteSpace,
+                pOverflow: pcs.overflow,
+                pTextOverflow: pcs.textOverflow,
+                pMaxWidth: pcs.maxWidth,
+                pColor: pcs.color,
+                title: p.getAttribute('title'),
+                text: p.textContent.trim(),
+                pHeight: p.getBoundingClientRect().height,
+            }
+        }""")
+        require(header_info["h1Size"] == "24px", f"PageHeader h1 size changed: {header_info}")
+        require(abs(header_info["h1LineHeight"] - 24 * 1.25) <= 0.5,
+                f"PageHeader h1 line-height changed: {header_info}")
+        require(header_info["pSize"] == "13px" and header_info["pWhiteSpace"] == "nowrap" and
+                header_info["pOverflow"] == "hidden" and header_info["pTextOverflow"] == "ellipsis" and
+                header_info["pMaxWidth"] == "100%",
+                f"PageHeader subtitle truncation contract changed: {header_info}")
+        require(css_channels(header_info["pColor"]) == css_channels(tokens["muted"]),
+                f"PageHeader subtitle color is not muted: {header_info}")
+        require(header_info["title"] and header_info["title"] == header_info["text"],
+                f"PageHeader subtitle lost its full-text title attribute: {header_info}")
+
+        editor.get_by_role("tab", name=re.compile("^Client connection")).click()
+        section_title = page.locator(".page-section__title").filter(has_text="Connection status")
+        expect(section_title).to_be_visible()
+        section_style = element_style(section_title)
+        require(section_style["fontSize"] == "16px", f"PageSection title size changed: {section_style}")
+        section_subtitle = page.locator(".page-section__subtitle").filter(has_text="Current deployment")
+        expect(section_subtitle).to_be_visible()
+        require(element_style(section_subtitle)["fontSize"] == "13px",
+                f"PageSection subtitle size changed: {element_style(section_subtitle)}")
+        public_key = page.locator(".public-key code")
+        expect(public_key).to_be_visible()
+        require(element_style(public_key)["fontFamily"] == tokens["mono"],
+                f"public key code is not mono: {element_style(public_key)['fontFamily']}")
+        card_bg = page.locator(".page-section.el-card").first.evaluate("el => getComputedStyle(el).backgroundColor")
+        body_bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+        require(css_channels(tokens["bg"]) != css_channels(tokens["surface"]) and
+                css_channels(body_bg) != css_channels(card_bg),
+                f"body and card surfaces do not differ: {body_bg} vs {card_bg}")
+        require(css_channels(card_bg) == css_channels(tokens["surface"]),
+                f"card background does not resolve to theme surface: {card_bg}")
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_timeout(200)
+        mobile_header = header.evaluate("""el => {
+            const p = el.querySelector('p')
+            const cs = getComputedStyle(p)
+            return {
+                whiteSpace: cs.whiteSpace,
+                overflow: cs.overflow,
+                textOverflow: cs.textOverflow,
+                lineHeight: parseFloat(cs.lineHeight),
+                height: p.getBoundingClientRect().height,
+            }
+        }""")
+        require(mobile_header["whiteSpace"] == "normal" and mobile_header["overflow"] == "visible" and
+                mobile_header["textOverflow"] == "clip",
+                f"PageHeader subtitle does not wrap at narrow widths: {mobile_header}")
+        require(mobile_header["height"] > mobile_header["lineHeight"] + 1,
+                f"PageHeader subtitle did not wrap to multiple lines: {mobile_header}")
+        require(page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1,
+                "config page overflowed horizontally at 390px")
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.wait_for_timeout(150)
+
+        page.goto(BASE + "/admin/#/admin/devices", wait_until="domcontentloaded")
+        copyable = page.locator(".devices-page .el-table__body tbody .copyable-text").first
+        expect(copyable).to_be_visible()
+        require(element_style(copyable)["fontFamily"] == tokens["mono"],
+                f"device ID is not mono: {element_style(copyable)['fontFamily']}")
+
+        page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+        controls = page.locator(".server-control-page")
+        usage = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Usage"))
+        expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
+        page.wait_for_load_state("networkidle")
+        table_style = page.locator(".usage-table-view .el-table").evaluate("""table => {
+            const head = table.querySelector('thead')
+            const th = table.querySelector('th.el-table__cell')
+            const cell = table.querySelector('th.el-table__cell > .cell')
+            const cs = el => getComputedStyle(el)
+            return {
+                overflowWrap: cs(cell).overflowWrap,
+                wordBreak: cs(cell).wordBreak,
+                maxHeight: cs(cell).maxHeight,
+                lineHeight: parseFloat(cs(cell).lineHeight),
+                whiteSpace: cs(cell).whiteSpace,
+                display: cs(cell).display,
+                overflow: cs(cell).overflow,
+                headTextTransform: cs(head).textTransform,
+                thTextTransform: cs(th).textTransform,
+                headFontWeight: cs(head).fontWeight,
+                headColor: cs(head).color,
+            }
+        }""")
+        require(table_style["overflowWrap"] == "normal" and table_style["wordBreak"] == "normal" and
+                table_style["maxHeight"] == "32px" and abs(table_style["lineHeight"] - 16) <= 0.5 and
+                table_style["whiteSpace"] == "normal" and table_style["display"] == "block" and
+                table_style["overflow"] == "hidden",
+                f"table header no-break contract changed: {table_style}")
+        require(table_style["headTextTransform"] == "none" and table_style["thTextTransform"] == "none",
+                f"table header text-transform changed: {table_style}")
+        require(table_style["headFontWeight"] == "600", f"table header weight changed: {table_style}")
+        require(css_channels(table_style["headColor"]) == css_channels(tokens["muted"]),
+                f"table header color is not muted: {table_style}")
+
+        controls.get_by_role("tab", name="Advanced", exact=True).click()
+        eyebrow = page.locator(".danger-zone__eyebrow")
+        expect(eyebrow).to_be_visible()
+        eyebrow_style = element_style(eyebrow)
+        require(eyebrow_style["fontFamily"] == tokens["ui"], f"danger eyebrow is not UI font: {eyebrow_style}")
+        require(eyebrow_style["textTransform"] == "none", f"danger eyebrow kept uppercase: {eyebrow_style}")
+        controls.get_by_role("button", name="Send to ID server", exact=True).click()
+        send_dialog = page.get_by_role("dialog", name="Send Cmd")
+        expect(send_dialog).to_be_visible()
+        toolbar = send_dialog.locator(".command-result-toolbar")
+        require(element_style(toolbar)["fontFamily"] == tokens["ui"],
+                f"command result toolbar is not UI font: {element_style(toolbar)}")
+        textarea = send_dialog.locator(".command-result textarea")
+        textarea_style = element_style(textarea)
+        require(textarea_style["fontFamily"] == tokens["mono"],
+                f"command result textarea is not mono: {textarea_style}")
+        require(css_channels(textarea_style["backgroundColor"]) == css_channels(tokens["codeBg"]),
+                f"command result textarea lost code background: {textarea_style}")
+        require_contrast(contrast(textarea), "command result textarea")
+        dialog_bg = page.locator(".el-dialog.app-dialog:visible").evaluate(
+            "el => getComputedStyle(el).backgroundColor")
+        require(css_channels(dialog_bg) == css_channels(tokens["surface"]),
+                f"dialog background does not resolve to theme surface: {dialog_bg}")
+        page.keyboard.press("Escape")
+        expect(send_dialog).not_to_be_visible()
+        require(not pageerrors, f"pageerror during design-system checks: {pageerrors}")
+    print("PASS design system typography, fonts, uppercase, table and surface contracts", flush=True)
 
 
 def verify_oauth_secret_recovery(browser):
@@ -1590,11 +3108,14 @@ def main():
         verify_public_key_fallback(browser)
         verify_server_commands(browser)
         verify_usage_states(browser)
+        verify_command_capabilities(browser)
         verify_command_error_feedback(browser)
         verify_app_dialog_consumer(browser)
+        verify_catalog(browser)
         verify_oauth_secret_recovery(browser)
         verify_required_admin_mfa(browser)
         verify_server_ui_contrast(browser)
+        verify_design_system(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)
 
