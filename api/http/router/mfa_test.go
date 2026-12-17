@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,20 +82,26 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 	if len(tables) != 0 {
 		t.Fatal("MFA fixture requires a disposable empty database")
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}, &model.Oauth{}, &model.UserThird{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}, &model.Oauth{}, &model.UserThird{}, &model.AddressBook{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices, oldConfig, oldJWT := service.DB, service.AllService, service.Config, service.Jwt
+	oldServiceLogger := service.Logger
 	oldGlobalConfig, oldGlobalJWT := global.Config, global.Jwt
 	oldLimiter, oldLogger, oldLocalizer, oldValidator := global.LoginLimiter, global.Logger, global.Localizer, global.Validator.ValidStruct
 	t.Cleanup(func() {
 		service.DB, service.AllService, service.Config, service.Jwt = oldDB, oldServices, oldConfig, oldJWT
+		service.Logger = oldServiceLogger
 		global.Config, global.Jwt = oldGlobalConfig, oldGlobalJWT
 		global.LoginLimiter, global.Logger, global.Localizer, global.Validator.ValidStruct = oldLimiter, oldLogger, oldLocalizer, oldValidator
 	})
 	global.Config = config.Config{App: config.App{TokenExpire: time.Hour}}
 	global.Jwt = jwt.NewJwt("route-test-jwt", time.Hour)
 	global.Logger = logger.Discard()
+	service.Logger = global.Logger
+	global.Config.Rustdesk.ApiServer = "http://deskforge.test"
+	global.Config.Rustdesk.IdServer = "id.deskforge.test"
+	global.Config.Rustdesk.Key = "fixture-public-key"
 	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 10, BanThreshold: 20})
 	global.Validator.ValidStruct = func(*gin.Context, interface{}) []string { return nil }
 	bundle := i18n.NewBundle(language.English)
@@ -102,7 +110,7 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 	}
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
 	service.DB, service.Config, service.Jwt = db, &global.Config, global.Jwt
-	service.AllService = &service.Service{UserService: &service.UserService{}, OauthService: &service.OauthService{}}
+	service.AllService = &service.Service{UserService: &service.UserService{}, OauthService: &service.OauthService{}, AddressBookService: &service.AddressBookService{}}
 
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: "test"})
 	if err != nil {
@@ -130,12 +138,27 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 		t.Fatal(err)
 	}
 
+	issuer := newMFAOIDCProvider(t)
+	pkce := true
+	if err := db.Create(&model.Oauth{Op: "mfa-oidc", OauthType: model.OauthTypeOidc, Issuer: issuer.URL, ClientId: "mfa-client", ClientSecret: "mfa-client-secret", PkceEnable: &pkce, PkceMethod: model.PKCEMethodS256}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AllService.OauthService.BindOauthUser(u.Id, &model.OauthUser{OpenId: "mfa-subject"}, "mfa-oidc"); err != nil {
+		t.Fatal(err)
+	}
+
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
+	templates := template.Must(template.New("oauth_success.html").Parse("{{.message}}"))
+	template.Must(templates.New("oauth_fail.html").Parse("{{.message}}"))
+	r.SetHTMLTemplate(templates)
 	LoginBind(r.Group("/api/admin"))
 	r.POST("/api/login", (&api.Login{}).Login)
 	r.GET("/api/oidc/auth-query", (&api.Oauth{}).OidcAuthQuery)
 	r.POST("/api/oidc/auth", (&api.Oauth{}).OidcAuth)
+	r.GET("/api/oidc/callback", (&api.Oauth{}).OauthCallback)
+	r.POST("/api/currentUser", middleware.RustAuth(), (&api.User{}).Info)
+	WebClientRoutes(r.Group("/api"))
 	authenticated := r.Group("/api/admin")
 	authenticated.Use(middleware.BackendUserAuth())
 	OauthBind(authenticated)
@@ -167,6 +190,36 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 		}
 	}
 
+	checkNativeEndpoints := func(token string, want int) {
+		t.Helper()
+		for _, path := range []string{"/api/currentUser", "/api/server-config"} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			r.ServeHTTP(w, req)
+			if w.Code != want {
+				t.Fatalf("%s status %d, want %d", path, w.Code, want)
+			}
+			if want != http.StatusOK {
+				continue
+			}
+			var result map[string]interface{}
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if path == "/api/currentUser" {
+				if result["name"] != u.Username {
+					t.Fatal("native current-user returned the wrong identity")
+				}
+			} else {
+				data, _ := result["data"].(map[string]interface{})
+				if result["code"] != float64(0) || data["id_server"] != global.Config.Rustdesk.IdServer || data["key"] != global.Config.Rustdesk.Key {
+					t.Fatal("WebClient did not receive authenticated server configuration")
+				}
+			}
+		}
+	}
+
 	for i, entry := range []struct {
 		path   string
 		native bool
@@ -179,11 +232,41 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 	} {
 		var first map[string]interface{}
 		if entry.oidc {
-			state := "mfa-test-" + codes[i]
-			service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
-				UserId: u.Id, Action: service.OauthActionTypeLogin,
-			}, 0)
-			first = request(http.MethodGet, entry.path+"?code="+state, "")
+			// Run the actual start, provider authorization, callback and polling
+			// handlers; never seed a completed authorization state.
+			start := request(http.MethodPost, strings.TrimSuffix(entry.path, "/auth-query")+"/auth", `{"op":"mfa-oidc"}`)
+			if !entry.native {
+				start, _ = start["data"].(map[string]interface{})
+			}
+			state, _ := start["code"].(string)
+			authorizationURL, _ := start["url"].(string)
+			if state == "" || !strings.HasPrefix(authorizationURL, issuer.URL+"/authorize?") {
+				t.Fatal("OIDC start did not return the provider authorization URL")
+			}
+			poll := entry.path + "?code=" + url.QueryEscape(state)
+			if pending := request(http.MethodGet, poll, ""); pending["access_token"] != nil || pending["secret"] != nil || pending["data"] != nil {
+				t.Fatal("unfinished provider authorization returned credentials")
+			}
+			client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			resp, err := client.Get(authorizationURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			callback, err := resp.Location()
+			if err != nil || resp.StatusCode != http.StatusFound || callback.Host != "deskforge.test" || callback.Path != "/api/oidc/callback" || callback.Query().Get("state") != state {
+				t.Fatal("test provider returned an invalid callback")
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, callback.RequestURI(), nil))
+			if entry.native {
+				if w.Code != http.StatusOK || w.Body.String() != "OauthSuccess" {
+					t.Fatalf("native provider callback failed: %d %s", w.Code, w.Body.String())
+				}
+			} else if w.Code != http.StatusFound || w.Header().Get("Location") != "/admin/#/" {
+				t.Fatalf("admin provider callback failed: %d %s", w.Code, w.Body.String())
+			}
+			first = request(http.MethodGet, poll, "")
 			if replay := request(http.MethodGet, entry.path+"?code="+state, ""); replay["access_token"] != nil || replay["secret"] != nil || replay["data"] != nil {
 				t.Fatalf("OIDC state was reusable: %v", replay)
 			}
@@ -211,6 +294,7 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 			t.Fatalf("token issued before second factor: count=%d, err=%v", count, err)
 		}
 		checkProtected(challenge, http.StatusOK)
+		checkNativeEndpoints(challenge, http.StatusUnauthorized)
 
 		var token string
 		if entry.native {
@@ -227,6 +311,7 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 			t.Fatalf("second factor did not issue token for %s", entry.path)
 		}
 		checkProtected(token, http.StatusNoContent)
+		checkNativeEndpoints(token, http.StatusOK)
 	}
 
 	// Race web and native completion on separate database connections.
