@@ -58,10 +58,12 @@ const (
 type Handler interface {
 	ManagedRegistration(ctx context.Context, guid string) (managed bool, err error)
 	// Admission decides one admission request. operatorId is the claimed
-	// account id (0 for anonymous), route the typed connection path and token
-	// the presented session token (empty for none). The token is a secret:
-	// implementations must not log it or include it in errors.
-	Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token string) (decision model.AccessDecision, err error)
+	// account id (0 for anonymous), route the typed connection path, token
+	// the presented session token (empty for none) and switchCode the
+	// presented switch code (empty for none). Token and switch code are
+	// secret-bearing: implementations must not log them or include them in
+	// errors.
+	Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (decision model.AccessDecision, err error)
 }
 
 // Logger is the subset of the application logger used here. Every message is
@@ -170,10 +172,10 @@ func (s *Server) handle(conn net.Conn) {
 		s.respond(conn, s.answer(ctx, policy.Guid))
 		return
 	}
-	if admission, token, ok := ParseAdmission(line); ok {
+	if admission, token, switchCode, ok := ParseAdmission(line); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), s.handlerDeadline())
 		defer cancel()
-		s.respond(conn, s.answerAdmission(ctx, admission, token))
+		s.respond(conn, s.answerAdmission(ctx, admission, token, switchCode))
 		return
 	}
 	if isPeerPolicyCommand(line) || isAdmissionCommand(line) {
@@ -283,8 +285,9 @@ func (s *Server) answer(ctx context.Context, guid string) string {
 // the same bounded handler behavior as answer: the handler runs in its own
 // goroutine and a deadline frees the connection slot even when the handler
 // ignores cancellation. A handler error or a late result answers ERROR so HBBS
-// fails closed. token is the presented session secret and is never logged.
-func (s *Server) answerAdmission(ctx context.Context, admission Admission, token string) string {
+// fails closed. token and switchCode are presented secrets and are never
+// logged.
+func (s *Server) answerAdmission(ctx context.Context, admission Admission, token, switchCode string) string {
 	if s.handler == nil {
 		s.warn("internal command: policy handler unavailable")
 		return responseError
@@ -296,7 +299,7 @@ func (s *Server) answerAdmission(ctx context.Context, admission Admission, token
 	done := make(chan result, 1)
 	go func() {
 		decision, err := s.handler.Admission(
-			ctx, admission.Guid, admission.OperatorId, admission.Route, token,
+			ctx, admission.Guid, admission.OperatorId, admission.Route, token, switchCode,
 		)
 		done <- result{decision: decision, err: err}
 	}()

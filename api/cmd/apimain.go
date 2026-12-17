@@ -26,6 +26,11 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 302 adds AccessPolicy.SwitchBypass, the opt-in that lets a live switch
+// grant convert pure permission denials into an allow. It is a column addition
+// only with no data transform: AutoMigrate adds it with its false default, so
+// existing rows keep today's decisions unchanged. The row is initialized and
+// edited only by a later admin stage. The 301 migration below is not rerun by it.
 // 301 adds the access policy schema for the ACL matrix: the AccessPolicy
 // singleton (row 1), the directional UserGroupRule and the DeviceGroupGrant. It
 // is a table addition only with no data transform, and it does not create the
@@ -115,7 +120,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 301
+	DatabaseVersion                         = 302
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289

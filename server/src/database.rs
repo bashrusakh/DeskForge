@@ -22,7 +22,9 @@ pub struct Peer {
 }
 
 /// Registration projection read by the loopback `peer-get`/`peer-list`
-/// commands. It deliberately excludes key material, user, note and info.
+/// commands. It deliberately excludes secret material (user, note, info); the
+/// registration public key is included because it is public, never a private
+/// key.
 #[derive(Debug, Default, PartialEq)]
 pub struct PeerRecord {
     pub guid: Vec<u8>,
@@ -34,10 +36,12 @@ pub struct PeerRecord {
     pub created_at: i64,
     /// Unix seconds of the last accepted registration, 0 when never seen.
     pub last_seen: i64,
+    /// Registration public key bytes. Public material only.
+    pub pk: Vec<u8>,
 }
 
-/// `guid, id, uuid, status, created_at, last_seen` in that order.
-type PeerRecordRow = (Vec<u8>, String, Vec<u8>, Option<i64>, i64, i64);
+/// `guid, id, uuid, status, created_at, last_seen, pk` in that order.
+type PeerRecordRow = (Vec<u8>, String, Vec<u8>, Option<i64>, i64, i64, Vec<u8>);
 
 fn peer_record(row: PeerRecordRow) -> PeerRecord {
     PeerRecord {
@@ -47,6 +51,7 @@ fn peer_record(row: PeerRecordRow) -> PeerRecord {
         status: row.3,
         created_at: row.4,
         last_seen: row.5,
+        pk: row.6,
     }
 }
 
@@ -203,7 +208,7 @@ impl Database {
     pub async fn get_peer_record(&self, id: &str) -> ResultType<Option<PeerRecord>> {
         let row = sqlx::query_as::<_, PeerRecordRow>(
             "select guid, id, uuid, status, \
-             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen \
+             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen, pk \
              from peer where id = ?",
         )
         .bind(id)
@@ -216,7 +221,7 @@ impl Database {
     pub async fn get_peer_record_by_guid(&self, guid: &[u8]) -> ResultType<Option<PeerRecord>> {
         let row = sqlx::query_as::<_, PeerRecordRow>(
             "select guid, id, uuid, status, \
-             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen \
+             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen, pk \
              from peer where guid = ?",
         )
         .bind(guid)
@@ -229,7 +234,7 @@ impl Database {
     pub async fn list_peer_records(&self, offset: u32, limit: u32) -> ResultType<Vec<PeerRecord>> {
         let rows = sqlx::query_as::<_, PeerRecordRow>(
             "select guid, id, uuid, status, \
-             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen \
+             coalesce(cast(strftime('%s', created_at) as integer), 0), last_seen, pk \
              from peer order by guid limit ? offset ?",
         )
         .bind(limit as i64)

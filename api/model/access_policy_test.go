@@ -128,6 +128,19 @@ func TestEvaluateAccessMatrix(t *testing.T) {
 		{"anonymous on an assigned device denies", aclAnonymous, ownedByA, AccessRules{}, false, AccessReasonAnonymousAssigned},
 		{"anonymous on an assigned device denies even with a device group", aclAnonymous, ownedByBWithGroup, aclGrantRules(userGrantA), false, AccessReasonAnonymousAssigned},
 
+		// Switch bypass converts only pure permission denials.
+		{"switch bypass converts no_grant", AccessSubject{SwitchAuthorized: true}, groupOnly, AccessRules{SwitchBypass: true}, true, AccessReasonSwitchBypass},
+		{"switch bypass converts anonymous_assigned", AccessSubject{Anonymous: true, SwitchAuthorized: true}, ownedByA, AccessRules{SwitchBypass: true}, true, AccessReasonSwitchBypass},
+		{"switch bypass converts unassigned_login_required", AccessSubject{Anonymous: true, SwitchAuthorized: true}, unassigned, AccessRules{SwitchBypass: true, Unassigned: AccessUnassignedLoggedIn}, true, AccessReasonSwitchBypass},
+		{"switch bypass converts unassigned_admin_required", AccessSubject{SwitchAuthorized: true}, unassigned, AccessRules{SwitchBypass: true, Unassigned: AccessUnassignedAdminOnly}, true, AccessReasonSwitchBypass},
+		{"switch bypass keeps target_invalid", AccessSubject{SwitchAuthorized: true}, AccessTarget{}, AccessRules{SwitchBypass: true}, false, AccessReasonTargetInvalid},
+		{"switch bypass keeps target_disabled", AccessSubject{SwitchAuthorized: true}, disabledWithGroup, AccessRules{SwitchBypass: true}, false, AccessReasonTargetDisabled},
+		{"switch bypass keeps assigned_user_unverified", AccessSubject{SwitchAuthorized: true}, unverifiedWithGroup, AccessRules{SwitchBypass: true}, false, AccessReasonAssignedUserUnverified},
+		{"switch bypass keeps assignment_invalid", AccessSubject{SwitchAuthorized: true}, AccessTarget{Matched: true, AssignmentState: PeerAssignmentStateVerified}, AccessRules{SwitchBypass: true}, false, AccessReasonAssignmentInvalid},
+		{"switch bypass keeps assigned_user_blocked", AccessSubject{SwitchAuthorized: true}, blockedOwnerWithGroup, AccessRules{SwitchBypass: true}, false, AccessReasonAssignedUserBlocked},
+		{"switch bypass keeps uninitialized", AccessSubject{SwitchAuthorized: true}, unassigned, AccessRules{SwitchBypass: true}, false, AccessReasonUnassignedPolicyUninitialized},
+		{"switch bypass without a grant changes nothing", aclAnonymous, ownedByA, AccessRules{SwitchBypass: true}, false, AccessReasonAnonymousAssigned},
+
 		// An administrator has no implicit exception on a managed device.
 		{"administrator has no exception on an assigned device", aclAdminInA, ownedByB, AccessRules{}, false, AccessReasonNoGrant},
 		{"administrator has no exception on a device-group device", aclAdminInA, groupOnly, AccessRules{}, false, AccessReasonNoGrant},

@@ -22,9 +22,9 @@ type PolicyHandler struct {
 // Admission is the admission command as served by the loopback listener: the
 // same decision as DecideAdmission, bounded by the per-command context so a
 // stalled database read is cancelled. token is the presented session secret
-// and is never logged.
-func (h *PolicyHandler) Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token string) (model.AccessDecision, error) {
-	return decideAdmission(ctx, DB, guid, operatorId, route, token)
+// and switchCode the presented switch code; neither is ever logged.
+func (h *PolicyHandler) Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (model.AccessDecision, error) {
+	return decideAdmission(ctx, DB, guid, operatorId, route, token, switchCode)
 }
 
 // DecideAdmission decides one admission request: may the session claiming
@@ -43,16 +43,19 @@ func (h *PolicyHandler) Admission(ctx context.Context, guid string, operatorId u
 //  4. Only a consistent claim reaches DecideRegistrationAccess, which reloads
 //     the operator account and the registration and applies the ACL matrix.
 //     operatorId 0 is anonymous.
+//  5. switchCode is independent of the session: a live switch grant only feeds
+//     the SwitchBypass policy rule, which defaults off, and a mismatching code
+//     changes nothing.
 //
 // route is typed and reserved: the current matrix is route-independent and no
 // route value changes a decision. A database failure returns a deny decision
 // with evaluation_error plus the error, so the caller fails closed.
-func (as *AccessService) DecideAdmission(guid string, operatorId uint, route model.AccessRoute, token string) (model.AccessDecision, error) {
-	return decideAdmission(context.Background(), DB, guid, operatorId, route, token)
+func (as *AccessService) DecideAdmission(guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (model.AccessDecision, error) {
+	return decideAdmission(context.Background(), DB, guid, operatorId, route, token, switchCode)
 }
 
 // decideAdmission is the database-explicit core shared by both entry points.
-func decideAdmission(ctx context.Context, db *gorm.DB, guid string, operatorId uint, route model.AccessRoute, token string) (model.AccessDecision, error) {
+func decideAdmission(ctx context.Context, db *gorm.DB, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (model.AccessDecision, error) {
 	if db == nil {
 		return accessDecisionError(errors.New("admission: no database"))
 	}
@@ -79,5 +82,5 @@ func decideAdmission(ctx context.Context, db *gorm.DB, guid string, operatorId u
 			return invalidSession, nil
 		}
 	}
-	return DecideRegistrationAccess(db.WithContext(ctx), guid, operatorId, operatorId == 0, route)
+	return DecideRegistrationAccess(db.WithContext(ctx), guid, operatorId, operatorId == 0, route, switchCode)
 }

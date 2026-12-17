@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -429,6 +431,68 @@ func TestSyncPeerProjectionRequiresPointLookup(t *testing.T) {
 	}
 	if creates, updates := writes(); creates != 0 || updates != 0 {
 		t.Fatalf("source without point read wrote %d inserts and %d updates", creates, updates)
+	}
+}
+
+// commandSequenceListener serves one loopback command connection per response,
+// in order, and reports each received command. The projection sync opens a
+// connection per command (one page read, then one point read).
+func commandSequenceListener(t *testing.T, responses ...string) (int, <-chan string) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	commands := make(chan string, len(responses))
+	go func() {
+		for _, response := range responses {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			buf := make([]byte, maxServerCommandLineBytes)
+			n, err := conn.Read(buf)
+			if err != nil {
+				_ = conn.Close()
+				return
+			}
+			commands <- string(buf[:n])
+			_, _ = io.WriteString(conn, response)
+			_ = conn.Close()
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port, commands
+}
+
+// A peer-get answer carrying the bounded 32-byte registration key parses, so
+// one stored oversized key cannot abort the absence confirmation of the whole
+// projection sync. HBBS caps the field at exactly these 64 hex characters.
+func TestSyncPeerProjectionAcceptsTheBoundedRegistrationKey(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	guid := projectionGuid(0x87)
+	peer := &model.Peer{
+		Id: "100", Uuid: projectionBase64Uuid(87),
+		Guid: guidPtr(guid), MatchState: model.PeerMatchStateMatched,
+	}
+	mustCreatePeer(t, db, peer)
+
+	listResponse := `{"total":0,"online":0,"offset":0,"limit":100,"items":[]}`
+	getResponse := fmt.Sprintf(
+		`{"guid":%q,"id":"100","uuid":%q,"pk":%q,"status":0,"online":true,"created_at":0,"last_seen":0}`,
+		guid, projectionHexUuid(87), strings.Repeat("ab", 32),
+	)
+	port, commands := commandSequenceListener(t, listResponse, getResponse)
+	useIDServerPort(t, port)
+
+	report := runPeerSync(t, db, ServerCmdRegistrationSource{Cmd: &ServerCmdService{}})
+	if report.Gone != 0 {
+		t.Fatalf("report = %+v, want the live registration kept", report)
+	}
+	assertWireCommand(t, commands, "peer-list 0 100")
+	assertWireCommand(t, commands, "peer-get guid "+guid)
+	if got := loadPeer(t, db, peer.RowId); got.MatchState != model.PeerMatchStateMatched {
+		t.Fatalf("row marked gone after a bounded peer-get answer: %+v", got)
 	}
 }
 

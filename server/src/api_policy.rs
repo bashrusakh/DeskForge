@@ -82,6 +82,9 @@ const MAX_UUID_BYTES: usize = 64;
 /// Longest admission token accepted by the API grammar.
 const MAX_ADMISSION_TOKEN_BYTES: usize = 256;
 
+/// Longest switch code accepted by the API grammar.
+const MAX_SWITCH_CODE_BYTES: usize = 128;
+
 const RESPONSE_MANAGED: &[u8] = br#"{"managed":true}"#;
 const RESPONSE_UNMANAGED: &[u8] = br#"{"managed":false}"#;
 
@@ -121,13 +124,16 @@ pub(crate) trait RegistrationPolicy: Send + Sync {
 
     /// Decide whether `operator_id` (0 for anonymous) may open `guid` on
     /// `route`. `token` is the presented session token, if any; it is a
-    /// secret and is never logged.
+    /// secret and is never logged. `switch_code` is the switch code presented
+    /// with the request, if any; it is an opaque bearer value and is never
+    /// logged either.
     async fn admission(
         &self,
         guid: &[u8],
         operator_id: u32,
         route: AdmissionRoute,
         token: Option<&str>,
+        switch_code: Option<&str>,
     ) -> Option<bool>;
 }
 
@@ -191,14 +197,16 @@ impl TcpRegistrationPolicy {
 
     /// Build the exact admission request line, or `None` when the arguments
     /// cannot be represented by the API grammar (then the policy is
-    /// undetermined). The token is validated before it is concatenated: a
-    /// token with a space, a control byte or a non-ASCII byte could otherwise
-    /// inject extra command tokens, so it is rejected instead.
+    /// undetermined). The token and the switch code are validated before they
+    /// are concatenated: a value with a space, a control byte or a non-ASCII
+    /// byte could otherwise inject extra command tokens, so it is rejected
+    /// instead. Both are always present as their own token, `-` when empty.
     fn admission_request(
         guid: &[u8],
         operator_id: u32,
         route: AdmissionRoute,
         token: Option<&str>,
+        switch_code: Option<&str>,
     ) -> Option<String> {
         if guid.len() != GUID_BYTES {
             return None;
@@ -208,12 +216,18 @@ impl TcpRegistrationPolicy {
             Some(token) if valid_admission_token(token) => token,
             Some(_) => return None,
         };
+        let switch_code = match switch_code {
+            None | Some("") => "-",
+            Some(code) if valid_switch_code(code) => code,
+            Some(_) => return None,
+        };
         Some(format!(
-            "admission {} {} {} {}\n",
+            "admission {} {} {} {} {}\n",
             bin2hex(guid),
             operator_id,
             route.as_str(),
-            token
+            token,
+            switch_code
         ))
     }
 
@@ -266,6 +280,17 @@ fn valid_admission_token(token: &str) -> bool {
         && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// Whether `code` fits the API switch-code grammar: 1..=128 characters of the
+/// standard base64 alphabet (including padding). The code stays opaque here;
+/// HBBS never decodes or logs it.
+fn valid_switch_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= MAX_SWITCH_CODE_BYTES
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+}
+
 /// One admission answer. The reason code is an unknown field and is ignored;
 /// a missing or non-boolean `allow` is malformed. Only a parsed `true` is an
 /// allow.
@@ -315,8 +340,9 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
         operator_id: u32,
         route: AdmissionRoute,
         token: Option<&str>,
+        switch_code: Option<&str>,
     ) -> Option<bool> {
-        let request = Self::admission_request(guid, operator_id, route, token)?;
+        let request = Self::admission_request(guid, operator_id, route, token, switch_code)?;
         // Same saturation rule as the registration query: an admission
         // decision never waits for a slot.
         let _permit = match self.permits.try_acquire() {
@@ -389,6 +415,7 @@ pub(crate) mod test_support {
         pub(crate) operator_id: u32,
         pub(crate) route: AdmissionRoute,
         pub(crate) token: Option<String>,
+        pub(crate) switch_code: Option<String>,
     }
 
     /// Scriptable policy double shared by the registration and admission
@@ -480,12 +507,14 @@ pub(crate) mod test_support {
             operator_id: u32,
             route: AdmissionRoute,
             token: Option<&str>,
+            switch_code: Option<&str>,
         ) -> Option<bool> {
             self.admission_calls.lock().unwrap().push(AdmissionCall {
                 guid: guid.to_vec(),
                 operator_id,
                 route,
                 token: token.map(str::to_owned),
+                switch_code: switch_code.map(str::to_owned),
             });
             let value = self
                 .admission_script
@@ -534,6 +563,7 @@ pub(crate) mod test_support {
             _operator_id: u32,
             _route: AdmissionRoute,
             _token: Option<&str>,
+            _switch_code: Option<&str>,
         ) -> Option<bool> {
             None
         }
@@ -723,15 +753,16 @@ mod tests {
         operator_id: u32,
         route: AdmissionRoute,
         token: Option<&str>,
+        switch_code: Option<&str>,
     ) -> Option<bool> {
         TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(500))
-            .admission(&guid(), operator_id, route, token)
+            .admission(&guid(), operator_id, route, token, switch_code)
             .await
     }
 
     #[tokio::test]
     async fn sends_the_exact_admission_lines_and_accepts_only_parsed_allows() {
-        // One line per route; "-" stands for an absent token.
+        // One line per route; "-" stands for an absent token and switch code.
         for (route, route_name) in [
             (AdmissionRoute::Punch, "punch"),
             (AdmissionRoute::Relay, "relay"),
@@ -739,33 +770,46 @@ mod tests {
             (AdmissionRoute::Switch, "switch"),
         ] {
             let expected =
-                format!("admission abababababababababababababababab 4294967295 {route_name} -\n")
+                format!("admission abababababababababababababababab 4294967295 {route_name} - -\n")
                     .into_bytes();
             let (port, server) =
                 serve_once(expected, Some(br#"{"allow":true,"reason":"own_device"}"#)).await;
             assert_eq!(
-                admission_query(port, u32::MAX, route, None).await,
+                admission_query(port, u32::MAX, route, None, None).await,
                 Some(true)
             );
             server.await.unwrap();
         }
 
-        let expected = b"admission abababababababababababababababab 42 relay deadbeef\n".to_vec();
+        let expected = b"admission abababababababababababababababab 42 relay deadbeef -\n".to_vec();
         let (port, server) =
             serve_once(expected, Some(br#"{"allow":false,"reason":"no_grant"}"#)).await;
         assert_eq!(
-            admission_query(port, 42, AdmissionRoute::Relay, Some("deadbeef")).await,
+            admission_query(port, 42, AdmissionRoute::Relay, Some("deadbeef"), None).await,
             Some(false)
         );
         server.await.unwrap();
 
         // The token grammar's full printable range is passed through verbatim.
         const PRINTABLE: &str = "aZ09~!@#$%^&*()_+-=[]{}|;:'\",.<>/?";
-        let expected = format!("admission abababababababababababababababab 7 switch {PRINTABLE}\n")
-            .into_bytes();
+        let expected =
+            format!("admission abababababababababababababababab 7 switch {PRINTABLE} -\n")
+                .into_bytes();
         let (port, server) = serve_once(expected, Some(br#"{"allow":true,"reason":"x"}"#)).await;
         assert_eq!(
-            admission_query(port, 7, AdmissionRoute::Switch, Some(PRINTABLE)).await,
+            admission_query(port, 7, AdmissionRoute::Switch, Some(PRINTABLE), None).await,
+            Some(true)
+        );
+        server.await.unwrap();
+
+        // A switch code is carried as its own sixth token, verbatim.
+        const SWITCH_CODE: &str = "c3dpdGNoLWNvZGU=";
+        let expected =
+            format!("admission abababababababababababababababab 3 punch - {SWITCH_CODE}\n")
+                .into_bytes();
+        let (port, server) = serve_once(expected, Some(br#"{"allow":true,"reason":"x"}"#)).await;
+        assert_eq!(
+            admission_query(port, 3, AdmissionRoute::Punch, None, Some(SWITCH_CODE)).await,
             Some(true)
         );
         server.await.unwrap();
@@ -781,9 +825,9 @@ mod tests {
             br#"{"reason":"own_device"}"#.as_slice(),
             br#"{"allow":true} extra"#.as_slice(),
         ] {
-            let expected = b"admission abababababababababababababababab 0 punch -\n".to_vec();
+            let expected = b"admission abababababababababababababababab 0 punch - -\n".to_vec();
             let (port, server) = serve_once(expected, Some(response)).await;
-            let got = admission_query(port, 0, AdmissionRoute::Punch, None).await;
+            let got = admission_query(port, 0, AdmissionRoute::Punch, None, None).await;
             server.await.unwrap();
             assert_eq!(got, None, "{response:?}");
         }
@@ -804,9 +848,37 @@ mod tests {
             "a\u{7f}b",
         ] {
             assert_eq!(
-                admission_query(port, 0, AdmissionRoute::Punch, Some(token)).await,
+                admission_query(port, 0, AdmissionRoute::Punch, Some(token), None).await,
                 None,
                 "{token:?}"
+            );
+        }
+        // No connection was attempted for any of them.
+        assert!(timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn an_invalid_switch_code_is_rejected_before_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let long = "a".repeat(MAX_SWITCH_CODE_BYTES + 1);
+        for code in [
+            "a b",
+            "a\tb",
+            "a\nb",
+            "a\rb",
+            "é",
+            "a-b",
+            "a_b",
+            long.as_str(),
+            "a\u{7f}b",
+        ] {
+            assert_eq!(
+                admission_query(port, 0, AdmissionRoute::Punch, None, Some(code)).await,
+                None,
+                "{code:?}"
             );
         }
         // No connection was attempted for any of them.
@@ -827,7 +899,7 @@ mod tests {
         let policy = TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(50));
         assert_eq!(
             policy
-                .admission(&guid(), 0, AdmissionRoute::Punch, None)
+                .admission(&guid(), 0, AdmissionRoute::Punch, None, None)
                 .await,
             None
         );
@@ -845,7 +917,7 @@ mod tests {
         };
         assert_eq!(
             policy
-                .admission(&guid(), 0, AdmissionRoute::Punch, None)
+                .admission(&guid(), 0, AdmissionRoute::Punch, None, None)
                 .await,
             None
         );
@@ -856,7 +928,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_admission_permit_is_released_after_the_exchange() {
-        let expected = b"admission abababababababababababababababab 0 punch -\n".to_vec();
+        let expected = b"admission abababababababababababababababab 0 punch - -\n".to_vec();
         let (port, server) = serve_once(expected, Some(br#"{"allow":false,"reason":"x"}"#)).await;
         let policy = TcpRegistrationPolicy {
             port,
@@ -865,7 +937,7 @@ mod tests {
         };
         assert_eq!(
             policy
-                .admission(&guid(), 0, AdmissionRoute::Punch, None)
+                .admission(&guid(), 0, AdmissionRoute::Punch, None, None)
                 .await,
             Some(false)
         );

@@ -897,14 +897,18 @@ func exchangeServerCommand(conn net.Conn, cmd string, timeout time.Duration) (st
 }
 
 // PeerRegistration is the non-secret HBBS registration projection. Guid is
-// 32 lower-case hex characters; Uuid is lower-case hex and may be empty.
-// Status is 0 for enabled and 1 for disabled, Online uses the same freshness
-// predicate as admission, CreatedAt is unix seconds (0 when unavailable) and
-// LastSeen is the last accepted registration in unix seconds (0 when unknown).
+// 32 lower-case hex characters; Uuid is lower-case hex and may be empty. Pk is
+// the registration public key as lower-case hex: peer-get answers carry it,
+// while peer-list answers may omit it (it stays empty there). It is public
+// material, never a private key. Status is 0 for enabled and 1 for disabled,
+// Online uses the same freshness predicate as admission, CreatedAt is unix
+// seconds (0 when unavailable) and LastSeen is the last accepted registration
+// in unix seconds (0 when unknown).
 type PeerRegistration struct {
 	Guid      string `json:"guid"`
 	Id        string `json:"id"`
 	Uuid      string `json:"uuid"`
+	Pk        string `json:"pk"`
 	Status    int    `json:"status"`
 	Online    bool   `json:"online"`
 	CreatedAt int64  `json:"created_at"`
@@ -924,6 +928,10 @@ type PeerRegistrationPage struct {
 const (
 	peerGuidHexChars    = 32
 	maxPeerUuidHexBytes = 128
+	// peerPkHexChars is one Ed25519 registration public key as lower-case
+	// hex. HBBS caps its peer-get field at the same 32 bytes, so every
+	// well-formed answer carries exactly this many characters.
+	peerPkHexChars = 64
 )
 
 var (
@@ -1055,7 +1063,7 @@ func parsePeerGetResponse(raw string) (*PeerRegistration, error) {
 	case "":
 		return nil, fmt.Errorf("%w: empty response", ErrPeerResponseMalformed)
 	}
-	registration, err := decodePeerRegistration([]byte(trimmed))
+	registration, err := decodePeerRegistration([]byte(trimmed), true)
 	if err != nil {
 		return nil, err
 	}
@@ -1094,7 +1102,7 @@ func parsePeerListResponse(raw string, offset, limit int) (*PeerRegistrationPage
 	}
 	items := make([]PeerRegistration, 0, len(wire.Items))
 	for _, rawItem := range wire.Items {
-		item, err := decodePeerRegistration(rawItem)
+		item, err := decodePeerRegistration(rawItem, false)
 		if err != nil {
 			return nil, err
 		}
@@ -1113,6 +1121,7 @@ type peerRegistrationWire struct {
 	Guid      *string `json:"guid"`
 	Id        *string `json:"id"`
 	Uuid      *string `json:"uuid"`
+	Pk        *string `json:"pk"`
 	Status    *int    `json:"status"`
 	Online    *bool   `json:"online"`
 	CreatedAt *int64  `json:"created_at"`
@@ -1127,7 +1136,9 @@ type peerRegistrationPageWire struct {
 	Items  []json.RawMessage `json:"items"`
 }
 
-func decodePeerRegistration(data []byte) (PeerRegistration, error) {
+// decodePeerRegistration decodes one registration item. requirePk is set for
+// peer-get, whose answer always carries the public key; peer-list may omit it.
+func decodePeerRegistration(data []byte, requirePk bool) (PeerRegistration, error) {
 	var wire peerRegistrationWire
 	if err := decodePeerJSON(data, &wire); err != nil {
 		return PeerRegistration{}, err
@@ -1137,10 +1148,22 @@ func decodePeerRegistration(data []byte) (PeerRegistration, error) {
 		wire.LastSeen == nil {
 		return PeerRegistration{}, fmt.Errorf("%w: missing registration field", ErrPeerResponseMalformed)
 	}
+	pk := ""
+	if wire.Pk != nil {
+		pk = *wire.Pk
+		// The answer is either absent (peer-list) or exactly one 32-byte key:
+		// a shorter, longer or non-hex value is malformed, never truncated.
+		if len(pk) != peerPkHexChars || !isLowerHex(pk) {
+			return PeerRegistration{}, fmt.Errorf("%w: invalid pk", ErrPeerResponseMalformed)
+		}
+	} else if requirePk {
+		return PeerRegistration{}, fmt.Errorf("%w: missing registration field", ErrPeerResponseMalformed)
+	}
 	registration := PeerRegistration{
 		Guid:      *wire.Guid,
 		Id:        *wire.Id,
 		Uuid:      *wire.Uuid,
+		Pk:        pk,
 		Status:    *wire.Status,
 		Online:    *wire.Online,
 		CreatedAt: *wire.CreatedAt,
@@ -1161,6 +1184,9 @@ func (p PeerRegistration) validate() error {
 	}
 	if len(p.Uuid) > maxPeerUuidHexBytes || len(p.Uuid)%2 != 0 || !isLowerHex(p.Uuid) {
 		return fmt.Errorf("%w: invalid uuid %q", ErrPeerResponseMalformed, p.Uuid)
+	}
+	if p.Pk != "" && (len(p.Pk) != peerPkHexChars || !isLowerHex(p.Pk)) {
+		return fmt.Errorf("%w: invalid pk", ErrPeerResponseMalformed)
 	}
 	if p.Status != 0 && p.Status != 1 {
 		return fmt.Errorf("%w: invalid status %d", ErrPeerResponseMalformed, p.Status)

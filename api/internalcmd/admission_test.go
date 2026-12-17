@@ -25,19 +25,22 @@ func TestParseAdmissionValid(t *testing.T) {
 		operatorId uint
 		route      model.AccessRoute
 		token      string
+		switchCode string
 	}{
-		{"no token", "admission " + testGuid + " 0 punch -", testGuid, 0, model.AccessRoutePunch, ""},
-		{"relay token", "admission " + testGuid + " 42 relay deadbeef", testGuid, 42, model.AccessRouteRelay, "deadbeef"},
-		{"local max operator", "admission " + testGuid + " 4294967295 local " + maxToken, testGuid, 4294967295, model.AccessRouteLocal, maxToken},
-		{"switch printable token", "admission " + testGuid + " 7 switch " + printable, testGuid, 7, model.AccessRouteSwitch, printable},
-		{"double dash is a token", "admission " + testGuid + " 1 punch --", testGuid, 1, model.AccessRoutePunch, "--"},
-		{"single character token", "admission " + testGuid + " 1 punch x", testGuid, 1, model.AccessRoutePunch, "x"},
-		{"all digit guid", "admission 00000000000000000000000000000000 0 punch -", "00000000000000000000000000000000", 0, model.AccessRoutePunch, ""},
-		{"leading zero operator", "admission " + testGuid + " 007 punch -", testGuid, 7, model.AccessRoutePunch, ""},
+		{"no token", "admission " + testGuid + " 0 punch - -", testGuid, 0, model.AccessRoutePunch, "", ""},
+		{"relay token", "admission " + testGuid + " 42 relay deadbeef -", testGuid, 42, model.AccessRouteRelay, "deadbeef", ""},
+		{"local max operator", "admission " + testGuid + " 4294967295 local " + maxToken + " -", testGuid, 4294967295, model.AccessRouteLocal, maxToken, ""},
+		{"switch printable token", "admission " + testGuid + " 7 switch " + printable + " -", testGuid, 7, model.AccessRouteSwitch, printable, ""},
+		{"switch code", "admission " + testGuid + " 7 switch - c3dpdGNoLWNvZGU=", testGuid, 7, model.AccessRouteSwitch, "", "c3dpdGNoLWNvZGU="},
+		{"max switch code", "admission " + testGuid + " 1 punch - " + strings.Repeat("A", maxAdmissionSwitchCodeBytes), testGuid, 1, model.AccessRoutePunch, "", strings.Repeat("A", maxAdmissionSwitchCodeBytes)},
+		{"double dash is a token", "admission " + testGuid + " 1 punch -- -", testGuid, 1, model.AccessRoutePunch, "--", ""},
+		{"single character token", "admission " + testGuid + " 1 punch x -", testGuid, 1, model.AccessRoutePunch, "x", ""},
+		{"all digit guid", "admission 00000000000000000000000000000000 0 punch - -", "00000000000000000000000000000000", 0, model.AccessRoutePunch, "", ""},
+		{"leading zero operator", "admission " + testGuid + " 007 punch - -", testGuid, 7, model.AccessRoutePunch, "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			admission, token, ok := ParseAdmission(tc.line)
+			admission, token, switchCode, ok := ParseAdmission(tc.line)
 			if !ok {
 				t.Fatalf("ParseAdmission(%q) rejected, want accepted", tc.line)
 			}
@@ -53,6 +56,9 @@ func TestParseAdmissionValid(t *testing.T) {
 			if token != tc.token {
 				t.Fatalf("token = %q, want %q", token, tc.token)
 			}
+			if switchCode != tc.switchCode {
+				t.Fatalf("switch code = %q, want %q", switchCode, tc.switchCode)
+			}
 		})
 	}
 }
@@ -65,39 +71,47 @@ func TestParseAdmissionInvalid(t *testing.T) {
 		{"empty line", ""},
 		{"command only", "admission"},
 		{"missing token", "admission " + testGuid + " 0 punch"},
-		{"extra token", "admission " + testGuid + " 0 punch - extra"},
+		{"missing switch code", "admission " + testGuid + " 0 punch -"},
+		{"extra token", "admission " + testGuid + " 0 punch - - extra"},
 		{"empty token", "admission " + testGuid + " 0 punch "},
-		{"double space", "admission  " + testGuid + " 0 punch -"},
-		{"leading space", " admission " + testGuid + " 0 punch -"},
-		{"tab separator", "admission\t" + testGuid + " 0 punch -"},
-		{"newline in line", "admission " + testGuid + " 0 punch -\n"},
-		{"carriage return", "admission " + testGuid + " 0 punch -\r"},
-		{"NUL in token", "admission " + testGuid + " 0 punch 00\x00"},
-		{"DEL in token", "admission " + testGuid + " 0 punch 00\x7f"},
-		{"short guid", "admission " + testGuid[:31] + " 0 punch -"},
-		{"long guid", "admission " + testGuid + "0 0 punch -"},
-		{"non-hex guid", "admission g123456789abcdef0123456789abcdef 0 punch -"},
-		{"uppercase guid", "admission " + strings.ToUpper(testGuid) + " 0 punch -"},
-		{"negative operator", "admission " + testGuid + " -1 punch -"},
-		{"signed operator", "admission " + testGuid + " +1 punch -"},
-		{"operator overflow", "admission " + testGuid + " 4294967296 punch -"},
-		{"operator prefix", "admission " + testGuid + " 0x10 punch -"},
-		{"operator underscore", "admission " + testGuid + " 1_0 punch -"},
-		{"operator float", "admission " + testGuid + " 1.0 punch -"},
-		{"non-numeric operator", "admission " + testGuid + " one punch -"},
-		{"unknown route", "admission " + testGuid + " 0 dial -"},
-		{"uppercase route", "admission " + testGuid + " 0 PUNCH -"},
-		{"empty route", "admission " + testGuid + " 0  -"},
-		{"oversized token", "admission " + testGuid + " 0 punch " + strings.Repeat("a", maxAdmissionTokenBytes+1)},
-		{"non-ascii token", "admission " + testGuid + " 0 punch é"},
-		{"unknown command", "admissions " + testGuid + " 0 punch -"},
-		{"command prefix", "admissionx " + testGuid + " 0 punch -"},
-		{"oversized line", "admission " + testGuid + " 0 punch " + strings.Repeat("a", MaxRequestBytes)},
+		{"empty switch code", "admission " + testGuid + " 0 punch - "},
+		{"double space", "admission  " + testGuid + " 0 punch - -"},
+		{"leading space", " admission " + testGuid + " 0 punch - -"},
+		{"tab separator", "admission\t" + testGuid + " 0 punch - -"},
+		{"newline in line", "admission " + testGuid + " 0 punch - -\n"},
+		{"carriage return", "admission " + testGuid + " 0 punch - -\r"},
+		{"NUL in token", "admission " + testGuid + " 0 punch 00\x00 -"},
+		{"DEL in token", "admission " + testGuid + " 0 punch 00\x7f -"},
+		{"NUL in switch code", "admission " + testGuid + " 0 punch - 00\x00"},
+		{"DEL in switch code", "admission " + testGuid + " 0 punch - 00\x7f"},
+		{"dash inside switch code", "admission " + testGuid + " 0 punch - a-b"},
+		{"underscore switch code", "admission " + testGuid + " 0 punch - a_b"},
+		{"non-ascii switch code", "admission " + testGuid + " 0 punch - é"},
+		{"oversized switch code", "admission " + testGuid + " 0 punch - " + strings.Repeat("A", maxAdmissionSwitchCodeBytes+1)},
+		{"short guid", "admission " + testGuid[:31] + " 0 punch - -"},
+		{"long guid", "admission " + testGuid + "0 0 punch - -"},
+		{"non-hex guid", "admission g123456789abcdef0123456789abcdef 0 punch - -"},
+		{"uppercase guid", "admission " + strings.ToUpper(testGuid) + " 0 punch - -"},
+		{"negative operator", "admission " + testGuid + " -1 punch - -"},
+		{"signed operator", "admission " + testGuid + " +1 punch - -"},
+		{"operator overflow", "admission " + testGuid + " 4294967296 punch - -"},
+		{"operator prefix", "admission " + testGuid + " 0x10 punch - -"},
+		{"operator underscore", "admission " + testGuid + " 1_0 punch - -"},
+		{"operator float", "admission " + testGuid + " 1.0 punch - -"},
+		{"non-numeric operator", "admission " + testGuid + " one punch - -"},
+		{"unknown route", "admission " + testGuid + " 0 dial - -"},
+		{"uppercase route", "admission " + testGuid + " 0 PUNCH - -"},
+		{"empty route", "admission " + testGuid + " 0  - -"},
+		{"oversized token", "admission " + testGuid + " 0 punch " + strings.Repeat("a", maxAdmissionTokenBytes+1) + " -"},
+		{"non-ascii token", "admission " + testGuid + " 0 punch é -"},
+		{"unknown command", "admissions " + testGuid + " 0 punch - -"},
+		{"command prefix", "admissionx " + testGuid + " 0 punch - -"},
+		{"oversized line", "admission " + testGuid + " 0 punch - " + strings.Repeat("a", MaxRequestBytes)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if admission, token, ok := ParseAdmission(tc.line); ok {
-				t.Fatalf("ParseAdmission(%q) = %v/%q, want rejected", tc.line, admission, token)
+			if admission, token, switchCode, ok := ParseAdmission(tc.line); ok {
+				t.Fatalf("ParseAdmission(%q) = %v/%q/%q, want rejected", tc.line, admission, token, switchCode)
 			}
 		})
 	}
@@ -108,12 +122,18 @@ func TestParseAdmissionInvalid(t *testing.T) {
 // nested structs and JSON never contain the secret.
 func TestAdmissionNeverFormatsToken(t *testing.T) {
 	const token = `S3cr3t-T0ken/with+chars"`
-	admission, parsedToken, ok := ParseAdmission("admission " + testGuid + " 5 relay " + token)
+	const switchCode = "c3dpdGNoLXNlY3JldA=="
+	admission, parsedToken, parsedSwitch, ok := ParseAdmission(
+		"admission " + testGuid + " 5 relay " + token + " " + switchCode,
+	)
 	if !ok {
 		t.Fatal("valid admission request was rejected")
 	}
 	if parsedToken != token {
 		t.Fatalf("token = %q, want the parsed token", parsedToken)
+	}
+	if parsedSwitch != switchCode {
+		t.Fatalf("switch code = %q, want the parsed switch code", parsedSwitch)
 	}
 	nested := struct{ Request Admission }{admission}
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%c", "%U", "%w", "%p"} {
@@ -154,25 +174,27 @@ func TestIsAdmissionCommand(t *testing.T) {
 	}
 }
 
-// fakeAdmissionHandler records every parsed request and token and answers a
-// configurable decision.
+// fakeAdmissionHandler records every parsed request, token and switch code and
+// answers a configurable decision.
 type fakeAdmissionHandler struct {
-	mu       sync.Mutex
-	decision model.AccessDecision
-	err      error
-	block    bool
-	requests []Admission
-	tokens   []string
+	mu          sync.Mutex
+	decision    model.AccessDecision
+	err         error
+	block       bool
+	requests    []Admission
+	tokens      []string
+	switchCodes []string
 }
 
 func (f *fakeAdmissionHandler) ManagedRegistration(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }
 
-func (f *fakeAdmissionHandler) Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token string) (model.AccessDecision, error) {
+func (f *fakeAdmissionHandler) Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (model.AccessDecision, error) {
 	f.mu.Lock()
 	f.requests = append(f.requests, Admission{Guid: guid, OperatorId: operatorId, Route: route})
 	f.tokens = append(f.tokens, token)
+	f.switchCodes = append(f.switchCodes, switchCode)
 	block, decision, err := f.block, f.decision, f.err
 	f.mu.Unlock()
 	if block {
@@ -188,13 +210,13 @@ func (f *fakeAdmissionHandler) set(decision model.AccessDecision, err error, blo
 	f.decision, f.err, f.block = decision, err, block
 }
 
-func (f *fakeAdmissionHandler) last() (Admission, string) {
+func (f *fakeAdmissionHandler) last() (Admission, string, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.requests) == 0 {
-		return Admission{}, ""
+		return Admission{}, "", ""
 	}
-	return f.requests[len(f.requests)-1], f.tokens[len(f.tokens)-1]
+	return f.requests[len(f.requests)-1], f.tokens[len(f.tokens)-1], f.switchCodes[len(f.switchCodes)-1]
 }
 
 func TestServerAdmissionResponses(t *testing.T) {
@@ -202,7 +224,8 @@ func TestServerAdmissionResponses(t *testing.T) {
 	logger := &recordingLogger{}
 	addr := startTestServer(t, handler, logger)
 	const token = "tok3n-secret-value"
-	valid := "admission " + testGuid + " 9 relay " + token
+	const switchCode = "c3dpdGNoLXNlY3JldA=="
+	valid := "admission " + testGuid + " 9 relay " + token + " " + switchCode
 	cases := []struct {
 		name     string
 		request  string
@@ -213,12 +236,14 @@ func TestServerAdmissionResponses(t *testing.T) {
 		{"allow", valid, model.AccessDecision{Allow: true, Reason: model.AccessReasonOwnDevice}, nil, `{"allow":true,"reason":"own_device"}`},
 		{"deny", valid, model.AccessDecision{Reason: model.AccessReasonSessionInvalid}, nil, `{"allow":false,"reason":"session_invalid"}`},
 		{"handler error", valid, model.AccessDecision{Reason: model.AccessReasonEvaluationError}, fmt.Errorf("database unavailable for %s", token), responseError},
-		{"unknown command", "admit " + testGuid + " 0 punch -", model.AccessDecision{}, nil, ""},
-		{"command prefix", "admissions " + testGuid + " 0 punch -", model.AccessDecision{}, nil, ""},
+		{"unknown command", "admit " + testGuid + " 0 punch - -", model.AccessDecision{}, nil, ""},
+		{"command prefix", "admissions " + testGuid + " 0 punch - -", model.AccessDecision{}, nil, ""},
 		{"command only", "admission", model.AccessDecision{}, nil, responseError},
 		{"missing token", "admission " + testGuid + " 0 punch", model.AccessDecision{}, nil, responseError},
-		{"bad route", "admission " + testGuid + " 0 dial -", model.AccessDecision{}, nil, responseError},
-		{"bad operator", "admission " + testGuid + " x punch -", model.AccessDecision{}, nil, responseError},
+		{"missing switch code", "admission " + testGuid + " 0 punch -", model.AccessDecision{}, nil, responseError},
+		{"bad switch code", "admission " + testGuid + " 0 punch - a-b", model.AccessDecision{}, nil, responseError},
+		{"bad route", "admission " + testGuid + " 0 dial - -", model.AccessDecision{}, nil, responseError},
+		{"bad operator", "admission " + testGuid + " x punch - -", model.AccessDecision{}, nil, responseError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -228,12 +253,13 @@ func TestServerAdmissionResponses(t *testing.T) {
 			}
 		})
 	}
-	last, lastToken := handler.last()
-	if last.Guid != testGuid || last.OperatorId != 9 || last.Route != model.AccessRouteRelay || lastToken != token {
-		t.Fatalf("handler saw %v/%q, want guid %s operator 9 route relay with the presented token", last, lastToken, testGuid)
+	last, lastToken, lastSwitch := handler.last()
+	if last.Guid != testGuid || last.OperatorId != 9 || last.Route != model.AccessRouteRelay ||
+		lastToken != token || lastSwitch != switchCode {
+		t.Fatalf("handler saw %v/%q/%q, want guid %s operator 9 route relay with the presented token and switch code", last, lastToken, lastSwitch, testGuid)
 	}
 	for _, message := range logger.all() {
-		if strings.Contains(message, token) || strings.Contains(message, testGuid) {
+		if strings.Contains(message, token) || strings.Contains(message, switchCode) || strings.Contains(message, testGuid) {
 			t.Fatalf("log message leaks a request value: %q", message)
 		}
 	}

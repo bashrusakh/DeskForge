@@ -145,10 +145,12 @@ device is unassigned: there is no owner whose registration continuity must be
 protected. It does not mean continuity may be reset for an owned device; an
 assigned or grouped matched row answers `{"managed":true}`.
 
-The same listener accepts `admission <guid> <operator-id> <route> <token>`:
+The same listener accepts
+`admission <guid> <operator-id> <route> <token> <switch-code>`:
 the same GUID form, a decimal operator id in `0..4294967295`, a reserved route
-(`punch`, `relay`, `local` or `switch`) and a session token of 1–256 printable
-ASCII non-space characters, or `-` for none. The answer is exactly
+(`punch`, `relay`, `local` or `switch`), a session token of 1–256 printable
+ASCII non-space characters (or `-` for none) and a switch code of 1–128
+standard base64 characters (or `-` for none). The answer is exactly
 `{"allow":true,"reason":"<code>"}` or `{"allow":false,"reason":"<code>"}` with
 the ACL reason codes, or `ERROR` when the decision is unavailable (database
 failure or the 2-second deadline; HBBS fails closed). A presented token must
@@ -161,6 +163,59 @@ HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
 key is empty, no presented token can be verified and every one is refused (fail
 closed; the stock server accepted any token when the key was empty). A request
 with no token is unaffected and keeps the `MUST_LOGIN` behavior.
+
+## Switch grants
+
+The stock client's switch path registers a short-lived grant with
+`POST /api/switch-grant` (public, no bearer token: the request proves itself
+with a signature):
+
+```json
+{"id":"<device id>","switch_code_verifier":"<standard base64>","timestamp":"<unix seconds>","signature":"<standard base64>"}
+```
+
+`id` is the local device id, `switch_code_verifier` is the standard padded
+base64 SHA-256 (32 bytes) of `"switch-grant-verifier\0" + switch_code`,
+`timestamp` is bounded decimal Unix seconds as a JSON string, and `signature`
+is the standard padded base64 Ed25519 signature (64 bytes) over the UTF-8 bytes
+`"switch-grant\0" + id + "\0" + verifier + "\0" + timestamp` with the device
+key whose public half HBBS registered for `id`. Peer-get answers carry that
+public key as `pk`, lower-case hex: it is public material, never a private key.
+
+The answer is exactly `{"accepted":true}`, `{"accepted":false}` (unknown id,
+unusable key, bad signature or malformed field), or
+`{"accepted":false,"server_time":<now seconds>}` when the timestamp is more
+than 300 s from the server clock; the client retries once with the new time.
+An accepted verifier is kept in memory for 10 minutes (bounded to 4096
+entries, purged on access) together with its registration GUID; nothing is
+persisted and neither the signature nor the verifier is logged.
+
+Admission can use the grant only through `AccessPolicy.SwitchBypass`: with the
+flag off (the default) a presented switch code changes nothing. With it on, a
+live verifier may convert a pure permission denial (`no_grant`,
+`anonymous_assigned`, `unassigned_login_required`,
+`unassigned_admin_required`) into an allow with reason `switch_bypass`; it
+never overrides a validity denial (invalid, disabled, unknown or missing
+registration, quarantined/gone registration, blocked or unverified assignment,
+invalid session, evaluation error). The singleton policy row and this flag are
+initialized and edited only by a later admin stage; no current endpoint
+changes them.
+
+The grant proves possession of a registered device key, not that the switch
+code was agreed with the target device: the requester's device identity is not
+present in the stock wire, so a per-target binding is not possible without a
+protocol change. `SwitchBypass` is therefore a broad exception that stays
+disabled pending a future design, and no admin surface can set it. Without the
+bypass, a switch connection is an ordinary ACL-checked connection: the
+presented switch code changes nothing and the normal access matrix decides.
+
+The verifier store is bounded (4096 entries, 10-minute lifetime, expired
+entries purged on every access). Evicting a live verifier can only deny a
+bypass that would otherwise apply - a denial-only DoS - and can never create
+an allow, so it is not a bypass. The six-token admission line requires
+matching HBBS and API versions: an old HBBS with a new API, or the reverse, is
+rejected by the grammar and answered with `ERROR`, so a mixed deployment fails
+closed.
 
 ## Relay grants
 
@@ -356,7 +411,10 @@ one-directional (a stale online, never an invented one), and without a new
 snapshot the state becomes `unknown`, not `offline`.
 
 Mixed versions: the API requires `last_seen` in every `peer-get`/`peer-list`
-answer. An older HBBS that does not send it makes the projection sync fail
+answer and `pk` (exactly 64 lower-case hex characters, one 32-byte Ed25519
+key) in every `peer-get` answer. HBBS caps the field at the same 32 bytes, so
+one stored oversized key cannot exceed the command response limit. An older
+HBBS that does not send them makes the projection sync fail
 closed: the answer is malformed, no row is written, and presence ages to
 `unknown` within 30 s (never `offline`). Upgrade HBBS and the API together.
 

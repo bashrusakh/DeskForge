@@ -66,3 +66,46 @@ func TestMigration294CreatesAccessPolicyTablesOnUpgradeFrom293(t *testing.T) {
 		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
 	}
 }
+
+// Migration 295 is a column addition only: an install recorded at 294 keeps
+// its policy row and gains SwitchBypass defaulting to false, so no existing
+// decision changes and the row stays admin-initialized only.
+func TestMigration295AddsSwitchBypassOnUpgradeFrom294(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-295.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
+		t.Fatalf("create install tables: %v", err)
+	}
+	// The 294 shape of the singleton table: no switch_bypass column.
+	if err := db.Exec("create table access_policies (id integer primary key, unassigned text not null default '')").Error; err != nil {
+		t.Fatalf("create 294 access policy table: %v", err)
+	}
+	if err := db.Exec(
+		"insert into access_policies (id, unassigned) values (?, ?)",
+		model.AccessPolicyID, model.AccessUnassignedAny,
+	).Error; err != nil {
+		t.Fatalf("seed access policy: %v", err)
+	}
+	if err := db.Create(&model.Version{Version: 294}).Error; err != nil {
+		t.Fatalf("seed version: %v", err)
+	}
+
+	if err := runMigrateOn(t, db, DatabaseVersion); err != nil {
+		t.Fatalf("Migrate(%d) error = %v", DatabaseVersion, err)
+	}
+	if !db.Migrator().HasColumn(&model.AccessPolicy{}, "switch_bypass") {
+		t.Fatal("migration 295 did not add access_policies.switch_bypass")
+	}
+	var policy model.AccessPolicy
+	if err := db.Where("id = ?", model.AccessPolicyID).First(&policy).Error; err != nil {
+		t.Fatalf("load access policy: %v", err)
+	}
+	if policy.Unassigned != model.AccessUnassignedAny || policy.SwitchBypass {
+		t.Fatalf("policy = %+v, want the kept mode and bypass off", policy)
+	}
+	if got := latestVersion(t, db); got != DatabaseVersion {
+		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
+	}
+}

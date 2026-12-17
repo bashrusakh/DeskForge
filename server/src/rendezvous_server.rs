@@ -814,11 +814,22 @@ impl RendezvousServer {
                     if let Some(peer) = self.admitted_peer(&rf.id, true).await {
                         let guid = peer.read().await.guid.clone();
                         let peer_addr = peer.read().await.socket_addr;
+                        let switch_code = if rf.switch_code.is_empty() {
+                            None
+                        } else {
+                            Some(rf.switch_code.as_str())
+                        };
                         // One semantic decision for the connection; a deny and
                         // an unavailable policy are the same refusal.
                         if self
                             .policy
-                            .admission(&guid, operator_id, AdmissionRoute::Relay, token)
+                            .admission(
+                                &guid,
+                                operator_id,
+                                AdmissionRoute::Relay,
+                                token,
+                                switch_code,
+                            )
                             .await
                             != Some(true)
                         {
@@ -1628,12 +1639,23 @@ impl RendezvousServer {
                 return Ok((msg_out, None));
             }
             // One semantic decision for the connection: target registration,
-            // subject (verified session or anonymous), route and token. A deny
-            // and an unavailable policy are the same refusal, and nothing
-            // about the target is disclosed before an allow.
+            // subject (verified session or anonymous), route, token and switch
+            // code. A deny and an unavailable policy are the same refusal, and
+            // nothing about the target is disclosed before an allow.
+            let switch_code = if ph.switch_code.is_empty() {
+                None
+            } else {
+                Some(ph.switch_code.as_str())
+            };
             if self
                 .policy
-                .admission(&guid, operator_id, AdmissionRoute::Punch, token)
+                .admission(
+                    &guid,
+                    operator_id,
+                    AdmissionRoute::Punch,
+                    token,
+                    switch_code,
+                )
                 .await
                 != Some(true)
             {
@@ -2189,7 +2211,7 @@ impl RendezvousServer {
                     .pm
                     .is_peer_online(&record.id, REG_TIMEOUT as u128)
                     .await;
-                match serde_json::to_string(&peer_registration_json(&record, online)) {
+                match serde_json::to_string(&peer_get_json(&record, online)) {
                     Ok(json) => json,
                     Err(err) => {
                         log::error!("peer-get: {}", err);
@@ -2524,6 +2546,16 @@ struct PeerRegistrationJson {
     last_seen: i64,
 }
 
+/// One `peer-get` registration item: the shared projection plus the
+/// registration public key as lower-case hex. The key is public material,
+/// never a private key; `peer-list` stays without it.
+#[derive(serde_derive::Serialize)]
+struct PeerGetJson {
+    #[serde(flatten)]
+    registration: PeerRegistrationJson,
+    pk: String,
+}
+
 #[derive(serde_derive::Serialize)]
 struct PeerRegistrationPageJson {
     total: i64,
@@ -2539,6 +2571,11 @@ struct PeerRegistrationPageJson {
 const MAX_RESPONSE_PEER_ID_BYTES: usize = crate::command_line::MAX_PEER_ID_BYTES;
 /// Longest uuid (in bytes) echoed in a registration item.
 const MAX_RESPONSE_UUID_BYTES: usize = 64;
+/// Longest registration public key (in bytes) echoed in a `peer-get` item. An
+/// Ed25519 public key is 32 bytes and registration does not enforce that
+/// length, so cap the field: one stored oversized value must not exceed the
+/// command response limit and abort the API projection sync.
+const MAX_RESPONSE_PK_BYTES: usize = 32;
 
 /// Wire status: 0 = enabled, 1 = disabled. HBBS stores an optional marker in
 /// `peer.status`; NULL or zero means enabled, any other value is disabled.
@@ -2560,6 +2597,16 @@ fn peer_registration_json(record: &PeerRecord, online: bool) -> PeerRegistration
         online,
         created_at: record.created_at,
         last_seen: record.last_seen,
+    }
+}
+
+/// The `peer-get` item: the shared projection plus the public key hex, capped
+/// at one Ed25519 key like the id/uuid fields are capped.
+fn peer_get_json(record: &PeerRecord, online: bool) -> PeerGetJson {
+    let pk = &record.pk[..record.pk.len().min(MAX_RESPONSE_PK_BYTES)];
+    PeerGetJson {
+        registration: peer_registration_json(record, online),
+        pk: bin2hex(pk),
     }
 }
 
@@ -2692,6 +2739,7 @@ mod tests {
             status: None,
             created_at: 42,
             last_seen: 1700000042,
+            pk: vec![0xcd; MAX_RESPONSE_PK_BYTES],
         };
         let value = serde_json::to_value(peer_registration_json(&record, true)).unwrap();
         assert_eq!(value["guid"], "abababababababababababababababab");
@@ -2701,9 +2749,14 @@ mod tests {
         assert_eq!(value["online"], true);
         assert_eq!(value["created_at"], 42);
         assert_eq!(value["last_seen"], 1700000042);
-        for secret in ["pk", "user", "note", "info"] {
+        for secret in ["user", "note", "info"] {
             assert!(value.get(secret).is_none(), "{secret} leaked");
         }
+
+        // The peer-get item adds the registration public key, lower-case hex.
+        let value = serde_json::to_value(peer_get_json(&record, true)).unwrap();
+        assert_eq!(value["pk"], "cd".repeat(MAX_RESPONSE_PK_BYTES));
+        assert_eq!(value["guid"], "abababababababababababababababab");
 
         let long = PeerRecord {
             id: "a".repeat(MAX_RESPONSE_PEER_ID_BYTES + 10),
@@ -2722,6 +2775,22 @@ mod tests {
         assert_eq!(value["guid"], "");
         assert_eq!(value["created_at"], 0);
         assert_eq!(value["last_seen"], 0);
+    }
+
+    /// One stored oversized public key must not grow the peer-get answer past
+    /// the fixed 32-byte projection: the API parser requires exactly 64
+    /// lower-case hex characters, and an unbounded field would break the
+    /// command response limit and abort the sync of every peer.
+    #[test]
+    fn peer_get_pk_is_capped_at_an_ed25519_key() {
+        let record = PeerRecord {
+            pk: vec![0xcd; MAX_RESPONSE_PK_BYTES + 8],
+            ..Default::default()
+        };
+        let value = serde_json::to_value(peer_get_json(&record, false)).unwrap();
+        let pk = value["pk"].as_str().unwrap();
+        assert_eq!(pk.len(), MAX_RESPONSE_PK_BYTES * 2);
+        assert_eq!(pk, "cd".repeat(MAX_RESPONSE_PK_BYTES));
     }
 
     struct TestServer {
@@ -3224,10 +3293,23 @@ mod tests {
         addr: SocketAddr,
         sink: &mut Option<Sink>,
     ) -> bool {
+        relay_request_with_switch(server, rx, id, uuid, addr, sink, "").await
+    }
+
+    async fn relay_request_with_switch(
+        server: &mut RendezvousServer,
+        rx: &mut mpsc::UnboundedReceiver<Data>,
+        id: &str,
+        uuid: &str,
+        addr: SocketAddr,
+        sink: &mut Option<Sink>,
+        switch_code: &str,
+    ) -> bool {
         let mut msg = RendezvousMessage::new();
         msg.set_request_relay(RequestRelay {
             id: id.to_owned(),
             uuid: uuid.to_owned(),
+            switch_code: switch_code.to_owned(),
             ..Default::default()
         });
         let bytes = msg.write_to_bytes().unwrap();
@@ -3565,11 +3647,24 @@ mod tests {
         id: &str,
         requester: SocketAddr,
     ) -> (RendezvousMessage, Option<SocketAddr>) {
+        punch_request_full(server, id, requester, "", "").await
+    }
+
+    /// Send a PunchHoleRequest carrying `token` and `switch_code` for id.
+    async fn punch_request_full(
+        server: &mut RendezvousServer,
+        id: &str,
+        requester: SocketAddr,
+        token: &str,
+        switch_code: &str,
+    ) -> (RendezvousMessage, Option<SocketAddr>) {
         server
             .handle_punch_hole_request(
                 requester,
                 PunchHoleRequest {
                     id: id.to_owned(),
+                    token: token.to_owned(),
+                    switch_code: switch_code.to_owned(),
                     ..Default::default()
                 },
                 "",
@@ -4180,19 +4275,7 @@ mod tests {
         requester: SocketAddr,
         token: &str,
     ) -> (RendezvousMessage, Option<SocketAddr>) {
-        server
-            .handle_punch_hole_request(
-                requester,
-                PunchHoleRequest {
-                    id: id.to_owned(),
-                    token: token.to_owned(),
-                    ..Default::default()
-                },
-                "",
-                false,
-            )
-            .await
-            .unwrap()
+        punch_request_full(server, id, requester, token, "").await
     }
 
     /// A RelayResponse from the target for `controller`.
@@ -4235,6 +4318,7 @@ mod tests {
                 operator_id: 0,
                 route: AdmissionRoute::Punch,
                 token: None,
+                switch_code: None,
             }]
         );
 
@@ -4376,7 +4460,48 @@ mod tests {
         assert!(calls.iter().all(|call| call.guid == guid
             && call.operator_id == 0
             && call.route == AdmissionRoute::Relay
-            && call.token.is_none()));
+            && call.token.is_none()
+            && call.switch_code.is_none()));
+    }
+
+    #[tokio::test]
+    async fn admission_carries_the_presented_switch_code_for_punch_and_relay() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.40:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.41:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission(Some(true));
+        const CODE: &str = "c3dpdGNoLWNvZGU=";
+
+        let (msg, to) = punch_request_full(&mut ts.server, "123456789", controller, "", CODE).await;
+        assert_eq!(to, Some(target));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+
+        let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        ts.server.relay_servers = Arc::new(vec![relay]);
+        let (sink, _controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            relay_request_with_switch(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut sink,
+                CODE,
+            )
+            .await
+        );
+
+        let calls = ts.policy.admission_calls();
+        assert_eq!(calls.len(), 2);
+        assert!(calls
+            .iter()
+            .all(|call| call.switch_code.as_deref() == Some(CODE)));
     }
 
     #[tokio::test]

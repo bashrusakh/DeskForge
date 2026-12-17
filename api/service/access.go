@@ -19,9 +19,10 @@ type AccessService struct{}
 // the database, so a stale or blocked caller-supplied account is never
 // authorized; it is ignored when anonymous is true. route names the connection
 // path for later path-specific rules: the current matrix is route-independent
-// and the value never changes a decision.
-func (as *AccessService) DecideForRegistration(guid string, operatorId uint, anonymous bool, route model.AccessRoute) (model.AccessDecision, error) {
-	return DecideRegistrationAccess(DB, guid, operatorId, anonymous, route)
+// and the value never changes a decision. switchCode is the presented switch
+// code (empty for none): a live grant only feeds the SwitchBypass rule.
+func (as *AccessService) DecideForRegistration(guid string, operatorId uint, anonymous bool, route model.AccessRoute, switchCode string) (model.AccessDecision, error) {
+	return DecideRegistrationAccess(DB, guid, operatorId, anonymous, route, switchCode)
 }
 
 // DecideRegistrationAccess loads the requester, one registration projection
@@ -42,20 +43,24 @@ func (as *AccessService) DecideForRegistration(guid string, operatorId uint, ano
 //     never-confirmed rows are affected and unknown is never read as enabled.
 //   - The assigned user is loaded only for a verified owner: a legacy
 //     unverified owner is not a permission and is denied by the matrix.
-//   - The singleton policy is read only for a device with no owner, no
-//     assignment state and no device group; a row whose id is not
-//     model.AccessPolicyID is ignored, and an absent row keeps the mode
+//   - The singleton policy is read for a device with no owner, no assignment
+//     state and no device group, and whenever a switch grant was presented (its
+//     SwitchBypass flag may widen a pure permission denial); a row whose id is
+//     not model.AccessPolicyID is ignored, and an absent row keeps the mode
 //     uninitialized, which the matrix treats as fail-closed.
 //   - User group rules are read only when a verified owner exists; device
 //     group grants only when the device carries a device group.
 //
 // A database error returns a deny decision with evaluation_error plus the
 // error, so a caller that ignores the decision still fails closed.
-func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymous bool, route model.AccessRoute) (model.AccessDecision, error) {
+func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymous bool, route model.AccessRoute, switchCode string) (model.AccessDecision, error) {
 	if db == nil {
 		return accessDecisionError(errors.New("access decision: no database"))
 	}
-	accessSubject := model.AccessSubject{Anonymous: anonymous}
+	accessSubject := model.AccessSubject{
+		Anonymous:        anonymous,
+		SwitchAuthorized: switchGrantAuthorized(switchCode, switchNow()),
+	}
 	if !anonymous {
 		var operator model.User
 		err := db.Select("id", "group_id", "is_admin", "status").
@@ -122,8 +127,9 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 	}
 
 	var policy model.AccessPolicy
-	if peer.UserId == 0 && peer.GroupId == 0 && peer.AssignmentState == model.PeerAssignmentStateNone {
-		err := db.Select("id", "unassigned").Where("id = ?", model.AccessPolicyID).First(&policy).Error
+	if (peer.UserId == 0 && peer.GroupId == 0 && peer.AssignmentState == model.PeerAssignmentStateNone) ||
+		accessSubject.SwitchAuthorized {
+		err := db.Select("id", "unassigned", "switch_bypass").Where("id = ?", model.AccessPolicyID).First(&policy).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return accessDecisionError(fmt.Errorf("access decision: load access policy: %w", err))
 		}

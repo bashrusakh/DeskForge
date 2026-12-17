@@ -192,7 +192,7 @@ func TestDecideAdmissionMatrix(t *testing.T) {
 			for _, route := range []model.AccessRoute{
 				model.AccessRoutePunch, model.AccessRouteRelay, model.AccessRouteLocal, model.AccessRouteSwitch,
 			} {
-				decision, err := AllService.AccessService.DecideAdmission(fixture.guid, fixture.operatorId, route, fixture.token)
+				decision, err := AllService.AccessService.DecideAdmission(fixture.guid, fixture.operatorId, route, fixture.token, "")
 				if err != nil {
 					t.Fatalf("route %q: %v", route, err)
 				}
@@ -338,7 +338,7 @@ func TestDecideAdmissionSessionRules(t *testing.T) {
 			for _, route := range []model.AccessRoute{
 				model.AccessRoutePunch, model.AccessRouteRelay, model.AccessRouteLocal, model.AccessRouteSwitch,
 			} {
-				decision, err := AllService.AccessService.DecideAdmission(fixture.guid, fixture.operatorId, route, fixture.token)
+				decision, err := AllService.AccessService.DecideAdmission(fixture.guid, fixture.operatorId, route, fixture.token, "")
 				if err != nil {
 					t.Fatalf("route %q: %v", route, err)
 				}
@@ -359,7 +359,7 @@ func TestDecideAdmissionDatabaseError(t *testing.T) {
 	previousDB := DB
 	DB = nil
 	t.Cleanup(func() { DB = previousDB })
-	decision, err := accessService.DecideAdmission(projectionGuid(0xf1), 1, model.AccessRoutePunch, token)
+	decision, err := accessService.DecideAdmission(projectionGuid(0xf1), 1, model.AccessRoutePunch, token, "")
 	if err == nil {
 		t.Fatal("nil database returned no error")
 	}
@@ -378,7 +378,7 @@ func TestDecideAdmissionDatabaseError(t *testing.T) {
 	if err := sqlDB.Close(); err != nil {
 		t.Fatalf("close sqlite: %v", err)
 	}
-	decision, err = accessService.DecideAdmission(projectionGuid(0xf2), 1, model.AccessRouteRelay, token)
+	decision, err = accessService.DecideAdmission(projectionGuid(0xf2), 1, model.AccessRouteRelay, token, "")
 	if err == nil {
 		t.Fatal("closed database returned no error")
 	}
@@ -389,7 +389,7 @@ func TestDecideAdmissionDatabaseError(t *testing.T) {
 		t.Fatalf("error leaks the session token: %v", err)
 	}
 
-	decision, err = (&PolicyHandler{}).Admission(context.Background(), projectionGuid(0xf3), 1, model.AccessRouteLocal, token)
+	decision, err = (&PolicyHandler{}).Admission(context.Background(), projectionGuid(0xf3), 1, model.AccessRouteLocal, token, "")
 	if err == nil {
 		t.Fatal("closed database context call returned no error")
 	}

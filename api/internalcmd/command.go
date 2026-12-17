@@ -12,20 +12,23 @@ import (
 // api/service/serverCmd.go and server/src/command_line.rs:
 //
 //	line       := peer-policy SP guid SP uuid    ; at most 1024 bytes
-//	           /  admission SP guid SP operator-id SP route SP token
+//	           /  admission SP guid SP operator-id SP route SP token SP switch-code
 //	guid       := 32 * lower-hex
 //	uuid       := "-" / 1*128 lower-hex
 //	operator-id := 1*10 decimal 0..4294967295
 //	route      := "punch" / "relay" / "local" / "switch"
 //	token      := "-" / 1*256 printable-ASCII-non-space
+//	switch-code := "-" / 1*128 base64-char
+//	base64-char := "A".."Z" / "a".."z" / "0".."9" / "+" / "/" / "="
 //
 // Tokens are separated by exactly one ASCII space and no control character is
 // accepted within the line. Framing (one optional trailing '\n' or a
 // half-close) is handled in server.go before this grammar is applied. A
 // recognized policy command with malformed identifiers is answered with
 // ERROR so HBBS fails closed; an unknown command gets an empty response,
-// exactly like the HBBS command port. "-" denotes an empty UUID or token
-// because an empty token cannot be represented in a space-separated line.
+// exactly like the HBBS command port. "-" denotes an empty UUID, token or
+// switch code because an empty token cannot be represented in a
+// space-separated line.
 const (
 	// MaxRequestBytes bounds one request line read from a connection; it is
 	// the same 1024-byte read the HBBS/HBBR command ports use.
@@ -40,6 +43,8 @@ const (
 	maxPeerUuidHexChars = 128
 	// maxAdmissionTokenBytes bounds the session token argument.
 	maxAdmissionTokenBytes = 256
+	// maxAdmissionSwitchCodeBytes bounds the switch code argument.
+	maxAdmissionSwitchCodeBytes = 128
 )
 
 // PeerPolicy is one parsed peer-policy request. Uuid is the empty string when
@@ -86,10 +91,10 @@ func isPeerPolicyCommand(line string) bool {
 	return command == peerPolicyCommand
 }
 
-// Admission is one parsed admission request. It deliberately carries no
-// session token: ParseAdmission returns the token beside it, so no formatting
-// of the parsed request can ever disclose the secret - not even fmt's
-// erroring forms, which bypass a type's formatting methods.
+// Admission is one parsed admission request. It deliberately carries neither
+// the session token nor the switch code: ParseAdmission returns both beside
+// it, so no formatting of the parsed request can ever disclose them - not even
+// fmt's erroring forms, which bypass a type's formatting methods.
 type Admission struct {
 	Guid       string
 	OperatorId uint
@@ -97,53 +102,61 @@ type Admission struct {
 }
 
 // ParseAdmission parses exactly
-// "admission <guid> <operator-id> <route> <token>". It accepts a 32-character
-// lower-case hexadecimal GUID, a decimal operator id in the uint32 range, one
-// of the four reserved route names, and either "-" or 1..256 printable ASCII
-// non-space token characters. Exactly one ASCII space separates tokens and no
-// control character is accepted.
+// "admission <guid> <operator-id> <route> <token> <switch-code>". It accepts a
+// 32-character lower-case hexadecimal GUID, a decimal operator id in the
+// uint32 range, one of the four reserved route names, either "-" or 1..256
+// printable ASCII non-space token characters, and either "-" or 1..128
+// standard-base64 switch-code characters. Exactly one ASCII space separates
+// tokens and no control character is accepted.
 //
-// The presented session token is returned separately (empty for "-") and is
-// the only secret in the request: callers must pass it to the admission
-// handler and never log or echo it. A rejected line returns no error carrying
-// any input, so a malformed token is never echoed.
-func ParseAdmission(line string) (request Admission, token string, ok bool) {
+// The presented session token and switch code are returned separately (empty
+// for "-") and are the only secret-bearing values in the request: callers must
+// pass them to the admission handler and never log or echo them. A rejected
+// line returns no error carrying any input, so a malformed value is never
+// echoed.
+func ParseAdmission(line string) (request Admission, token, switchCode string, ok bool) {
 	if len(line) == 0 || len(line) > MaxRequestBytes {
-		return Admission{}, "", false
+		return Admission{}, "", "", false
 	}
 	for i := 0; i < len(line); i++ {
 		if line[i] < 0x20 || line[i] == 0x7f {
-			return Admission{}, "", false
+			return Admission{}, "", "", false
 		}
 	}
 	tokens := strings.Split(line, " ")
-	if len(tokens) != 5 || tokens[0] != admissionCommand {
-		return Admission{}, "", false
+	if len(tokens) != 6 || tokens[0] != admissionCommand {
+		return Admission{}, "", "", false
 	}
 	guid := tokens[1]
 	if len(guid) != guidHexChars || !isLowerHex(guid) {
-		return Admission{}, "", false
+		return Admission{}, "", "", false
 	}
 	if !isDecimal(tokens[2]) {
-		return Admission{}, "", false
+		return Admission{}, "", "", false
 	}
 	operatorId, err := strconv.ParseUint(tokens[2], 10, 32)
 	if err != nil {
-		return Admission{}, "", false
+		return Admission{}, "", "", false
 	}
 	route := model.AccessRoute(tokens[3])
 	switch route {
 	case model.AccessRoutePunch, model.AccessRouteRelay, model.AccessRouteLocal, model.AccessRouteSwitch:
 	default:
-		return Admission{}, "", false
+		return Admission{}, "", "", false
 	}
 	token = tokens[4]
 	if token == "-" {
 		token = ""
 	} else if !validAdmissionToken(token) {
-		return Admission{}, "", false
+		return Admission{}, "", "", false
 	}
-	return Admission{Guid: guid, OperatorId: uint(operatorId), Route: route}, token, true
+	switchCode = tokens[5]
+	if switchCode == "-" {
+		switchCode = ""
+	} else if !validSwitchCode(switchCode) {
+		return Admission{}, "", "", false
+	}
+	return Admission{Guid: guid, OperatorId: uint(operatorId), Route: route}, token, switchCode, true
 }
 
 // isAdmissionCommand reports whether line starts with the admission command
@@ -179,6 +192,24 @@ func validAdmissionToken(token string) bool {
 		if token[i] <= ' ' || token[i] > '~' {
 			return false
 		}
+	}
+	return true
+}
+
+// validSwitchCode accepts 1..128 characters of the standard base64 alphabet
+// (including padding). The code stays opaque here: it is only hashed for the
+// verifier lookup, never decoded or logged.
+func validSwitchCode(code string) bool {
+	if len(code) == 0 || len(code) > maxAdmissionSwitchCodeBytes {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		b := code[i]
+		if (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') ||
+			(b >= '0' && b <= '9') || b == '+' || b == '/' || b == '=' {
+			continue
+		}
+		return false
 	}
 	return true
 }

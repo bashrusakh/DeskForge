@@ -1,4 +1,4 @@
-﻿package router
+package router
 
 import (
 	"github.com/gin-gonic/gin"
@@ -45,6 +45,12 @@ func ApiInit(g *gin.Engine) {
 
 		frg.POST("/sysinfo", pe.SysInfo)
 		frg.POST("/sysinfo_ver", pe.SysInfoVer)
+	}
+
+	{
+		sg := &api.SwitchGrant{}
+		//[method:POST] [uri:/api/switch-grant]
+		frg.POST("/switch-grant", sg.Grant)
 	}
 
 	if global.Config.App.WebClient == 1 {

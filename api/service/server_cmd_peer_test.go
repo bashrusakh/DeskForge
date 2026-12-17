@@ -12,14 +12,26 @@ import (
 	"rustdesk-server/api/global"
 )
 
+// peerPkHex is a canonical registration public key value: one Ed25519 key as
+// 64 lower-case hex characters.
+var peerPkHex = strings.Repeat("ab", 32)
+
 func peerJSON(guid, id, uuid string, status int, online bool, createdAt int64) string {
 	return peerJSONLastSeen(guid, id, uuid, status, online, createdAt, 0)
 }
 
 func peerJSONLastSeen(guid, id, uuid string, status int, online bool, createdAt, lastSeen int64) string {
 	return fmt.Sprintf(
-		`{"guid":%q,"id":%q,"uuid":%q,"status":%d,"online":%t,"created_at":%d,"last_seen":%d}`,
-		guid, id, uuid, status, online, createdAt, lastSeen,
+		`{"guid":%q,"id":%q,"uuid":%q,"pk":%q,"status":%d,"online":%t,"created_at":%d,"last_seen":%d}`,
+		guid, id, uuid, peerPkHex, status, online, createdAt, lastSeen,
+	)
+}
+
+// peerListJSON is one peer-list item: the list answer carries no public key.
+func peerListJSON(guid, id, uuid string, status int, online bool, createdAt int64) string {
+	return fmt.Sprintf(
+		`{"guid":%q,"id":%q,"uuid":%q,"status":%d,"online":%t,"created_at":%d,"last_seen":0}`,
+		guid, id, uuid, status, online, createdAt,
 	)
 }
 
@@ -86,7 +98,7 @@ func TestPeerGetResponses(t *testing.T) {
 	guid := "0123456789abcdef0123456789abcdef"
 	valid := peerJSON(guid, "123456789", "0011", 0, true, 1700000000)
 	want := &PeerRegistration{
-		Guid: guid, Id: "123456789", Uuid: "0011",
+		Guid: guid, Id: "123456789", Uuid: "0011", Pk: peerPkHex,
 		Status: 0, Online: true, CreatedAt: 1700000000,
 	}
 	tests := []struct {
@@ -102,14 +114,14 @@ func TestPeerGetResponses(t *testing.T) {
 			name:     "last seen",
 			response: peerJSONLastSeen(guid, "123456789", "", 0, true, 0, 1700000001),
 			want: &PeerRegistration{
-				Guid: guid, Id: "123456789", Online: true, LastSeen: 1700000001,
+				Guid: guid, Id: "123456789", Pk: peerPkHex, Online: true, LastSeen: 1700000001,
 			},
 		},
 		{
 			name:     "disabled offline",
 			response: peerJSON(strings.Repeat("f", 32), "abc-def_1", "", 1, false, 0),
 			want: &PeerRegistration{
-				Guid: strings.Repeat("f", 32), Id: "abc-def_1",
+				Guid: strings.Repeat("f", 32), Id: "abc-def_1", Pk: peerPkHex,
 				Status: 1, Online: false, CreatedAt: 0,
 			},
 		},
@@ -136,10 +148,16 @@ func TestPeerGetResponses(t *testing.T) {
 		{name: "negative created at", response: peerJSON(guid, "123456789", "", 0, true, -1), wantErr: ErrPeerResponseMalformed},
 		{name: "negative last seen", response: peerJSONLastSeen(guid, "123456789", "", 0, true, 0, -1), wantErr: ErrPeerResponseMalformed},
 		{name: "missing last seen", response: strings.Replace(valid, `,"last_seen":0`, "", 1), wantErr: ErrPeerResponseMalformed},
+		{name: "missing pk", response: strings.Replace(valid, `,"pk":"`+peerPkHex+`"`, "", 1), wantErr: ErrPeerResponseMalformed},
+		{name: "odd pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"abc"`, 1), wantErr: ErrPeerResponseMalformed},
+		{name: "short pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"`+peerPkHex[:32]+`"`, 1), wantErr: ErrPeerResponseMalformed},
+		{name: "long pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"`+peerPkHex+`ab"`, 1), wantErr: ErrPeerResponseMalformed},
+		{name: "empty pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":""`, 1), wantErr: ErrPeerResponseMalformed},
+		{name: "upper pk", response: strings.Replace(valid, `"pk":"`+peerPkHex+`"`, `"pk":"`+strings.ToUpper(peerPkHex)+`"`, 1), wantErr: ErrPeerResponseMalformed},
 		{name: "missing field", response: `{"guid":"` + guid + `"}`, wantErr: ErrPeerResponseMalformed},
 		{
 			name:     "unknown field",
-			response: strings.TrimSuffix(valid, "}") + `,"pk":"00"}`,
+			response: strings.TrimSuffix(valid, "}") + `,"user":"00"}`,
 			wantErr:  ErrPeerResponseMalformed,
 		},
 		{
@@ -183,7 +201,7 @@ func TestPeerGetResponses(t *testing.T) {
 
 func TestPeerListResponses(t *testing.T) {
 	item := func(guid string) string {
-		return peerJSON(guid, "123456789", "", 0, true, 1)
+		return peerListJSON(guid, "123456789", "", 0, true, 1)
 	}
 	page := func(offset, limit, total, online int, items ...string) string {
 		return fmt.Sprintf(
@@ -264,6 +282,14 @@ func TestPeerListResponses(t *testing.T) {
 			offset:   0,
 			limit:    2,
 			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			name: "item with an invalid pk",
+			response: page(0, 2, 1, 0,
+				`{"guid":"`+strings.Repeat("a", 32)+`","id":"123456789","uuid":"","pk":"aabb","status":0,"online":true,"created_at":1,"last_seen":0}`),
+			offset:  0,
+			limit:   2,
+			wantErr: ErrPeerResponseMalformed,
 		},
 		{name: "server error", response: "SERVER_ERROR", offset: 0, limit: 2, wantErr: ErrPeerCommandFailed},
 		{name: "empty response", response: "", offset: 0, limit: 2, wantErr: ErrPeerResponseMalformed},

@@ -410,7 +410,7 @@ func TestDecideForRegistration(t *testing.T) {
 			for _, route := range []model.AccessRoute{
 				model.AccessRoutePunch, model.AccessRouteRelay, model.AccessRouteLocal, model.AccessRouteSwitch,
 			} {
-				decision, err := AllService.AccessService.DecideForRegistration(fixture.guid, fixture.operatorId, fixture.anonymous, route)
+				decision, err := AllService.AccessService.DecideForRegistration(fixture.guid, fixture.operatorId, fixture.anonymous, route, "")
 				if err != nil {
 					t.Fatalf("route %q: %v", route, err)
 				}
@@ -426,7 +426,7 @@ func TestDecideForRegistration(t *testing.T) {
 // a nil or closed database returns evaluation_error with the error, never an
 // allow.
 func TestDecideRegistrationAccessEvaluationError(t *testing.T) {
-	decision, err := DecideRegistrationAccess(nil, projectionGuid(0xc1), 0, true, model.AccessRoutePunch)
+	decision, err := DecideRegistrationAccess(nil, projectionGuid(0xc1), 0, true, model.AccessRoutePunch, "")
 	if err == nil {
 		t.Fatal("nil database returned no error")
 	}
@@ -437,7 +437,7 @@ func TestDecideRegistrationAccessEvaluationError(t *testing.T) {
 	previousDB := DB
 	DB = nil
 	t.Cleanup(func() { DB = previousDB })
-	decision, err = (&AccessService{}).DecideForRegistration(projectionGuid(0xc2), 0, true, model.AccessRouteLocal)
+	decision, err = (&AccessService{}).DecideForRegistration(projectionGuid(0xc2), 0, true, model.AccessRouteLocal, "")
 	if err == nil {
 		t.Fatal("nil service database returned no error")
 	}
@@ -453,7 +453,7 @@ func TestDecideRegistrationAccessEvaluationError(t *testing.T) {
 	if err := sqlDB.Close(); err != nil {
 		t.Fatalf("close sqlite: %v", err)
 	}
-	decision, err = DecideRegistrationAccess(db, projectionGuid(0xc3), 0, true, model.AccessRouteRelay)
+	decision, err = DecideRegistrationAccess(db, projectionGuid(0xc3), 0, true, model.AccessRouteRelay, "")
 	if err == nil {
 		t.Fatal("closed database returned no error")
 	}

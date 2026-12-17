@@ -127,15 +127,15 @@ func TestAdmissionEndToEnd(t *testing.T) {
 		request string
 		want    string
 	}{
-		{"owner session", "admission " + ownedGuid + fmt.Sprintf(" %d punch owner-token", owner.Id), `{"allow":true,"reason":"own_device"}`},
-		{"anonymous unassigned", "admission " + unassignedGuid + " 0 relay -", `{"allow":true,"reason":"unassigned_any"}`},
-		{"anonymous on an owned device", "admission " + ownedGuid + " 0 local -", `{"allow":false,"reason":"anonymous_assigned"}`},
-		{"foreign token is not anonymous", "admission " + unassignedGuid + " 0 switch owner-token", `{"allow":false,"reason":"session_invalid"}`},
-		{"unknown token never anonymous", "admission " + unassignedGuid + " 0 punch no-such-token", `{"allow":false,"reason":"session_invalid"}`},
-		{"injection token is opaque", `admission ` + unassignedGuid + ` 0 punch "},"allow":true`, `{"allow":false,"reason":"session_invalid"}`},
-		{"unknown registration", "admission " + fmt.Sprintf("%032x", 0x53) + " 0 punch -", `{"allow":false,"reason":"registration_missing"}`},
+		{"owner session", "admission " + ownedGuid + fmt.Sprintf(" %d punch owner-token -", owner.Id), `{"allow":true,"reason":"own_device"}`},
+		{"anonymous unassigned", "admission " + unassignedGuid + " 0 relay - -", `{"allow":true,"reason":"unassigned_any"}`},
+		{"anonymous on an owned device", "admission " + ownedGuid + " 0 local - -", `{"allow":false,"reason":"anonymous_assigned"}`},
+		{"foreign token is not anonymous", "admission " + unassignedGuid + " 0 switch owner-token -", `{"allow":false,"reason":"session_invalid"}`},
+		{"unknown token never anonymous", "admission " + unassignedGuid + " 0 punch no-such-token -", `{"allow":false,"reason":"session_invalid"}`},
+		{"injection token is opaque", `admission ` + unassignedGuid + ` 0 punch "},"allow":true -`, `{"allow":false,"reason":"session_invalid"}`},
+		{"unknown registration", "admission " + fmt.Sprintf("%032x", 0x53) + " 0 punch - -", `{"allow":false,"reason":"registration_missing"}`},
 		{"malformed admission", "admission nope", "ERROR"},
-		{"unknown command", "admit " + unassignedGuid + " 0 punch -", ""},
+		{"unknown command", "admit " + unassignedGuid + " 0 punch - -", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -170,7 +170,7 @@ func TestAdmissionEndToEndRevokedToken(t *testing.T) {
 		t.Fatalf("revoke session: %v", err)
 	}
 	addr := startAdmissionServer(t, nil)
-	request := fmt.Sprintf("admission %s %d punch revoked-token", guid, user.Id)
+	request := fmt.Sprintf("admission %s %d punch revoked-token -", guid, user.Id)
 	if got := policyExchange(t, addr, request); got != `{"allow":false,"reason":"session_invalid"}` {
 		t.Fatalf("response = %q, want session_invalid", got)
 	}
@@ -190,8 +190,8 @@ func TestAdmissionEndToEndDatabaseError(t *testing.T) {
 	addr := startAdmissionServer(t, nil)
 	guid := fmt.Sprintf("%032x", 0x55)
 	for _, request := range []string{
-		"admission " + guid + " 0 punch -",
-		"admission " + guid + " 1 punch some-token",
+		"admission " + guid + " 0 punch - -",
+		"admission " + guid + " 1 punch some-token -",
 	} {
 		if got := policyExchange(t, addr, request); got != "ERROR" {
 			t.Fatalf("request %q response = %q, want ERROR", request, got)

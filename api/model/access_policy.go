@@ -19,9 +19,15 @@ const (
 // HBBS MUST_LOGIN value when a later package activates it; no schema default
 // grants access. An empty or unknown value means uninitialized, and the
 // evaluator treats it as fail-closed: every unassigned device is denied.
+//
+// SwitchBypass lets a live switch grant convert pure permission denials into
+// an allow (see EvaluateAccess). It defaults to false, so a switch code never
+// widens access until an administrator opts in. It is initialized and edited
+// only by a later admin stage: no current endpoint creates or changes it.
 type AccessPolicy struct {
-	Id         uint   `json:"id" gorm:"primaryKey;autoIncrement:false"`
-	Unassigned string `json:"unassigned" gorm:"default:'';not null"`
+	Id           uint   `json:"id" gorm:"primaryKey;autoIncrement:false"`
+	Unassigned   string `json:"unassigned" gorm:"default:'';not null"`
+	SwitchBypass bool   `json:"switch_bypass" gorm:"default:false;not null"`
 }
 
 // UserGroupRule is one directional group-to-group access rule: when a row
@@ -71,12 +77,15 @@ const (
 
 // AccessSubject is the requester of one access decision. Anonymous means no
 // authenticated identity at all; the user, group and admin fields are then
-// ignored by the evaluator.
+// ignored by the evaluator. SwitchAuthorized means this request presented a
+// switch code with a live registered verifier; it is only an input to the
+// SwitchBypass rule and never grants access on its own.
 type AccessSubject struct {
-	UserId    uint
-	GroupId   uint
-	IsAdmin   bool
-	Anonymous bool
+	UserId           uint
+	GroupId          uint
+	IsAdmin          bool
+	Anonymous        bool
+	SwitchAuthorized bool
 }
 
 // AccessTarget is the permission-relevant projection of one device
@@ -104,6 +113,9 @@ type AccessRules struct {
 	// Unassigned is AccessPolicy.Unassigned; empty or unknown means
 	// uninitialized and denies every unassigned device.
 	Unassigned string
+	// SwitchBypass is AccessPolicy.SwitchBypass: whether a live switch grant
+	// may convert a pure permission denial into an allow.
+	SwitchBypass bool
 	// UserGroupAllow is the directional allow lookup:
 	// UserGroupAllow[fromGroupId][toGroupId].
 	UserGroupAllow map[uint]map[uint]bool
@@ -131,7 +143,7 @@ func addLookup(m map[uint]map[uint]bool, outer, inner uint) map[uint]map[uint]bo
 // unassigned mode stays uninitialized. Rows with a zero id or an unknown
 // grantee type are ignored: they can never grant access.
 func NewAccessRules(policy AccessPolicy, userRules []UserGroupRule, grants []DeviceGroupGrant) AccessRules {
-	rules := AccessRules{Unassigned: policy.Unassigned}
+	rules := AccessRules{Unassigned: policy.Unassigned, SwitchBypass: policy.SwitchBypass}
 	for _, rule := range userRules {
 		if rule.FromGroupId == 0 || rule.ToGroupId == 0 {
 			continue
@@ -178,6 +190,10 @@ const (
 	AccessReasonUnassignedAny         AccessReason = "unassigned_any"
 	AccessReasonUnassignedLoggedIn    AccessReason = "unassigned_logged_in"
 	AccessReasonUnassignedAdminOnly   AccessReason = "unassigned_admin_only"
+	// AccessReasonSwitchBypass allows a request whose only obstacle was a
+	// pure permission denial, because it presented a live switch grant while
+	// AccessPolicy.SwitchBypass was enabled.
+	AccessReasonSwitchBypass AccessReason = "switch_bypass"
 
 	// Deny reasons from the matrix.
 	AccessReasonTargetInvalid                 AccessReason = "target_invalid"
@@ -245,7 +261,41 @@ type AccessDecision struct {
 //  9. Owner paths and device-group paths are a union: any allow wins, while
 //     the global denials above win over all of them. An administrator has no
 //     implicit exception on a managed device.
+//
+// A switch grant is applied last and only over the pure permission denials
+// (no_grant, anonymous_assigned, unassigned_login_required,
+// unassigned_admin_required): with rules.SwitchBypass and a SwitchAuthorized
+// subject they become an allow with switch_bypass. Every validity or state
+// denial above (target_invalid, target_disabled, assigned_user_unverified,
+// assignment_invalid, assigned_user_blocked) keeps its reason, and a service
+// denial never reaches this function.
 func EvaluateAccess(subject AccessSubject, target AccessTarget, rules AccessRules) AccessDecision {
+	decision := evaluateAccess(subject, target, rules)
+	if !decision.Allow && rules.SwitchBypass && subject.SwitchAuthorized &&
+		switchBypassable(decision.Reason) {
+		return AccessDecision{Allow: true, Reason: AccessReasonSwitchBypass}
+	}
+	return decision
+}
+
+// switchBypassable reports whether reason is a pure permission denial, the
+// only class a switch bypass may convert. Validity, registration, requester
+// and failure reasons are deliberately absent.
+func switchBypassable(reason AccessReason) bool {
+	switch reason {
+	case AccessReasonNoGrant,
+		AccessReasonAnonymousAssigned,
+		AccessReasonUnassignedLoginRequired,
+		AccessReasonUnassignedAdminRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// evaluateAccess applies the A06 access matrix before the switch-bypass
+// conversion.
+func evaluateAccess(subject AccessSubject, target AccessTarget, rules AccessRules) AccessDecision {
 	deny := func(reason AccessReason) AccessDecision { return AccessDecision{Reason: reason} }
 	allow := func(reason AccessReason) AccessDecision {
 		return AccessDecision{Allow: true, Reason: reason}
