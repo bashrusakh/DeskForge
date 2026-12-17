@@ -1,5 +1,4 @@
-// Canvas frame sink for the Vue shell: renders decoded YUV frames straight to
-// a <canvas>.
+// Canvas frame sink for the Vue shell: native VideoFrames and legacy YUV.
 /// <reference path="./web-assets.d.ts" />
 import { webAssetUrl } from "./web-root";
 
@@ -118,7 +117,7 @@ export class CanvasFrameSink implements FrameSink {
         return;
       } catch (e) {
         console.warn("[DeskForge] YUVCanvas WebGL attach failed; falling back to yuv.js", e);
-        this.releaseConversionCanvas();
+        this.releaseConversionCanvas(true);
       }
     }
     const worker = new Worker(webAssetUrl("yuv.js"));
@@ -174,8 +173,8 @@ export class CanvasFrameSink implements FrameSink {
     this.didPresent(displayWidth, displayHeight);
   }
 
-  private releaseConversionCanvas(): void {
-    if (this.yuvCanvas && this.conversionCanvas) {
+  private releaseConversionCanvas(webgl = !!this.yuvCanvas): void {
+    if (webgl && this.conversionCanvas) {
       const gl = this.conversionCanvas.getContext("webgl") ||
         this.conversionCanvas.getContext("experimental-webgl") as WebGLRenderingContext | null;
       gl?.getExtension("WEBGL_lose_context")?.loseContext();

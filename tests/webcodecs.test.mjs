@@ -400,7 +400,8 @@ function loadConnection() {
     setPeer() {},
     console: { info() {}, log() {}, warn() {} },
   });
-  const conn = new Connection({ emit() {} });
+  let resets = 0;
+  const conn = new Connection({ emit() {}, resetFrames() { resets++; } });
   conn._options = {};
   conn._loginSent = true;
   conn._sendSupportedDecodingUpdate = () => advertisements.push(conn._supportedDecoding);
@@ -410,11 +411,11 @@ function loadConnection() {
     pending[index].resolve({ configs, preference });
     await Promise.resolve();
   };
-  return { conn, pending, advertisements, pipelines, resolve };
+  return { conn, pending, advertisements, pipelines, resolve, resets: () => resets };
 }
 
 test('connection rejects stale probes, retains fatal failures across displays and avoids redundant negotiation', async () => {
-  const { conn, pending, advertisements, pipelines, resolve } = loadConnection();
+  const { conn, pending, advertisements, pipelines, resolve, resets } = loadConnection();
   conn.loadVideoDecoder(); // unsized probe still pending
   conn._setDecoderDisplay(0, 1920, 1080);
   conn._refreshDecodingCapabilities();
@@ -434,6 +435,7 @@ test('connection rejects stale probes, retains fatal failures across displays an
 
   conn.handleMisc({ switch_display: { display: 1, width: 3840, height: 2160 } });
   assert.equal(pipelines[0].closed, true);
+  assert.ok(resets() >= 2);
   assert.equal(pending.length, 3);
   assert.equal(conn._webcodecs, undefined); // never start with the old display's config
   assert.equal(conn._supportedDecoding.ability_h264, 0);
@@ -622,4 +624,103 @@ test('native transfer closes on receipt, including obsolete codec and detached p
     if (priorWorker === undefined) delete globalThis.Worker;
     else globalThis.Worker = priorWorker;
   }
+});
+
+function loadCanvasSink() {
+  const source = readFileSync(new URL('../api/resources/web/js/src/frame-sink.ts', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('export interface YuvFormat')).replace(/export /g, '');
+  const workers = [], drawn = [], sizes = [];
+  class FakeWorker {
+    constructor() { workers.push(this); this.sent = []; }
+    postMessage(frame) { this.sent.push(frame); }
+    terminate() { this.terminated = true; }
+  }
+  class FakeImageData {
+    constructor(pixels, width, height) { Object.assign(this, { pixels, width, height }); }
+  }
+  const canvas = {
+    width: 0, height: 0,
+    getContext: () => ({
+      drawImage: (...args) => drawn.push(args),
+      putImageData: (...args) => drawn.push(args),
+    }),
+  };
+  const ctx = {
+    Worker: FakeWorker, ImageData: FakeImageData,
+    webAssetUrl: value => value,
+    document: { createElement: () => ({
+      width: 0, height: 0, getContext: () => ({ putImageData() {} }),
+    }) },
+  };
+  const Sink = vm.runInNewContext(stripTypeScriptTypes(body, { mode: 'transform' }) + '\nCanvasFrameSink;', ctx);
+  const sink = new Sink((w, h) => sizes.push([w, h]));
+  sink.attach(canvas);
+  return { sink, canvas, workers, drawn, sizes };
+}
+
+function yuv(value, width = 4, height = 2, crop = {}) {
+  const plane = (w, h) => ({ bytes: new Uint8Array(w * h).fill(value), stride: w });
+  return {
+    y: plane(width, height), u: plane(width / 2, height / 2), v: plane(width / 2, height / 2),
+    format: {
+      width, height, chromaWidth: width / 2, chromaHeight: height / 2,
+      cropLeft: 0, cropTop: 0, cropWidth: width, cropHeight: height,
+      displayWidth: width, displayHeight: height, ...crop,
+    },
+  };
+}
+
+test('canvas sink bounds WASM conversion, owns queued planes and uses result dimensions', () => {
+  const { sink, canvas, workers, drawn, sizes } = loadCanvasSink();
+  sink.draw(yuv(1));
+  sink.draw(yuv(2));
+  const latest = yuv(3, 8, 4, { cropLeft: 2, cropWidth: 4, displayWidth: 6 });
+  sink.draw(latest);
+  latest.y.bytes.fill(99);
+  const worker = workers[0];
+  assert.equal(worker.sent.length, 1);
+  assert.equal(sink.takePresentedFrames(), 0);
+  worker.onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  assert.equal(canvas.width, 4);
+  assert.equal(canvas.height, 2);
+  assert.equal(worker.sent.length, 2);
+  assert.equal(worker.sent[1].y.bytes[0], 3);
+  worker.onmessage({ data: new Uint8Array(8 * 4 * 4) });
+  assert.equal(canvas.width, 6);
+  assert.equal(canvas.height, 4);
+  assert.deepEqual(drawn[1].slice(1), [2, 0, 4, 4, 0, 0, 6, 4]);
+  assert.deepEqual(sizes, [[4, 2], [6, 4]]);
+  assert.equal(sink.takePresentedFrames(), 2);
+});
+
+test('native draw cancels older conversion and detach rejects late results', () => {
+  const { sink, canvas, workers, drawn } = loadCanvasSink();
+  sink.draw(yuv(1));
+  sink.draw(yuv(2));
+  const worker = workers[0];
+  const native = { displayWidth: 10, displayHeight: 6 };
+  assert.equal(sink.drawNativeFrame(native), true);
+  assert.equal(worker.terminated, true);
+  worker.onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  assert.equal(drawn.length, 1);
+  assert.equal(drawn[0][0], native);
+  assert.equal(canvas.width, 10);
+  sink.draw(yuv(3));
+  const next = workers[1];
+  sink.detach();
+  next.onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  assert.equal(next.terminated, true);
+  assert.equal(drawn.length, 1);
+});
+
+test('canvas sink accepts an explicit dropped completion without wedging the queue', () => {
+  const { sink, workers, drawn } = loadCanvasSink();
+  sink.draw(yuv(1));
+  sink.draw(yuv(2));
+  const worker = workers[0];
+  worker.onmessage({ data: null });
+  assert.equal(worker.sent.length, 2);
+  assert.equal(drawn.length, 0);
+  worker.onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  assert.equal(sink.takePresentedFrames(), 1);
 });

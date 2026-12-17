@@ -462,10 +462,10 @@ export class WebCodecsPipeline {
           this._onDecoded?.(m.decoded);
           if (m.codec !== this._activeCodec || !this._configs?.[m.codec]) return;
           if (m.t === 'native') {
-            fallback = !this._onNativeFrame?.(m.frame);
+            fallback = !this._onNativeFrame?.(m.frame, m.codec);
             if (fallback) this._onNeedKey(m.codec);
           } else {
-            this._onYuvFrame(yuvFrameFromPlanes(m));
+            this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
           }
         } catch (err) {
           if (m.t === 'native') {

@@ -48,6 +48,8 @@ export default class Connection {
   _decodePathLogged: boolean;
   _ogvAwaitingKey: boolean;
   _decoderGeneration: number;
+  private _presentationSource = "";
+  private _presentationRevision = 0;
   _lastRefreshMs: number;
   _password: Uint8Array | undefined;
   private readonly guest?: Omit<SharedPeer, "credential">;
@@ -391,6 +393,15 @@ export default class Connection {
     this._sink.msgbox(type_, title, text);
   }
 
+  private selectPresentationSource(source: string) {
+    if (source !== this._presentationSource) {
+      this._presentationSource = source;
+      this._presentationRevision++;
+      this._sink.resetFrames?.();
+    }
+    return this._presentationRevision;
+  }
+
   draw(frame: YuvFrame) {
     this._sink.drawFrame(frame);
   }
@@ -398,6 +409,8 @@ export default class Connection {
   close() {
     this._closed = true;
     this._quality = new QualityMonitor();
+    this._presentationSource = "";
+    this._presentationRevision++;
     this._sink.resetFrames?.();
     this._sink.takePresentedFrames?.();
     this._attempt++;
@@ -507,6 +520,7 @@ export default class Connection {
     // VP9 takes the legacy OGV path whenever WebCodecs VP9 is not
     // active (probe pending/unsupported/dead); OGV block unchanged.
     if (vf.vp9s && !this._webCodecsActiveFor("vp9")) {
+      const presentation = this.selectPresentationSource("ogv-vp9");
       const frames = vf.vp9s.frames;
       this._quality.video("vp9", frames);
       // OGV loads asynchronously, including after a display switch. Never
@@ -544,7 +558,7 @@ export default class Connection {
           i++;
           if (i == n) this.sendVideoReceived();
           if (generation === this._decoderGeneration && ok && dec.frameBuffer) this._quality.decoded();
-          if (generation === this._decoderGeneration && !this._webCodecsActiveFor("vp9") && ok && dec.frameBuffer && n == i) {
+          if (generation === this._decoderGeneration && presentation === this._presentationRevision && ok && dec.frameBuffer && n == i) {
             this.draw(dec.frameBuffer);
             const now = new Date().getTime();
             var elapsed = now - tm;
@@ -581,6 +595,7 @@ export default class Connection {
         // worker drops frames (key-wait/backpressure), since those
         // outputs never arrive. decode() only enqueues, so this never
         // blocks msgLoop.
+        this.selectPresentationSource("webcodecs:" + codec);
         this._usedCodecs.add(codec);
         this._webcodecs.pushFrames(codec, framed.frames);
       } else {
@@ -914,6 +929,8 @@ export default class Connection {
   }
 
   loadVideoDecoder() {
+    this._presentationSource = "";
+    this._presentationRevision++;
     this._sink.resetFrames?.();
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
@@ -991,11 +1008,12 @@ export default class Connection {
         return;
       }
       const pipeline = new WebCodecsPipeline({
-        onYuvFrame: (frame: YuvFrame) => {
-          if (generation === this._decoderGeneration) this.draw(frame);
+        onYuvFrame: (frame: YuvFrame, codec: string) => {
+          if (generation === this._decoderGeneration && this._presentationSource === "webcodecs:" + codec) this.draw(frame);
         },
-        onNativeFrame: (frame: VideoFrame) =>
-          generation !== this._decoderGeneration || (this._sink.drawNativeFrame?.(frame) ?? false),
+        onNativeFrame: (frame: VideoFrame, codec: string) =>
+          generation !== this._decoderGeneration || this._presentationSource !== "webcodecs:" + codec ||
+          (this._sink.drawNativeFrame?.(frame) ?? false),
         onDecoded: (count: number) => {
           if (generation === this._decoderGeneration) this._quality.decoded(count);
         },
@@ -1075,6 +1093,9 @@ export default class Connection {
       );
     }
     if (!newlyDead) return;
+    if (targets.some((c: string) => this._presentationSource === "webcodecs:" + c)) {
+      this.selectPresentationSource("");
+    }
     // VP9 resync only if WebCodecs VP9 actually consumed frames: a
     // failure before the first frame leaves OGV pristine, and a
     // refresh this early could hit the rendezvous socket.
