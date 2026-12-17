@@ -1,7 +1,7 @@
 name: Stock RustDesk disconnect and reconnect E2E
 on:
   push:
-    branches: [chore/491-stock-disconnect-validation]
+    branches: [chore/491-stock-renderer-validation]
 permissions:
   contents: read
 jobs:
