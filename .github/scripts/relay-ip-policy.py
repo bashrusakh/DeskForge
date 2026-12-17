@@ -152,7 +152,6 @@ async def assert_active_blocklist(kind, host, headers, add_ip, query_ip, remove_
         assert await command("B " + query_ip) == "false"
         healthy = await pair(kind, host, headers)
         await asyncio.gather(*(peer.close() for peer in healthy))
-        print(json.dumps({"test": "active_blocklist", "transport": kind, "host": host, "ip": add_ip}), flush=True)
     finally:
         await asyncio.gather(*(peer.close() for peer in peers), return_exceptions=True)
 
