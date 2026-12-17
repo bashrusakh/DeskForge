@@ -97,6 +97,15 @@ func TestOauthLookupDistinguishesReadFailures(t *testing.T) {
 			if err, row, cfg, p := svc.GetOauthConfig(provider.Op); err == nil || err.Error() != "failed to load OAuth provider" || row != nil || cfg != nil || p != nil {
 				t.Fatal("OAuth configuration did not fail closed")
 			}
+			if err, user := svc.Callback("test-code", "", provider.Op, ""); err == nil || user != nil {
+				t.Fatal("OAuth callback accepted an unreadable credential")
+			}
+			if row, err := svc.MetadataById(provider.Id); err != nil || row == nil || row.Id != provider.Id || row.ClientSecret != "" {
+				t.Fatal("metadata lookup by ID depended on credentials")
+			}
+			if row, err := svc.MetadataByOp(provider.Op); err != nil || row == nil || row.Id != provider.Id || row.ClientSecret != "" {
+				t.Fatal("metadata lookup by op depended on credentials")
+			}
 		})
 	}
 	if err := db.Migrator().DropTable(&model.Oauth{}); err != nil {

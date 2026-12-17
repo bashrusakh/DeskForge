@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -9,9 +10,14 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nicksnyder/go-i18n/v2/i18n"
+	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -102,7 +108,7 @@ func TestMyOauthReportsQueryFailures(t *testing.T) {
 	}
 }
 
-func TestOauthDetailRejectsUnreadableSecret(t *testing.T) {
+func TestOauthAdminRecoveryWithUnreadableSecret(t *testing.T) {
 	t.Setenv("SECRET_ENCRYPTION_KEY", "oauth-test-key")
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -114,26 +120,53 @@ func TestOauthDetailRejectsUnreadableSecret(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Oauth{}); err != nil {
+	if err := db.AutoMigrate(&model.Oauth{}, &model.UserThird{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices := service.DB, service.AllService
-	t.Cleanup(func() { service.DB, service.AllService = oldDB, oldServices })
+	oldValidator, oldConfig := global.Validator, global.Config
+	oldLocalizer, oldLogger := global.Localizer, global.Logger
+	t.Cleanup(func() {
+		service.DB, service.AllService = oldDB, oldServices
+		global.Validator, global.Config = oldValidator, oldConfig
+		global.Localizer, global.Logger = oldLocalizer, oldLogger
+	})
 	service.DB = db
 	service.AllService = &service.Service{OauthService: &service.OauthService{}}
+	global.Config = config.Config{Lang: "en"}
+	global.Logger = logger.Discard()
+	bundle := i18n.NewBundle(language.English)
+	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }
+	global.ApiInitValidator()
+
 	provider := &model.Oauth{Op: "github", OauthType: "github", ClientId: "client", ClientSecret: "original-secret"}
 	if err := db.Create(provider).Error; err != nil {
 		t.Fatal(err)
 	}
-	call := func(wantHTTP int) {
+	// Corrupt a single credential while the installation key remains valid.
+	const broken = "enc:v1:invalid"
+	if err := db.Table("oauths").Where("id = ?", provider.Id).UpdateColumn("client_secret", broken).Error; err != nil {
+		t.Fatal(err)
+	}
+	rawSecret := func() string {
+		t.Helper()
+		var value string
+		if err := db.Table("oauths").Select("client_secret").Where("id = ?", provider.Id).Row().Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	call := func(handler func(*gin.Context), body string, wantHTTP int, wantSuccess bool) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
 		c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(provider.Id), 10)}}
-		(&Oauth{}).Detail(c)
-		if w.Code != wantHTTP || strings.Contains(w.Body.String(), "original-secret") {
-			t.Fatal("unexpected OAuth detail status or credential disclosure")
+		handler(c)
+		if w.Code != wantHTTP || strings.Contains(w.Body.String(), "original-secret") ||
+			strings.Contains(w.Body.String(), "replacement-secret") || strings.Contains(w.Body.String(), broken) {
+			t.Fatal("unexpected OAuth response status or credential disclosure")
 		}
 		var payload struct {
 			Code int             `json:"code"`
@@ -142,14 +175,50 @@ func TestOauthDetailRejectsUnreadableSecret(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
 			t.Fatal(err)
 		}
-		if wantHTTP == http.StatusOK && payload.Code != 0 {
-			t.Fatal("valid OAuth provider failed to load")
-		}
-		if wantHTTP == http.StatusInternalServerError && (payload.Code == 0 || string(payload.Data) != "null") {
-			t.Fatal("unreadable provider was returned")
+		if (payload.Code == 0) != wantSuccess || (!wantSuccess && string(payload.Data) != "null") {
+			t.Fatalf("unexpected OAuth response code %d", payload.Code)
 		}
 	}
-	call(http.StatusOK)
-	t.Setenv("SECRET_ENCRYPTION_KEY", "incorrect")
-	call(http.StatusInternalServerError)
+	ct := &Oauth{}
+	call(ct.Detail, "", http.StatusOK, true)
+	call(ct.List, "", http.StatusOK, true)
+	call(ct.Create, `{"oauth_type":"github","client_id":"client","client_secret":"replacement-secret"}`, http.StatusOK, false)
+	update := func(secret string) string {
+		return fmt.Sprintf(`{"id":%d,"oauth_type":"github","client_id":"updated","client_secret":%q}`, provider.Id, secret)
+	}
+	call(ct.Update, update(""), http.StatusInternalServerError, false)
+	if rawSecret() != broken {
+		t.Fatal("failed preservation changed the stored secret")
+	}
+	call(ct.Update, update("replacement-secret"), http.StatusOK, true)
+	saved, err := service.AllService.OauthService.InfoById(provider.Id)
+	if err != nil || saved.ClientSecret != "replacement-secret" || saved.ClientId != "updated" || !strings.HasPrefix(rawSecret(), "enc:v1:") {
+		t.Fatal("explicit replacement did not recover the provider")
+	}
+	if err := db.Table("oauths").Where("id = ?", provider.Id).UpdateColumn("client_secret", broken).Error; err != nil {
+		t.Fatal(err)
+	}
+	binding := &model.UserThird{UserId: 1, Op: provider.Op, OauthUser: model.OauthUser{OpenId: "bound"}}
+	if err := db.Create(binding).Error; err != nil {
+		t.Fatal(err)
+	}
+	deleteBody := fmt.Sprintf(`{"id":%d}`, provider.Id)
+	call(ct.Delete, deleteBody, http.StatusOK, false)
+	if rawSecret() != broken {
+		t.Fatal("bound provider was deleted or altered")
+	}
+	if err := db.Migrator().DropTable(&model.UserThird{}); err != nil {
+		t.Fatal(err)
+	}
+	call(ct.Delete, deleteBody, http.StatusInternalServerError, false)
+	if rawSecret() != broken {
+		t.Fatal("binding query failure permitted deletion")
+	}
+	if err := db.AutoMigrate(&model.UserThird{}); err != nil {
+		t.Fatal(err)
+	}
+	call(ct.Delete, deleteBody, http.StatusOK, true)
+	if _, err := service.AllService.OauthService.MetadataById(provider.Id); err != gorm.ErrRecordNotFound {
+		t.Fatal("unbound provider was not removed")
+	}
 }

@@ -241,7 +241,7 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		}
 		user = service.AllService.UserService.InfoByOauthId(op, openid)
 		if user == nil {
-			oauthConfig, err := oauthService.InfoByOp(op)
+			oauthConfig, err := oauthService.MetadataByOp(op)
 			if err != nil {
 				c.HTML(http.StatusOK, "oauth_fail.html", gin.H{
 					"message": "OauthFailed",

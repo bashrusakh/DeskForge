@@ -228,7 +228,7 @@ func (o *Oauth) Unbind(c *gin.Context) {
 func (o *Oauth) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
-	u, err := service.AllService.OauthService.InfoById(uint(iid))
+	u, err := service.AllService.OauthService.MetadataById(uint(iid))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -272,7 +272,7 @@ func (o *Oauth) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	_, err = service.AllService.OauthService.InfoByOp(u.Op)
+	_, err = service.AllService.OauthService.MetadataByOp(u.Op)
 	if err == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
 		return
@@ -341,7 +341,12 @@ func (o *Oauth) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	existing, err := service.AllService.OauthService.InfoById(f.Id)
+	svc := service.AllService.OauthService
+	lookup := svc.MetadataById
+	if f.ClientSecret == "" {
+		lookup = svc.InfoById
+	}
+	existing, err := lookup(f.Id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -388,7 +393,7 @@ func (o *Oauth) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u, err := service.AllService.OauthService.InfoById(f.Id)
+	u, err := service.AllService.OauthService.MetadataById(f.Id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -399,7 +404,12 @@ func (o *Oauth) Delete(c *gin.Context) {
 	}
 	// Не удаляем провайдер, если через него привязаны аккаунты —
 	// иначе у этих пользователей пропадёт способ входа. Сначала отвязать.
-	if bound := service.AllService.OauthService.CountBoundUsers(u.Op); bound > 0 {
+	bound, err := service.AllService.OauthService.CountBoundUsers(u.Op)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load provider bindings")
+		return
+	}
+	if bound > 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+
 			fmt.Sprintf("%d account(s) are linked to this OAuth provider; unlink them before deleting", bound))
 		return

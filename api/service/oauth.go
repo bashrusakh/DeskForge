@@ -525,16 +525,31 @@ func (os *OauthService) InfoByOp(op string) (*model.Oauth, error) {
 	return oauthInfo, nil
 }
 
+// MetadataById and MetadataByOp deliberately omit the credential column.
+// Administrative reads and replacement must not depend on decrypting old secrets.
+func (os *OauthService) MetadataById(id uint) (*model.Oauth, error) {
+	provider := &model.Oauth{}
+	if err := DB.Omit("ClientSecret").Where("id = ?", id).First(provider).Error; err != nil {
+		return nil, err
+	}
+	return provider, nil
+}
+
+func (os *OauthService) MetadataByOp(op string) (*model.Oauth, error) {
+	provider := &model.Oauth{}
+	if err := DB.Omit("ClientSecret").Where("op = ?", op).First(provider).Error; err != nil {
+		return nil, err
+	}
+	return provider, nil
+}
+
 // CountBoundUsers — сколько аккаунтов привязано к OAuth-провайдеру (по op).
 // Используется перед удалением провайдера: нельзя сносить
 // провайдер, через который пользователи входят, не осиротив их способ логина.
-func (os *OauthService) CountBoundUsers(op string) int64 {
+func (os *OauthService) CountBoundUsers(op string) (int64, error) {
 	var n int64
-	if op == "" {
-		return 0
-	}
-	DB.Model(&model.UserThird{}).Where("op = ?", op).Count(&n)
-	return n
+	err := DB.Model(&model.UserThird{}).Where("op = ?", op).Count(&n).Error
+	return n, err
 }
 
 // Helper function to construct scopes
@@ -557,7 +572,7 @@ func (os *OauthService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)
 	if err := tx.Count(&res.Total).Error; err != nil {
 		return res, err
 	}
-	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Oauths).Error; err != nil {
+	if err := tx.Omit("ClientSecret").Scopes(Paginate(page, pageSize)).Find(&res.Oauths).Error; err != nil {
 		return res, err
 	}
 	return res, nil
@@ -565,7 +580,7 @@ func (os *OauthService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)
 
 // GetTypeByOp opOauthType
 func (os *OauthService) GetTypeByOp(op string) (error, string) {
-	oauthInfo, err := os.InfoByOp(op)
+	oauthInfo, err := os.MetadataByOp(op)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("OAuth provider with op '%s' not found", op), ""
 	}
