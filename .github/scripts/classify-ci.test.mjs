@@ -137,7 +137,7 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
   const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
   assert.ok(docker);
   assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, web-client-ui, rust]'));
-  assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta))"));
+  assert.ok(docker.includes("!cancelled() && !(((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch')))"));
   for (const job of ['changes', 'go']) {
     assert.ok(docker.includes("needs." + job + ".result == 'success'"));
   }
@@ -199,31 +199,35 @@ test('superseded release skips both native builds and publish, never accepts fai
 });
 
 
-test('latest-wins release concurrency includes explicit main-only manual publish', () => {
+test('only automatic beta shares latest-wins concurrency; stable tags are independent', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
-  const release = "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main'";
-  const betaRelease = "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.beta))) && (github.ref == 'refs/heads/main' || inputs.beta)";
-  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + release + ") }}"));
-  assert.ok(workflow.includes("(" + release + ") && 'publish-main' || github.run_id"));
-  assert.ok(workflow.includes('type: boolean\n        default: false'));
+  const auto = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  const publication = "((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))";
+  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + auto + ") }}"));
+  assert.ok(workflow.includes("(" + auto + ") && 'publish-main' || github.run_id"));
+  assert.ok(workflow.includes("tags: ['v[0-9]+.[0-9]+.[0-9]+']"));
+  assert.ok(!workflow.includes('inputs.publish'));
+  assert.ok(!workflow.includes('schedule:'));
   assert.ok(workflow.includes('beta:\n        description: Build and publish a beta image from this branch'));
-  assert.ok(workflow.includes("inputs.publish && !inputs.beta && github.ref != 'refs/heads/main'"));
   for (const job of ['publish-image-platform', 'publish-image', 'publish-verdict']) {
     const block = workflow.split('\n  ' + job + ':\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
-    assert.ok(block?.includes(betaRelease));
+    assert.ok(block?.includes(publication));
   }
-  assert.ok(workflow.includes('RELEASE: ${{ ' + betaRelease + ' }}'));
+  assert.ok(workflow.includes('RELEASE: ${{ ' + publication + ' }}'));
 });
 
-
-test('ambiguous publication inputs are rejected by the changes job', () => {
+test('stable aliases are written only by a stable tag push and verified by digest', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
-  const changes = workflow.split('\n  changes:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
-  assert.ok(changes);
-  const guard = changes.split('\n      - ').find(step => step.startsWith('name: Reject ambiguous publication inputs'));
-  assert.ok(guard, 'ambiguous publication guard exists in the changes job');
-  assert.ok(guard.includes("if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.beta }}"));
-  assert.ok(guard.includes('run: exit 1'));
+  const promotion = workflow.split('      - name: Promote stable release manifest\n')[1]?.split('\n  publish-verdict:')[0];
+  assert.ok(promotion?.includes("if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}"));
+  assert.ok(promotion.includes('node .github/scripts/release-tag.mjs current'));
+  assert.ok(promotion.includes('verify_tag "$version"'));
+  assert.ok(promotion.includes('verify_tag stable') && promotion.includes('verify_tag latest'));
+  assert.equal((workflow.match(/\$image:latest/g) || []).length, 1);
+  assert.equal((workflow.match(/\$image:stable/g) || []).length, 1);
+  assert.ok(workflow.includes('name: Validate stable release tag'));
+  assert.ok(workflow.includes('node .github/scripts/release-tag.mjs validate'));
+  assert.ok(workflow.includes("github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type != 'branch'"));
 });
 
 
@@ -278,8 +282,8 @@ test('only automatic main releases wait before source checks', () => {
   assert.ok(wait.includes('name: release-debounce\n      deployment: false'));
   assert.ok(!wait.includes('sleep'));
   assert.ok(changes?.includes('needs: release-wait'));
-  assert.ok(changes.includes("github.event_name == 'push' && needs.release-wait.result == 'success'"));
-  assert.ok(changes.includes("github.event_name != 'push' && needs.release-wait.result == 'skipped'"));
+  assert.ok(changes.includes("(github.event_name == 'push' && github.ref == 'refs/heads/main') && needs.release-wait.result == 'success'"));
+  assert.ok(changes.includes("!(github.event_name == 'push' && github.ref == 'refs/heads/main') && needs.release-wait.result == 'skipped'"));
   assert.ok(changes.includes('!cancelled()'));
 });
 
