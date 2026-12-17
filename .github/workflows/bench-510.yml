@@ -1,0 +1,129 @@
+name: Frontend Docker cache A-B (#510)
+
+on:
+  push:
+    branches: [bench/510-frontend-cache]
+    paths: [.github/workflows/bench-510.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: "${{ matrix.platform }} / repeat ${{ matrix.repeat }}"
+    runs-on: "${{ matrix.platform == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}"
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        platform: [amd64, arm64]
+        repeat: [1, 2, 3]
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      REPEAT: ${{ matrix.repeat }}
+      BASE_SHA: 87c82020d0b54b720c172de3424ed44858c3fef5
+      HEAD_SHA: d06d4c676c70036784e3fee72e6807a53bc77316
+      BUILDKIT_PROGRESS: plain
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run paired full-image builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$PLATFORM" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; esac
+          test "$(uname -m)" = "$arch"
+          test "$(git rev-parse "$HEAD_SHA^")" = "$BASE_SHA"
+          test "$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")" = docker/Dockerfile
+          out="$RUNNER_TEMP/bench-510"
+          mkdir -p "$out"
+          printf 'variant\tscenario\telapsed_ms\texit_code\n' > "$out/timings.tsv"
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/candidate" "$HEAD_SHA"
+          epoch="$(git log -1 --format=%ct "$BASE_SHA" -- server libs/hbb_common docker/Dockerfile)"
+          test -n "$epoch"
+          docker version
+          docker buildx version
+          df -h
+          builder=
+          cleanup() {
+            if [[ -n "$builder" ]]; then docker buildx rm "$builder" || true; fi
+          }
+          trap cleanup EXIT
+
+          build() {
+            local variant="$1" scenario="$2" started ended rc=0
+            started="$(date +%s%N)"
+            docker buildx build --builder "$builder" --platform "linux/$PLATFORM" \
+              --file docker/Dockerfile --progress=plain --output=type=cacheonly \
+              --build-arg SOURCE_DATE_EPOCH=0 --build-arg RUST_BUILD_EPOCH="$epoch" \
+              --build-arg SCCACHE_ENABLED=false . \
+              2>&1 | tee "$out/$variant-$scenario.log" || rc=$?
+            ended="$(date +%s%N)"
+            printf '%s\t%s\t%s\t%s\n' "$variant" "$scenario" "$(((ended-started)/1000000))" "$rc" | tee -a "$out/timings.tsv"
+            return "$rc"
+          }
+
+          changed() {
+            local variant="$1" scenario="$2" file="$3" suffix="$4" rc=0
+            test -f "$file"
+            printf '\n%s\n' "$suffix" >> "$file"
+            test "$(git diff --name-only)" = "$file"
+            build "$variant" "$scenario" || rc=$?
+            git restore -- "$file"
+            test -z "$(git status --porcelain)"
+            return "$rc"
+          }
+
+          order=(base candidate)
+          if (( REPEAT % 2 == 0 )); then order=(candidate base); fi
+          for variant in "${order[@]}"; do
+            cd "$RUNNER_TEMP/$variant"
+            test -z "$(git status --porcelain)"
+            builder="bench-510-$variant"
+            docker buildx create --name "$builder" --driver docker-container
+            docker buildx inspect --builder "$builder" --bootstrap
+            # No cache import/export: each variant starts from an empty builder.
+            build "$variant" cold
+            build "$variant" warm
+            changed "$variant" admin-source admin-ui/src/App.vue '<style>:root{--deskforge-benchmark:1}</style>'
+            changed "$variant" web-source web-client-ui/src/App.vue '<style>:root{--deskforge-benchmark:1}</style>'
+            changed "$variant" core-source api/resources/web/js/src/server-conf.ts 'console.debug("cache benchmark");'
+            changed "$variant" swagger-source api/swagger-ui/swagger-initializer.js '// Cache benchmark'
+            # Whitespace changes invalidate lockfile checksums without changing dependency versions.
+            changed "$variant" admin-lock admin-ui/package-lock.json ' '
+            changed "$variant" web-lock web-client-ui/package-lock.json ' '
+            changed "$variant" core-lock api/resources/web/js/package-lock.json ' '
+            changed "$variant" swagger-lock api/swagger-ui/package-lock.json ' '
+            docker buildx rm "$builder"
+            builder=
+            df -h
+          done
+          test "$(wc -l < "$out/timings.tsv")" -eq 21
+      - name: Summarize timings and dependency cache status
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv, os, pathlib, re
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "bench-510"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("### " + os.environ["PLATFORM"] + " / repeat " + os.environ["REPEAT"] + "\n\n")
+              if not (root / "timings.tsv").exists():
+                  summary.write("No benchmark timings.\n")
+                  raise SystemExit(0)
+              summary.write("| Variant | Scenario | Build seconds | Exit |\n|---|---|---:|---:|\n")
+              for row in csv.DictReader((root / "timings.tsv").open(), delimiter="\t"):
+                  summary.write(f"| {row['variant']} | {row['scenario']} | {int(row['elapsed_ms'])/1000:.3f} | {row['exit_code']} |\n")
+              summary.write("\nRaw logs and per-step cache/command output are in the artifact.\n")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: bench-510-${{ matrix.platform }}-${{ matrix.repeat }}
+          path: "${{ runner.temp }}/bench-510/"
+          if-no-files-found: warn
+          retention-days: 7
