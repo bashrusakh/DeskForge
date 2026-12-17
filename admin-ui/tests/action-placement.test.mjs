@@ -35,6 +35,18 @@ test('bulk actions precede the stable count in DOM and layout', () => {
   assert.match(text, /class="actions-toolbar__live"[^>]*aria-live="polite"/)
 })
 
+test('bulk action labels wrap inside the Element Plus button at narrow widths', () => {
+  const text = src('components/ui/ActionsToolbar.vue')
+  const button = text.match(/\.actions-toolbar__buttons :deep\(\.el-button\)\s*\{([^}]*)\}/)?.[1] || ''
+  const label = text.match(/\.actions-toolbar__buttons :deep\(\.el-button > span\)\s*\{([^}]*)\}/)?.[1] || ''
+  assert.match(button, /min-width:\s*0/)
+  assert.match(button, /max-width:\s*100%/)
+  assert.match(button, /height:\s*auto/)
+  assert.match(button, /white-space:\s*normal/)
+  assert.match(label, /min-width:\s*0/)
+  assert.match(label, /overflow-wrap:\s*anywhere/)
+})
+
 test('action groups can shrink and wrap in a narrow workspace', () => {
   for (const [path, selector] of [
     ['components/ui/PageHeader.vue', '.page-header__actions'],

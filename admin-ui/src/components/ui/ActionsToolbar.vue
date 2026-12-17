@@ -77,6 +77,22 @@
   gap: 8px;
 }
 
+// A wrapping flex group alone cannot shrink Element Plus's nowrap buttons.
+// Allow a long localized action to wrap inside its own button, not outside
+// the workspace. Keep the standard control height for single-line labels.
+.actions-toolbar__buttons :deep(.el-button) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--el-component-size, 32px);
+  height: auto;
+  white-space: normal;
+}
+
+.actions-toolbar__buttons :deep(.el-button > span) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .actions-toolbar__buttons :deep(.el-button + .el-button) {
   margin-left: 0;
 }

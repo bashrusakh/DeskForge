@@ -118,8 +118,28 @@ def exercise(page, route, title, expected_rows, protected_first, fixture_text, r
                     expect(button).to_be_enabled()
             for name in initial:
                 require_stable_geometry(initial[name], current[name], f"{label} {state} {name}")
-            require(toolbar.evaluate("""el => el.scrollWidth <= el.clientWidth + 1"""),
-                    f"{label}: toolbar overflows its container")
+            overflow = toolbar.evaluate("""el => {
+                const bounds = el.getBoundingClientRect();
+                return {
+                    width: el.clientWidth,
+                    scrollWidth: el.scrollWidth,
+                    buttons: Array.from(el.querySelectorAll('button')).map(button => {
+                        const rect = button.getBoundingClientRect();
+                        return {
+                            label: button.textContent.trim(),
+                            width: button.clientWidth,
+                            scrollWidth: button.scrollWidth,
+                            height: button.clientHeight,
+                            scrollHeight: button.scrollHeight,
+                            outside: rect.left < bounds.left - 1 || rect.right > bounds.right + 1,
+                        };
+                    }),
+                };
+            }""")
+            require(overflow["scrollWidth"] <= overflow["width"] + 1 and
+                    all(not b["outside"] and b["scrollWidth"] <= b["width"] + 1 and
+                        b["scrollHeight"] <= b["height"] + 1 for b in overflow["buttons"]),
+                    f"{label} {state}: toolbar or button content overflows: {overflow}")
         if output and state in ("none", "one", "all", "cleared"):
             page.screenshot(path=str(output / f"{revision}-{label}-{state}.png"),
                             full_page=True, animations="disabled")
