@@ -35,7 +35,11 @@ use tokio_io_timeout::TimeoutWriter;
 use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
-type WaitingPeer = (Box<dyn StreamTrait>, OwnedSemaphorePermit, oneshot::Sender<()>);
+type WaitingPeer = (
+    Box<dyn StreamTrait>,
+    OwnedSemaphorePermit,
+    oneshot::Sender<()>,
+);
 
 // Match the upstream pre-pair TCP request limit. Active sessions retain the
 // original framing and payload limits, including mixed TCP/WS sessions.
@@ -614,15 +618,13 @@ fn register_peer<V, S>(
 ) -> PeerRegistration<V, S> {
     match peers.entry(uuid.to_owned()) {
         Entry::Occupied(entry) => PeerRegistration::Paired(entry.remove().1, stream),
-        Entry::Vacant(entry) => {
-            match into_peer(stream) {
-                Some(peer) => {
-                    entry.insert((token, peer));
-                    PeerRegistration::Waiting(token)
-                }
-                None => PeerRegistration::Rejected,
+        Entry::Vacant(entry) => match into_peer(stream) {
+            Some(peer) => {
+                entry.insert((token, peer));
+                PeerRegistration::Waiting(token)
             }
-        }
+            None => PeerRegistration::Rejected,
+        },
     }
 }
 
@@ -722,9 +724,13 @@ async fn make_pair_(
                         |stream| {
                             // Reserve both session slots at the first registration.
                             // The partner consumes no additional session capacity.
-                            sessions.clone().try_acquire_many_owned(2).ok().map(|permit| {
-                                (Box::new(stream) as Box<dyn StreamTrait>, permit, paired_tx)
-                            })
+                            sessions
+                                .clone()
+                                .try_acquire_many_owned(2)
+                                .ok()
+                                .map(|permit| {
+                                    (Box::new(stream) as Box<dyn StreamTrait>, permit, paired_tx)
+                                })
                         },
                     );
                     drop(handshake);
@@ -941,14 +947,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> StreamTrait
     async fn recv(&mut self) -> Option<Result<Bytes, Error>> {
         if let Some(msg) = self.next().await {
             match msg {
-                Ok(msg) => {
-                    match msg {
-                        tungstenite::Message::Binary(bytes) => {
-                            Some(Ok(bytes))
-                        }
-                        _ => Some(Ok(Bytes::new())),
-                    }
-                }
+                Ok(msg) => match msg {
+                    tungstenite::Message::Binary(bytes) => Some(Ok(bytes)),
+                    _ => Some(Ok(Bytes::new())),
+                },
                 Err(err) => Some(Err(Error::new(std::io::ErrorKind::Other, err.to_string()))),
             }
         } else {
@@ -1314,14 +1316,18 @@ mod tests {
 
         // First connection waits under its own token.
         assert!(matches!(
-            register_peer(&mut peers, "uuid", 10, 1, |n: u32| Some(format!("peer-{n}"))),
+            register_peer(&mut peers, "uuid", 10, 1, |n: u32| Some(format!(
+                "peer-{n}"
+            ))),
             PeerRegistration::Waiting(1)
         ));
         assert_eq!(peers.get("uuid"), Some(&(1, "peer-10".to_owned())));
 
         // A near-simultaneous second connection takes the waiter instead of
         // overwriting it, and gets both streams back for pairing.
-        match register_peer(&mut peers, "uuid", 20, 2, |n: u32| Some(format!("peer-{n}"))) {
+        match register_peer(&mut peers, "uuid", 20, 2, |n: u32| {
+            Some(format!("peer-{n}"))
+        }) {
             PeerRegistration::Paired(peer, stream) => {
                 assert_eq!((peer.as_str(), stream), ("peer-10", 20));
             }
@@ -1331,7 +1337,9 @@ mod tests {
 
         // An older waiter's timeout must not remove a newer registration.
         assert!(matches!(
-            register_peer(&mut peers, "uuid", 30, 3, |n: u32| Some(format!("peer-{n}"))),
+            register_peer(&mut peers, "uuid", 30, 3, |n: u32| Some(format!(
+                "peer-{n}"
+            ))),
             PeerRegistration::Waiting(3)
         ));
         unregister_peer(&mut peers, "uuid", 1);
