@@ -137,14 +137,20 @@
       "automerge": false
     },
     {
-      "description": "Automerge lockfile maintenance only for the tested admin UI and server",
+      "description": "Automerge lockfile maintenance only for tested frontend packages and server",
       "matchManagers": [
-        "npm",
+        "bun",
         "cargo"
       ],
       "matchFileNames": [
         "admin-ui/package.json",
-        "admin-ui/package-lock.json",
+        "admin-ui/bun.lock",
+        "web-client-ui/package.json",
+        "web-client-ui/bun.lock",
+        "api/resources/web/js/package.json",
+        "api/resources/web/js/bun.lock",
+        "api/swagger-ui/package.json",
+        "api/swagger-ui/bun.lock",
         "server/Cargo.toml",
         "server/Cargo.lock"
       ],
