@@ -36,13 +36,28 @@ func (p *Peer) SysInfo(c *gin.Context) {
 		pe = f.ToPeer()
 		pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id)
 		err = service.AllService.PeerService.Create(pe)
+		if service.IsEntitlementError(err) {
+			// Device registration itself must not fail on a quota: keep the
+			// device unmanaged and record why instead of truncating silently.
+			logEntitlementSkip(err)
+			pe.UserId = 0
+			err = service.AllService.PeerService.Create(pe)
+		}
 		if err != nil {
 			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
 			return
 		}
 	} else {
 		if pe.UserId == 0 {
-			pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id)
+			if uid := service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id); uid > 0 {
+				// The assignment check and write share the quota lock; a
+				// device already managed through its group adds no device slot.
+				if quotaErr := service.AllService.PeerService.AssignUser(pe, uid); quotaErr != nil {
+					logEntitlementSkip(quotaErr)
+				} else {
+					pe.UserId = uid
+				}
+			}
 		}
 		fpe.RowId = pe.RowId
 		fpe.UserId = pe.UserId
@@ -73,4 +88,12 @@ func (p *Peer) SysInfoVer(c *gin.Context) {
 	// пјЊclient
 	v = fmt.Sprintf("%s\n%s", v, service.AllService.AppService.GetStartTime())
 	c.String(http.StatusOK, v)
+}
+
+// logEntitlementSkip records a quota-rejected device assignment without
+// failing the device registration or the login that triggered it.
+func logEntitlementSkip(err error) {
+	if service.Logger != nil {
+		service.Logger.Warnf("device registered without account assignment: %v", err)
+	}
 }

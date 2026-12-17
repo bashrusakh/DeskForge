@@ -9,7 +9,6 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/acme/autocert"
 )
@@ -55,13 +54,17 @@ func runACME(handler http.Handler, rawDomain string) error {
 		Cache:      autocert.DirCache(acmeCacheDir),
 	}
 	httpServer := &http.Server{
-		Handler: manager.HTTPHandler(httpsRedirect(domain)),
-		ReadHeaderTimeout: 10 * time.Second,
+		Handler:           manager.HTTPHandler(httpsRedirect(domain)),
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		IdleTimeout:       IdleTimeout,
+		MaxHeaderBytes:    MaxHeaderBytes,
 	}
 	tlsServer := &http.Server{
-		Handler: handler,
-		TLSConfig: manager.TLSConfig(),
-		ReadHeaderTimeout: 10 * time.Second,
+		Handler:           handler,
+		TLSConfig:         manager.TLSConfig(),
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		IdleTimeout:       IdleTimeout,
+		MaxHeaderBytes:    MaxHeaderBytes,
 	}
 	tlsServer.TLSConfig.MinVersion = tls.VersionTLS12
 	getCertificate := tlsServer.TLSConfig.GetCertificate

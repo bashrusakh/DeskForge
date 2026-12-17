@@ -6,6 +6,7 @@ import (
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/web"
+	"rustdesk-server/api/model"
 )
 
 func WebInit(g *gin.Engine) {
@@ -13,11 +14,17 @@ func WebInit(g *gin.Engine) {
 	g.GET("/", i.Index)
 
 	if global.Config.App.WebClient == 1 {
-		g.GET("/webclient-config/index.js", i.ConfigJs)
+		// The web client is the commercial web_client feature. With the
+		// activation profile off the guard is a no-op.
+		webClient := featureGuard(model.LicenseFeatureWebClient)
+		g.GET("/webclient-config/index.js", webClient, i.ConfigJs)
 		if config.WebsocketProxyEnabled() {
-			trustProxy := global.Config.Gin.TrustProxy != ""
-			g.GET("/ws/id", websocketProxy(global.Config.Admin.IdServerPort+2, trustProxy))
-			g.GET("/ws/relay", websocketProxy(global.Config.Admin.RelayServerPort+2, trustProxy))
+			// Keep the gateway's client-IP resolution consistent with the
+			// engine trust policy: no header trust in standalone TLS mode or
+			// without an explicit gin.trust-proxy.
+			trustProxy := global.Config.Gin.TrustedProxyEnabled()
+			g.GET("/ws/id", webClient, websocketProxy(global.Config.Admin.IdServerPort+2, trustProxy))
+			g.GET("/ws/relay", webClient, websocketProxy(global.Config.Admin.RelayServerPort+2, trustProxy))
 		}
 	}
 
@@ -29,7 +36,7 @@ func WebInit(g *gin.Engine) {
 		// it while the bare /webclient path gets its own route.
 		g.GET("/webclient", redirectWebClientUI)
 		webclient := g.Group("/webclient")
-		webclient.Use(redirectWebClientRoot)
+		webclient.Use(featureGuard(model.LicenseFeatureWebClient), redirectWebClientRoot)
 		webclient.StaticFS("/", http.Dir(global.Config.Gin.ResourcesPath+"/web"))
 	}
 	g.StaticFS("/admin", http.Dir(global.Config.Gin.ResourcesPath+"/admin"))

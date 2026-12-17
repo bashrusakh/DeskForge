@@ -21,8 +21,7 @@ func (is *ServerCmdService) List(page, pageSize uint) *model.ServerCmdList {
 
 func (is *ServerCmdService) ListChecked(page, pageSize uint) (*model.ServerCmdList, error) {
 	res := &model.ServerCmdList{ServerCmds: []*model.ServerCmd{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.ServerCmd{})
 	if err := tx.Count(&res.Total).Error; err != nil {
 		return res, err

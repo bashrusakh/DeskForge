@@ -332,7 +332,7 @@ func (us *UserService) finishLogin(challenge, code string, clock func() time.Tim
 				return ErrMFAExpired
 			}
 		}
-		if Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount {
+		if Config.LocalPasswordLoginDisabled() && pending.Type == model.LoginLogTypeAccount {
 			return ErrMFA
 		}
 		valid, err := verifyFactor(tx, user, code, now)
@@ -463,7 +463,7 @@ func (us *UserService) checkRequiredMFAChallenge(tx *gorm.DB, u *model.User, cha
 	}
 	if pending.ExpiresAt <= time.Now().Unix() || pending.Fingerprint != mfaFingerprint(u) ||
 		pending.InheritedAuthenticatedAt != nil || pending.SourceSessionID != 0 ||
-		(Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount) {
+		(Config.LocalPasswordLoginDisabled() && pending.Type == model.LoginLogTypeAccount) {
 		return ErrMFASetup
 	}
 	return nil

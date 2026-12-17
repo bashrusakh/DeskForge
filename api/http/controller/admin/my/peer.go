@@ -135,6 +135,10 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if err := admin.CheckBatchIDs(len(f.RowIds)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	if u == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))

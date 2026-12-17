@@ -227,7 +227,17 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		// If needed, you can set a random password here.
 		newUser.IsAdmin = &isAdmin
 		newUser.GroupId = 1
-		if err := DB.Create(newUser).Error; err != nil {
+		// A first-time LDAP sign-in provisions an account: it is a new
+		// operation subject to the users quota. Existing LDAP users are
+		// never blocked. The check and the insert share the quota lock so
+		// two concurrent first logins cannot both pass it.
+		err := license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+			return DB.Create(newUser).Error
+		})
+		if IsEntitlementError(err) {
+			return nil, err
+		}
+		if err != nil {
 			return nil, errors.Join(ErrLdapCreateUserFailed, err)
 		}
 		return userService.InfoByUsername(lu.Username), nil

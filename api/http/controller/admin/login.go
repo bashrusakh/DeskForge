@@ -31,7 +31,7 @@ type Login struct {
 // @Failure 500 {object} response.Response
 // @Router /admin/login [post]
 func (ct *Login) Login(c *gin.Context) {
-	if global.Config.App.DisablePwdLogin {
+	if global.Config.LocalPasswordLoginDisabled() {
 		response.Fail(c, 101, response.TranslateMsg(c, "PwdLoginDisabled"))
 		return
 	}
@@ -196,8 +196,10 @@ func (ct *Login) LoginOptions(c *gin.Context) {
 		"ops":          ops,
 		"register":     global.Config.App.Register,
 		"need_captcha": needCaptcha,
-		"disable_pwd":  global.Config.App.DisablePwdLogin,
-		"auto_oidc":    global.Config.App.DisablePwdLogin && len(ops) == 1,
+		// With LDAP enabled a password entry stays open, so the page must keep
+		// offering it instead of showing only OIDC buttons.
+		"disable_pwd": global.Config.LocalPasswordLoginDisabled(),
+		"auto_oidc":   global.Config.LocalPasswordLoginDisabled() && len(ops) == 1,
 	})
 }
 

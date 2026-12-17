@@ -6,9 +6,11 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/model"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 	"net/http"
+	"rustdesk-server/api/utils"
 )
 
 func ApiInit(g *gin.Engine) {
@@ -22,6 +24,9 @@ func ApiInit(g *gin.Engine) {
 	g.LoadHTMLGlob("resources/templates/*")
 
 	frg := g.Group("/api")
+	// Unauthenticated/public entry class; authenticated routes add the user
+	// class below, so each request is bounded at every boundary it crosses.
+	frg.Use(middleware.RateLimit(utils.RateClassPublic))
 
 	{
 		i := &api.Index{}
@@ -41,18 +46,23 @@ func ApiInit(g *gin.Engine) {
 
 	{
 		o := &api.Oauth{}
+		// OIDC is a login entry, never a tariff feature: auth, auth-query and
+		// the provider callback exchange must work at every profile/license
+		// state so an SSO-only deployment can always sign in. Only SSO
+		// administration is gated (see FeatureGatePolicy).
+		oidc := frg.Group("/oidc")
 		// [method:POST] [uri:/api/oidc/auth]
-		frg.POST("/oidc/auth", o.OidcAuth)
+		oidc.POST("/auth", o.OidcAuth)
 		// [method:GET] [uri:/api/oidc/auth-query?code=abc&id=xxxxx&uuid=xxxxx]
-		frg.GET("/oidc/auth-query", o.OidcAuthQuery)
+		oidc.GET("/auth-query", o.OidcAuthQuery)
+		oidc.GET("/callback", o.OauthCallback)
+		oidc.GET("/login", o.OauthCallback)
+		oidc.GET("/msg", o.Message)
+
 		//api/oauth/callback
 		frg.GET("/oauth/callback", o.OauthCallback)
 		frg.GET("/oauth/login", o.OauthCallback)
 		frg.GET("/oauth/msg", o.Message)
-
-		frg.GET("/oidc/callback", o.OauthCallback)
-		frg.GET("/oidc/login", o.OauthCallback)
-		frg.GET("/oidc/msg", o.Message)
 	}
 	{
 		pe := &api.Peer{}
@@ -68,12 +78,14 @@ func ApiInit(g *gin.Engine) {
 	{
 		au := &api.Audit{}
 		//[method:POST] [uri:/api/audit/conn]
-		frg.POST("/audit/conn", au.AuditConn)
+		// Audit writes are unauthenticated DB inserts: strict sensitive class.
+		frg.POST("/audit/conn", middleware.RateLimit(utils.RateClassSensitive), au.AuditConn)
 		//[method:POST] [uri:/api/audit/file]
-		frg.POST("/audit/file", au.AuditFile)
+		frg.POST("/audit/file", middleware.RateLimit(utils.RateClassSensitive), au.AuditFile)
 	}
 
 	frg.Use(middleware.RustAuth())
+	frg.Use(middleware.RateLimit(utils.RateClassUser))
 	{
 		u := &api.User{}
 		frg.GET("/user/info", u.Info)
@@ -135,14 +147,21 @@ func PersonalRoutes(frg *gin.RouterGroup) {
 
 }
 
+// WebClientRoutes registers the API side of the optional web client. The
+// whole group is the commercial web_client feature; the static assets are
+// guarded in WebInit.
 func WebClientRoutes(frg *gin.RouterGroup) {
 	w := &api.WebClient{}
+	// Native client routes: a rejection keeps the native {"error": ...} shape.
+	wc := frg.Group("").Use(featureGuardNative(model.LicenseFeatureWebClient))
 	{
-		frg.POST("/shared-peer", w.SharedPeer)
+		wc.POST("/shared-peer", w.SharedPeer)
 	}
 	{
-		frg.POST("/server-config", middleware.RustAuth(), w.ServerConfig)
-		frg.POST("/server-config-v2", middleware.RustAuth(), w.ServerConfigV2)
+		// Registered before the group-wide RustAuth/user class below, so the
+		// authenticated class is attached explicitly here.
+		wc.POST("/server-config", middleware.RustAuth(), middleware.RateLimit(utils.RateClassUser), w.ServerConfig)
+		wc.POST("/server-config-v2", middleware.RustAuth(), middleware.RateLimit(utils.RateClassUser), w.ServerConfigV2)
 	}
 
 }

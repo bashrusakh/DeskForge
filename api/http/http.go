@@ -1,33 +1,24 @@
 ﻿package http
 
 import (
-	"github.com/gin-gonic/gin"
-	"rustdesk-server/api/global"
-	"rustdesk-server/api/http/middleware"
-	"rustdesk-server/api/http/router"
-	"github.com/sirupsen/logrus"
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/sirupsen/logrus"
+
+	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/http/router"
 )
 
 func ApiInit() {
 	gin.SetMode(global.Config.Gin.Mode)
 	g := gin.New()
 
-	//[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.
-	//Please check https://pkg.go.dev/github.com/gin-gonic/gin#readme-don-t-trust-all-proxies for details.
-	if os.Getenv("DESKFORGE_DOMAIN") != "" {
-		// Direct TLS: do not trust client-supplied forwarding headers.
-		if err := g.SetTrustedProxies(nil); err != nil {
-			panic(err)
-		}
-	} else if global.Config.Gin.TrustProxy != "" {
-		pro := strings.Split(global.Config.Gin.TrustProxy, ",")
-		err := g.SetTrustedProxies(pro)
-		if err != nil {
-			panic(err)
-		}
+	if err := configureTrustedProxies(g); err != nil {
+		panic(err)
 	}
 
 	if global.Config.Gin.Mode == gin.ReleaseMode {
@@ -39,7 +30,12 @@ func ApiInit() {
 	g.NoRoute(func(c *gin.Context) {
 		c.String(http.StatusNotFound, "404 not found")
 	})
-	g.Use(middleware.Logger(), middleware.Limiter(), gin.Recovery())
+	g.Use(
+		middleware.Logger(),
+		middleware.Limiter(),
+		gin.Recovery(),
+		middleware.BodyLimit(bodyLimitConfig()),
+	)
 	router.WebInit(g)
 	router.Init(g)
 	router.ApiInit(g)
@@ -50,4 +46,39 @@ func ApiInit() {
 		return
 	}
 	Run(g, global.Config.Gin.ApiAddr)
+}
+
+// bodyLimitConfig resolves the global request-body bounds and their route
+// overrides. A missing or non-positive upload limit must not silently drop the
+// upload rule: the admin upload would then inherit the 1 MiB global default
+// and reject legitimate PNG uploads up to the controller's 5 MiB cap.
+func bodyLimitConfig() middleware.BodyLimitConfig {
+	uploadLimit := global.Config.App.RequestBodyLimitUpload
+	if uploadLimit <= 0 {
+		uploadLimit = middleware.DefaultRequestBodyLimitUpload
+	}
+	return middleware.BodyLimitConfig{
+		Default: global.Config.App.RequestBodyLimit,
+		Rules: []middleware.BodyLimitRule{
+			{Method: http.MethodPost, Path: "/api/admin/file/upload", Limit: uploadLimit},
+			{Method: http.MethodPost, Path: "/api/ab", Limit: middleware.AddressBookRequestBodyLimit},
+		},
+	}
+}
+
+// configureTrustedProxies applies the client-IP trust policy. Direct TLS
+// (DESKFORGE_DOMAIN) and unconfigured deployments trust no proxy at all: Gin's
+// default would trust every client-supplied forwarding header. Reverse-proxy
+// deployments must set gin.trust-proxy, otherwise ClientIP is the proxy.
+func configureTrustedProxies(g *gin.Engine) error {
+	if !global.Config.Gin.TrustedProxyEnabled() {
+		return g.SetTrustedProxies(nil)
+	}
+	var proxies []string
+	for _, proxy := range strings.Split(global.Config.Gin.TrustProxy, ",") {
+		if proxy = strings.TrimSpace(proxy); proxy != "" {
+			proxies = append(proxies, proxy)
+		}
+	}
+	return g.SetTrustedProxies(proxies)
 }

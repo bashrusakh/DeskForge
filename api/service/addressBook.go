@@ -48,70 +48,92 @@ func (s *AddressBookService) ListByUserIds(userIds []uint, page, pageSize uint) 
 	return
 }
 
-// AddAddressBook
+// AddAddressBook inserts one entry through the quota-enforcing Create.
 func (s *AddressBookService) AddAddressBook(ab *model.AddressBook) error {
-	return DB.Create(ab).Error
+	return s.Create(ab)
 }
 
-// UpdateAddressBook
+// UpdateAddressBook syncs one user's address book.
+//
+// The whole sync - read, quota count and write - is serialized by the quota
+// lock, and the quota is counted before the write transaction starts: counting
+// through the global pool after Begin would wait forever for the connection the
+// transaction itself holds on a one-connection deployment. Every entry that does
+// not exist yet is a new row, so an over-quota sync is rejected as a whole
+// instead of truncated.
 func (s *AddressBookService) UpdateAddressBook(abs []*model.AddressBook, userId uint) error {
-	//peersпјЊpeersпјЊпјЊпјЊpeersпјЊ
-
-	tx := DB.Begin()
-	//1.
-	var dbABs []*model.AddressBook
-	tx.Where("user_id = ?", userId).Find(&dbABs)
-	//2. peers
-	//2.1 peersid
-	aBIds := make(map[string]*model.AddressBook)
-	for _, ab := range abs {
-		aBIds[ab.Id] = ab
-	}
-	//2.2 id
-	dbABIds := make(map[string]*model.AddressBook)
-	for _, dbAb := range dbABs {
-		dbABIds[dbAb.Id] = dbAb
-	}
-	//2.3 peers
-	for id, ab := range aBIds {
-		dbAB, ok := dbABIds[id]
-		ab.UserId = userId
-		if !ok {
-
-			if ab.Platform == "" || ab.Username == "" || ab.Hostname == "" {
-				peer := AllService.PeerService.FindById(ab.Id)
-				if peer.RowId != 0 {
-					ab.Platform = AllService.AddressBookService.PlatformFromOs(peer.Os)
-					ab.Username = peer.Username
-					ab.Hostname = peer.Hostname
+	return license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
+		var dbABs []*model.AddressBook
+		if err := DB.Where("user_id = ?", userId).Find(&dbABs).Error; err != nil {
+			return err
+		}
+		aBIds := make(map[string]*model.AddressBook)
+		for _, ab := range abs {
+			aBIds[ab.Id] = ab
+		}
+		dbABIds := make(map[string]*model.AddressBook)
+		for _, dbAb := range dbABs {
+			dbABIds[dbAb.Id] = dbAb
+		}
+		newEntries := 0
+		for id := range aBIds {
+			if _, ok := dbABIds[id]; !ok {
+				newEntries++
+			}
+		}
+		if newEntries > 0 {
+			if err := check(model.LicenseQuotaAddressBookEntries, uint64(newEntries)); err != nil {
+				return err
+			}
+		}
+		return DB.Transaction(func(tx *gorm.DB) error {
+			for id, ab := range aBIds {
+				dbAB, ok := dbABIds[id]
+				ab.UserId = userId
+				if !ok {
+					if ab.Platform == "" || ab.Username == "" || ab.Hostname == "" {
+						// Resolve the peer through the transaction: with one
+						// connection, using the global pool here would wait for
+						// the connection the transaction holds.
+						peer := &model.Peer{}
+						if err := tx.Where("id = ?", ab.Id).Limit(1).Find(peer).Error; err != nil {
+							return err
+						}
+						if peer.RowId != 0 {
+							ab.Platform = s.PlatformFromOs(peer.Os)
+							ab.Username = peer.Username
+							ab.Hostname = peer.Hostname
+						}
+					}
+					if err := tx.Create(ab).Error; err != nil {
+						return err
+					}
+				} else {
+					// Normal response DTOs intentionally omit stored credentials. When a
+					// client sends back such a typed address-book snapshot, preserve the
+					// existing values rather than clearing them because they were not
+					// user-authored in this update.
+					if ab.Password == "" {
+						ab.Password = dbAB.Password
+					}
+					if ab.Hash == "" {
+						ab.Hash = dbAB.Hash
+					}
+					if err := tx.Model(&model.AddressBook{}).Where("row_id = ?", dbAB.RowId).Updates(ab).Error; err != nil {
+						return err
+					}
 				}
 			}
-			tx.Create(ab)
-		} else {
-			// Normal response DTOs intentionally omit stored credentials. When a
-			// client sends back such a typed address-book snapshot, preserve the
-			// existing values rather than clearing them because they were not
-			// user-authored in this update.
-			if ab.Password == "" {
-				ab.Password = dbAB.Password
+			for id, dbAB := range dbABIds {
+				if _, ok := aBIds[id]; !ok {
+					if err := tx.Delete(dbAB).Error; err != nil {
+						return err
+					}
+				}
 			}
-			if ab.Hash == "" {
-				ab.Hash = dbAB.Hash
-			}
-
-			tx.Model(&model.AddressBook{}).Where("row_id = ?", dbAB.RowId).Updates(ab)
-		}
-	}
-	//2.4
-	for id, dbAB := range dbABIds {
-		_, ok := aBIds[id]
-		if !ok {
-			tx.Delete(dbAB)
-		}
-	}
-	tx.Commit()
-	return nil
-
+			return nil
+		})
+	})
 }
 
 func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
@@ -122,8 +144,7 @@ func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) 
 // ListChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
 	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AddressBook{})
 	if where != nil {
 		where(tx)
@@ -147,10 +168,11 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	return a
 }
 
-// Create
+// Create inserts one address-book entry under the address_book_entries quota.
 func (s *AddressBookService) Create(u *model.AddressBook) error {
-	res := DB.Create(u).Error
-	return res
+	return license().WithQuotas([]string{model.LicenseQuotaAddressBookEntries}, func() error {
+		return DB.Create(u).Error
+	})
 }
 func (s *AddressBookService) Delete(u *model.AddressBook) error {
 	return DB.Delete(u).Error
@@ -233,8 +255,7 @@ func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *
 // ListCollectionChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookCollectionList, error) {
 	res := &model.AddressBookCollectionList{AddressBookCollection: []*model.AddressBookCollection{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AddressBookCollection{})
 	if where != nil {
 		where(tx)
@@ -360,8 +381,7 @@ func (s *AddressBookService) ListRules(page uint, size uint, f func(tx *gorm.DB)
 
 func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {
 	res := &model.AddressBookCollectionRuleList{AddressBookCollectionRule: []*model.AddressBookCollectionRule{}}
-	res.Page = int64(page)
-	res.PageSize = int64(size)
+	res.SetRequest(page, size)
 	tx := DB.Model(&model.AddressBookCollectionRule{})
 	if f != nil {
 		f(tx)

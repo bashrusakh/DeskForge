@@ -75,21 +75,18 @@ func (r *Rustdesk) CmdAuditList(c *gin.Context) {
 		return
 	}
 	page := q.Page
-	if page == 0 {
-		page = 1
-	}
 	pageSize := q.PageSize
 	if pageSize == 0 {
 		pageSize = 20
 	}
+	page, pageSize = model.NormalizePagination(page, pageSize)
 	res := &model.ServerCmdAuditList{}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	global.DB.Model(&model.ServerCmdAudit{}).Count(&res.Total)
 	global.DB.Model(&model.ServerCmdAudit{}).
 		Order("id desc").
-		Offset(int((page - 1) * pageSize)).
-		Limit(int(pageSize)).
+		Scopes(service.Paginate(page, pageSize)).
 		Find(&res.ServerCmdAudits)
 	response.Success(c, res)
 }

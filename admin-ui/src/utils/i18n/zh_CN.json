@@ -2170,5 +2170,293 @@
   },
   "ABBatchUnknownResult": {
     "One": "服务器未返回批量操作结果。重试前请刷新地址簿。"
+  },
+  "License": {
+    "One": "许可证"
+  },
+  "LicensePageHelp": {
+    "One": "商业模式需显式启用。激活配置为关闭时，本安装保留全部功能。离线许可证是经服务器配置的公钥验证的签名文件。"
+  },
+  "LicenseStatusTitle": {
+    "One": "许可证状态"
+  },
+  "LicenseStatusHelp": {
+    "One": "根据已存储的许可证、激活配置和系统时钟计算。存储状态只是快照，实际状态会重新计算。"
+  },
+  "LicenseProfile": {
+    "One": "激活配置"
+  },
+  "LicenseProfileOff": {
+    "One": "关闭（无限制）"
+  },
+  "LicenseProfileSelfHosted": {
+    "One": "自托管"
+  },
+  "LicenseProfileCloud": {
+    "One": "云账户"
+  },
+  "LicenseProfileUnknown": {
+    "One": "未知"
+  },
+  "LicenseState": {
+    "One": "状态"
+  },
+  "LicenseStateNotActivated": {
+    "One": "未激活"
+  },
+  "LicenseStateValid": {
+    "One": "有效"
+  },
+  "LicenseStateGrace": {
+    "One": "宽限期"
+  },
+  "LicenseStateExpired": {
+    "One": "已过期"
+  },
+  "LicenseStateInvalid": {
+    "One": "无效"
+  },
+  "LicenseStateRevoked": {
+    "One": "已撤销"
+  },
+  "LicenseStateClockRollback": {
+    "One": "检测到时钟回拨"
+  },
+  "LicenseStateUnknown": {
+    "One": "未知"
+  },
+  "LicenseFeatures": {
+    "One": "已授权功能"
+  },
+  "LicenseNoFeatures": {
+    "One": "未授权任何商业功能。"
+  },
+  "LicenseQuotas": {
+    "One": "配额"
+  },
+  "LicenseQuotasUnset": {
+    "One": "未设置配额（无限制）。"
+  },
+  "LicenseExpiresAt": {
+    "One": "到期时间"
+  },
+  "LicenseGraceUntil": {
+    "One": "宽限至"
+  },
+  "LicenseDaysLeft": {
+    "One": "剩余 {count} 天"
+  },
+  "LicenseGracePeriod": {
+    "One": "{days} 天宽限期"
+  },
+  "LicenseScope": {
+    "One": "范围"
+  },
+  "LicenseId": {
+    "One": "许可证 ID"
+  },
+  "LicensePolicyVersion": {
+    "One": "策略版本"
+  },
+  "LicenseArtifactHash": {
+    "One": "已应用文件哈希（SHA-256）"
+  },
+  "LicenseImportedAt": {
+    "One": "导入时间"
+  },
+  "LicenseLastSeenAt": {
+    "One": "时钟水位"
+  },
+  "LicensePublicKeys": {
+    "One": "验证密钥"
+  },
+  "LicensePublicKeysConfigured": {
+    "One": "已配置 {count} 个"
+  },
+  "LicenseOffNotice": {
+    "One": "商业模式已关闭：不限制任何功能或配额。"
+  },
+  "LicenseImportTitle": {
+    "One": "导入许可证"
+  },
+  "LicenseImportHelp": {
+    "One": "选择或粘贴已签名的离线许可证文件。文件及其签名在验证后即被丢弃，仅保存载荷字段及其哈希。"
+  },
+  "LicenseChooseFile": {
+    "One": "选择文件"
+  },
+  "LicenseArtifactPlaceholder": {
+    "One": "在此粘贴许可证 JSON"
+  },
+  "LicenseImportAction": {
+    "One": "导入"
+  },
+  "LicenseImported": {
+    "One": "许可证已导入。"
+  },
+  "LicenseFileTooLarge": {
+    "One": "许可证文件超过 64 KiB 限制。"
+  },
+  "LicenseFileReadFailed": {
+    "One": "无法读取许可证文件。"
+  },
+  "LicenseProfileTitle": {
+    "One": "激活"
+  },
+  "LicenseProfileHelp": {
+    "One": "选择是否启用商业授权。关闭时保持当前无限制行为；离开关闭状态需要确认。"
+  },
+  "LicenseProfileConfirm": {
+    "One": "激活“{profile}”配置并开始执行已导入的许可证？"
+  },
+  "LicenseProfileSaved": {
+    "One": "激活配置已保存。"
+  },
+  "LicenseConfirmTitle": {
+    "One": "确认操作"
+  },
+  "LicenseRevokeTitle": {
+    "One": "撤销许可证"
+  },
+  "LicenseRevokeHelp": {
+    "One": "撤销会保留许可证记录作为凭据，并在导入新许可证前降级为免费版。"
+  },
+  "LicenseRevokeAction": {
+    "One": "撤销许可证"
+  },
+  "LicenseRevokeConfirm": {
+    "One": "撤销已应用的许可证？在导入新许可证前，商业功能将停止。"
+  },
+  "LicenseRevoked": {
+    "One": "许可证已撤销。"
+  },
+  "LicenseOperationFailed": {
+    "One": "许可证操作失败。"
+  },
+  "LicenseWarningExpiring": {
+    "One": "许可证将在 {count} 天后到期。"
+  },
+  "LicenseWarningGrace": {
+    "One": "许可证已到期；宽限期还剩 {count} 天。"
+  },
+  "LicenseWarningExpired": {
+    "One": "许可证已过期。"
+  },
+  "LicenseWarningRevoked": {
+    "One": "许可证已被撤销。"
+  },
+  "LicenseWarningClockRollback": {
+    "One": "系统时钟被回拨；在恢复前商业功能已禁用。"
+  },
+  "LicenseWarningInvalid": {
+    "One": "许可证无效。"
+  },
+  "LicenseWarningNotActivated": {
+    "One": "商业模式已启用，但尚未导入许可证。"
+  },
+  "LicenseWarningProfileUnknown": {
+    "One": "存储的激活配置未知；商业功能已禁用。"
+  },
+  "LicenseWarningSSOLoginEntry": {
+    "One": "密码登录已禁用：即使许可证不包含 sso 功能，SSO 登录入口仍然可用。仅 SSO 管理功能受限。"
+  },
+  "LicenseFeatureSSO": {
+    "One": "SSO"
+  },
+  "LicenseFeatureLDAP": {
+    "One": "LDAP"
+  },
+  "LicenseFeatureAudit": {
+    "One": "审计日志"
+  },
+  "LicenseFeatureWebClient": {
+    "One": "Web 客户端"
+  },
+  "LicenseFeatureCustomClientBuilder": {
+    "One": "自定义客户端构建"
+  },
+  "LicenseFeatureAddressBook": {
+    "One": "地址簿"
+  },
+  "LicenseFeatureDeviceGroups": {
+    "One": "设备分组"
+  },
+  "LicenseFeatureAPITokens": {
+    "One": "API 令牌"
+  },
+  "LicenseFeatureMultiUser": {
+    "One": "多用户"
+  },
+  "LicenseFeatureConcurrentRelayLimit": {
+    "One": "并发中继上限"
+  },
+  "LicenseFeatureRelayBandwidthLimit": {
+    "One": "中继带宽上限"
+  },
+  "LicenseQuotaUsers": {
+    "One": "用户"
+  },
+  "LicenseQuotaManagedDevices": {
+    "One": "受管设备"
+  },
+  "LicenseQuotaRelayChannels": {
+    "One": "中继通道"
+  },
+  "LicenseQuotaAddressBookEntries": {
+    "One": "地址簿条目"
+  },
+  "LicenseQuotaAssignments": {
+    "One": "分配"
+  },
+  "LicenseArtifactLabel": {
+    "One": "许可证文件"
+  },
+  "LicenseDeniedFeatures": {
+    "One": "未包含"
+  },
+  "LicenseNoDeniedFeatures": {
+    "One": "没有排除任何已知功能。"
+  },
+  "LicenseQuotaUsage": {
+    "One": "已使用 {used} / {limit}"
+  },
+  "LicenseOverQuotaTitle": {
+    "One": "超出配额"
+  },
+  "LicenseOverQuotaHelp": {
+    "One": "现有数据会保留并可继续管理；仅阻止超出限制的新操作。"
+  },
+  "LicenseOverQuotaEntry": {
+    "One": "{name}: 已使用 {used} / {limit}"
+  },
+  "LicenseImportConfirmTitle": {
+    "One": "导入此许可证？"
+  },
+  "LicenseImportConfirmExpired": {
+    "One": "此许可证已过期（{time}）。现在不会启用商业功能。"
+  },
+  "LicenseImportConfirmNotYetValid": {
+    "One": "此许可证尚未生效（开始于 {time}）。现在不会启用商业功能。"
+  },
+  "LicenseImportConfirmScope": {
+    "One": "此许可证的适用范围是 \"{scope}\"，但当前配置是 \"{profile}\"。服务器将拒绝它。"
+  },
+  "LicenseImportConfirmContinue": {
+    "One": "仍然导入"
+  },
+  "LicenseResetClockTitle": {
+    "One": "时钟标记"
+  },
+  "LicenseResetClockHelp": {
+    "One": "时钟超前错误后，保存的标记可能阻止有效许可证。重置只会降低标记；许可证保留。"
+  },
+  "LicenseResetClockAction": {
+    "One": "重置时钟标记"
+  },
+  "LicenseResetClockConfirm": {
+    "One": "将保存的时钟标记降低到当前时间？请仅在修正系统时钟后执行。"
+  },
+  "LicenseResetClockDone": {
+    "One": "时钟标记已重置。"
   }
 }

@@ -16,8 +16,7 @@ func (as *AuditService) AuditConnList(page, pageSize uint, where func(tx *gorm.D
 // AuditConnListChecked reports database failures to the history UI.
 func (as *AuditService) AuditConnListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditConnList, error) {
 	res := &model.AuditConnList{AuditConns: []*model.AuditConn{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AuditConn{})
 	if where != nil {
 		where(tx)
@@ -74,8 +73,7 @@ func (as *AuditService) AuditFileList(page, pageSize uint, where func(tx *gorm.D
 // AuditFileListChecked reports database failures to the history UI.
 func (as *AuditService) AuditFileListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditFileList, error) {
 	res := &model.AuditFileList{AuditFiles: []*model.AuditFile{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AuditFile{})
 	if where != nil {
 		where(tx)

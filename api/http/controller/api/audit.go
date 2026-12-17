@@ -3,6 +3,7 @@
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
+	"rustdesk-server/api/global"
 	request "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
@@ -11,6 +12,16 @@ import (
 )
 
 type Audit struct {
+}
+
+// logAuditStoreError surfaces a failed audit write. The client is a
+// fire-and-forget telemetry sender, so the response envelope is unchanged, but
+// losing a row must not be silent.
+func logAuditStoreError(operation, peerId string, err error) {
+	if err == nil || global.Logger == nil {
+		return
+	}
+	global.Logger.Errorf("audit %s failed: peer_id=%s: %v", operation, peerId, err)
 }
 
 // AuditConn
@@ -34,16 +45,18 @@ func (a *Audit) AuditConn(c *gin.Context) {
 	c.ShouldBindBodyWith(ttt, binding.JSON)
 	fmt.Println(ttt)*/
 	ac := af.ToAuditConn()
+	// The stored peer_id is bounded (AuditPeerIDMaxLen); look the row up with
+	// the same bounded value so close/session updates match ids longer than it.
 	if af.Action == model.AuditActionNew {
-		service.AllService.AuditService.CreateAuditConn(ac)
+		logAuditStoreError("conn create", ac.PeerId, service.AllService.AuditService.CreateAuditConn(ac))
 	} else if af.Action == model.AuditActionClose {
-		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId)
+		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(ac.PeerId, af.ConnId)
 		if ex.Id != 0 {
 			ex.CloseTime = time.Now().Unix()
-			service.AllService.AuditService.UpdateAuditConn(ex)
+			logAuditStoreError("conn close", ac.PeerId, service.AllService.AuditService.UpdateAuditConn(ex))
 		}
 	} else if af.Action == "" {
-		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(af.Id, af.ConnId)
+		ex := service.AllService.AuditService.InfoByPeerIdAndConnId(ac.PeerId, af.ConnId)
 		if ex.Id != 0 {
 			up := &model.AuditConn{
 				IdModel:   model.IdModel{Id: ex.Id},
@@ -52,7 +65,7 @@ func (a *Audit) AuditConn(c *gin.Context) {
 				SessionId: ac.SessionId,
 				Type:      ac.Type,
 			}
-			service.AllService.AuditService.UpdateAuditConn(up)
+			logAuditStoreError("conn update", ac.PeerId, service.AllService.AuditService.UpdateAuditConn(up))
 		}
 	}
 	response.Success(c, "")
@@ -79,6 +92,6 @@ func (a *Audit) AuditFile(c *gin.Context) {
 	//c.ShouldBindBodyWith(ttt, binding.JSON)
 	//fmt.Println(ttt)
 	af := aff.ToAuditFile()
-	service.AllService.AuditService.CreateAuditFile(af)
+	logAuditStoreError("file create", af.PeerId, service.AllService.AuditService.CreateAuditFile(af))
 	response.Success(c, "")
 }

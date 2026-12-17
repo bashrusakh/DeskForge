@@ -7,6 +7,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
 
@@ -110,6 +111,9 @@ func (ct *AddressBook) Create(c *gin.Context) {
 
 	err := service.AllService.AddressBookService.Create(t)
 	if err != nil {
+		if response.FailEntitlement(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -246,6 +250,10 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if err := admin.CheckBatchIDs(len(f.PeerIds)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	pl := int64(len(f.PeerIds))
 	peers := service.AllService.PeerService.List(1, uint(pl), func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.PeerIds)
@@ -257,6 +265,7 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	}
 
 	tags, _ := json.Marshal(f.Tags)
+	candidates := make([]*model.AddressBook, 0, len(peers.Peers))
 	for _, peer := range peers.Peers {
 		ab := service.AllService.AddressBookService.FromPeer(peer)
 		ab.Tags = tags
@@ -265,7 +274,20 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		if ex.RowId != 0 {
 			continue
 		}
-		service.AllService.AddressBookService.Create(ab)
+		candidates = append(candidates, ab)
+	}
+	if err := service.AllService.LicenseService.CheckQuotaAdditional(model.LicenseQuotaAddressBookEntries, uint64(len(candidates))); err != nil {
+		response.FailEntitlementOrInternal(c, err)
+		return
+	}
+	for _, ab := range candidates {
+		if err := service.AllService.AddressBookService.Create(ab); err != nil {
+			if response.FailEntitlement(c, err) {
+				return
+			}
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			return
+		}
 	}
 	response.Success(c, nil)
 }
@@ -289,7 +311,11 @@ func (ct *AddressBook) BatchUpdateTags(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 
-	abs := service.AllService.AddressBookService.List(1, 999, func(tx *gorm.DB) {
+	if err := admin.CheckBatchIDs(len(f.RowIds)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	abs := service.AllService.AddressBookService.List(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.RowIds)
 		tx.Where("user_id = ?", u.Id)
 	})

@@ -117,6 +117,10 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if err := admin.CheckBatchIDs(len(f.Ids)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	if len(f.Ids) == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
@@ -233,6 +237,10 @@ func (a *Audit) BatchFileDelete(c *gin.Context) {
 	f := &admin.AuditFileLogIds{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if err := admin.CheckBatchIDs(len(f.Ids)); err != nil {
+		response.Fail(c, 101, err.Error())
 		return
 	}
 	if len(f.Ids) == 0 {

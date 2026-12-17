@@ -26,8 +26,7 @@ func (srs *ShareRecordService) List(page, pageSize uint, where func(tx *gorm.DB)
 // ListChecked reports database failures to the history UI.
 func (srs *ShareRecordService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.ShareRecordList, error) {
 	res := &model.ShareRecordList{ShareRecords: []*model.ShareRecord{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.ShareRecord{})
 	if where != nil {
 		where(tx)
@@ -69,7 +68,7 @@ func shareExpiryExpression(dialect string) (string, error) {
 // for both sorting and display in SQL, before pagination.
 func (srs *ShareRecordService) ListSafeChecked(page, pageSize uint, order clause.OrderBy, where func(tx *gorm.DB)) (*model.ShareRecordSafeList, error) {
 	res := &model.ShareRecordSafeList{ShareRecords: []*model.ShareRecordSafe{}}
-	res.Page, res.PageSize = int64(page), int64(pageSize)
+	res.SetRequest(page, pageSize)
 	expiry, err := shareExpiryExpression(DB.Dialector.Name())
 	if err != nil {
 		return res, err

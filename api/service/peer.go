@@ -34,22 +34,35 @@ func (ps *PeerService) FindByUserIdAndUuid(uuid string, userId uint) *model.Peer
 	return p
 }
 
-// UuidBindUserId id
+// AssignUser assigns an existing peer to an account under the quota lock. It
+// charges only the slots the assignment actually adds (see
+// PeerQuotaDeltaNames): binding a device that already counts as managed
+// through its device group consumes no second managed-devices slot, while a
+// first account assignment is still charged to assignments.
+func (ps *PeerService) AssignUser(peer *model.Peer, userId uint) error {
+	if peer == nil || peer.RowId == 0 {
+		return errors.New("invalid peer")
+	}
+	if peer.UserId == userId {
+		return nil
+	}
+	return license().WithQuotas(PeerQuotaDeltaNames(peer, userId, peer.GroupId), func() error {
+		return DB.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).Update("user_id", userId).Error
+	})
+}
+
+// UuidBindUserId binds a device to the account that just signed in. It is
+// post-login bookkeeping, never a login gate: when the assignment would cross
+// a quota the binding is skipped (and logged) while the login itself succeeds.
 func (ps *PeerService) UuidBindUserId(deviceId string, uuid string, userId uint) {
 	peer := ps.FindByUuid(uuid)
-
-	if peer.RowId > 0 {
-		peer.UserId = userId
-		ps.Update(peer)
-	} else {
-
-		/*if deviceId != "" {
-			DB.Create(&model.Peer{
-				Id:     deviceId,
-				Uuid:   uuid,
-				UserId: userId,
-			})
-		}*/
+	if peer.RowId == 0 || peer.UserId == userId {
+		return
+	}
+	if err := ps.AssignUser(peer, userId); err != nil {
+		if Logger != nil {
+			Logger.Warnf("device assignment was not applied: %v", err)
+		}
 	}
 }
 
@@ -69,8 +82,7 @@ func (ps *PeerService) EraseUserId(userId uint) error {
 // ListByUserIds id
 func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.PeerList) {
 	res = &model.PeerList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Peer{})
 	tx.Where("user_id in (?)", userIds)
 	tx.Count(&res.Total)
@@ -87,8 +99,7 @@ func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB)) *model
 // ListChecked distinguishes database errors from an empty directory.
 func (ps *PeerService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.PeerList, error) {
 	res := &model.PeerList{Peers: []*model.Peer{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Peer{})
 	if where != nil {
 		where(tx)
@@ -114,10 +125,12 @@ func (ps *PeerService) ListFilterByUserId(page, pageSize uint, where func(tx *go
 	return ps.List(page, pageSize, userWhere)
 }
 
-// Create 
+// Create inserts a peer row, enforcing the quotas the row consumes (see
+// PeerQuotaNames). An unmanaged row consumes none.
 func (ps *PeerService) Create(u *model.Peer) error {
-	res := DB.Create(u).Error
-	return res
+	return license().WithQuotas(PeerQuotaNames(u.UserId, u.GroupId), func() error {
+		return DB.Create(u).Error
+	})
 }
 
 // Delete , token
@@ -239,5 +252,19 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias *str
 		Os: u.Os, Username: username, Uuid: u.Uuid, Version: u.Version,
 		GroupId: u.GroupId, Alias: alias,
 	}
-	return DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error
+	// Only a device that becomes managed for the first time consumes quota;
+	// renaming or regrouping an already managed device never does.
+	var names []string
+	if u.GroupId > 0 {
+		var current model.Peer
+		if err := DB.Select("user_id", "group_id").First(&current, u.RowId).Error; err != nil {
+			return err
+		}
+		if current.UserId == 0 && current.GroupId == 0 {
+			names = PeerQuotaNames(0, u.GroupId)
+		}
+	}
+	return license().WithQuotas(names, func() error {
+		return DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error
+	})
 }

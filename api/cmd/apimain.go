@@ -27,6 +27,8 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 288 widens the stored audit file columns (path, info) to hold the bounded
+// request-side values on MySQL.
 // 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
 // 286 adds account MFA state, login challenges and an absolute login timestamp.
 // DatabaseVersion bumped to 285 so the branding preflight below actually runs
@@ -70,7 +72,12 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 287
+	// 289 adds the offline license and activation-profile tables for the L2
+	// entitlement package (commercial mode stays off by default).
+	// NOTE: renumbering is required when this branch integrates with the
+	// parallel Device Management v1.4 refactor, which takes its own next free
+	// version.
+	DatabaseVersion                         = 289
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 )
@@ -103,7 +110,19 @@ var rootCmd = &cobra.Command{
 		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
 		admin.ReplayServerCmds()
+		// Rebuild the license state from stored fields (never from memory):
+		// raise the clock watermark, recompute the state snapshot and prime
+		// the entitlement cache. A failure must not stop the server; the
+		// evaluator then fails closed on its own.
+		if err := service.AllService.LicenseService.Recover(); err != nil {
+			global.Logger.Errorf("license recovery failed: %v", err)
+		}
 		logMFAPolicy()
+		// Bounded audit retention and dead-row purge. Retention is disabled
+		// unless audit.retention-days is explicitly positive.
+		service.StartMaintenance(service.MaintenanceOptions{
+			AuditRetentionDays: global.Config.Audit.RetentionDays,
+		})
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 	},
@@ -318,6 +337,28 @@ func InitGlobal() error {
 		BanDuration:      30 * time.Minute,
 	})
 	global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
+
+	// Endpoint-class request limits (proxied by IP, separately keyed by
+	// authenticated account and capped process-wide; separate from the login
+	// captcha/ban limiter above). Zero config values select protective
+	// defaults; see docs/DEPLOYMENT.md.
+	global.RateLimiter = utils.NewRateLimiter(utils.RateLimitConfig{
+		Disable:          global.Config.App.RateLimit.Disable,
+		Window:           global.Config.App.RateLimit.Window,
+		MaxEntries:       global.Config.App.RateLimit.MaxEntries,
+		Public:           global.Config.App.RateLimit.Public,
+		User:             global.Config.App.RateLimit.User,
+		Admin:            global.Config.App.RateLimit.Admin,
+		Sensitive:        global.Config.App.RateLimit.Sensitive,
+		UserPerUser:      global.Config.App.RateLimit.PerUser.User,
+		AdminPerUser:     global.Config.App.RateLimit.PerUser.Admin,
+		SensitivePerUser: global.Config.App.RateLimit.PerUser.Sensitive,
+		GlobalPublic:     global.Config.App.RateLimit.Global.Public,
+		GlobalUser:       global.Config.App.RateLimit.Global.User,
+		GlobalAdmin:      global.Config.App.RateLimit.Global.Admin,
+		GlobalSensitive:  global.Config.App.RateLimit.Global.Sensitive,
+	})
+
 	if err := DatabaseAutoUpdate(); err != nil {
 		return err
 	}
@@ -541,35 +582,48 @@ func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	return nil
 }
 
+// allModels is the complete persisted model set, in the order the startup
+// migration creates it. It is shared with the cross-engine integration test
+// (database_engines_integration_test.go) so the MySQL/PostgreSQL runs exercise
+// exactly what a real startup migrates.
+func allModels() []any {
+	return []any{
+		&model.Version{},
+		&model.User{},
+		&model.UserToken{},
+		&model.MFAChallenge{},
+		&model.Tag{},
+		&model.AddressBook{},
+		&model.Peer{},
+		&model.Group{},
+		&model.UserThird{},
+		&model.Oauth{},
+		&model.LoginLog{},
+		&model.ShareRecord{},
+		&model.AuditConn{},
+		&model.AuditFile{},
+		&model.AddressBookCollection{},
+		&model.AddressBookCollectionRule{},
+		&model.ServerCmd{},
+		&model.DeviceGroup{},
+		&model.CustomBuild{},
+		&model.CustomPreset{},
+		&model.GithubBuildConfig{},
+		&model.ServerCmdAudit{},
+		&model.ServerCmdState{},
+		&model.License{},
+		&model.LicenseActivation{},
+	}
+}
+
+// migrateAllModels runs the production AutoMigrate over every persisted model.
+func migrateAllModels(db *gorm.DB) error {
+	return db.AutoMigrate(allModels()...)
+}
+
 func Migrate(version uint) error {
 	global.Logger.Info("Migrating....", version)
-	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
-		return db.AutoMigrate(
-			&model.Version{},
-			&model.User{},
-			&model.UserToken{},
-			&model.MFAChallenge{},
-			&model.Tag{},
-			&model.AddressBook{},
-			&model.Peer{},
-			&model.Group{},
-			&model.UserThird{},
-			&model.Oauth{},
-			&model.LoginLog{},
-			&model.ShareRecord{},
-			&model.AuditConn{},
-			&model.AuditFile{},
-			&model.AddressBookCollection{},
-			&model.AddressBookCollectionRule{},
-			&model.ServerCmd{},
-			&model.DeviceGroup{},
-			&model.CustomBuild{},
-			&model.CustomPreset{},
-			&model.GithubBuildConfig{},
-			&model.ServerCmdAudit{},
-			&model.ServerCmdState{},
-		)
-	})
+	err := migrateSchemaAndRecordVersion(global.DB, version, migrateAllModels)
 	if err != nil {
 		global.Logger.Error("migrate err :=>", err)
 		return err

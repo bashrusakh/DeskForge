@@ -35,8 +35,7 @@ func (us *GroupService) List(page, pageSize uint, where func(tx *gorm.DB)) *mode
 // ListChecked distinguishes database errors from an empty directory.
 func (us *GroupService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.GroupList, error) {
 	res := &model.GroupList{Groups: []*model.Group{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Group{})
 	if where != nil {
 		where(tx)
@@ -88,8 +87,7 @@ func (us *GroupService) DeviceGroupList(page, pageSize uint, where func(tx *gorm
 // DeviceGroupListChecked distinguishes database errors from an empty directory.
 func (us *GroupService) DeviceGroupListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.DeviceGroupList, error) {
 	res := &model.DeviceGroupList{DeviceGroups: []*model.DeviceGroup{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.DeviceGroup{})
 	if where != nil {
 		where(tx)

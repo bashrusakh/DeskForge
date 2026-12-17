@@ -18,6 +18,7 @@ type AppService struct {
 var (
 	version   = ""
 	startTime = ""
+	startedAt = time.Now()
 	versionMu sync.Mutex
 )
 
@@ -37,10 +38,15 @@ func (a *AppService) GetAppVersion() string {
 
 func init() {
 	// Initialize the AppService if needed
-	startTime = time.Now().Format("2006-01-02 15:04:05")
+	startTime = startedAt.Format("2006-01-02 15:04:05")
 }
 
 // GetStartTime
 func (a *AppService) GetStartTime() string {
 	return startTime
+}
+
+// Uptime reports how long this API process has been running.
+func (a *AppService) Uptime() time.Duration {
+	return time.Since(startedAt)
 }

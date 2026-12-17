@@ -63,6 +63,9 @@ func (ct *Peer) Create(c *gin.Context) {
 	p := f.ToPeer()
 	err := service.AllService.PeerService.Create(p)
 	if err != nil {
+		if response.FailEntitlement(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -173,6 +176,12 @@ func (ct *Peer) Update(c *gin.Context) {
 	u := f.PeerForm.ToPeer()
 	err := service.AllService.PeerService.UpdateAdmin(u, f.Hostname, f.Username, f.Alias)
 	if err != nil {
+		// A device that becomes managed for the first time is a commercial
+		// quota decision: map it to the entitlement envelope like the create
+		// route instead of the generic 101.
+		if response.FailEntitlement(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -232,6 +241,10 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if err := admin.CheckBatchIDs(len(f.RowIds)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	if len(f.RowIds) == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
@@ -265,7 +278,11 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	res := service.AllService.PeerService.List(1, 99999, func(tx *gorm.DB) {
+	if err := admin.CheckBatchIDs(len(f.Ids)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res := service.AllService.PeerService.List(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
 
 		tx.Select("id,version")
 		tx.Where("id in (?)", f.Ids)

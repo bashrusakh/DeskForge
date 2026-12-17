@@ -93,6 +93,9 @@ func (a *Ab) UpAb(c *gin.Context) {
 
 	err = service.AllService.AddressBookService.UpdateAddressBook(peers, user.Id)
 	if err != nil {
+		if response.ErrorEntitlement(c, err) {
+			return
+		}
 		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -610,6 +613,9 @@ func (a *Ab) PeerAdd(c *gin.Context) {
 
 	err = service.AllService.AddressBookService.AddAddressBook(ab)
 	if err != nil {
+		if response.ErrorEntitlement(c, err) {
+			return
+		}
 		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}

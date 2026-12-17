@@ -50,12 +50,22 @@ func (us *UserService) InfoByOpenid(openid string) *model.User {
 // InfoByUsernamePassword 
 func (us *UserService) InfoByUsernamePassword(username, password string) *model.User {
 	if Config.Ldap.Enable {
+		// LDAP is an authentication entry, never a tariff feature: the login
+		// always attempts it when the directory is enabled. Only LDAP
+		// configuration is commercial, and that is file/env only.
 		u, err := AllService.LdapService.Authenticate(username, password)
 		if err == nil {
 			return u
 		}
 		Logger.Errorf("LDAP authentication failed, %v", err)
-		Logger.Warn("Fallback to local database")
+		if !Config.App.DisablePwdLogin {
+			Logger.Warn("Fallback to local database")
+		}
+	}
+	// With password login disabled the LDAP entry above is the only accepted
+	// password path: never fall back to a local account password.
+	if Config.App.DisablePwdLogin {
+		return &model.User{}
 	}
 	u := &model.User{}
 	DB.Where("username = ?", username).First(u)
@@ -136,8 +146,7 @@ func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) *model
 // ListChecked distinguishes database errors from an empty directory.
 func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
 	res := &model.UserList{Users: []*model.User{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.User{})
 	if where != nil {
 		where(tx)
@@ -198,8 +207,11 @@ func (us *UserService) Create(u *model.User) error {
 			return err
 		}
 	}
-	res := DB.Create(u).Error
-	return res
+	// Quota applies only to the creation of a new account; login, updates
+	// and deletion of existing accounts are never blocked.
+	return license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		return DB.Create(u).Error
+	})
 }
 
 // GetUuidByToken tokenuseruuid
@@ -537,30 +549,30 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 	}
 
-	tx := DB.Begin()
-	ut = &model.UserThird{}
-	ut.FromOauthUser(0, oauthUser, oauthType, op)
-	// The initial username should be formatted
-	username := us.formatUsername(oauthUser.Username)
-	usernameUnique := us.GenerateUsernameByOauth(username)
-	user := &model.User{
-		Username: usernameUnique,
-		GroupId:  AllService.GroupService.DefaultGroupId(),
-	}
-	oauthUser.ToUser(user, false)
-	if tx.Error != nil {
-		return tx.Error, nil
-	}
-	if err := tx.Create(user).Error; err != nil || user.Id == 0 {
-		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), nil
-	}
-	ut.UserId = user.Id
-	if err := tx.Create(ut).Error; err != nil {
-		tx.Rollback()
-		return err, nil
-	}
-	if err := tx.Commit().Error; err != nil {
+	// A new SSO account is subject to the users quota; an existing account
+	// above still signs in normally. The check and the insert share the quota
+	// lock so two concurrent first logins cannot both pass it.
+	var user *model.User
+	err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		ut = &model.UserThird{}
+		ut.FromOauthUser(0, oauthUser, oauthType, op)
+		// The initial username should be formatted
+		username := us.formatUsername(oauthUser.Username)
+		usernameUnique := us.GenerateUsernameByOauth(username)
+		user = &model.User{
+			Username: usernameUnique,
+			GroupId:  AllService.GroupService.DefaultGroupId(),
+		}
+		oauthUser.ToUser(user, false)
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(user).Error; err != nil || user.Id == 0 {
+				return errors.New("OauthRegisterFailed")
+			}
+			ut.UserId = user.Id
+			return tx.Create(ut).Error
+		})
+	})
+	if err != nil {
 		return err, nil
 	}
 	return nil, user
@@ -646,8 +658,7 @@ func (us *UserService) TokenList(page uint, size uint, f func(tx *gorm.DB)) *mod
 // TokenListChecked reports database failures without exposing token secrets.
 func (us *UserService) TokenListChecked(page uint, size uint, f func(tx *gorm.DB)) (*model.UserTokenList, error) {
 	res := &model.UserTokenList{UserTokens: []model.UserToken{}}
-	res.Page = int64(page)
-	res.PageSize = int64(size)
+	res.SetRequest(page, size)
 	tx := DB.Model(&model.UserToken{})
 	if f != nil {
 		f(tx)

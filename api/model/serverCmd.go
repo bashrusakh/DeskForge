@@ -41,6 +41,7 @@ var SysIdServerCmds = []*ServerCmd{
 "limit-speed(ls) [value(Mb/s)]",
 "total-bandwidth(tb) [value(Mb/s)]",
 "single-bandwidth(sb) [value(Mb/s)]",
+"limits(l)",
 "usage(u)"
 */
 
@@ -57,5 +58,6 @@ var SysRelayServerCmds = []*ServerCmd{
 	{Cmd: "limit-speed", Alias: "ls", Option: "[value(Mb/s)]", Explain: "limit-speed(ls) [value(Mb/s)]", Target: ServerCmdTargetRelayServer},
 	{Cmd: "total-bandwidth", Alias: "tb", Option: "[value(Mb/s)]", Explain: "total-bandwidth(tb) [value(Mb/s)]", Target: ServerCmdTargetRelayServer},
 	{Cmd: "single-bandwidth", Alias: "sb", Option: "[value(Mb/s)]", Explain: "single-bandwidth(sb) [value(Mb/s)]", Target: ServerCmdTargetRelayServer},
+	{Cmd: "limits", Alias: "l", Option: "", Explain: "limits(l)", Target: ServerCmdTargetRelayServer},
 	{Cmd: "usage", Alias: "u", Option: "", Explain: "usage(u)", Target: ServerCmdTargetRelayServer},
 }

@@ -12,6 +12,54 @@ app:
   require-admin-mfa: false # true forces administrator enrollment before login
   api-base: "" # reserved public base URL; provider-backed builds do not use agent callbacks
   download-key-ttl: 168h # custom-build download capability URL lifetime; <=0 => 7d default
+  # Request body bounds (bytes). Protective infrastructure bounds, not quotas.
+  request-body-limit: 1048576 # 1 MiB default for every API request body
+  request-body-limit-upload: 6291456 # 6 MiB for /api/admin/file/upload (5 MiB PNG + multipart overhead)
+  # Per-source-IP endpoint-class rate limits (requests per window).
+  rate-limit:
+    disable: false # true disables all endpoint-class limits
+    window: 1m
+    max-entries: 10000 # hard cap on distinct keys per per-IP/per-user class window
+    public: 6000 # unauthenticated/native API; sized for large NAT aggregates
+    user: 3000 # authenticated user API
+    admin: 600 # privileged administrator API
+    sensitive: 120 # audit writes, upload, server-command send, GitHub calls
+    # Additional account-keyed budgets for authenticated requests: one account
+    # cannot escape its budget by changing source IP.
+    per-user:
+      user: 1200 # one account across all its addresses
+      admin: 300 # privileged operations are operator-driven
+      sensitive: 60 # uploads, commands, provider calls per account
+    # Process-wide cap per class: bounds address spraying and distributed
+    # floods that multiply the per-IP budget. Protective, not a quota.
+    global:
+      public: 60000 # ten saturated per-IP public budgets
+      user: 30000
+      admin: 6000
+      sensitive: 1200
+
+audit:
+  # Days to keep audit/login history (audit_conn, audit_file, login_log,
+  # server_cmd_audit). 0 = keep forever (default). Enabling retention is an
+  # operator decision; see docs/DEPLOYMENT.md.
+  retention-days: 0
+
+license:
+  # Comma-separated standard base64 Ed25519 PUBLIC keys used to verify the
+  # signed offline license file. Multiple keys support rotation. There is no
+  # default key; a 64-byte private key is rejected, and a 32-byte private seed
+  # cannot be told apart from a public key, so only ever configure public keys.
+  # The issuance key never ships here. Empty disables license import.
+  # Commercial mode stays opt-in: the activation profile defaults to off.
+  public-keys: ""
+  # Tolerance before the system clock is considered rolled back relative to
+  # the persisted watermark. Zero selects the 5m default.
+  clock-skew: 5m
+  # Quotas applied when commercial mode is on but no valid license is present
+  # (the Free tier): users, managed_devices, address_book_entries,
+  # assignments. 0 or unset = no limit (a warning is logged). Tariff numbers
+  # are deployment policy, never hard-coded defaults.
+  free-quotas: {}
 
 admin:
   title: "DeskForge Admin"

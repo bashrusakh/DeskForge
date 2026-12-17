@@ -1,0 +1,192 @@
+package service
+
+import (
+	"sync"
+	"time"
+
+	"rustdesk-server/api/model"
+)
+
+// Maintenance bounds. Every purge statement is limited and every table loop
+// has a batch cap, so a large table can never block the process or hold one
+// long transaction.
+const (
+	DefaultMaintenanceInterval   = 24 * time.Hour
+	DefaultMaintenanceBatchSize  = 1000
+	DefaultMaintenanceMaxBatches = 100
+	// maxRetentionDays keeps the retention duration far from time.Duration
+	// overflow: a misconfigured huge value must not wrap into a future cutoff
+	// and delete everything.
+	maxRetentionDays = 100000
+)
+
+// MaintenanceOptions configures the background data-growth maintenance.
+type MaintenanceOptions struct {
+	// AuditRetentionDays keeps AuditConn, AuditFile, LoginLog and
+	// ServerCmdAudit rows for this many days. 0 (the default) keeps them
+	// forever; a purge only runs when the value is explicitly positive.
+	AuditRetentionDays int
+	// Interval between runs. Zero selects one day.
+	Interval time.Duration
+	// BatchSize is the maximum number of rows selected (and deleted) per
+	// statement. Zero selects 1000.
+	BatchSize int
+	// MaxBatches caps the batches per table per run. Zero selects 100.
+	MaxBatches int
+	// Now is injectable for tests. Nil selects time.Now.
+	Now func() time.Time
+}
+
+func (o MaintenanceOptions) normalized() MaintenanceOptions {
+	if o.Interval <= 0 {
+		o.Interval = DefaultMaintenanceInterval
+	}
+	if o.BatchSize <= 0 {
+		o.BatchSize = DefaultMaintenanceBatchSize
+	}
+	if o.MaxBatches <= 0 {
+		o.MaxBatches = DefaultMaintenanceMaxBatches
+	}
+	if o.AuditRetentionDays < 0 {
+		o.AuditRetentionDays = 0
+	}
+	if o.AuditRetentionDays > maxRetentionDays {
+		o.AuditRetentionDays = maxRetentionDays
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return o
+}
+
+// Maintenance is the running background purge. Stop ends it (tests,
+// shutdown).
+type Maintenance struct {
+	opts     MaintenanceOptions
+	stop     chan struct{}
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+// StartMaintenance starts the daily maintenance pass, running once at startup
+// first: containers commonly restart more often than the interval, so a
+// ticker-only schedule could never run.
+func StartMaintenance(opts MaintenanceOptions) *Maintenance {
+	opts = opts.normalized()
+	m := &Maintenance{
+		opts: opts,
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
+	}
+	go m.loop()
+	return m
+}
+
+func (m *Maintenance) loop() {
+	defer close(m.done)
+	m.RunOnce()
+	ticker := time.NewTicker(m.opts.Interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			m.RunOnce()
+		case <-m.stop:
+			return
+		}
+	}
+}
+
+// RunOnce performs one bounded maintenance pass.
+func (m *Maintenance) RunOnce() {
+	runMaintenance(m.opts, m.opts.Now())
+}
+
+// Stop ends the background loop and waits for the current pass. Safe to call
+// repeatedly.
+func (m *Maintenance) Stop() {
+	if m == nil {
+		return
+	}
+	m.stopOnce.Do(func() { close(m.stop) })
+	<-m.done
+}
+
+type purgeStats struct {
+	deleted int64
+	capped  bool
+}
+
+// runMaintenance is the testable pass body. Retention only runs for an
+// explicitly positive day count; dead-row cleanup only removes rows the
+// authentication paths already reject (InfoByAccessToken rejects an expired
+// token and MFA verification rejects an expired challenge), so it needs no
+// opt-in and no data is lost that could still be used.
+func runMaintenance(opts MaintenanceOptions, now time.Time) {
+	opts = opts.normalized()
+	if opts.AuditRetentionDays > 0 {
+		cutoff := now.Add(-time.Duration(opts.AuditRetentionDays) * 24 * time.Hour)
+		for _, target := range []struct {
+			label string
+			dest  any
+		}{
+			{"audit_conn", &model.AuditConn{}},
+			{"audit_file", &model.AuditFile{}},
+			{"login_log", &model.LoginLog{}},
+			{"server_cmd_audit", &model.ServerCmdAudit{}},
+		} {
+			purgeAndLog(opts, target.dest, "id", "created_at < ?", []any{cutoff}, target.label)
+		}
+	}
+
+	purgeAndLog(opts, &model.UserToken{}, "id", "expired_at < ?", []any{now.Unix()}, "expired user_token")
+	purgeAndLog(opts, &model.MFAChallenge{}, "user_id", "expires_at < ?", []any{now.Unix()}, "stale mfa_challenge")
+}
+
+func purgeAndLog(opts MaintenanceOptions, dest any, key, condition string, args []any, label string) {
+	stats, err := purgeBounded(dest, key, condition, args, opts.BatchSize, opts.MaxBatches)
+	switch {
+	case err != nil:
+		if Logger != nil {
+			Logger.Errorf("maintenance: %s purge failed after %d rows: %v", label, stats.deleted, err)
+		}
+	case stats.capped:
+		if Logger != nil {
+			Logger.Warnf("maintenance: %s purge stopped at the %d-batch cap after %d rows; the next run continues",
+				label, opts.MaxBatches, stats.deleted)
+		}
+	case stats.deleted > 0:
+		if Logger != nil {
+			Logger.Infof("maintenance: purged %d %s rows", stats.deleted, label)
+		}
+	default:
+		if Logger != nil {
+			Logger.Debugf("maintenance: no %s rows to purge", label)
+		}
+	}
+}
+
+// purgeBounded deletes matching rows in batches of at most batchSize, at most
+// maxBatches times. It selects a bounded key window first because
+// DELETE ... LIMIT is not portable across SQLite, MySQL and PostgreSQL.
+func purgeBounded(dest any, key, condition string, args []any, batchSize, maxBatches int) (purgeStats, error) {
+	stats := purgeStats{}
+	for batch := 0; batch < maxBatches; batch++ {
+		keys := make([]uint, 0, batchSize)
+		if err := DB.Model(dest).Where(condition, args...).Order(key).Limit(batchSize).Pluck(key, &keys).Error; err != nil {
+			return stats, err
+		}
+		if len(keys) == 0 {
+			return stats, nil
+		}
+		if err := DB.Where(key+" IN ?", keys).Delete(dest).Error; err != nil {
+			return stats, err
+		}
+		stats.deleted += int64(len(keys))
+		if len(keys) < batchSize {
+			return stats, nil
+		}
+	}
+	stats.capped = true
+	return stats, nil
+}

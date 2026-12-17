@@ -166,3 +166,13 @@ other = "Account created successfully. Please sign in again."
 [MFATemporarilyBlocked]
 one = "Too many two-factor verification attempts. Try again later."
 other = "Too many two-factor verification attempts. Try again later."
+
+[TooManyRequests]
+description = "Too many requests."
+one = "Too many requests."
+other = "Too many requests."
+
+[RequestTooLarge]
+description = "Request body too large."
+one = "Request body too large."
+other = "Request body too large."
