@@ -9,6 +9,7 @@ import { actualDisplaySize, displayRect } from '../session/pointer'
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../session/options'
 import { useI18n } from '../i18n'
 
+const props = defineProps<{ panMode?: boolean }>()
 const store = useSessionStore()
 const { t } = useI18n()
 const { remoteWidth, remoteHeight, cursor, cursorEmbedded } = storeToRefs(store)
@@ -30,16 +31,23 @@ const displaySize = computed(() =>
     ? { width: remoteWidth.value, height: remoteHeight.value }
     : frameSize.value
 )
-const actualSize = computed(() => actualDisplaySize(displaySize.value, dpr.value))
+// Render the decoded frame's aspect ratio, while coordinates use the peer's
+// display dimensions. No second object-fit transform may letterbox the canvas.
+const imageSize = computed(() => frameSize.value.width > 0 && frameSize.value.height > 0
+  ? frameSize.value : displaySize.value)
+const actualSize = computed(() => actualDisplaySize(imageSize.value, dpr.value))
 const stageStyle = computed(() => store.displayMode === 'actual'
   ? { width: `${actualSize.value.width}px`, height: `${actualSize.value.height}px` }
   : { width: '100%', height: '100%' })
 const geometry = computed(() => displayRect(
-  { left: 0, top: 0, ...stageSize.value }, displaySize.value, store.displayMode, dpr.value
+  { left: 0, top: 0, ...stageSize.value }, imageSize.value, store.displayMode, dpr.value
 ))
 // The canvas backing store remains owned by the frame sink. Input reads the
 // rendered rectangle (including scrolling), not a second fit calculation.
-defineExpose({ getDisplayRect: () => remoteCanvas.value?.getBoundingClientRect() })
+defineExpose({
+  getDisplayRect: () => remoteCanvas.value?.getBoundingClientRect(),
+  focusViewport: () => container.value?.focus({ preventScroll: true }),
+})
 const shape = computed(() => {
   // The bitmap cache is intentionally non-reactive; version invalidates it
   // even when a peer reuses the current cursor ID.
@@ -47,14 +55,14 @@ const shape = computed(() => {
   return getCursor(cursor.value.id)
 })
 const pointerStyle = computed(() =>
-  localCursor(!cursorEmbedded.value && store.permissions.keyboard ? shape.value : undefined)
+  localCursor(!props.panMode && !cursorEmbedded.value && store.permissions.keyboard ? shape.value : undefined)
 )
 const peerCursor = computed(() => {
   const image = shape.value
   // The native CSS pointer represents our own move while inside the canvas.
   // When it leaves for local chrome, retain the remote cursor at that position.
   if (!image || cursorEmbedded.value || !store.cursorPositionKnown ||
-      (store.cursorPositionLocal && pointerInside.value && store.permissions.keyboard) ||
+      (store.cursorPositionLocal && pointerInside.value && store.permissions.keyboard && !props.panMode) ||
       !peerOptionFlag(store.settings, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT)) return
   const display = geometry.value
   const rect = remoteCursorRect(
@@ -75,7 +83,7 @@ function measure(): void {
   const host = container.value
   const bounds = stage.value?.getBoundingClientRect()
   if (bounds) stageSize.value = { width: bounds.width, height: bounds.height }
-  if (host) store.viewerSize = { width: Math.round(host.clientWidth * dpr.value), height: Math.round(host.clientHeight * dpr.value) }
+  if (host) store.viewerSize = { width: Math.round(host.offsetWidth * dpr.value), height: Math.round(host.offsetHeight * dpr.value) }
 }
 
 function measureDpr(): void {
@@ -109,7 +117,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" class="remote-canvas" :class="{ 'remote-canvas--actual': store.displayMode === 'actual' }">
+  <div ref="container" class="remote-canvas"
+    :class="{ 'remote-canvas--actual': store.displayMode === 'actual', 'remote-canvas--pan': panMode }"
+    :tabindex="panMode ? 0 : -1" :aria-label="panMode ? t('PanViewport') : undefined">
     <div ref="stage" class="remote-canvas__stage" :style="stageStyle">
       <canvas ref="remoteCanvas" class="remote-canvas__video"
         :style="{ cursor: pointerStyle, left: geometry.left + 'px', top: geometry.top + 'px', width: geometry.width + 'px', height: geometry.height + 'px' }"
@@ -125,10 +135,13 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  touch-action: none;
   background: #000;
 }
 
 .remote-canvas--actual { overflow: auto; }
+.remote-canvas--pan { touch-action: pan-x pan-y; cursor: grab; }
+.remote-canvas--pan:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .remote-canvas__stage {
   position: relative;
   min-width: 100%;
@@ -138,7 +151,7 @@ onBeforeUnmount(() => {
 .remote-canvas__video {
   position: absolute;
   display: block;
-  object-fit: contain;
+  object-fit: fill;
 }
 
 .remote-canvas__cursor {

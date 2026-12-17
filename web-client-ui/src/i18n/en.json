@@ -44,10 +44,10 @@
   "ExitFullscreen": { "One": "Exit fullscreen" },
   "Display": { "One": "Display" },
   "DisplayNumber": { "One": "Display {index}" },
-  "ImageQuality": { "One": "Image quality" },
-  "QualityLow": { "One": "Low bandwidth" },
+  "ImageQuality": { "One": "Video profile" },
+  "QualityLow": { "One": "Economy" },
   "QualityBalanced": { "One": "Balanced" },
-  "QualityBest": { "One": "Image clarity" },
+  "QualityBest": { "One": "Clarity" },
   "LockRemoteScreen": { "One": "Lock remote screen" },
   "CtrlAltDel": { "One": "Send Ctrl+Alt+Del" },
   "CtrlAltDelHint": { "One": "Send Ctrl+Alt+Del (the browser forbids the chord)" },
@@ -117,7 +117,7 @@
   "DisplayScaling": { "One": "Scaling" },
   "DisplayFit": { "One": "Fit to viewer" },
   "DisplayActual": { "One": "Actual size" },
-  "DisplayActualHelp": { "One": "One remote pixel per physical viewer pixel. Use scrollbars to reach the rest of the screen." },
+  "DisplayActualHelp": { "One": "One decoded pixel per physical viewer pixel. Use the toolbar's local navigation control to scroll without sending remote input." },
   "RemoteResolution": { "One": "Current remote resolution" },
   "ChangeResolution": { "One": "Change resolution" },
   "MatchViewer": { "One": "Match viewer" },
@@ -125,5 +125,7 @@
   "ResolutionUnavailable": { "One": "Resolution changes are unavailable for this display or permission." },
   "ResolutionPending": { "One": "Waiting for the remote display to confirm the change…" },
   "ResolutionUnconfirmed": { "One": "The remote display did not confirm the requested resolution. Current resolution is shown above." },
-  "QualityProfileHelp": { "One": "RustDesk adapts the stream to the connection. Profiles prioritize bandwidth or image quality; they do not guarantee a frame rate." }
+  "QualityProfileHelp": { "One": "Economy requests low quality and 15 FPS; Smoothness requests low quality and 30 FPS. Balanced and Clarity request 30 FPS. RustDesk adapts the actual stream; older peers may ignore FPS requests." },
+  "QualitySmooth": { "One": "Smoothness" },
+  "PanViewport": { "One": "Navigate locally" }
 }

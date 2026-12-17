@@ -21,7 +21,7 @@ const store = useSessionStore()
 const { t } = useI18n()
 const actions = createChromeActions(remoteSession, store)
 
-const currentResolution = computed(() => resolutionKey({ width: store.remoteWidth, height: store.remoteHeight }))
+const currentResolution = computed(() => store.remoteResolution ? resolutionKey(store.remoteResolution) : '')
 const matchResolution = computed(() => matchViewerResolution(store.resolutionModes, store.viewerSize))
 function selectResolution(key: string): void {
   const mode = store.resolutionModes.find(size => resolutionKey(size) === key)
@@ -93,19 +93,21 @@ function rendezvousHost(): string {
       <p v-if="store.displayMode === 'actual'" class="settings__help">{{ t('DisplayActualHelp') }}</p>
       <div class="settings__row">
         <span>{{ t('RemoteResolution') }}</span>
-        <span class="settings__value">{{ currentResolution }}</span>
+        <span class="settings__value">{{ currentResolution || t('Unknown') }}</span>
       </div>
-      <template v-if="store.canChangeResolution">
+      <template v-if="store.canChangeResolution && currentResolution">
         <div class="settings__row">
           <span>{{ t('ChangeResolution') }}</span>
           <el-select class="settings__select" :teleported="false" :model-value="currentResolution"
             :disabled="!!store.resolutionRequest" :aria-label="t('ChangeResolution')" @change="selectResolution">
+            <el-option v-if="!store.resolutionModes.some(mode => resolutionKey(mode) === currentResolution)"
+              :label="currentResolution" :value="currentResolution" disabled />
             <el-option v-for="mode in store.resolutionModes" :key="resolutionKey(mode)"
               :label="resolutionKey(mode)" :value="resolutionKey(mode)" />
           </el-select>
         </div>
         <div class="settings__row">
-          <span>{{ matchResolution ? resolutionKey(matchResolution) : '' }}</span>
+          <span>{{ matchResolution ? resolutionKey(matchResolution) : t('Unknown') }}</span>
           <el-button :disabled="!matchResolution || !!store.resolutionRequest || resolutionKey(matchResolution) === currentResolution"
             @click="matchResolution && actions.selectResolution(matchResolution)">{{ t('MatchViewer') }}</el-button>
         </div>
@@ -129,6 +131,7 @@ function rendezvousHost(): string {
         >
           <el-option :label="t('QualityLow')" value="low" />
           <el-option :label="t('QualityBalanced')" value="balanced" />
+          <el-option :label="t('QualitySmooth')" value="smooth" />
           <el-option :label="t('QualityBest')" value="best" />
         </el-select>
       </div>
@@ -273,10 +276,16 @@ function rendezvousHost(): string {
   justify-content: space-between;
   gap: 12px;
   min-height: 32px;
+  flex-wrap: wrap;
 }
 
+.settings__row > span:first-child { flex: 1 1 100px; min-width: 0; overflow-wrap: anywhere; }
+
 .settings__select {
-  width: 130px;
+  flex: 0 1 160px;
+  width: 160px;
+  max-width: 55%;
+  min-width: 0;
 }
 
 .settings__password {

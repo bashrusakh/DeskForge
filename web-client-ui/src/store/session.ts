@@ -8,7 +8,7 @@ import { persistLang, resolveLang, type Lang } from '../i18n/lang.ts'
 import { clearChallenge } from '../api/account-login.ts'
 import { clearCursors } from '../session/cursor-cache.ts'
 import { readLocalStorage, writeLocalStorage } from '../session/storage.ts'
-import { advertisedResolutions, resolutionKey, supportsDisplayResolution } from '../session/display-resolution.ts'
+import { advertisedResolutions, reportedResolution, resolutionKey, supportsDisplayResolution } from '../session/display-resolution.ts'
 import type { DisplayMode, Size } from '../session/pointer.ts'
 
 export type SessionPhase = 'idle' | 'connecting' | 'password' | 'session' | 'error'
@@ -121,7 +121,7 @@ export const useSessionStore = defineStore('session', {
     viewerSize: { width: 0, height: 0 },
     resolutionModes: [] as Size[],
     resolutionRequest: null as (Size & { display: number }) | null,
-    resolutionUnconfirmed: false,
+    unconfirmedResolution: null as (Size & { display: number }) | null,
     // Peer option mirror (password/tmppwd intentionally excluded) and global
     // localStorage option mirror.
     settings: {} as Record<string, any>,
@@ -138,8 +138,19 @@ export const useSessionStore = defineStore('session', {
   }),
   getters: {
     inSession: (state) => state.phase === 'session',
-    canChangeResolution: (state) => state.phase === 'session' && state.permissions.keyboard &&
-      supportsDisplayResolution(state.peerInfo?.version) && state.resolutionModes.length > 0,
+    resolutionUnconfirmed: (state) => state.unconfirmedResolution !== null,
+    remoteResolution(state): Size | undefined {
+      const display = state.displays[state.currentDisplay]
+      if (state.peerInfo?.platform === 'Mac OS') {
+        // Only a topology report carries the scale; SwitchDisplay alone
+        // cannot confirm a macOS logical mode after a scale change.
+        return display && reportedResolution(display, state.peerInfo.platform, display.scale)
+      }
+      return reportedResolution({ width: state.remoteWidth, height: state.remoteHeight }, state.peerInfo?.platform, display?.scale)
+    },
+    canChangeResolution: (state): boolean => state.phase === 'session' && state.permissions.keyboard &&
+      !!state.displays[state.currentDisplay] && supportsDisplayResolution(state.peerInfo?.version) &&
+      state.resolutionModes.length > 0,
     activeDisplay(state) {
       return state.displays[state.currentDisplay]
     },
@@ -163,9 +174,10 @@ export const useSessionStore = defineStore('session', {
       this.peerInfo = null
       this.displays = []
       this.currentDisplay = 0
+      this.viewerSize = { width: 0, height: 0 }
       this.resolutionModes = []
       this.resolutionRequest = null
-      this.resolutionUnconfirmed = false
+      this.unconfirmedResolution = null
       this.remoteWidth = 0
       this.remoteHeight = 0
       this.cursorEmbedded = false
@@ -200,9 +212,10 @@ export const useSessionStore = defineStore('session', {
       this.peerInfo = null
       this.displays = []
       this.currentDisplay = 0
+      this.viewerSize = { width: 0, height: 0 }
       this.resolutionModes = []
       this.resolutionRequest = null
-      this.resolutionUnconfirmed = false
+      this.unconfirmedResolution = null
       this.remoteWidth = 0
       this.remoteHeight = 0
       this.cursorEmbedded = false
@@ -218,7 +231,7 @@ export const useSessionStore = defineStore('session', {
       this.currentDisplay = info.current_display || 0
       this.resolutionModes = advertisedResolutions(info.resolutions?.resolutions)
       this.resolutionRequest = null
-      this.resolutionUnconfirmed = false
+      this.unconfirmedResolution = null
       this.applyDisplay()
       // A login/connecting notice must not block an established session.
       if (this.msgbox?.type === 'connecting') this.dismissMsgbox()
@@ -232,19 +245,31 @@ export const useSessionStore = defineStore('session', {
     beginResolutionRequest(size: Size): boolean {
       if (!this.canChangeResolution || this.resolutionRequest ||
           !this.resolutionModes.some(mode => resolutionKey(mode) === resolutionKey(size))) return false
-      if (size.width === this.remoteWidth && size.height === this.remoteHeight) return false
-      this.resolutionUnconfirmed = false
+      if (!this.remoteResolution || resolutionKey(size) === resolutionKey(this.remoteResolution)) return false
+      this.unconfirmedResolution = null
       this.resolutionRequest = { ...size, display: this.currentDisplay }
       return true
     },
     expireResolutionRequest(request: Size & { display: number }) {
       if (this.resolutionRequest !== request) return
       this.resolutionRequest = null
-      this.resolutionUnconfirmed = true
+      this.unconfirmedResolution = request
+    },
+    confirmResolution() {
+      const current = this.remoteResolution
+      if (!current) return
+      const matches = (request: Size & { display: number }) => request.display === this.currentDisplay &&
+        resolutionKey(request) === resolutionKey(current)
+      if (this.resolutionRequest && matches(this.resolutionRequest)) this.resolutionRequest = null
+      if (this.unconfirmedResolution && matches(this.unconfirmedResolution)) this.unconfirmedResolution = null
     },
     applyDisplay() {
       const display = this.displays[this.currentDisplay]
-      if (!display) return
+      if (!display) {
+        this.remoteX = this.remoteY = this.remoteWidth = this.remoteHeight = 0
+        this.cursorEmbedded = false
+        return
+      }
       this.remoteX = display.x
       this.remoteY = display.y
       this.remoteWidth = display.width
@@ -265,11 +290,28 @@ export const useSessionStore = defineStore('session', {
         case 'peer_info':
           this.setPeerInfo(event.payload)
           break
+        case 'displays_changed': {
+          const previous = this.activeDisplay
+          this.displays = event.payload
+          const active = this.activeDisplay
+          // Topology has no authoritative current_display. Do not select
+          // display zero or reuse modes for a different monitor at this index.
+          if (!previous || !active || previous.name !== active.name) {
+            this.resolutionModes = []
+            this.resolutionRequest = null
+            this.unconfirmedResolution = null
+          }
+          this.applyDisplay()
+          this.cursorPositionKnown = false
+          this.cursorPositionLocal = false
+          this.confirmResolution()
+          break
+        }
         case 'switch_display': {
           const changedDisplay = this.currentDisplay !== event.payload.display
           if (changedDisplay) {
             this.resolutionRequest = null
-            this.resolutionUnconfirmed = false
+            this.unconfirmedResolution = null
           }
           if (changedDisplay || event.payload.resolutions) {
             this.resolutionModes = advertisedResolutions(event.payload.resolutions?.resolutions)
@@ -287,15 +329,11 @@ export const useSessionStore = defineStore('session', {
           }
           this.cursorEmbedded = !!event.payload.cursor_embedded
           const display = this.activeDisplay
-          if (display && event.payload.width && event.payload.height) {
+          if (display && this.peerInfo?.platform !== 'Mac OS' && event.payload.width && event.payload.height) {
             this.displays[this.currentDisplay] = { ...display, x: this.remoteX, y: this.remoteY,
               width: this.remoteWidth, height: this.remoteHeight, cursor_embedded: this.cursorEmbedded }
           }
-          if (this.resolutionRequest?.display === this.currentDisplay &&
-              this.resolutionRequest.width === this.remoteWidth && this.resolutionRequest.height === this.remoteHeight) {
-            this.resolutionRequest = null
-            this.resolutionUnconfirmed = false
-          }
+          if (this.peerInfo?.platform !== 'Mac OS') this.confirmResolution()
           break
         }
         case 'permission':
@@ -303,8 +341,8 @@ export const useSessionStore = defineStore('session', {
             this.permissions.keyboard = event.payload.keyboard
             this.permissionsSeen.keyboard = true
             if (!event.payload.keyboard && this.resolutionRequest) {
+              this.unconfirmedResolution = this.resolutionRequest
               this.resolutionRequest = null
-              this.resolutionUnconfirmed = true
             }
           }
           if (event.payload.clipboard !== undefined) {

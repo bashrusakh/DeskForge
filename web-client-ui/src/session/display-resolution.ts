@@ -21,6 +21,15 @@ export function advertisedResolutions(modes: readonly Size[] | undefined): Size[
   return [...unique.values()].sort((a, b) => b.width - a.width || b.height - a.height)
 }
 
+// RustDesk's macOS resolution API uses logical modes while DisplayInfo
+// reports capture pixels and the scale. Other platforms use capture pixels.
+export function reportedResolution(size: Size, platform: string | undefined, scale: number | undefined): Size | undefined {
+  if (!(size.width > 0 && size.height > 0)) return undefined
+  if (platform !== 'Mac OS') return size
+  if (!scale || !Number.isFinite(scale) || scale <= 0) return undefined
+  return { width: Math.round(size.width / scale), height: Math.round(size.height / scale) }
+}
+
 // One-shot match: minimize proportional width/height error.
 export function matchViewerResolution(modes: readonly Size[], viewer: Size): Size | undefined {
   if (!(viewer.width > 0 && viewer.height > 0)) return undefined

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RemoteCanvas from './RemoteCanvas.vue'
 import SessionToolbar from './SessionToolbar.vue'
 import QualityMonitor from './QualityMonitor.vue'
@@ -22,6 +22,7 @@ const shellEl = ref<HTMLDivElement>()
 const rootEl = ref<HTMLDivElement>()
 const canvasView = ref<InstanceType<typeof RemoteCanvas>>()
 const focused = ref(false)
+const panMode = ref(false)
 // Set after the Escape release: the canvas leaves the tab order so Tab can
 // reach the toolbar, until a click captures the keyboard again.
 const released = ref(false)
@@ -46,6 +47,7 @@ function inOverlay(target: EventTarget | null): boolean {
 }
 
 function canCapture(e: KeyboardEvent | CompositionEvent): boolean {
+  if (panMode.value) return false
   return canCaptureKey({
     phase: store.phase,
     focused: focused.value,
@@ -94,6 +96,7 @@ function onBlur(): void {
 }
 
 function captureKeyboard(): void {
+  panMode.value = false
   released.value = false
   rootEl.value?.focus({ preventScroll: true })
 }
@@ -107,6 +110,23 @@ function releaseKeyboard(): void {
   rootEl.value?.blur()
   releaseForwarded()
 }
+
+// In actual-size mode, let the browser scroll natively using touch, wheel
+// or keyboard without forwarding those gestures to the remote desktop.
+async function togglePan(): Promise<void> {
+  if (panMode.value) {
+    captureKeyboard()
+    return
+  }
+  releaseKeyboard()
+  panMode.value = true
+  await nextTick()
+  if (panMode.value) canvasView.value?.focusViewport()
+}
+
+watch(() => store.displayMode, (mode) => {
+  if (mode === 'fit') panMode.value = false
+})
 
 function onCompositionStart(): void {
   composing.value = true
@@ -136,7 +156,7 @@ function remoteCoords(e: PointerEvent | WheelEvent): { x: number; y: number } | 
 }
 
 function isVideoTarget(e: Event): boolean {
-  return store.displayMode === 'fit' || e.target instanceof HTMLCanvasElement
+  return !panMode.value && (store.displayMode === 'fit' || e.target instanceof HTMLCanvasElement)
 }
 
 function onPointerDown(e: PointerEvent): void {
@@ -161,6 +181,7 @@ function onPointerDown(e: PointerEvent): void {
 }
 
 function onPointerUp(e: PointerEvent): void {
+  if (panMode.value) return
   if (!isVideoTarget(e) && !rootEl.value?.hasPointerCapture(e.pointerId)) return
   const pos = remoteCoords(e)
   if (!pos) return
@@ -168,6 +189,7 @@ function onPointerUp(e: PointerEvent): void {
 }
 
 function onPointerMove(e: PointerEvent): void {
+  if (panMode.value) return
   if (!isVideoTarget(e) && !rootEl.value?.hasPointerCapture(e.pointerId)) return
   if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
@@ -219,6 +241,7 @@ onBeforeUnmount(() => {
     <div
       ref="rootEl"
       class="session-screen"
+      :class="{ 'session-screen--pan': panMode }"
       :tabindex="released ? -1 : 0"
       role="application"
       :aria-label="t('RemoteDesktopSession')"
@@ -230,23 +253,23 @@ onBeforeUnmount(() => {
       @wheel="onWheel"
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
-      @contextmenu.prevent
+      @contextmenu="!panMode && $event.preventDefault()"
     >
-      <RemoteCanvas ref="canvasView" />
+      <RemoteCanvas ref="canvasView" :pan-mode="panMode" />
     </div>
     <button
-      v-if="!focused && !store.msgbox"
+      v-if="!panMode && !focused && !store.msgbox"
       type="button"
       class="session-shell__hint"
       @click="captureKeyboard"
     >
       {{ t('ClickToCaptureKeyboard') }}
     </button>
-    <p v-else-if="focused && !store.msgbox" class="session-shell__escape-hint">
+    <p v-else-if="!panMode && focused && !store.msgbox" class="session-shell__escape-hint">
       {{ t('EscapeReleasesKeyboard') }}
     </p>
     <QualityMonitor v-if="store.showQualityMonitor" />
-    <SessionToolbar :container="shellEl" />
+    <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
   </div>
 </template>
 
@@ -267,6 +290,8 @@ onBeforeUnmount(() => {
   touch-action: none;
   user-select: none;
 }
+
+.session-screen--pan { touch-action: pan-x pan-y; }
 
 .session-screen:focus-visible {
   outline: 2px solid var(--color-primary);

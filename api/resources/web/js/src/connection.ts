@@ -12,6 +12,7 @@ import { QualityMonitor } from "./quality-monitor";
 import { decompress, mapKey, sleep } from "./common";
 import { getPeers, setPeer } from "./peers-store";
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from "./peer-options";
+import { qualityProfile } from "./quality-profile";
 import { verify, genBoxKeyPair, genSecretKey, seal } from "./crypto";
 import { isDesktop } from "./platform";
 
@@ -315,6 +316,14 @@ export default class Connection {
         } else if (r.peer_info) {
           this.handlePeerInfo(r.peer_info);
         }
+      } else if (msg?.peer_info) {
+        // Unlike LoginResponse.peer_info, this is a partial topology update.
+        // Do not repeat authentication, auto-login or credential writes.
+        if (this._peerInfo) {
+          this._peerInfo = { ...this._peerInfo, displays: msg.peer_info.displays,
+            platform_additions: msg.peer_info.platform_additions };
+          this._sink.emit({ name: "displays_changed", payload: msg.peer_info.displays });
+        }
       } else if (msg?.video_frame) {
         this.handleVideoFrame(msg?.video_frame!);
       } else if (msg?.clipboard) {
@@ -443,10 +452,15 @@ export default class Connection {
   getOptionMessage(): message.OptionMessage | undefined {
     let n = 0;
     const msg = message.OptionMessage.fromPartial({});
-    const q = this.getImageQualityEnum(this.getImageQuality(), true);
+    const profile = qualityProfile(this.getImageQuality());
+    const q = profile && this.getImageQualityEnum(profile.quality, true);
     const yes = message.OptionMessage_BoolOption.Yes;
     if (q != undefined) {
       msg.image_quality = q;
+      n += 1;
+    }
+    if (profile) {
+      msg.custom_fps = profile.fps;
       n += 1;
     }
     msg.show_remote_cursor = peerOptionFlag(this._options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT)
@@ -860,11 +874,14 @@ export default class Connection {
   }
 
   setImageQuality(value: string) {
-    this.setOption("image-quality", value);
-    const image_quality = this.getImageQualityEnum(value, false);
+    const profile = qualityProfile(value);
+    if (!profile) return;
+    const image_quality = this.getImageQualityEnum(profile.quality, false);
     if (image_quality == undefined) return;
+    this.setOption("image-quality", value);
     const option = message.OptionMessage.fromPartial({
       image_quality,
+      custom_fps: profile.fps,
       supported_decoding: message.SupportedDecoding.fromPartial(this._supportedDecoding),
     });
     const misc = message.Misc.fromPartial({ option });
