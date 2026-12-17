@@ -27,7 +27,7 @@ test('page and device header actions stay at the start without constraining tabl
   }
 })
 
-test('bulk actions precede the variable-width count in DOM and layout', () => {
+test('bulk actions precede the stable count in DOM and layout', () => {
   const text = src('components/ui/ActionsToolbar.vue')
   assert.ok(text.indexOf('class="actions-toolbar__buttons"') < text.indexOf('class="actions-toolbar__count"'))
   assert.match(style(text, '.actions-toolbar'), /justify-content:\s*flex-start/)
