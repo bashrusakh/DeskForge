@@ -1,4 +1,5 @@
 import Websock from "./websock";
+import type { WebRtcSession } from "./webrtc-session";
 import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
 import { loadVp9 } from "./codec";
@@ -27,8 +28,12 @@ const SCHEMA=location.protocol=="https:"?"wss://":"ws://";
 
 //const cursorCanvas = document.createElement("canvas");
 
+// Signaling and WSS-specific key installation stay outside the session loop.
+type SessionTransport = Pick<Websock, "next" | "sendMessage" | "close">;
+const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
+
 export default class Connection {
-  _ws: Websock | undefined;
+  _ws: SessionTransport | undefined;
   _id: string;
   _hash: message.Hash | undefined;
   _sink: SessionSink;
@@ -115,7 +120,7 @@ export default class Connection {
     }
   }
 
-  private ownsAttempt(attempt: number, ws?: Websock): boolean {
+  private ownsAttempt(attempt: number, ws?: SessionTransport): boolean {
     return !this._closed && this._attempt === attempt &&
       (ws === undefined || this._ws === ws);
   }
@@ -230,7 +235,26 @@ export default class Connection {
     ws.sendRendezvous({ request_relay });
     const secure = (await this.secure(pk, ws, attempt)) || false;
     if (!this.ownsAttempt(attempt, ws)) return;
-    this._sink.emit({ name: "connection_ready", payload: { secure, direct: false } });
+    await this.runSession(ws, attempt, secure, false);
+  }
+
+  // Called by the future signaling path after it selects the WebRTC peer.
+  // Route classification comes from ICE selection, not the transport name.
+  async connectWebRtc(ws: WebRtcSession, signedPeerKey: Uint8Array, attempt: number, direct: boolean) {
+    if (!this.ownsAttempt(attempt)) {
+      ws.close();
+      return;
+    }
+    if (this._ws !== ws) this._ws?.close();
+    this._ws = ws;
+    const serverKey = (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK;
+    await ws.authenticate(this._id, serverKey, signedPeerKey, () => this.ownsAttempt(attempt, ws));
+    if (!this.ownsAttempt(attempt, ws)) return;
+    await this.runSession(ws, attempt, true, direct);
+  }
+
+  private async runSession(ws: SessionTransport, attempt: number, secure: boolean, direct: boolean) {
+    this._sink.emit({ name: "connection_ready", payload: { secure, direct } });
     await this.msgLoop(ws, attempt);
   }
 
@@ -238,7 +262,6 @@ export default class Connection {
     if (!this.ownsAttempt(attempt, ws)) return;
     const peerId = this._id;
     if (pk) {
-      const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
       try {
         pk = await verify(pk, (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK);
         if (!this.ownsAttempt(attempt, ws)) return;
@@ -318,7 +341,7 @@ export default class Connection {
     return true;
   }
 
-  async msgLoop(ws: Websock, attempt: number) {
+  async msgLoop(ws: SessionTransport, attempt: number) {
     while (this.ownsAttempt(attempt, ws)) {
       const msg = (await ws.next()) as message.Message;
       if (!this.ownsAttempt(attempt, ws)) return;

@@ -1,23 +1,16 @@
 import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
 import { encrypt, decrypt } from "./crypto";
+import { PacketInbox } from "./packet-inbox";
 
 type Keys = "message" | "open" | "close" | "error";
 type Packet = rendezvous.RendezvousMessage | message.Message;
 
-// Keep one server-sized message (the relay's 64 MiB limit) admissible,
-// and cap tiny/empty messages independently of their byte size.
-const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
-const MAX_QUEUED_PACKETS = 1024;
-
 export default class Websock {
   _websocket: WebSocket;
   _eventHandlers: { [key in Keys]: Function };
-  private readonly queue: Array<Uint8Array | undefined> = new Array(MAX_QUEUED_PACKETS);
-  private queueHead = 0;
-  private queueCount = 0;
-  private queuedBytes = 0;
-  private pendingRead?: { resolve: (value: Packet) => void; reject: (reason: any) => void };
+  private readonly inbox = new PacketInbox<Packet>(
+    bytes => this.parsePacket(bytes), reason => this.failReceive(reason), "WebSocket");
   private cancelOpen?: (reason: any) => void;
   private opening?: Promise<Websock>;
   private closed = false;
@@ -122,7 +115,7 @@ export default class Websock {
         this._status = e;
         this._websocket.onmessage = null;
         this.cancelOpen?.("Reset by the peer");
-        this.pendingRead?.reject(e);
+        this.inbox.end(e, false);
         this._eventHandlers.close(e);
       };
       this._websocket.onerror = (e) => {
@@ -134,7 +127,7 @@ export default class Websock {
           this.close();
           return;
         }
-        this.pendingRead?.reject(e);
+        this.inbox.end(e, false);
         this._eventHandlers.error(e);
       };
     });
@@ -142,35 +135,7 @@ export default class Websock {
   }
 
   next(timeout = 12000): Promise<Packet> {
-    // The RustDesk session has one sequential reader. Deliver queued packets
-    // first (including packets received just before a remote close).
-    if (this.queueCount) {
-      const bytes = this.queue[this.queueHead]!;
-      this.queue[this.queueHead] = undefined;
-      this.queueHead = (this.queueHead + 1) % MAX_QUEUED_PACKETS;
-      this.queueCount--;
-      this.queuedBytes -= bytes.byteLength;
-      try {
-        return Promise.resolve(this.parsePacket(bytes));
-      } catch (error) {
-        this.failReceive(error);
-        return Promise.reject(error);
-      }
-    }
-    if (this._status !== "open") return Promise.reject(this._status);
-    if (this.pendingRead) return Promise.reject(new Error("Concurrent WebSocket read"));
-
-    return new Promise((resolve, reject) => {
-      const finish = () => {
-        clearTimeout(timer);
-        this.pendingRead = undefined;
-      };
-      const timer = setTimeout(() => this.pendingRead?.reject("Timeout"), timeout);
-      this.pendingRead = {
-        resolve: (value) => { finish(); resolve(value); },
-        reject: (reason) => { finish(); reject(reason); },
-      };
-    });
+    return this.inbox.next(timeout, this._status === "open" ? undefined : { reason: this._status });
   }
 
   close() {
@@ -182,11 +147,7 @@ export default class Websock {
     this.closed = true;
     this._status = reason;
     this.cancelOpen?.(reason);
-    this.pendingRead?.reject(reason);
-    this.queue.fill(undefined);
-    this.queueHead = 0;
-    this.queueCount = 0;
-    this.queuedBytes = 0;
+    this.inbox.end(reason, true);
     this._websocket.onmessage = null;
     if (
       this._websocket.readyState === WebSocket.OPEN ||
@@ -209,8 +170,7 @@ export default class Websock {
     if (this.closed || this._status !== "open") return;
     if (e.data instanceof window.ArrayBuffer) {
       // Check the (possibly encrypted) wire size before allocating plaintext.
-      if (!this.pendingRead && (this.queueCount === MAX_QUEUED_PACKETS ||
-          e.data.byteLength > MAX_QUEUED_BYTES - this.queuedBytes)) {
+      if (!this.inbox.canAccept(e.data.byteLength)) {
         this.failReceive(new Error("WebSocket receive queue overflow"));
         return;
       }
@@ -222,15 +182,7 @@ export default class Websock {
           k[2] += 1;
           bytes = decrypt(bytes, k[2], k[0]);
         }
-        if (this.pendingRead) {
-          this.pendingRead.resolve(this.parsePacket(bytes));
-        } else {
-          // Retain payloads, not expanded protobuf object graphs.
-          const tail = (this.queueHead + this.queueCount) % MAX_QUEUED_PACKETS;
-          this.queue[tail] = bytes;
-          this.queueCount++;
-          this.queuedBytes += bytes.byteLength;
-        }
+        this.inbox.push(bytes);
       } catch (error) {
         this.failReceive(error);
         return;

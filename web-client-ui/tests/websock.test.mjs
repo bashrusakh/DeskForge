@@ -337,3 +337,68 @@ test('authentication failure clears queued data and rejects pending reads withou
     } finally { sender.close(); ws.close() }
   }
 })
+
+test('paired WSS queue benchmark', {skip: !process.env.DESKFORGE_WSS_BENCH_BASE}, async () => {
+  const {execFileSync} = await import('node:child_process')
+  const base = process.env.DESKFORGE_WSS_BENCH_BASE
+  assert.match(base,/^[0-9a-f]{40}$/)
+  const root = fileURLToPath(new URL('../../',import.meta.url))
+  const path = 'api/resources/web/js/src/websock.ts'
+  const source = execFileSync('git',['show',base+':'+path],{cwd:root,encoding:'utf8'})
+  const input = join(root,path), out = join(dir,'base-websock.mjs')
+  let loaded = false
+  const build = await rolldown({input,plugins:[{
+    name:'exact-base-websocket', load(id) {if (id === input) {loaded = true; return source}},
+  }]})
+  try { await build.write({file:out,format:'esm'}) } finally {await build.close()}
+  assert.ok(loaded,'exact base source was used')
+  const {default:Base} = await import(pathToFileURL(out).href)
+  const sender = await opened(false)
+  sender.sendMessage({clipboard:{content:new Uint8Array(64*1024)}})
+  const large = sender._websocket.sent.pop()
+  sender.sendMessage({misc:{chat_message:{text:'control'}}})
+  const small = sender._websocket.sent.pop()
+  sender.close()
+  const run = async (Socket,mode,trial) => {
+    const ws = new Socket('wss://example.test',false)
+    const opening = ws.open()
+    ws._websocket.opened()
+    await opening
+    const rssStart = process.memoryUsage.rss()
+    let peakRss = rssStart, bytes = 0, frames = 0
+    const sample = () => {peakRss = Math.max(peakRss,process.memoryUsage.rss())}
+    const cpu = process.cpuUsage(), start = performance.now()
+    const deliver = packet => {
+      ws._websocket.receive(packet.slice().buffer)
+      bytes += packet.byteLength
+      frames++
+    }
+    try {
+      for (let batch=0;batch<8;batch++) {
+        for (let i=0;i<64;i++) {deliver(large); deliver(small)}
+        sample()
+        for (let i=0;i<64;i++) {
+          assert.equal((await ws.next()).clipboard.content.byteLength,64*1024)
+          assert.equal((await ws.next()).misc.chat_message.text,'control')
+        }
+        // Exercise an already pending reader, as well as a queued burst.
+        const pending = ws.next()
+        deliver(small)
+        assert.equal((await pending).misc.chat_message.text,'control')
+        sample()
+      }
+      const elapsedMs = performance.now()-start
+      const usage = process.cpuUsage(cpu)
+      assert.equal(frames,1032)
+      return {mode,trial,elapsedMs,cpuMs:(usage.user+usage.system)/1000,
+        peakRss,peakRssGrowth:peakRss-rssStart,bytes,frames,
+        mibPerSecond:bytes/1048576/(elapsedMs/1000)}
+    } finally {ws.close()}
+  }
+  await run(Base,'base',0)
+  await run(Websock,'candidate',0)
+  for (let trial=1;trial<=10;trial++) {
+    const variants = trial%2 ? [[Base,'base'],[Websock,'candidate']] : [[Websock,'candidate'],[Base,'base']]
+    for (const [Socket,mode] of variants) console.log('WSS_QUEUE_METRIC '+JSON.stringify(await run(Socket,mode,trial)))
+  }
+})

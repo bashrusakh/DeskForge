@@ -2,8 +2,9 @@
 import { createWebRtcKeyReply, WebRtcIdentityError } from '../../api/resources/web/js/src/webrtc-handshake.ts'
 import { IdPk } from '../../api/resources/web/js/src/rendezvous.ts'
 import { Message } from '../../api/resources/web/js/src/message.ts'
+import { WebRtcSession } from '../../api/resources/web/js/src/webrtc-session.ts'
 
-export { createWebRtcKeyReply, WebRtcIdentityError }
+export { createWebRtcKeyReply, WebRtcIdentityError, WebRtcSession, Message }
 
 const bytes = value => new Uint8Array(value)
 const assert = (ok, message) => { if (!ok) throw Error(message) }
@@ -50,4 +51,35 @@ export async function checkBrowserHandshake(peer, fingerprint) {
     return
   }
   throw Error('mismatched certificate accepted')
+}
+
+export async function checkBrowserSession(peer, channel, remote, fingerprint) {
+  const f = await makeFixture(fingerprint)
+  const session = new WebRtcSession(peer, channel)
+  const receive = () => new Promise(resolve => remote.addEventListener('message', event => {
+    const bytes = new Uint8Array(event.data)
+    assert(bytes[0] === 0, 'expected single final fragment')
+    resolve(bytes.subarray(1))
+  }, {once: true}))
+  const send = bytes => {
+    const frame = new Uint8Array(bytes.length + 1)
+    frame.set(bytes, 1)
+    remote.send(frame)
+  }
+  try {
+    const response = receive()
+    const start = performance.now()
+    const ready = session.authenticate('peer', f.serverKey, f.signedPeerKey, () => true)
+    send(f.firstMessage)
+    await ready
+    checkReply(await response)
+    const handshakeMs = performance.now() - start
+    const read = session.next()
+    send(Message.encode(Message.fromPartial({misc: {chat_message: {text: 'from host'}}})).finish())
+    assert((await read).misc.chat_message.text === 'from host', 'authenticated inbound message')
+    const outbound = receive()
+    session.sendMessage({misc: {chat_message: {text: 'from browser'}}})
+    assert(Message.decode(await outbound).misc.chat_message.text === 'from browser', 'authenticated outbound message')
+    return handshakeMs
+  } finally { session.close() }
 }
