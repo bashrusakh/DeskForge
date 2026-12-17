@@ -19,7 +19,7 @@ const store = useSessionStore()
 const password = ref('')
 // Seed from the stored peer option: submitting with the checkbox silently
 // unchecked would otherwise clear a previously remembered password.
-const remember = ref(peerRememberDefault(getPeers()[store.remoteId]))
+const remember = ref(!store.guest && peerRememberDefault(getPeers()[store.remoteId]))
 const input = ref<any>(null)
 
 onMounted(async () => {
@@ -61,6 +61,7 @@ function onEnter(e: KeyboardEvent): void {
     <!-- ElCheckbox models CheckboxValueType (string | number | boolean) while
          the bridge flag is a boolean; the change value is normalized here. -->
     <el-checkbox
+      v-if="!store.guest"
       :model-value="remember"
       class="prompt__remember"
       @change="remember = !!$event"

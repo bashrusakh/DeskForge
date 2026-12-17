@@ -59,13 +59,6 @@ onMounted(async () => {
   }
   const result = await resolveHashConnect(hash, {
     exchange: (token) => exchangeShareToken(token, apiBase()),
-    readRemoteId: () => {
-      try {
-        return window.localStorage.getItem('remote-id') || ''
-      } catch {
-        return ''
-      }
-    },
     writeRemoteId: (id) => {
       try {
         window.localStorage.setItem('remote-id', id)
@@ -78,7 +71,7 @@ onMounted(async () => {
   })
   if (result.kind === 'guest') {
     store.enterGuest(result.remoteId)
-    remoteSession.connect(result.remoteId)
+    remoteSession.connect(result.remoteId, result.share)
   } else if (result.kind === 'failed') {
     store.setConnectTab('remote')
     store.pushMsgbox({

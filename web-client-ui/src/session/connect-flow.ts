@@ -41,14 +41,13 @@ export function parseConnectHash(hash: string): ConnectHash {
 
 export type ShareBootResult =
   | { kind: 'none' }
-  | { kind: 'guest'; remoteId: string }
+  | { kind: 'guest'; remoteId: string; share: SharedPeer }
   | { kind: 'failed' }
 
 export type HashBootResult = ShareBootResult & { id: string }
 
 export interface ShareBootDeps {
   exchange: (token: string) => Promise<SharedPeer | null>
-  readRemoteId: () => string
   writeRemoteId: (id: string) => void
   stripHash: () => void
 }
@@ -72,8 +71,8 @@ export async function resolveHashConnect(
     return { kind: 'failed', id }
   }
   if (!exchanged) return { kind: 'failed', id }
-  const remoteId = String(exchanged.peer?.info?.id || deps.readRemoteId() || '')
+  const remoteId = exchanged.peer?.info?.id || ''
   if (!remoteId) return { kind: 'failed', id }
   deps.stripHash()
-  return { kind: 'guest', remoteId, id }
+  return { kind: 'guest', remoteId, id, share: exchanged }
 }

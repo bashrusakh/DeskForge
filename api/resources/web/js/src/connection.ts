@@ -3,7 +3,8 @@ import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
 import { loadVp9 } from "./codec";
 import { probeDecoding, buildSupportedDecoding, CODEC_STRINGS, CODEC_PREFERENCE, WebCodecsPipeline } from "./webcodecs";
-import * as sha256 from "fast-sha256";
+import { passwordHash, credentialHash, challengeResponse } from "./password";
+import type { SharedPeer, ShareCredential } from "./share";
 import { SessionSink } from "./session-sink";
 import { toDecodePath } from "./decode-path";
 import type { YuvFrame } from "./frame-sink";
@@ -45,6 +46,8 @@ export default class Connection {
   _decoderGeneration: number;
   _lastRefreshMs: number;
   _password: Uint8Array | undefined;
+  private readonly guest?: Omit<SharedPeer, "credential">;
+  private pendingShareCredential?: ShareCredential;
   _options: any;
   _videoTestSpeed: number[];
   private _quality = new QualityMonitor();
@@ -52,8 +55,14 @@ export default class Connection {
   _attempt: number;
   //_cursors: { [name: number]: any };
 
-  constructor(sink: SessionSink) {
+  constructor(sink: SessionSink, share?: SharedPeer) {
     this._sink = sink;
+    if (share) {
+      const { credential, ...guest } = share;
+      this.guest = guest;
+      this.pendingShareCredential = credential;
+      this._options = { ...guest.peer };
+    }
     this._id = "";
     this._probedDecoding = null;
     this._deadCodecs = new Set();
@@ -95,8 +104,13 @@ export default class Connection {
   async _start(id: string) {
     if (!this._options) {
       this._options = getPeers()[id] || {};
+      // A stale temporary credential from an older web client must not bypass a token exchange.
+      if (this._options.tmppwd !== undefined) {
+        delete this._options.tmppwd;
+        setPeer(id, this._options);
+      }
     }
-    if (!this._password) {
+    if (!this.guest && !this._password) {
       const p = this.getOption("password");
       if (p) {
         try {
@@ -107,7 +121,7 @@ export default class Connection {
       }
     }
     this.loadVideoDecoder();
-    const uri = getDefaultUri();
+    const uri = this.guest?.idServer ? getrUriFromRs(this.guest.idServer) : getDefaultUri();
     const ws = new Websock(uri, true);
     this._ws = ws;
     this._id = id;
@@ -120,10 +134,10 @@ export default class Connection {
     const nat_type = rendezvous.NatType.SYMMETRIC;
     const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
       id,
-      licence_key: localStorage.getItem("key") || undefined,
+      licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
       conn_type,
       nat_type,
-      token: localStorage.getItem("access_token") || undefined,
+      token: this.guest ? undefined : localStorage.getItem("access_token") || undefined,
     });
     ws.sendRendezvous({ punch_hole_request });
     const msg = (await ws.next()) as rendezvous.RendezvousMessage;
@@ -167,7 +181,7 @@ export default class Connection {
     if (uri) {
       uri = getrUriFromRs(uri, true, 2);
     } else {
-      uri = getDefaultUri(true);
+      uri = this.guest?.idServer ? getrUriFromRs(this.guest.idServer, true) : getDefaultUri(true);
     }
     const uuid = rr.uuid;
     console.log(new Date() + ": Connecting to relay server: " + uri);
@@ -176,7 +190,7 @@ export default class Connection {
     console.log(new Date() + ": Connected to relay server");
     this._ws = ws;
     const request_relay = rendezvous.RequestRelay.fromPartial({
-      licence_key: localStorage.getItem("key") || undefined,
+      licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
       uuid,
     });
     ws.sendRendezvous({ request_relay });
@@ -189,7 +203,7 @@ export default class Connection {
     if (pk) {
       const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
       try {
-        pk = await verify(pk, localStorage.getItem("key") || RS_PK);
+        pk = await verify(pk, (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK);
         if (pk) {
           const idpk = message.IdPk.decode(pk);
           if (idpk.id == this._id) {
@@ -268,10 +282,9 @@ export default class Connection {
       // console.log("msg", msg);
       if (msg?.hash) {
         this._hash = msg?.hash;
-        const tmp = this.getOption('tmppwd')
-        if(!this._password && tmp){
-          this._password = Uint8Array.from(JSON.parse("[" + tmp + "]"));
-          this.setOption('tmppwd', '')
+        if (this.pendingShareCredential) {
+          this._password = credentialHash(this.pendingShareCredential, msg.hash.salt);
+          this.pendingShareCredential = undefined;
         }
         if (!this._password)
           this.msgbox("input-password", "Password Required", "");
@@ -391,17 +404,17 @@ export default class Connection {
   login(password: string | undefined = undefined) {
     if (password) {
       const salt = this._hash?.salt;
-      let p = hash([password, salt!]);
+      let p = passwordHash(password, salt!);
       this._password = p;
       const challenge = this._hash?.challenge;
-      p = hash([p, challenge!]);
+      p = challengeResponse(p, challenge!);
       this.msgbox("connecting", "Connecting...", "Logging in...");
       this._sendLoginMessage(p);
     } else {
       let p = this._password;
       if (p) {
         const challenge = this._hash?.challenge;
-        p = hash([p, challenge!]);
+        p = challengeResponse(p, challenge!);
       }
       this._sendLoginMessage(p);
     }
@@ -652,7 +665,7 @@ export default class Connection {
   }
 
   getRemember(): Boolean {
-    return this._options["remember"] || false;
+    return !this.guest && (this._options["remember"] || false);
   }
 
   setRemember(v: Boolean) {
@@ -670,7 +683,7 @@ export default class Connection {
       this._options[name] = value;
     }
     this._options["tm"] = new Date().getTime();
-    setPeer(this._id, this._options);
+    if (!this.guest) setPeer(this._id, this._options);
   }
 
   inputKey(
@@ -1072,13 +1085,3 @@ function getrUriFromRs(
   return SCHEMA + uri;
 }
 
-function hash(datas: (string | Uint8Array)[]): Uint8Array {
-  const hasher = new sha256.Hash();
-  datas.forEach((data) => {
-    if (typeof data == "string") {
-      data = new TextEncoder().encode(data);
-    }
-    return hasher.update(data);
-  });
-  return hasher.digest();
-}

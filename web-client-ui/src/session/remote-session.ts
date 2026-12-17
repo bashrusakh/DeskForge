@@ -3,6 +3,7 @@
 // Vue sink before creating the Connection; the Connection never touches the
 // Pinia store directly.
 import Connection from '@core/connection'
+import type { SharedPeer } from '@core/share'
 import { initAudio, playAudio } from '@core/audio'
 import { checkIfRetry } from '@core/gen_js_from_hbb'
 import { getPeers, removePeer as removeStoredPeer } from '@core/peers-store'
@@ -27,12 +28,13 @@ function readPeerSettings(id: string): Record<string, any> {
 export class RemoteSession {
   private conn: Connection | null = null
 
-  connect(id: string): void {
+  connect(id: string, share?: SharedPeer): void {
     const store = useSessionStore()
     this.conn?.close()
     this.conn = null
+    if (!share) store.leaveGuest()
     store.beginConnect(id)
-    store.setSettings(readPeerSettings(id))
+    store.setSettings(share ? {} : readPeerSettings(id))
     const sink = createVueSink({
       store,
       frameSink: sessionFrameSink,
@@ -42,7 +44,7 @@ export class RemoteSession {
       playAudio,
       putCursor,
     })
-    this.conn = new Connection(sink)
+    this.conn = new Connection(sink, share)
     void this.conn.start(id)
   }
 
@@ -61,7 +63,9 @@ export class RemoteSession {
   reconnect(): void {
     const conn = this.conn
     if (!conn) return
-    reconnectSession(useSessionStore(), readPeerSettings, () => void conn.reconnect())
+    const store = useSessionStore()
+    const guestSettings = store.guest ? { ...store.settings } : undefined
+    reconnectSession(store, guestSettings ? () => guestSettings : readPeerSettings, () => void conn.reconnect())
   }
 
   refresh(): void {

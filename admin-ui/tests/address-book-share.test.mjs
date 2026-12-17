@@ -74,6 +74,7 @@ test('real share handler focuses required password, guards duplicate submit and 
   f.api.cancel()
   assert.equal(requests, 1)
   assert.equal(payload.password, ' exact password ')
+  assert.equal(payload.credential_format, 'password')
   assert.equal(f.api.loading.value, true)
   assert.equal(f.events.some(e => e[0] === 'cancel'), false)
   resolve({ code: 0, data: { share_token: 'confirmed' } })
