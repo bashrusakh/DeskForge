@@ -2691,6 +2691,8 @@ mod tests {
         }
 
         let session_key = TEST_WEBRTC_OFFER_FINGERPRINT;
+        // RustDesk 1.5.5 permits direct ICE when force_relay is paired with
+        // ice_policy="all"; only server-owned relay policy suppresses the offer.
         let offer = test_webrtc_offer_endpoint(session_key);
         let request = PunchHoleRequest {
             id: "123456789".to_owned(),
