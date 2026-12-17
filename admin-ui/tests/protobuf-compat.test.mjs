@@ -237,3 +237,13 @@ test('signed identity preserves the legacy fields and new fingerprint/version', 
   assert.deepEqual(norm(decoded), norm(message.IdPk.fromPartial({ id: 'peer', pk: bytes(1, 2), dtls_fingerprint: 'sha-256 AA:BB', kx_version: 1 })))
   assert.equal(toHex(message.IdPk.encode(decoded).finish()), wire)
 })
+
+test('peer key exchange version is additive and version zero preserves the legacy wire', () => {
+  const legacy = { asymmetric_value: bytes(1, 2), symmetric_value: bytes(3, 4) }
+  const oldWire = '0a02010212020304'
+  assert.equal(message.PublicKey.decode(fromHex(oldWire)).kx_version, 0)
+  assert.equal(toHex(message.PublicKey.encode(message.PublicKey.fromPartial({ ...legacy, kx_version: 0 })).finish()), oldWire)
+  const newWire = oldWire + '1801'
+  assert.deepEqual(norm(message.PublicKey.decode(fromHex(newWire))), norm(message.PublicKey.fromPartial({ ...legacy, kx_version: 1 })))
+  assert.equal(toHex(message.PublicKey.encode(message.PublicKey.decode(fromHex(newWire))).finish()), newWire)
+})
