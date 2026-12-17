@@ -175,3 +175,11 @@ other = "Compte créé avec succès. Veuillez vous reconnecter."
 [MFATemporarilyBlocked]
 one = "Trop de tentatives de vérification à deux facteurs. Réessayez plus tard."
 other = "Trop de tentatives de vérification à deux facteurs. Réessayez plus tard."
+
+[OAuthStoredSecretUnreadable]
+one = "Impossible de lire le secret client enregistré. Vérifiez la clé de chiffrement d’origine de l’installation ; si le secret est endommagé, saisissez un nouveau secret client."
+other = "Impossible de lire le secret client enregistré. Vérifiez la clé de chiffrement d’origine de l’installation ; si le secret est endommagé, saisissez un nouveau secret client."
+
+[OAuthInstallationKeyMissing]
+one = "La clé de chiffrement de l’installation est absente. Restaurez la clé d’origine avant d’enregistrer."
+other = "La clé de chiffrement de l’installation est absente. Restaurez la clé d’origine avant d’enregistrer."
