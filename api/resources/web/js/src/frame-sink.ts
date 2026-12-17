@@ -36,6 +36,8 @@ export interface FrameSink {
 }
 
 type Mode = "webgl" | "worker";
+type Presentation = { generation: number; width: number; height: number };
+type WorkerFrame = Presentation & { pixels: Uint8Array };
 
 export class CanvasFrameSink implements FrameSink {
   _mode: Mode | undefined;
@@ -45,6 +47,19 @@ export class CanvasFrameSink implements FrameSink {
   _ctx: CanvasRenderingContext2D | null = null;
   _width = 0;
   _height = 0;
+  private generation = 0;
+
+  private readonly onPresented?: (presentation: Presentation) => void;
+
+  constructor(onPresented?: (presentation: Presentation) => void) {
+    this.onPresented = onPresented;
+  }
+
+  // A capture change invalidates queued conversions, even before another
+  // frame arrives. The current canvas is retained until a new frame is drawn.
+  setGeneration(generation: number): void {
+    this.generation = generation;
+  }
 
   attach(canvas: HTMLCanvasElement): void {
     this.detach();
@@ -68,32 +83,28 @@ export class CanvasFrameSink implements FrameSink {
     // to the worker, which cannot draw it.)
     this._ctx = canvas.getContext("2d");
     // yuv.js fetches yuv.wasm relative to its own script URL.
-    this._worker = new Worker(webAssetUrl("yuv.js"));
-    this._worker.onmessage = (e: MessageEvent) => this._drawRgba(e.data as Uint8Array);
+    // Version the worker message contract so a cached legacy worker cannot
+    // produce an untagged result for a new client after an upgrade.
+    const workerUrl = webAssetUrl("yuv.js");
+    workerUrl.searchParams.set("presentation", "1");
+    this._worker = new Worker(workerUrl);
+    this._worker.onmessage = (e: MessageEvent<WorkerFrame>) => this._drawRgba(e.data);
     this._mode = "worker";
   }
 
   draw(frame: YuvFrame): void {
     const width = frame.format.displayWidth;
     const height = frame.format.displayHeight;
-    if (width !== this._width || height !== this._height) {
-      this._width = width;
-      this._height = height;
-      // Worker/2d mode owns the backing store; YUVCanvas sizes its own
-      // canvas from the frame in WebGL mode.
-      if (this._mode === "worker" && this._canvas) {
-        this._canvas.width = width;
-        this._canvas.height = height;
-      }
-    }
+    const generation = this.generation;
     if (this._mode === "webgl") {
       this._yuvCanvas.drawFrame(frame);
+      this.onPresented?.({ generation, width, height });
       return;
     }
     if (this._mode === "worker" && this._worker) {
-      // yuv.js detaches y/u/v buffers while converting in the worker, so the
-      // sink choice above must happen before the frame is posted.
-      this._worker.postMessage(frame);
+      // The worker coalesces frames: tag the actual job, not a FIFO of
+      // submissions. Its reply must carry the same generation and dimensions.
+      this._worker.postMessage({ ...frame, presentationGeneration: generation });
     }
   }
 
@@ -110,12 +121,21 @@ export class CanvasFrameSink implements FrameSink {
     this._height = 0;
   }
 
-  _drawRgba(data: Uint8Array): void {
-    if (!this._ctx || !this._width || !this._height) return;
-    const size = this._width * this._height * 4;
-    if (data.length < size) return;
+  _drawRgba(result: WorkerFrame): void {
+    if (!this._ctx || !this._canvas || result?.generation !== this.generation) return;
+    const { width, height, pixels: data } = result;
+    const size = width * height * 4;
+    if (!(width > 0 && height > 0) || !data || data.length !== size) return;
+    // Resize only for the frame being presented, never a later queued job.
+    if (width !== this._width || height !== this._height) {
+      this._width = width;
+      this._height = height;
+      this._canvas.width = width;
+      this._canvas.height = height;
+    }
     const pixels = new Uint8ClampedArray(data.buffer as ArrayBuffer, data.byteOffset, size);
-    this._ctx.putImageData(new ImageData(pixels, this._width, this._height), 0, 0);
+    this._ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
+    this.onPresented?.({ generation: result.generation, width, height });
   }
 }
 

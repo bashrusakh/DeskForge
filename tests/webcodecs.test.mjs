@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { acceptsDisplayFrame } from '../api/resources/web/js/src/display-protocol.ts';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
@@ -388,6 +389,7 @@ function loadConnection() {
   }
   const Connection = vm.runInNewContext(stripTypeScriptTypes(body) + '\nConnection;', {
     CODEC_PREFERENCE: mod.CODEC_PREFERENCE, CODEC_STRINGS: mod.CODEC_STRINGS,
+    acceptsDisplayFrame,
     buildSupportedDecoding: mod.buildSupportedDecoding,
     probeDecoding: display => new Promise(resolve => pending.push({ display, resolve })),
     WebCodecsPipeline: FakePipeline,
@@ -518,4 +520,16 @@ test('withdrawn decoder cannot publish an in-flight frame or invalidate its repl
   assert.equal(frame.closed, true);
   assert.equal(w.posted.some(m => m.t === 'yuv' || m.t === 'error'), false);
   assert.equal(w.instances[1].state, 'configured');
+});
+
+test('connection discards queued video from a previously confirmed display before decoding', () => {
+  const { conn } = loadConnection();
+  conn._peerInfo = { version: '1.2.4', current_display: 0 };
+  conn._setDecoderDisplay(1, 1920, 1080);
+  let acknowledged = 0;
+  conn.sendVideoReceived = () => { acknowledged++; };
+  // No decoder, quality monitor or first-frame callback may be touched.
+  conn.handleVideoFrame({ display: 0 });
+  assert.equal(acknowledged, 1);
+  assert.notEqual(conn._firstFrame, true);
 });
