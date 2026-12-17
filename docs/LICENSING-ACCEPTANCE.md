@@ -10,16 +10,20 @@ deployment contract in [DEPLOYMENT.md](DEPLOYMENT.md) or the API contract in
 | Item | Value | Where verified |
 | --- | --- | --- |
 | Program | DeskForge Licensing & Resource Governance v1.0 | Program name from the owner; there is no in-repo spec file |
-| Baseline `main` | `c4c3604` (2026-12-16) | Git |
+| Baseline `main` | `c4c3604` (2026-12-16), the program baseline | Git |
+| `origin/main` merge | `c08e1aaf` (then `origin/main`) merged into this branch at `c9fe74be` (2026-12-18) | Git (`c9fe74be` parents are `71a3f7f` and `c08e1aaf`) |
 | Device Management v1.4 merge | `8dda232`; DM tip `571065f` | Git (`8dda232^2` is `571065f`) |
 | Shared library pin | `hbb_common` `fae47e0` | [libs/hbb_common/UPSTREAM.md](../libs/hbb_common/UPSTREAM.md) |
 | Server version | `1.1.14` | `server/Cargo.toml` |
 | API schema | `296` | `DatabaseVersion` in `api/cmd/apimain.go`, [API README](../api/README.md#secrets-and-schema) |
 | Work branch | `feat/licensing-resource-governance` | `git branch --show-current` |
-| Workspace state | `HEAD 8f4834c` + uncommitted L3/L4 changes | `git status` |
+| Workspace state | `HEAD c9fe74be`, clean tree; pushed to `origin/feat/licensing-resource-governance` | `git status`, `git rev-parse @{u}` |
+| Pull request | [#493](https://github.com/bashrusakh/DeskForge/pull/493), open and explicitly not to be merged | Program owner |
 
-No upstream or PR is configured for this branch: the results below describe
-this working tree only.
+The branch is pushed and has an open pull request,
+[#493](https://github.com/bashrusakh/DeskForge/pull/493), which is explicitly
+not to be merged: the results below describe the branch state at `c9fe74be`,
+not a published artifact.
 
 ## Evidence discipline
 
@@ -36,8 +40,8 @@ Limits that apply to every row:
   and descriptor figures are far less build-sensitive. No release-build run was made.
 - **Machine-specific.** Load numbers come from this machine (8 vCPU, 31 GiB RAM,
   loopback) and are safety bounds, not hardware promises.
-- **Workspace-only.** Results are for the uncommitted working tree above, not a
-  published artifact.
+- **Branch-only.** Results are for the branch tip `c9fe74be` (clean tree), not a
+  published artifact or release.
 - **No client matrix.** No real RustDesk client (stock or fork) was run against
   this build.
 - **No MySQL/PostgreSQL servers.** `DESKFORGE_TEST_MYSQL_DSN` and
@@ -54,6 +58,13 @@ Limits that apply to every row:
 | API routes/controllers | `cd api && GOTOOLCHAIN=go1.27.5 go test -count=1 ./http/router/ ./http/controller/admin/` | Both packages `ok` |
 | Migrations | `cd api && GOTOOLCHAIN=go1.27.5 go test -count=1 ./cmd/ -run 'TestLicenseTablesMigrateThroughStartupGate\|TestAuditFileColumnsMigrateAndPreserveRows\|TestDatabaseEngines'` | SQLite tests pass; MySQL/PostgreSQL subtests **skipped** (no DSNs) |
 
+The table records the targeted runs behind the acceptance rows, made before the
+`origin/main` merge. The final post-merge matrix was re-run on `c9fe74be`
+(2026-12-18): server **197 lib + 92 hbbr + 2 CLI + 7 integration** tests,
+`hbb_common` **112** tests, `go vet` and `go test` across all API packages, and
+the admin-ui build. Docker, MySQL and PostgreSQL integration runs were not
+executed on the merged tree.
+
 The Go commands need `GOTOOLCHAIN=go1.27.5` here: `go.work` requires Go 1.27.5
 while the system toolchain is 1.27.4, and the newer toolchain is already in the
 module cache.
@@ -62,7 +73,7 @@ module cache.
 
 | ID | Criterion | Status | Evidence and remaining gap |
 | --- | --- | --- | --- |
-| L-A01 | Client compatibility | **PARTIAL** | No mandatory new client wire protocol: `libs/hbb_common` is unchanged in this workspace, the relay grant is internal loopback IPC ([DEPLOYMENT.md](DEPLOYMENT.md#relay-admission-limits)), and the commercial members extend only the internal API-to-HBBS answer ([API README](../api/README.md#relay-grants)). Not executed: the real-client matrix (stock + fork, anonymous/authenticated, P2P/relay/fallback, web/WS). |
+| L-A01 | Client compatibility | **PARTIAL** | No mandatory new client wire protocol: the `libs/hbb_common` pin (`fae47e0`) is unchanged, the relay grant is internal loopback IPC ([DEPLOYMENT.md](DEPLOYMENT.md#relay-admission-limits)), and the commercial members extend only the internal API-to-HBBS answer ([API README](../api/README.md#relay-grants)). The client-feature patch merged from `main` touches `libs/hbb_common` at that same pin but does not affect the relay-grant/admission wire contract or require a new client field. Not executed: the real-client matrix (stock + fork, anonymous/authenticated, P2P/relay/fallback, web/WS). |
 | L-A02 | License/login/GUID/ACL independence | **PASS** | `TestACLAuthoritativeUnderProLicense` (a Pro license cannot grant access the ACL denies), `TestPolicyHandlerRelayContext` (an anonymous Free target is still admitted while a Pro license is active, and a Pro operator is admitted), `TestLDAPLoginEntryNotTariffGated` (login entry never gated), `TestDecideAdmissionMatrix`/`TestDecideAdmissionSessionRules` (GUID-keyed admission without license input). GUID independence is structural: the license is evaluated in the API and never in registration or peer-identity paths. |
 | L-A03 | Server-side Free/Pro enforcement and lifecycle | **PASS** | `TestFeatureGatePolicyIsBounded` and `TestGatedRoutesRespectProfile` (each gated feature in the policy table probed through a representative route in the real route tree: rejected on Free, preserved with the profile off, restored by a Pro license; admin console, license management and login entry never gated), `TestFeatureGatePerFeature`, `TestRequireFeature*`, `TestDowngradeKeepsExistingRows` (data kept), `TestACLAuthoritativeUnderProLicense` (ACL kept), `TestLicenseLifecycle`, `TestLicenseRestartRecovery`, `TestLicenseRevocation`, `TestLicenseWatermarkBoundedAndResettable`, `TestStatusReportsOverQuota`, `TestLicenseEndpointsAreAdminOnly`. |
 | L-A04 | Relay quota correctness | **PARTIAL** | Proven: RAII scope counters at N and N+1 with release (`scope_cap_enforced_at_n_and_n_plus_one_and_released`, `scope_cap_rejects_the_second_pair_and_releases_at_relay_end`), the scope-entry bound (`the_scope_entry_bound_refuses_new_scopes_and_recovers`), and two-node aggregate enforcement in harness scenarios 7 (each node relays exactly its 3/2 share, over-share refused per node, aggregate never above the quota) and 8 (HBBS pushes each entry its own share). Not proven: counters are per HBBR process and reset on restart; the documented churn bound is the 30 s grant/parked-leg lifetime plus the scope-map bound; there is no accounting independent of the HBBS partition. |
