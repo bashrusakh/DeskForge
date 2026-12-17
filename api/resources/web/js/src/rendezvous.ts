@@ -2057,8 +2057,6 @@ function createBasePunchHoleResponse(): PunchHoleResponse {
     pk: new Uint8Array(0),
     failure: 0,
     relay_server: "",
-    nat_type: undefined,
-    is_local: undefined,
     other_failure: "",
     feedback: 0,
     is_udp: false,
@@ -2650,8 +2648,6 @@ function createBaseRelayResponse(): RelayResponse {
     socket_addr: new Uint8Array(0),
     uuid: "",
     relay_server: "",
-    id: undefined,
-    pk: undefined,
     refuse_reason: "",
     version: "",
     feedback: 0,
@@ -4263,32 +4259,7 @@ export const IceCandidate: MessageFns<IceCandidate> = {
 };
 
 function createBaseRendezvousMessage(): RendezvousMessage {
-  return {
-    register_peer: undefined,
-    register_peer_response: undefined,
-    punch_hole_request: undefined,
-    punch_hole: undefined,
-    punch_hole_sent: undefined,
-    punch_hole_response: undefined,
-    fetch_local_addr: undefined,
-    local_addr: undefined,
-    configure_update: undefined,
-    register_pk: undefined,
-    register_pk_response: undefined,
-    software_update: undefined,
-    request_relay: undefined,
-    relay_response: undefined,
-    test_nat_request: undefined,
-    test_nat_response: undefined,
-    peer_discovery: undefined,
-    online_request: undefined,
-    online_response: undefined,
-    key_exchange: undefined,
-    hc: undefined,
-    http_proxy_request: undefined,
-    http_proxy_response: undefined,
-    ice_candidate: undefined,
-  };
+  return {};
 }
 
 export const RendezvousMessage: MessageFns<RendezvousMessage> = {
