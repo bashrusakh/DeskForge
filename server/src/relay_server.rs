@@ -1538,7 +1538,10 @@ mod tests {
                 Poll::Ready(Ok(()))
             }
 
-            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            fn poll_shutdown(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
                 Poll::Ready(Ok(()))
             }
         }
@@ -1611,7 +1614,11 @@ mod tests {
             framed.0 = hbb_common::tokio_util::codec::Framed::from_parts(framed.0.into_parts());
             let (mut reader, mut writer) = Box::new(framed).into_halves(true);
             assert_eq!(
-                timeout(1000, reader.next()).await.unwrap().unwrap().unwrap(),
+                timeout(1000, reader.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap(),
                 payload
             );
             let mut received = vec![0; expected.len()];
