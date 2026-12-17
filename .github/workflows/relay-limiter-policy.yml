@@ -1,7 +1,7 @@
-name: Limiter migration policy and saturation
+name: Limiter migration blacklist identity diagnosis
 on:
   push:
-    branches: [chore/501-limiter-policy-validation]
+    branches: [chore/501-blacklist-diagnosis]
 permissions:
   contents: read
 env:
@@ -33,23 +33,17 @@ jobs:
           sudo ip netns add df501
           sudo ip -n df501 link set lo up
           sudo ip -n df501 addr add 192.0.2.1/32 dev lo
-      - name: Verify rate changes blacklist downgrade and repeated aborts
+      - name: Reproduce canonical IPv4 failure and verify exact session address
         run: |
           set -euo pipefail
           sudo ip netns exec df501 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-limiter-policy.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" | tee /tmp/limiter-policy.jsonl
-      - name: Verify real socket saturation and per-session contention
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          sudo ip netns exec df501 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-saturation-validation.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" | tee /tmp/limiter-saturation.jsonl
       - name: Save raw samples
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: limiter-policy-and-saturation
+          name: limiter-blacklist-diagnosis
           path: |
             /tmp/limiter-policy.jsonl
-            /tmp/limiter-saturation.jsonl
           if-no-files-found: warn
       - name: Remove isolated network
         if: always()

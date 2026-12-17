@@ -1,5 +1,6 @@
 """Policy and sustained cancellation checks against exact HBBR release binaries."""
 import struct
+import ipaddress
 from relay_fixture import *
 
 async def command(cmd):
@@ -51,12 +52,30 @@ async def policy(binary,mode):
             elif mode=="blacklist":
                 await asyncio.sleep(2)
                 await sample("initial",8)
+                # Usage keys expose the actual address selected by HBBR for
+                # this session. Do not silently substitute the fixture's IPv4.
+                usage=await command("u")
+                rows=usage.splitlines()
+                assert len(rows)==1,usage
+                ip,port=rows[0].split()[0].rstrip(":").rsplit(":",1)
+                actual=ipaddress.ip_address(ip)
+                assert isinstance(actual,ipaddress.IPv6Address) and actual.ipv4_mapped==ipaddress.ip_address(HOST),usage
+                assert int(port) in {leg.writer.get_extra_info("sockname")[1] for leg in ps[0]},usage
+                print(json.dumps({"test":"blacklist_identity","binary":binary,"configured":HOST,"session_ip":ip,"usage":usage}),flush=True)
                 await command("ba "+HOST)
                 assert await command("b "+HOST)=="true"
                 await asyncio.sleep(3)
-                await sample("blacklisted",2)
+                # Reproduce #516 explicitly on both pinned binaries; this is
+                # NOT a passing canonical IPv4 enforcement test.
+                await sample("canonical_ipv4_known_failure_516",8)
                 await command("br "+HOST)
                 assert await command("b "+HOST)=="false"
+                await command("ba "+ip)
+                assert await command("b "+ip)=="true"
+                await asyncio.sleep(3)
+                await sample("mapped_address_enforced",2)
+                await command("br "+ip)
+                assert await command("b "+ip)=="false"
                 await asyncio.sleep(3)
                 await sample("restored",8)
             else:
@@ -137,7 +156,7 @@ async def main():
     failures=[]
     for rep in range(3):
         for binary in ((base,head) if rep%2==0 else (head,base)):
-            for mode in ("dynamic","blacklist","downgrade","churn"):
+            for mode in ("blacklist",):
                 try:
                     if mode=="churn":await churn(binary,rep)
                     else:await policy(binary,mode)
