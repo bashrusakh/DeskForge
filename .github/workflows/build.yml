@@ -322,7 +322,9 @@ jobs:
           echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: Admin UI browser smoke test
         working-directory: .
-        timeout-minutes: 10
+        # Includes behavioral checks and both base/head visual matrices.
+        # Full required coverage can reach the previous 10-minute limit.
+        timeout-minutes: 15
         run: bash tests/admin_ui_browser.sh
       - name: Upload Admin UI visual comparison
         if: ${{ !cancelled() && steps.visual-base.outputs.enabled == 'true' }}
