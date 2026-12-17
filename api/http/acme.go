@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/acme/autocert"
+	"rustdesk-server/api/global"
 )
 
 const acmeCacheDir = "/app/data/acme"
@@ -40,7 +42,7 @@ func httpsRedirect(domain string) http.Handler {
 	})
 }
 
-func runACME(handler http.Handler, rawDomain string) error {
+func runACME(handler http.Handler, rawDomain string, restart <-chan struct{}) error {
 	domain, err := acmeDomain(rawDomain)
 	if err != nil {
 		return err
@@ -58,6 +60,7 @@ func runACME(handler http.Handler, rawDomain string) error {
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		IdleTimeout:       IdleTimeout,
 		MaxHeaderBytes:    MaxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
 	}
 	tlsServer := &http.Server{
 		Handler:           handler,
@@ -65,6 +68,7 @@ func runACME(handler http.Handler, rawDomain string) error {
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		IdleTimeout:       IdleTimeout,
 		MaxHeaderBytes:    MaxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
 	}
 	tlsServer.TLSConfig.MinVersion = tls.VersionTLS12
 	getCertificate := tlsServer.TLSConfig.GetCertificate
@@ -91,5 +95,10 @@ func runACME(handler http.Handler, rawDomain string) error {
 	go func() { errs <- tlsServer.ServeTLS(secure, "", "") }()
 	defer httpServer.Close()
 	defer tlsServer.Close()
-	return <-errs
+	select {
+	case err := <-errs:
+		return err
+	case <-restart:
+		return drainServers(httpServer, tlsServer)
+	}
 }

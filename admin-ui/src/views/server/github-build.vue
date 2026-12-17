@@ -3,7 +3,6 @@
     <page-header
         :title="T('GithubBuildPageTitle')"
         :subtitle="T('GithubBuildPageHelp')"
-        :eyebrow="T('Server')"
         pulse="warning"
     />
 

@@ -106,7 +106,7 @@
       return
     }
     const current = generation
-    const payload = { ...formData }
+    const payload = { ...formData, credential_format: 'password' }
     loading.value = true
     emits('loading-change', true)
     failed.value = false

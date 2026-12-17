@@ -175,3 +175,11 @@ other = "Cuenta creada correctamente. Vuelve a iniciar sesión."
 [MFATemporarilyBlocked]
 one = "Demasiados intentos de verificación en dos pasos. Inténtalo de nuevo más tarde."
 other = "Demasiados intentos de verificación en dos pasos. Inténtalo de nuevo más tarde."
+
+[OAuthStoredSecretUnreadable]
+one = "No se puede leer el secreto de cliente guardado. Compruebe la clave de cifrado original de la instalación; si el secreto está dañado, introduzca uno nuevo."
+other = "No se puede leer el secreto de cliente guardado. Compruebe la clave de cifrado original de la instalación; si el secreto está dañado, introduzca uno nuevo."
+
+[OAuthInstallationKeyMissing]
+one = "Falta la clave de cifrado de la instalación. Restaure la clave original antes de guardar."
+other = "Falta la clave de cifrado de la instalación. Restaure la clave original antes de guardar."

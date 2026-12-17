@@ -1,6 +1,7 @@
 package router
 
 import (
+	"log/slog"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -133,8 +133,7 @@ func TestGatedRoutesRespectProfile(t *testing.T) {
 	})
 
 	logBuf := &strings.Builder{}
-	logger := logrus.New()
-	logger.SetOutput(logBuf)
+	logger := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	global.Config = config.Config{Lang: "en"}
 	global.Config.App.WebClient = 1
 	global.Config.Gin.ResourcesPath = t.TempDir()

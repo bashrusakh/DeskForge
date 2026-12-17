@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/model"
@@ -154,66 +153,6 @@ func TestPeerAssignmentQuotaSerialized(t *testing.T) {
 	used, err := env.svc.QuotaUsage(model.LicenseQuotaManagedDevices)
 	if err != nil || used != 2 {
 		t.Fatalf("managed devices = %d (err %v), want the 2-device limit", used, err)
-	}
-}
-
-// The address-book sync counts the quota before opening its write transaction:
-// with a one-connection pool, counting through the global pool inside the
-// transaction deadlocks.
-func TestAddressBookSyncDoesNotDeadlockOnSingleConnection(t *testing.T) {
-	env := newQuotaTestEnv(t)
-	env.proLicense(t, nil, map[string]uint64{model.LicenseQuotaAddressBookEntries: 5})
-	if err := env.db.Create(&model.Peer{Id: "peer-1", Os: "Linux", Username: "u", Hostname: "h"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := env.db.Create(&model.AddressBook{Id: "existing", UserId: 1}).Error; err != nil {
-		t.Fatal(err)
-	}
-	entries := []*model.AddressBook{
-		{Id: "existing", Alias: "renamed"},
-		{Id: "peer-1"}, // new entry: the peer lookup also runs inside the transaction
-		{Id: "peer-new", Platform: "Linux", Username: "u", Hostname: "h"},
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- AllService.AddressBookService.UpdateAddressBook(entries, 1) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("UpdateAddressBook deadlocked with a single database connection")
-	}
-
-	var count int64
-	if err := env.db.Model(&model.AddressBook{}).Where("user_id = ?", 1).Count(&count).Error; err != nil {
-		t.Fatal(err)
-	}
-	if count != 3 {
-		t.Fatalf("synced entries = %d, want 3", count)
-	}
-}
-
-// A batch sync over the quota is rejected as a whole, never truncated.
-func TestAddressBookSyncRejectsWholeBatchOverQuota(t *testing.T) {
-	env := newQuotaTestEnv(t)
-	env.proLicense(t, nil, map[string]uint64{model.LicenseQuotaAddressBookEntries: 2})
-
-	entries := []*model.AddressBook{
-		{Id: "a", Platform: "Linux", Username: "u", Hostname: "h"},
-		{Id: "b", Platform: "Linux", Username: "u", Hostname: "h"},
-		{Id: "c", Platform: "Linux", Username: "u", Hostname: "h"},
-	}
-	if err := AllService.AddressBookService.UpdateAddressBook(entries, 1); !IsEntitlementError(err) {
-		t.Fatalf("over-quota batch sync error = %v, want a quota rejection", err)
-	}
-	var count int64
-	if err := env.db.Model(&model.AddressBook{}).Count(&count).Error; err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("rejected batch wrote %d rows", count)
 	}
 }
 

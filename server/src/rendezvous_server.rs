@@ -7,6 +7,7 @@ use crate::command_line::{
 use crate::common::*;
 use crate::database::{PeerLifecycleOutcome, PeerRecord};
 use crate::peer::*;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hbb_common::{
     allow_err, bail,
     bytes::{Bytes, BytesMut},
@@ -55,18 +56,52 @@ use std::{
     sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock},
     time::Instant,
 };
+use tokio_tungstenite::tungstenite;
 
 #[derive(Clone, Debug)]
 enum Data {
     Msg(Box<RendezvousMessage>, SocketAddr),
     RelayServers0(String),
-    RelayServers(RelayServers),
+    RelayServers(Arc<RelayServers>, RelayServers),
 }
 
 /// Freshness window of an in-memory registration. The API derives device
 /// presence from the same window: keep `PeerPresenceWindowSeconds` in
 /// `api/model/peer.go` equal to it.
 const REG_TIMEOUT: i32 = 30_000;
+// Match the upstream HBBS default and ceiling. The limit covers wire payload,
+// including encryption overhead, not the TCP or WebSocket frame header.
+const DEFAULT_MAX_MESSAGE_KB: usize = 64;
+const MAX_MESSAGE_KB_CAP: usize = 64 << 10;
+
+fn parse_max_message_kb(value: &str) -> ResultType<usize> {
+    match value.parse::<usize>() {
+        Ok(kb) if (1..=MAX_MESSAGE_KB_CAP).contains(&kb) => Ok(kb << 10),
+        _ => bail!("MAX_MESSAGE_KB must be an integer in 1..={MAX_MESSAGE_KB_CAP}"),
+    }
+}
+
+fn control_codec(max_message: usize) -> BytesCodec {
+    let mut codec = BytesCodec::new();
+    codec.set_max_packet_length(max_message);
+    codec
+}
+
+fn control_websocket_config(max_message: usize) -> tungstenite::protocol::WebSocketConfig {
+    tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(max_message))
+        .max_frame_size(Some(max_message.min(16 << 20)))
+        .read_buffer_size(8 * 1024)
+        .write_buffer_size(8 * 1024)
+}
+
+// Upper bound on UDP RegisterPk registrations in flight at once. Registrations
+// are short and mostly wait on SQLite, whose pool defaults to one connection
+// (MAX_DATABASE_CONNECTIONS), so a larger in-flight set only queues: 64 leaves
+// headroom for bursts while the IP limiter (30 registrations/min per IP) and
+// the database stay the real throughput limits. Over the bound the client is
+// answered immediately with TOO_FREQUENT instead of another queued task.
+const DEFAULT_MAX_CONCURRENT_REGISTRATIONS: usize = 64;
 type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
 type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
 struct SafeWsSink {
@@ -97,7 +132,7 @@ impl Sink {
                     }
                     match timeout(
                         SEND_TIMEOUT_MS,
-                        s.sink.send(tungstenite::Message::Binary(bytes)),
+                        s.sink.send(tungstenite::Message::Binary(bytes.into())),
                     )
                     .await
                     {
@@ -218,7 +253,6 @@ const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 512;
 // Rendezvous control messages are small (a few KB at most, e.g. a punch
 // request carrying a login token); bulk session data never passes through
 // hbbs, so 1 MiB is far above anything a client legitimately sends.
-const DEFAULT_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
 // The consumer loop and every connection task feed this queue. Each entry is
 // one small protobuf control message plus its destination address, so the
@@ -245,7 +279,6 @@ lazy_static::lazy_static! {
     static ref PUNCH_GATE: PunchGate = PunchGate::new(MAX_CONCURRENT_PUNCH_TASKS);
 }
 
-static MAX_MESSAGE_BYTES: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_MESSAGE_BYTES);
 static DATA_DROPS: DropCounter = DropCounter::new("rendezvous control message (queue full)");
 static PUNCH_DROPS: DropCounter = DropCounter::new("punch-hole lookup (task cap)");
 static ADMISSION_REJECTIONS: DropCounter = DropCounter::new("admission rejection");
@@ -463,10 +496,6 @@ impl PunchGate {
     }
 }
 
-fn max_message_bytes() -> usize {
-    MAX_MESSAGE_BYTES.load(Ordering::Relaxed)
-}
-
 /// Resolve a forwarded client IP only when the TCP peer is a configured
 /// trusted proxy. Remote peers always keep their real socket address.
 fn forwarded_client_ip(peer_ip: IpAddr, headers: &tungstenite::http::HeaderMap) -> Option<IpAddr> {
@@ -493,11 +522,9 @@ where
     // Both bounds, not just the message one: `max_frame_size` refuses an
     // oversized frame on its header, before any of it is buffered, while
     // `max_message_size` bounds reassembly across a fragmented message.
-    let config = tungstenite::protocol::WebSocketConfig {
-        max_message_size: Some(max_message_bytes),
-        max_frame_size: Some(max_message_bytes),
-        ..Default::default()
-    };
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(max_message_bytes))
+        .max_frame_size(Some(max_message_bytes));
     match timeout(
         timeout_ms,
         tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)),
@@ -566,9 +593,6 @@ fn configure_limits() {
     *HBBS_TRUSTED_PROXIES
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = trusted_proxies;
-    let max_message_bytes = hbbs_env_usize("HBBS_MAX_MESSAGE_BYTES", DEFAULT_MAX_MESSAGE_BYTES);
-    log::info!("HBBS_MAX_MESSAGE_BYTES: {}", max_message_bytes);
-    MAX_MESSAGE_BYTES.store(max_message_bytes, Ordering::Relaxed);
     let max_tracked_ips = hbbs_env_usize("HBBS_MAX_TRACKED_IPS", DEFAULT_MAX_TRACKED_IPS);
     log::info!("HBBS_MAX_TRACKED_IPS: {}", max_tracked_ips);
     set_max_tracked_ips(max_tracked_ips);
@@ -739,6 +763,28 @@ fn punch_not_permitted() -> RendezvousMessage {
     msg_out
 }
 
+// A saved relay-servers policy overrides the env/CLI baseline; malformed
+// command arguments fail closed instead of silently falling back. Host
+// formatting and resolution stay delegated to get_servers, matching the Go
+// validator and preserving legacy hostname behavior.
+fn resolve_startup_relay_servers(
+    baseline: &str,
+    commands: &[String],
+) -> ResultType<(String, Vec<String>)> {
+    let parsed = crate::startup::validate_id_commands(commands)?;
+    let mut saved: Option<&str> = None;
+    for (cmd, arg) in parsed {
+        if matches!(cmd, "relay-servers" | "rs") {
+            saved = Some(arg);
+        }
+    }
+    let configured = saved.unwrap_or(baseline);
+    Ok((
+        configured.to_owned(),
+        get_servers(configured, "relay-servers"),
+    ))
+}
+
 #[derive(Clone)]
 struct Inner {
     serial: i32,
@@ -759,10 +805,15 @@ pub struct RendezvousServer {
     tx: Sender,
     relay_servers: Arc<RelayServers>,
     relay_servers0: Arc<RelayServers>,
+    relay_servers_configured: String,
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
     ws_map: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
     policy: Arc<dyn RegistrationPolicy>,
+    // Registration work allowed at once, across UDP, TCP and WS; see
+    // handle_register_pk.
+    registration_slots: Arc<Semaphore>,
+    max_message: usize,
 }
 
 enum LoopFailure {
@@ -776,6 +827,19 @@ impl RendezvousServer {
     #[tokio::main(flavor = "multi_thread")]
     pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
         init_start_time();
+        // Load and validate the managed snapshot before creating state or
+        // opening listeners. Saved relay-server policy overrides the env/CLI
+        // baseline (-r -> RELAY-SERVERS).
+        let startup_commands = crate::startup::load_commands()?;
+        let max_message = parse_max_message_kb(&get_arg_or(
+            "max-message-kb",
+            DEFAULT_MAX_MESSAGE_KB.to_string(),
+        ))?;
+        log::info!("MAX_MESSAGE_KB={}", max_message >> 10);
+        let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
+            &get_arg("relay-servers"),
+            startup_commands.as_deref().unwrap_or(&[]),
+        )?;
         let (key, sk) = Self::get_server_sk(key)?;
         let nat_port = port - 1;
         let ws_port = port + 2;
@@ -812,6 +876,7 @@ impl RendezvousServer {
             tx: tx.clone(),
             relay_servers: Default::default(),
             relay_servers0: Default::default(),
+            relay_servers_configured: String::new(),
             rendezvous_servers: Arc::new(rendezvous_servers),
             inner: Arc::new(Inner {
                 serial,
@@ -825,14 +890,14 @@ impl RendezvousServer {
             }),
             ws_map: Arc::new(Mutex::new(HashMap::new())),
             policy: Arc::new(TcpRegistrationPolicy::from_env()),
+            registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+            max_message,
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
         std::env::set_var("PORT_FOR_API", port.to_string());
-        rs.parse_relay_servers(&get_arg("relay-servers"));
-        let mut listener = create_tcp_listener(port).await?;
-        let mut listener2 = create_tcp_listener(nat_port).await?;
-        let mut listener3 = create_tcp_listener(ws_port).await?;
+        rs.relay_servers_configured = configured_relay_servers;
+        rs.set_relay_servers(startup_relay_servers);
         let test_addr = std::env::var("TEST_HBBS").unwrap_or_default();
         if std::env::var("ALWAYS_USE_RELAY")
             .unwrap_or_default()
@@ -841,14 +906,6 @@ impl RendezvousServer {
         {
             ALWAYS_USE_RELAY.store(true, Ordering::SeqCst);
         }
-        log::info!(
-            "ALWAYS_USE_RELAY={}",
-            if ALWAYS_USE_RELAY.load(Ordering::SeqCst) {
-                "Y"
-            } else {
-                "N"
-            }
-        );
 
         let must_login = get_arg("must-login");
         log::debug!("must_login={}", must_login);
@@ -862,6 +919,29 @@ impl RendezvousServer {
             MUST_LOGIN.store(true, Ordering::SeqCst);
         }
 
+        // Restore durable settings before opening any public listener.
+        // Relay-server policy was already resolved against the env/CLI baseline.
+        if let Some(commands) = &startup_commands {
+            for command in commands {
+                let (cmd, arg) = crate::startup::validate_id_command(command)?;
+                match cmd {
+                    "relay-servers" | "rs" => {}
+                    "always-use-relay" | "aur" | "must-login" | "ml" => {
+                        rs.check_cmd(format!("{cmd} {arg}").as_bytes()).await;
+                    }
+                    _ => bail!("invalid ID server startup policy"),
+                }
+            }
+        }
+
+        log::info!(
+            "ALWAYS_USE_RELAY={}",
+            if ALWAYS_USE_RELAY.load(Ordering::SeqCst) {
+                "Y"
+            } else {
+                "N"
+            }
+        );
         log::info!(
             "MUST_LOGIN={}",
             if MUST_LOGIN.load(Ordering::SeqCst) {
@@ -879,6 +959,9 @@ impl RendezvousServer {
                 sweep_ip_tracking().await;
             }
         });
+        let mut listener = create_tcp_listener(port).await?;
+        let mut listener2 = create_tcp_listener(nat_port).await?;
+        let mut listener3 = create_tcp_listener(ws_port).await?;
         if test_addr.to_lowercase() != "no" {
             let test_addr = if test_addr.is_empty() {
                 listener.local_addr()?
@@ -966,7 +1049,11 @@ impl RendezvousServer {
                     match data {
                         Data::Msg(msg, addr) => { allow_err!(socket.send(msg.as_ref(), addr).await); }
                         Data::RelayServers0(rs) => { self.parse_relay_servers(&rs); }
-                        Data::RelayServers(rs) => { self.relay_servers = Arc::new(rs); }
+                        Data::RelayServers(configured, rs) => {
+                            if Arc::ptr_eq(&configured, &self.relay_servers0) {
+                                self.relay_servers = Arc::new(rs);
+                            }
+                        }
                     }
                 }
                 res = socket.next() => {
@@ -1059,25 +1146,13 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
-                    let response = self.handle_register_pk(rk, addr, false).await;
-                    match response {
-                        Err(err) => {
-                            let mut msg_out = RendezvousMessage::new();
-                            msg_out.set_register_pk_response(RegisterPkResponse {
-                                result: err.into(),
-                                ..Default::default()
-                            });
-                            socket.send(&msg_out, addr).await?;
-                        }
-                        Ok(res) => {
-                            let mut msg_out = RendezvousMessage::new();
-                            msg_out.set_register_pk_response(RegisterPkResponse {
-                                result: res.into(),
-                                ..Default::default()
-                            });
-                            socket.send(&msg_out, addr).await?;
-                        }
-                    }
+                    // A registration may wait on SQLite. Its IP rate limit is
+                    // in-memory, so it runs before any task exists, and the
+                    // task itself is bounded; an immediate rejection is sent
+                    // directly on this socket while an accepted registration
+                    // answers through the channel, so one slow device cannot
+                    // stall every other device and rejections cannot pile up.
+                    self.handle_udp_register_pk(rk, addr, socket).await?;
                 }
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     if self.pm.is_in_memory(&ph.id).await {
@@ -1333,8 +1408,14 @@ impl RendezvousServer {
                         match self.get_pk(&rr.version, id).await {
                             Ok(pk) => rr.set_pk(pk),
                             Err(err) => {
+                                // Answer the initiator instead of closing the
+                                // connection: the client bails with refuse_reason,
+                                // while a close only costs retries and a timeout.
+                                // Keep pk unset so success and refusal fields
+                                // never mix.
                                 log::error!("Failed to sign peer key: {err}");
-                                return false;
+                                rr.refuse_reason =
+                                    String::from("server database error, please retry");
                             }
                         }
                     }
@@ -1373,7 +1454,9 @@ impl RendezvousServer {
                     Self::send_to_sink(sink, msg_out).await;
                 }
                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
-                    let response = self.handle_register_pk(rk, addr, ws).await;
+                    // TCP/WS have no pre-acquired slot: handle_register_pk
+                    // takes one itself, or answers TOO_FREQUENT at once.
+                    let response = self.handle_register_pk(rk, addr, ws, None).await;
                     match response {
                         Err(err) => {
                             let mut msg_out = RendezvousMessage::new();
@@ -1430,7 +1513,7 @@ impl RendezvousServer {
                     return true;
                 }
                 Some(rendezvous_message::Union::OnlineRequest(or)) => {
-                    let mut states = self.peers_online_state(or.peers).await;
+                    let states = self.peers_online_state(or.peers).await;
                     let mut msg_out = RendezvousMessage::new();
                     msg_out.set_online_response(OnlineResponse {
                         states: states.into(),
@@ -1459,7 +1542,138 @@ impl RendezvousServer {
         states
     }
 
+    /// Handle one UDP RegisterPk without letting registrations pile up.
+    ///
+    /// The in-memory IP rate limit runs here, before any task exists, and a
+    /// task is only spawned while a registration slot is free: at the limit
+    /// the client is answered immediately instead of another task being
+    /// queued. Immediate rejections are sent directly on `socket`; only an
+    /// accepted registration answers through `tx`, exactly once, and the
+    /// permits bound those to the configured registration limit.
+    async fn handle_udp_register_pk(
+        &mut self,
+        rk: RegisterPk,
+        addr: SocketAddr,
+        socket: &mut FramedSocket,
+    ) -> ResultType<()> {
+        if !self.check_register_pk_ip(&rk, addr).await {
+            Self::send_register_pk_response_udp(socket, addr, TOO_FREQUENT).await?;
+            return Ok(());
+        }
+        let permit = match self.registration_slots.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                // Overload is transient like the IP rate limit above, so it
+                // reports TOO_FREQUENT: SERVER_ERROR is reserved for database
+                // failures, where the persisted state may be uncertain.
+                Self::send_register_pk_response_udp(socket, addr, TOO_FREQUENT).await?;
+                return Ok(());
+            }
+        };
+        let mut me = self.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            // The permit is held for the whole registration, including its
+            // database wait, and released when the task ends.
+            let response = match me.handle_register_pk(rk, addr, false, Some(permit)).await {
+                Ok(res) => res,
+                Err(err) => err,
+            };
+            Self::send_register_pk_response(&tx, addr, response).await;
+        });
+        Ok(())
+    }
+
+    fn register_pk_response_msg(result: register_pk_response::Result) -> RendezvousMessage {
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_register_pk_response(RegisterPkResponse {
+            result: result.into(),
+            ..Default::default()
+        });
+        msg_out
+    }
+
+    async fn send_register_pk_response(
+        tx: &Sender,
+        addr: SocketAddr,
+        result: register_pk_response::Result,
+    ) {
+        // The response queue is bounded: wait for space instead of dropping
+        // the one answer this registration owes its client.
+        let _ = tx
+            .send(Data::Msg(
+                Self::register_pk_response_msg(result).into(),
+                addr,
+            ))
+            .await;
+    }
+
+    /// Answer a rejection directly on the UDP socket.
+    ///
+    /// A rejection carries no registration state and does not need the
+    /// response queue: queueing it would let sustained overload grow the
+    /// unbounded channel with messages that never required a registration.
+    async fn send_register_pk_response_udp(
+        socket: &mut FramedSocket,
+        addr: SocketAddr,
+        result: register_pk_response::Result,
+    ) -> ResultType<()> {
+        socket
+            .send(&Self::register_pk_response_msg(result), addr)
+            .await
+    }
+
+    /// Run the IP rate limit for one RegisterPk exactly once.
+    ///
+    /// Requests the registration body rejects first (empty uuid/pk, short id)
+    /// never touched the limiter, so they still do not: the counter semantics
+    /// are unchanged.
+    async fn check_register_pk_ip(&self, rk: &RegisterPk, addr: SocketAddr) -> bool {
+        if rk.uuid.is_empty() || rk.pk.is_empty() || rk.id.len() < 6 {
+            return true;
+        }
+        self.check_ip_blocker(&addr.ip().to_string(), &rk.id).await
+    }
+
+    /// Handle one RegisterPk on a connection path.
+    ///
+    /// `permit` is a registration slot the caller already acquired after
+    /// applying the IP rate limit (the UDP loop). TCP/WS pass None: the IP
+    /// rate limit runs here exactly once, then a slot is try-acquired without
+    /// waiting, so at the limit the request is answered immediately instead of
+    /// being queued. The slot is held for the whole registration, including
+    /// its database wait.
     async fn handle_register_pk(
+        &mut self,
+        rk: RegisterPk,
+        addr: SocketAddr,
+        ws: bool,
+        permit: Option<OwnedSemaphorePermit>,
+    ) -> Result<register_pk_response::Result, register_pk_response::Result> {
+        let _permit = match permit {
+            Some(permit) => permit,
+            None => {
+                if !self.check_register_pk_ip(&rk, addr).await {
+                    return Err(TOO_FREQUENT);
+                }
+                match self.registration_slots.clone().try_acquire_owned() {
+                    Ok(permit) => permit,
+                    Err(_) => {
+                        // Overload is transient like the IP rate limit, so it
+                        // reports TOO_FREQUENT: SERVER_ERROR is reserved for
+                        // database failures, where the persisted state may be
+                        // uncertain.
+                        return Err(TOO_FREQUENT);
+                    }
+                }
+            }
+        };
+        self.register_pk(rk, addr, ws).await
+    }
+
+    /// The registration body, after the IP rate limit has been applied by the
+    /// caller (the UDP loop, or `handle_register_pk` for TCP/WS and tests).
+    async fn register_pk(
         &mut self,
         rk: RegisterPk,
         addr: SocketAddr,
@@ -1488,7 +1702,12 @@ impl RendezvousServer {
             return Err(INVALID_ID_FORMAT);
         }
         let id = rk.id;
-        self.check_register_id(&id, &ip, UUID_MISMATCH).await?;
+        // The IP rate limit already ran in `handle_register_pk`; only the id
+        // length contract is left here (the rename flow above applies the
+        // limiter itself because the wrapper skips empty-pk requests).
+        if id.len() < 6 {
+            return Err(UUID_MISMATCH);
+        }
         // Keep the entry alive while this registration is in flight: eviction
         // must never drop a peer that is about to be registered.
         let _pin = self.pm.pin_registration(&id);
@@ -1681,14 +1900,22 @@ impl RendezvousServer {
             &addr
         );
         let mut msg_out = RendezvousMessage::new();
-        let mut p = PunchHoleResponse {
-            socket_addr: AddrMangle::encode(addr).into(),
-            pk: self.get_pk(&phs.version, phs.id).await?,
-            relay_server: phs.relay_server.clone(),
-            ..Default::default()
-        };
-        if let Ok(t) = phs.nat_type.enum_value() {
-            p.set_nat_type(t);
+        let mut p = PunchHoleResponse::default();
+        match self.get_pk(&phs.version, phs.id).await {
+            Ok(pk) => {
+                p.socket_addr = AddrMangle::encode(addr).into();
+                p.relay_server = phs.relay_server.clone();
+                p.pk = pk;
+                if let Ok(t) = phs.nat_type.enum_value() {
+                    p.set_nat_type(t);
+                }
+            }
+            Err(err) => {
+                log::error!("Failed to load peer key for punch hole response: {}", err);
+                // The client reads other_failure only when socket_addr is
+                // empty, so an error response must not carry success fields.
+                p.other_failure = String::from("Server database error, please retry!");
+            }
         }
         msg_out.set_punch_hole_response(p);
         if let Some(socket) = socket {
@@ -1732,13 +1959,19 @@ impl RendezvousServer {
             &addr
         );
         let mut msg_out = RendezvousMessage::new();
-        let mut p = PunchHoleResponse {
-            socket_addr: la.local_addr.clone(),
-            pk: self.get_pk(&la.version, la.id).await?,
-            relay_server: la.relay_server,
-            ..Default::default()
-        };
-        p.set_is_local(true);
+        let mut p = PunchHoleResponse::default();
+        match self.get_pk(&la.version, la.id).await {
+            Ok(pk) => {
+                p.socket_addr = la.local_addr.clone();
+                p.relay_server = la.relay_server;
+                p.pk = pk;
+                p.set_is_local(true);
+            }
+            Err(err) => {
+                log::error!("Failed to load peer key for local addr response: {}", err);
+                p.other_failure = String::from("Server database error, please retry!");
+            }
+        }
         msg_out.set_punch_hole_response(p);
         if let Some(socket) = socket {
             socket.send(&msg_out, addr_a).await?;
@@ -1934,7 +2167,7 @@ impl RendezvousServer {
         stream: &mut FramedStream,
         peers: Vec<String>,
     ) -> ResultType<()> {
-        let mut states = self.peers_online_state(peers).await;
+        let states = self.peers_online_state(peers).await;
 
         let mut msg_out = RendezvousMessage::new();
         msg_out.set_online_response(OnlineResponse {
@@ -2056,14 +2289,18 @@ impl RendezvousServer {
         ip_blocker_allow(&mut lock, ip, id, Instant::now(), max_tracked_ips())
     }
 
-    fn parse_relay_servers(&mut self, relay_servers: &str) {
-        let rs = get_servers(relay_servers, "relay-servers");
-        self.relay_servers0 = Arc::new(rs);
+    fn set_relay_servers(&mut self, relay_servers: Vec<String>) {
+        self.relay_servers0 = Arc::new(relay_servers);
         self.relay_servers = self.relay_servers0.clone();
     }
 
     fn get_relay_server(&self, pa: IpAddr, pb: IpAddr) -> String {
         self.select_relay_server(pa, pb).server
+    }
+
+    fn parse_relay_servers(&mut self, relay_servers: &str) {
+        self.relay_servers_configured = relay_servers.to_owned();
+        self.set_relay_servers(get_servers(relay_servers, "relay-servers"));
     }
 
     /// Select one reachable relay for an attempt and attribute it to its
@@ -2241,8 +2478,9 @@ impl RendezvousServer {
         match command {
             IdCommand::Help => {
                 res = format!(
-                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                     "relay-servers(rs) <separated by ,>",
+                    "relay-config(rsc)",
                     "reload-geo(rg)",
                     "ip-blocker(ib) [<ip>|<number>] [-]",
                     "ip-changes(ic) [<id>|<number>] [-]",
@@ -2257,12 +2495,33 @@ impl RendezvousServer {
                 )
             }
             IdCommand::RelayServers(Some(rs)) => {
-                self.send_data(Data::RelayServers0(rs.to_owned())).await;
+                if std::env::var("DESKFORGE_DOMAIN")
+                    .unwrap_or_default()
+                    .is_empty()
+                {
+                    self.send_data(Data::RelayServers0(rs.to_owned())).await;
+                } else {
+                    res = "Relay configuration is managed by standalone deployment".to_owned();
+                }
             }
             IdCommand::RelayServers(None) => {
                 for ip in self.relay_servers.iter() {
                     let _ = writeln!(res, "{ip}");
                 }
+            }
+            IdCommand::RelayConfig => {
+                let servers: Vec<&str> = self
+                    .relay_servers_configured
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                res = serde_json::json!({
+                    "servers": servers,
+                    "locked": !std::env::var("DESKFORGE_DOMAIN")
+                        .unwrap_or_default()
+                        .is_empty()
+                })
+                .to_string();
             }
             IdCommand::IpBlocker(command) => {
                 let mut lock = IP_BLOCKER.lock().await;
@@ -2631,7 +2890,7 @@ impl RendezvousServer {
             }
         };
         let mut stream = FramedStream::from(stream, addr);
-        stream.set_max_packet_length(max_message_bytes());
+        stream.codec_mut().set_max_packet_length(self.max_message);
         stream.set_send_timeout(SEND_TIMEOUT_MS);
         tokio::spawn(async move {
             let _admission = ConnectionAdmission {
@@ -2724,9 +2983,9 @@ impl RendezvousServer {
             let ws_stream = match accept_ws_upgrade(
                 stream,
                 callback,
-                WS_UPGRADE_TIMEOUT_MS,
+                crate::common::WS_HANDSHAKE_TIMEOUT_MS,
                 upgrade_addr,
-                max_message_bytes(),
+                self.max_message,
             )
             .await?
             {
@@ -2777,11 +3036,7 @@ impl RendezvousServer {
             }
         } else {
             let _admission = admission_guards;
-            let mut framed = Framed::new(stream, BytesCodec::new());
-            framed
-                .codec_mut()
-                .set_max_packet_length(max_message_bytes());
-            let (a, mut b) = framed.split();
+            let (a, mut b) = Framed::new(stream, control_codec(self.max_message)).split();
             sink = Some(Sink::Tss(SafeTcpStreamSink {
                 sink: a,
                 encrypt: None,
@@ -2830,6 +3085,14 @@ impl RendezvousServer {
         Ok(())
     }
 
+    /// Sign the peer's public key for a protocol response.
+    ///
+    /// An empty result is not an error. Upstream hbbs answers unsigned and the
+    /// client still connects without a confirmed peer identity when the client
+    /// version is empty, the server has no secret key, the peer is unknown or
+    /// the peer has no registered pk. Errors are reserved for a real failure
+    /// (database read, protobuf or signing), which the callers report instead
+    /// of connecting.
     #[inline]
     async fn get_pk(&mut self, version: &str, id: String) -> ResultType<Bytes> {
         let Some(sk) = self.inner.sk.as_ref().filter(|_| !version.is_empty()) else {
@@ -2842,6 +3105,9 @@ impl RendezvousServer {
             return Ok(Bytes::new());
         };
         let pk = peer.read().await.pk.clone();
+        if pk.is_empty() {
+            return Ok(Bytes::new());
+        }
         let message = hbb_common::rendezvous_proto::IdPk {
             id,
             pk,
@@ -2855,13 +3121,17 @@ impl RendezvousServer {
     fn get_server_sk(key: &str) -> ResultType<(String, Option<sign::SecretKey>)> {
         let mut out_sk = None;
         let mut key = key.to_owned();
-        if let Ok(sk) = base64::decode(&key) {
+        let mut resolved = false;
+        if let Ok(sk) = decode_key_b64(&key) {
             if sk.len() == sign::SECRETKEYBYTES {
                 log::info!("The key is a crypto private key");
-                key = base64::encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
+                key = STANDARD.encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
                 let mut tmp = [0u8; sign::SECRETKEYBYTES];
                 tmp[..].copy_from_slice(&sk);
                 out_sk = Some(sign::SecretKey::from_bytes_exact(tmp));
+                resolved = true;
+            } else if sk.len() == sign::PUBLICKEYBYTES {
+                resolved = true;
             }
         }
 
@@ -2870,11 +3140,17 @@ impl RendezvousServer {
             out_sk = sk;
             if !key.is_empty() {
                 key = pk;
+                resolved = true;
             }
         }
 
         if !key.is_empty() {
-            log::info!("Key: {}", key);
+            if resolved {
+                log::info!("Key: {}", key);
+            } else {
+                // Never log unverified input: it may be a private key.
+                log::info!("The key is neither a valid public nor private key");
+            }
         }
         Ok((key, out_sk))
     }
@@ -3119,7 +3395,7 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     log::debug!("check_relay_servers");
     let rs = std::mem::take(&mut *rs.lock().await);
     if !rs.is_empty() {
-        if let Err(err) = tx.send(Data::RelayServers(rs)).await {
+        if let Err(err) = tx.send(Data::RelayServers(rs0, rs)).await {
             log::debug!("relay server update dropped: {}", err);
         }
     }
@@ -3202,21 +3478,6 @@ fn validate_register_pk(rk: &RegisterPk) -> Result<(), register_pk_response::Res
     }
     Ok(())
 }
-
-#[inline]
-async fn send_rk_res(
-    socket: &mut FramedSocket,
-    addr: SocketAddr,
-    res: register_pk_response::Result,
-) -> ResultType<()> {
-    let mut msg_out = RendezvousMessage::new();
-    msg_out.set_register_pk_response(RegisterPkResponse {
-        result: res.into(),
-        ..Default::default()
-    });
-    socket.send(&msg_out, addr).await
-}
-
 async fn create_udp_listener(port: i32, rmem: usize) -> ResultType<FramedSocket> {
     let addr = SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port as _);
     if let Ok(s) = FramedSocket::new_reuse(&addr, true, rmem).await {
@@ -3352,6 +3613,9 @@ mod tests {
                 }),
                 ws_map: Arc::new(Mutex::new(HashMap::new())),
                 policy,
+                registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+                max_message: DEFAULT_MAX_MESSAGE_KB << 10,
+                relay_servers_configured: String::new(),
             },
             _serial: serial,
         }
@@ -3396,7 +3660,7 @@ mod tests {
         addr: SocketAddr,
         rk: RegisterPk,
     ) -> register_pk_response::Result {
-        match server.handle_register_pk(rk, addr, false).await {
+        match server.handle_register_pk(rk, addr, false, None).await {
             Ok(res) | Err(res) => res,
         }
     }
@@ -6545,7 +6809,7 @@ mod tests {
         let mut server = server.await.unwrap();
         // A message at the cap arrives.
         client
-            .send(tungstenite::Message::Binary(vec![7u8; cap]))
+            .send(tungstenite::Message::Binary(vec![7u8; cap].into()))
             .await
             .unwrap();
         match server.next().await.unwrap().unwrap() {
@@ -6554,7 +6818,7 @@ mod tests {
         }
         // One byte over is refused instead of being buffered.
         let _ = client
-            .send(tungstenite::Message::Binary(vec![7u8; cap + 1]))
+            .send(tungstenite::Message::Binary(vec![7u8; cap + 1].into()))
             .await;
         let err = server.next().await.unwrap().unwrap_err();
         assert!(

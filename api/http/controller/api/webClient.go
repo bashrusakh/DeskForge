@@ -44,8 +44,8 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 
 // SharedPeer peer
 // @Tags WEBCLIENT
-// @Summary peer
-// @Description peer
+// @Summary Exchange a web-client share token
+// @Description Exchanges a valid share token for server settings and the original peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password) after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.
 // @Accept  json
 // @Produce  json
 // @Success 200 {object} response.Response
@@ -76,7 +76,11 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		return
 	}
 	pp := &api.WebClientPeerPayload{}
-	pp.FromShareRecord(sr)
+	if err := pp.FromShareRecord(sr); err != nil {
+		response.Fail(c, 101, "failed to load share credentials")
+		return
+	}
+	c.Header("Cache-Control", "no-store")
 	pp.Info.Username = ab.Username
 	pp.Info.Hostname = ab.Hostname
 	response.Success(c, gin.H{
@@ -84,24 +88,4 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		"key":       global.Config.Rustdesk.Key,
 		"peer":      pp,
 	})
-}
-
-// ServerConfigV2 returns the authenticated web-client server settings.
-// @Tags WEBCLIENT_V2
-// @Summary Get web-client server configuration v2
-// @Description Returns the ID server and public key for the authenticated web-client request.
-// @Accept  json
-// @Produce  json
-// @Success 200 {object} response.Response
-// @Failure 500 {object} response.Response
-// @Router /server-config-v2 [post]
-// @Security BearerAuth
-func (i *WebClient) ServerConfigV2(c *gin.Context) {
-	response.Success(
-		c,
-		gin.H{
-			"id_server": global.Config.Rustdesk.IdServer,
-			"key":       global.Config.Rustdesk.Key,
-		},
-	)
 }

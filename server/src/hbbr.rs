@@ -2,6 +2,7 @@ use clap::{Arg, Command};
 pub mod command_line;
 mod common;
 mod relay_server;
+mod startup;
 use flexi_logger::*;
 use hbb_common::{config::RELAY_PORT, ResultType};
 use relay_server::*;

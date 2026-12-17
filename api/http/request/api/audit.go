@@ -1,4 +1,4 @@
-﻿package api
+package api
 
 import (
 	"encoding/json"
@@ -139,7 +139,7 @@ func (a *AuditFileForm) ToAuditFile() *model.AuditFile {
 	fi := &AuditFileInfo{}
 	err := json.Unmarshal([]byte(a.Info), fi)
 	if err != nil {
-		global.Logger.Warn("ToAuditFile", err)
+		global.Logger.Warn("ToAuditFile", "error", err)
 	}
 
 	return &model.AuditFile{

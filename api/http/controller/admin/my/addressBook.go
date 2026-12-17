@@ -166,7 +166,7 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.AddressBookService.UpdateAll(t)
+	err := service.AllService.AddressBookService.UpdateOwned(t, u.Id)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -285,7 +285,7 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 			if response.FailEntitlement(c, err) {
 				return
 			}
-			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
 			return
 		}
 	}

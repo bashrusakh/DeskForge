@@ -82,10 +82,3 @@ test('duplicate history rows are rejected', () => {
   assert.throws(() => readDashboardLogs({ code: 0, data: { total: 2, list: [{ id: 1 }, { id: 1 }] } }))
 })
 
-test('the dashboard renders one presence partition, not the old dual counters', async () => {
-  const { readFileSync } = await import('node:fs')
-  const view = readFileSync(new URL('../src/views/index/index.vue', import.meta.url), 'utf8')
-  assert.match(view, /stats\.unknown_peers \?\? '—'/)
-  assert.match(view, /DashboardPresenceSnapshotUnavailable/)
-  assert.doesNotMatch(view, /online_ids|registered_ids|APIOnlineDevices|HBBSOnlineIDs/)
-})

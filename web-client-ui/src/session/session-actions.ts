@@ -1,6 +1,8 @@
 // Command layer between the session chrome and the RemoteSession facade.
 // Keeping every facade call in this pure module lets node tests assert each
 // control's exact payload with a stub, without a browser or a Connection.
+import type { Size } from './pointer.ts'
+
 export interface ChromeFacade {
   close(): void
   reconnect(): void
@@ -8,7 +10,9 @@ export interface ChromeFacade {
   lockScreen(): void
   ctrlAltDel(): void
   switchDisplay(display: number): void
+  changeDisplayResolution(size: Size): void
   setImageQuality(value: string): void
+  setCodecPreference(value: string): void
   toggleOption(name: string): void
   setOption(name: string, value: any): void
   sendChat(text: string): void
@@ -30,7 +34,9 @@ export function createChromeActions(facade: ChromeFacade, state: ChromeState) {
     // No store write: the display select follows the peer's switch_display
     // event, never the click.
     selectDisplay: (display: number) => facade.switchDisplay(display),
+    selectResolution: (size: Size) => facade.changeDisplayResolution(size),
     selectQuality: (quality: string) => facade.setImageQuality(quality),
+    selectCodec: (codec: string) => facade.setCodecPreference(codec),
     togglePeerOption: (name: string) => facade.toggleOption(name),
     setPeerOption: (name: string, value: any) => facade.setOption(name, value),
     toggleBlockInput: () => {

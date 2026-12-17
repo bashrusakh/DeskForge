@@ -1,15 +1,14 @@
 package main
 
 import (
+	apilogger "rustdesk-server/api/lib/logger"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -173,8 +172,7 @@ func TestDatabaseAutoUpdatePeerProjectionSuccess(t *testing.T) {
 func runMigrateOn(t *testing.T, db *gorm.DB, version uint) error {
 	t.Helper()
 	prevDB, prevLogger := global.DB, global.Logger
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	global.DB = db
 	global.Logger = logger
 	t.Cleanup(func() { global.DB, global.Logger = prevDB, prevLogger })
@@ -186,8 +184,7 @@ func runMigrateOn(t *testing.T, db *gorm.DB, version uint) error {
 func runDatabaseAutoUpdateOn(t *testing.T, db *gorm.DB) error {
 	t.Helper()
 	prevDB, prevLogger, prevGormType := global.DB, global.Logger, global.Config.Gorm.Type
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	global.DB = db
 	global.Logger = logger
 	global.Config.Gorm.Type = config.TypeSqlite
@@ -218,8 +215,7 @@ func TestSyncPeerProjectionOnceSurvivesSourceFailure(t *testing.T) {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	prevDB, prevLogger := global.DB, global.Logger
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	global.DB = db
 	global.Logger = logger
 	t.Cleanup(func() { global.DB, global.Logger = prevDB, prevLogger })

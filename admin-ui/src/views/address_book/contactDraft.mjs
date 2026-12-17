@@ -21,3 +21,13 @@ export function contactDraftFromPeer(peer) {
     platform,
   }
 }
+
+// Identity of the credential, independent of editable contact metadata.
+export function contactCredentialScope(contact) {
+  return JSON.stringify([contact.id ?? '', contact.user_id ?? null, contact.collection_id ?? null])
+}
+
+export function clearContactCredentials(contact) {
+  contact.hash = ''
+  contact.password = ''
+}

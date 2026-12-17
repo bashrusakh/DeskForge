@@ -1,8 +1,8 @@
 package router
 
 import (
+	apilogger "rustdesk-server/api/lib/logger"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 
 	"rustdesk-server/api/config"
@@ -37,8 +36,7 @@ func wiringEngine(t *testing.T) *gin.Engine {
 
 	global.Config = config.Config{}
 	global.Config.Gin.ResourcesPath = t.TempDir()
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	global.Logger = logger
 	bundle := i18n.NewBundle(language.English)
 	global.Localizer = func(lang string) *i18n.Localizer {
@@ -104,7 +102,7 @@ func TestRouterWiringClassLayers(t *testing.T) {
 	}
 	for _, want := range []string{
 		"GET /api/",
-		"GET /api/user/info",
+		"POST /api/currentUser",
 		"GET /api/admin/user/list",
 		"POST /api/audit/conn",
 		"POST /api/admin/file/upload",
@@ -127,11 +125,11 @@ func TestRouterWiringClassLayers(t *testing.T) {
 
 	t.Run("authenticated route", func(t *testing.T) {
 		installLimiter(t, utils.RateLimitConfig{Window: time.Minute, Public: 1, User: 100, Admin: 100, Sensitive: 100})
-		if w := wiringRequest(g, http.MethodGet, "/api/user/info", ""); w.Code != http.StatusUnauthorized {
+		if w := wiringRequest(g, http.MethodPost, "/api/currentUser", ""); w.Code != http.StatusUnauthorized {
 			t.Fatalf("unauthenticated request: status = %d, want 401", w.Code)
 		}
 		// Public runs before RustAuth: the second request is denied early.
-		if w := wiringRequest(g, http.MethodGet, "/api/user/info", ""); w.Code != http.StatusTooManyRequests {
+		if w := wiringRequest(g, http.MethodPost, "/api/currentUser", ""); w.Code != http.StatusTooManyRequests {
 			t.Fatalf("second request: status = %d, want 429", w.Code)
 		}
 	})

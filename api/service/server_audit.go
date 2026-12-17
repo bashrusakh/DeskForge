@@ -167,7 +167,7 @@ func recordServerAuditBestEffort(entry ServerAuditEntry) {
 		return
 	}
 	if err := recordServerAudit(DB, entry); err != nil && Logger != nil {
-		Logger.Warn("server audit: failed to record event: ", err)
+		Logger.Warn("server audit: failed to record event", "error", err)
 	}
 }
 

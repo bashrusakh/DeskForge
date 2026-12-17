@@ -5,6 +5,7 @@ pub mod command_line;
 pub mod common;
 mod database;
 mod peer;
+mod startup;
 mod version {
     include!(concat!(env!("OUT_DIR"), "/version.rs"));
 }

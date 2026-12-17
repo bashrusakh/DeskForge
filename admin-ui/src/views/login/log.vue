@@ -4,21 +4,20 @@
         :title="T('LoginHistory')"
         :subtitle="T('LoginHistoryHelp')"
     />
-    <filter-bar
-        :title="T('Filters')"
-        :fields="filterFields"
-        :filters="listQuery"
-        @filter="handlerQuery"
-    >
-      <template #actions>
-        <el-button @click="toExport">{{ T('Export') }}</el-button>
-      </template>
-    </filter-bar>
-    <page-section class="list-body" :title="T('LoginHistory')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="multipleSelection">
-        <template #default="{ disabled, selected }">
+    <page-section>
+      <filter-bar
+          :fields="filterFields"
+          :filters="listQuery"
+          @filter="handlerQuery"
+      >
+        <template #actions>
+          <el-button @click="toExport">{{ T('Export') }}</el-button>
+        </template>
+      </filter-bar>
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
+        <template #default="{ disabled }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+            {{ T('DeleteSelected') }}
           </el-button>
         </template>
       </actions-toolbar>
@@ -36,15 +35,15 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { label: T('Owner'), align: 'center', width: 120, slot: 'owner' },
-            { prop: 'client', label: T('LoginClient'), align: 'center', width: 120 },
-            { label: T('Peer'), align: 'center', slot: 'peer' },
-            { prop: 'uuid', label: 'uuid', align: 'center' },
-            { prop: 'ip', label: 'IP', align: 'center', width: 150 },
-            { prop: 'type', label: T('LoginMethod'), align: 'center', width: 100 },
-            { prop: 'platform', label: T('LoginPlatform'), align: 'center', width: 120, showOverflowTooltip: true },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
+            { prop: 'client', label: T('LoginClient'), type: 'text' },
+            { label: T('Peer'), type: 'text', slot: 'peer' },
+            { prop: 'uuid', label: 'uuid', type: 'text' },
+            { prop: 'ip', label: 'IP', type: 'text' },
+            { prop: 'type', label: T('LoginMethod'), type: 'text' },
+            { prop: 'platform', label: T('LoginPlatform'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">
@@ -54,15 +53,16 @@
           {{ row.device_id ? row.device_id : row.peer?.id }}
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
   </div>
 </template>
@@ -117,11 +117,11 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     }
   }
 
-  const filterFields = [
+  const filterFields = computed(() => [
     historyRangeField(T),
     {
       key: 'user_id',
-      label: 'User',
+      label: T('User'),
       component: 'el-select',
       clearable: true,
       get options() {
@@ -131,14 +131,9 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
         }))
       }
     },
-  ]
+  ])
 
 </script>
 
 <style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 160px;
-}
-
-
 </style>

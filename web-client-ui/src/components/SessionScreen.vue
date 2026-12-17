@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RemoteCanvas from './RemoteCanvas.vue'
 import SessionToolbar from './SessionToolbar.vue'
+import QualityMonitor from './QualityMonitor.vue'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
 import { useI18n } from '../i18n'
 import {
-  buttonToButtons,
-  fitDisplayRect,
+  ForwardedPointer,
   mapPointer,
   modifiersFrom,
   pointerMask,
@@ -20,12 +20,15 @@ const store = useSessionStore()
 const { t } = useI18n()
 const shellEl = ref<HTMLDivElement>()
 const rootEl = ref<HTMLDivElement>()
+const canvasView = ref<InstanceType<typeof RemoteCanvas>>()
 const focused = ref(false)
+const panMode = ref(false)
 // Set after the Escape release: the canvas leaves the tab order so Tab can
 // reach the toolbar, until a click captures the keyboard again.
 const released = ref(false)
 const composing = ref(false)
 const forwarded = new Set<string>()
+const pointer = new ForwardedPointer((mask, x, y, mods) => remoteSession.inputMouse(mask, x, y, mods))
 
 function editableTarget(target: EventTarget | null): boolean {
   return (
@@ -45,6 +48,7 @@ function inOverlay(target: EventTarget | null): boolean {
 }
 
 function canCapture(e: KeyboardEvent | CompositionEvent): boolean {
+  if (panMode.value || !store.canSendDesktopInput) return false
   return canCaptureKey({
     phase: store.phase,
     focused: focused.value,
@@ -61,6 +65,9 @@ function onKeyDown(e: KeyboardEvent): void {
   // of forwarding it or closing a drawer.
   if (e.key === 'Escape' && document.fullscreenElement) return
   if (!canCapture(e)) return
+  // A key held through a capture change must be pressed again; its repeat
+  // must not implicitly start a new key-down on the replacement target.
+  if (e.repeat && !forwarded.has(e.code)) return
   const key = mapKeyEvent(e)
   if (!key) return
   e.preventDefault()
@@ -89,10 +96,11 @@ function onFocus(): void {
 
 function onBlur(): void {
   focused.value = false
-  releaseForwarded()
+  releaseInput()
 }
 
 function captureKeyboard(): void {
+  panMode.value = false
   released.value = false
   rootEl.value?.focus({ preventScroll: true })
 }
@@ -104,37 +112,79 @@ function releaseKeyboard(): void {
   released.value = true
   focused.value = false
   rootEl.value?.blur()
-  releaseForwarded()
+  releaseInput()
 }
 
-function onCompositionStart(): void {
-  composing.value = true
+// In actual-size mode, let the browser scroll natively using touch, wheel
+// or keyboard without forwarding those gestures to the remote desktop.
+async function togglePan(): Promise<void> {
+  if (panMode.value) {
+    captureKeyboard()
+    return
+  }
+  releaseKeyboard()
+  panMode.value = true
+  await nextTick()
+  if (panMode.value) canvasView.value?.focusViewport()
+}
+
+watch(() => store.displayMode, (mode) => {
+  if (mode === 'fit') panMode.value = false
+})
+
+function onCompositionStart(e: CompositionEvent): void {
+  composing.value = canCapture(e)
 }
 
 function onCompositionEnd(e: CompositionEvent): void {
+  const started = composing.value
   composing.value = false
-  const text = compositionInput(e.data, canCapture(e))
+  const text = compositionInput(e.data, started && canCapture(e))
   if (text) remoteSession.inputString(text)
 }
 
 function releaseForwarded(): void {
   for (const code of forwarded) {
     const name = keyNameForCode(code)
-    if (name) remoteSession.inputKey(name, false, false, false, false, false, false)
+    try {
+      if (name) remoteSession.inputKey(name, false, false, false, false, false, false)
+    } catch {
+      // The transport can close before the UI observes the phase change.
+    }
   }
   forwarded.clear()
 }
 
+function releaseInput(): void {
+  releaseForwarded()
+  pointer.cancel()
+  composing.value = false
+}
+
+// Release already forwarded input before another target can accept input.
+// A release never depends on the new geometry or permission state.
+watch(() => store.canSendDesktopInput, (ready) => {
+  if (!ready) releaseInput()
+}, { flush: 'sync' })
+
 function remoteCoords(e: PointerEvent | WheelEvent): { x: number; y: number } | null {
   const el = rootEl.value
-  if (!el || !store.remoteWidth || !store.remoteHeight) return null
+  if (!el || !store.canSendDesktopInput) return null
   const remote = { width: store.remoteWidth, height: store.remoteHeight }
-  const rect = fitDisplayRect(el.getBoundingClientRect(), remote)
-  return mapPointer(e.clientX, e.clientY, rect, remote)
+  const rect = canvasView.value?.getDisplayRect()
+  if (!rect || !rect.width || !rect.height) return null
+  return mapPointer(e.clientX, e.clientY, rect, remote, { x: store.remoteX, y: store.remoteY })
+}
+
+function isVideoTarget(e: Event): boolean {
+  return !panMode.value && (store.displayMode === 'fit' || e.target instanceof HTMLCanvasElement)
 }
 
 function onPointerDown(e: PointerEvent): void {
-  if (e.button > 2) return
+  if (!isVideoTarget(e)) return
+  if (e.button < 0 || e.button > 2 || !store.canSendDesktopInput) return
+  const pos = remoteCoords(e)
+  if (!pos) return
   // A click always recaptures, including after the Escape release.
   released.value = false
   rootEl.value?.focus({ preventScroll: true })
@@ -143,27 +193,40 @@ function onPointerDown(e: PointerEvent): void {
   } catch {
     // Pointer already released.
   }
-  const pos = remoteCoords(e)
-  if (!pos) return
   e.preventDefault()
-  remoteSession.inputMouse(pointerMask('down', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
+  // The host applies button events at the last absolute move, not at their
+  // x/y fields. A click after using the local toolbar needs a fresh move.
+  store.recordLocalCursorPosition(pos)
+  pointer.down(e.pointerId, e.button, pos, modifiersFrom(e))
 }
 
 function onPointerUp(e: PointerEvent): void {
-  const pos = remoteCoords(e)
-  if (!pos) return
-  remoteSession.inputMouse(pointerMask('up', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
+  pointer.up(e.pointerId, e.button, e.buttons, modifiersFrom(e))
+}
+
+function onPointerCancel(e: PointerEvent): void {
+  pointer.cancel(e.pointerId)
 }
 
 function onPointerMove(e: PointerEvent): void {
+  if (panMode.value) return
+  if (!isVideoTarget(e) && !rootEl.value?.hasPointerCapture(e.pointerId)) return
+  if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
-  remoteSession.inputMouse(pointerMask('move', e.buttons), pos.x, pos.y, modifiersFrom(e))
+  if (pointer.move(e.pointerId, e.buttons, pos, modifiersFrom(e))) {
+    store.recordLocalCursorPosition(pos)
+  }
 }
 
 function onWheel(e: WheelEvent): void {
+  if (!isVideoTarget(e)) return
+  e.preventDefault()
+  if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
+  store.recordLocalCursorPosition(pos)
+  remoteSession.inputMouse(pointerMask('move', 0), pos.x, pos.y, modifiersFrom(e))
   const delta = wheelDelta(e.deltaX, e.deltaY)
   remoteSession.inputMouse(pointerMask('wheel', 0), delta.x, delta.y, modifiersFrom(e))
 }
@@ -171,6 +234,7 @@ function onWheel(e: WheelEvent): void {
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', releaseInput)
   if (!store.msgbox) rootEl.value?.focus({ preventScroll: true })
 })
 
@@ -188,9 +252,10 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  releaseForwarded()
+  releaseInput()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('blur', releaseInput)
 })
 </script>
 
@@ -199,6 +264,7 @@ onBeforeUnmount(() => {
     <div
       ref="rootEl"
       class="session-screen"
+      :class="{ 'session-screen--pan': panMode }"
       :tabindex="released ? -1 : 0"
       role="application"
       :aria-label="t('RemoteDesktopSession')"
@@ -206,26 +272,33 @@ onBeforeUnmount(() => {
       @blur="onBlur"
       @pointerdown="onPointerDown"
       @pointerup="onPointerUp"
+      @pointercancel="onPointerCancel"
+      @lostpointercapture="onPointerCancel"
       @pointermove="onPointerMove"
-      @wheel.prevent="onWheel"
+      @wheel="onWheel"
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
-      @contextmenu.prevent
+      @contextmenu="!panMode && $event.preventDefault()"
     >
-      <RemoteCanvas />
+      <RemoteCanvas ref="canvasView" :pan-mode="panMode" />
     </div>
+    <p v-if="!store.captureReady" class="session-shell__escape-hint" role="status">
+      {{ t(store.captureConfirmed ? 'CaptureWaiting' : 'CaptureUnavailable') }}
+    </p>
+    <p v-else-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
     <button
-      v-if="!focused && !store.msgbox"
+      v-else-if="!focused && store.canSendDesktopInput && !store.msgbox"
       type="button"
       class="session-shell__hint"
       @click="captureKeyboard"
     >
       {{ t('ClickToCaptureKeyboard') }}
     </button>
-    <p v-else-if="focused && !store.msgbox" class="session-shell__escape-hint">
+    <p v-else-if="!panMode && focused && store.canSendDesktopInput && !store.msgbox" class="session-shell__escape-hint">
       {{ t('EscapeReleasesKeyboard') }}
     </p>
-    <SessionToolbar :container="shellEl" />
+    <QualityMonitor v-if="store.showQualityMonitor" />
+    <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
   </div>
 </template>
 
@@ -246,6 +319,8 @@ onBeforeUnmount(() => {
   touch-action: none;
   user-select: none;
 }
+
+.session-screen--pan { touch-action: pan-x pan-y; }
 
 .session-screen:focus-visible {
   outline: 2px solid var(--color-primary);

@@ -1,12 +1,12 @@
 package admin
 
 import (
+	apilogger "rustdesk-server/api/lib/logger"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -15,7 +15,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/gorm"
 
@@ -79,8 +78,7 @@ func setupPeerAdminController(t *testing.T) (*gorm.DB, *adminPeerLookup) {
 	})
 	global.ApiInitValidator()
 	global.Config = config.Config{Lang: "en"}
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	global.Logger = logger
 	bundle := i18n.NewBundle(language.English)
 	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }

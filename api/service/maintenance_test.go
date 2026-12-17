@@ -1,13 +1,12 @@
 package service
 
 import (
-	"io"
+	apilogger "rustdesk-server/api/lib/logger"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -36,8 +35,7 @@ func newMaintenanceTestDB(t *testing.T) *gorm.DB {
 	oldDB, oldLogger := DB, Logger
 	t.Cleanup(func() { DB, Logger = oldDB, oldLogger })
 	DB = db
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	Logger = logger
 	return db
 }

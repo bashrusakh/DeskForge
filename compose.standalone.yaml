@@ -17,6 +17,12 @@ services:
       RUSTDESK_API_RUSTDESK_RELAY_SERVER: "${DESKFORGE_DOMAIN}:21117"
       RUSTDESK_API_RUSTDESK_API_SERVER: "https://${DESKFORGE_DOMAIN}"
       RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER: "https://${DESKFORGE_DOMAIN}"
+      RUSTDESK_API_LOGGER_PATH: "${RUSTDESK_API_LOGGER_PATH:-/app/data/log/api.log}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     ports:
       - 80:80
       - 443:443
@@ -31,4 +37,8 @@ services:
       - rdgen-data:/rdgen-data
     networks:
       - rustdesk-net
+    # The API drains in-flight requests for up to 30s on SIGTERM
+    # (api/http/run.go). Docker's default 10s stop timeout would SIGKILL it
+    # first; s6-rc itself waits without a kill timeout, so this is the bound.
+    stop_grace_period: 40s
     restart: unless-stopped

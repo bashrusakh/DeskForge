@@ -3,12 +3,24 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classify, changedPaths, prChangedPaths, hasReleaseInputs, releaseCurrent, dockerLane, NON_RELEASE_PATHS } from './classify-ci.mjs';
 
+const componentDocs = ['rules/PROJECT_RULES.md', 'rules/CONFIGURATION_RULES.md', 'rules/nested/example.md', 'api/README.md', 'admin-ui/README.md', 'web-client-ui/README.md'];
+
 const cases = [
+  ...componentDocs.map(path => ({ paths: [path], want: [] })),
+  { paths: componentDocs, want: [] },
+  { paths: [...componentDocs, 'api/service/user.go'], want: ['go', 'ui', 'amd64', 'arm64'] },
+  { paths: componentDocs, full: true, want: ['go', 'rust', 'ui', 'installer', 'amd64', 'arm64'] },
   {"paths":["README.md","docs/DEPLOYMENT.md"],"want":[]},
   {"paths":["renovate.json"],"want":["validate_config"]},
   {"paths":["api/http/controller/api/login.go"],"want":["go","ui","amd64","arm64"]},
   {"paths":["api/http/router/mfa_test.go"],"want":["go"]},
-  {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64"]},
+  {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64","arm64"]},
+  {"paths":["api/resources/web/js/.npmrc"],"want":["go","ui","amd64","arm64"]},
+  {"paths":["api/resources/web/js/src/example.ts"],"want":["go","ui","amd64"]},
+  {"paths":["go.mod"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":["go.work"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":[".node-version"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":["rust-toolchain.toml"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
   {"paths":["admin-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
   {"paths":["web-client-ui/src/App.vue"],"want":["ui","amd64"]},
@@ -67,6 +79,12 @@ test('metadata changes are not release inputs; unknown paths fail closed', () =>
   const metadata = ['LICENSE', 'NOTICE', '.gitignore', '.github/ISSUE_TEMPLATE/bug_report.yml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/triage-pr.yml', 'docs/a.md', 'docs/nested/a.md'];
   assert.equal(hasReleaseInputs(metadata), false);
+  for (const path of componentDocs) {
+    assert.equal(hasReleaseInputs([path]), false, path);
+  }
+  assert.equal(hasReleaseInputs(componentDocs), false);
+  assert.equal(hasReleaseInputs([...componentDocs, 'api/service/user.go']), true);
+  assert.equal(hasReleaseInputs([...componentDocs, 'web-client-ui/tests/session-store.test.mjs']), true);
   assert.deepEqual(Object.values(classify(metadata)), Object.values(classify(['README.md'])));
   assert.equal(hasReleaseInputs([]), false);
   assert.equal(hasReleaseInputs(null), true);
@@ -74,6 +92,8 @@ test('metadata changes are not release inputs; unknown paths fail closed', () =>
   assert.equal(hasReleaseInputs(['.github/workflows/build.yml']), true);
   assert.equal(hasReleaseInputs(['.github/workflows/triage-new.yml']), true);
   assert.equal(hasReleaseInputs(['docs/script.sh']), true);
+  assert.equal(hasReleaseInputs(['rules/script.sh']), true);
+  assert.deepEqual(classify(['rules/script.sh']), classify(['new-component/file']));
   assert.equal(hasReleaseInputs(['.github/workflows/merge-readiness.yml']), false);
   for (const path of ['api/foo_test.go', 'api/http/a_test.go', 'admin-ui/tests/example.test.mjs',
     'tests/install_test.sh', 'tests/admin_ui_browser.py', 'tests/admin_ui_browser.sh']) {
@@ -117,7 +137,7 @@ test('PR Docker waits for all applicable source checks and rejects failed or une
   const docker = workflow.split('\n  docker:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
   assert.ok(docker);
   assert.ok(docker.includes('needs: [changes, go, installer, admin-ui, web-client-ui, rust]'));
-  assert.ok(docker.includes("!cancelled() && !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main')"));
+  assert.ok(docker.includes("!cancelled() && !(((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch')))"));
   for (const job of ['changes', 'go']) {
     assert.ok(docker.includes("needs." + job + ".result == 'success'"));
   }
@@ -150,6 +170,11 @@ test('release freshness rejects newer release inputs, permits metadata and fails
   }
   assert.equal(releaseCurrent(sha, git([])), true);
   assert.equal(releaseCurrent(sha, git(['README.md', 'docs/nested/a.md', '.github/workflows/merge-readiness.yml'])), true);
+  for (const path of componentDocs) {
+    assert.equal(releaseCurrent(sha, git([path])), true, path);
+  }
+  assert.equal(releaseCurrent(sha, git(componentDocs)), true);
+  assert.equal(releaseCurrent(sha, git([...componentDocs, 'api/service/user.go'])), false);
   // A test-only fix must start a replacement release, even if the image is unchanged.
   for (const path of ['api/foo_test.go', 'admin-ui/tests/example.test.mjs', 'tests/admin_ui_browser.py']) {
     assert.equal(releaseCurrent(sha, git([path])), false, path);
@@ -174,18 +199,52 @@ test('superseded release skips both native builds and publish, never accepts fai
 });
 
 
-test('latest-wins release concurrency includes explicit main-only manual publish', () => {
+test('only automatic beta shares latest-wins concurrency; stable tags are independent', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
-  const release = "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.ref == 'refs/heads/main'";
-  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + release + ") }}"));
-  assert.ok(workflow.includes("(" + release + ") && 'publish-main' || github.run_id"));
-  assert.ok(workflow.includes('type: boolean\n        default: false'));
-  assert.ok(workflow.includes("inputs.publish && github.ref != 'refs/heads/main'"));
+  const auto = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  const publication = "((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))";
+  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || (" + auto + ") }}"));
+  assert.ok(workflow.includes("(" + auto + ") && 'publish-main' || github.run_id"));
+  assert.ok(workflow.includes("tags: ['v[0-9]+.[0-9]+.[0-9]+']"));
+  assert.ok(!workflow.includes('inputs.publish'));
+  assert.ok(!workflow.includes('schedule:'));
+  assert.ok(workflow.includes('beta:\n        description: Build and publish a beta image from this branch'));
   for (const job of ['publish-image-platform', 'publish-image', 'publish-verdict']) {
     const block = workflow.split('\n  ' + job + ':\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
-    assert.ok(block?.includes(release));
+    assert.ok(block?.includes(publication));
   }
-  assert.ok(workflow.includes('RELEASE: ${{ ' + release + ' }}'));
+  assert.ok(workflow.includes('RELEASE: ${{ ' + publication + ' }}'));
+});
+
+test('stable aliases are written only by a stable tag push and verified by digest', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const promotion = workflow.split('      - name: Promote stable release manifest\n')[1]?.split('\n  publish-verdict:')[0];
+  assert.ok(promotion?.includes("if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}"));
+  assert.ok(promotion.includes('node .github/scripts/release-tag.mjs current'));
+  assert.ok(promotion.includes('verify_tag "$version"'));
+  assert.ok(promotion.includes('verify_tag stable') && promotion.includes('verify_tag latest'));
+  assert.equal((workflow.match(/\$image:latest/g) || []).length, 1);
+  assert.equal((workflow.match(/\$image:stable/g) || []).length, 1);
+  assert.ok(workflow.includes('name: Validate stable release tag'));
+  assert.ok(workflow.includes('node .github/scripts/release-tag.mjs validate'));
+  assert.ok(workflow.includes("github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type != 'branch'"));
+});
+
+
+test('tag promotion is serialized across branches without serializing native builds', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const publish = workflow.split('\n  publish-image:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const platform = workflow.split('\n  publish-image-platform:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(publish);
+  assert.ok(platform);
+  // Beta and main promotions write shared tags, so promotion and its digest verification must not interleave.
+  assert.ok(publish.includes('group: publish-ghcr-promotion'));
+  // queue: max keeps pending promotions instead of dropping them.
+  assert.ok(publish.includes('queue: max'));
+  assert.ok(!/^[ \t]+cancel-in-progress:/m.test(publish));
+  // Native platform builds stay parallel: no shared promotion concurrency on the build job.
+  assert.ok(!platform.includes('publish-ghcr-promotion'));
+  assert.ok(!/^[ \t]+concurrency:/m.test(platform));
 });
 
 
@@ -223,8 +282,8 @@ test('only automatic main releases wait before source checks', () => {
   assert.ok(wait.includes('name: release-debounce\n      deployment: false'));
   assert.ok(!wait.includes('sleep'));
   assert.ok(changes?.includes('needs: release-wait'));
-  assert.ok(changes.includes("github.event_name == 'push' && needs.release-wait.result == 'success'"));
-  assert.ok(changes.includes("github.event_name != 'push' && needs.release-wait.result == 'skipped'"));
+  assert.ok(changes.includes("(github.event_name == 'push' && github.ref == 'refs/heads/main') && needs.release-wait.result == 'success'"));
+  assert.ok(changes.includes("!(github.event_name == 'push' && github.ref == 'refs/heads/main') && needs.release-wait.result == 'skipped'"));
   assert.ok(changes.includes('!cancelled()'));
 });
 
@@ -237,7 +296,7 @@ test('Go CI cache is isolated from UI and saved only after full checks', () => {
   assert.ok(go.includes('actions/cache/restore@') && go.includes('actions/cache/save@'));
   assert.ok(go.includes('steps.go-ci-cache.outputs.toolchain-prefix'));
   assert.ok(go.includes("steps.go-ci-final.outputs.save == 'true'"));
-  assert.ok(go.indexOf('go test ./...') < go.indexOf('go vet ./...'));
+  assert.ok(go.indexOf('go test -count=1 ./...') < go.indexOf('go vet ./...'));
   assert.ok(go.indexOf('go vet ./...') < go.indexOf('go build -o'));
   assert.ok(go.indexOf('go build -o') < go.indexOf('Validate populated Go CI cache'));
   assert.ok(go.indexOf('Validate populated Go CI cache') < go.indexOf('Save populated Go CI cache'));
@@ -260,6 +319,23 @@ test('native PR and release builds share the same action and smoke contract', ()
   assert.ok(action.indexOf('Test exact native image') < action.indexOf('Save populated Go Docker caches'));
 });
 
+test('stable Docker publication supplies the Git tag as the application version', () => {
+  const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
+  const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
+  const smoke = readFileSync(new URL('../../docker/scripts/ci-smoke-test.sh', import.meta.url), 'utf8');
+  const version = "${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}";
+  assert.ok(action.includes('VERSION=' + version));
+  assert.ok(action.includes('EXPECTED_VERSION: ' + version));
+  assert.ok(action.includes('ci-smoke-test.sh "$PLATFORM" "$IMAGE" "$EXPECTED_VERSION"'));
+  assert.ok(docker.includes('ARG VERSION\n'));
+  assert.ok(docker.includes('if [ -n "$VERSION" ]'));
+  assert.ok(docker.includes("printf '%s' \"$VERSION\" > /app/resources/version"));
+  assert.ok(docker.indexOf('ARG VERSION\n') > docker.indexOf('COPY api/resources /app/resources'));
+  assert.ok(smoke.includes('expected_version=${3:-$(cat api/resources/version)}'));
+  assert.ok(smoke.includes('/api/version'));
+  assert.ok(smoke.includes('.code == 0 and .data == $version'));
+});
+
 test('native action uses an explicit sccache input, not workflow-only vars', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
@@ -269,15 +345,40 @@ test('native action uses an explicit sccache input, not workflow-only vars', () 
   assert.ok(workflow.includes("vars.DESKFORGE_SCCACHE != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"));
 });
 
-test('SQLx uses generated offline metadata and validates against the canonical schema', () => {
+test('SQLx uses runtime queries without offline metadata or a dummy database', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
-  const data = JSON.parse(readFileSync(new URL('../../server/sqlx-data.json', import.meta.url), 'utf8'));
-  assert.equal(data.db, 'SQLite');
-  assert.ok(Object.keys(data).length > 1);
-  assert.ok(workflow.includes('cargo sqlx prepare --check -- --all-targets --locked'));
-  assert.ok(workflow.includes("SQLX_OFFLINE: 'true'"));
-  assert.ok(docker.includes('ENV SQLX_OFFLINE=true'));
-  assert.ok(!docker.includes('DATABASE_URL=sqlite:///tmp/dummy.db'));
+  // database.rs includes the canonical schema, so it must reach the Docker build.
+  assert.ok(docker.includes('COPY server/schema.sql ./'));
+  assert.ok(!docker.includes('sqlx-data.json'));
+  assert.ok(!docker.includes('SQLX_OFFLINE'));
+  assert.ok(!docker.includes('DATABASE_URL'));
+  assert.ok(!workflow.includes('SQLX_OFFLINE'));
+  assert.ok(!workflow.includes('cargo sqlx prepare'));
   assert.ok(!workflow.includes('SQLX_DATA_BEGIN'));
+});
+
+test('selected Go checks require real test execution, vet and build before CI gate succeeds', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const go = workflow.split('\n  go:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  const gate = workflow.split('\n  ci-gate:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(go?.includes('go test -count=1 ./...'));
+  assert.ok(go.includes('GOTOOLCHAIN: local'));
+  for (const [step, output] of [['go-tests', 'tests'], ['go-vet', 'vet'], ['go-build', 'build']]) {
+    assert.ok(go.includes('id: ' + step));
+    assert.ok(go.includes(output + ': $' + '{{ steps.' + step + '.outcome }}'));
+    assert.ok(gate?.includes('needs.go.outputs.' + output));
+  }
+  assert.ok(gate.includes('if [ "$RUN_GO" = true ]; then\n            test "$GO_TESTS" = success\n            test "$GO_VET" = success\n            test "$GO_BUILD" = success'));
+});
+
+test('toolchain consistency covers every language and both Node.js image stages', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const go = workflow.split('\n  go:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(go?.includes('Check Go toolchain version consistency'));
+  assert.ok(go.includes('Check Node.js toolchain version consistency'));
+  assert.ok(go.includes('AS admin-ui-builder$/'));
+  assert.ok(go.includes('AS web-client-ui-builder$/'));
+  assert.ok(go.includes('Check Rust toolchain version consistency'));
+  assert.ok(go.includes('AS rust-chef$/'));
 });

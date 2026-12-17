@@ -8,5 +8,6 @@ plugins:
       - protoJsonFormat=false
       - oneof=properties
       - forceLong=number
+      - useJsTypeOverride=true
 managed:
   enabled: true

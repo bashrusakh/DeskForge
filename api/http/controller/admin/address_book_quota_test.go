@@ -1,6 +1,7 @@
 package admin
 
 import (
+	apilogger "rustdesk-server/api/lib/logger"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -50,13 +50,13 @@ func TestAddressBookBatchCreateQuotaEnvelopes(t *testing.T) {
 	service.DB = db
 	service.Config = &config.Config{}
 	service.Config.License.FreeQuotas = map[string]uint64{model.LicenseQuotaAddressBookEntries: 1}
-	service.Logger = logrus.New()
+	service.Logger = apilogger.Discard()
 	service.AllService = &service.Service{
 		AddressBookService: &service.AddressBookService{},
 		LicenseService:     licenseService,
 	}
 	global.Config = config.Config{Lang: "en"}
-	global.Logger = logrus.New()
+	global.Logger = apilogger.Discard()
 	bundle := i18n.NewBundle(language.English)
 	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }
 	global.ApiInitValidator()

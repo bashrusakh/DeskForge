@@ -9,12 +9,12 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-body" :title="T('MyCollections')" :subtitle="T('RecordCount', { count: listRes.total })">
+    <page-section>
       <el-tag type="danger" effect="light" style="margin-bottom: 10px">{{ T('MyAddressBookTips') }}</el-tag>
-      <actions-toolbar :selected="selectedRows">
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
           <el-button type="danger" :disabled="disabled || selected.some(row => row.id === 0)" @click="bulkDel">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+            {{ T('DeleteSelected') }}
           </el-button>
         </template>
       </actions-toolbar>
@@ -31,9 +31,9 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'name', label: T('Name'), align: 'left' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
+            { prop: 'name', label: T('Name'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -44,15 +44,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -152,12 +153,3 @@
   }
 
 </script>
-
-<style scoped lang="scss">
-.workspace-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-</style>

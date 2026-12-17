@@ -20,7 +20,17 @@ func WebsocketProxyEnabled() bool {
 	return os.Getenv("DESKFORGE_DOMAIN") != "" || os.Getenv("DESKFORGE_WS_PROXY") == "1"
 }
 
+// GatewayEnabled resolves the startup snapshot while preserving the original
+// environment-only behavior for callers without a product configuration.
+func (rd Rustdesk) GatewayEnabled() bool {
+	if rd.WsProxy != nil {
+		return *rd.WsProxy
+	}
+	return WebsocketProxyEnabled()
+}
+
 type Rustdesk struct {
+	WsProxy *bool `mapstructure:"-"`
 	IdServer        string `mapstructure:"id-server"`
 	IdServerPort    int    `mapstructure:"-"`
 	RelayServer     string `mapstructure:"relay-server"`
@@ -39,9 +49,8 @@ type Rustdesk struct {
 	PublicIdServer    string `mapstructure:"public-id-server"`
 	PublicRelayServer string `mapstructure:"public-relay-server"`
 	PublicApiServer   string `mapstructure:"public-api-server"`
-	Key               string `mapstructure:"key"`
+	Key               string `mapstructure:"-"` // loaded public key, not a deployment override
 	KeyFile           string `mapstructure:"key-file"`
-	Personal          int    `mapstructure:"personal"`
 	WsHost            string `mapstructure:"ws-host"`
 	keyLoadErr        error
 }
@@ -98,33 +107,30 @@ func ValidatePublicKeyMaterial(value string) error {
 }
 
 func (rd *Rustdesk) LoadKeyFile() error {
+	rd.Key = ""
 	rd.keyLoadErr = nil
-	// Load key file
-	if rd.Key != "" {
-		rd.Key = NormalizePublicKey(rd.Key)
-		if rd.Key == "" {
-			rd.keyLoadErr = &PublicKeyConfigurationError{Reason: "configured value is empty"}
-			return rd.keyLoadErr
-		}
+	if rd.KeyFile == "" {
 		return nil
 	}
-	if rd.KeyFile != "" {
-		// Load key from file
-		b, err := os.ReadFile(rd.KeyFile)
-		if err != nil {
-			rd.keyLoadErr = &PublicKeyConfigurationError{Path: rd.KeyFile, Reason: "file cannot be read", Cause: err}
-			return rd.keyLoadErr
-		}
-		// The generated public-key file is line-oriented. Remove only its
-		// record terminator; internal content and other whitespace remain part
-		// of the value for the BuildSpec boundary to validate.
-		rd.Key = NormalizePublicKey(string(b))
-		if rd.Key == "" {
-			rd.keyLoadErr = &PublicKeyConfigurationError{Path: rd.KeyFile, Reason: "file is empty"}
-			return rd.keyLoadErr
-		}
-		return nil
+	b, err := os.ReadFile(rd.KeyFile)
+	if err != nil {
+		rd.keyLoadErr = &PublicKeyConfigurationError{Path: rd.KeyFile, Reason: "file cannot be read", Cause: err}
+		return rd.keyLoadErr
 	}
+	value := NormalizePublicKey(string(b))
+	if value == "" {
+		rd.keyLoadErr = &PublicKeyConfigurationError{Path: rd.KeyFile, Reason: "file is empty"}
+		return rd.keyLoadErr
+	}
+	if err := ValidatePublicKeyMaterial(value); err != nil {
+		var keyErr *PublicKeyConfigurationError
+		if errors.As(err, &keyErr) {
+			keyErr.Path = rd.KeyFile
+		}
+		rd.keyLoadErr = err
+		return err
+	}
+	rd.Key = value
 	return nil
 }
 
@@ -142,7 +148,7 @@ func (rd *Rustdesk) RequirePublicKey() error {
 		if rd.KeyFile != "" {
 			return &PublicKeyConfigurationError{Path: rd.KeyFile, Reason: "key file did not provide a key"}
 		}
-		return &PublicKeyConfigurationError{Reason: "no key or key-file is configured"}
+		return &PublicKeyConfigurationError{Reason: "no key-file is configured"}
 	}
 	if err := ValidatePublicKeyMaterial(rd.Key); err != nil {
 		if rd.KeyFile != "" {

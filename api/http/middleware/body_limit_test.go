@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"log/slog"
+	apilogger "rustdesk-server/api/lib/logger"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -10,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -232,7 +233,7 @@ func TestServerCmdAuditBodyIsBounded(t *testing.T) {
 		global.Logger, global.Localizer = previousLogger, previousLocalizer
 	})
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = apilogger.Discard()
 	global.Localizer = nil
 	service.AllService = &service.Service{UserService: &service.UserService{}}
 
@@ -286,7 +287,7 @@ func TestServerCmdAuditReplaysAcceptedBody(t *testing.T) {
 		global.Logger, global.Localizer = previousLogger, previousLocalizer
 	})
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = apilogger.Discard()
 	global.Localizer = nil
 	service.AllService = &service.Service{UserService: &service.UserService{}}
 
@@ -323,8 +324,7 @@ func captureLogger(t *testing.T) *bytes.Buffer {
 	previous := global.Logger
 	t.Cleanup(func() { global.Logger = previous })
 	buf := &bytes.Buffer{}
-	logger := logrus.New()
-	logger.SetOutput(buf)
+	logger := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	global.Logger = logger
 	return buf
 }

@@ -64,7 +64,7 @@ func FailEntitlementOrInternal(c *gin.Context, err error) {
 		return
 	}
 	if global.Logger != nil {
-		global.Logger.Errorf("entitlement check failed: %v", err)
+		global.Logger.Error("entitlement check failed", "error", err)
 	}
 	FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "entitlement check failed")
 }

@@ -42,79 +42,6 @@ const docTemplateapi = `{
                 }
             }
         },
-        "/ab": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    ""
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/response.ErrorResponse"
-                        }
-                    }
-                }
-            },
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    ""
-                ],
-                "parameters": [
-                    {
-                        "description": "Address book request form payload",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/api.AddressBookForm"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "null",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/response.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/ab/peer/add/{guid}": {
             "post": {
                 "security": [
@@ -240,6 +167,7 @@ const docTemplateapi = `{
         },
         "/ab/peers": {
             "post": {
+                "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "security": [
                     {
                         "BearerAuth": []
@@ -254,6 +182,7 @@ const docTemplateapi = `{
                 "tags": [
                     "[Personal]"
                 ],
+                "summary": "List authorized address book peers",
                 "parameters": [
                     {
                         "type": "integer",
@@ -963,110 +892,6 @@ const docTemplateapi = `{
                 }
             }
         },
-        "/oauth/callback": {
-            "get": {
-                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
-                "produces": [
-                    "text/html"
-                ],
-                "tags": [
-                    "Oauth"
-                ],
-                "summary": "Handle the OIDC provider callback",
-                "responses": {
-                    "200": {
-                        "description": "Rendered OAuth success or failure HTML page",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    "302": {
-                        "description": "Redirect to the admin OAuth binding or app route",
-                        "schema": {
-                            "type": "string"
-                        },
-                        "headers": {
-                            "Location": {
-                                "type": "string",
-                                "description": "Admin OAuth binding or app redirect target"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/oauth/login": {
-            "get": {
-                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
-                "produces": [
-                    "text/html"
-                ],
-                "tags": [
-                    "Oauth"
-                ],
-                "summary": "Handle the OIDC provider callback",
-                "responses": {
-                    "200": {
-                        "description": "Rendered OAuth success or failure HTML page",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    "302": {
-                        "description": "Redirect to the admin OAuth binding or app route",
-                        "schema": {
-                            "type": "string"
-                        },
-                        "headers": {
-                            "Location": {
-                                "type": "string",
-                                "description": "Admin OAuth binding or app redirect target"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/oauth/msg": {
-            "get": {
-                "description": "Returns JavaScript with localized title and message assignments when the corresponding query parameters are supplied.",
-                "produces": [
-                    "application/javascript"
-                ],
-                "tags": [
-                    "Oauth"
-                ],
-                "summary": "Get localized OAuth message script",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Localization language",
-                        "name": "lang",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Localized title message ID",
-                        "name": "title",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Localized body message ID",
-                        "name": "msg",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "JavaScript response",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                }
-            }
-        },
         "/oidc/auth": {
             "post": {
                 "description": "Starts OIDC authorization and returns the provider URL with the state code used by the follow-up query.",
@@ -1127,39 +952,7 @@ const docTemplateapi = `{
         },
         "/oidc/callback": {
             "get": {
-                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
-                "produces": [
-                    "text/html"
-                ],
-                "tags": [
-                    "Oauth"
-                ],
-                "summary": "Handle the OIDC provider callback",
-                "responses": {
-                    "200": {
-                        "description": "Rendered OAuth success or failure HTML page",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    "302": {
-                        "description": "Redirect to the admin OAuth binding or app route",
-                        "schema": {
-                            "type": "string"
-                        },
-                        "headers": {
-                            "Location": {
-                                "type": "string",
-                                "description": "Admin OAuth binding or app redirect target"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/oidc/login": {
-            "get": {
-                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. The same handler is registered for all four callback aliases below.",
+                "description": "Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. This handler is registered only for the canonical GET /oidc/callback route.",
                 "produces": [
                     "text/html"
                 ],
@@ -1321,43 +1114,9 @@ const docTemplateapi = `{
                 }
             }
         },
-        "/server-config-v2": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Returns the ID server and public key for the authenticated web-client request.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "WEBCLIENT_V2"
-                ],
-                "summary": "Get web-client server configuration v2",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    }
-                }
-            }
-        },
         "/shared-peer": {
             "post": {
-                "description": "peer",
+                "description": "Exchanges a valid share token for server settings and the original peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password) after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1367,7 +1126,7 @@ const docTemplateapi = `{
                 "tags": [
                     "WEBCLIENT"
                 ],
-                "summary": "peer",
+                "summary": "Exchange a web-client share token",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1469,40 +1228,6 @@ const docTemplateapi = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/response.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/user/info": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Returns the authenticated user for Rust client API requests.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "User"
-                ],
-                "summary": "Get the current Rust client user",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/api.UserPayload"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
                         }
                     }
                 }
@@ -1610,15 +1335,6 @@ const docTemplateapi = `{
         }
     },
     "definitions": {
-        "api.AddressBookForm": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "string",
-                    "example": "{\"tags\":[\"tag1\",\"tag2\",\"tag3\"],\"peers\":[{\"id\":\"abc\",\"username\":\"abv-l\",\"hostname\":\"\",\"platform\":\"Windows\",\"alias\":\"\",\"tags\":[\"tag1\",\"tag2\"],\"hash\":\"hash\"}],\"tag_colors\":\"{\\\"tag1\\\":4288585374,\\\"tag2\\\":4278238420,\\\"tag3\\\":4291681337}\"}"
-                }
-            }
-        },
         "api.AuditConnForm": {
             "type": "object",
             "properties": {

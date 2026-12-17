@@ -22,13 +22,12 @@ const conf = {
   server: {
     open: true,
     port: process.env.VITE_DEV_PORT,
-    proxy: {
-      [process.env.VITE_SERVER_API]: {
-        target: process.env.VITE_SERVER_PATH,
-        // rewrite: path => path.replace(/^\/api/, '/api'), //为了模拟
-        changeOrigin: true,
-      },
-    },
+    proxy: Object.fromEntries(
+      // Swagger's same-origin Try it out also uses the native client API.
+      [...new Set([process.env.VITE_SERVER_API, '/api', '/swagger', '/admin/swagger'])].map(prefix => [
+        prefix, { target: process.env.VITE_SERVER_PATH, changeOrigin: true },
+      ])
+    ),
   },
   build: {
     target: 'es2020',
@@ -52,9 +51,6 @@ const conf = {
               default :
                 return '__vendor'
             }
-          }else if(id.includes('Gwen-admin/src')){
-            //src 下的都打包到一起 不然很多小文件
-            return 'gwen'
           }
         },
         chunkFileNames: 'static/chunk/[name]-[hash].js',

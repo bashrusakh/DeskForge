@@ -15,11 +15,6 @@ func (us *LoginLogService) InfoById(id uint) *model.LoginLog {
 	return u
 }
 
-func (us *LoginLogService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.LoginLogList {
-	res, _ := us.ListChecked(page, pageSize, where)
-	return res
-}
-
 // ListChecked allows callers that display current state to distinguish a
 // database failure from an empty login history.
 func (us *LoginLogService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.LoginLogList, error) {

@@ -54,14 +54,13 @@ RUN --mount=type=cache,target=/var/cache/sccache \
       cargo chef cook --locked --release --target "$RUST_TARGET" --bins --recipe-path recipe.json
 
 # Remove skeleton sources, then restore the actual manifests and source.
-# The real build uses the committed lockfile, protobuf, schema and SQLx offline metadata.
+# The real build uses the committed lockfile, protobuf and canonical schema.
 RUN rm -rf src tests /build/libs/hbb_common
 COPY server/Cargo.toml server/Cargo.lock server/build.rs ./
 COPY server/src ./src
 COPY libs/hbb_common /build/libs/hbb_common
-COPY server/schema.sql server/sqlx-data.json ./
+COPY server/schema.sql ./
 ARG RUST_BUILD_EPOCH
-ENV SQLX_OFFLINE=true
 RUN case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
@@ -80,7 +79,7 @@ RUN case "${TARGETARCH}" in \
     cp "/build/server/target/$RUST_TARGET/release/rustdesk-utils" /build/server/release/rustdesk-utils
 
 # Stage 2: Build Go API
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS go-toolchain
 
 ENV GOTOOLCHAIN=local
 RUN apk add --no-cache gcc musl-dev
@@ -111,7 +110,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     if [ -n "${GO_CACHE_TOOLCHAIN:-}" ]; then test "$GO_CACHE_TOOLCHAIN" = "$cgo_key"; fi; \
     : "${GO_CACHE_SEED:-}"; \
     CGO_ENABLED=1 GOOS=linux GOCACHE="/root/.cache/go-build/$cgo_key" \
-      go build -mod=readonly -ldflags "-s -w" -o apimain ./cmd/apimain.go
+      go build -mod=readonly -tags timberjack_nozstd -ldflags "-s -w" -o apimain ./cmd/apimain.go
 
 # Export the populated mounts only when CI needs a new archive. This target is
 # not part of the production image; no compiler cache is shipped to users.
@@ -140,6 +139,10 @@ COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admi
 COPY admin-ui/src ./src
 COPY admin-ui/public ./public
 RUN npm run build
+
+# Official Swagger UI assets, shared by both API documentation pages.
+COPY api/swagger-ui /build/api/swagger-ui
+RUN cd /build/api/swagger-ui && npm ci && npm run build
 
 # Stage 3b: Web Client UI (Vue 3 + Element Plus on-demand subset) - build from source inside Docker
 FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS web-client-ui-builder
@@ -198,7 +201,6 @@ SHELL ["/bin/sh", "-c"]
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 ARG BUILDARCH
-ARG VERSION=dev
 
 WORKDIR /app
 
@@ -216,6 +218,7 @@ COPY --from=go-builder /build/api/apimain /app/apimain
 
 # Copy API resources first (templates, i18n, public, version)
 COPY api/resources /app/resources
+COPY --from=admin-ui-builder /build/api/resources/swagger /app/resources/swagger/
 
 # Copy Web Admin files LAST so they always overwrite any stale admin files from api/resources
 COPY --from=admin-ui-builder /build/admin-ui/dist /app/resources/admin/
@@ -238,15 +241,16 @@ COPY docker/scripts/healthcheck.sh /usr/bin/healthcheck.sh
 # Copy API configuration
 COPY api/conf /app/conf
 
-# Create s6 services (key-secret + hbbs + hbbr + api).
+# Create s6 services (key-secret + config-init + hbbs + hbbr + api).
 # Previously inherited from the upstream rustdesk/rustdesk-server-s6 image;
 # now defined locally so multi-arch builds don't depend on that image.
 #
 # Dependency graph:
 #   key-secret (oneshot)  →  generates /data/id_ed25519[.pub] if missing
-#      ├── hbbs (longrun) → RustDesk ID/Rendezvous server
-#      └── hbbr (longrun) → RustDesk Relay server
-#            └── api (longrun) → Go REST API
+#      └── config-init (oneshot) → prepares API schema for native policies
+#           ├── hbbs (longrun) → RustDesk ID/Rendezvous server
+#           │    └── api (longrun) → Go REST API
+#           └── hbbr (longrun) → RustDesk Relay server
 
 # --- key-secret: oneshot, generates Ed25519 keypair on first boot ---
 # In s6-overlay v3 the `up` file of a oneshot is parsed by execlineb as a SINGLE
@@ -263,10 +267,20 @@ RUN mkdir -p /etc/s6-overlay/s6-rc.d/key-secret && \
     chmod +x /etc/s6-overlay/scripts/key-secret && \
     touch /etc/s6-overlay/s6-rc.d/user/contents.d/key-secret
 
+# --- config-init: validate deployment configuration and prepare the shared policy database before native listeners ---
+COPY docker/scripts/config-init.sh /etc/s6-overlay/scripts/config-init
+RUN mkdir -p /etc/s6-overlay/s6-rc.d/config-init && \
+    printf 'oneshot\n' > /etc/s6-overlay/s6-rc.d/config-init/type && \
+    printf 'key-secret\n' > /etc/s6-overlay/s6-rc.d/config-init/dependencies && \
+    printf '%s\n' '/etc/s6-overlay/scripts/config-init' \
+        > /etc/s6-overlay/s6-rc.d/config-init/up && \
+    chmod +x /etc/s6-overlay/scripts/config-init && \
+    touch /etc/s6-overlay/s6-rc.d/user/contents.d/config-init
+
 # --- hbbs: longrun, ID / rendezvous server ---
 COPY docker/scripts/hbbs-run.sh /etc/s6-overlay/s6-rc.d/hbbs/run
 RUN mkdir -p /etc/s6-overlay/s6-rc.d/hbbs && \
-    printf 'key-secret\n' > /etc/s6-overlay/s6-rc.d/hbbs/dependencies && \
+    printf 'config-init\n' > /etc/s6-overlay/s6-rc.d/hbbs/dependencies && \
     printf 'longrun\n' > /etc/s6-overlay/s6-rc.d/hbbs/type && \
     chmod +x /etc/s6-overlay/s6-rc.d/hbbs/run && \
     touch /etc/s6-overlay/s6-rc.d/user/contents.d/hbbs
@@ -274,7 +288,7 @@ RUN mkdir -p /etc/s6-overlay/s6-rc.d/hbbs && \
 # --- hbbr: longrun, relay server ---
 COPY docker/scripts/hbbr-run.sh /etc/s6-overlay/s6-rc.d/hbbr/run
 RUN mkdir -p /etc/s6-overlay/s6-rc.d/hbbr && \
-    printf 'key-secret\n' > /etc/s6-overlay/s6-rc.d/hbbr/dependencies && \
+    printf 'config-init\n' > /etc/s6-overlay/s6-rc.d/hbbr/dependencies && \
     printf 'longrun\n' > /etc/s6-overlay/s6-rc.d/hbbr/type && \
     chmod +x /etc/s6-overlay/s6-rc.d/hbbr/run && \
     touch /etc/s6-overlay/s6-rc.d/user/contents.d/hbbr
@@ -293,9 +307,12 @@ RUN mkdir -p /data /app/data /app/runtime/log
 
 # Set environment variables
 ENV RELAY=relay.example.com
-ENV ENCRYPTED_ONLY=0
 ENV MUST_LOGIN=N
 ENV TZ=UTC
+
+# Halt on stage-2 failure (e.g. failed config-init oneshot) so Docker's restart
+# policy retries with backoff; no in-container retry loop is needed.
+ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
 # Expose all necessary ports
 # 21114: API server
@@ -313,6 +330,10 @@ VOLUME /app/data
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD /usr/bin/healthcheck.sh
+
+# Override the packaged application version only when a release supplies it.
+ARG VERSION
+RUN if [ -n "$VERSION" ]; then printf '%s' "$VERSION" > /app/resources/version; fi
 
 # Entry point
 ENTRYPOINT ["/init"]

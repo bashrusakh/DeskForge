@@ -5,10 +5,12 @@ import { readFileSync } from 'node:fs'
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 
 test('audited filter forms route button and implicit submit through the same handler', () => {
+  const bar = src('components/ui/FilterBar.vue')
+  assert.match(bar, /<el-form[^>]*@submit\.prevent="\$emit\('filter'\)"/)
+  assert.match(bar, /native-type="submit"/)
   for (const path of ['views/user/index.vue', 'views/address_book/collection.vue']) {
     const text = src(path)
-    assert.match(text, /<el-form inline[^>]*@submit\.prevent="handlerQuery"/, path)
-    assert.match(text, /native-type="submit"/, path)
+    assert.match(text, /<filter-bar[^>]*@filter="handlerQuery"/, path)
   }
 })
 

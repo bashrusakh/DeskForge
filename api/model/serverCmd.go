@@ -22,7 +22,8 @@ const (
 
 var SysIdServerCmds = []*ServerCmd{
 	{Cmd: "h", Option: "", Explain: "show help", Target: ServerCmdTargetIdServer},
-	{Cmd: "relay-servers", Alias: "rs", Option: "<separated by ,>", Explain: "set or show relay servers", Target: ServerCmdTargetIdServer},
+	{Cmd: "relay-servers", Alias: "rs", Option: "<separated by ,>", Explain: "set or show active relay servers", Target: ServerCmdTargetIdServer},
+	{Cmd: "relay-config", Alias: "rsc", Option: "", Explain: "show configured relay servers (JSON)", Target: ServerCmdTargetIdServer},
 	{Cmd: "ip-blocker", Alias: "ib", Option: "[<ip>|<number>] [-]", Explain: "block or unblock ip or show blocked ip", Target: ServerCmdTargetIdServer},
 	{Cmd: "ip-changes", Alias: "ic", Option: "[<id>|<number>] [-]", Explain: "ip-changes(ic) [<id>|<number>] [-]", Target: ServerCmdTargetIdServer},
 	{Cmd: "always-use-relay", Alias: "aur", Option: "[y|n]", Explain: "always use relay", Target: ServerCmdTargetIdServer},

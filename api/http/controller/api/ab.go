@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"net/http"
-	"rustdesk-server/api/global"
 	requstform "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/http/response/api"
@@ -17,92 +17,6 @@ import (
 )
 
 type Ab struct {
-}
-
-// Ab
-// @Tags
-// @Summary
-// @Description
-// @Accept  json
-// @Produce  json
-// @Success 200 {object} response.Response
-// @Failure 500 {object} response.ErrorResponse
-// @Router /ab [get]
-// @Security BearerAuth
-func (a *Ab) Ab(c *gin.Context) {
-	user := service.AllService.UserService.CurUser(c)
-
-	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(user.Id, 0, 1, 1000)
-	tags := service.AllService.TagService.ListByUserIdAndCollectionId(user.Id, 0)
-
-	tagColors := map[string]uint{}
-	//tagsname
-	var tagNames []string
-	for _, tag := range tags.Tags {
-		tagNames = append(tagNames, tag.Name)
-		tagColors[tag.Name] = tag.Color
-	}
-	tgc, _ := json.Marshal(tagColors)
-	res := &api.AbList{
-		Peers:     al.Safe().AddressBooks,
-		Tags:      tagNames,
-		TagColors: string(tgc),
-	}
-	data, _ := json.Marshal(res)
-	c.JSON(http.StatusOK, gin.H{
-		"data": string(data),
-		//"licensed_devices": 999,
-	})
-}
-
-// UpAb
-// @Tags
-// @Summary
-// @Description
-// @Accept  json
-// @Produce  json
-// @Param body body requstform.AddressBookForm true "Address book request form payload"
-// @Success 200 {string} string "null"
-// @Failure 500 {object} response.ErrorResponse
-// @Router /ab [post]
-// @Security BearerAuth
-func (a *Ab) UpAb(c *gin.Context) {
-	abf := &requstform.AddressBookForm{}
-	err := c.ShouldBindJSON(&abf)
-	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
-		return
-	}
-	abd := &requstform.AddressBookFormData{}
-	err = json.Unmarshal([]byte(abf.Data), abd)
-	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
-		return
-	}
-	peers := make([]*model.AddressBook, 0, len(abd.Peers))
-	for _, peer := range abd.Peers {
-		peers = append(peers, peer.ToAddressBook())
-	}
-	tc := map[string]uint{}
-	err = json.Unmarshal([]byte(abd.TagColors), &tc)
-	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
-		return
-	}
-	user := service.AllService.UserService.CurUser(c)
-
-	err = service.AllService.AddressBookService.UpdateAddressBook(peers, user.Id)
-	if err != nil {
-		if response.ErrorEntitlement(c, err) {
-			return
-		}
-		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
-		return
-	}
-
-	service.AllService.TagService.UpdateTags(user.Id, tc)
-
-	c.JSON(http.StatusOK, nil)
 }
 
 // PTags
@@ -343,25 +257,11 @@ func (a *Ab) TagDel(c *gin.Context) {
 // @Security BearerAuth
 func (a *Ab) Personal(c *gin.Context) {
 	user := service.AllService.UserService.CurUser(c)
-	/**
-	guid = json['guid'] ?? '',
-	       name = json['name'] ?? '',
-	       owner = json['owner'] ?? '',
-	       note = json['note'] ?? '',
-	       rule = json['rule'] ?? 0;
-	*/
-	if global.Config.Rustdesk.Personal == 1 {
-		guid := a.ComposeGuid(user.GroupId, user.Id, 0)
-		//guidпјЊ
-		c.JSON(http.StatusOK, gin.H{
-			"guid": guid,
-			"name": user.Username,
-			"rule": 3,
-		})
-	} else {
-		c.JSON(http.StatusOK, nil)
-	}
-
+	c.JSON(http.StatusOK, gin.H{
+		"guid": a.ComposeGuid(user.GroupId, user.Id, 0),
+		"name": user.Username,
+		"rule": 3,
+	})
 }
 
 // Settings
@@ -529,8 +429,8 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 
 // Peers
 // @Tags [Personal]
-// @Summary
-// @Description
+// @Summary List authorized address book peers
+// @Description Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
 // @Accept  json
 // @Produce  json
 // @Param current query int false "Current page number for address book peers"
@@ -555,10 +455,26 @@ func (a *Ab) Peers(c *gin.Context) {
 		return
 	}
 
-	al := service.AllService.AddressBookService.ListByUserIdAndCollectionId(uid, cid, 1, 1000)
+	al, err := service.AllService.AddressBookService.ListChecked(1, 1000, func(tx *gorm.DB) {
+		tx.Where("user_id = ? and collection_id = ?", uid, cid)
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
+	peers := make([]*api.AddressBookPeerPayload, 0, len(al.AddressBooks))
+	for _, ab := range al.AddressBooks {
+		peer, err := api.NewAddressBookPeerPayload(ab, cid == 0)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book credentials"})
+			return
+		}
+		peers = append(peers, peer)
+	}
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
 		"total":            al.Total,
-		"data":             al.Safe().AddressBooks,
+		"data":             peers,
 		"licensed_devices": 99999,
 	})
 }
@@ -704,12 +620,11 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 	}
 	//fmt.Println(f)
 	//f["Id"]
-	fid, ok := f["id"]
-	if !ok {
+	fidstr, ok := f["id"].(string)
+	if !ok || fidstr == "" {
 		response.Error(c, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	fidstr := fid.(string)
 
 	ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, fidstr, cid)
 	if ab == nil || ab.RowId == 0 {
@@ -726,7 +641,12 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 	}
 	//fmt.Println(f)
 	if tags, _ok := f["tags"]; _ok {
-		f["tags"], _ = json.Marshal(tags)
+		encoded, err := json.Marshal(tags)
+		if err != nil {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+		f["tags"] = encoded
 	}
 	err = service.AllService.AddressBookService.UpdateByMap(ab, f)
 	if err != nil {

@@ -1,0 +1,11 @@
+{
+  "name": "deskforge-swagger-ui",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "swagger-ui-dist": "5.36.0"
+  }
+}

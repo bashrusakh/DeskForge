@@ -1,6 +1,7 @@
 package service
 
 import (
+	"log/slog"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -14,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	gormlogger "gorm.io/gorm/logger"
 
@@ -62,9 +62,7 @@ func newLicenseTestEnv(t *testing.T) *licenseTestEnv {
 	t.Cleanup(func() { DB, Config, Logger = previousDB, previousConfig, previousLogger })
 
 	logBuf := &bytes.Buffer{}
-	logger := logrus.New()
-	logger.SetOutput(logBuf)
-	logger.SetLevel(logrus.DebugLevel)
+	logger := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	Logger = logger
 	DB = db
 	Config = &config.Config{}

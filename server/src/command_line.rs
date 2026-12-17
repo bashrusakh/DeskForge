@@ -462,6 +462,8 @@ fn parse_ip_list_or_all(value: &str) -> Result<(), ParseError> {
 pub enum IdCommand<'a> {
     Help,
     RelayServers(Option<&'a str>),
+    /// Configured relay list and whether standalone deployment locks it.
+    RelayConfig,
     IpBlocker(IpBlockerCommand<'a>),
     IpChanges(IpChangesCommand<'a>),
     AlwaysUseRelay(Option<bool>),
@@ -563,6 +565,10 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
         "peer-delete" => {
             let args = line.expect_args(1, 1)?;
             IdCommand::PeerDelete(parse_peer_guid(args[0])?)
+        }
+        "relay-config" | "rsc" => {
+            line.expect_args(0, 0)?;
+            IdCommand::RelayConfig
         }
         "relay-servers" | "rs" => match line.expect_args(0, 1)?.first() {
             None => IdCommand::RelayServers(None),

@@ -14,24 +14,18 @@ type LdapUser struct {
 	AllowGroup      string `mapstructure:"allow-group"` // Which group is allowed to login
 }
 
-// type LdapGroup struct {
-// 	BaseDn 		string            `mapstructure:"base-dn"` // The base DN of the group for searching
-// 	Name        string            `mapstructure:"name"`    // The attribute name of the group
-// 	Filter      string            `mapstructure:"filter"`
-// 	Admin       string            `mapstructure:"admin"`   // Which group is the admin group
-// 	Member      string            `mapstructure:"member"`  // How to get the member of the group: member, uniqueMember, or memberOf (default: member)
-// 	Mode        string            `mapstructure:"mode"`
-// 	Map         map[string]string `mapstructure:"map"`     // If mode is "map", map the LDAP group to the internal group
-// }
-
 type Ldap struct {
-	Enable       bool   `mapstructure:"enable"`
-	Url          string `mapstructure:"url"`
-	TlsCaFile    string `mapstructure:"tls-ca-file"`
-	TlsVerify    bool   `mapstructure:"tls-verify"`            // deprecated: use tls-skip-verify instead (inverted semantics)
-	TlsSkipVerify *bool `mapstructure:"tls-skip-verify"`       // preferred: nil means "not set", fall back to deprecated TlsVerify
-	BaseDn       string `mapstructure:"base-dn"`
-	BindDn       string `mapstructure:"bind-dn"`
-	BindPassword string `mapstructure:"bind-password"`
-	User         LdapUser `mapstructure:"user"`
+	Enable        bool     `mapstructure:"enable"`
+	Url           string   `mapstructure:"url"`
+	TlsCaFile     string   `mapstructure:"tls-ca-file"`
+	TlsSkipVerify *bool    `mapstructure:"tls-skip-verify"` // nil and false both verify certificates
+	BaseDn        string   `mapstructure:"base-dn"`
+	BindDn        string   `mapstructure:"bind-dn"`
+	BindPassword  string   `mapstructure:"bind-password"`
+	User          LdapUser `mapstructure:"user"`
+}
+
+// SkipTLSVerification is the single effective certificate-verification policy.
+func (l Ldap) SkipTLSVerification() bool {
+	return l.TlsSkipVerify != nil && *l.TlsSkipVerify
 }

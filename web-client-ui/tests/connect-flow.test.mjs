@@ -44,7 +44,6 @@ function harness({ exchange, remoteId = '', peers = {} }) {
     stripped,
     deps: {
       exchange,
-      readRemoteId: () => state.remoteId,
       writeRemoteId: (id) => {
         state.remoteId = id
       },
@@ -57,7 +56,8 @@ function sharedPeer(id) {
   return {
     idServer: 'rd.example.test',
     key: 'key',
-    peer: { info: { id }, tmppwd: '1,2,3' },
+    peer: { info: { id } },
+    credential: { kind: 'password', value: 'password' },
   }
 }
 
@@ -86,7 +86,7 @@ test('auto-connects only after a successful share exchange', async () => {
     },
   })
   const result = await resolveHashConnect('#/?share_token=token&id=1', deps)
-  assert.deepEqual(result, { kind: 'guest', remoteId: '987654321', id: '1' })
+  assert.deepEqual(result, { kind: 'guest', remoteId: '987654321', id: '1', share: sharedPeer('987654321') })
   assert.equal(stripped.length, 1)
 })
 
@@ -129,7 +129,7 @@ test('a pre-existing peer record does not mask a failed exchange', async () => {
   assert.equal(stripped.length, 0)
 })
 
-test('falls back to the stored remote id when the result carries no peer id', async () => {
+test('rejects a share without an authoritative peer id', async () => {
   const { state, stripped, deps } = harness({
     exchange: async () => {
       state.remoteId = '555'
@@ -137,9 +137,8 @@ test('falls back to the stored remote id when the result carries no peer id', as
     },
   })
   assert.deepEqual(await resolveHashConnect('#/?share_token=t', deps), {
-    kind: 'guest',
-    remoteId: '555',
+    kind: 'failed',
     id: '',
   })
-  assert.equal(stripped.length, 1)
+  assert.equal(stripped.length, 0)
 })

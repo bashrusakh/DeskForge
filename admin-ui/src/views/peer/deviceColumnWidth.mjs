@@ -1,29 +1,21 @@
-// Keep bounded metadata columns fixed; give descriptive fields the remaining
-// width through Element Plus minWidth weighting. No viewport-specific caps.
+// Device tables only override the shared column contract where their layout
+// differs: compact copyable IDs, a tighter hostname and a wider IP address.
+// Dates, status and action columns are owned by getColumnProps.
 const dimensions = {
-  id: { width: 170 },
-  cpu: { minWidth: 180, showOverflowTooltip: true },
-  hostname: { minWidth: 170, showOverflowTooltip: true },
-  memory: { width: 120, showOverflowTooltip: true },
-  os: { minWidth: 190, showOverflowTooltip: true },
+  id: { width: 140, showOverflowTooltip: true },
+  hostname: { minWidth: 108, showOverflowTooltip: true },
+  last_online_ip: { minWidth: 160, showOverflowTooltip: true },
+  // Device-management columns have no shared contract entry: a GUID is long
+  // and unbreakable, and the HBBS projection columns are single-line metadata.
   match_state: { minWidth: 160, showOverflowTooltip: true },
   guid: { minWidth: 230, showOverflowTooltip: true },
   last_hbbs_seen: { width: 180 },
-  last_online_time: { width: 180 },
   last_sysinfo_at: { width: 180 },
-  last_online_ip: { width: 190, showOverflowTooltip: true },
-  username: { minWidth: 150, showOverflowTooltip: true },
-  group_id: { minWidth: 150, showOverflowTooltip: true },
-  uuid: { minWidth: 220, showOverflowTooltip: true },
-  version: { width: 110, showOverflowTooltip: true },
-  alias: { minWidth: 180, showOverflowTooltip: true },
-  created_at: { width: 175, showOverflowTooltip: true },
-  updated_at: { width: 175, showOverflowTooltip: true },
-  status: { width: 145 },
 }
 
 export function deviceColumnWidth(column) {
-  const size = dimensions[column.prop || column.slot]
+  const key = column.prop || column.slot
+  const size = dimensions[key]
   if (!size) return column
   const { width, minWidth, ...rest } = column
   return { ...rest, ...size }

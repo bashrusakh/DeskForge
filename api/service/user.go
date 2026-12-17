@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	crand "crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -41,13 +42,6 @@ func (us *UserService) InfoByEmail(email string) *model.User {
 	return u
 }
 
-// InfoByOpenid openid
-func (us *UserService) InfoByOpenid(openid string) *model.User {
-	u := &model.User{}
-	DB.Where("openid = ?", openid).First(u)
-	return u
-}
-
 // InfoByUsernamePassword
 func (us *UserService) InfoByUsernamePassword(username, password string) *model.User {
 	if Config.Ldap.Enable {
@@ -58,7 +52,7 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		if err == nil {
 			return u
 		}
-		Logger.Errorf("LDAP authentication failed, %v", err)
+		Logger.Error("LDAP authentication failed", "error", err)
 		if !Config.App.DisablePwdLogin {
 			Logger.Warn("Fallback to local database")
 		}
@@ -78,30 +72,63 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		return &model.User{}
 	}
 	if newHash != "" {
-		DB.Model(u).Update("password", newHash)
+		// Upgrade only the credential that was actually verified. A concurrent
+		// password change must never be overwritten by a legacy hash migration.
+		result := DB.Model(&model.User{}).Where("id = ? AND password = ?", u.Id, u.Password).Update("password", newHash)
+		if result.Error != nil {
+			return &model.User{}
+		}
+		if result.RowsAffected == 0 {
+			// Another valid login may have upgraded the same password first.
+			// Recheck the current credential rather than authenticating the
+			// stale snapshot or retrying an unconditional write.
+			var current model.User
+			if err := DB.First(&current, u.Id).Error; err != nil {
+				return &model.User{}
+			}
+			ok, replacement, err := utils.VerifyPassword(current.Password, password)
+			if err != nil || !ok || replacement != "" {
+				return &model.User{}
+			}
+			return &current
+		}
 		u.Password = newHash
 	}
 	return u
 }
 
-// InfoByAccesstoken accesstoken
+// InfoByAccessToken preserves the native client's existing fail-closed contract.
 func (us *UserService) InfoByAccessToken(token string) (*model.User, *model.UserToken) {
+	u, ut, _ := us.InfoByAccessTokenChecked(context.Background(), token)
+	return u, ut
+}
+
+// InfoByAccessTokenChecked distinguishes an invalid session from a failed
+// database query. Neither outcome grants access.
+func (us *UserService) InfoByAccessTokenChecked(ctx context.Context, token string) (*model.User, *model.UserToken, error) {
 	u := &model.User{}
 	ut := &model.UserToken{}
-	DB.Where("token = ?", token).First(ut)
-	if ut.Id == 0 {
-		return u, ut
+	if err := DB.WithContext(ctx).Where("token = ?", token).First(ut).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return u, &model.UserToken{}, nil
+		}
+		return u, &model.UserToken{}, err
 	}
-	if ut.ExpiredAt < time.Now().Unix() {
-		return u, ut
+	if ut.Id == 0 || ut.ExpiredAt < time.Now().Unix() {
+		return u, ut, nil
 	}
-	DB.Where("id = ?", ut.UserId).First(u)
+	if err := DB.WithContext(ctx).Where("id = ?", ut.UserId).First(u).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return &model.User{}, ut, nil
+		}
+		return &model.User{}, &model.UserToken{}, err
+	}
 	// Block pre-policy sessions and sessions of newly promoted, unenrolled
 	// administrators across both web and native API authentication.
 	if us.AdminMFAEnrollmentRequired(u) {
-		return &model.User{}, &model.UserToken{}
+		return &model.User{}, &model.UserToken{}, nil
 	}
-	return u, ut
+	return u, ut, nil
 }
 
 // GenerateToken token
@@ -172,13 +199,6 @@ func (us *UserService) ListByGroupId(groupId, page, pageSize uint) (res *model.U
 		tx.Where("group_id = ?", groupId)
 	})
 	return
-}
-
-// ListIdsByGroupId idid
-func (us *UserService) ListIdsByGroupId(groupId uint) (ids []uint) {
-	DB.Model(&model.User{}).Where("group_id = ?", groupId).Pluck("id", &ids)
-	return ids
-
 }
 
 // ListIdAndNameByGroupId idid
@@ -409,9 +429,25 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 	})
 }
 
-// FlushToken token
-func (us *UserService) FlushToken(u *model.User) error {
-	return DB.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+// FlushTokenByUuid token
+func (us *UserService) FlushTokenByUuid(uuid string) error {
+	return DB.Where("device_uuid = ?", uuid).Delete(&model.UserToken{}).Error
+}
+
+// FlushTokenByUuids token
+func (us *UserService) FlushTokenByUuids(uuids []string) error {
+	return us.FlushTokenByUuidsTx(DB, uuids)
+}
+
+// FlushTokenByUuidsTx deletes all user tokens bound to the given device uuids
+// using the supplied *gorm.DB (typically a transaction), so peer deletion and
+// token cleanup commit atomically. Single source of truth for device_uuid -> token
+// removal (was previously duplicated inline in PeerService).
+func (us *UserService) FlushTokenByUuidsTx(tx *gorm.DB, uuids []string) error {
+	if len(uuids) == 0 {
+		return nil
+	}
+	return tx.Where("device_uuid in (?)", uuids).Delete(&model.UserToken{}).Error
 }
 
 // UpdatePassword
@@ -610,12 +646,6 @@ func (us *UserService) GenerateUsernameByOauth(name string) string {
 	return name
 }
 
-// UserThirdsByUserId
-func (us *UserService) UserThirdsByUserId(userId uint) (res []*model.UserThird) {
-	res, _ = us.UserThirdsByUserIdChecked(userId)
-	return res
-}
-
 func (us *UserService) UserThirdsByUserIdChecked(userId uint) ([]*model.UserThird, error) {
 	res := make([]*model.UserThird, 0)
 	err := DB.Where("user_id = ?", userId).Find(&res).Error
@@ -628,27 +658,11 @@ func (us *UserService) UserThirdInfo(userId uint, op string) *model.UserThird {
 	return ut
 }
 
-// IsPasswordEmptyById idпјЊ
-func (us *UserService) IsPasswordEmptyById(id uint) bool {
-	u := &model.User{}
-	if DB.Where("id = ?", id).First(u).Error != nil {
-		return false
-	}
-	return u.Password == ""
-}
-
-// IsPasswordEmptyByUsername idпјЊ
-func (us *UserService) IsPasswordEmptyByUsername(username string) bool {
-	u := &model.User{}
-	if DB.Where("username = ?", username).First(u).Error != nil {
-		return false
-	}
-	return u.Password == ""
-}
-
-// IsPasswordEmptyByUser пјЊ
-func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
-	return us.IsPasswordEmptyById(u.Id)
+// FindLatestUserIdFromLoginLogByUuid uuididid
+func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId string) uint {
+	llog := &model.LoginLog{}
+	DB.Where("uuid = ? and device_id = ?", uuid, deviceId).Order("id desc").First(llog)
+	return llog.UserId
 }
 
 // Register , nil
@@ -665,11 +679,6 @@ func (us *UserService) Register(username string, email string, password string, 
 		return nil
 	}
 	return u
-}
-
-func (us *UserService) TokenList(page uint, size uint, f func(tx *gorm.DB)) *model.UserTokenList {
-	res, _ := us.TokenListChecked(page, size, f)
-	return res
 }
 
 // TokenListChecked reports database failures without exposing token secrets.
@@ -704,13 +713,6 @@ func (us *UserService) formatUsername(username string) string {
 	username = strings.ReplaceAll(username, " ", "")
 	username = strings.ToLower(username)
 	return username
-}
-
-// Helper functions, getUserCount
-func (us *UserService) getUserCount() int64 {
-	var count int64
-	DB.Model(&model.User{}).Count(&count)
-	return count
 }
 
 type adminCounts struct {
@@ -800,8 +802,4 @@ func (us *UserService) IsUsernameExistsLocal(username string) bool {
 	u := &model.User{}
 	DB.Where("username = ?", username).First(u)
 	return u.Id != 0
-}
-
-func (us *UserService) IsEmailExistsLdap(email string) bool {
-	return AllService.LdapService.IsEmailExists(email)
 }

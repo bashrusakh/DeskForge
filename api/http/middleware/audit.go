@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -74,8 +75,8 @@ func ServerCmdAudit() gin.HandlerFunc {
 			Status:   c.Writer.Status(),
 		}
 		if err := global.DB.Create(entry).Error; err != nil {
-			global.Logger.Warnf("ServerCmdAudit: failed to record %s %s: %v",
-				entry.Method, entry.Path, err)
+			global.Logger.Warn(fmt.Sprintf("ServerCmdAudit: failed to record %s %s: %v",
+				entry.Method, entry.Path, err))
 		}
 	}
 }

@@ -6,13 +6,10 @@
 // decode-queue backpressure policy. The session, worker plumbing and
 // canvas sink of that project are NOT copied: its VideoPipeline draws
 // VideoFrames on an OffscreenCanvas inside a worker-resident session,
-// whereas DeskForge's sink (YUVCanvas WebGL, or the yuv.js worker's RGBA
-// output) consumes YUV420 plane objects on the main thread.
-// This module therefore runs decoders (one per codec, lazily created)
-// in a Blob-URL inline worker (Vite-emitted worker assets would land
-// under dist/assets/ with root-absolute paths that break under the
-// /webclient/ subpath), extracts I420 planes there, and hands
-// main-thread code the same YUV frame shape the OGV decoder produces.
+// whereas DeskForge retains its own main-thread canvas and OGV fallback.
+// The worker transfers native VideoFrames when possible, with ImageBitmap
+// and actual I420 data as fallbacks. Only one result may await main-thread consumption;
+// the newest decoded frame replaces any pending frame.
 // See NOTICE-webcodecs.txt in this directory.
 //
 // Codec strings are cortendesk's (same RustDesk-protocol host family):
@@ -23,10 +20,8 @@
 // when probed (owner ranking) but a fatal HEVC decode error marks the
 // codec dead for the session and re-advertises without it.
 
-// Advertisement preference (owner ranking); the wire format has no
-// ordered list, only ability bits + a single `prefer` enum, so the
-// preference is encoded as: abilities for every probed codec, prefer =
-// highest-ranked probed-and-alive codec.
+// Deterministic fallback order when browser efficiency information is absent
+// or tied. The wire format carries abilities and one preference, not a list.
 export const CODEC_PREFERENCE = ['av1', 'vp9', 'h264', 'h265', 'vp8'];
 
 export const CODEC_STRINGS = {
@@ -45,50 +40,152 @@ const PREFER_ENUM = { av1: 5, vp9: 1, h264: 2, h265: 3, vp8: 4 };
 // next key frame instead of letting display latency grow without bound.
 export const MAX_DECODE_QUEUE = 30;
 
-let probePromise = null;
+// MediaCapabilities describes container playback, not raw WebCodecs streams.
+// Use it only to rank configurations already accepted by VideoDecoder.
+const CONTENT_TYPES = {
+  av1: 'video/mp4', vp9: 'video/webm', h264: 'video/mp4',
+  h265: 'video/mp4', vp8: 'video/webm',
+};
 
-async function probeOne(VD, codecString) {
+async function supports(VD, config) {
   try {
-    const res = await VD.isConfigSupported({ codec: codecString, optimizeForLatency: true });
-    return res.supported === true;
+    return (await VD.isConfigSupported(config)).supported === true;
   } catch {
     return false;
   }
 }
 
-// Probe every codec once per page load and cache the promise. Returns
-// {av1,vp9,h264,h265,vp8:boolean}. Non-secure context or no VideoDecoder
-// resolves to all-false (OGV VP9 path). Never advertise a codec whose
-// probe is false (see buildSupportedDecoding).
-export function probeDecoding() {
-  if (!probePromise) {
-    probePromise = (async () => {
-      const none = { av1: false, vp9: false, h264: false, h265: false, vp8: false };
-      try {
-        if (globalThis.isSecureContext !== true) return none;
-        const VD = globalThis.VideoDecoder;
-        if (typeof VD === 'undefined' || !VD || typeof VD.isConfigSupported !== 'function') return none;
-        const entries = await Promise.all(
-          CODEC_PREFERENCE.map(async (c) => [c, await probeOne(VD, CODEC_STRINGS[c])])
-        );
-        return Object.fromEntries(entries);
-      } catch {
-        return none;
-      }
-    })();
+// Level limits for the existing 8-bit profiles (not a bitstream parser).
+// [level, max picture units, units/sec, max width, max height].
+// AVC uses 16x16 macroblocks; HEVC uses luma samples. Their maximum
+// side is sqrt(8 * max picture units), per Annex A of H.264 / H.265.
+// VP9: https://www.webmproject.org/vp9/levels/
+// AV1: https://aomediacodec.github.io/av1-spec/#levels
+// AVC / HEVC: https://www.itu.int/rec/T-REC-H.264/ and
+// https://www.itu.int/rec/T-REC-H.265/ (Annex A).
+const LEVELS = {
+  vp9: [
+    [10, 36864, 829440, 512], [11, 73728, 2764800, 768],
+    [20, 122880, 4608000, 960], [21, 245760, 9216000, 1344],
+    [30, 552960, 20736000, 2048], [31, 983040, 36864000, 2752],
+    [40, 2228224, 83558400, 4160], [41, 2228224, 160432128, 4160],
+    [50, 8912896, 311951360, 8384], [51, 8912896, 588251136, 8384],
+    [52, 8912896, 1176502272, 8384], [60, 35651584, 1176502272, 16832],
+    [61, 35651584, 2353004544, 16832], [62, 35651584, 4706009088, 16832],
+  ],
+  av1: [
+    [0, 147456, 4423680, 2048, 1152], [1, 278784, 8363520, 2816, 1584],
+    [4, 665856, 19975680, 4352, 2448], [5, 1065024, 31950720, 5504, 3096],
+    [8, 2359296, 70778880, 6144, 3456], [9, 2359296, 141557760, 6144, 3456],
+    [12, 8912896, 267386880, 8192, 4352], [13, 8912896, 534773760, 8192, 4352],
+    [14, 8912896, 1069547520, 8192, 4352], [16, 35651584, 1069547520, 16384, 8704],
+    [17, 35651584, 2139095040, 16384, 8704], [18, 35651584, 4278190080, 16384, 8704],
+  ],
+  h264: [
+    [10, 99, 1485], [11, 396, 3000], [12, 396, 6000], [13, 396, 11880],
+    [20, 396, 11880], [21, 792, 19800], [22, 1620, 20250], [30, 1620, 40500],
+    [31, 3600, 108000], [32, 5120, 216000], [40, 8192, 245760],
+    [42, 8704, 522240], [50, 22080, 589824], [51, 36864, 983040],
+    [52, 36864, 2073600], [60, 139264, 4177920], [61, 139264, 8355840],
+    [62, 139264, 16711680],
+  ],
+  h265: [
+    [30, 36864, 552960], [60, 122880, 3686400], [63, 245760, 7372800],
+    [90, 552960, 16588800], [93, 983040, 33177600], [120, 2228224, 66846720],
+    [123, 2228224, 133693440], [150, 8912896, 267386880],
+    [153, 8912896, 534773760], [156, 8912896, 1069547520],
+    [180, 35651584, 1069547520], [183, 35651584, 2139095040],
+    [186, 35651584, 4278190080],
+  ],
+};
+
+export function codecStringForWorkload(codec, size, framerate = 30) {
+  if (!size.codedWidth || codec === 'vp8') return CODEC_STRINGS[codec];
+  const unit = codec === 'h264' ? 16 : 1;
+  const width = Math.ceil(size.codedWidth / unit);
+  const height = Math.ceil(size.codedHeight / unit);
+  const picture = width * height;
+  const entry = LEVELS[codec]?.find(([, maxPicture, maxRate, maxWidth = Math.sqrt(8 * maxPicture), maxHeight = maxWidth]) =>
+    picture <= maxPicture && picture * framerate <= maxRate && width <= maxWidth && height <= maxHeight);
+  if (!entry) return null;
+  const [level] = entry;
+  switch (codec) {
+    case 'vp9': return 'vp09.00.' + String(level).padStart(2, '0') + '.08';
+    case 'av1': return 'av01.0.' + String(level).padStart(2, '0') + 'M.08';
+    case 'h264': return 'avc1.6400' + level.toString(16).padStart(2, '0');
+    case 'h265': return 'hev1.1.6.L' + level + '.B0';
   }
-  return probePromise;
 }
 
-// Build the wire SupportedDecoding object (message.ts shape) from a
-// probe map + set of codecs dead this session. ability_vp9 is always 1:
-// the OGV software decoder guarantees VP9 decode even when WebCodecs
-// VP9 is absent/dead. prefer = highest-ranked probed-and-alive codec
-// (VP9 when none, i.e. the OGV baseline). prefer_chroma 0 = I420.
-export function buildSupportedDecoding(probed, deadCodecs) {
+async function probeOne(VD, codecString, size) {
+  if (!codecString) return null;
+  const config = { codec: codecString, optimizeForLatency: true, ...size };
+  if (!await supports(VD, config)) return null;
+  const hardware = { ...config, hardwareAcceleration: 'prefer-hardware' };
+  // Acceptance of a hardware preference is NOT evidence of hardware decoding.
+  return await supports(VD, hardware) ? hardware : config;
+}
+
+async function efficiency(codec, config, size, framerate, workload) {
+  if (!size.codedWidth) return 1;
+  try {
+    const mc = globalThis.navigator?.mediaCapabilities;
+    if (typeof mc?.decodingInfo !== 'function') return 1;
+    // The RustDesk peer does not advertise an exact encoded frame rate or
+    // bitrate at login. Use a representative workload, not measured output
+    // FPS (which would create a feedback loop when a decoder is overloaded).
+    const bitrate = workload?.bitrate > 0 ? workload.bitrate :
+      Math.min(50_000_000, Math.max(1, Math.round(size.codedWidth * size.codedHeight * framerate * 0.1)));
+    const info = await mc.decodingInfo({
+      type: 'file',
+      video: {
+        contentType: CONTENT_TYPES[codec] + '; codecs="' + config.codec + '"',
+        width: size.codedWidth, height: size.codedHeight, framerate, bitrate,
+      },
+    });
+    // Unsupported container playback or an incomplete result is unknown for
+    // WebCodecs. Smooth, efficient > smooth > unknown > reported non-smooth.
+    if (info?.supported !== true || typeof info.smooth !== 'boolean') return 1;
+    return info.smooth ? (info.powerEfficient === true ? 3 : 2) : 0;
+  } catch {
+    return 1;
+  }
+}
+
+// No page-wide cache: probe the configured codec/profile again for a new
+// session or display. Only WebCodecs determines the advertised abilities.
+// The returned configurations are also used by the lazy worker decoders.
+/**
+ * @param {{width: number, height: number}} [display]
+ * @param {{framerate: number, bitrate: number}} [workload]
+ */
+export async function probeDecoding(display, workload) {
+  const empty = { configs: {}, preference: CODEC_PREFERENCE };
+  const VD = globalThis.VideoDecoder;
+  if (globalThis.isSecureContext !== true || typeof VD?.isConfigSupported !== 'function') return empty;
+  const width = display?.width, height = display?.height;
+  const size = Number.isSafeInteger(width) && width > 0 &&
+    Number.isSafeInteger(height) && height > 0 ? { codedWidth: width, codedHeight: height } : {};
+  const framerate = Number.isFinite(workload?.framerate) && workload.framerate > 0 ? workload.framerate : 30;
+  const entries = await Promise.all(CODEC_PREFERENCE.map(async (codec) => {
+    const config = await probeOne(VD, codecStringForWorkload(codec, size, framerate), size);
+    return { codec, config, score: config ? await efficiency(codec, config, size, framerate, workload) : -1 };
+  }));
+  const supported = entries.filter((entry) => entry.config);
+  return {
+    configs: Object.fromEntries(supported.map(({ codec, config }) => [codec, config])),
+    // ECMAScript's stable sort preserves the existing fallback order on ties.
+    preference: supported.sort((a, b) => b.score - a.score).map(({ codec }) => codec),
+  };
+}
+
+// The wire carries abilities for accepted, live decoders. VP9 is always
+// available through OGV, even when WebCodecs is unavailable or has failed.
+export function buildSupportedDecoding(probed, deadCodecs, preferred = 'auto', ranking = CODEC_PREFERENCE) {
   const dead = new Set(deadCodecs || []);
   const alive = (c) => !!(probed && probed[c]) && !dead.has(c);
-  const preferCodec = CODEC_PREFERENCE.find(alive) || 'vp9';
+  const requested = preferred === 'vp9' || (CODEC_PREFERENCE.includes(preferred) && alive(preferred));
+  const preferCodec = requested ? preferred : ranking.find(alive) || 'vp9';
   return {
     ability_vp9: 1,
     ability_av1: alive('av1') ? 1 : 0,
@@ -131,9 +228,11 @@ export function yuvFrameFromPlanes(p) {
 // avoiding Vite worker-asset emission (dist/assets/, root-absolute
 // URLs). One VideoDecoder per codec, created lazily on the first frame
 // of that codec; await-key and queue-drop state are per decoder.
-// Protocol in: {t:'init', codecs:{av1:'...',...}} /
-// {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
-// Out: {t:'yuv', codec, ...planes} (buffers transferred),
+// Protocol in: {t:'init', codecs:{av1:VideoDecoderConfig,...}} /
+// {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
+// Out: {t:'native'|'bitmap', frame, codec, revision, decoded} or
+// {t:'yuv', codec, revision, decoded, ...planes};
+// main returns {t:'consumed', fallback?} after handling each result.
 // {t:'need-key', codec}, {t:'error', codec, message}.
 export const WEBCODEC_WORKER_SOURCE = `
 // noinspection
@@ -141,10 +240,26 @@ var CODECS = {};
 var MAX_QUEUE = ${MAX_DECODE_QUEUE};
 var decoders = {};
 var failed = {};
-var extractChain = Promise.resolve();
+// One retry with the previously accepted default configuration per codec
+// per worker. Do not retry the hardware hint on later config updates.
+var defaultOnly = {};
+var native = null;
+var bitmap = false;
+var revisions = {};
+var outstanding = false;
+var extracting = false;
+var pending = null;
+var decoded = 0;
+var activeCodec = null;
+var activeGeneration = 0;
+function dropPending() {
+  if (pending) pending.frame.close();
+  pending = null;
+}
 function teardown(codec) {
   var st = decoders[codec];
   delete decoders[codec];
+  if (pending && pending.codec === codec) dropPending();
   if (st && st.dec && st.dec.state !== 'closed') {
     try { st.dec.close(); } catch (e) {}
   }
@@ -155,78 +270,177 @@ function postError(codec, e) {
   teardown(codec);
   self.postMessage({ t: 'error', codec: codec, message: String((e && e.message) || e) });
 }
+function decoderConfig(codec) {
+  var config = CODECS[codec];
+  if (!config || !defaultOnly[codec]) return config;
+  var fallback = Object.assign({}, config);
+  delete fallback.hardwareAcceleration;
+  return fallback;
+}
+function decoderError(codec, st, e) {
+  if (decoders[codec] !== st) return;
+  if (st.config.hardwareAcceleration === 'prefer-hardware' && !defaultOnly[codec]) {
+    defaultOnly[codec] = true;
+    teardown(codec);
+    self.postMessage({ t: 'need-key', codec: codec });
+    return;
+  }
+  postError(codec, e);
+}
 function getState(codec) {
   if (decoders[codec]) return decoders[codec];
-  var str = CODECS[codec];
-  if (!str) { postError(codec, 'no codec string for ' + codec); return null; }
-  var st = { dec: null, awaitingKey: true };
+  var config = decoderConfig(codec);
+  if (!config) { postError(codec, 'no decoder config for ' + codec); return null; }
+  var st = { dec: null, awaitingKey: true, config: config, revision: revisions[codec] || 0, generation: activeGeneration };
+  decoders[codec] = st;
   try {
     if (typeof VideoDecoder === 'undefined') throw new Error('VideoDecoder unavailable in worker');
     var dec = new VideoDecoder({
-      output: function (frame) { onOutput(frame); },
-      error: function (e) { postError(codec, e); }
+      output: function (frame) { onOutput(codec, st, frame); },
+      error: function (e) { decoderError(codec, st, e); }
     });
-    dec.configure({ codec: str, optimizeForLatency: true });
     st.dec = dec;
-    decoders[codec] = st;
-    return st;
+    dec.configure(config);
+    return decoders[codec] === st ? st : null;
   } catch (e) {
-    postError(codec, e);
+    decoderError(codec, st, e);
     return null;
   }
 }
-function onOutput(frame) {
-  // Serialise plane extraction so outputs reach the sink in decode order.
-  extractChain = extractChain.then(function () { return extract(frame); }).catch(function (e) { postError('unknown', e); });
+function onOutput(codec, st, frame) {
+  if (decoders[codec] !== st || codec !== activeCodec || st.generation !== activeGeneration) { frame.close(); return; }
+  decoded++;
+  dropPending();
+  pending = { codec: codec, st: st, frame: frame };
+  pump();
 }
-function extract(frame) {
-  var buf = null;
-  var copied = Promise.resolve().then(function () {
-    var opts = { format: 'I420' };
-    buf = new ArrayBuffer(frame.allocationSize(opts));
-    return frame.copyTo(buf, opts);
+function pump() {
+  if (outstanding || extracting || !pending) return;
+  var item = pending;
+  pending = null;
+  var frame = item.frame;
+  if (native) {
+    try {
+      self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: frame, decoded: decoded }, [frame]);
+      outstanding = true;
+      decoded = 0;
+      return; // ownership moved to the receiving thread
+    } catch (e) {
+      // Transfer may be unsupported even when decoding is supported.
+      native = false;
+    }
+  }
+  extracting = true;
+  extract(item.codec, item.st, frame).catch(function (e) {
+    decoderError(item.codec, item.st, e);
+  }).finally(function () {
+    extracting = false;
+    pump();
   });
-  return copied.then(function (layout) {
-    // copyTo() copies the visible rectangle only: plane rows and chroma
-    // dimensions follow visibleRect, while each row keeps the decoder's
-    // stride. Using codedHeight here would read past the copied planes
-    // whenever coded size exceeds the visible size (alignment padding).
-    var rect = frame.visibleRect || { x: 0, y: 0, width: frame.displayWidth, height: frame.displayHeight };
-    var rows = [rect.height, Math.ceil(rect.height / 2), Math.ceil(rect.height / 2)];
+}
+async function extract(codec, st, frame) {
+  function current() {
+    return decoders[codec] === st && codec === activeCodec && st.generation === activeGeneration;
+  }
+  try {
+    if (!current()) return;
+    if (bitmap) {
+      var image = null;
+      try {
+        // Browser conversion honors visibleRect and color space; explicitly
+        // retain the display dimensions (including non-square pixel scaling).
+        image = await createImageBitmap(frame, {
+          resizeWidth: frame.displayWidth, resizeHeight: frame.displayHeight
+        });
+        if (!current()) return;
+        self.postMessage({ t: 'bitmap', codec: codec, revision: st.revision, generation: st.generation, frame: image, decoded: decoded }, [image]);
+        image = null; // ownership moved
+        outstanding = true;
+        decoded = 0;
+        return;
+      } catch (e) {
+        if (!current()) return;
+        bitmap = false;
+      } finally {
+        if (image) image.close();
+      }
+    }
+    if (!current()) return;
+    // copyTo does not promise conversion to a YUV format. Only extract
+    // I420 when that is already the frame's native pixel format.
+    if (frame.format !== 'I420') throw new Error('Unsupported readback format: ' + frame.format);
+    var buf = new ArrayBuffer(frame.allocationSize());
+    var layout = await frame.copyTo(buf);
+    if (!current()) return;
+    var rect = frame.visibleRect;
+    var cw = Math.ceil(rect.width / 2), ch = Math.ceil(rect.height / 2);
+    var rows = [rect.height, ch, ch], widths = [rect.width, cw, cw];
+    if (layout.length !== 3) throw new Error('Invalid I420 plane count');
     function plane(i) {
       var lay = layout[i];
-      var span = lay.stride * rows[i];
-      var max = lay.allocationSize != null ? lay.allocationSize : span;
-      var size = Math.min(span, max, buf.byteLength - lay.offset);
-      return buf.slice(lay.offset, lay.offset + size);
+      var size = lay.stride * rows[i];
+      if (!Number.isSafeInteger(lay.stride) || lay.stride < widths[i] ||
+          !Number.isSafeInteger(lay.offset) || lay.offset < 0 ||
+          lay.offset + size > buf.byteLength) throw new Error('Invalid I420 plane layout');
+      // Views of one transferred allocation, not three additional copies.
+      return new Uint8Array(buf, lay.offset, size);
     }
     var y = plane(0), u = plane(1), v = plane(2);
-    var msg = {
-      t: 'yuv', y: y, u: u, v: v,
+    self.postMessage({
+      t: 'yuv', codec: codec, revision: st.revision, generation: st.generation, decoded: decoded, y: y, u: u, v: v,
       yStride: layout[0].stride, uStride: layout[1].stride, vStride: layout[2].stride,
-      // The extracted planes are the visible region: describe it as the
-      // whole frame (no crop offset) so YUVCanvas' stride*height check on
-      // the plane buffers holds, and let display* carry the scaling.
-      width: rect.width, height: rect.height,
-      chromaWidth: Math.ceil(rect.width / 2), chromaHeight: Math.ceil(rect.height / 2),
-      cropLeft: 0, cropTop: 0,
-      cropWidth: rect.width, cropHeight: rect.height,
+      width: rect.width, height: rect.height, chromaWidth: cw, chromaHeight: ch,
+      cropLeft: 0, cropTop: 0, cropWidth: rect.width, cropHeight: rect.height,
       displayWidth: frame.displayWidth, displayHeight: frame.displayHeight
-    };
-    self.postMessage(msg, [y, u, v]);
-  }).then(function () {
-    try { frame.close(); } catch (e) {}
-  }, function (e) {
-    try { frame.close(); } catch (err) {}
-    throw e;
-  });
+    }, [buf]);
+    outstanding = true;
+    decoded = 0;
+  } finally {
+    frame.close();
+  }
 }
 self.addEventListener('message', function (e) {
   var m = e.data;
   if (!m) return;
-  if (m.t === 'init') { CODECS = m.codecs || {}; return; }
+  if (m.t === 'consumed') {
+    if (m.fallback) native = false;
+    if (m.fallback === 'bitmap') bitmap = false;
+    outstanding = false;
+    pump();
+    return;
+  }
+  if (m.t === 'init') {
+    if (native === null) {
+      native = !!m.native;
+      bitmap = native && typeof createImageBitmap === 'function';
+    }
+    CODECS = m.codecs || {};
+    revisions = m.revisions || {};
+    // Changed or withdrawn configurations invalidate the old decoder.
+    // The next key frame starts a fresh decoder with the accepted config.
+    for (var codec of Object.keys(decoders)) {
+      var next = decoderConfig(codec);
+      if (!next || JSON.stringify(next) !== JSON.stringify(decoders[codec].config)) {
+        teardown(codec);
+        if (next) self.postMessage({ t: 'need-key', codec: codec });
+      } else {
+        decoders[codec].revision = revisions[codec] || 0;
+      }
+    }
+    return;
+  }
+  if (m.t === 'select') {
+    // A stream may leave and later return to the same codec. Its old
+    // decoded output and reference frames must not cross that boundary.
+    // Re-enter at a key frame; retain the session-wide failure policy.
+    dropPending();
+    if (m.codec) teardown(m.codec);
+    activeCodec = m.codec;
+    activeGeneration = m.generation;
+    return;
+  }
   if (m.t === 'frame') {
-    if (failed[m.codec]) return;
+    if (failed[m.codec] || m.codec !== activeCodec) return;
     var st = getState(m.codec);
     if (!st) return;
     if (st.awaitingKey && !m.key) { self.postMessage({ t: 'need-key', codec: m.codec }); return; }
@@ -242,7 +456,7 @@ self.addEventListener('message', function (e) {
         data: m.data
       }));
       st.awaitingKey = false;
-    } catch (err) { postError(m.codec, err); }
+    } catch (err) { decoderError(m.codec, st, err); }
   }
 });
 `;
@@ -253,6 +467,12 @@ self.addEventListener('message', function (e) {
 export class WebCodecsPipeline {
   constructor(callbacks) {
     this._onYuvFrame = callbacks.onYuvFrame;
+    this._onNativeFrame = callbacks.onNativeFrame;
+    this._onDecoded = callbacks.onDecoded;
+    this._activeCodec = null;
+    this._activeGeneration = 0;
+    this._configs = {};
+    this._revisions = {};
     this._onNeedKey = callbacks.onNeedKey;
     this._onError = callbacks.onError;
     this._worker = null;
@@ -266,21 +486,67 @@ export class WebCodecsPipeline {
     const worker = new Worker(this._objectUrl);
     this._worker = worker;
     worker.onmessage = (e) => {
-      if (this._disposed) return;
       const m = e.data;
       if (!m) return;
-      if (m.t === 'yuv') this._onYuvFrame(yuvFrameFromPlanes(m));
-      else if (m.t === 'need-key') this._onNeedKey(m.codec);
+      const image = m.t === 'native' || m.t === 'bitmap';
+      if (this._disposed) {
+        if (image) m.frame.close();
+        return;
+      }
+      if (image || m.t === 'yuv') {
+        let fallback = false;
+        try {
+          this._onDecoded?.(m.decoded);
+          if (m.codec !== this._activeCodec || !this._configs[m.codec] ||
+              m.revision !== this._revisions[m.codec] || m.generation !== this._activeGeneration) return;
+          if (image) {
+            if (!this._onNativeFrame?.(m.frame, m.codec)) {
+              fallback = m.t;
+              this._onNeedKey(m.codec);
+            }
+          } else {
+            this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
+          }
+        } catch (err) {
+          if (image) {
+            fallback = m.t;
+            this._onNeedKey(m.codec);
+          } else this._onError(m.codec, err);
+        } finally {
+          if (image) m.frame.close();
+          if (!this._disposed) worker.postMessage({ t: 'consumed', fallback });
+        }
+      } else if (m.t === 'need-key') this._onNeedKey(m.codec);
       else if (m.t === 'error') this._onError(m.codec, new Error(m.message || 'webcodecs worker error'));
     };
     worker.onerror = (e) => {
       if (!this._disposed) this._onError('unknown', e);
     };
-    worker.postMessage({ t: 'init', codecs: codecs || {} });
+    this.setConfigs(codecs);
+  }
+
+  // The worker retains unchanged decoders and restarts only those whose
+  // accepted configuration changed, waiting for the next key frame.
+  setConfigs(codecs) {
+    const next = codecs || {};
+    for (const codec of new Set([...Object.keys(this._configs), ...Object.keys(next)])) {
+      if (JSON.stringify(this._configs[codec]) !== JSON.stringify(next[codec])) {
+        this._revisions[codec] = (this._revisions[codec] || 0) + 1;
+      }
+    }
+    this._configs = next;
+    this._worker?.postMessage({ t: 'init', codecs: this._configs, revisions: this._revisions, native: !!this._onNativeFrame });
+  }
+
+  selectCodec(codec) {
+    if (!this._worker || this._disposed || this._activeCodec === codec) return;
+    this._activeCodec = codec;
+    this._worker.postMessage({ t: 'select', codec, generation: ++this._activeGeneration });
   }
 
   pushFrames(codec, frames) {
-    if (!this._worker || this._disposed) return;
+    if (!this._worker || this._disposed || !frames.length) return;
+    this.selectCodec(codec);
     for (const f of frames) {
       // slice() copies, so the transferred buffer holds exactly this
       // frame's bytes even when f.data is a view into a larger buffer.

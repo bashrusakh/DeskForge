@@ -148,20 +148,19 @@ func purgeAndLog(opts MaintenanceOptions, dest any, key, condition string, args 
 	switch {
 	case err != nil:
 		if Logger != nil {
-			Logger.Errorf("maintenance: %s purge failed after %d rows: %v", label, stats.deleted, err)
+			Logger.Error("maintenance: purge failed", "what", label, "rows", stats.deleted, "error", err)
 		}
 	case stats.capped:
 		if Logger != nil {
-			Logger.Warnf("maintenance: %s purge stopped at the %d-batch cap after %d rows; the next run continues",
-				label, opts.MaxBatches, stats.deleted)
+			Logger.Warn("maintenance: purge stopped at the batch cap; the next run continues", "what", label, "batches", opts.MaxBatches, "rows", stats.deleted)
 		}
 	case stats.deleted > 0:
 		if Logger != nil {
-			Logger.Infof("maintenance: purged %d %s rows", stats.deleted, label)
+			Logger.Info("maintenance: purged rows", "rows", stats.deleted, "what", label)
 		}
 	default:
 		if Logger != nil {
-			Logger.Debugf("maintenance: no %s rows to purge", label)
+			Logger.Debug("maintenance: no rows to purge", "what", label)
 		}
 	}
 }

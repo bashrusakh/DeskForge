@@ -84,14 +84,15 @@ test('session events update the store but frames never do', () => {
   assert.equal(store.remoteWidth, 1280)
   assert.equal(store.cursorEmbedded, true)
 
-  sink.emit({ name: 'cursor_id', payload: { id: 7 } })
+  sink.emit({ name: 'cursor_id', payload: { id: '7' } })
   sink.emit({ name: 'cursor_position', payload: { x: 10, y: 20 } })
-  assert.deepEqual({ ...store.cursor }, { id: 7, x: 10, y: 20, version: 0 })
+  assert.deepEqual({ ...store.cursor }, { id: '7', x: 10, y: 20, version: 0 })
+  assert.equal(store.cursorPositionKnown, true)
 
-  const cursorData = { id: 9, hotx: 1, hoty: 2, width: 2, height: 2, colors: new Uint8Array(16) }
+  const cursorData = { id: '18446744073709551615', hotx: 1, hoty: 2, width: 2, height: 2, colors: new Uint8Array(16) }
   sink.emit({ name: 'cursor_data', payload: cursorData })
   assert.equal(cursors.length, 1)
-  assert.equal(store.cursor.id, 9)
+  assert.equal(store.cursor.id, '18446744073709551615')
   assert.equal(store.cursor.version, 1)
   assert.equal(JSON.stringify(store.$state).includes('colors'), false)
 
@@ -167,7 +168,7 @@ test('cursor bitmaps are cleared on connect and close', () => {
   const previousDocument = globalThis.document
   const previousImageData = globalThis.ImageData
   globalThis.document = {
-    createElement: () => ({ width: 0, height: 0, getContext: () => ({ putImageData() {} }) }),
+    createElement: () => ({ width: 0, height: 0, getContext: () => ({ putImageData() {} }), toDataURL: () => 'data:image/png;base64,AA==' }),
   }
   globalThis.ImageData = class {
     constructor(rgba, width, height) {
@@ -176,18 +177,22 @@ test('cursor bitmaps are cleared on connect and close', () => {
       this.height = height
     }
   }
-  const bitmap = { id: 7, hotx: 0, hoty: 0, width: 1, height: 1, colors: new Uint8Array(4) }
+  const bitmap = { id: '18446744073709551615', hotx: 0, hoty: 0, width: 1, height: 1, colors: new Uint8Array(4) }
   try {
     clearCursors()
     putCursor(bitmap)
-    assert.ok(getCursor(7))
+    assert.ok(getCursor(bitmap.id))
+    const neighbor = { ...bitmap, id: '18446744073709551614' }
+    putCursor(neighbor)
+    assert.equal(getCursor(bitmap.id).id, bitmap.id)
+    assert.equal(getCursor(neighbor.id).id, neighbor.id)
     store.beginConnect('123456')
-    assert.equal(getCursor(7), undefined)
+    assert.equal(getCursor(bitmap.id), undefined)
 
     putCursor(bitmap)
-    assert.ok(getCursor(7))
+    assert.ok(getCursor(bitmap.id))
     store.closeSession()
-    assert.equal(getCursor(7), undefined)
+    assert.equal(getCursor(bitmap.id), undefined)
   } finally {
     clearCursors()
     if (previousDocument === undefined) delete globalThis.document
@@ -217,4 +222,226 @@ test('boot leaves account state empty without localStorage', () => {
   store.boot()
   assert.equal(store.hasAccessToken, false)
   assert.equal(store.user, null)
+})
+
+test('peer info dismisses connecting notice immediately and preserves display origin', () => {
+  const { store, sink } = setup()
+  store.beginConnect('1')
+  sink.msgbox('connecting', 'Connecting...', 'Logging in...')
+  const info = peerInfo()
+  info.displays[0].x = -1920
+  info.displays[0].y = 120
+  sink.emit({ name: 'peer_info', payload: info })
+  assert.equal(store.phase, 'session')
+  assert.equal(store.msgbox, null)
+  assert.equal(store.remoteX, -1920)
+  assert.equal(store.remoteY, 120)
+  assert.equal(store.cursorPositionKnown, false)
+  sink.emit({ name: 'cursor_position', payload: { x: -1800, y: 200 } })
+  assert.equal(store.cursorPositionKnown, true)
+  sink.emit({ name: 'switch_display', payload: { display: 1, x: 1920, y: -120, width: 1280, height: 720, cursor_embedded: false } })
+  assert.equal(store.remoteX, 1920)
+  assert.equal(store.remoteY, -120)
+  assert.equal(store.cursorPositionKnown, false)
+  store.closeSession()
+  assert.equal(store.remoteX, 0)
+  assert.equal(store.remoteY, 0)
+  assert.equal(store.cursorPositionKnown, false)
+})
+
+
+test('local cursor moves retain a position without requiring a peer echo', () => {
+  const { store, sink } = setup()
+  store.beginConnect('123456')
+  store.recordLocalCursorPosition({ x: -1800, y: 200 })
+  assert.equal(store.cursorPositionKnown, true)
+  assert.equal(store.cursorPositionLocal, true)
+  assert.deepEqual({ x: store.cursor.x, y: store.cursor.y }, { x: -1800, y: 200 })
+  sink.emit({ name: 'cursor_position', payload: { x: 25, y: 50 } })
+  assert.equal(store.cursorPositionLocal, false)
+  assert.deepEqual({ x: store.cursor.x, y: store.cursor.y }, { x: 25, y: 50 })
+  store.closeSession()
+  assert.equal(store.cursorPositionKnown, false)
+  assert.equal(store.cursorPositionLocal, false)
+})
+
+
+test('quality statistics and codec capabilities reset with the session', () => {
+  const { store, sink } = setup()
+  store.beginConnect('123456')
+  store.showQualityMonitor = true
+  sink.emit({ name: 'available_codecs', payload: ['av1', 'vp9'] })
+  const quality = { codec: 'av1', decodedFps: 25, presentedFps: 24, videoKbps: 1200, delayMs: 40, targetKbps: 2000 }
+  sink.emit({ name: 'quality_status', payload: quality })
+  assert.deepEqual(store.qualityStatus, quality)
+  assert.deepEqual(store.availableCodecs, ['av1', 'vp9'])
+  store.beginConnect('123456')
+  assert.equal(store.qualityStatus, null)
+  assert.deepEqual(store.availableCodecs, ['vp9'])
+  assert.equal(store.showQualityMonitor, true)
+  store.closeSession()
+  assert.equal(store.qualityStatus, null)
+})
+
+test('resolution changes follow peer confirmation, permission and monitor lifecycle', () => {
+  const { store } = setup()
+  const target = { width: 1280, height: 720 }
+  store.beginConnect('1')
+  store.setPeerInfo({ ...peerInfo(), version: '1.5.5', resolutions: { resolutions: [target] } })
+  assert.equal(store.canChangeResolution, true)
+  assert.equal(store.beginResolutionRequest({ width: 800, height: 600 }), false)
+  assert.equal(store.beginResolutionRequest(target), true)
+  assert.equal(store.remoteWidth, 1920)
+  const first = store.resolutionRequest
+  store.expireResolutionRequest(first)
+  assert.equal(store.resolutionUnconfirmed, true)
+  assert.equal(store.beginResolutionRequest(target), true)
+  store.expireResolutionRequest(first)
+  assert.notEqual(store.resolutionRequest, null)
+  store.handleEvent({ name: 'switch_display', payload: { display: 0, ...target } })
+  assert.equal(store.remoteWidth, 1280)
+  assert.equal(store.resolutionRequest, null)
+  assert.equal(store.resolutionUnconfirmed, false)
+  store.handleEvent({ name: 'switch_display', payload: { display: 1, width: 1920, height: 1080 } })
+  assert.equal(store.canChangeResolution, false)
+  store.setPeerInfo({ ...peerInfo(), version: '1.5.5', resolutions: { resolutions: [target] } })
+  store.handleEvent({ name: 'permission', payload: { keyboard: false } })
+  assert.equal(store.beginResolutionRequest(target), false)
+  store.beginConnect('1')
+  assert.equal(store.resolutionRequest, null)
+  assert.deepEqual(store.resolutionModes, [])
+})
+
+test('late confirmation clears timeout and a topology broadcast does not reset the session', () => {
+  const { store } = setup()
+  const target = { width: 1280, height: 720 }
+  const info = peerInfo()
+  const second = { ...info.displays[0], name: 'Secondary', x: -1920 }
+  store.beginConnect('1')
+  store.setPeerInfo({ ...info, current_display: 1, version: '1.5.5', displays: [...info.displays, second],
+    resolutions: { resolutions: [target] } })
+  store.handleEvent({ name: 'permission', payload: { keyboard: true } })
+  store.beginResolutionRequest(target)
+  store.expireResolutionRequest(store.resolutionRequest)
+  assert.equal(store.resolutionUnconfirmed, true)
+  store.handleEvent({ name: 'displays_changed', payload: [...info.displays, { ...second, ...target }] })
+  assert.equal(store.currentDisplay, 1)
+  assert.equal(store.peerInfo.version, '1.5.5')
+  assert.equal(store.permissionsSeen.keyboard, true)
+  assert.equal(store.remoteWidth, 1280)
+  assert.equal(store.resolutionUnconfirmed, false)
+  store.handleEvent({ name: 'displays_changed', payload: info.displays })
+  assert.equal(store.currentDisplay, -1)
+  assert.equal(store.canChangeResolution, false)
+  assert.equal(store.remoteWidth, 0)
+  assert.deepEqual(store.resolutionModes, [])
+  store.handleEvent({ name: 'switch_display', payload: { display: 0, width: 1920, height: 1080,
+    resolutions: { resolutions: [target] }, cursor_embedded: true } })
+  assert.equal(store.canChangeResolution, true)
+  store.handleEvent({ name: 'displays_changed', payload: info.displays })
+  assert.equal(store.cursorEmbedded, true)
+})
+
+test('macOS resolution confirmation uses the topology scale, not stale capture dimensions', () => {
+  const { store } = setup()
+  const target = { width: 1280, height: 720 }
+  const info = peerInfo()
+  store.beginConnect('1')
+  store.setPeerInfo({ ...info, platform: 'Mac OS', version: '1.5.5',
+    displays: [{ ...info.displays[0], width: 3840, height: 2160, scale: 2 }],
+    resolutions: { resolutions: [target] } })
+  assert.deepEqual(store.remoteResolution, { width: 1920, height: 1080 })
+  assert.equal(store.beginResolutionRequest(target), true)
+  store.handleEvent({ name: 'switch_display', payload: { display: 0, width: 2560, height: 1440 } })
+  assert.notEqual(store.resolutionRequest, null)
+  store.handleEvent({ name: 'displays_changed', payload: [{ ...info.displays[0], width: 2560, height: 1440, scale: 2 }] })
+  assert.deepEqual(store.remoteResolution, target)
+  assert.equal(store.resolutionRequest, null)
+})
+
+test('local display preference survives reconnect and store recreation without writing peer settings', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const map = new Map()
+  try {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: key => map.get(key) ?? null,
+      setItem: (key, value) => map.set(key, value),
+    } })
+    const { store } = setup()
+    assert.equal(store.displayMode, 'fit')
+    store.setDisplayMode('actual')
+    store.beginConnect('1')
+    assert.equal(store.displayMode, 'actual')
+    assert.deepEqual(store.settings, {})
+    assert.equal(setup().store.displayMode, 'actual')
+    store.setDisplayMode('fit')
+    assert.equal(setup().store.displayMode, 'fit')
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else delete globalThis.localStorage
+  }
+})
+
+test('input waits for the presented generation, even for equal-sized monitors', () => {
+  const { store, sink } = setup()
+  const info = peerInfo()
+  const second = { ...info.displays[0], x: 1920, name: 'Secondary' }
+  store.beginConnect('1')
+  sink.emit({ name: 'peer_info', payload: { ...info, displays: [...info.displays, second] } })
+  const first = store.captureGeneration
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(first)
+  assert.equal(store.canSendDesktopInput, true)
+  // Repeated topology reports are routine and must not interrupt input.
+  sink.emit({ name: 'displays_changed', payload: [...info.displays, second] })
+  assert.equal(store.captureGeneration, first)
+  assert.equal(store.canSendDesktopInput, true)
+  sink.emit({ name: 'switch_display', payload: { display: 1, ...second } })
+  const switched = store.captureGeneration
+  assert.notEqual(switched, first)
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(first)
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(switched)
+  assert.equal(store.canSendDesktopInput, true)
+  sink.emit({ name: 'permission', payload: { keyboard: false } })
+  assert.equal(store.captureReady, true)
+  assert.equal(store.canSendDesktopInput, false)
+  sink.emit({ name: 'permission', payload: { keyboard: true } })
+  assert.equal(store.canSendDesktopInput, true)
+  store.beginConnect('1')
+  store.markCapturePresented(switched)
+  assert.equal(store.canSendDesktopInput, false)
+  sink.emit({ name: 'peer_info', payload: info })
+  store.markCapturePresented(switched)
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(store.captureGeneration)
+  assert.equal(store.canSendDesktopInput, true)
+})
+
+test('topology changes pause input until a confirmed stream boundary and presented frame', () => {
+  const { store, sink } = setup()
+  const info = peerInfo()
+  store.beginConnect('1')
+  sink.emit({ name: 'peer_info', payload: info })
+  store.markCapturePresented(store.captureGeneration)
+  const moved = { ...info.displays[0], x: -1920 }
+  sink.emit({ name: 'displays_changed', payload: [moved] })
+  assert.equal(store.captureConfirmed, false)
+  store.markCapturePresented(store.captureGeneration)
+  assert.equal(store.canSendDesktopInput, false)
+  sink.emit({ name: 'switch_display', payload: { display: 0, ...moved } })
+  assert.equal(store.captureConfirmed, true)
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(store.captureGeneration)
+  assert.equal(store.canSendDesktopInput, true)
+  // A later matching topology snapshot must not re-invalidate this stream.
+  sink.emit({ name: 'displays_changed', payload: [moved] })
+  assert.equal(store.canSendDesktopInput, true)
+  sink.emit({ name: 'displays_changed', payload: [] })
+  assert.equal(store.captureConfirmed, false)
+  assert.equal(store.canSendDesktopInput, false)
+  assert.equal(store.currentDisplay, -1)
+  store.closeSession()
+  assert.equal(store.captureReady, false)
 })

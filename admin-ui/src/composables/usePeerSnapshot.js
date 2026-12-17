@@ -56,8 +56,8 @@ export function usePeerSnapshot(query, state, fetchList) {
   })
   // Presence is the API's classification of the HBBS registration snapshot.
   // A missing value, or a snapshot older than the server's presence window,
-  // is unknown, never offline.
-  const presence = row => state.error || state.loading || snapshotStale.value
+  // is unknown, never offline. A background refresh keeps the rows usable.
+  const presence = row => state.error || (state.loading && !state.refreshing) || snapshotStale.value
     ? 'unknown'
     : peerPresenceValue(row?.presence)
   // The three diagnostics stay separate: HBBS registration, API HTTP

@@ -1,6 +1,7 @@
 package router
 
 import (
+	apilogger "rustdesk-server/api/lib/logger"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -47,7 +47,7 @@ func TestLicenseEndpointsAreAdminOnly(t *testing.T) {
 	})
 	global.DB = db
 	global.Config = config.Config{Lang: "en"}
-	global.Logger = logrus.New()
+	global.Logger = apilogger.Discard()
 	bundle := i18n.NewBundle(language.English)
 	if err := bundle.AddMessages(language.English,
 		&i18n.Message{ID: "NeedLogin", Other: "Need login"},

@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -159,7 +159,7 @@ func TestCustomBuildDownloadRouteRequiresBackendAuthAndAdminPrivilege(t *testing
 	global.DB = db
 	service.DB = db
 	service.Config = &config.Config{App: config.App{TokenExpire: time.Hour}}
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	global.Localizer = testManifestLocalizer
 	service.AllService = &service.Service{UserService: &service.UserService{}, CustomBuildService: &service.CustomBuildService{}}
 
@@ -219,7 +219,7 @@ func setupDownloadBuild(t *testing.T, status string) (*model.CustomBuild, *gorm.
 	previousLogger := global.Logger
 	global.DB = db
 	service.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.AllService = &service.Service{CustomBuildService: &service.CustomBuildService{}}
 	cleanup := func() {
 		global.DB = previousGlobalDB
@@ -235,6 +235,7 @@ func setupDownloadBuild(t *testing.T, status string) (*model.CustomBuild, *gorm.
 		AppName:               "rustqs",
 		Version:               "1.2.3",
 		DownloadKey:           "capability-secret",
+		DownloadKeyExpiresAt:  time.Now().Add(time.Hour).Unix(),
 		BuildRef:              strings.Repeat("a", 40),
 		SourceTag:             "1.2.3",
 		AssetsRelease:         "offline-assets-1.2.3",
@@ -267,4 +268,54 @@ func setupDownloadBuild(t *testing.T, status string) (*model.CustomBuild, *gorm.
 		markPublishedDigest(t, db, build)
 	}
 	return build, db, cleanup
+}
+
+func TestPublicBuildRoutesRejectRetiredCapabilities(t *testing.T) {
+	build, db, cleanup := setupDownloadBuild(t, model.CustomBuildStatusDone)
+	defer cleanup()
+
+	for _, tc := range []struct {
+		name   string
+		expiry int64
+		want   int
+	}{
+		{"legacy zero", 0, http.StatusGone},
+		{"negative", -1, http.StatusGone},
+		{"migrated", 1, http.StatusGone},
+		{"elapsed", time.Now().Add(-time.Hour).Unix(), http.StatusGone},
+		{"boundary", time.Now().Unix(), http.StatusGone},
+		{"bounded", time.Now().Add(time.Hour).Unix(), http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := db.Model(&model.CustomBuild{}).Where("id = ?", build.Id).
+				UpdateColumn("download_key_expires_at", tc.expiry).Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, handler := range []func(*gin.Context){(&CustomBuild{}).DetailByKey, (&CustomBuild{}).DownloadByKey} {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodGet, "/public/"+build.DownloadKey, nil)
+				c.Params = gin.Params{{Key: "key", Value: build.DownloadKey}}
+				handler(c)
+				if recorder.Code != tc.want {
+					t.Fatalf("public route status = %d, want %d", recorder.Code, tc.want)
+				}
+			}
+		})
+	}
+
+	// Retiring the public capability must not remove the artifact or deny
+	// the independent, admin-authorized download-by-ID handler.
+	if err := db.Model(&model.CustomBuild{}).Where("id = ?", build.Id).
+		UpdateColumn("download_key_expires_at", int64(1)).Error; err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/download/"+fmt.Sprint(build.Id), nil)
+	c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(build.Id)}}
+	(&CustomBuild{}).DownloadByID(c)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("admin download status = %d, want 200", recorder.Code)
+	}
 }

@@ -8,24 +8,12 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="120px">
-        <el-form-item :label="T('AddressBook')">
-          <el-select v-model="listQuery.collection_id" clearable>
-            <el-option :value="0" :label="T('MyAddressBook')"></el-option>
-            <el-option v-for="c in collectionListRes.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button @click="handlerQuery">{{ T('Filter') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('MyTags')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="selectedRows">
-        <template #default="{ disabled, selected }">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
+        <template #default="{ disabled }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+            {{ T('DeleteSelected') }}
           </el-button>
         </template>
       </actions-toolbar>
@@ -42,13 +30,13 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { label: T('AddressBook'), align: 'left', width: 150, slot: 'collection' },
-            { prop: 'name', label: T('Name'), align: 'left' },
-            { label: T('Color'), align: 'center', slot: 'color' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'updated_at', label: T('UpdatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 100, slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('AddressBook'), type: 'text', slot: 'collection' },
+            { prop: 'name', label: T('Name'), type: 'text' },
+            { label: T('Color'), type: 'text', slot: 'color' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -69,15 +57,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -109,13 +98,14 @@
 </template>
 
 <script setup>
-  import { onMounted, watch, onActivated, ref } from 'vue'
+  import { onMounted, watch, onActivated, ref, computed } from 'vue'
   import { useRepositories } from '@/views/tag'
   import { T } from '@/utils/i18n'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import { remove as apiRemove } from '@/api/my/tag'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
@@ -144,6 +134,17 @@
   } = useRepositories('my')
 
   const selectedRows = ref([])
+  const filterFields = computed(() => [
+    {
+      key: 'collection_id',
+      label: T('AddressBook'),
+      component: 'el-select',
+      options: [
+        { value: 0, label: T('MyAddressBook') },
+        ...collectionListRes.list.map(c => ({ value: c.id, label: c.name })),
+      ],
+    },
+  ])
 
   const { bulkRemove: bulkDel } = useBulkRemove({
     removeApi: apiRemove,
@@ -168,20 +169,9 @@
 </script>
 
 <style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 160px;
-}
-
-.workspace-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-
 .colors {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 
   .colorbox {

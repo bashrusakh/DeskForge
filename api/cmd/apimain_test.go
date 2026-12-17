@@ -3,17 +3,16 @@ package main
 import (
 	"bytes"
 	"errors"
-	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
+	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 
-	nested "github.com/antonfisher/nested-logrus-formatter"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -374,10 +373,8 @@ func runStartupGate(t *testing.T, seed func(*gorm.DB)) error {
 	seed(db)
 
 	prevDB, prevLogger, prevGormType := global.DB, global.Logger, global.Config.Gorm.Type
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
 	global.DB = db
-	global.Logger = logger
+	global.Logger = apilogger.Discard()
 	global.Config.Gorm.Type = config.TypeSqlite
 	t.Cleanup(func() {
 		global.DB = prevDB
@@ -385,6 +382,104 @@ func runStartupGate(t *testing.T, seed func(*gorm.DB)) error {
 		global.Config.Gorm.Type = prevGormType
 	})
 	return DatabaseAutoUpdate()
+}
+
+func TestDatabaseAutoUpdateRemovesRetiredWorkflowFilename(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		startVersion    uint
+		hasLegacyColumn bool
+	}{
+		{"from-288-legacy-column", 288, true},
+		{"from-288-already-absent", 288, false},
+		{"from-289-legacy-column", 289, true},
+		{"from-290-legacy-column", 290, true},
+		{"from-291-legacy-column", 291, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var db *gorm.DB
+			err := runStartupGate(t, func(seeded *gorm.DB) {
+				db = seeded
+				if err := db.AutoMigrate(&model.Version{}, &model.GithubBuildConfig{}, &model.CustomBuild{}); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Create(&model.Version{Version: tc.startVersion}).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Exec("INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, workflow_ref_provider_verified, workflow_ref_approval_sha, token, payload_key) VALUES (1, ?, ?, ?, ?, ?, ?, ?)", "owner/repo", "refs/tags/workflow-v1.3.9", true, true, strings.Repeat("a", 40), "stored-token", "stored-key").Error; err != nil {
+					t.Fatal(err)
+				}
+				if tc.hasLegacyColumn {
+					if err := db.Exec("ALTER TABLE github_build_configs ADD COLUMN workflow_filename varchar(128) NOT NULL DEFAULT 'legacy.yml'").Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := db.Session(&gorm.Session{SkipHooks: true}).Create(&model.CustomBuild{UserId: 1, Name: "history", GithubRunId: 42, GithubWorkflow: "rustqs-windows.yml", GithubRef: strings.Repeat("a", 40), WorkflowSelector: "refs/tags/workflow-v1.3.9"}).Error; err != nil {
+					t.Fatal(err)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if db.Migrator().HasColumn(&model.GithubBuildConfig{}, "workflow_filename") {
+				t.Fatal("retired workflow_filename remains after upgrade")
+			}
+			var cfg model.GithubBuildConfig
+			if err := db.Session(&gorm.Session{SkipHooks: true}).First(&cfg, 1).Error; err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Repo != "owner/repo" || cfg.Branch != "refs/tags/workflow-v1.3.9" || !cfg.WorkflowRefApproved || !cfg.WorkflowRefProviderVerified || cfg.WorkflowRefApprovalSHA != strings.Repeat("a", 40) || cfg.Token != "stored-token" || cfg.PayloadKey != "stored-key" {
+				t.Fatal("provider configuration changed during migration")
+			}
+			var build model.CustomBuild
+			if err := db.Session(&gorm.Session{SkipHooks: true}).First(&build).Error; err != nil {
+				t.Fatal(err)
+			}
+			if build.GithubRunId != 42 || build.GithubWorkflow != "rustqs-windows.yml" || build.GithubRef != strings.Repeat("a", 40) || build.WorkflowSelector != "refs/tags/workflow-v1.3.9" {
+				t.Fatal("build provenance changed during migration")
+			}
+			var latest model.Version
+			if err := db.Last(&latest).Error; err != nil || latest.Version != DatabaseVersion {
+				t.Fatalf("latest schema = %d, error = %v", latest.Version, err)
+			}
+			if err := DatabaseAutoUpdate(); err != nil {
+				t.Fatalf("repeat startup: %v", err)
+			}
+			var count int64
+			if err := db.Model(&model.Version{}).Count(&count).Error; err != nil || count != 2 {
+				t.Fatalf("version records = %d, error = %v; want 2", count, err)
+			}
+		})
+	}
+}
+
+func TestMigrateSchemaAndRecordVersionFailsOnRetiredColumnDrop(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.GithubBuildConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Version{Version: 288}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("ALTER TABLE github_build_configs ADD COLUMN workflow_filename varchar(128)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE INDEX legacy_workflow_filename_idx ON github_build_configs (workflow_filename)").Error; err != nil {
+		t.Fatal(err)
+	}
+	err = migrateSchemaAndRecordVersion(db, DatabaseVersion, func(db *gorm.DB) error {
+		return db.AutoMigrate(&model.GithubBuildConfig{})
+	})
+	if err == nil || !strings.Contains(err.Error(), "drop retired builder workflow filename") {
+		t.Fatalf("expected column drop failure, got %v", err)
+	}
+	var latest model.Version
+	if err := db.Last(&latest).Error; err != nil || latest.Version != 288 {
+		t.Fatalf("failed migration recorded schema %d, error = %v", latest.Version, err)
+	}
 }
 
 // seedLegacyCustomJSON inserts one plaintext custom_json row the way a legacy
@@ -579,11 +674,11 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 		global.Logger, global.Config.App.RequireAdminMFA = oldLogger, oldPolicy
 	})
 	for _, tc := range []struct {
-		name string
-		required bool
-		key string
+		name          string
+		required      bool
+		key           string
 		policyWarning bool
-		keyWarning bool
+		keyWarning    bool
 	}{
 		{"fresh default", false, "", true, true},
 		{"optional with key", false, "test-secret", true, false},
@@ -593,32 +688,122 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SECRET_ENCRYPTION_KEY", tc.key)
 			var output bytes.Buffer
-			global.Logger = logrus.New()
-			global.Logger.SetOutput(&output)
-			global.Logger.SetFormatter(&nested.Formatter{
-				TimestampFormat: "[2006-01-02 15:04:05]",
-				NoColors: true,
-				NoFieldsColors: true,
-			})
+			global.Logger = slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			global.Config.App.RequireAdminMFA = tc.required
 			logMFAPolicy()
 			got := output.String()
-			if tc.policyWarning && !strings.Contains(got,
-				"\n============================================================\n"+
-					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\n"+
-					"Administrator accounts without an enrolled factor may sign in without 2FA.\n"+
-					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\n"+
-					"============================================================") {
-				t.Fatal("startup warning banner must have no per-line log prefixes")
+			if tc.policyWarning {
+				lines := strings.Split(strings.TrimSpace(got), "\n")
+				want := []string{
+					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED",
+					"Administrator accounts without an enrolled factor may sign in without 2FA.",
+					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then enable administrator 2FA in the effective product configuration.",
+				}
+				if len(lines) < len(want) {
+					t.Fatal("startup policy warning must contain separate readable records")
+				}
+				for i, msg := range want {
+					if !strings.Contains(lines[i], "level=WARN") || !strings.Contains(lines[i], msg) {
+						t.Fatalf("missing startup warning record %d", i+1)
+					}
+				}
+			}
+			wantWarnings := 0
+			if tc.policyWarning {
+				wantWarnings += 3
+			}
+			if tc.keyWarning {
+				wantWarnings++
+			}
+			if strings.Count(got, "level=WARN") != wantWarnings || strings.Contains(got, `\n`) {
+				t.Fatal("unexpected warning count or escaped line break")
 			}
 			if strings.Contains(got, "SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.policyWarning ||
 				strings.Contains(got, "ACTION REQUIRED:") != tc.policyWarning ||
-				(strings.Count(got, "============================================================") == 2) != tc.policyWarning ||
 				strings.Contains(got, "SECRET_ENCRYPTION_KEY is not configured") != tc.keyWarning ||
 				strings.Contains(got, "Administrator 2FA enforcement enabled") != tc.required ||
 				strings.Contains(got, "test-secret") {
 				t.Fatal("incorrect startup security posture log (values withheld)")
 			}
 		})
+	}
+}
+
+func TestDatabaseAutoUpdateRetiresLegacyBuildCapabilities(t *testing.T) {
+	var db *gorm.DB
+	builds := []model.CustomBuild{
+		{Name: "legacy", DownloadKey: "legacy", DownloadKeyExpiresAt: 0},
+		{Name: "negative", DownloadKey: "negative", DownloadKeyExpiresAt: -1},
+		{Name: "bounded", DownloadKey: "bounded", DownloadKeyExpiresAt: 2000000000},
+		{Name: "expired", DownloadKey: "expired", DownloadKeyExpiresAt: 123},
+		{Name: "no key"},
+	}
+	err := runStartupGate(t, func(seeded *gorm.DB) {
+		db = seeded
+		if err := db.AutoMigrate(&model.Version{}, &model.CustomBuild{}, &model.ShareRecord{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.Version{Version: 288}).Error; err != nil {
+			t.Fatal(err)
+		}
+		for i := range builds {
+			if err := db.Create(&builds[i]).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Create(&model.ShareRecord{ShareToken: "unlimited", Expire: 0}).Error; err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		for i, want := range []int64{1, 1, 2000000000, 123, 0} {
+			var got model.CustomBuild
+			if err := db.First(&got, builds[i].Id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if got.DownloadKeyExpiresAt != want || got.DownloadKey != builds[i].DownloadKey || got.Name != builds[i].Name {
+				t.Fatalf("unexpected migrated build %d", got.Id)
+			}
+		}
+		var share model.ShareRecord
+		if err := db.First(&share).Error; err != nil || share.Expire != 0 || share.ShareToken != "unlimited" {
+			t.Fatal("unlimited remote-session share changed")
+		}
+		var version model.Version
+		if err := db.Last(&version).Error; err != nil || version.Version != DatabaseVersion {
+			t.Fatal("migration version not recorded")
+		}
+		if err := DatabaseAutoUpdate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestBuildCapabilityMigrationRollsBackOnVersionFailure(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.CustomBuild{}); err != nil {
+		t.Fatal(err)
+	}
+	build := model.CustomBuild{DownloadKey: "legacy"}
+	if err := db.Create(&build).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TRIGGER reject_version BEFORE INSERT ON versions BEGIN SELECT RAISE(ABORT, 'test version failure'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSchemaAndRecordVersion(db, DatabaseVersion, func(*gorm.DB) error { return nil }); err == nil {
+		t.Fatal("expected version insertion failure")
+	}
+	if err := db.First(&build, build.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if build.DownloadKeyExpiresAt != 0 {
+		t.Fatal("capability migration was not rolled back")
 	}
 }

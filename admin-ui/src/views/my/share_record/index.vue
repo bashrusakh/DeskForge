@@ -3,19 +3,16 @@
     <page-header
         :title="T('MySharedSessions')"
         :subtitle="T('MySharedSessionsHelp')"
-    />
-    <page-section class="list-query" :title="T('SessionControls')">
-      <el-form inline label-width="80px">
-        <el-form-item>
-          <el-button @click="getList">{{ T('Refresh') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('MySharedSessions')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="multipleSelection">
-        <template #default="{ disabled, selected }">
+    >
+      <template #actions>
+        <el-button @click="getList">{{ T('Refresh') }}</el-button>
+      </template>
+    </page-header>
+    <page-section>
+      <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
+        <template #default="{ disabled }">
           <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+            {{ T('DeleteSelected') }}
           </el-button>
         </template>
       </actions-toolbar>
@@ -33,11 +30,11 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'center', width: 100 },
-            { prop: 'peer_id', label: T('Peer'), align: 'center' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { prop: 'expires_at', label: T('ExpireTime'), align: 'center', minWidth: 200, slot: 'expire' },
-            { label: T('ShareDuration'), align: 'center', slot: 'duration' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'peer_id', label: T('Peer'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { prop: 'expires_at', label: T('ExpireTime'), type: 'date', slot: 'expire' },
+            { label: T('ShareDuration'), type: 'text', slot: 'duration' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #expire="{ row }">
@@ -48,15 +45,16 @@
           <span :title="durationDetail(row)">{{ durationLabel(row) }}</span>
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
   </div>
 </template>
@@ -100,18 +98,3 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
 
 </script>
-
-<style scoped lang="scss">
-.list-query .el-select {
-  --el-select-width: 160px;
-}
-
-.workspace-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-
-
-</style>

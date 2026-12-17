@@ -27,12 +27,6 @@ func (us *GroupService) DefaultGroupId() uint {
 	return 1
 }
 
-func (us *GroupService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.GroupList {
-	res, _ := us.ListChecked(page, pageSize, where)
-	return res
-}
-
-// ListChecked distinguishes database errors from an empty directory.
 func (us *GroupService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.GroupList, error) {
 	res := &model.GroupList{Groups: []*model.Group{}}
 	res.SetRequest(page, pageSize)

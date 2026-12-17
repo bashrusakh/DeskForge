@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
@@ -18,12 +17,10 @@ import (
 	"rustdesk-server/api/http"
 	"rustdesk-server/api/http/controller/admin"
 	"rustdesk-server/api/internalcmd"
-	"rustdesk-server/api/lib/cache"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
 	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/lib/orm"
-	"rustdesk-server/api/lib/upload"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
@@ -91,6 +88,15 @@ import (
 // while a later schema bump never reruns it. A fresh install with an empty
 // peer table skips the projection entirely.
 //
+// The upstream main line independently used the same numbers for other
+// migrations, which also run on the way to this version:
+// 293 widens protocol-bound credentials for authenticated encryption at rest.
+// 292 drops the unused Builder workflow_filename configuration column.
+// 291 adds durable completion tracking for the one-time legacy credential
+// migration so later starts skip the credential scan.
+// 290 widens OAuth client secrets for authenticated encryption at rest.
+// 289 retires historical unbounded custom-build download capabilities.
+// 288 adds explicit product setting overrides; no environment values are imported.
 // 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
 // 286 adds account MFA state, login challenges and an absolute login timestamp.
 // DatabaseVersion bumped to 285 so the branding preflight below actually runs
@@ -141,6 +147,8 @@ const (
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	peerProjectionMigrationVersion          = 288
+	buildCapabilityMigrationVersion         = 289
+	builderWorkflowFilenameRemovalVersion   = 292
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
@@ -168,15 +176,63 @@ var rootCmd = &cobra.Command{
 	Use:   "apimain",
 	Short: "RUSTDESK API SERVER",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		return InitGlobal()
+		// Only the serving command may open the rotating log file: maintenance
+		// subcommands run as a second process and must not rotate the file the
+		// running server is writing.
+		return InitGlobal(cmd == cmd.Root())
 	},
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		// Migrate legacy credentials once before loading settings or starting
+		// any request-serving goroutine; completion is recorded atomically with
+		// the data. Keep local recovery commands available: they run through
+		// PersistentPreRunE, not this server-only RunE.
+		if err := migrateStartupCredentials(global.DB); err != nil {
+			return err
+		}
+		// Load product overrides before starting any request-serving goroutines.
+		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
+		if err := settings.Apply(&global.Config); err != nil {
+			return err
+		}
+		service.RuntimeProductSettings = settings
+		global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{
+			CaptchaThreshold: global.Config.App.CaptchaThreshold,
+			BanThreshold:     global.Config.App.BanThreshold,
+			AttemptsWindow:   10 * time.Minute,
+			BanDuration:      30 * time.Minute,
+		})
+		global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
+		// Endpoint-class request limits (proxied by IP, separately keyed by
+		// authenticated account and capped process-wide; separate from the
+		// login captcha/ban limiter above). Zero config values select
+		// protective defaults; see docs/DEPLOYMENT.md. Initialized here, after
+		// product settings are applied, so saved overrides take effect.
+		global.RateLimiter = utils.NewRateLimiter(utils.RateLimitConfig{
+			Disable:          global.Config.App.RateLimit.Disable,
+			Window:           global.Config.App.RateLimit.Window,
+			MaxEntries:       global.Config.App.RateLimit.MaxEntries,
+			Public:           global.Config.App.RateLimit.Public,
+			User:             global.Config.App.RateLimit.User,
+			Admin:            global.Config.App.RateLimit.Admin,
+			Sensitive:        global.Config.App.RateLimit.Sensitive,
+			UserPerUser:      global.Config.App.RateLimit.PerUser.User,
+			AdminPerUser:     global.Config.App.RateLimit.PerUser.Admin,
+			SensitivePerUser: global.Config.App.RateLimit.PerUser.Sensitive,
+			GlobalPublic:     global.Config.App.RateLimit.Global.Public,
+			GlobalUser:       global.Config.App.RateLimit.Global.User,
+			GlobalAdmin:      global.Config.App.RateLimit.Global.Admin,
+			GlobalSensitive:  global.Config.App.RateLimit.Global.Sensitive,
+		})
 		// Возобновить поллинг in-flight GitHub-сборок после рестарта.
 		// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
 		admin.ResumePendingPolls()
 		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
-		admin.ReplayServerCmds()
+		// The bundled services restore their policies before opening listeners.
+		// Keep the legacy startup behavior for manually launched API servers.
+		if replayServerCmdsEnabled() {
+			admin.ReplayServerCmds()
+		}
 		startPeerProjectionSync()
 		startInternalCmdListener()
 		// Rebuild the license state from stored fields (never from memory):
@@ -184,7 +240,7 @@ var rootCmd = &cobra.Command{
 		// the entitlement cache. A failure must not stop the server; the
 		// evaluator then fails closed on its own.
 		if err := service.AllService.LicenseService.Recover(); err != nil {
-			global.Logger.Errorf("license recovery failed: %v", err)
+			global.Logger.Error("license recovery failed", "error", err)
 		}
 		logMFAPolicy()
 		// Bounded audit retention and dead-row purge. Retention is disabled
@@ -194,7 +250,13 @@ var rootCmd = &cobra.Command{
 		})
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
+		return nil
 	},
+}
+
+// Legacy startup replay applies unless the bundled managed startup is active.
+func replayServerCmdsEnabled() bool {
+	return os.Getenv("DESKFORGE_NATIVE_STARTUP") != "1"
 }
 
 // Report security posture once per server start, not on local maintenance commands.
@@ -204,13 +266,9 @@ func logMFAPolicy() {
 	if global.Config.App.RequireAdminMFA {
 		global.Logger.Info("Administrator 2FA enforcement enabled")
 	} else {
-		// One warning record keeps the log metadata outside the banner.
-		global.Logger.Warn("\n" +
-			"============================================================\n" +
-			"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\n" +
-			"Administrator accounts without an enrolled factor may sign in without 2FA.\n" +
-			"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and recreate the container.\n" +
-			"============================================================")
+		global.Logger.Warn("SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED")
+		global.Logger.Warn("Administrator accounts without an enrolled factor may sign in without 2FA.")
+		global.Logger.Warn("ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then enable administrator 2FA in the effective product configuration.")
 	}
 	if !utils.HasSecretEncryptionKey() {
 		global.Logger.Warn("SECRET_ENCRYPTION_KEY is not configured; 2FA enrollment and encrypted factor verification are unavailable")
@@ -231,7 +289,7 @@ var resetPwdCmd = &cobra.Command{
 		}
 		err := service.AllService.UserService.UpdatePassword(admin, pwd)
 		if err != nil {
-			global.Logger.Error("reset password fail! ", err)
+			global.Logger.Error("reset password fail! ", "error", err)
 			return
 		}
 		global.Logger.Info("reset password success! ")
@@ -245,7 +303,7 @@ var resetMFACmd = &cobra.Command{
 		if err := service.AllService.UserService.ResetMFA(args[0]); err != nil {
 			return fmt.Errorf("reset 2FA failed: %w", err)
 		}
-		global.Logger.WithField("username", args[0]).Info("Account 2FA reset; sessions revoked")
+		global.Logger.Info("Account 2FA reset; sessions revoked", "username", args[0])
 		return nil
 	},
 }
@@ -258,7 +316,7 @@ var unlockMFACmd = &cobra.Command{
 		if err := service.AllService.UserService.UnlockMFA(args[0]); err != nil {
 			return fmt.Errorf("unlock 2FA failed: %w", err)
 		}
-		global.Logger.WithField("username", args[0]).Info("Account 2FA lockout cleared")
+		global.Logger.Info("Account 2FA lockout cleared", "username", args[0])
 		return nil
 	},
 }
@@ -287,57 +345,94 @@ var resetUserPwdCmd = &cobra.Command{
 		}
 		err = service.AllService.UserService.UpdatePassword(u, pwd)
 		if err != nil {
-			global.Logger.Warn("reset password fail! ", err)
+			global.Logger.Warn("reset password fail! ", "error", err)
 			return
 		}
 		global.Logger.Info("reset password success!")
 	},
 }
 
+// Local operator recovery intentionally does not apply the saved overrides.
+// It works even when an invalid or inaccessible product policy prevents API startup.
+var resetProductSettingCmd = &cobra.Command{
+	Use:   "reset-product-setting [name|all]",
+	Short: "Remove saved product overrides; restart API to apply fallback values",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
+		if err := settings.Reset(args[0]); err != nil {
+			return err
+		}
+		fmt.Println("Product override removed. Restart the API to apply the deployment fallback.")
+		return nil
+	},
+}
+
+// The s6 preparation step completes schema migrations before either native
+// service reads server_cmd_states. It also requires the configured public-key
+// file so bundled startup fails closed when the key is missing or invalid. The
+// same initialization is used by the API.
+var prepareNativeCmd = &cobra.Command{
+	Use:   "prepare-native",
+	Short: "Validate the configured public key and prepare the API database",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return global.Config.Rustdesk.RequirePublicKey()
+	},
+}
+
+// Check only deployment configuration before generating a first native keypair.
+// No database or application initialization belongs in this preflight.
+var checkKeyGenerationCmd = &cobra.Command{
+	Use:               "check-key-generation",
+	Hidden:            true,
+	Args:              cobra.NoArgs,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error { return nil },
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return config.CheckKeyGeneration(global.ConfigPath)
+	},
+}
+
+var exportNativeStateCmd = &cobra.Command{
+	Use:   "export-native-state [target] [path]",
+	Short: "Export saved native startup policies to a private local file",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return service.AllService.ServerCmdService.ExportNativeStartupState(args[0], args[1])
+	},
+}
+
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd, checkKeyGenerationCmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		global.Logger.Error(err)
+		if global.Logger != nil {
+			global.Logger.Error(err.Error())
+		}
 		os.Exit(1)
 	}
 }
 
-func InitGlobal() error {
+func InitGlobal(serve bool) error {
 
 	global.Viper = config.Init(&global.Config, global.ConfigPath)
 
+	// Maintenance subcommands log to stdout only; a second process sharing the
+	// server's rotating file could lose lines on concurrent rotation.
+	logPath := global.Config.Logger.Path
+	if !serve {
+		logPath = ""
+	}
 	global.Logger = logger.New(&logger.Config{
-		Path:         global.Config.Logger.Path,
+		Path:         logPath,
 		Level:        global.Config.Logger.Level,
 		ReportCaller: global.Config.Logger.ReportCaller,
 	})
 
 	global.InitI18n()
 
-	//redis
-	global.Redis = redis.NewClient(&redis.Options{
-		Protocol: 2,
-		Addr:     global.Config.Redis.Addr,
-		Password: global.Config.Redis.Password,
-		DB:       global.Config.Redis.Db,
-	})
-
-	//cache
-	if global.Config.Cache.Type == cache.TypeFile {
-		fc := cache.NewFileCache()
-		fc.SetDir(global.Config.Cache.FileDir)
-		global.Cache = fc
-	} else if global.Config.Cache.Type == cache.TypeRedis {
-		global.Cache = cache.NewRedis(&redis.Options{
-			Protocol: 2,
-			Addr:     global.Config.Cache.RedisAddr,
-			Password: global.Config.Cache.RedisPwd,
-			DB:       global.Config.Cache.RedisDb,
-		})
-	}
 	//gorm
 	if global.Config.Gorm.Type == config.TypeMysql {
 
@@ -353,7 +448,7 @@ func InitGlobal() error {
 			Dsn:          dsn,
 			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
 			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
+		}, logger.GormWriter(global.Logger))
 	} else if global.Config.Gorm.Type == config.TypePostgresql {
 		dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
 			global.Config.Postgresql.Host,
@@ -368,30 +463,19 @@ func InitGlobal() error {
 			Dsn:          dsn,
 			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
 			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
+		}, logger.GormWriter(global.Logger))
 	} else {
 		//sqlite
 		global.DB = orm.NewSqlite(&orm.SqliteConfig{
 			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
 			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
+		}, logger.GormWriter(global.Logger))
 	}
 
 	//validator
 	global.ApiInitValidator()
 
-	//oss
-	global.Oss = &upload.Oss{
-		AccessKeyId:     global.Config.Oss.AccessKeyId,
-		AccessKeySecret: global.Config.Oss.AccessKeySecret,
-		Host:            global.Config.Oss.Host,
-		CallbackUrl:     global.Config.Oss.CallbackUrl,
-		ExpireTime:      global.Config.Oss.ExpireTime,
-		MaxByte:         global.Config.Oss.MaxByte,
-	}
-
 	//jwt
-	//fmt.Println(global.Config.Jwt.PrivateKey)
 	global.Jwt = jwt.NewJwt(global.Config.Jwt.Key, global.Config.Jwt.ExpireDuration)
 	//locker
 	global.Lock = lock.NewLocal()
@@ -399,40 +483,19 @@ func InitGlobal() error {
 	//service
 	service.New(&global.Config, global.DB, global.Logger, global.Jwt, global.Lock)
 
-	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{
-		CaptchaThreshold: global.Config.App.CaptchaThreshold,
-		BanThreshold:     global.Config.App.BanThreshold,
-		AttemptsWindow:   10 * time.Minute,
-		BanDuration:      30 * time.Minute,
-	})
-	global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
-
-	// Endpoint-class request limits (proxied by IP, separately keyed by
-	// authenticated account and capped process-wide; separate from the login
-	// captcha/ban limiter above). Zero config values select protective
-	// defaults; see docs/DEPLOYMENT.md.
-	global.RateLimiter = utils.NewRateLimiter(utils.RateLimitConfig{
-		Disable:          global.Config.App.RateLimit.Disable,
-		Window:           global.Config.App.RateLimit.Window,
-		MaxEntries:       global.Config.App.RateLimit.MaxEntries,
-		Public:           global.Config.App.RateLimit.Public,
-		User:             global.Config.App.RateLimit.User,
-		Admin:            global.Config.App.RateLimit.Admin,
-		Sensitive:        global.Config.App.RateLimit.Sensitive,
-		UserPerUser:      global.Config.App.RateLimit.PerUser.User,
-		AdminPerUser:     global.Config.App.RateLimit.PerUser.Admin,
-		SensitivePerUser: global.Config.App.RateLimit.PerUser.Sensitive,
-		GlobalPublic:     global.Config.App.RateLimit.Global.Public,
-		GlobalUser:       global.Config.App.RateLimit.Global.User,
-		GlobalAdmin:      global.Config.App.RateLimit.Global.Admin,
-		GlobalSensitive:  global.Config.App.RateLimit.Global.Sensitive,
-	})
-
 	if err := DatabaseAutoUpdate(); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// migrateStartupCredentials is the serving-only data migration gate.
+func migrateStartupCredentials(db *gorm.DB) error {
+	if err := service.MigrateLegacyCredentials(db); err != nil {
+		return err
+	}
+	return service.MigrateProtocolCredentials(db)
 }
 
 func DatabaseAutoUpdate() error {
@@ -455,22 +518,22 @@ func DatabaseAutoUpdate() error {
 
 			dbWithoutDB := orm.NewMysql(&orm.MysqlConfig{
 				Dsn: dsnWithoutDB,
-			}, global.Logger)
+			}, logger.GormWriter(global.Logger))
 			//  *sql.DB пјЊ
 			sqlDBWithoutDB, err := dbWithoutDB.DB()
 			if err != nil {
-				global.Logger.Errorf(" *sql.DB : %v", err)
+				global.Logger.Error(fmt.Sprintf(" *sql.DB : %v", err))
 				return err
 			}
 			defer func() {
 				if err := sqlDBWithoutDB.Close(); err != nil {
-					global.Logger.Errorf(": %v", err)
+					global.Logger.Error(fmt.Sprintf(": %v", err))
 				}
 			}()
 
 			err = dbWithoutDB.Exec("CREATE DATABASE IF NOT EXISTS " + dbName + " DEFAULT CHARSET utf8mb4").Error
 			if err != nil {
-				global.Logger.Error(err)
+				global.Logger.Error(err.Error())
 				return err
 			}
 		}
@@ -532,10 +595,33 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
-	if err := db.Create(&model.Version{Version: version}).Error; err != nil {
-		return fmt.Errorf("record database version %d: %w", version, err)
+	if version >= builderWorkflowFilenameRemovalVersion &&
+		db.Migrator().HasTable(&model.GithubBuildConfig{}) &&
+		db.Migrator().HasColumn(&model.GithubBuildConfig{}, "workflow_filename") {
+		// Use native DROP COLUMN on all supported engines; SQLite's table-copy
+		// migrator is unnecessary for the bundled SQLite version.
+		if err := db.Exec("ALTER TABLE github_build_configs DROP COLUMN workflow_filename").Error; err != nil {
+			return fmt.Errorf("drop retired builder workflow filename: %w", err)
+		}
 	}
-	return nil
+	// Keep data changes and the version marker atomic. Schema DDL remains
+	// outside the transaction because MySQL may implicitly commit DDL.
+	hasBuildTable := version >= buildCapabilityMigrationVersion && db.Migrator().HasTable(&model.CustomBuild{})
+	return db.Transaction(func(tx *gorm.DB) error {
+		if hasBuildTable {
+			// A fixed past timestamp cannot extend a capability on retry or
+			// revive it on downgrade. Do not touch build history or updated_at.
+			if err := tx.Model(&model.CustomBuild{}).
+				Where("download_key <> ? AND download_key_expires_at <= ?", "", 0).
+				UpdateColumn("download_key_expires_at", int64(1)).Error; err != nil {
+				return fmt.Errorf("retire legacy build capabilities: %w", err)
+			}
+		}
+		if err := tx.Create(&model.Version{Version: version}).Error; err != nil {
+			return fmt.Errorf("record database version %d: %w", version, err)
+		}
+		return nil
+	})
 }
 
 // preflightCustomBuildBrandingFields fails closed before the version bump that
@@ -665,7 +751,7 @@ func preflightPeerProjection(db *gorm.DB, version uint) error {
 			err, version,
 		)
 	}
-	global.Logger.Info("peer GUID projection: ", report.Log)
+	global.Logger.Info("peer GUID projection", "report", report.Log)
 	return nil
 }
 
@@ -701,16 +787,16 @@ func syncPeerProjectionOnce() {
 	defer peerProjectionSyncLock.Unlock()
 	report, err := service.SyncPeerProjection(global.DB, peerProjectionSource())
 	if err != nil {
-		global.Logger.Error("peer projection sync: ", err)
+		global.Logger.Error("peer projection sync failed", "error", err)
 		return
 	}
 	// A steady state tick performs one presence-snapshot update and no
 	// peer-row writes; keep it out of the info log.
 	if report.Created+report.Updated+report.Gone > 0 {
-		global.Logger.Info("peer projection sync: ", report.Log)
+		global.Logger.Info("peer projection sync", "report", report.Log)
 		return
 	}
-	global.Logger.Debug("peer projection sync: ", report.Log)
+	global.Logger.Debug("peer projection sync", "report", report.Log)
 }
 
 // startInternalCmdListener serves the loopback-only policy channel HBBS uses
@@ -722,16 +808,16 @@ func startInternalCmdListener() {
 	port := global.Config.Admin.InternalPort
 	listener, err := internalcmd.Listen(port)
 	if err != nil {
-		global.Logger.Errorf(
-			"INTERNAL POLICY LISTENER UNAVAILABLE on %s:%d: %v; HBBS registration-continuity queries will fail closed",
-			internalcmd.LoopbackHost, port, err,
+		global.Logger.Error(
+			"INTERNAL POLICY LISTENER UNAVAILABLE; HBBS registration-continuity queries will fail closed",
+			"host", internalcmd.LoopbackHost, "port", port, "error", err,
 		)
 		return
 	}
 	server := internalcmd.NewServer(&service.PolicyHandler{}, global.Logger)
 	go func() {
 		if err := server.Serve(listener); err != nil {
-			global.Logger.Error("internal policy listener stopped: ", err)
+			global.Logger.Error("internal policy listener stopped", "error", err)
 		}
 	}()
 }
@@ -768,6 +854,7 @@ func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 func allModels() []any {
 	return []any{
 		&model.Version{},
+		&model.DataMigration{},
 		&model.User{},
 		&model.UserToken{},
 		&model.MFAChallenge{},
@@ -794,6 +881,7 @@ func allModels() []any {
 		&model.GithubBuildConfig{},
 		&model.ServerCmdAudit{},
 		&model.ServerCmdState{},
+		&model.ProductSetting{},
 		&model.PresenceSnapshot{},
 		&model.License{},
 		&model.LicenseActivation{},
@@ -806,7 +894,7 @@ func migrateAllModels(db *gorm.DB) error {
 }
 
 func Migrate(version uint) error {
-	global.Logger.Info("Migrating....", version)
+	global.Logger.Info(fmt.Sprint("Migrating....", version))
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
 		if err := migrateAllModels(db); err != nil {
 			return err
@@ -814,7 +902,7 @@ func Migrate(version uint) error {
 		return preflightPeerProjection(db, version)
 	})
 	if err != nil {
-		global.Logger.Error("migrate err :=>", err)
+		global.Logger.Error("migrate err :=>", "error", err)
 		return err
 	}
 
@@ -843,11 +931,12 @@ func Migrate(version uint) error {
 		}
 
 		pwd := utils.RandomString(8)
-		global.Logger.Info("Admin Password Is: ", pwd)
+		global.Logger.Info(fmt.Sprint("Admin Password Is: ", pwd))
 		var err error
 		admin.Password, err = utils.EncryptPassword(pwd)
 		if err != nil {
-			global.Logger.Fatalf("failed to generate admin password: %v", err)
+			global.Logger.Error(fmt.Sprintf("failed to generate admin password: %v", err))
+			os.Exit(1)
 		}
 		global.DB.Create(admin)
 	}

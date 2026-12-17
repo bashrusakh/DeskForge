@@ -32,36 +32,6 @@ func (s *TagService) ListByUserIdAndCollectionId(userId, cid uint) (res *model.T
 	})
 	return
 }
-func (s *TagService) UpdateTags(userId uint, tags map[string]uint) {
-	tx := DB.Begin()
-	//tag
-	var allTags []*model.Tag
-	tx.Where("user_id = ?", userId).Find(&allTags)
-	for _, t := range allTags {
-		if _, ok := tags[t.Name]; !ok {
-
-			tx.Delete(t)
-		} else {
-			if tags[t.Name] != t.Color {
-
-				t.Color = tags[t.Name]
-				tx.Save(t)
-			}
-
-			delete(tags, t.Name)
-		}
-	}
-
-	for tag, color := range tags {
-		t := &model.Tag{}
-		t.Name = tag
-		t.Color = color
-		t.UserId = userId
-		tx.Create(t)
-	}
-	tx.Commit()
-}
-
 // InfoById id
 func (s *TagService) InfoById(id uint) *model.Tag {
 	u := &model.Tag{}

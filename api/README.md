@@ -1,25 +1,56 @@
 # DeskForge API
 
-Go REST API server of [DeskForge](../README.md). Gin + GORM; serves the admin UI and
-web client as static files. The default HTTP listener is on port 21114; standalone HTTPS
-uses Go ACME on ports 80/443 when `DESKFORGE_DOMAIN` is set (see [Deployment](../docs/DEPLOYMENT.md#standalone-https)). The production image copies the Vue build
-from `admin-ui/dist` into `/app/resources/admin`; Gin serves it at `/admin/`.
-
-**Stack:** Go 1.25 · Gin 1.9 · GORM 1.25 · JWT · LDAP · OIDC · Swagger.
-**Databases:** SQLite, MySQL, PostgreSQL (`RUSTDESK_API_GORM_TYPE`). The Go test
-suite runs against SQLite by default; MySQL and PostgreSQL runs are opt-in (see
-[Cross-engine database tests](#cross-engine-database-tests)).
+REST API and static UI server for [DeskForge](../README.md), built with Go, Gin
+and GORM. Supports SQLite, MySQL and PostgreSQL (`RUSTDESK_API_GORM_TYPE`);
+see [Secrets and schema](#secrets-and-schema) for migration coverage.
+The production image serves `admin-ui/dist` from `/app/resources/admin`.
+See [Deployment](../docs/DEPLOYMENT.md) for listeners and HTTPS.
 
 ## Build and test
 
 ```bash
 cd api
 go build -o release/apimain cmd/apimain.go
-GOWORK=off go vet ./...
-GOWORK=off go test ./...
+go vet ./...
+go test ./...
 ```
 
-Redis integration tests and benchmarks run only when `DESKFORGE_TEST_REDIS_ADDR` is set.
+
+### Interactive API documentation
+
+For local development, build the shared UI assets from the repository root:
+
+```bash
+npm --prefix api/swagger-ui ci
+npm --prefix api/swagger-ui run build
+```
+
+The official `swagger-ui-dist` npm distribution is managed by
+[`swagger-ui/package.json`](swagger-ui/package.json) and its lockfile.
+[`swagger-ui/build.mjs`](swagger-ui/build.mjs) copies the required assets and
+license notices to `resources/swagger/`. Docker and the API release build
+scripts package them automatically. Node.js is required only at build time.
+
+The two documentation pages share these local assets; their respective
+`doc.json` routes serve the `api` and `admin` specifications registered with
+`swag.ReadDoc`. The client API uses the documented `Authorization` header
+and the admin API uses `api-token` for protected operations. External
+validation, persisted authorization and query-string configuration overrides
+are disabled. The UI provides a built-in tag/path filter for large specifications.
+
+See [Deployment](../docs/DEPLOYMENT.md#interactive-api-documentation) for
+activation, URLs and access restrictions. For browser regression tests, see
+[Admin UI development](../admin-ui/README.md#development).
+
+## Layout
+
+- `http/controller/`: parse the request, call a service, return the response
+- `service/`: business logic and validation
+- `model/`: GORM schema
+- `lib/`: JWT, ORM, logger, lock
+
+More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
+the generated `api/docs/**`; regenerate it when they change.
 
 ### Cross-engine database tests
 
@@ -58,9 +89,26 @@ purge's select-then-delete.
 | `/admin/` | Admin UI (SPA) |
 | `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged administrator routes |
 | `/api/*` | PC client API (login, address book, peers) |
-| `/admin/swagger/*` | Swagger docs when `RUSTDESK_API_APP_SHOW_SWAGGER=1` (off by default) |
+| `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when the effective `app.show-swagger` setting is 1 (on by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
-| `/ws/id`, `/ws/relay` | Same-origin WebSocket gateway to local HBBS/HBBR; enabled by standalone HTTPS or `DESKFORGE_WS_PROXY=1` |
+| `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
+
+### Native and web-client compatibility
+
+The native current-user endpoint is `POST /api/currentUser` (Bearer token),
+including for RustDesk 1.2.3. The web client uses authenticated
+`POST /api/server-config`, which returns `id_server`, `key` and the user's
+peer metadata, and `POST /api/shared-peer` for share-token exchange.
+
+The redundant `GET /api/user/info` and `POST /api/server-config-v2` aliases
+are no longer supported. Custom integrations must use the corresponding
+canonical endpoint above; consumers of server-config-v2 can ignore the
+additional peer metadata. Native OIDC start/poll remain
+`POST /api/oidc/auth` and `GET /api/oidc/auth-query`.
+The provider callback and message paths are `/api/oidc/callback` and
+`/api/oidc/msg`; see [deployment guidance](../docs/DEPLOYMENT.md#oauth-redirect-compatibility)
+for upgrades. The existing `GET /api/` and `GET /api/version` endpoints remain
+available for external integrations and monitoring.
 
 ## Request protection
 
@@ -216,6 +264,36 @@ so Pro is never starved and Free may use everything when no Pro pair is
 connected. The reservation follows connected Pro pairs, not traffic: an idle
 Pro pair reserves like a busy one. See
 [Deployment](../docs/DEPLOYMENT.md#relay-bandwidth-fair-share).
+## Native address books
+
+The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
+
+The authorized `/api/ab/peers` response returns the original personal `hash`
+or shared `password` protocol value according to the requested book. Personal
+hashes are reusable authentication material, not account password verifiers.
+Ordinary admin and personal directory responses omit both fields. Blank
+credentials in administrative edits preserve stored values only while the
+device ID, owner and collection remain unchanged; a move clears omitted
+credentials. The editor accepts a precomputed hash for personal books and
+a device password for shared books.
+
+## Web-share credential contract
+
+New links from the admin UI submit `credential_format: "password"` to
+`POST /api/admin/address_book/shareByWebClient` with the exact device password.
+The token exchange returns `peer.device_password` only for this format, after
+token, expiry and peer checks. The browser uses the normal RustDesk salted
+SHA-256 challenge-response login, with the password held in session memory.
+Neither the guest credential nor its derived hash is saved in browser storage.
+Share links do not bypass the HBBS require-login policy; when enabled, the
+browser must already hold a valid account session for the server.
+
+An omitted format (or explicit `"hash"`) retains the legacy Base64
+precomputed credential contract: exchange returns the original `peer.tmppwd`.
+Schema 294 labels existing links as legacy hash without changing their stored
+credential bytes, token or expiry. Previously valid links continue to work.
+Older links created with an ordinary password but treated as a hash were
+already broken and must be recreated; their format cannot be inferred safely.
 
 ## Shared-session lists
 
@@ -513,30 +591,39 @@ deadline, so the endpoint cannot block the admin request indefinitely.
 
 ## Account 2FA
 
-The same account factor is checked before issuing sessions from password and OIDC
-login, regardless of UI/client. Admin login returns `mfa_required` and a short-lived
-`challenge` instead of a token; complete it with `POST /api/admin/login/2fa`.
-Native login uses the existing RustDesk `email_check` / `tfa_check` response and
-`email_code` request with `tfaCode` and opaque `secret`. The native challenge
-includes an empty `access_token` string for the Rust client decoder.
+Password and OIDC login enforce the same account factor for all clients.
 
-When `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`, an administrator without an
-enrolled factor receives `mfa_required`, an enrollment-only `challenge`, and
-`enrollment` (QR, manual secret, encrypted proof) after password or independent
-OIDC authentication in the admin panel. Submit `challenge`, `proof` and the
-six-digit authenticator `code` to `POST /api/admin/login/2fa`; success returns
-only recovery codes, not a session. Sign in again to obtain an API token.
-Existing password-only API sessions of unenrolled administrators and delegated
-SSO are blocked; native login instructs enrollment through the admin panel.
-The status endpoint returns `required`; disabling required MFA is rejected.
-Local operator reset requires fresh enrollment, not a password-only bypass.
+| Flow | Contract |
+| --- | --- |
+| Admin login | `mfa_required` and short-lived `challenge` instead of a token; complete via `POST /api/admin/login/2fa`. |
+| Native login | RustDesk `email_check` / `tfa_check`, then `email_code` with `tfaCode` and opaque `secret`. Challenge includes an empty `access_token` for the Rust decoder. |
+| Required admin enrollment | With `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`, independent password/OIDC login in the admin panel returns `mfa_required`, enrollment-only `challenge` and `enrollment` (QR, manual secret, encrypted proof). Submit `challenge`, `proof` and six-digit `code` to the same endpoint. Only recovery codes are returned; sign in again for a token. |
 
-Authenticated setup endpoints are under `/api/admin/user/2fa`;
-`POST /api/admin/user/2fa/recovery` replaces backup codes after recent full login.
-TOTP seeds are encrypted using `SECRET_ENCRYPTION_KEY`; recovery codes are hashed.
-Challenges expire after five minutes, and successful time steps/codes cannot be
-reused. Enabling or disabling the factor revokes all API session records; the
-stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication)).
+Unenrolled administrators under mandatory policy cannot use password-only API
+sessions or delegated SSO; native login directs them to admin-panel enrollment.
+Status returns `required`, disabling required MFA is rejected, and local reset
+requires fresh enrollment.
+
+Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration:
+`POST /api/admin/user/2fa/recovery`.
+
+- TOTP seeds are encrypted with `SECRET_ENCRYPTION_KEY`; recovery codes are
+  hashed. Challenges expire in five minutes; successful codes/time steps cannot be reused.
+- Factor changes, recovery-code regeneration, provider add/remove and first
+  local password setup require a full login within five minutes. Sessions without a recorded login time require
+  reauthentication. Delegated SSO and OAuth binding retain source login time;
+  revoked source sessions cannot complete delegated login. Independent provider
+  login is a new authentication.
+- After five failed factor attempts, lockouts escalate through 5 min, 15 min,
+  1 h, 6 h and 24 h. Successful verification or local unlock/reset clears escalation.
+- Factor changes and recovery-code regeneration revoke API sessions; regeneration
+  invalidates old codes. Mandatory enrollment also revokes pending challenges
+  and old sessions, without affecting already enrolled accounts.
+- Disabling enforcement leaves factors intact; password-only sessions blocked
+  solely by policy may become usable until expiry. API session revocation does
+  not revoke stateless HBBS JWTs or close active remote-control sessions.
+
+Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication).
 
 ## CLI
 
@@ -547,25 +634,20 @@ stateless HBBS JWT connection check is unchanged (see [Deployment](../docs/DEPLO
 ./apimain -h                            # help
 ```
 
-`unlock-2fa` is a local operator command that clears only the account's failed-factor counter and lockout, preserving 2FA enrollment, recovery codes, replay protection, pending challenges and existing API sessions. The user must still pass 2FA when signing in.
-
-`reset-2fa` is a local operator recovery command for any account, including the main administrator. It removes the TOTP secret and recovery codes, clears the replay state and failed-attempt lockout, and revokes existing API sessions. It does not change the password or account role. Re-enroll 2FA after recovery.
-
-## Layout
-
-- `http/controller/`: parse the request, call a service, return the response
-- `service/`: business logic and validation
-- `model/`: GORM schema
-- `lib/`: cache, JWT, ORM, logger, lock, upload
-
-More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
-the generated `api/docs/**`; regenerate it when they change.
+| Local recovery command | Effect |
+| --- | --- |
+| `unlock-2fa` | Clears failed-factor counter and lockout only; preserves enrollment, recovery codes, replay protection, pending challenges and API sessions. 2FA remains required at login. |
+| `reset-2fa` | Removes factor and recovery codes, clears replay and lockout state, revokes API sessions. Works for any account; password and role stay unchanged. Re-enroll after recovery. |
 
 ## Custom-build API
 
 All routes are under `/api`. Swagger annotations use `/admin/...` paths and add `/api`
 through the Swagger `basePath`. Responses use the `response.Response` envelope. For unknown
 records or keys the controllers keep a legacy HTTP 200 error envelope.
+
+DeskForge dispatches the approved workflow, polls the exact run, downloads and
+validates its artifact, then publishes locally. Build settings travel in an
+encrypted payload; the exported configuration excludes private settings and secrets.
 
 ### Digests
 
@@ -586,7 +668,10 @@ handoff, `500` internal failure.
 ### Public capability routes
 
 No admin token: possessing the opaque `key` is the capability. New keys expire after
-`download-key-ttl` (seven days when unset or invalid); legacy rows with expiry `0` never expire.
+`download-key-ttl` (seven days when unset or invalid). Nonpositive expiry is treated as expired.
+On upgrade, historical unbounded build links are retired (HTTP 410); existing bounded
+links retain their expiry. Administrators can still download completed, verified builds
+by ID and see their history. Intentional unlimited remote-session share links are unchanged.
 
 - `GET /api/admin/custom_build/public/detailByKey/{key}` returns `model.CustomBuildPublic`.
   `409`: build not ready; `410`: key expired.
@@ -625,10 +710,12 @@ is not atomically bound to that SHA, so the verified tag and the ruleset are com
 Success returns the secret-free `model.GithubBuildConfigSafe`. Invalid selectors give `400`;
 malformed JSON or `confirm != true` keeps the legacy HTTP 200 error envelope.
 
-Dispatch sends only `ref` and the required `inputs`, uses GitHub API version
-`2026-03-10` for the HTTP 200 run-details contract, and does not infer a run from
-list order. Other GitHub requests use `2022-11-28`. Known limitation: a provider dispatch can succeed while
-the local `pending → building` write fails, because there is no outbox or distributed lease.
+Dispatch sends only `ref` and required `inputs`. It uses GitHub API `2026-03-10`
+for the HTTP 200 run-details response; other requests use `2022-11-28`.
+The dispatch payload uses authenticated DFP1 only; decryption belongs to the
+client workflow. There is no server-side payload callback or legacy envelope decoder.
+Run identity comes from the response, not list order. Provider dispatch can
+succeed while the local `pending → building` write fails; the two are not atomic.
 
 ### GitHub fine-grained PAT permissions
 
@@ -703,7 +790,13 @@ view. Program acceptance status is recorded in
 
 ## Secrets and schema
 
-New secret writes require `SECRET_ENCRYPTION_KEY`; legacy plaintext rows remain readable.
+New nonempty GitHub, OAuth, address-book and share credentials and secret-bearing
+custom-builder writes require `SECRET_ENCRYPTION_KEY`. Before serving requests, the API migrates legacy
+credentials once and authenticates existing MFA and product-setting ciphertext;
+completion is recorded in the same transaction so later starts skip the scan. Local
+recovery commands do not run this migration. Canonical
+non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
+is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
 The current schema is **296** (see `DatabaseVersion` in `cmd/apimain.go`).
@@ -800,4 +893,100 @@ The unauthenticated `/api/sysinfo` and `/api/heartbeat` bodies are limited to
 `username` or `os` exceeds 255 bytes, `cpu` or `memory` 128, or `version` 64, or
 when a value contains a NUL/control character.
 
+The upstream main line independently used the same numbers for other migrations:
+Schema 294 adds the explicit web-share credential format (legacy hash by default).
+Schema 293 widens the address-book password/hash and share-record password
+columns for authenticated encryption using the existing installation key. The
+separate one-time data migration preserves opaque protocol values exactly and
+records completion atomically. Startup samples one value per populated protocol
+credential column and, when configured, existing encrypted installation
+credentials for key authentication; runtime protocol handoffs authenticate each
+returned value. Tokens, expiry durations and identities are unchanged.
+Schema 292 removes the unused `github_build_configs.workflow_filename` column.
+The migration is idempotent and does not rewrite build history. The persisted
+`branch` selector and build provenance remain in use. The retired
+`app.api-base` YAML setting is ignored; branding asset URLs use the public API origin.
+Schema 291 adds the durable completion marker for the one-time credential migration.
+Schema 290 widens OAuth client secrets for authenticated encryption at rest.
+Schema 289 retires historical unbounded custom-build download capabilities.
+
+OAuth provider list and detail responses contain only metadata and remain
+available when a stored client secret cannot be decrypted. An empty secret
+on update preserves the existing credential only if it can be read; an
+explicit new secret can replace a damaged credential using the installation
+key. Removing a provider does not require decrypting its secret, but still
+requires a successful check that no accounts are linked to it.
+
+The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
+Resolve duplicate preset owner/name rows and OAuth identities before migration;
+stored branding fields must pass validation. SQLite migration tests exist;
+equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
+
 User setup: [Client Builder](../github-build/README.md).
+
+
+### Product configuration storage
+
+Schema 288 adds `product_settings` for explicitly saved product overrides.
+Startup resolves a supported setting as saved override, environment, then
+the bundled (or operator-supplied) YAML configuration. No baseline is imported
+into the database. Standalone deployment-managed ID, relay and API endpoints
+ignore saved overrides. The administrator-only
+`GET /api/admin/config/product_settings` reports active and desired values,
+their sources, fallback, lock and restart-pending state for the catalog.
+Infrastructure and secrets are excluded. Existing endpoints are unchanged.
+
+The catalog includes panel title, web client and API documentation availability, connection
+and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
+thresholds and API session lifetime. The catalog also supports the same-origin WebSocket gateway, trusted reverse proxy addresses, and outgoing OAuth HTTP proxy configuration without credentials. Standalone locks the gateway, direct WebSocket endpoint, reverse-proxy trust and deployment-managed API address. Legacy authenticated outbound proxy URLs are deployment-managed and redacted. Native policy, LDAP and OAuth provider editing remain in their separate mechanisms.
+
+Administrators can stage a single override with
+`POST /api/admin/config/product_settings/save` (JSON `name`, `value`), or remove
+one with `POST /api/admin/config/product_settings/reset` (JSON `name`). Both
+require a full login within the existing five-minute re-authentication window.
+The current account role and session are checked in the write transaction;
+the existing server-command audit table records the actor, action and catalog
+key in that same transaction, without values or credentials. A failed audit
+rolls back the write. Neither endpoint mutates the running configuration.
+In the bundled s6 API service, a fresh admin login can request an API-only restart via `POST /api/admin/config/product_settings/apply`. It validates the complete staged configuration, audits the request and stops accepting new writes while HTTP responses drain. HBBS/HBBR are not restarted. Browser gateway sessions may disconnect. The product settings read response includes `settings`, API `generation`, `restart_available` and configured standalone `domain`; clients can confirm the new generation and active values after reconnecting. For manually supervised APIs, restart through the operator's process manager.
+
+For local recovery, remove an override with
+`/app/apimain reset-product-setting app.require-admin-mfa` (or explicitly
+`reset-product-setting all`) in the API container working directory, then
+restart the API. Reset restores the current deployment fallback; it never
+writes or changes deployment secrets. Invalid stored settings prevent API
+startup; the recovery command does not apply saved overrides.
+
+The server settings panel presents this catalog in product-oriented sections, saves individual overrides, and applies saved changes together. It distinguishes pending and active values and offers a fresh-login path. The browser check tests same-origin WebSocket handshakes. For standalone HTTPS, the admin-only connection diagnostic resolves the configured domain from the container and performs a verified TLS handshake to the local listener with that domain as SNI, reporting expiry when available. It accepts no request-supplied target. The check can trigger normal ACME issuance if no certificate is cached. These checks do not prove external DNS or reachability; external reverse-proxy certificates remain managed outside DeskForge.
+
+
+### LDAP product settings
+
+The LDAP integration can be configured through the same staged settings
+mechanism, including directory address, bind identity, base DNs, allowed/admin
+groups, synchronization and attribute mapping. The bind password is write-only;
+the read API returns only whether a password is configured. Saved passwords
+are encrypted with the existing SECRET_ENCRYPTION_KEY, including an explicit
+empty override; reset removes the stored override and restores deployment
+fallback. No deployment passwords are imported. The TLS CA file and
+verification policy remain deployment settings.
+
+New UI-managed enabled LDAP configurations require verified LDAPS.
+Deployment-only LDAP settings remain supported: when `ldap.tls-skip-verify` is
+absent, the deprecated `ldap.tls-verify` value is converted to its inverse
+semantics, and an unset policy verifies certificates. See
+[retired configuration](../docs/DEPLOYMENT.md#retired-configuration). The LDAP
+client does not implement StartTLS. Disable LDAP before staging incompatible
+connection changes, configure the endpoint and credentials, then enable it.
+A saved change that would make startup configuration invalid is rejected.
+Local-password accounts are protected against username collisions during
+LDAP account mapping; LDAP authentication falls back to local password
+authentication for these accounts. This intentionally disallows implicit
+LDAP takeover of a local account, including the recovery administrator.
+Use a distinct directory identity for LDAP accounts.
+
+The CLI reset is available even if a stored secret cannot be decrypted.
+
+### Relay settings
+
+The existing native ID server control owns the configured relay list; it is not duplicated in the product settings catalog. The public builder relay prefill remains separately editable. See [deployment relay configuration](../docs/DEPLOYMENT.md#relay-configuration) for the single-endpoint fallback and compatibility behavior.

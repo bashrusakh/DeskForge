@@ -48,23 +48,23 @@
   display: inline-flex;
   max-width: 100%;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-1);
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--control-radius);
+  min-height: var(--control-size-small);
   background: var(--color-code-bg);
   color: var(--color-text);
   cursor: pointer;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1;
-  padding: 7px 9px;
+  padding: 5px 6px;
   transition: color 0.2s ease, background 0.2s ease;
 
   &:hover,
   &:focus-visible {
     background: var(--color-primary-soft);
     color: var(--color-primary);
-    outline: none;
   }
 }
 
@@ -75,6 +75,7 @@
 }
 
 .copyable-text__icon {
+  font-size: var(--control-icon-size);
   flex: 0 0 auto;
 }
 </style>

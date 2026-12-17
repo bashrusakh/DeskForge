@@ -2559,74 +2559,6 @@ const docTemplateadmin = `{
                 }
             }
         },
-        "/admin/file/notify": {
-            "post": {
-                "security": [
-                    {
-                        "token": []
-                    }
-                ],
-                "description": "Authenticated upload callback used after the object-storage provider verifies the request.",
-                "consumes": [
-                    "multipart/form-data"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "File"
-                ],
-                "summary": "Confirm an uploaded file",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    }
-                }
-            }
-        },
-        "/admin/file/oss_token": {
-            "get": {
-                "security": [
-                    {
-                        "token": []
-                    }
-                ],
-                "description": "ossToken",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    ""
-                ],
-                "summary": "ossToken",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/response.Response"
-                        }
-                    }
-                }
-            }
-        },
         "/admin/file/upload": {
             "post": {
                 "security": [
@@ -9077,6 +9009,15 @@ const docTemplateadmin = `{
                 "password_type"
             ],
             "properties": {
+                "credential_format": {
+                    "description": "hash (legacy base64) or password (exact device password)",
+                    "type": "string",
+                    "default": "hash",
+                    "enum": [
+                        "hash",
+                        "password"
+                    ]
+                },
                 "expire": {
                     "type": "integer"
                 },

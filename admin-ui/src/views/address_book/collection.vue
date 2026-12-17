@@ -8,28 +8,12 @@
         <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
       </template>
     </page-header>
-    <page-section class="list-query" :title="T('Filters')">
-      <el-form inline label-width="80px" @submit.prevent="handlerQuery">
-        <el-form-item :label="T('Owner')">
-          <el-select v-model="listQuery.user_id" clearable>
-            <el-option
-                v-for="item in allUsers"
-                :key="item.id"
-                :label="item.username"
-                :value="item.id"
-            ></el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button native-type="submit">{{ T('Filter') }}</el-button>
-        </el-form-item>
-      </el-form>
-    </page-section>
-    <page-section class="list-body" :title="T('Collections')" :subtitle="T('RecordCount', { count: listRes.total })">
-      <actions-toolbar :selected="selectedRows">
-        <template #default="{ disabled, selected }">
+    <page-section>
+      <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
+      <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
+        <template #default="{ disabled }">
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+            {{ T('DeleteSelected') }}
           </el-button>
         </template>
       </actions-toolbar>
@@ -46,11 +30,11 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', align: 'left', width: 100 },
-            { prop: 'owner', label: T('Owner'), align: 'center', slot: 'owner' },
-            { prop: 'name', label: T('Name'), align: 'left' },
-            { prop: 'created_at', label: T('CreatedAt'), align: 'center' },
-            { label: T('Actions'), align: 'left', width: 170, slot: 'rowActions' }
+            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'owner', label: T('Owner'), type: 'tag', slot: 'owner' },
+            { prop: 'name', label: T('Name'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -64,15 +48,16 @@
           ]" />
         </template>
       </data-table>
-    </page-section>
-    <page-section class="list-page">
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="listQuery.page_size"
-                     v-model:current-page="listQuery.page"
-                     :total="listRes.total">
-      </el-pagination>
+      <template #footer>
+        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="listQuery.page_size"
+                       v-model:current-page="listQuery.page"
+                       :total="listRes.total">
+        </el-pagination>
+      </template>
     </page-section>
     <app-dialog
         v-model="formVisible"
@@ -112,7 +97,7 @@
 
 <script setup>
   import { T } from '@/utils/i18n'
-  import { ref } from 'vue'
+  import { computed, ref } from 'vue'
   import { useRepositories } from '@/views/address_book/collection'
   import { onActivated, onMounted, watch } from 'vue'
   import Rule from '@/views/address_book/rule.vue'
@@ -121,6 +106,7 @@
   import { remove as apiRemove } from '@/api/address_book_collection'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
+  import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
@@ -144,6 +130,14 @@
   } = useRepositories('admin')
 
   listQuery.is_my = 0
+  const filterFields = computed(() => [
+    {
+      key: 'user_id',
+      label: T('Owner'),
+      component: 'el-select',
+      options: allUsers.value.map(item => ({ value: item.id, label: item.username })),
+    },
+  ])
 
   const selectedRows = ref([])
 
@@ -173,12 +167,3 @@
   watch(() => listQuery.page_size, handlerQuery)
 
 </script>
-
-<style scoped lang="scss">
-.access-page {
-  :deep(.list-page .el-card__body) {
-    display: flex;
-    justify-content: flex-end;
-  }
-}
-</style>

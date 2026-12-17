@@ -2,92 +2,51 @@
   <div class="server-config">
     <page-header
         :title="T('ServerConfig')"
-        :subtitle="T('ConfigReadOnlyHelp')"
+        :subtitle="T('ProductSettingsHelp')"
     >
       <template #actions>
-        <el-button :loading="loading" @click="loadData">{{ T('Refresh') }}</el-button>
+        <el-button ref="refreshButton" :icon="Refresh" :loading="loading || refreshing" :disabled="loading || refreshing" @click="refreshAll">{{ T('Refresh') }}</el-button>
       </template>
     </page-header>
-    <div v-if="loading" role="status">{{ T('DashboardLoading') }}</div>
-    <el-alert v-else-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
-    <el-row v-else :gutter="20">
-      <el-col :xs="24" :lg="12">
-        <page-section :title="T('ServerConfig')" :subtitle="T('ConfigEndpointsHelp')">
-          <el-descriptions :column="1" border v-loading="loading">
-            <el-descriptions-item :label="T('Host')">
-              <code>{{ cfg.id_server || '-' }}</code>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigPublicKey')">
-              <div v-if="cfg.key" class="public-key">
-                <code>{{ cfg.key }}</code>
-                <el-button size="small" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
-              </div>
-              <span v-else>—</span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('RelayServer')">
-              <code>{{ cfg.relay_server || '-' }}</code>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ApiServer')">
-              <code>{{ cfg.api_server || '-' }}</code>
-            </el-descriptions-item>
-            <el-descriptions-item label="WebSocket">
-              <code>{{ cfg.ws_host || '-' }}</code>
-            </el-descriptions-item>
-          </el-descriptions>
+    <product-settings-editor ref="editor">
+      <template #public-key>
+        <page-section :title="T('ConfigPublicKey')" :subtitle="T('ProductPublicKeyHelp')">
+          <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
+          <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
+          <div v-else-if="cfg.key" class="public-key">
+            <code>{{ cfg.key }}</code>
+            <el-button size="small" :disabled="loading" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
+          </div>
+          <span v-else>—</span>
         </page-section>
-      </el-col>
-      <el-col :xs="24" :lg="12">
-        <page-section :title="T('System')" :subtitle="T('ConfigFeaturesHelp')">
-          <el-descriptions :column="1" border v-loading="loading">
-            <el-descriptions-item :label="T('ConfigTitle')">
-              <span>{{ cfg.title || '-' }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigWebClient')">
-              <el-tag :type="featureState(cfg.web_client) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.web_client)) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('Register')">
-              <el-tag :type="featureState(cfg.register) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.register)) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="Swagger">
-              <el-tag :type="featureState(cfg.show_swagger) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.show_swagger)) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigPersonalApi')">
-              <el-tag :type="featureState(cfg.personal) === 'Available' ? 'success' : 'info'" size="small">{{ T(featureState(cfg.personal)) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigLanguage')">
-              <span>{{ cfg.lang || '—' }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="T('ConfigTokenExpiry')">
-              <span>{{ cfg.token_expire ?? '—' }}</span>
-            </el-descriptions-item>
-          </el-descriptions>
-        </page-section>
-      </el-col>
-    </el-row>
+      </template>
+    </product-settings-editor>
   </div>
 </template>
 
 <script>
-import { defineComponent, ref, onMounted } from 'vue'
+import { defineComponent, nextTick, ref, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { all as fetchAllConfig } from '@/api/config'
 import { T } from '@/utils/i18n'
 import { handleClipboard } from '@/utils/clipboard'
-import { featureState } from '@/utils/dashboardState'
+import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
+import ProductSettingsEditor from './ProductSettingsEditor.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 
 export default defineComponent({
   name: 'ServerConfig',
-  components: { PageHeader, PageSection },
+  components: { PageHeader, PageSection, ProductSettingsEditor },
   setup () {
     const cfg = ref({})
-    const loading = ref(true)
+    const loading = ref(false)
     const error = ref(false)
 
     const loadData = async () => {
+      if (loading.value) return
       loading.value = true
       error.value = false
-      cfg.value = {}
       try {
         const res = await fetchAllConfig()
         if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid configuration response')
@@ -95,6 +54,7 @@ export default defineComponent({
       } catch (e) {
         // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
         console.error('Failed to load server config:', e?.message || String(e))
+        cfg.value = {}
         error.value = true
       } finally {
         loading.value = false
@@ -102,18 +62,44 @@ export default defineComponent({
     }
 
     const copyPublicKey = event => {
-      if (cfg.value.key) handleClipboard(cfg.value.key, event)
+      if (!loading.value && cfg.value.key) handleClipboard(cfg.value.key, event)
     }
 
     onMounted(loadData)
 
-    return { cfg, loading, error, loadData, featureState, copyPublicKey, T }
+    const editor = ref(null)
+    const refreshButton = ref(null)
+    const refreshing = ref(false)
+    const refreshAll = async event => {
+      if (refreshing.value) return
+      const initiatedWithFocus = triggeredWithFocus(event)
+      const focused = document.activeElement
+      const scope = refreshButton.value?.$el?.closest('.server-config') || null
+      const run = (async () => {
+        refreshing.value = true
+        try {
+          await Promise.all([loadData(), editor.value?.refresh()])
+        } finally {
+          refreshing.value = false
+        }
+      })()
+      if (!initiatedWithFocus) return run
+      await nextTick()
+      if (refreshing.value) keepFocusIn(scope)
+      await run
+      await nextTick()
+      restoreFocusWhenLost(scope, [focused, refreshButton.value])
+    }
+
+    return { cfg, loading, error, loadData, refreshAll, refreshing, refreshButton, editor, copyPublicKey, Refresh, T }
   },
 })
 </script>
 
 <style scoped lang="scss">
 .server-config {
+  display: flex; flex-direction: column; gap: 16px;
+  min-width: 0;
   .public-key { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
   code { overflow-wrap: anywhere; white-space: normal;
     padding: 3px 6px;

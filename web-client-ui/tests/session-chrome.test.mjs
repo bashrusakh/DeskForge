@@ -30,7 +30,9 @@ function setup() {
     lockScreen: () => calls.push(['lockScreen']),
     ctrlAltDel: () => calls.push(['ctrlAltDel']),
     switchDisplay: (display) => calls.push(['switchDisplay', display]),
+    changeDisplayResolution: (size) => calls.push(['changeDisplayResolution', size]),
     setImageQuality: (quality) => calls.push(['setImageQuality', quality]),
+    setCodecPreference: (codec) => calls.push(['setCodecPreference', codec]),
     toggleOption: (name) => calls.push(['toggleOption', name]),
     setOption: (name, value) => calls.push(['setOption', name, value]),
     sendChat: (text) => calls.push(['sendChat', text]),
@@ -50,6 +52,7 @@ test('toolbar controls emit their exact facade payloads', () => {
   actions.ctrlAltDel()
   actions.selectDisplay(1)
   actions.selectQuality('best')
+  actions.selectCodec('h264')
   actions.togglePeerOption('privacy-mode')
   actions.setPeerOption('auto-login', true)
   actions.sendChat('  hello  ')
@@ -63,6 +66,7 @@ test('toolbar controls emit their exact facade payloads', () => {
     ['ctrlAltDel'],
     ['switchDisplay', 1],
     ['setImageQuality', 'best'],
+    ['setCodecPreference', 'h264'],
     ['toggleOption', 'privacy-mode'],
     ['setOption', 'auto-login', true],
     ['sendChat', 'hello'],
@@ -169,14 +173,24 @@ test('permission badges only appear for channels the peer reported', () => {
 test('clipboard copy failures are recorded for the toast host', async () => {
   const { store } = setup()
   const syncSink = createVueSink({ store, frameSink, copyText: () => false })
-  assert.equal(syncSink.copyToClipboard('text'), false)
+  assert.equal(syncSink.copyToClipboard('text', () => true), false)
   assert.equal(store.clipboardFailures, 1)
 
   const okSink = createVueSink({ store, frameSink, copyText: () => true })
-  assert.equal(okSink.copyToClipboard('text'), true)
+  assert.equal(okSink.copyToClipboard('text', () => true), true)
   assert.equal(store.clipboardFailures, 1)
 
   const asyncSink = createVueSink({ store, frameSink, copyText: () => Promise.resolve(false) })
-  assert.equal(await asyncSink.copyToClipboard('text'), false)
+  assert.equal(await asyncSink.copyToClipboard('text', () => true), false)
   assert.equal(store.clipboardFailures, 2)
+})
+
+test('resolution command forwards only the explicit requested mode', () => {
+  const { actions, calls, store } = setup()
+  store.beginConnect('1')
+  store.setPeerInfo(peerInfo())
+  const target = { width: 1280, height: 720 }
+  actions.selectResolution(target)
+  assert.deepEqual(calls, [['changeDisplayResolution', target]])
+  assert.equal(store.remoteWidth, 1920)
 })

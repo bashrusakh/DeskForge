@@ -20,9 +20,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -444,7 +444,7 @@ func TestDownloadByKeyBuildsArchiveBeforeSendingSuccessHeaders(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -456,6 +456,7 @@ func TestDownloadByKeyBuildsArchiveBeforeSendingSuccessHeaders(t *testing.T) {
 		Platform:              "windows",
 		AppName:               "rustqs",
 		DownloadKey:           "download-key",
+		DownloadKeyExpiresAt:  time.Now().Add(time.Hour).Unix(),
 		Version:               "1.2.3",
 		BuildRef:              strings.Repeat("a", 40),
 		SourceTag:             "1.2.3",
@@ -551,7 +552,7 @@ func TestDetailByKeyRedactsCapabilityKey(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -744,7 +745,7 @@ func TestDownloadByKeyRejectsDoneLegacyBuildBeforePackaging(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -752,9 +753,10 @@ func TestDownloadByKeyRejectsDoneLegacyBuildBeforePackaging(t *testing.T) {
 	})
 
 	build := &model.CustomBuild{
-		Status:      model.CustomBuildStatusDone,
-		AppName:     "rustqs",
-		DownloadKey: "legacy-download-key",
+		Status:               model.CustomBuildStatusDone,
+		AppName:              "rustqs",
+		DownloadKey:          "legacy-download-key",
+		DownloadKeyExpiresAt: time.Now().Add(time.Hour).Unix(),
 	}
 	prepareAdminBuildProvenance(build)
 	if err := db.Create(build).Error; err != nil {
@@ -786,7 +788,7 @@ func TestDetailByKeyRejectsUnmarkedDoneBuild(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -794,22 +796,23 @@ func TestDetailByKeyRejectsUnmarkedDoneBuild(t *testing.T) {
 	})
 
 	build := &model.CustomBuild{
-		Status:             model.CustomBuildStatusDone,
-		DownloadKey:        "detail-unmarked-key",
-		Version:            "1.2.3",
-		BuildRef:           strings.Repeat("a", 40),
-		SourceTag:          "1.2.3",
-		AssetsRelease:      "offline-assets-1.2.3",
-		AssetsReleaseID:    12,
-		GithubRunId:        901,
-		GithubProvider:     "github",
-		GithubRepo:         "owner/repo",
-		GithubWorkflow:     "workflow.yml",
-		GithubRef:          strings.Repeat("a", 40),
-		GithubArtifactName: "artifact",
-		GithubArtifactID:   42,
-		GithubRunUrl:       "https://api.github.com/repos/owner/repo/actions/runs/901",
-		GithubHtmlUrl:      "https://github.com/owner/repo/actions/runs/901",
+		Status:               model.CustomBuildStatusDone,
+		DownloadKey:          "detail-unmarked-key",
+		DownloadKeyExpiresAt: time.Now().Add(time.Hour).Unix(),
+		Version:              "1.2.3",
+		BuildRef:             strings.Repeat("a", 40),
+		SourceTag:            "1.2.3",
+		AssetsRelease:        "offline-assets-1.2.3",
+		AssetsReleaseID:      12,
+		GithubRunId:          901,
+		GithubProvider:       "github",
+		GithubRepo:           "owner/repo",
+		GithubWorkflow:       "workflow.yml",
+		GithubRef:            strings.Repeat("a", 40),
+		GithubArtifactName:   "artifact",
+		GithubArtifactID:     42,
+		GithubRunUrl:         "https://api.github.com/repos/owner/repo/actions/runs/901",
+		GithubHtmlUrl:        "https://github.com/owner/repo/actions/runs/901",
 	}
 	prepareAdminBuildProvenance(build)
 	if err := db.Create(build).Error; err != nil {
@@ -831,7 +834,7 @@ func TestDetailByKeyRejectsDoneBuildAfterPublishedOutputMutation(t *testing.T) {
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -843,6 +846,7 @@ func TestDetailByKeyRejectsDoneBuildAfterPublishedOutputMutation(t *testing.T) {
 		Platform:              "windows",
 		AppName:               "rustqs",
 		DownloadKey:           "detail-mutated-key",
+		DownloadKeyExpiresAt:  time.Now().Add(time.Hour).Unix(),
 		Version:               "1.2.3",
 		BuildRef:              strings.Repeat("a", 40),
 		SourceTag:             "1.2.3",
@@ -893,7 +897,7 @@ func TestDownloadByKeyReturnsServerErrorBeforeHeadersWhenPackagingFails(t *testi
 	db, sqlDB := newAdminProvenanceDB(t)
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	t.Cleanup(func() {
 		global.DB = previousDB
 		global.Logger = previousLogger
@@ -905,6 +909,7 @@ func TestDownloadByKeyReturnsServerErrorBeforeHeadersWhenPackagingFails(t *testi
 		Platform:              "windows",
 		AppName:               "rustqs",
 		DownloadKey:           "broken-key",
+		DownloadKeyExpiresAt:  time.Now().Add(time.Hour).Unix(),
 		Version:               "1.2.3",
 		BuildRef:              strings.Repeat("a", 40),
 		SourceTag:             "1.2.3",
@@ -1218,7 +1223,7 @@ func TestPollPublishesOnlyValidatedArtifactBeforeDone(t *testing.T) {
 			previousServiceDB, previousLogger := service.DB, global.Logger
 			previousTransport := http.DefaultTransport
 			global.DB = db
-			global.Logger = logrus.New()
+			global.Logger = logger.Discard()
 			service.DB = db
 			service.AllService = &service.Service{
 				CustomBuildService:       &service.CustomBuildService{},
@@ -1308,7 +1313,7 @@ func TestPollCleanupFailureDoesNotFailPublishedBuild(t *testing.T) {
 	previousRemove := removeArtifactArchive
 	previousSchedule := scheduleArtifactCleanupRetry
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},
@@ -1403,7 +1408,7 @@ func TestPollRedownloadsExactArtifactForUnprovenExistingOutput(t *testing.T) {
 	previousServiceDB, previousLogger := service.DB, global.Logger
 	previousTransport := http.DefaultTransport
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},
@@ -1497,7 +1502,7 @@ func TestPollRecoversValidFinalOutputBeforeProviderRedownload(t *testing.T) {
 	previousServiceDB, previousLogger := service.DB, global.Logger
 	previousTransport := http.DefaultTransport
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},

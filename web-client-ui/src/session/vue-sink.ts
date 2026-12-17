@@ -2,7 +2,7 @@
 // store, frames go to the canvas frame sink, and cursor bitmaps go to the
 // non-reactive cursor cache.
 import type { SessionEvent, SessionSink, DecodePath } from '@core/session-sink'
-import type { FrameSink, YuvFrame } from '@core/frame-sink'
+import type { FrameSink, NativeFrame, YuvFrame } from '@core/frame-sink'
 import type { CursorDataLike } from './cursor-cache'
 import { copyTextToClipboard } from './clipboard.ts'
 
@@ -53,26 +53,39 @@ export class VueSink implements SessionSink {
     this.options.frameSink.draw(frame)
   }
 
-  copyToClipboard(text: string): void | boolean | Promise<void | boolean> {
+  drawNativeFrame(frame: NativeFrame): boolean {
+    return this.options.frameSink.drawNativeFrame?.(frame) ?? false
+  }
+
+  resetFrames(): void {
+    this.options.frameSink.reset?.()
+  }
+
+  takePresentedFrames(): number {
+    return this.options.frameSink.takePresentedFrames?.() ?? 0
+  }
+
+  copyToClipboard(text: string, isCurrent: () => boolean): void | boolean | Promise<void | boolean> {
+    if (!isCurrent()) return
     const copy = this.options.copyText
     // No injected copy: use the full browser chain (async clipboard, then the
     // legacy textarea/execCommand fallback for plain-HTTP deployments).
     const result: void | boolean | Promise<void | boolean> = copy
       ? copy(text)
-      : copyTextToClipboard(text)
+      : copyTextToClipboard(text, undefined, isCurrent)
     if (result && typeof (result as Promise<unknown>).then === 'function') {
       return (result as Promise<void | boolean>).then(
         (ok) => {
-          if (ok === false) this.options.store.recordClipboardFailure?.()
+          if (isCurrent() && ok === false) this.options.store.recordClipboardFailure?.()
           return ok
         },
         () => {
-          this.options.store.recordClipboardFailure?.()
+          if (isCurrent()) this.options.store.recordClipboardFailure?.()
           return false
         }
       )
     }
-    if (result === false) this.options.store.recordClipboardFailure?.()
+    if (isCurrent() && result === false) this.options.store.recordClipboardFailure?.()
     return result
   }
 

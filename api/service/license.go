@@ -210,7 +210,7 @@ func (s *LicenseService) Status() LicenseStatus {
 		used, err := s.QuotaUsage(name)
 		if err != nil {
 			if Logger != nil {
-				Logger.Warnf("license quota usage %q is unavailable: %v", name, err)
+				Logger.Warn("license quota usage is unavailable", "quota", name, "error", err)
 			}
 			continue
 		}
@@ -500,7 +500,7 @@ func (s *LicenseService) reload() *licenseSnapshot {
 	snap, err := s.load()
 	if err != nil {
 		if Logger != nil {
-			Logger.Errorf("license state is unavailable: %v", err)
+			Logger.Error("license state is unavailable", "error", err)
 		}
 		return &licenseSnapshot{profile: model.LicenseProfileSelfHosted}
 	}
@@ -554,12 +554,12 @@ func (s *LicenseService) Recover() error {
 	}
 	now := s.now()
 	if _, ok := normalizeLicenseProfile(snap.profile); !ok && Logger != nil {
-		Logger.Warnf("license activation profile %q is unknown; commercial features stay disabled until an administrator selects a valid profile", snap.profile)
+		Logger.Warn("license activation profile is unknown; commercial features stay disabled until an administrator selects a valid profile", "profile", snap.profile)
 	}
 	if snap.license != nil {
 		watermark := boundedLicenseWatermark(now.Unix(), snap.watermark, snap.license, s.clockSkew())
 		if watermark < snap.license.LastSeenAt && Logger != nil {
-			Logger.Warnf("license clock watermark %d is beyond the plausible bound and was clamped to %d", snap.license.LastSeenAt, watermark)
+			Logger.Warn("license clock watermark is beyond the plausible bound and was clamped", "seen", snap.license.LastSeenAt, "clamped", watermark)
 		}
 		state, _ := licenseState(snap.license, snap.profile, now.Unix(), watermark, s.clockSkew())
 		updates := map[string]any{}
@@ -627,7 +627,7 @@ func (s *LicenseService) Import(artifactText string) error {
 	for name, value := range parsed.Payload.Quotas {
 		if value == 0 {
 			if Logger != nil {
-				Logger.Warnf("license quota %q is zero: treated as unset, not as a limit", name)
+				Logger.Warn("license quota is zero: treated as unset, not as a limit", "quota", name)
 			}
 			continue
 		}
@@ -694,7 +694,7 @@ func (s *LicenseService) Import(artifactText string) error {
 	}
 	s.invalidate()
 	if Logger != nil {
-		Logger.Infof("license applied: scope=%s state=%s expires=%s", row.ScopeType, row.State, time.Unix(row.ExpiresAt, 0).UTC().Format(time.RFC3339))
+		Logger.Info("license applied", "scope", row.ScopeType, "state", row.State, "expires", time.Unix(row.ExpiresAt, 0).UTC().Format(time.RFC3339))
 	}
 	return nil
 }
@@ -814,7 +814,7 @@ func (s *LicenseService) ResetClock(confirm bool) error {
 		return err
 	}
 	if Logger != nil {
-		Logger.Warnf("license clock watermark reset by administrator: %d -> %d", snap.license.LastSeenAt, watermark)
+		Logger.Warn("license clock watermark reset by administrator", "from", snap.license.LastSeenAt, "to", watermark)
 	}
 	return nil
 }

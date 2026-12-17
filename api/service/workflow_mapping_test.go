@@ -184,12 +184,6 @@ func TestProviderTagPatternsPreserveWhitespace(t *testing.T) {
 			}
 		})
 	}
-	if githubTagNamePatternMatches("starts_with", " workflow-", "workflow-v1") {
-		t.Fatal("tag_name_pattern leading whitespace was normalized")
-	}
-	if !githubTagNamePatternMatches("starts_with", " workflow-", " workflow-v1") {
-		t.Fatal("tag_name_pattern leading whitespace was not treated literally")
-	}
 }
 
 func TestGithubRulesetConditionsAcceptRepositoryScopedRefName(t *testing.T) {
@@ -255,24 +249,6 @@ func TestGithubTagGlobRejectsMalformedUnsupportedAndUnsafeClasses(t *testing.T) 
 		if githubTagGlobMatches(pattern, "workflow-*") || githubTagGlobMatches(pattern, "workflow-[a]") {
 			t.Fatalf("githubTagGlobMatches(%q) matched a backslash-quoted value", pattern)
 		}
-	}
-}
-
-func TestRulesetTagNamePatternOperatorsDoNotControlRefProtection(t *testing.T) {
-	for _, operator := range []string{"starts_with", "ends_with", "contains", "regex"} {
-		t.Run(operator, func(t *testing.T) {
-			if !githubTagNamePatternMatches(operator, map[string]string{
-				"starts_with": "workflow-",
-				"ends_with":   "-v1",
-				"contains":    "flow",
-				"regex":       `^workflow-v[0-9]+$`,
-			}[operator], "workflow-v1") {
-				t.Fatalf("operator %q did not match documented pattern", operator)
-			}
-		})
-	}
-	if githubTagNamePatternMatches("fnmatch", "workflow-*", "workflow-v1") {
-		t.Fatal("unsupported fnmatch operator was accepted")
 	}
 }
 
@@ -1274,7 +1250,7 @@ func TestWorkflowDispatchTagSelectorRejectsNonTagSelectors(t *testing.T) {
 	}
 }
 
-func TestApproveWorkflowRefUsesClosedDomainAndOptionalEffectiveSelector(t *testing.T) {
+func TestApproveWorkflowTagUsesProviderLabelAndPersistsApproval(t *testing.T) {
 	db, sqlDB := newGithubConfigTestDB(t)
 	previousDB := DB
 	DB = db
@@ -1306,9 +1282,6 @@ func TestApproveWorkflowRefUsesClosedDomainAndOptionalEffectiveSelector(t *testi
 		}
 	}))
 	svc := &GithubBuildConfigService{}
-	if _, err := svc.ApproveWorkflowRef(""); err == nil {
-		t.Fatal("ApproveWorkflowRef(\"\") accepted mutable/default selector")
-	}
 	approved, err := svc.ApproveWorkflowTag("workflow-v1")
 	if err != nil {
 		t.Fatalf("ApproveWorkflowTag() error = %v", err)
@@ -1320,29 +1293,29 @@ func TestApproveWorkflowRefUsesClosedDomainAndOptionalEffectiveSelector(t *testi
 	if err := db.Model(&model.GithubBuildConfig{}).Where("id = 1").Updates(map[string]any{"workflow_ref_approved": false}).Error; err != nil {
 		t.Fatalf("reset approval: %v", err)
 	}
-	approved, err = svc.ApproveWorkflowRef("refs/tags/workflow-v1")
+	approved, err = svc.ApproveWorkflowTag("workflow-v1")
 	if err != nil {
-		t.Fatalf("ApproveWorkflowRef(tag) error = %v", err)
+		t.Fatalf("ApproveWorkflowTag() reapproval error = %v", err)
 	}
 	if approved.Branch != "refs/tags/workflow-v1" || !approved.WorkflowRefApproved {
 		t.Fatalf("tag approval = %#v, want approved tag selector", approved)
 	}
 
-	for _, selector := range []string{"main", strings.Repeat("a", 40), "refs/heads/main", "refs/tags/" + strings.Repeat("b", 40)} {
+	for _, selector := range []string{"", strings.Repeat("a", 40), "refs/tags/workflow-v1", "refs/tags/" + strings.Repeat("b", 40)} {
 		t.Run(selector, func(t *testing.T) {
-			if _, err := svc.ApproveWorkflowRef(selector); err == nil {
-				t.Fatalf("ApproveWorkflowRef(%q) error = nil, want closed-domain rejection", selector)
+			if _, err := svc.ApproveWorkflowTag(selector); err == nil {
+				t.Fatalf("ApproveWorkflowTag(%q) error = nil, want closed-domain rejection", selector)
 			} else {
 				var approvalErr *WorkflowRefApprovalError
 				if !errors.As(err, &approvalErr) {
-					t.Fatalf("ApproveWorkflowRef(%q) error = %T %v, want WorkflowRefApprovalError", selector, err, err)
+					t.Fatalf("ApproveWorkflowTag(%q) error = %T %v, want WorkflowRefApprovalError", selector, err, err)
 				}
 			}
 		})
 	}
 }
 
-func TestApproveWorkflowRefPreservesLegacyPlaintextSecretsWithoutEncryptionKey(t *testing.T) {
+func TestApproveWorkflowRefRejectsUnmigratedPlaintextSecrets(t *testing.T) {
 	db, sqlDB := newGithubConfigTestDB(t)
 	previousDB := DB
 	DB = db
@@ -1356,39 +1329,18 @@ func TestApproveWorkflowRefPreservesLegacyPlaintextSecretsWithoutEncryptionKey(t
 	const payloadKey = "legacy-payload-key"
 	if err := db.Exec(`INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, token, payload_key) VALUES (?, ?, ?, ?, ?, ?)`,
 		1, "owner/repo", defaultWorkflowExecutionRef, false, token, payloadKey).Error; err != nil {
-		t.Fatalf("seed legacy config: %v", err)
+		t.Fatal("seed legacy config")
 	}
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if strings.HasPrefix(req.URL.Path, "/repos/owner/repo/rulesets/") {
-			return testRulesetResponse(req, "workflow-*"), nil
-		}
-		if strings.HasSuffix(req.URL.Path, "/rulesets") {
-			return testRulesetResponse(req, "workflow-*"), nil
-		}
-		if strings.HasSuffix(req.URL.Path, "/git/ref/tags/workflow-v1") {
-			return githubResponse(http.StatusOK, `{"ref":"refs/tags/workflow-v1","object":{"sha":"`+strings.Repeat("b", 40)+`","type":"tag"}}`, nil), nil
-		}
-		if strings.HasSuffix(req.URL.Path, "/git/tags/"+strings.Repeat("b", 40)) {
-			return githubResponse(http.StatusOK, `{"sha":"`+strings.Repeat("b", 40)+`","object":{"sha":"`+strings.Repeat("a", 40)+`","type":"commit"},"verification":{"verified":true,"reason":"valid"}}`, nil), nil
-		}
-		if strings.Contains(req.URL.Path, "/contents/.github/workflows/") {
-			return githubResponse(http.StatusOK, testWorkflowFileResponse(windowsWorkflowFilename), nil), nil
-		}
-		if strings.Contains(req.URL.Path, "/actions/workflows/") {
-			return githubResponse(http.StatusOK, testWorkflowStateResponse(), nil), nil
-		}
-		return githubResponse(http.StatusNotFound, `{"message":"unexpected endpoint"}`, nil), nil
+		t.Error("unmigrated credentials must not reach GitHub")
+		return githubResponse(http.StatusInternalServerError, `{}`, nil), nil
 	}))
-
-	approved, err := (&GithubBuildConfigService{}).ApproveWorkflowTag("workflow-v1")
-	if err != nil {
-		t.Fatalf("ApproveWorkflowRef() legacy error = %v", err)
-	}
-	if approved.Branch != "refs/tags/workflow-v1" || !approved.WorkflowRefApproved {
-		t.Fatalf("legacy approval = %#v, want approved tag selector", approved)
+	var ciphertextErr *utils.SecretCiphertextError
+	if _, err := (&GithubBuildConfigService{}).ApproveWorkflowTag("workflow-v1"); !errors.As(err, &ciphertextErr) {
+		t.Fatal("expected unmigrated credential rejection")
 	}
 	if rawToken, rawPayloadKey := rawGithubConfigSecrets(t, db); rawToken != token || rawPayloadKey != payloadKey {
-		t.Fatalf("legacy secrets changed during approval: token preserved=%v payload key preserved=%v", rawToken == token, rawPayloadKey == payloadKey)
+		t.Fatal("rejected approval changed legacy credentials")
 	}
 }
 
@@ -1436,42 +1388,49 @@ func TestApproveWorkflowRefPreservesNewEncryptedSecrets(t *testing.T) {
 	}
 
 	if _, err := (&GithubBuildConfigService{}).ApproveWorkflowTag("workflow-v1"); err != nil {
-		t.Fatalf("ApproveWorkflowRef() encrypted error = %v", err)
+		t.Fatalf("ApproveWorkflowTag() encrypted error = %v", err)
 	}
 	if gotToken, gotPayloadKey := rawGithubConfigSecrets(t, db); gotToken != rawToken || gotPayloadKey != rawPayloadKey {
 		t.Fatalf("encrypted secrets were reserialized during approval: token preserved=%v payload key preserved=%v", gotToken == rawToken, gotPayloadKey == rawPayloadKey)
 	}
 }
 
-func TestGithubConfigRepoChangePreservesLegacySecretsAndClearsApproval(t *testing.T) {
-	db, sqlDB := newGithubConfigTestDB(t)
+func TestGithubConfigRepoChangePreservesMigratedSecretsAndClearsApproval(t *testing.T) {
+	db := newCredentialMigrationDB(t)
 	previousDB := DB
 	DB = db
+	t.Cleanup(func() { DB = previousDB })
 	t.Setenv(utils.SecretEncryptionKeyEnv, "")
-	t.Cleanup(func() {
-		DB = previousDB
-		_ = sqlDB.Close()
-	})
-
 	const token = "legacy-repo-change-pat"
 	const payloadKey = "legacy-repo-change-key"
 	if err := db.Exec(`INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, token, payload_key) VALUES (?, ?, ?, ?, ?, ?)`,
 		1, "owner/old", defaultWorkflowExecutionRef, true, token, payloadKey).Error; err != nil {
-		t.Fatalf("seed legacy repo config: %v", err)
+		t.Fatal("seed legacy repo config")
 	}
 
-	if err := (&GithubBuildConfigService{}).Save(&model.GithubBuildConfig{Repo: "owner/new"}); err != nil {
-		t.Fatalf("Save() legacy repo change error = %v", err)
-	}
-	loaded, err := (&GithubBuildConfigService{}).Get()
-	if err != nil {
-		t.Fatalf("reload repo config: %v", err)
-	}
-	if loaded.Repo != "owner/new" || loaded.WorkflowRefApproved {
-		t.Fatalf("repo change result = %#v, want new repo and cleared approval", loaded)
+	svc := &GithubBuildConfigService{}
+	if err := svc.Save(&model.GithubBuildConfig{Repo: "owner/new"}); err == nil {
+		t.Fatal("repo change accepted unmigrated credentials")
 	}
 	if rawToken, rawPayloadKey := rawGithubConfigSecrets(t, db); rawToken != token || rawPayloadKey != payloadKey {
-		t.Fatalf("legacy secrets changed during repo reset: token preserved=%v payload key preserved=%v", rawToken == token, rawPayloadKey == payloadKey)
+		t.Fatal("rejected repo change altered credentials")
+	}
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	if err := MigrateLegacyCredentials(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Save(&model.GithubBuildConfig{Repo: "owner/new"}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := svc.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Repo != "owner/new" || loaded.WorkflowRefApproved || loaded.Token != token || loaded.PayloadKey != payloadKey {
+		t.Fatal("repo change failed to preserve migrated credentials and clear approval")
+	}
+	if rawToken, rawPayloadKey := rawGithubConfigSecrets(t, db); !utils.IsEncryptedSecret(rawToken) || !utils.IsEncryptedSecret(rawPayloadKey) {
+		t.Fatal("repo change did not retain encrypted storage")
 	}
 }
 
@@ -1679,22 +1638,20 @@ func TestGithubBuildConfigSafeAndSaveExposeOnlyProviderContract(t *testing.T) {
 	})
 
 	stored := &model.GithubBuildConfig{
-		IdModel:          model.IdModel{Id: 1},
-		Repo:             "owner/old",
-		WorkflowFilename: "legacy.yml",
-		Branch:           "legacy-ref",
-		Token:            "old-token",
-		PayloadKey:       "old-key",
+		IdModel:    model.IdModel{Id: 1},
+		Repo:       "owner/old",
+		Branch:     "legacy-ref",
+		Token:      "old-token",
+		PayloadKey: "old-key",
 	}
 	if err := db.Create(stored).Error; err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
 	if err := (&GithubBuildConfigService{}).Save(&model.GithubBuildConfig{
-		Repo:             "owner/new",
-		WorkflowFilename: "attacker.yml",
-		Branch:           "attacker-ref",
-		Token:            "new-token",
-		PayloadKey:       "new-key",
+		Repo:       "owner/new",
+		Branch:     "attacker-ref",
+		Token:      "new-token",
+		PayloadKey: "new-key",
 	}); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
@@ -1706,15 +1663,14 @@ func TestGithubBuildConfigSafeAndSaveExposeOnlyProviderContract(t *testing.T) {
 	if loaded.Repo != "owner/new" || loaded.Token != "new-token" || loaded.PayloadKey != "new-key" {
 		t.Fatalf("saved provider contract = %#v", loaded)
 	}
-	if loaded.WorkflowFilename != "legacy.yml" || loaded.Branch != "legacy-ref" {
-		t.Fatalf("legacy workflow/ref columns were rewritten: %#v", loaded)
+	if loaded.Branch != "legacy-ref" {
+		t.Fatalf("workflow selector was rewritten: %q", loaded.Branch)
 	}
-
 	encoded, err := json.Marshal(loaded.Safe())
 	if err != nil {
 		t.Fatalf("marshal safe config: %v", err)
 	}
-	for _, forbidden := range []string{"workflow_filename", "branch", "legacy.yml", "legacy-ref"} {
+	for _, forbidden := range []string{"workflow_filename", "branch", "legacy-ref"} {
 		if strings.Contains(string(encoded), forbidden) {
 			t.Fatalf("safe config exposes forbidden value %q: %s", forbidden, encoded)
 		}

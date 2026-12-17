@@ -3,6 +3,7 @@
 // Vue sink before creating the Connection; the Connection never touches the
 // Pinia store directly.
 import Connection from '@core/connection'
+import type { SharedPeer } from '@core/share'
 import { initAudio, playAudio } from '@core/audio'
 import { checkIfRetry } from '@core/gen_js_from_hbb'
 import { getPeers, removePeer as removeStoredPeer } from '@core/peers-store'
@@ -11,7 +12,7 @@ import { createVueSink } from './vue-sink'
 import { putCursor } from './cursor-cache'
 import { sessionFrameSink } from './frame-bus'
 import { reconnectSession } from './reconnect'
-import type { MouseModifiers } from './pointer'
+import type { MouseModifiers, Size } from './pointer'
 
 // Stored peer options for the settings mirror; password/tmppwd are filtered
 // by the store's setSettings.
@@ -27,12 +28,13 @@ function readPeerSettings(id: string): Record<string, any> {
 export class RemoteSession {
   private conn: Connection | null = null
 
-  connect(id: string): void {
+  connect(id: string, share?: SharedPeer): void {
     const store = useSessionStore()
     this.conn?.close()
     this.conn = null
+    if (!share) store.leaveGuest()
     store.beginConnect(id)
-    store.setSettings(readPeerSettings(id))
+    store.setSettings(share ? {} : readPeerSettings(id))
     const sink = createVueSink({
       store,
       frameSink: sessionFrameSink,
@@ -42,7 +44,7 @@ export class RemoteSession {
       playAudio,
       putCursor,
     })
-    this.conn = new Connection(sink)
+    this.conn = new Connection(sink, share)
     void this.conn.start(id)
   }
 
@@ -61,7 +63,9 @@ export class RemoteSession {
   reconnect(): void {
     const conn = this.conn
     if (!conn) return
-    reconnectSession(useSessionStore(), readPeerSettings, () => void conn.reconnect())
+    const store = useSessionStore()
+    const guestSettings = store.guest ? { ...store.settings } : undefined
+    reconnectSession(store, guestSettings ? () => guestSettings : readPeerSettings, () => void conn.reconnect())
   }
 
   refresh(): void {
@@ -76,6 +80,11 @@ export class RemoteSession {
   setImageQuality(value: string): void {
     this.conn?.setImageQuality(value)
     this.syncOption('image-quality')
+  }
+
+  setCodecPreference(value: string): void {
+    this.conn?.setCodecPreference(value)
+    this.syncOption('codec-preference')
   }
 
   getImageQuality(): string | undefined {
@@ -101,6 +110,20 @@ export class RemoteSession {
 
   switchDisplay(display: number): void {
     this.conn?.switchDisplay(display)
+  }
+
+  changeDisplayResolution(size: Size): void {
+    const store = useSessionStore()
+    if (!this.conn || !store.beginResolutionRequest(size)) return
+    const request = store.resolutionRequest!
+    try {
+      this.conn.changeDisplayResolution(request.display, request.width, request.height)
+    } catch {
+      store.expireResolutionRequest(request)
+      return
+    }
+    // There is no success ACK. A matching peer event establishes the state.
+    setTimeout(() => store.expireResolutionRequest(request), 10000)
   }
 
   inputKey(

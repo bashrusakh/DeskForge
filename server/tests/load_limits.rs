@@ -583,12 +583,14 @@ async fn ws_connect(port: u16) -> Ws {
 }
 
 async fn ws_send(ws: &mut Ws, bytes: Vec<u8>) {
-    ws.send(Message::Binary(bytes)).await.expect("ws send");
+    ws.send(Message::Binary(bytes.into()))
+        .await
+        .expect("ws send");
 }
 
 async fn ws_recv_binary(ws: &mut Ws, within: StdDuration) -> Option<Vec<u8>> {
     match timeout(within, ws.next()).await {
-        Ok(Some(Ok(Message::Binary(bytes)))) => Some(bytes),
+        Ok(Some(Ok(Message::Binary(bytes)))) => Some(bytes.to_vec()),
         _ => None,
     }
 }
@@ -1999,7 +2001,7 @@ fn spawn_traffic(a: Ws, b: Ws) -> Vec<JoinHandle<()>> {
     handles.push(tokio::spawn(async move {
         loop {
             if a_sink
-                .send(Message::Binary(payload_a.clone()))
+                .send(Message::Binary(payload_a.clone().into()))
                 .await
                 .is_err()
             {
@@ -2015,7 +2017,7 @@ fn spawn_traffic(a: Ws, b: Ws) -> Vec<JoinHandle<()>> {
     handles.push(tokio::spawn(async move {
         loop {
             if b_sink
-                .send(Message::Binary(payload_b.clone()))
+                .send(Message::Binary(payload_b.clone().into()))
                 .await
                 .is_err()
             {

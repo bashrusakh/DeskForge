@@ -3,7 +3,6 @@
     <page-header
         :title="T('BuilderPageTitle')"
         :subtitle="T('BuilderPageHelp')"
-        :eyebrow="T('ClientBuilder')"
         pulse="warning"
     />
     <page-section class="mb-20" :title="T('NewBuild')" :subtitle="T('BuilderNewBuildHelp')">
@@ -644,14 +643,14 @@
           @sort-change="changeBuildSort"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', width: 60, align: 'center' },
-            { label: T('Platform'), prop: 'platform', width: 120, align: 'center' },
-            { label: T('Version'), prop: 'version', width: 100, align: 'center' },
-            { label: T('AppName'), prop: 'app_name', minWidth: 140 },
+            { prop: 'id', label: 'ID', type: 'text' },
+            { label: T('Platform'), prop: 'platform', type: 'text' },
+            { label: T('Version'), prop: 'version', type: 'text' },
+            { label: T('AppName'), prop: 'app_name', type: 'text' },
             { label: T('PresetTemplate'), minWidth: 140, slot: 'preset' },
-            { label: T('BuildStatus'), width: 120, align: 'center', slot: 'status' },
-            { label: T('CreatedAt'), prop: 'created_at', width: 160, align: 'center', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
-            { label: T('Actions'), width: 200, align: 'center', slot: 'actions' }
+            { label: T('BuildStatus'), type: 'status', slot: 'status' },
+            { label: T('CreatedAt'), prop: 'created_at', type: 'date', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
+            { label: T('Actions'), type: 'actions', slot: 'actions' }
           ]"
       >
         <template #preset="{ row }">
@@ -676,17 +675,21 @@
           <el-tag v-else :class="['build-status-tag', `build-status-tag--${statusType(row.status)}`]" :type="statusType(row.status)" size="small">{{ T(statusLabel(row.status)) }}</el-tag>
         </template>
         <template #actions="{ row }">
-          <el-button v-if="row.status === 'done'" type="primary" plain size="small" :disabled="downloadingBuildId !== null && downloadingBuildId !== row.id" :loading="downloadingBuildId === row.id" @click="downloadBuild(row)">{{ T('Download') }}</el-button>
-          <el-button type="danger" size="small" @click="deleteBuild(row)">{{ T('Delete') }}</el-button>
+          <row-actions :actions="[
+            { id: 'download', label: T('Download'), run: () => downloadBuild(row), visible: row.status === 'done', disabled: downloadingBuildId !== null && downloadingBuildId !== row.id, loading: downloadingBuildId === row.id },
+            { id: 'delete', label: T('Delete'), run: () => deleteBuild(row), danger: true }
+          ]" />
         </template>
       </data-table>
       <p class="build-history-status" role="status" aria-live="polite" aria-atomic="true">{{ buildHistoryStatus }}</p>
-      <el-pagination background
-                     layout="prev, pager, next, sizes, jumper"
-                     :page-sizes="[10,20,50,100]"
-                     v-model:page-size="pageSize"
-                      v-model:current-page="page"
-                      :total="total" />
+      <template #footer>
+        <el-pagination background
+                       layout="prev, pager, next, sizes, jumper"
+                       :page-sizes="[10,20,50,100]"
+                       v-model:page-size="pageSize"
+                       v-model:current-page="page"
+                       :total="total" />
+      </template>
     </page-section>
 
     <el-dialog
@@ -746,6 +749,7 @@ import { InfoFilled, Key, Loading, Location } from '@element-plus/icons-vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import RowActions from '@/components/ui/RowActions.vue'
 import ImageAttachField from '@/components/ui/ImageAttachField.vue'
 
 // Версии загружаются с API (GET /admin/custom_build/versions) при монтировании.
@@ -766,7 +770,7 @@ const extractApiError = (error, fallbackKey) => {
 
 export default defineComponent({
   name: 'CustomClientBuilds',
-  components: { PageHeader, PageSection, DataTable, ImageAttachField, InfoFilled, Key, Loading, Location },
+  components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, InfoFilled, Key, Loading, Location },
   setup () {
     const formRef = ref(null)
     const showPermanentPassword = ref(false)
@@ -2164,7 +2168,6 @@ export default defineComponent({
 
   :deep(.el-pagination) {
     justify-content: flex-end;
-    margin-top: 16px;
   }
 }
 

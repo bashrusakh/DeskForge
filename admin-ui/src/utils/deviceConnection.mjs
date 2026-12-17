@@ -10,7 +10,10 @@ export function normalizeDeviceId(value) {
 
 // Only offer a hint while the page has stayed visible. Never infer whether
 // the OS opened a native application. Clean up after expiry or cancellation.
-export function scheduleNativeLaunchHint(doc, notify, timers = { schedule: setTimeout, cancel: clearTimeout }) {
+export function scheduleNativeLaunchHint(doc, notify, timers = {
+  schedule: (fn, delay) => setTimeout(fn, delay),
+  cancel: id => clearTimeout(id)
+}) {
   if (doc.hidden) return () => {}
   let active = true
   let timer

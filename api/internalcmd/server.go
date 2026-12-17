@@ -70,8 +70,8 @@ type Handler interface {
 // fixed text: request lines, GUIDs, UUIDs and database errors are never
 // logged.
 type Logger interface {
-	Debug(args ...interface{})
-	Warn(args ...interface{})
+	Debug(msg string, args ...any)
+	Warn(msg string, args ...any)
 }
 
 // Server serves the loopback peer-policy protocol. Its zero value is not

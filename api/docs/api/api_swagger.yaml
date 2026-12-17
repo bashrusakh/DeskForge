@@ -1,11 +1,5 @@
 basePath: /api
 definitions:
-  api.AddressBookForm:
-    properties:
-      data:
-        example: '{"tags":["tag1","tag2","tag3"],"peers":[{"id":"abc","username":"abv-l","hostname":"","platform":"Windows","alias":"","tags":["tag1","tag2"],"hash":"hash"}],"tag_colors":"{\"tag1\":4288585374,\"tag2\":4278238420,\"tag3\":4291681337}"}'
-        type: string
-    type: object
   api.AuditConnForm:
     properties:
       action:
@@ -225,50 +219,6 @@ paths:
             $ref: '#/definitions/response.Response'
       tags:
       - ""
-  /ab:
-    get:
-      consumes:
-      - application/json
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/response.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.ErrorResponse'
-      security:
-      - BearerAuth: []
-      tags:
-      - ""
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Address book request form payload
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/api.AddressBookForm'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: "null"
-          schema:
-            type: string
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.ErrorResponse'
-      security:
-      - BearerAuth: []
-      tags:
-      - ""
   /ab/peer/{guid}:
     delete:
       consumes:
@@ -348,6 +298,7 @@ paths:
     post:
       consumes:
       - application/json
+      description: Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
       parameters:
       - description: Current page number for address book peers
         in: query
@@ -374,6 +325,7 @@ paths:
             $ref: '#/definitions/response.Response'
       security:
       - BearerAuth: []
+      summary: List authorized address book peers
       tags:
       - '[Personal]'
   /ab/personal:
@@ -810,79 +762,6 @@ paths:
       - BearerAuth: []
       tags:
       - ""
-  /oauth/callback:
-    get:
-      description: Renders the success/failure HTML result pages or redirects to the
-        admin OAuth binding/app route. The same handler is registered for all four
-        callback aliases below.
-      produces:
-      - text/html
-      responses:
-        "200":
-          description: Rendered OAuth success or failure HTML page
-          schema:
-            type: string
-        "302":
-          description: Redirect to the admin OAuth binding or app route
-          headers:
-            Location:
-              description: Admin OAuth binding or app redirect target
-              type: string
-          schema:
-            type: string
-      summary: Handle the OIDC provider callback
-      tags:
-      - Oauth
-  /oauth/login:
-    get:
-      description: Renders the success/failure HTML result pages or redirects to the
-        admin OAuth binding/app route. The same handler is registered for all four
-        callback aliases below.
-      produces:
-      - text/html
-      responses:
-        "200":
-          description: Rendered OAuth success or failure HTML page
-          schema:
-            type: string
-        "302":
-          description: Redirect to the admin OAuth binding or app route
-          headers:
-            Location:
-              description: Admin OAuth binding or app redirect target
-              type: string
-          schema:
-            type: string
-      summary: Handle the OIDC provider callback
-      tags:
-      - Oauth
-  /oauth/msg:
-    get:
-      description: Returns JavaScript with localized title and message assignments
-        when the corresponding query parameters are supplied.
-      parameters:
-      - description: Localization language
-        in: query
-        name: lang
-        type: string
-      - description: Localized title message ID
-        in: query
-        name: title
-        type: string
-      - description: Localized body message ID
-        in: query
-        name: msg
-        type: string
-      produces:
-      - application/javascript
-      responses:
-        "200":
-          description: JavaScript response
-          schema:
-            type: string
-      summary: Get localized OAuth message script
-      tags:
-      - Oauth
   /oidc/auth:
     post:
       consumes:
@@ -926,31 +805,8 @@ paths:
   /oidc/callback:
     get:
       description: Renders the success/failure HTML result pages or redirects to the
-        admin OAuth binding/app route. The same handler is registered for all four
-        callback aliases below.
-      produces:
-      - text/html
-      responses:
-        "200":
-          description: Rendered OAuth success or failure HTML page
-          schema:
-            type: string
-        "302":
-          description: Redirect to the admin OAuth binding or app route
-          headers:
-            Location:
-              description: Admin OAuth binding or app redirect target
-              type: string
-          schema:
-            type: string
-      summary: Handle the OIDC provider callback
-      tags:
-      - Oauth
-  /oidc/login:
-    get:
-      description: Renders the success/failure HTML result pages or redirects to the
-        admin OAuth binding/app route. The same handler is registered for all four
-        callback aliases below.
+        admin OAuth binding/app route. This handler is registered only for the canonical
+        GET /oidc/callback route.
       produces:
       - text/html
       responses:
@@ -1054,33 +910,11 @@ paths:
       summary: Get web-client server configuration
       tags:
       - WEBCLIENT
-  /server-config-v2:
-    post:
-      consumes:
-      - application/json
-      description: Returns the ID server and public key for the authenticated web-client
-        request.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/response.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.Response'
-      security:
-      - BearerAuth: []
-      summary: Get web-client server configuration v2
-      tags:
-      - WEBCLIENT_V2
   /shared-peer:
     post:
       consumes:
       - application/json
-      description: peer
+      description: Exchanges a valid share token for server settings and the original peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password) after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.
       produces:
       - application/json
       responses:
@@ -1092,7 +926,7 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/response.Response'
-      summary: peer
+      summary: Exchange a web-client share token
       tags:
       - WEBCLIENT
   /sysinfo:
@@ -1157,27 +991,6 @@ paths:
             $ref: '#/definitions/response.ErrorResponse'
       tags:
       - System
-  /user/info:
-    get:
-      consumes:
-      - application/json
-      description: Returns the authenticated user for Rust client API requests.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/api.UserPayload'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/response.Response'
-      security:
-      - BearerAuth: []
-      summary: Get the current Rust client user
-      tags:
-      - User
   /users:
     get:
       consumes:

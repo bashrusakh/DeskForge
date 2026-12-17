@@ -85,18 +85,6 @@ func (ps *PeerService) ListChecked(page, pageSize uint, where func(tx *gorm.DB))
 	return res, nil
 }
 
-// ListFilterByUserId idPeer
-func (ps *PeerService) ListFilterByUserId(page, pageSize uint, where func(tx *gorm.DB), userId uint) (res *model.PeerList) {
-	userWhere := func(tx *gorm.DB) {
-		tx.Where("user_id = ?", userId)
-		// пјЊ
-		if where != nil {
-			where(tx)
-		}
-	}
-	return ps.List(page, pageSize, userWhere)
-}
-
 // Create inserts a peer row, enforcing the quotas the row consumes (see
 // PeerQuotaNames). An unmanaged row consumes none.
 func (ps *PeerService) Create(u *model.Peer) error {

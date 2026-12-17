@@ -31,7 +31,7 @@ func TestRelayListReplayPersistence(t *testing.T) {
 	target := model.ServerCmdTargetRelayServer
 	persist := func(cmd, option string) {
 		t.Helper()
-		if err := svc.persistCmd(target, cmd, option); err != nil {
+		if err := svc.PersistCmd(target, cmd, option); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -122,17 +122,17 @@ func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
 		}
 	}
 	svc := &ServerCmdService{}
-	if err := svc.persistCmd(target, "Br", "all"); err != nil {
+	if err := svc.PersistCmd(target, "Br", "all"); err != nil {
 		t.Fatal(err)
 	}
 	rows := svc.AllCmdStates()
 	if len(rows) != 1 || rows[0].Cmd != "ba" || rows[0].Option != "192.0.2.2" {
 		t.Fatalf("clearing blocklist altered blacklist aliases: %+v", rows)
 	}
-	if err := svc.persistCmd(target, "Ba", "192.0.2.3"); err != nil {
+	if err := svc.PersistCmd(target, "Ba", "192.0.2.3"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.persistCmd(target, "br", "all"); err != nil {
+	if err := svc.PersistCmd(target, "br", "all"); err != nil {
 		t.Fatal(err)
 	}
 	rows = svc.AllCmdStates()

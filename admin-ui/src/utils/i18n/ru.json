@@ -1,4 +1,49 @@
 {
+  "ProductSavedValue": {
+    "One": "Сохранённое значение: {value}"
+  },
+  "ProductDesiredSource": {
+    "One": "Источник сохранённого значения: {value}"
+  },
+  "ProductActiveSource": {
+    "One": "Источник действующего значения: {value}"
+  },
+  "CommandStaleList": {
+    "One": "Не удалось обновить список; показаны последние полученные данные."
+  },
+  "CommandListUnconfirmed": {
+    "One": "Команда отправлена, но обновить список не удалось. Проверьте список перед повтором."
+  },
+  "ProductFieldDetails": {
+    "One": "Подробнее"
+  },
+  "ProductDraftField": {
+    "One": "Не сохранено"
+  },
+  "CommandConnectionPolicies": {
+    "One": "Политики подключения"
+  },
+  "CommandIPPolicies": {
+    "One": "Доступ и ограничения скорости по IP"
+  },
+  "CommandEmptyList": {
+    "One": "Нет записей"
+  },
+  "CommandRuntimeHelp": {
+    "One": "Изменения отправляются работающему серверу. Сохранение после перезапуска зависит от команды и развёртывания; перед повтором неподтверждённой операции проверьте текущее состояние."
+  },
+  "ProductSwaggerHelp": {
+    "One": "При включении интерактивная документация API доступна без входа. Авторизация запросов к API не меняется."
+  },
+  "ApiDocumentation": {
+    "One": "API-документация"
+  },
+  "ClientApiDocumentation": {
+    "One": "Клиентский API"
+  },
+  "AdminApiDocumentation": {
+    "One": "API администрирования"
+  },
   "Login": {
     "One": "Вход"
   },
@@ -323,9 +368,6 @@
   "OperationSuccess": {
     "One": "Операция выполнена успешно"
   },
-  "RuntimeSettingsWarning": {
-    "One": "Эти настройки применяются только во время выполнения и сбрасываются к значениям по умолчанию при перезапуске сервера — на диск они не сохраняются."
-  },
   "PeerImportSummary": {
     "One": "Записей CSV: {total}; импортировано: {ok}; пропущено: {skipped}; не подтверждено: {failed}."
   },
@@ -355,6 +397,9 @@
   },
   "UpdatedAt": {
     "One": "Обновлено"
+  },
+  "Cpu": {
+    "One": "CPU"
   },
   "Memory": {
     "One": "Память"
@@ -633,6 +678,12 @@
   "FromPeer": {
     "One": "От партнера"
   },
+  "PeerId": {
+    "One": "ID устройства"
+  },
+  "FromPeerId": {
+    "One": "ID исходного устройства"
+  },
   "FromName": {
     "One": "От имени"
   },
@@ -746,6 +797,9 @@
   },
   "SelectRowsToAction": {
     "One": "Выберите строки для массовых действий"
+  },
+  "NoRowsSelected": {
+    "One": "Строки не выбраны"
   },
   "DeleteSelected": {
     "One": "Удалить выбранные"
@@ -995,8 +1049,7 @@
   },
   "AccountPasswordLength": {
     "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
-  }
-,
+  },
   "AccountRole": {
     "One": "Роль"
   },
@@ -1005,19 +1058,16 @@
   },
   "AccountSelfProtection": {
     "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
-  }
-,
+  },
   "AccountWithoutLocalPassword": {
     "One": "Создать без локального пароля (SSO)"
   },
   "AccountWithoutLocalPasswordHelp": {
     "One": "Используйте только для входа через внешний провайдер идентификации."
-  }
-,
+  },
   "AccountSetPassword": {
     "One": "Установить пароль"
-  }
-,
+  },
   "AccountIdentity": {
     "One": "Учётная запись"
   },
@@ -1074,8 +1124,7 @@
   },
   "AccountBlockConfirm": {
     "One": "Заблокировать учётную запись «{username}» и запретить вход?"
-  }
-,
+  },
   "UsersAndGroups": {
     "One": "Пользователи и группы"
   },
@@ -1132,8 +1181,7 @@
   },
   "AccountInfo": {
     "One": "Учётная запись"
-  }
-,
+  },
   "UnsavedChanges": {
     "One": "Отменить несохранённые изменения?"
   },
@@ -1246,7 +1294,13 @@
     "One": "Хеш пароля устройства"
   },
   "AddressBookHashHelp": {
-    "One": "Необязательный готовый хеш, а не открытый пароль. При редактировании пустое поле сохраняет прежнее значение."
+    "One": "Необязательный готовый хеш, а не открытый пароль. Пустое поле сохраняет его для того же устройства, владельца и книги."
+  },
+  "AddressBookSharedPasswordHelp": {
+    "One": "Необязательный пароль устройства. Пустое поле сохраняет его для того же устройства, владельца и книги."
+  },
+  "AddressBookCredentialScopeChanged": {
+    "One": "При смене устройства, владельца или книги сохранённые данные доступа будут удалены, если не указать новые."
   },
   "RevokeSession": {
     "One": "Отозвать сеанс"
@@ -1281,6 +1335,9 @@
   "ConfigEndpointsHelp": {
     "One": "Адреса подключения и публичный ключ."
   },
+  "ConfigEndpointsTitle": {
+    "One": "Точки подключения"
+  },
   "ConfigPublicKey": {
     "One": "Публичный ключ"
   },
@@ -1296,9 +1353,6 @@
   "ConfigWebClient": {
     "One": "Веб-клиент"
   },
-  "ConfigPersonalApi": {
-    "One": "Личный API"
-  },
   "ConfigLanguage": {
     "One": "Язык"
   },
@@ -1307,12 +1361,6 @@
   },
   "CommandPageHelp": {
     "One": "Управление ID- и Relay-серверами."
-  },
-  "CommandSimpleTitle": {
-    "One": "Основные операции"
-  },
-  "CommandSimpleHelp": {
-    "One": "Доступные настройки работающих серверов."
   },
   "CommandAdvancedTitle": {
     "One": "Расширенные команды"
@@ -1419,6 +1467,21 @@
   "DashboardViewHistory": {
     "One": "Вся история"
   },
+  "DashboardHealthReachable": {
+    "One": "Доступен"
+  },
+  "DashboardHealthUnreachable": {
+    "One": "Недоступен"
+  },
+  "DashboardHealthDatabase": {
+    "One": "БД"
+  },
+  "DashboardHealthApiHelp": {
+    "One": "Доступность API из браузера по авторизованному запросу состояния."
+  },
+  "DashboardHealthDatabaseHelp": {
+    "One": "Доступность базы данных API, включая запросы авторизации."
+  },
   "DashboardServerHealth": {
     "One": "Состояние сервера"
   },
@@ -1509,6 +1572,15 @@
   "Filters": {
     "One": "Фильтры"
   },
+  "MoreFilters": {
+    "One": "Больше фильтров"
+  },
+  "FewerFilters": {
+    "One": "Меньше фильтров"
+  },
+  "Dashboard": {
+    "One": "Панель управления"
+  },
   "RecordCount": {
     "One": "Записей: {count}"
   },
@@ -1516,7 +1588,7 @@
     "One": "История подключений"
   },
   "FileTransferHistory": {
-    "One": "История передачи файлов"
+    "One": "Передача файлов"
   },
   "LoginHistory": {
     "One": "История входов"
@@ -1836,6 +1908,9 @@
   "Theme": {
     "One": "Тема"
   },
+  "ThemeAuto": {
+    "One": "Авто"
+  },
   "Light": {
     "One": "Светлая"
   },
@@ -1936,7 +2011,7 @@
     "One": "Сборки GitHub"
   },
   "BuilderPageTitle": {
-    "One": "Конструктор клиента"
+    "One": "Сборка клиента"
   },
   "BuilderPageHelp": {
     "One": "Создавайте брендированные клиенты, совместимые с RustDesk, с заданными параметрами сервера, безопасности и разрешений."
@@ -2062,10 +2137,31 @@
     "One": "ID-сервер не объявляет поддержку must-login."
   },
   "CommandBlocklist": {
-    "One": "Блокировка IP (BLOCK_LIST)"
+    "One": "Блокировка IP"
   },
   "CommandBlacklist": {
-    "One": "Ограничение скорости IP (BLACK_LIST)"
+    "One": "Ограничение скорости IP"
+  },
+  "CommandUsage": {
+    "One": "Использование"
+  },
+  "CommandUsageIp": {
+    "One": "IP"
+  },
+  "CommandUsageTime": {
+    "One": "Время"
+  },
+  "CommandUsageTotal": {
+    "One": "Всего"
+  },
+  "CommandUsageHighest": {
+    "One": "Максимум"
+  },
+  "CommandUsageAvg": {
+    "One": "Среднее"
+  },
+  "CommandUsageSpeed": {
+    "One": "Скорость"
   },
   "CommandBlocklistHelp": {
     "One": "Запрещает подключения через relay с этих IP."
@@ -2086,25 +2182,25 @@
     "One": "Удалить все записи из списка «{list}»?"
   },
   "CommandRelayServers": {
-    "One": "Серверы ретрансляции (RELAY_SERVERS)"
+    "One": "Серверы ретрансляции"
   },
   "CommandRelayServersHelp": {
     "One": "Адреса relay-серверов, сообщаемые ID-сервером."
   },
   "CommandMustLogin": {
-    "One": "Обязательный вход (MUST_LOGIN)"
+    "One": "Обязательный вход"
   },
   "CommandMustLoginHelp": {
     "One": "Требовать вход в учётную запись перед подключением."
   },
   "CommandAlwaysRelay": {
-    "One": "Всегда через relay (ALWAYS_USE_RELAY)"
+    "One": "Всегда через relay"
   },
   "CommandAlwaysRelayHelp": {
     "One": "Использовать ретрансляцию вместо прямого подключения."
   },
   "ProfileSettings": {
-    "One": "Мой профиль"
+    "One": "Настройки профиля"
   },
   "ProfileDetails": {
     "One": "Учётная запись"
@@ -2810,5 +2906,617 @@
   },
   "MetricsDBMaxLifetimeClosed": {
     "One": "Закрыто по времени жизни"
+  },
+  "ServerCommands": {
+    "One": "Команды сервера"
+  },
+  "UserGroups": {
+    "One": "Группы пользователей"
+  },
+  "AddressBookCollections": {
+    "One": "Коллекции"
+  },
+  "SSOProviders": {
+    "One": "Провайдеры SSO"
+  },
+  "APITokens": {
+    "One": "API-токены"
+  },
+  "OauthProviders": {
+    "One": "Провайдеры OAuth"
+  },
+  "UserTokens": {
+    "One": "Токены пользователей"
+  },
+  "LoginLogs": {
+    "One": "Журналы входов"
+  },
+  "ConnectionLogs": {
+    "One": "Журналы подключений"
+  },
+  "FileTransferLogs": {
+    "One": "Журналы передачи файлов"
+  },
+  "ShareRecords": {
+    "One": "Записи обмена"
+  },
+  "CustomClient": {
+    "One": "Пользовательский клиент"
+  },
+  "CustomClientBuilds": {
+    "One": "Сборки"
+  },
+  "ServerConfig": {
+    "One": "Настройки сервера"
+  },
+  "MyAddressBooks": {
+    "One": "Мои адресные книги"
+  },
+  "MyAddressBookCollection": {
+    "One": "Мои коллекции"
+  },
+  "MyShareRecords": {
+    "One": "Мои записи обмена"
+  },
+  "MyLoginLogs": {
+    "One": "Мои журналы входов"
+  },
+  "TotalPeers": {
+    "One": "Всего устройств"
+  },
+  "OnlinePeers": {
+    "One": "Устройства онлайн"
+  },
+  "ViewAll": {
+    "One": "Показать все"
+  },
+  "NoData": {
+    "One": "Нет недавней активности"
+  },
+  "ExeName": {
+    "One": "Имя EXE"
+  },
+  "DisableInstallation": {
+    "One": "Отключить установку"
+  },
+  "DisableSettings": {
+    "One": "Отключить настройки"
+  },
+  "Nightly": {
+    "One": "nightly (последняя)"
+  },
+  "Pending": {
+    "One": "Ожидание"
+  },
+  "Building": {
+    "One": "Сборка"
+  },
+  "Done": {
+    "One": "Готово"
+  },
+  "OauthLogin": {
+    "One": "Вход через OAuth"
+  },
+  "OauthBind": {
+    "One": "Привязка OAuth"
+  },
+  "DangerZone": {
+    "One": "Опасная зона"
+  },
+  "DangerousActions": {
+    "One": "Опасные действия"
+  },
+  "FilterActive": {
+    "One": "фильтр активен"
+  },
+  "FiltersActive": {
+    "One": "фильтры активны"
+  },
+  "ShowFilters": {
+    "One": "Показать фильтры"
+  },
+  "HideFilters": {
+    "One": "Скрыть фильтры"
+  },
+  "ClearFilters": {
+    "One": "Очистить фильтры"
+  },
+  "ID": {
+    "One": "ID"
+  },
+  "Op": {
+    "One": "Провайдер"
+  },
+  "Bind": {
+    "One": "Привязать"
+  },
+  "X": {
+    "One": "X"
+  },
+  "or login in with": {
+    "One": "или войдите через"
+  },
+  "AddressBookCollection": {
+    "One": "Коллекция адресной книги"
+  },
+  "For OIDC login without a password, enter any 4-20 letters": {
+    "One": "Для входа через OIDC без пароля введите произвольные 4–20 символов."
+  },
+  "DashboardHome": {
+    "One": "Панель управления"
+  },
+  "AdminDevices": {
+    "One": "Устройства"
+  },
+  "AdminUsers": {
+    "One": "Пользователи"
+  },
+  "UserList": {
+    "One": "Пользователи"
+  },
+  "AdminGroups": {
+    "One": "Группы"
+  },
+  "UserGroup": {
+    "One": "Группы"
+  },
+  "AdminAddressBook": {
+    "One": "Адресная книга"
+  },
+  "UserAddressBookName": {
+    "One": "Коллекции"
+  },
+  "UserTag": {
+    "One": "Теги"
+  },
+  "AdminSecurity": {
+    "One": "Безопасность"
+  },
+  "AdminMonitoring": {
+    "One": "Мониторинг"
+  },
+  "AuditConn": {
+    "One": "История подключений"
+  },
+  "AuditFile": {
+    "One": "История передачи файлов"
+  },
+  "AdminCustomClient": {
+    "One": "Конструктор клиента"
+  },
+  "AdminServer": {
+    "One": "Сервер"
+  },
+  "MyInfo": {
+    "One": "Учётная запись"
+  },
+  "MyAddressBookList": {
+    "One": "Мои контакты"
+  },
+  "MyTagList": {
+    "One": "Мои теги"
+  },
+  "MyShareRecordList": {
+    "One": "Мои общие сеансы"
+  },
+  "MyLoginLog": {
+    "One": "История моих входов"
+  },
+  "ProductSettingsHelp": {
+    "One": "Управление функциями сервера. Параметры развёртывания остаются на хосте."
+  },
+  "ProductPublicKeyHelp": {
+    "One": "Используйте этот ключ при настройке клиентов RustDesk."
+  },
+  "ProductGeneral": {
+    "One": "Общие"
+  },
+  "ProductGeneralHelp": {
+    "One": "Оформление панели и доступные функции."
+  },
+  "ProductTitleHelp": {
+    "One": "Название, отображаемое в панели управления."
+  },
+  "ProductWebClientHelp": {
+    "One": "Разрешить удалённое управление через браузер."
+  },
+  "ProductConnection": {
+    "One": "Подключение клиентов"
+  },
+  "ProductConnectionHelp": {
+    "One": "Адреса подключения и режим работы веб-клиента. Список relay — в управлении ID-сервером."
+  },
+  "ProductIdEndpoint": {
+    "One": "Адрес ID-сервера"
+  },
+  "ProductIdHelp": {
+    "One": "Хост или хост:порт для клиентов."
+  },
+  "ProductRelayEndpoint": {
+    "One": "Адрес relay для клиентов"
+  },
+  "ProductRelayHelp": {
+    "One": "Адрес, передаваемый API. Список relay управляется в отдельном разделе."
+  },
+  "ProductApiEndpoint": {
+    "One": "Адрес API"
+  },
+  "ProductApiHelp": {
+    "One": "HTTP(S)-адрес сервиса учётных записей."
+  },
+  "ProductWebsocketMode": {
+    "One": "Режим подключения браузера"
+  },
+  "ProductGatewayHelp": {
+    "One": "Использовать адрес панели и её HTTP/HTTPS-транспорт для WebSocket."
+  },
+  "ProductDirectWebsocket": {
+    "One": "Прямой адрес WebSocket"
+  },
+  "ProductDirectWebsocketHelp": {
+    "One": "Для прямого режима нужны отдельно доступные WS/WSS endpoints."
+  },
+  "ProductTrustedProxies": {
+    "One": "Доверенные reverse proxy"
+  },
+  "ProductTrustedProxiesHelp": {
+    "One": "IP или CIDR прокси через запятую. Пустое значение запрещает доверие forwarded-заголовкам IP."
+  },
+  "ProductSecurity": {
+    "One": "Безопасность учётных записей"
+  },
+  "ProductSecurityHelp": {
+    "One": "Регистрация, аутентификация администраторов и защита входа."
+  },
+  "ProductRegistration": {
+    "One": "Разрешить самостоятельную регистрацию"
+  },
+  "ProductRegistrationHelp": {
+    "One": "Разрешить пользователям создавать учётные записи самостоятельно."
+  },
+  "ProductAdminMFA": {
+    "One": "Обязательная 2FA администраторов"
+  },
+  "ProductAdminMFAHelp": {
+    "One": "Администраторы должны настроить второй фактор. Требуются HTTPS и ключ шифрования."
+  },
+  "ProductCaptcha": {
+    "One": "Порог CAPTCHA"
+  },
+  "ProductCaptchaHelp": {
+    "One": "Число неудачных попыток до CAPTCHA; −1 отключает, 0 требует всегда."
+  },
+  "ProductBan": {
+    "One": "Порог блокировки входа"
+  },
+  "ProductBanHelp": {
+    "One": "Число неудачных попыток до блокировки IP; 0 отключает блокировку."
+  },
+  "ProductSessionMinutes": {
+    "One": "Время жизни сессии (минуты)"
+  },
+  "ProductSessionHelp": {
+    "One": "Время жизни новых или обновляемых API-сессий."
+  },
+  "ProductIntegrations": {
+    "One": "Внешние сервисы"
+  },
+  "ProductIntegrationsHelp": {
+    "One": "Исходящие подключения OAuth/OIDC."
+  },
+  "ProductOutgoingProxy": {
+    "One": "Использовать исходящий прокси"
+  },
+  "ProductOutgoingProxyHelp": {
+    "One": "Направлять подключения OAuth/OIDC через прокси."
+  },
+  "ProductProxyAddress": {
+    "One": "Адрес прокси"
+  },
+  "ProductProxyAddressHelp": {
+    "One": "HTTP(S) или SOCKS5 URL без учётных данных. Прокси с авторизацией задаётся при развёртывании."
+  },
+  "ProductBuilder": {
+    "One": "Конструктор клиентов"
+  },
+  "ProductBuilderHelp": {
+    "One": "Публичные адреса для предварительного заполнения настроек собираемых клиентов."
+  },
+  "ProductPublicId": {
+    "One": "Публичный ID-сервер"
+  },
+  "ProductPublicRelay": {
+    "One": "Публичный relay-сервер"
+  },
+  "ProductPublicApi": {
+    "One": "Публичный API-сервер"
+  },
+  "ProductOptionalAddress": {
+    "One": "Пустое значение использует основной адрес."
+  },
+  "ProductPublicApiHelp": {
+    "One": "Публичный HTTP(S)-адрес для сборки и загрузки ресурсов GitHub runner."
+  },
+  "ProductSourceOverride": {
+    "One": "Сохранено в настройках сервера"
+  },
+  "ProductSourceEnv": {
+    "One": "Задано при развёртывании"
+  },
+  "ProductSourceDefault": {
+    "One": "Значение конфигурации по умолчанию"
+  },
+  "ProductSourceLocked": {
+    "One": "Управляется развёртыванием"
+  },
+  "ProductRedacted": {
+    "One": "Значение развёртывания (скрыто)"
+  },
+  "ProductChanges": {
+    "One": "Применение настроек"
+  },
+  "ProductChangesHelp": {
+    "One": "Сохраните изменённые параметры, затем примените их вместе."
+  },
+  "ProductPending": {
+    "One": "Сохранённые изменения требуют перезапуска API."
+  },
+  "ProductNoPending": {
+    "One": "Нет сохранённых изменений, ожидающих применения."
+  },
+  "ProductPendingField": {
+    "One": "Ожидает применения"
+  },
+  "ProductApply": {
+    "One": "Применить и перезапустить API"
+  },
+  "ProductApplyConfirm": {
+    "One": "API кратковременно отключится. ID и relay продолжат работать; браузерные сеансы могут прерваться. Продолжить?"
+  },
+  "ProductExternalRestart": {
+    "One": "Для применения перезапустите API средствами развёртывания."
+  },
+  "ProductUnsaved": {
+    "One": "Сохраните или отмените несохранённые поля перед применением."
+  },
+  "ProductDiscardDrafts": {
+    "One": "Отменить несохранённые изменения"
+  },
+  "ProductDiscardConfirm": {
+    "One": "Отменить несохранённые изменения? Сохранённые настройки останутся."
+  },
+  "ProductResetConfirm": {
+    "One": "Удалить переопределение и использовать значение развёртывания после перезапуска?"
+  },
+  "ProductSaved": {
+    "One": "Сохранено. Примените изменения, когда будете готовы."
+  },
+  "ProductSaveFailed": {
+    "One": "Не удалось сохранить или обновить состояние. Обновите страницу для проверки."
+  },
+  "ProductApplyFailed": {
+    "One": "Не удалось запросить перезапуск API. Проверьте конфигурацию и повторный вход."
+  },
+  "ProductApplied": {
+    "One": "API перезапущен, сохранённые настройки действуют."
+  },
+  "ProductApplyIncomplete": {
+    "One": "API перезапущен, но часть настроек ещё ожидает применения. Проверьте их."
+  },
+  "ProductApplyUnknown": {
+    "One": "Не удалось подтвердить новую конфигурацию. Переподключитесь и обновите данные."
+  },
+  "ProductReauth": {
+    "One": "Для изменения и применения настроек необходим повторный полный вход."
+  },
+  "ProductSignInAgain": {
+    "One": "Войти заново"
+  },
+  "ProductDiagnostics": {
+    "One": "Состояние подключения"
+  },
+  "ProductDiagnosticsHelp": {
+    "One": "Текущее развёртывание и транспорт браузера, отдельно от ожидающих изменений."
+  },
+  "ProductHttpsMode": {
+    "One": "Конфигурация HTTPS"
+  },
+  "ProductStandalone": {
+    "One": "Встроенный HTTPS / ACME"
+  },
+  "ProductExternalMode": {
+    "One": "Внешний TLS или HTTP"
+  },
+  "ProductConfiguredDomain": {
+    "One": "Домен standalone"
+  },
+  "ProductBrowserTransport": {
+    "One": "Транспорт браузера"
+  },
+  "ProductGateway": {
+    "One": "Единый шлюз"
+  },
+  "ProductDirect": {
+    "One": "Прямой WebSocket"
+  },
+  "ProductDiagnosticsLimit": {
+    "One": "Standalone-проверка показывает DNS из контейнера и локальный TLS, а не доступность извне. Сертификат внешнего прокси управляется вне DeskForge."
+  },
+  "ProductCheckGateway": {
+    "One": "Проверить WebSocket gateway"
+  },
+  "ProductGatewayReachable": {
+    "One": "Оба WebSocket-соединения из браузера установлены."
+  },
+  "ProductGatewayUnreachable": {
+    "One": "Не удалось установить хотя бы одно WebSocket-соединение."
+  },
+  "ProductCurrentValue": {
+    "One": "Действующее значение: {value}"
+  },
+  "ProductEnabled": {
+    "One": "Включено"
+  },
+  "ProductDisabled": {
+    "One": "Выключено"
+  },
+  "ProductCheckTLS": {
+    "One": "Проверить DNS и сертификат"
+  },
+  "ProductCheckFailed": {
+    "One": "Не удалось выполнить проверку подключения."
+  },
+  "ProductDNSStatus": {
+    "One": "DNS из контейнера"
+  },
+  "ProductDNSResolved": {
+    "One": "Разрешается"
+  },
+  "ProductDNSUnavailable": {
+    "One": "Не разрешается или недоступен"
+  },
+  "ProductCertificateStatus": {
+    "One": "Сертификат локального HTTPS"
+  },
+  "ProductCertificateVerified": {
+    "One": "Проверен для настроенного домена"
+  },
+  "ProductCertificateUnavailable": {
+    "One": "Не удалось проверить сертификат"
+  },
+  "ProductCertificateExpiry": {
+    "One": "Действует до: {value}"
+  },
+  "ProductLDAP": {
+    "One": "Каталог LDAP"
+  },
+  "ProductLDAPHelp": {
+    "One": "Настройте подключение и группы. Включайте только после настройки LDAPS с проверкой сертификата. Параметры хоста остаются резервными."
+  },
+  "ProductLDAPEnable": {
+    "One": "Включить LDAP"
+  },
+  "ProductLDAPEnableHelp": {
+    "One": "Использовать аутентификацию каталога. Локальные учётные записи с паролем сохраняют свою идентичность."
+  },
+  "ProductLDAPURL": {
+    "One": "Адрес каталога"
+  },
+  "ProductLDAPURLHelp": {
+    "One": "ldaps://hostname:636; CA и проверка сертификата задаются на хосте."
+  },
+  "ProductLDAPBase": {
+    "One": "Базовый DN"
+  },
+  "ProductLDAPBaseHelp": {
+    "One": "База поиска каталога, например dc=example,dc=org."
+  },
+  "ProductLDAPBind": {
+    "One": "Учётная запись bind"
+  },
+  "ProductLDAPBindHelp": {
+    "One": "DN или UPN сервисной учётной записи. Пусто для анонимного bind, если он поддерживается."
+  },
+  "ProductLDAPPassword": {
+    "One": "Пароль bind"
+  },
+  "ProductLDAPPasswordHelp": {
+    "One": "Хранится зашифрованным и не возвращается. Пустое поле оставляет текущий пароль."
+  },
+  "ProductLDAPUserBase": {
+    "One": "DN поиска пользователей"
+  },
+  "ProductLDAPUserBaseHelp": {
+    "One": "Пустое значение использует базовый DN каталога."
+  },
+  "ProductLDAPAllow": {
+    "One": "DN разрешённой группы"
+  },
+  "ProductLDAPAllowHelp": {
+    "One": "Ограничить вход участниками группы; администраторы исключены из ограничения."
+  },
+  "ProductLDAPAdmin": {
+    "One": "DN группы администраторов"
+  },
+  "ProductLDAPAdminHelp": {
+    "One": "Участники получают роль администратора при сопоставлении. Пусто отключает назначение роли через LDAP."
+  },
+  "ProductLDAPSync": {
+    "One": "Синхронизировать существующих пользователей LDAP"
+  },
+  "ProductLDAPSyncHelp": {
+    "One": "Обновлять данные и роль сопоставленной учётной записи при входе."
+  },
+  "ProductLDAPMapping": {
+    "One": "Атрибуты пользователей LDAP"
+  },
+  "ProductLDAPMappingHelp": {
+    "One": "Схема каталога и фильтр поиска пользователей."
+  },
+  "ProductLDAPFilter": {
+    "One": "Фильтр поиска пользователей"
+  },
+  "ProductLDAPFilterHelp": {
+    "One": "LDAP-фильтр, например (objectClass=person)."
+  },
+  "ProductLDAPUsername": {
+    "One": "Атрибут имени пользователя"
+  },
+  "ProductLDAPEmail": {
+    "One": "Атрибут email"
+  },
+  "ProductLDAPFirstName": {
+    "One": "Атрибут имени"
+  },
+  "ProductLDAPLastName": {
+    "One": "Атрибут фамилии"
+  },
+  "ProductLDAPAttributeHelp": {
+    "One": "Имя атрибута каталога; пусто использует встроенное сопоставление."
+  },
+  "ProductLDAPEnabledAttr": {
+    "One": "Атрибут состояния учётной записи"
+  },
+  "ProductLDAPEnabledAttrHelp": {
+    "One": "Для Active Directory используйте userAccountControl."
+  },
+  "ProductLDAPEnabledValue": {
+    "One": "Значение активной учётной записи"
+  },
+  "ProductLDAPEnabledValueHelp": {
+    "One": "Ожидаемое значение атрибута; для AD любое непустое значение включает проверку флага учётной записи."
+  },
+  "ProductSecretConfigured": {
+    "One": "Пароль настроен"
+  },
+  "ProductSecretNotConfigured": {
+    "One": "Пароль не настроен"
+  },
+  "ProductSecretReplacement": {
+    "One": "Введите новый пароль"
+  },
+  "ProductSecretClear": {
+    "One": "Очистить пароль"
+  },
+  "ProductSecretClearConfirm": {
+    "One": "Сохранить явно пустой пароль? Это не сброс к значению развёртывания."
+  },
+  "ProductBuilderRelayHelp": {
+    "One": "Пустое значение использует единственный настроенный relay. Для нескольких relay укажите публичный адрес для собираемых клиентов."
+  },
+  "CommandRelayConfigLocked": {
+    "One": "Список relay управляется конфигурацией standalone."
+  },
+  "CommandRelayConfigUnavailable": {
+    "One": "Настроенный список недоступен. Редактирование отключено, чтобы не заменить его списком после проверки доступности."
+  },
+  "CommandRelayConfigUnconfirmed": {
+    "One": "Команда отправлена, но действующая конфигурация не подтверждена. Обновите список перед повтором."
+  },
+  "ServerLicense": {
+    "One": "Лицензия"
+  },
+  "ServerMetrics": {
+    "One": "Метрики"
   }
 }

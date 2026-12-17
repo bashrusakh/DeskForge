@@ -1,9 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings } from '../src/views/peer/columnSettings.mjs'
+import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings } from '../src/views/peer/columnSettings.mjs'
 
 const defaults = [{ name: 'id', visible: true, label: 'Id' }, { name: 'alias', visible: true, label: 'Alias' }]
+
+test('new device defaults show seven columns and keep the rest available in settings', () => {
+  assert.deepEqual(defaultPeerColumnSettings.filter(c => c.visible).map(c => c.name), ['id', 'hostname', 'os', 'username', 'last_online_time'])
+  assert.deepEqual(defaultPeerColumnSettings.filter(c => !c.visible).map(c => c.name), ['cpu', 'memory', 'last_online_ip', 'group_id', 'uuid', 'version', 'alias', 'created_at', 'updated_at'])
+  assert.deepEqual(readColumnSettings(() => null, defaultPeerColumnSettings), cloneColumnSettings(defaultPeerColumnSettings))
+})
+
+test('saved preferences keep order and visibility and receive newly known columns', () => {
+  const stored = JSON.stringify([{ name: 'alias', visible: true, label: 'untrusted' }, { name: 'id', visible: false }])
+  const result = readColumnSettings(() => stored, defaultPeerColumnSettings)
+  const byName = name => defaultPeerColumnSettings.find(column => column.name === name)
+  assert.deepEqual(result.slice(0, 2), [{ ...byName('alias'), visible: true }, { ...byName('id'), visible: false }])
+  assert.equal(result.length, defaultPeerColumnSettings.length)
+  assert.ok(result.slice(2).every(column => defaultPeerColumnSettings.find(d => d.name === column.name)?.visible === column.visible))
+})
 
 test('cancel discards independent visibility and ordering changes; save commits a copy', () => {
   const committed = cloneColumnSettings(defaults)

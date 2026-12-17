@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"log/slog"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -17,6 +17,10 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
+
+// lastServiceLogBuf is the log buffer of the engine built by the last
+// featureTestEngine call, so tests without direct access can inspect it.
+var lastServiceLogBuf *strings.Builder
 
 func featureTestEngine(t *testing.T, guard gin.HandlerFunc, handlerCalled *bool) *gin.Engine {
 	t.Helper()
@@ -45,8 +49,8 @@ func featureTestEngine(t *testing.T, guard gin.HandlerFunc, handlerCalled *bool)
 	})
 
 	logBuf := &strings.Builder{}
-	logger := logrus.New()
-	logger.SetOutput(logBuf)
+	lastServiceLogBuf = logBuf
+	logger := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	service.DB = db
 	service.Config = &config.Config{}
 	service.Logger = logger
@@ -100,8 +104,8 @@ func TestRequireFeatureRejectsWithDistinctEnvelope(t *testing.T) {
 		t.Fatal("handler ran for a rejected feature")
 	}
 	// Five denials inside the throttle window log at most once.
-	if lines := strings.Count(strings.TrimSpace(serviceLog(t)), "\n") + 1; lines > 1 {
-		t.Fatalf("denial log was not throttled: %q", serviceLog(t))
+	if lines := strings.Count(strings.TrimSpace(serviceLog()), "\n") + 1; lines > 1 {
+		t.Fatalf("denial log was not throttled: %q", serviceLog())
 	}
 }
 
@@ -138,15 +142,9 @@ func TestRequireFeatureNativeKeepsNativeErrorShape(t *testing.T) {
 }
 
 // serviceLog returns the captured log output of the current test engine.
-func serviceLog(t *testing.T) string {
-	t.Helper()
-	logger := global.Logger
-	if logger == nil {
+func serviceLog() string {
+	if lastServiceLogBuf == nil {
 		return ""
 	}
-	out, ok := logger.Out.(*strings.Builder)
-	if !ok {
-		return ""
-	}
-	return out.String()
+	return lastServiceLogBuf.String()
 }

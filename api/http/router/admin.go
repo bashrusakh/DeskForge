@@ -2,10 +2,6 @@ package router
 
 import (
 	"github.com/gin-gonic/gin"
-	swaggerFiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
-	_ "rustdesk-server/api/docs/admin"
-	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/admin"
 	"rustdesk-server/api/http/controller/admin/my"
 	"rustdesk-server/api/http/middleware"
@@ -14,13 +10,6 @@ import (
 )
 
 func Init(g *gin.Engine) {
-
-	//swagger
-	//g.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
-	if global.Config.App.ShowSwagger == 1 {
-		g.GET("/admin/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("admin")))
-	}
-
 	adg := g.Group("/api/admin")
 	adg.Use(middleware.RateLimit(utils.RateClassPublic))
 	LoginBind(adg)
@@ -48,12 +37,6 @@ func Init(g *gin.Engine) {
 	AddressBookCollectionRuleBind(adg)
 	UserTokenBind(adg)
 
-	//deprecated by ConfigBind
-	//rs := &admin.Rustdesk{}
-	//adg.GET("/server-config", rs.ServerConfig)
-	//adg.GET("/app-config", rs.AppConfig)
-	//deprecated end
-
 	ShareRecordBind(adg)
 	MyBind(adg)
 
@@ -73,8 +56,6 @@ func Init(g *gin.Engine) {
 	g.GET("/api/admin/custom_build/public/download/:key",
 		middleware.RateLimit(utils.RateClassPublic),
 		middleware.RateLimit(utils.RateClassSensitive), cbCont.DownloadByKey)
-
-	//g.StaticFS("/upload", http.Dir(global.Config.Gin.ResourcesPath+"/upload"))
 }
 
 func RustdeskCmdBind(adg *gin.RouterGroup) {
@@ -125,8 +106,6 @@ func FileBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/file")
 	{
 		cont := &admin.File{}
-		aR.GET("/oss_token", cont.OssToken)
-		aR.POST("/notify", cont.Notify)
 		aR.POST("/upload", middleware.RateLimit(utils.RateClassSensitive), cont.Upload)
 	}
 }
@@ -147,7 +126,6 @@ func UserBind(rg *gin.RouterGroup) {
 		aR.POST("/changeCurPwd", cont.ChangeCurPwd)
 		aR.POST("/updateCurrent", cont.UpdateCurrent)
 		aR.POST("/myOauth", cont.MyOauth)
-		//aR.GET("/myPeer", cont.MyPeer)
 	}
 	// Directory administration is the multi-user feature.
 	aRP := rg.Group("/user").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureMultiUser))
@@ -210,7 +188,6 @@ func AddressBookBind(rg *gin.RouterGroup) {
 
 		arp := aR.Use(adminGuard()...)
 		arp.GET("/list", cont.List)
-		//arp.GET("/detail/:id", cont.Detail)
 		arp.POST("/create", cont.Create)
 		arp.POST("/update", cont.Update)
 		arp.POST("/delete", cont.Delete)
@@ -341,23 +318,15 @@ func ConfigBind(rg *gin.RouterGroup) {
 
 	aR.Use(adminGuard()...)
 	aR.GET("/all", rs.AllConfig)
+	aR.GET("/product_settings", middleware.NoCache(), rs.ProductSettings)
+	aR.GET("/connection_diagnostics", middleware.NoCache(), rs.ConnectionDiagnostics)
+	aR.POST("/product_settings/save", middleware.NoCache(), rs.SaveProductSetting)
+	aR.POST("/product_settings/reset", middleware.NoCache(), rs.ResetProductSetting)
+	aR.POST("/product_settings/apply", middleware.NoCache(), rs.ApplyProductSettings)
 	// Server-side interface enumeration for the Custom Builder address prefill
 	// (issue #82). Admin-only: reports the server's own interface addresses.
 	aR.GET("/server_addresses", rs.ServerAddresses)
 }
-
-/*
-func FileBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/file")
-	{
-		cont := &admin.File{}
-		aR.POST("/notify", cont.Notify)
-		aR.OPTIONS("/oss_token", nil)
-		aR.OPTIONS("/upload", nil)
-		aR.GET("/oss_token", cont.OssToken)
-		aR.POST("/upload", cont.Upload)
-	}
-}*/
 
 func MyBind(rg *gin.RouterGroup) {
 	{

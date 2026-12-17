@@ -10,6 +10,10 @@ export const METADATA_PATHS = [
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "AGENTS.md",
+  "rules/**/*.md",
+  "api/README.md",
+  "admin-ui/README.md",
+  "web-client-ui/README.md",
   "docs/**/*.md",
   "github-build/**/*.md",
   "LICENSE",
@@ -69,6 +73,14 @@ export function classify(paths, forceFull = false) {
     if (path === "renovate.json") { enable("validate_config"); continue; }
     if (isMetadata(path)) continue;
     if (path.startsWith(".github/")) { full(); enable("validate_config"); continue; }
+    // Toolchain updates exercise all source suites and both native images.
+    if (["go.mod", "go.work", ".node-version", "rust-toolchain.toml"].includes(path)) {
+      full(); continue;
+    }
+    // Shared npm dependencies can select architecture-specific native build tools.
+    if (/^api\/resources\/web\/js\/(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|\.npmrc|\.yarnrc(?:\.yml)?)$/.test(path)) {
+      enable("go", "ui", "amd64", "arm64"); continue;
+    }
     // A Go test file is not part of the production Go binary or runtime resources.
     if (/^api\/.+_test\.go$/.test(path) && !path.startsWith("api/resources/")) {
       enable("go"); continue;
@@ -79,15 +91,15 @@ export function classify(paths, forceFull = false) {
     }
     // The language suites do not consume each other's source. Cross-component
     // runtime compatibility is exercised by the native Docker/browser checks.
-    if (path.startsWith("api/") || /^(go\.mod|go\.work|go\.work\.sum)$/.test(path)) {
+    if (path.startsWith("api/")) {
       enable("go", "ui", "amd64", "arm64"); continue;
     }
-    if (path.startsWith("server/") || path.startsWith("libs/") || path === "rust-toolchain.toml") {
+    if (path.startsWith("server/") || path.startsWith("libs/")) {
       enable("rust", "amd64", "arm64"); continue;
     }
     if (path.startsWith("admin-ui/tests/")) { enable("ui"); continue; }
     if (path.startsWith("admin-ui/src/")) { enable("ui", "amd64"); continue; }
-    if (path.startsWith("admin-ui/") || path === ".node-version") {
+    if (path.startsWith("admin-ui/")) {
       // npm dependencies/config can select architecture-specific native build tools.
       enable("ui", "amd64", "arm64"); continue;
     }

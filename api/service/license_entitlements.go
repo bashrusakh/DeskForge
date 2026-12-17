@@ -300,7 +300,7 @@ func warnLicenseQuotaUnset(name string) {
 		return
 	}
 	if Logger != nil {
-		Logger.Warnf("license quota %q is not set: no limit is enforced", name)
+		Logger.Warn("license quota is not set: no limit is enforced", "quota", name)
 	}
 }
 

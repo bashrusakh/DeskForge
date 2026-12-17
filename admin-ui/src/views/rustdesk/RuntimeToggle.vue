@@ -1,35 +1,41 @@
 <template>
-  <el-card class="simple-card" shadow="never">
-    <template #header>
-      <div class="card-header"><span>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</span></div>
-    </template>
+  <section class="command-panel">
+    <div class="card-header">
+      <h2 class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</h2>
+      <details class="command-details"><summary :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">{{ name }}</span></details>
+    </div>
     <p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p>
-    <el-form @submit.prevent="save">
+    <el-form class="command-toggle-form" :aria-busy="state.loading || state.saving" @submit.prevent="save">
       <el-form-item>
-        <span v-if="state.loading" role="status">{{ T('DashboardLoading') }}</span>
+        <span v-if="state.loading && state.option === null" role="status">{{ T('DashboardLoading') }}</span>
         <span v-else-if="state.option === null" role="status">{{ T('DashboardUnknown') }}</span>
-        <el-switch v-else v-model="state.option" :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay')"
-                   active-value="Y" inactive-value="N" :disabled="!canSend || state.saving"/>
+        <span v-else class="setting-state">{{ T(state.option === 'Y' ? 'ProductEnabled' : 'ProductDisabled') }}</span>
+        <el-switch v-if="state.option !== null" v-model="state.option" :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay')"
+                   active-value="Y" inactive-value="N" :disabled="!canSend || state.loading || state.saving"/>
+      </el-form-item>
+      <el-form-item v-if="state.option !== null && state.confirmed !== null && state.option !== state.confirmed">
+        <span role="status">{{ T('ProductDraftField') }} · {{ T('ProductCurrentValue', { value: T(state.confirmed === 'Y' ? 'ProductEnabled' : 'ProductDisabled') }) }}</span>
       </el-form-item>
       <el-form-item v-if="state.error">
         <span role="alert">{{ T('OperationFailed') }}</span>
       </el-form-item>
       <el-form-item>
-        <el-button :loading="state.loading" :disabled="!canSend || state.saving" @click="controller.refresh">{{ T('Refresh') }}</el-button>
-        <el-button :loading="state.saving" :disabled="!canSend || state.loading || state.option === null || state.option === state.confirmed"
+        <el-button ref="refreshButton" icon="ElIconRefresh" :loading="state.loading" :disabled="!canSend || state.saving" @click="refresh">{{ T('Refresh') }}</el-button>
+        <el-button ref="saveButton" icon="ElIconCheck" :loading="state.saving" :disabled="!canSend || state.loading || state.option === null || state.option === state.confirmed"
                    type="primary" @click="save">{{ T('Save') }}</el-button>
       </el-form-item>
     </el-form>
-  </el-card>
+  </section>
 </template>
 
 <script setup>
-  import { reactive, watch } from 'vue'
+  import { nextTick, reactive, ref, watch } from 'vue'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { sendCmd } from '@/api/rustdesk'
   import { ID_TARGET } from './options'
   import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.mjs'
+  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 
   const props = defineProps({
     canSend: Boolean,
@@ -37,9 +43,36 @@
     name: { type: String, required: true },
   })
   const state = reactive(runtimeToggleState())
-  const controller = createRuntimeToggle(state, sendCmd, props.command, props.name, ID_TARGET)
+  const controller = createRuntimeToggle(state, payload => sendCmd(payload, { skipErrorMessage: true }), props.command, props.name, ID_TARGET)
+  const refreshButton = ref(null)
+  const saveButton = ref(null)
+  const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null
+  const switchInput = () => panel()?.querySelector('.el-switch__input') || null
   watch(() => props.canSend, controller.setAvailable, { immediate: true })
-  const save = async () => {
-    if (await controller.save()) ElMessage.success(T('OperationSuccess'))
+  const refresh = async (event) => {
+    const initiatedWithFocus = triggeredWithFocus(event)
+    const focused = document.activeElement
+    const run = controller.refresh()
+    if (!initiatedWithFocus) return run
+    await nextTick()
+    if (state.loading) keepFocusIn(panel())
+    await run
+    await nextTick()
+    restoreFocusWhenLost(panel(), [focused, refreshButton.value, switchInput()])
+  }
+  const save = async (event) => {
+    const initiatedWithFocus = triggeredWithFocus(event)
+    const focused = document.activeElement
+    const run = controller.save()
+    if (initiatedWithFocus) {
+      await nextTick()
+      if (state.saving) keepFocusIn(panel())
+    }
+    const saved = await run
+    if (saved) ElMessage.success(T('OperationSuccess'))
+    if (initiatedWithFocus) {
+      await nextTick()
+      restoreFocusWhenLost(panel(), [focused, switchInput(), refreshButton.value, saveButton.value])
+    }
   }
 </script>

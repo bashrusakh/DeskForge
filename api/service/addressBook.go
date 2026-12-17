@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 	"strings"
 )
 
@@ -53,89 +54,6 @@ func (s *AddressBookService) AddAddressBook(ab *model.AddressBook) error {
 	return s.Create(ab)
 }
 
-// UpdateAddressBook syncs one user's address book.
-//
-// The whole sync - read, quota count and write - is serialized by the quota
-// lock, and the quota is counted before the write transaction starts: counting
-// through the global pool after Begin would wait forever for the connection the
-// transaction itself holds on a one-connection deployment. Every entry that does
-// not exist yet is a new row, so an over-quota sync is rejected as a whole
-// instead of truncated.
-func (s *AddressBookService) UpdateAddressBook(abs []*model.AddressBook, userId uint) error {
-	return license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
-		var dbABs []*model.AddressBook
-		if err := DB.Where("user_id = ?", userId).Find(&dbABs).Error; err != nil {
-			return err
-		}
-		aBIds := make(map[string]*model.AddressBook)
-		for _, ab := range abs {
-			aBIds[ab.Id] = ab
-		}
-		dbABIds := make(map[string]*model.AddressBook)
-		for _, dbAb := range dbABs {
-			dbABIds[dbAb.Id] = dbAb
-		}
-		newEntries := 0
-		for id := range aBIds {
-			if _, ok := dbABIds[id]; !ok {
-				newEntries++
-			}
-		}
-		if newEntries > 0 {
-			if err := check(model.LicenseQuotaAddressBookEntries, uint64(newEntries)); err != nil {
-				return err
-			}
-		}
-		return DB.Transaction(func(tx *gorm.DB) error {
-			for id, ab := range aBIds {
-				dbAB, ok := dbABIds[id]
-				ab.UserId = userId
-				if !ok {
-					if ab.Platform == "" || ab.Username == "" || ab.Hostname == "" {
-						// Resolve the peer through the transaction: with one
-						// connection, using the global pool here would wait for
-						// the connection the transaction holds.
-						peer := &model.Peer{}
-						if err := tx.Where("id = ?", ab.Id).Limit(1).Find(peer).Error; err != nil {
-							return err
-						}
-						if peer.RowId != 0 {
-							ab.Platform = s.PlatformFromOs(peer.Os)
-							ab.Username = peer.Username
-							ab.Hostname = peer.Hostname
-						}
-					}
-					if err := tx.Create(ab).Error; err != nil {
-						return err
-					}
-				} else {
-					// Normal response DTOs intentionally omit stored credentials. When a
-					// client sends back such a typed address-book snapshot, preserve the
-					// existing values rather than clearing them because they were not
-					// user-authored in this update.
-					if ab.Password == "" {
-						ab.Password = dbAB.Password
-					}
-					if ab.Hash == "" {
-						ab.Hash = dbAB.Hash
-					}
-					if err := tx.Model(&model.AddressBook{}).Where("row_id = ?", dbAB.RowId).Updates(ab).Error; err != nil {
-						return err
-					}
-				}
-			}
-			for id, dbAB := range dbABIds {
-				if _, ok := aBIds[id]; !ok {
-					if err := tx.Delete(dbAB).Error; err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		})
-	})
-}
-
 func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
 	res, _ := s.ListChecked(page, pageSize, where)
 	return res
@@ -171,42 +89,118 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 // Create inserts one address-book entry under the address_book_entries quota.
 func (s *AddressBookService) Create(u *model.AddressBook) error {
 	return license().WithQuotas([]string{model.LicenseQuotaAddressBookEntries}, func() error {
-		return DB.Create(u).Error
+		stored, err := encryptedAddressBook(u)
+		if err != nil {
+			return err
+		}
+		if err := DB.Create(stored).Error; err != nil {
+			return errors.New("failed to create address book entry")
+		}
+		u.RowId = stored.RowId
+		u.TimeModel = stored.TimeModel
+		return nil
 	})
+}
+
+// encryptedAddressBook copies the write input; only ciphertext reaches GORM.
+// Read models retain their stored representation, and protocol responses
+// explicitly decrypt only the credential they are authorized to return.
+func encryptedAddressBook(u *model.AddressBook) (*model.AddressBook, error) {
+	if u == nil {
+		return nil, gorm.ErrInvalidData
+	}
+	stored := *u
+	var err error
+	stored.Password, err = utils.EncryptSecretValue(u.Password)
+	if err != nil {
+		return nil, err
+	}
+	stored.Hash, err = utils.EncryptSecretValue(u.Hash)
+	if err != nil {
+		return nil, err
+	}
+	return &stored, nil
 }
 func (s *AddressBookService) Delete(u *model.AddressBook) error {
 	return DB.Delete(u).Error
 }
 
-// Update
-func (s *AddressBookService) Update(u *model.AddressBook) error {
-	return DB.Model(u).Updates(u).Error
-}
-
 // UpdateByMap
 func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]interface{}) error {
-	return DB.Model(u).Updates(data).Error
+	if u == nil || u.RowId == 0 {
+		return gorm.ErrInvalidData
+	}
+	updates := make(map[string]interface{}, len(data))
+	for key, value := range data {
+		switch key {
+		case "password", "hash":
+			plain, ok := value.(string)
+			if !ok {
+				return gorm.ErrInvalidData
+			}
+			encrypted, err := utils.EncryptSecretValue(plain)
+			if err != nil {
+				return err
+			}
+			updates[key] = encrypted
+		case "alias", "tags":
+			updates[key] = value
+		default:
+			return gorm.ErrInvalidData
+		}
+	}
+	if err := DB.Model(u).Where("id = ? AND user_id = ? AND collection_id = ?", u.Id, u.UserId, u.CollectionId).Updates(updates).Error; err != nil {
+		return errors.New("failed to update address book entry")
+	}
+	return nil
 }
 
 // UpdateAll
 func (s *AddressBookService) UpdateAll(u *model.AddressBook) error {
-	if u == nil {
+	return s.updateAll(u, 0)
+}
+
+// UpdateOwned preserves the owner check at the locked write boundary.
+func (s *AddressBookService) UpdateOwned(u *model.AddressBook, owner uint) error {
+	if owner == 0 || u == nil || u.UserId != owner {
 		return gorm.ErrInvalidData
 	}
-	var existing model.AddressBook
-	if err := DB.Where("row_id = ?", u.RowId).First(&existing).Error; err != nil {
+	return s.updateAll(u, owner)
+}
+
+func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
+	if u == nil || u.RowId == 0 {
+		return gorm.ErrInvalidData
+	}
+	stored, err := encryptedAddressBook(u)
+	if err != nil {
 		return err
 	}
-	// Safe response DTOs omit credentials. Treat empty credential fields as
-	// "unchanged" at this typed write boundary so editing a redacted row does
-	// not destroy its stored password/hash.
-	if u.Password == "" {
-		u.Password = existing.Password
-	}
-	if u.Hash == "" {
-		u.Hash = existing.Hash
-	}
-	return DB.Model(u).Select("*").Omit("created_at").Updates(u).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var existing model.AddressBook
+		query := tx.Select("row_id", "id", "user_id", "collection_id").Clauses(clause.Locking{Strength: "UPDATE"})
+		if owner != 0 {
+			query = query.Where("user_id = ?", owner)
+		}
+		if err := query.First(&existing, "row_id = ?", u.RowId).Error; err != nil {
+			return errors.New("failed to find address book entry")
+		}
+		// Blank fields preserve credentials only within the original identity.
+		// Moving a contact or changing its device ID must not transfer a secret.
+		omit := []string{"created_at"}
+		if existing.Id == u.Id && existing.UserId == u.UserId && existing.CollectionId == u.CollectionId {
+			if u.Password == "" {
+				omit = append(omit, "password")
+			}
+			if u.Hash == "" {
+				omit = append(omit, "hash")
+			}
+		}
+		if err := tx.Model(stored).Select("*").Omit(omit...).Updates(stored).Error; err != nil {
+			return errors.New("failed to update address book entry")
+		}
+		return nil
+	})
 }
 
 // ShareByWebClient
@@ -214,14 +208,21 @@ func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 	if m == nil || !model.ValidShareDuration(m.Expire) {
 		return errors.New("invalid share duration")
 	}
-	m.ShareToken = uuid.New().String()
-	return DB.Create(m).Error
+	record := *m
+	record.ShareToken = uuid.New().String()
+	if err := (&ShareRecordService{}).Create(&record); err != nil {
+		return err
+	}
+	*m = record
+	return nil
 }
 
 // SharedPeer
 func (s *AddressBookService) SharedPeer(shareToken string) *model.ShareRecord {
 	m := &model.ShareRecord{}
-	DB.Where("share_token = ?", shareToken).First(m)
+	if err := DB.Where("share_token = ?", shareToken).First(m).Error; err != nil {
+		return nil
+	}
 	return m
 }
 
@@ -362,9 +363,6 @@ func (s *AddressBookService) RuleInfoById(u uint) *model.AddressBookCollectionRu
 	DB.Where("id = ?", u).First(p)
 	return p
 }
-func (s *AddressBookService) RulePersonalInfoByToIdAndCid(toid, cid uint) *model.AddressBookCollectionRule {
-	return s.RuleInfoByToIdAndCid(model.ShareAddressBookRuleTypePersonal, toid, cid)
-}
 func (s *AddressBookService) RuleInfoByToIdAndCid(t int, toid, cid uint) *model.AddressBookCollectionRule {
 	p := &model.AddressBookCollectionRule{}
 	DB.Where("type = ? and to_id = ? and collection_id = ?", t, toid, cid).First(p)
@@ -372,11 +370,6 @@ func (s *AddressBookService) RuleInfoByToIdAndCid(t int, toid, cid uint) *model.
 }
 func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) error {
 	return DB.Create(t).Error
-}
-
-func (s *AddressBookService) ListRules(page uint, size uint, f func(tx *gorm.DB)) *model.AddressBookCollectionRuleList {
-	res, _ := s.ListRulesChecked(page, size, f)
-	return res
 }
 
 func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {

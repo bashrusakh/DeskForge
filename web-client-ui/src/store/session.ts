@@ -2,11 +2,14 @@
 // the core Connection, workers, canvases and decoded frames stay outside
 // Pinia (frames go straight to the frame sink).
 import { defineStore } from 'pinia'
-import type { ConnectionReadyPayload, DecodePath, SessionEvent } from '@core/session-sink'
+import type { ConnectionReadyPayload, DecodePath, QualityStatus, SessionEvent } from '@core/session-sink'
 import type { PeerInfo } from '@core/message'
 import { persistLang, resolveLang, type Lang } from '../i18n/lang.ts'
 import { clearChallenge } from '../api/account-login.ts'
 import { clearCursors } from '../session/cursor-cache.ts'
+import { readLocalStorage, writeLocalStorage } from '../session/storage.ts'
+import { advertisedResolutions, reportedResolution, resolutionKey, supportsDisplayResolution } from '../session/display-resolution.ts'
+import type { DisplayMode, Size } from '../session/pointer.ts'
 
 export type SessionPhase = 'idle' | 'connecting' | 'password' | 'session' | 'error'
 
@@ -26,7 +29,7 @@ export interface MsgBoxInput {
 }
 
 export interface SessionCursor {
-  id: number
+  id: string
   x: number
   y: number
   version: number
@@ -85,8 +88,17 @@ export const useSessionStore = defineStore('session', {
     peerInfo: null as PeerInfo | null,
     displays: [] as PeerInfo['displays'],
     currentDisplay: 0,
+    // Local capture generation: changes on peer-confirmed stream boundaries,
+    // not frame dimensions. Two monitors may have identical resolutions.
+    captureGeneration: 0,
+    captureConfirmed: false,
+    presentedGeneration: -1,
     remoteWidth: 0,
     remoteHeight: 0,
+    remoteX: 0,
+    remoteY: 0,
+    cursorPositionKnown: false,
+    cursorPositionLocal: false,
     cursorEmbedded: false,
     permissions: defaultPermissions(),
     permissionsSeen: unseenPermissions(),
@@ -106,6 +118,15 @@ export const useSessionStore = defineStore('session', {
     msgboxQueue: [] as SessionMsgBox[],
     msgboxSeq: 0,
     decodePath: '' as DecodePath | '',
+    availableCodecs: ['vp9'] as string[],
+    qualityStatus: null as QualityStatus | null,
+    // Local display preference, independent of peer options and reconnects.
+    showQualityMonitor: false,
+    displayMode: (readLocalStorage('web-client-display-mode') === 'actual' ? 'actual' : 'fit') as DisplayMode,
+    viewerSize: { width: 0, height: 0 },
+    resolutionModes: [] as Size[],
+    resolutionRequest: null as (Size & { display: number }) | null,
+    unconfirmedResolution: null as (Size & { display: number }) | null,
     // Peer option mirror (password/tmppwd intentionally excluded) and global
     // localStorage option mirror.
     settings: {} as Record<string, any>,
@@ -115,13 +136,32 @@ export const useSessionStore = defineStore('session', {
     mfa: emptyMfa(),
     guest: null as GuestState | null,
     connectTab: 'remote' as ConnectTab,
-    cursor: { id: 0, x: 0, y: 0, version: 0 } as SessionCursor,
+    cursor: { id: '0', x: 0, y: 0, version: 0 } as SessionCursor,
     peersVersion: 0,
     // UI language, shared with the admin panel through localStorage 'lang'.
     lang: resolveLang() as Lang,
   }),
   getters: {
     inSession: (state) => state.phase === 'session',
+    captureReady: (state) => state.phase === 'session' && state.captureConfirmed &&
+      state.remoteWidth > 0 && state.remoteHeight > 0 &&
+      state.presentedGeneration === state.captureGeneration,
+    canSendDesktopInput(): boolean {
+      return this.captureReady && this.permissions.keyboard
+    },
+    resolutionUnconfirmed: (state) => state.unconfirmedResolution !== null,
+    remoteResolution(state): Size | undefined {
+      const display = state.displays[state.currentDisplay]
+      if (state.peerInfo?.platform === 'Mac OS') {
+        // Only a topology report carries the scale; SwitchDisplay alone
+        // cannot confirm a macOS logical mode after a scale change.
+        return display && reportedResolution(display, state.peerInfo.platform, display.scale)
+      }
+      return reportedResolution({ width: state.remoteWidth, height: state.remoteHeight }, state.peerInfo?.platform, display?.scale)
+    },
+    canChangeResolution: (state): boolean => state.phase === 'session' && state.captureConfirmed && state.permissions.keyboard &&
+      !!state.displays[state.currentDisplay] && supportsDisplayResolution(state.peerInfo?.version) &&
+      state.resolutionModes.length > 0,
     activeDisplay(state) {
       return state.displays[state.currentDisplay]
     },
@@ -139,12 +179,17 @@ export const useSessionStore = defineStore('session', {
       }
     },
     beginConnect(id: string) {
+      this.resetCapture(false)
       this.phase = 'connecting'
       this.remoteId = id
       this.connectionReady = null
       this.peerInfo = null
       this.displays = []
       this.currentDisplay = 0
+      this.viewerSize = { width: 0, height: 0 }
+      this.resolutionModes = []
+      this.resolutionRequest = null
+      this.unconfirmedResolution = null
       this.remoteWidth = 0
       this.remoteHeight = 0
       this.cursorEmbedded = false
@@ -159,47 +204,165 @@ export const useSessionStore = defineStore('session', {
       this.msgbox = null
       this.msgboxQueue = []
       this.decodePath = ''
+      this.availableCodecs = ['vp9']
+      this.qualityStatus = null
       this.settings = {}
-      this.cursor = { id: 0, x: 0, y: 0, version: 0 }
+      this.cursor = { id: '0', x: 0, y: 0, version: 0 }
+      this.remoteX = 0
+      this.remoteY = 0
+      this.cursorPositionKnown = false
+      this.cursorPositionLocal = false
       // Cursor bitmaps are keyed by peer-assigned ids; keeping them across
       // sessions would let a stale id draw an old cursor in the new session.
       clearCursors()
     },
     closeSession() {
+      this.resetCapture(false)
+      this.qualityStatus = null
+      this.availableCodecs = ['vp9']
       this.phase = 'idle'
       this.connectionReady = null
       this.peerInfo = null
       this.displays = []
       this.currentDisplay = 0
+      this.viewerSize = { width: 0, height: 0 }
+      this.resolutionModes = []
+      this.resolutionRequest = null
+      this.unconfirmedResolution = null
       this.remoteWidth = 0
       this.remoteHeight = 0
       this.cursorEmbedded = false
+      this.remoteX = 0
+      this.remoteY = 0
+      this.cursorPositionKnown = false
+      this.cursorPositionLocal = false
       clearCursors()
     },
     setPeerInfo(info: PeerInfo) {
       this.peerInfo = info
       this.displays = info.displays || []
       this.currentDisplay = info.current_display || 0
+      this.resolutionModes = advertisedResolutions(info.resolutions?.resolutions)
+      this.resolutionRequest = null
+      this.unconfirmedResolution = null
       this.applyDisplay()
+      this.resetCapture(this.remoteWidth > 0 && this.remoteHeight > 0)
+      // A login/connecting notice must not block an established session.
+      if (this.msgbox?.type === 'connecting') this.dismissMsgbox()
       this.phase = 'session'
+    },
+    resetCapture(confirmed: boolean) {
+      this.captureConfirmed = false
+      this.captureGeneration++
+      this.presentedGeneration = -1
+      this.captureConfirmed = confirmed
+    },
+    markCapturePresented(generation: number) {
+      if (this.captureConfirmed && generation === this.captureGeneration) {
+        this.presentedGeneration = generation
+      }
+    },
+    setDisplayMode(mode: DisplayMode) {
+      if (mode !== 'fit' && mode !== 'actual') return
+      this.displayMode = mode
+      writeLocalStorage('web-client-display-mode', mode)
+    },
+    beginResolutionRequest(size: Size): boolean {
+      if (!this.canChangeResolution || this.resolutionRequest ||
+          !this.resolutionModes.some(mode => resolutionKey(mode) === resolutionKey(size))) return false
+      if (!this.remoteResolution || resolutionKey(size) === resolutionKey(this.remoteResolution)) return false
+      this.unconfirmedResolution = null
+      this.resolutionRequest = { ...size, display: this.currentDisplay }
+      return true
+    },
+    expireResolutionRequest(request: Size & { display: number }) {
+      if (this.resolutionRequest !== request) return
+      this.resolutionRequest = null
+      this.unconfirmedResolution = request
+    },
+    confirmResolution() {
+      const current = this.remoteResolution
+      if (!current) return
+      const matches = (request: Size & { display: number }) => request.display === this.currentDisplay &&
+        resolutionKey(request) === resolutionKey(current)
+      if (this.resolutionRequest && matches(this.resolutionRequest)) this.resolutionRequest = null
+      if (this.unconfirmedResolution && matches(this.unconfirmedResolution)) this.unconfirmedResolution = null
     },
     applyDisplay() {
       const display = this.displays[this.currentDisplay]
-      if (!display) return
+      if (!display) {
+        this.remoteX = this.remoteY = this.remoteWidth = this.remoteHeight = 0
+        this.cursorEmbedded = false
+        return
+      }
+      this.remoteX = display.x
+      this.remoteY = display.y
       this.remoteWidth = display.width
       this.remoteHeight = display.height
       this.cursorEmbedded = !!display.cursor_embedded
     },
     handleEvent(event: SessionEvent) {
       switch (event.name) {
+        case 'available_codecs':
+          this.availableCodecs = event.payload
+          break
+        case 'quality_status':
+          this.qualityStatus = event.payload
+          break
         case 'connection_ready':
           this.connectionReady = event.payload
           break
         case 'peer_info':
           this.setPeerInfo(event.payload)
           break
-        case 'switch_display':
+        case 'displays_changed': {
+          const previous = this.activeDisplay
+          this.displays = event.payload
+          const active = this.activeDisplay
+          // Topology has no authoritative current_display. Do not select
+          // display zero or reuse modes for a different monitor at this index.
+          if (!active || (previous && previous.name !== active.name)) {
+            // The old capture target no longer identifies a monitor. Keep
+            // input disabled until a new SwitchDisplay confirms the target.
+            this.resetCapture(false)
+            this.currentDisplay = -1
+            this.resolutionModes = []
+            this.resolutionRequest = null
+            this.unconfirmedResolution = null
+            this.applyDisplay()
+          } else {
+            // Topology snapshots do not carry the capture service's cursor
+            // embedding state; preserve it until a SwitchDisplay says otherwise.
+            const embedded = this.cursorEmbedded
+            // Topology and video travel on separate peer channels. A changed
+            // active rectangle is not a stream boundary; wait for SwitchDisplay
+            // (which travels with video and resets the decoder).
+            if (active.x !== this.remoteX || active.y !== this.remoteY ||
+                active.width !== this.remoteWidth || active.height !== this.remoteHeight) {
+              this.resetCapture(false)
+            }
+            this.applyDisplay()
+            this.cursorEmbedded = embedded
+          }
+          this.cursorPositionKnown = false
+          this.cursorPositionLocal = false
+          this.confirmResolution()
+          break
+        }
+        case 'switch_display': {
+          const changedDisplay = this.currentDisplay !== event.payload.display
+          if (changedDisplay) {
+            this.resolutionRequest = null
+            this.unconfirmedResolution = null
+          }
+          if (changedDisplay || event.payload.resolutions) {
+            this.resolutionModes = advertisedResolutions(event.payload.resolutions?.resolutions)
+          }
           this.currentDisplay = event.payload.display
+          this.cursorPositionKnown = false
+          this.cursorPositionLocal = false
+          this.remoteX = event.payload.x ?? this.activeDisplay?.x ?? 0
+          this.remoteY = event.payload.y ?? this.activeDisplay?.y ?? 0
           if (event.payload.width && event.payload.height) {
             this.remoteWidth = event.payload.width
             this.remoteHeight = event.payload.height
@@ -207,11 +370,24 @@ export const useSessionStore = defineStore('session', {
             this.applyDisplay()
           }
           this.cursorEmbedded = !!event.payload.cursor_embedded
+          const display = this.activeDisplay
+          if (display && this.peerInfo?.platform !== 'Mac OS' && event.payload.width && event.payload.height) {
+            this.displays[this.currentDisplay] = { ...display, x: this.remoteX, y: this.remoteY,
+              width: this.remoteWidth, height: this.remoteHeight, cursor_embedded: this.cursorEmbedded }
+          }
+          // Connection has reset its decoder before delivering this event.
+          this.resetCapture(this.remoteWidth > 0 && this.remoteHeight > 0)
+          if (this.peerInfo?.platform !== 'Mac OS') this.confirmResolution()
           break
+        }
         case 'permission':
           if (event.payload.keyboard !== undefined) {
             this.permissions.keyboard = event.payload.keyboard
             this.permissionsSeen.keyboard = true
+            if (!event.payload.keyboard && this.resolutionRequest) {
+              this.unconfirmedResolution = this.resolutionRequest
+              this.resolutionRequest = null
+            }
           }
           if (event.payload.clipboard !== undefined) {
             this.permissions.clipboard = event.payload.clipboard
@@ -233,6 +409,8 @@ export const useSessionStore = defineStore('session', {
         case 'cursor_position':
           this.cursor.x = event.payload.x
           this.cursor.y = event.payload.y
+          this.cursorPositionKnown = true
+          this.cursorPositionLocal = false
           break
         case 'clipboard':
           this.clipboard = event.payload
@@ -295,6 +473,14 @@ export const useSessionStore = defineStore('session', {
           this.phase = 'error'
         }
       }
+    },
+    recordLocalCursorPosition(position: { x: number; y: number }) {
+      // RustDesk deliberately excludes the originating client from its own
+      // cursor-position broadcasts. Preserve the last absolute move locally.
+      this.cursor.x = position.x
+      this.cursor.y = position.y
+      this.cursorPositionKnown = true
+      this.cursorPositionLocal = true
     },
     setDecodePath(path: DecodePath) {
       this.decodePath = path

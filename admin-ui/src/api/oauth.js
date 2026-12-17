@@ -64,6 +64,7 @@ export function update (data) {
     url: '/oauth/update',
     method: 'post',
     data,
+    useServerErrorMessage: true,
   })
 }
 

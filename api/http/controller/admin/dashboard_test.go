@@ -1,6 +1,12 @@
 package admin
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
 
 func TestParseRelayValue(t *testing.T) {
 	for _, raw := range []string{"", "unsupported", "NaNMb/s", "+InfMb/s", "-1Mb/s", "10", "10kb/s"} {
@@ -33,5 +39,30 @@ func TestParseRelayUsage(t *testing.T) {
 		if got := parseRelayUsage(raw); got != nil {
 			t.Errorf("accepted invalid usage %q", raw)
 		}
+	}
+}
+
+func TestDatabaseReachable(t *testing.T) {
+	ctx := context.Background()
+	if databaseReachable(ctx, nil) {
+		t.Fatal("missing database reported reachable")
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !databaseReachable(ctx, db) {
+		_ = sqlDB.Close()
+		t.Fatal("open database reported unreachable")
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if databaseReachable(ctx, db) {
+		t.Fatal("closed database reported reachable")
 	}
 }

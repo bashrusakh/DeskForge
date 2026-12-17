@@ -13,6 +13,14 @@ export function detail (id) {
   })
 }
 
+export function create (data) {
+  return request({
+    url: '/admin/peer/create',
+    method: 'post',
+    data
+  })
+}
+
 export function update (data) {
   return request({
     url: '/peer/update',

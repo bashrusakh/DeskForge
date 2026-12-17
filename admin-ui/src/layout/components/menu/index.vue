@@ -7,6 +7,7 @@
              :collapse="isCollapse"
              :default-active="activeIndex"
              router
+             unique-opened
     >
       <menu-item v-for="route in routes" :key="route.name" :route="route" />
     </el-menu>
@@ -104,6 +105,8 @@
     --el-menu-text-color: var(--color-sidebar-text);
     --el-menu-active-color: var(--color-primary);
     --el-menu-hover-bg-color: var(--color-sidebar-hover);
+    --el-menu-base-level-padding: 14px;
+    --el-menu-level-padding: 10px;
 
     &:not(.el-menu--collapse) {
       width: 100%;
@@ -121,6 +124,29 @@
       background: var(--color-primary-soft);
     }
 
+    &.el-menu--collapse {
+      width: 64px;
+
+      :deep(.el-menu-item),
+      :deep(.el-sub-menu__title) {
+        width: 64px;
+        margin-left: 0;
+        margin-right: 0;
+        padding: 0 !important;
+        justify-content: center;
+      }
+
+      :deep(.el-menu-item .el-icon),
+      :deep(.el-sub-menu__title .el-icon) {
+        margin: 0 !important;
+      }
+
+      :deep(.el-menu-item > span),
+      :deep(.el-sub-menu__title > span),
+      :deep(.el-sub-menu__icon-arrow) {
+        display: none;
+      }
+    }
   }
 </style>
 <style>

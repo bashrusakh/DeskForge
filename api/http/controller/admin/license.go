@@ -25,7 +25,7 @@ func failLicenseError(c *gin.Context, err error) {
 		return
 	}
 	if global.Logger != nil {
-		global.Logger.Errorf("license operation failed: %v", err)
+		global.Logger.Error("license operation failed", "error", err)
 	}
 	response.Fail(c, 500, "license operation failed")
 }

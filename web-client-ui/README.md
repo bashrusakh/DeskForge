@@ -1,14 +1,10 @@
 # DeskForge Web Client UI
 
-Vue 3 + Pinia + Element Plus (on-demand subset) admin-less web client, built by
-Vite and served by the Go API under `/webclient/ui/`; `/webclient/` redirects
-there. It replaced the legacy Flutter/Dart page; this document records the
-current deployment layout and the optional full-root swap.
-
-The RustDesk-compatible core stays in `../api/resources/web/js/src` and is
-imported through the `@core` alias. Nothing in this package re-implements the
-protocol: it owns reactive UI state, the session chrome and the browser
-adapters around the core `Connection`.
+Browser client built with Vue, Pinia, Element Plus and Vite. It owns UI state,
+session controls and browser adapters; the RustDesk protocol lives in the shared
+`@core` source at `../api/resources/web/js/src`. See the
+[protocol baseline](../api/resources/web/js/protos/PROVENANCE.md) and
+[update policy](../docs/FORKS-AND-PINS.md#updating-the-browser-protocol).
 
 ## Development
 
@@ -32,67 +28,107 @@ remote sessions, but the connect screen renders without one.
 
 ## Architecture
 
-- `src/store/session.ts` - Pinia store with plain UI state only: phase,
-  peer/display metadata, permissions, chat, msgbox queue, settings mirror,
-  MFA/guest/account state and the UI language. Core `Connection`, workers,
-  canvases and decoded frames never live in the store.
-- `src/session/remote-session.ts` - singleton facade over the one core
-  `Connection` (close-then-create lifecycle). It installs the Vue sink before
-  creating the connection and exposes the small command surface used by the
-  chrome.
-- `src/session/vue-sink.ts` - `SessionSink` implementation translating core
-  events into store mutations. Video frames go straight to the frame bus,
-  audio packets to the core audio module, cursor bitmaps to the cursor cache.
-- `src/session/frame-bus.ts` - frame sink singleton; `RemoteCanvas` attaches
-  its canvas and draws decoded frames without touching Pinia.
-- `src/session/session-actions.ts` - pure command layer between chrome
-  components and the facade, so node tests can assert exact payloads.
-- `src/session/connect-flow.ts` - pure `#/?id=...&share_token=...` / `#/<id>`
-  bootstrap (prefill, share exchange, auto-connect decision).
-- `src/session/keymap.ts` / `pointer.ts` / `cursor-cache.ts` - browser event to
-  core input mapping and cursor bitmap cache.
-- `src/api/account-login.ts` - login/MFA/logout port of the legacy auth adapter;
-  challenge secrets stay in memory.
-- `src/i18n/` - custom `{Key:{One,Other}}` catalog (`en`/`ru`/`zh`) plus
-  `t()`. No vue-i18n dependency; the shape matches the admin panel.
-- `src/App.vue` - boots the store, prefills the hash id, warms zstd, exchanges a
-  share token and wraps the app in `ElConfigProvider` for the Element Plus
-  locale.
-- `src/main.ts` - Element Plus on-demand registration (components + theme CSS)
-  and Pinia install.
+| Area | Responsibility |
+| --- | --- |
+| `src/store/` | Plain UI state only; no core connections, workers, canvases or decoded frames. |
+| `src/session/` | One core connection (close before creating another); install the Vue event sink before connecting. Pure commands/input mapping and hash bootstrap (`#/?id=...&share_token=...`, `#/<id>`). |
+| Media | Video goes directly to the canvas through the frame bus; audio to the core audio module, cursor bitmaps to the cursor cache. None goes through Pinia. |
+| `src/api/` | Account login, MFA and logout; challenge secrets stay in memory. |
+| `src/i18n/` | Shared catalog shape with the admin UI; no vue-i18n dependency. |
 
-Core modules consumed from `@core`: `connection`, `audio`, `share`,
-`server-conf`, `peers-store`, `common`, `message`, `session-sink` and the
-generated key/version helpers.
+## Session video and quality monitor
+
+Display settings distinguish local scaling (fit or actual size, one decoded
+pixel per physical viewer pixel) from remote resolution. Actual size provides
+native scrollbars and a toolbar toggle for local navigation with touch, wheel
+and keyboard input; local navigation does not forward these gestures.
+Local scaling is saved in browser storage and does not change the decoded
+canvas backing store. Remote resolution is an explicit per-session command,
+available on peers from 1.2.4 with advertised modes and keyboard permission.
+Match viewer selects the closest advertised mode to the physical viewer size
+once; resizing or reconnecting never sends a resolution request. The current
+resolution follows peer events, including independent monitor topology updates;
+a missing confirmation is reported separately and cleared on a matching late
+report. macOS modes use the peer-reported capture size and display scale;
+Match viewer estimates the closest logical mode using the current scale,
+which may change when the requested mode is applied.
+
+Input is paused when the active capture changes, and resumes only after a
+frame of the confirmed capture generation is presented with its new layout.
+A topology update is not a video-stream confirmation. Playback continues
+while desktop input is suspended. If the peer does not confirm the new target,
+select a display or reconnect. Previously forwarded
+buttons and keys are released on capture invalidation, cancellation and
+focus loss. The software YUV worker tags its actual coalesced output with
+the generation and frame size; late conversions cannot reopen input or
+overwrite a newer capture. Peers from 1.2.4 identify the video source in
+each frame, so queued frames for the previous monitor are acknowledged and
+discarded before decoding. Older peers retain their legacy single-display
+stream behavior; their frames cannot be disambiguated by source index.
+
+The toolbar is the video profile editor; the settings drawer shows the active
+preference and explains the trade-offs. Profiles use the existing per-peer
+`image-quality` preference and RustDesk `OptionMessage` quality/FPS requests:
+Economy (existing `low`, Low/15 FPS), Balanced (`balanced`, Balanced/30 FPS),
+Smoothness (`smooth`, Low/30 FPS), and Clarity (`best`, Best/30 FPS). Balanced
+remains the default. These are requested targets, not guaranteed frame rates.
+Older peers may ignore the FPS field; RustDesk remains responsible for native
+adaptation. No browser-side QoS controller is introduced.
+
+Settings offer Auto or a preferred codec among the browser's advertised
+capabilities. Auto ranks WebCodecs-supported codec configurations using
+browser-reported smoothness and power efficiency when available, rechecking
+on connection and remote display changes. MediaCapabilities is advisory
+(container playback, using a representative 30 FPS workload when the stream
+rate is unknown). The codec level is chosen for the requested picture size
+and frame rate using the existing profiles; this is a capability estimate,
+not bitstream-level negotiation. A hardware preference is not proof of
+hardware decoding. On decoder failure the worker retries the accepted
+default configuration once before declaring the codec dead. Changed
+configurations replace only the affected decoder at the next key frame.
+RustDesk negotiates the actual stream; a preference is not a forced encoder
+selection. WebCodecs requires a secure browser context; OGV software VP9
+remains available when WebCodecs cannot decode the stream. Fatal decoder
+failures remain excluded until reconnect.
+Where supported, decoded VideoFrames are transferred directly to the visible
+canvas without explicit I420 readback. The decode worker retains at most one
+pending decoded frame alongside one extraction or unconsumed result; obsolete
+pending frames are discarded without affecting encoded-frame acknowledgements.
+If native transfer or drawing fails, browser ImageBitmap conversion is
+attempted before readback of actual I420 frames; unsupported readback
+formats follow the existing codec failure/recovery policy. I420 is not
+requested as a conversion target from arbitrary decoded formats.
+Native/2D and legacy WebGL rendering use separate canvas contexts, with only
+the last successfully drawn surface visible. The WebGL path retains direct
+YUV rendering without an additional canvas-to-canvas copy.
+Decoder FPS reflects output counts reported by the worker, which may arrive
+later under load; canvas draw FPS does not measure compositor refresh or
+end-to-end latency.
+The optional local quality monitor uses peer TestDelay messages as its sample
+clock and reports the incoming codec, decoded FPS, local canvas draw FPS, encoded video payload
+bitrate, peer-reported delay and target bitrate. Missing measurements show —.
 
 ## Internationalization
 
-- Catalogs: `src/i18n/en.json`, `ru.json`, `zh.json`; every key exists in all
-  three (enforced by `tests/i18n.test.mjs`).
-- Language source: `localStorage 'lang'` -> `navigator.language` -> `en`.
-  `zh-CN`/`zh-cn` map to `zh`; the stored value is written back as `zh-CN` so
-  the admin panel (same origin) keeps understanding it.
-- The selector lives in the connect screen footer so it is reachable before
-  login or a session; the choice applies to session chrome as well.
-- Element Plus locale packs switch together with the catalog through
-  `ElConfigProvider` (same pattern as admin-ui's layout).
-- Core-provided message text (msgbox bodies/titles, login errors) stays in the
-  language the core/API produced; the UI translates only its own labels.
+Catalogs in `src/i18n/` cover English, Russian and Chinese with matching keys
+(enforced by `tests/i18n.test.mjs`). Language preference: local storage `lang`,
+browser language, then English. Normalize Chinese to `zh-CN` in storage for
+admin UI compatibility.
+
+The selector is available before login or a session. Apply the same language
+to the session chrome and Element Plus locale; core/API messages retain their
+original language.
 
 ## Accessibility notes
 
 - Toolbar toggle buttons expose `aria-pressed`; the overflow button exposes
   `aria-expanded`/`aria-controls`.
-- Dialogs and drawers use Element Plus focus traps. Escape precedence: browser
-  fullscreen exit first, then the topmost dialog/drawer, and only then remote
-  input (keydowns focused inside an overlay are never forwarded).
-- The session container is `role="application"` with a translated label and a
-  "click to capture keyboard" hint when it loses focus.
-- While the session owns focus, Tab is forwarded to the remote. Esc is still
-  sent to the remote, then releases local capture (a visible hint says so) and
-  the canvas leaves the tab order until it is clicked again, so keyboard-only
-  users can reach the toolbar and drawers. Fullscreen keeps Esc for the
-  browser, and dialogs/drawers keep their own Esc handling.
+- Dialogs/drawers trap focus; overlay keystrokes never reach the remote. Escape
+  priority: browser fullscreen, topmost overlay, then remote input.
+- The session container has `role="application"`, a translated label and a
+  keyboard-capture hint. When captured, Tab goes to the remote; Esc goes to the
+  remote and then releases capture, removing the canvas from tab order until
+  clicked again. Local controls remain keyboard-accessible.
 - IME composition is not forwarded key-by-key; the composed text is sent once
   on `compositionend` through the core string-input path (empty compositions
   are ignored).
@@ -113,36 +149,11 @@ node --test admin-ui/tests/websocket-url.test.mjs tests/webcodecs.test.mjs tests
 
 ## Deployment layout
 
-The Vue UI is served at `/webclient/ui/`; `/webclient` and `/webclient/`
-redirect there (`api/http/router/router.go`, `api/http/router/webclient_test.go`).
-The shared media/worker files stay at the web root next to the UI directory:
-`ogvjs-1.8.6/`, `yuv-canvas-1.2.6.js`, `yuv.js`, `yuv.wasm`, `libopus.js`,
-`libopus.wasm`. `index.html` sets `window.__DESKFORGE_WEB_ROOT__ =
-'/webclient/'` so the core resolves them there (falling back to
-`document.baseURI`). `vite.config.ts` keeps `base: '/webclient/ui/'` and builds
-into `../api/resources/web/ui` (gitignored).
+`/webclient` and `/webclient/` redirect to `/webclient/ui/`. Vite builds into
+`../api/resources/web/ui`; shared media/worker assets remain under `/webclient/`.
+`window.__DESKFORGE_WEB_ROOT__` points the core there, falling back to
+`document.baseURI`. Keep the Vite base and Go redirect aligned.
 
-Applied with the Vue client swap:
-
-- The Dart page assets are deleted: `main.dart.js`, `auth.js`, the old
-  `index.html`, `manifest.json`, `icons/`, `assets/`, `version.json`,
-  `favicon.svg`, and the compiled `js/dist/` bundle. The browser MFA harness is
-  gone too (login/MFA lives in `src/api/account-login.ts`).
-- Docker builds this package in the `web-client-ui-builder` stage and copies
-  the output to `/app/resources/web/ui/`.
-- `CONTRIBUTING.md` and `docs/DEPLOYMENT.md` describe the same layout.
-
-### Optional: future full-root swap
-
-Not applied. Serving the UI directly at `/webclient/` instead of
-`/webclient/ui/` would additionally need:
-
-- `base: '/webclient/'` and `build.outDir: '../api/resources/web'` in
-  `vite.config.ts` - with `emptyOutDir: false` (or a staging directory), since
-  the new outDir contains the core source tree and shared media files.
-- `.gitignore` updates for the new generated entry points, and removal of the
-  Go redirect.
-- A cache-policy decision for `index.html` and the hashed assets; `StaticFS`
-  currently sets no explicit `Cache-Control`.
-- Browser verification that no legacy service worker or caches remain, plus
-  the full connect/login/MFA/guest-share/chat/settings/fullscreen checklist.
+Docker builds this package in the `web-client-ui-builder` stage and copies its
+output to `/app/resources/web/ui/`. See [Deployment](../docs/DEPLOYMENT.md#web-client)
+for the operator configuration.

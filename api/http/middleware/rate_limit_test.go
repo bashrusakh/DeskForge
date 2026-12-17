@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"log/slog"
 	"bytes"
 	"encoding/json"
 	"net/http"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/response"
@@ -325,8 +325,7 @@ func TestRateLimitLogNamesRejectingScope(t *testing.T) {
 			withRateLimiter(t, cfg)
 
 			var logs bytes.Buffer
-			logger := logrus.New()
-			logger.SetOutput(&logs)
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			prevLogger := global.Logger
 			global.Logger = logger
 			t.Cleanup(func() { global.Logger = prevLogger })

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+	"gorm.io/gorm"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/model"
@@ -31,6 +32,7 @@ var (
 	ErrLdapToLocalUserFailed = errors.New("LdapToLocalUserFailed")
 	ErrLdapCreateUserFailed  = errors.New("LdapCreateUserFailed")
 	ErrLdapPasswordNotMatch  = errors.New("PasswordNotMatch")
+	ErrLdapLocalAccountConflict = errors.New("LDAP identity conflicts with a local-password account")
 )
 
 // LdapService is responsible for LDAP authentication and user synchronization.
@@ -88,12 +90,7 @@ func (ls *LdapService) connectAndBind(cfg *config.Ldap, username, password strin
 	var conn *ldap.Conn
 	if u.Scheme == "ldaps" {
 		// WARNING: InsecureSkipVerify: true is not recommended for production
-		tlsConfig := &tls.Config{InsecureSkipVerify: false}
-		if cfg.TlsSkipVerify != nil {
-			tlsConfig.InsecureSkipVerify = *cfg.TlsSkipVerify
-		} else {
-			tlsConfig.InsecureSkipVerify = !cfg.TlsVerify
-		}
+		tlsConfig := &tls.Config{InsecureSkipVerify: cfg.SkipTLSVerification()}
 		if cfg.TlsCaFile != "" {
 			caCert, err := os.ReadFile(cfg.TlsCaFile)
 			if err != nil {
@@ -218,7 +215,16 @@ func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, group
 // If the user exists and Ldap.Sync is enabled, it updates local info.
 func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
 	userService := &UserService{}
-	localUser := userService.InfoByUsername(lu.Username)
+	localUser := &model.User{}
+	if err := DB.Where("username = ?", lu.Username).First(localUser).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	// A directory identity must not silently take over a locally managed
+	// password account, including the recovery administrator. This also
+	// protects the LDAP mapping path used during first OAuth association.
+	if localUser.Id != 0 && localUser.Password != "" {
+		return nil, ErrLdapLocalAccountConflict
+	}
 	isAdmin := ls.isUserAdmin(cfg, lu)
 	// If the user doesn't exist in local DB, create a new one
 	if localUser.Id == 0 {
@@ -304,15 +310,6 @@ func (ls *LdapService) GetUserInfoByUsernameLdap(username string) (*LdapUser, er
 		return nil, ErrLdapUserNotFound
 	}
 	return ls.userResultToLdapUser(cfg, sr.Entries[0]), nil
-}
-
-// GetUserInfoByUsernameLocal returns the user info from LDAP for the given username. If the user exists, it will sync the user info to the local database.
-func (ls *LdapService) GetUserInfoByUsernameLocal(username string) (*model.User, error) {
-	ldapUser, err := ls.GetUserInfoByUsernameLdap(username)
-	if err != nil {
-		return &model.User{}, err
-	}
-	return ls.mapToLocalUser(&Config.Ldap, ldapUser)
 }
 
 // GetUserInfoByEmailLdap returns the user info from LDAP for the given email.
@@ -562,27 +559,4 @@ func (ls *LdapService) isUserEnabled(cfg *config.Ldap, ldapUser *LdapUser) bool 
 	// For other attributes, perform a direct comparison with the expected value
 	ldapUser.Enabled = ldapUser.EnableAttrValue == enableAttrValue
 	return ldapUser.Enabled
-}
-
-// getAttrOfDn retrieves the value of an attribute for a given DN.
-func (ls *LdapService) getAttrOfDn(cfg *config.Ldap, dn, attr string) string {
-	searchRequest := ldap.NewSearchRequest(
-		ldap.EscapeFilter(dn),
-		ldap.ScopeBaseObject,
-		ldap.NeverDerefAliases,
-		0,     // unlimited search results
-		0,     // no server-side time limit
-		false, // typesOnly
-		"(objectClass=*)",
-		[]string{attr},
-		nil,
-	)
-	sr, err := ls.searchResult(cfg, searchRequest)
-	if err != nil {
-		return ""
-	}
-	if len(sr.Entries) == 0 {
-		return ""
-	}
-	return sr.Entries[0].GetAttributeValue(attr)
 }

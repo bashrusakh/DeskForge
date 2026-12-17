@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,23 +18,54 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/pquerna/otp/totp"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/lib/jwt"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
 )
 
 func TestAccountMFALoginRoutes(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		testAccountMFALoginRoutes(t, sqlite.Open(filepath.Join(t.TempDir(), "mfa.sqlite")+"?_journal_mode=WAL&_busy_timeout=5000"))
+	})
+	for _, tc := range []struct {
+		name string
+		env  string
+		open func(string) gorm.Dialector
+	}{
+		{"mysql", "DESKFORGE_TEST_MYSQL_DSN", func(dsn string) gorm.Dialector {
+			return mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256})
+		}},
+		{"postgresql", "DESKFORGE_TEST_POSTGRES_DSN", postgres.Open},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if dsn == "" {
+				t.Skip("external test database not configured")
+			}
+			testAccountMFALoginRoutes(t, tc.open(dsn))
+		})
+	}
+}
+
+func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
+	t.Helper()
 	t.Setenv("SECRET_ENCRYPTION_KEY", "mfa-route-test-key")
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "mfa.sqlite")+"?_journal_mode=WAL&_busy_timeout=5000"), &gorm.Config{})
+	db, err := gorm.Open(dialector, &gorm.Config{
+		DisableForeignKeyConstraintWhenMigrating: true,
+		Logger:                                  gormlogger.Default.LogMode(gormlogger.Silent),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,21 +74,34 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(4)
-	defer sqlDB.Close()
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}, &model.Oauth{}, &model.UserThird{}); err != nil {
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	tables, err := db.Migrator().GetTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) != 0 {
+		t.Fatal("MFA fixture requires a disposable empty database")
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.LoginLog{}, &model.MFAChallenge{}, &model.Oauth{}, &model.UserThird{}, &model.AddressBook{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices, oldConfig, oldJWT := service.DB, service.AllService, service.Config, service.Jwt
+	oldServiceLogger := service.Logger
 	oldGlobalConfig, oldGlobalJWT := global.Config, global.Jwt
 	oldLimiter, oldLogger, oldLocalizer, oldValidator := global.LoginLimiter, global.Logger, global.Localizer, global.Validator.ValidStruct
 	t.Cleanup(func() {
 		service.DB, service.AllService, service.Config, service.Jwt = oldDB, oldServices, oldConfig, oldJWT
+		service.Logger = oldServiceLogger
 		global.Config, global.Jwt = oldGlobalConfig, oldGlobalJWT
 		global.LoginLimiter, global.Logger, global.Localizer, global.Validator.ValidStruct = oldLimiter, oldLogger, oldLocalizer, oldValidator
 	})
 	global.Config = config.Config{App: config.App{TokenExpire: time.Hour}}
 	global.Jwt = jwt.NewJwt("route-test-jwt", time.Hour)
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
+	service.Logger = global.Logger
+	global.Config.Rustdesk.ApiServer = "http://deskforge.test"
+	global.Config.Rustdesk.IdServer = "id.deskforge.test"
+	global.Config.Rustdesk.Key = "fixture-public-key"
 	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 10, BanThreshold: 20})
 	global.Validator.ValidStruct = func(*gin.Context, interface{}) []string { return nil }
 	bundle := i18n.NewBundle(language.English)
@@ -63,7 +110,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	}
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
 	service.DB, service.Config, service.Jwt = db, &global.Config, global.Jwt
-	service.AllService = &service.Service{UserService: &service.UserService{}, OauthService: &service.OauthService{}}
+	service.AllService = &service.Service{UserService: &service.UserService{}, OauthService: &service.OauthService{}, AddressBookService: &service.AddressBookService{}}
 
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: "DeskForge", AccountName: "test"})
 	if err != nil {
@@ -91,12 +138,27 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	issuer := newMFAOIDCProvider(t)
+	pkce := true
+	if err := db.Create(&model.Oauth{Op: "mfa-oidc", OauthType: model.OauthTypeOidc, Issuer: issuer.URL, ClientId: "mfa-client", ClientSecret: "mfa-client-secret", PkceEnable: &pkce, PkceMethod: model.PKCEMethodS256}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AllService.OauthService.BindOauthUser(u.Id, &model.OauthUser{OpenId: "mfa-subject"}, "mfa-oidc"); err != nil {
+		t.Fatal(err)
+	}
+
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
+	templates := template.Must(template.New("oauth_success.html").Parse("{{.message}}"))
+	template.Must(templates.New("oauth_fail.html").Parse("{{.message}}"))
+	r.SetHTMLTemplate(templates)
 	LoginBind(r.Group("/api/admin"))
 	r.POST("/api/login", (&api.Login{}).Login)
 	r.GET("/api/oidc/auth-query", (&api.Oauth{}).OidcAuthQuery)
 	r.POST("/api/oidc/auth", (&api.Oauth{}).OidcAuth)
+	r.GET("/api/oidc/callback", (&api.Oauth{}).OauthCallback)
+	r.POST("/api/currentUser", middleware.RustAuth(), (&api.User{}).Info)
+	WebClientRoutes(r.Group("/api"))
 	authenticated := r.Group("/api/admin")
 	authenticated.Use(middleware.BackendUserAuth())
 	OauthBind(authenticated)
@@ -128,6 +190,36 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		}
 	}
 
+	checkNativeEndpoints := func(token string, want int) {
+		t.Helper()
+		for _, path := range []string{"/api/currentUser", "/api/server-config"} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			r.ServeHTTP(w, req)
+			if w.Code != want {
+				t.Fatalf("%s status %d, want %d", path, w.Code, want)
+			}
+			if want != http.StatusOK {
+				continue
+			}
+			var result map[string]interface{}
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if path == "/api/currentUser" {
+				if result["name"] != u.Username {
+					t.Fatal("native current-user returned the wrong identity")
+				}
+			} else {
+				data, _ := result["data"].(map[string]interface{})
+				if result["code"] != float64(0) || data["id_server"] != global.Config.Rustdesk.IdServer || data["key"] != global.Config.Rustdesk.Key {
+					t.Fatal("WebClient did not receive authenticated server configuration")
+				}
+			}
+		}
+	}
+
 	for i, entry := range []struct {
 		path   string
 		native bool
@@ -140,11 +232,41 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	} {
 		var first map[string]interface{}
 		if entry.oidc {
-			state := "mfa-test-" + codes[i]
-			service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
-				UserId: u.Id, Action: service.OauthActionTypeLogin,
-			}, 0)
-			first = request(http.MethodGet, entry.path+"?code="+state, "")
+			// Run the actual start, provider authorization, callback and polling
+			// handlers; never seed a completed authorization state.
+			start := request(http.MethodPost, strings.TrimSuffix(entry.path, "/auth-query")+"/auth", `{"op":"mfa-oidc"}`)
+			if !entry.native {
+				start, _ = start["data"].(map[string]interface{})
+			}
+			state, _ := start["code"].(string)
+			authorizationURL, _ := start["url"].(string)
+			if state == "" || !strings.HasPrefix(authorizationURL, issuer.URL+"/authorize?") {
+				t.Fatal("OIDC start did not return the provider authorization URL")
+			}
+			poll := entry.path + "?code=" + url.QueryEscape(state)
+			if pending := request(http.MethodGet, poll, ""); pending["access_token"] != nil || pending["secret"] != nil || pending["data"] != nil {
+				t.Fatal("unfinished provider authorization returned credentials")
+			}
+			client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			resp, err := client.Get(authorizationURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			callback, err := resp.Location()
+			if err != nil || resp.StatusCode != http.StatusFound || callback.Host != "deskforge.test" || callback.Path != "/api/oidc/callback" || callback.Query().Get("state") != state {
+				t.Fatal("test provider returned an invalid callback")
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, callback.RequestURI(), nil))
+			if entry.native {
+				if w.Code != http.StatusOK || w.Body.String() != "OauthSuccess" {
+					t.Fatalf("native provider callback failed: %d %s", w.Code, w.Body.String())
+				}
+			} else if w.Code != http.StatusFound || w.Header().Get("Location") != "/admin/#/" {
+				t.Fatalf("admin provider callback failed: %d %s", w.Code, w.Body.String())
+			}
+			first = request(http.MethodGet, poll, "")
 			if replay := request(http.MethodGet, entry.path+"?code="+state, ""); replay["access_token"] != nil || replay["secret"] != nil || replay["data"] != nil {
 				t.Fatalf("OIDC state was reusable: %v", replay)
 			}
@@ -172,6 +294,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 			t.Fatalf("token issued before second factor: count=%d, err=%v", count, err)
 		}
 		checkProtected(challenge, http.StatusOK)
+		checkNativeEndpoints(challenge, http.StatusUnauthorized)
 
 		var token string
 		if entry.native {
@@ -188,6 +311,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 			t.Fatalf("second factor did not issue token for %s", entry.path)
 		}
 		checkProtected(token, http.StatusNoContent)
+		checkNativeEndpoints(token, http.StatusOK)
 	}
 
 	// Race web and native completion on separate database connections.
@@ -551,7 +675,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	}
 	setupPayload, _ := json.Marshal(map[string]string{"challenge": challenge, "proof": enrollment["proof"].(string), "code": confirmation})
 	// Redeem the same enrollment proof concurrently. Both requests enter the
-	// real HTTP handler using separate SQLite connections.
+	// real HTTP handler using separate database connections.
 	enrollmentStart := make(chan struct{})
 	enrollmentResults := make(chan *httptest.ResponseRecorder, 2)
 	var enrollmentReady sync.WaitGroup
@@ -623,4 +747,85 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 		t.Fatal("required administrator could disable MFA")
 	}
 
+	// The first account was blocked above. Exercise operator unlock, a real
+	// authenticator login, cross-challenge replay protection and persisted
+	// escalation using the same account on every database engine.
+	us := service.AllService.UserService
+	if err := us.UnlockMFA(u.Username); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&current, u.Id).Error; err != nil || current.MFASecret == "" || current.MFAFailures != 0 || current.MFABlockedUntil != 0 {
+		t.Fatal("operator unlock changed the factor or failed to clear lockout")
+	}
+	nativeChallenge := func() string {
+		t.Helper()
+		result := request(http.MethodPost, "/api/login", `{"username":"test","password":"valid-password","type":"account"}`)
+		value, _ := result["secret"].(string)
+		if value == "" || result["access_token"] != "" {
+			t.Fatal("native login did not return an MFA challenge")
+		}
+		return value
+	}
+	nativeVerify := func(challenge, code string) map[string]interface{} {
+		t.Helper()
+		payload, err := json.Marshal(map[string]string{"type": "email_code", "secret": challenge, "tfaCode": code})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request(http.MethodPost, "/api/login", string(payload))
+	}
+	challenge = nativeChallenge()
+	authenticatorCode, err := totp.GenerateCode(key.Secret(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedTOTP := nativeVerify(challenge, authenticatorCode)
+	totpToken, _ := verifiedTOTP["access_token"].(string)
+	if totpToken == "" {
+		t.Fatal("authenticator login failed")
+	}
+	checkProtected(totpToken, http.StatusNoContent)
+	if replay := nativeVerify(nativeChallenge(), authenticatorCode); replay["error"] == nil {
+		t.Fatal("authenticator code replay accepted")
+	}
+	for i := 0; i < 4; i++ {
+		if result := nativeVerify(nativeChallenge(), "invalid"); result["error"] == nil {
+			t.Fatal("invalid second factor accepted")
+		}
+	}
+	if err := db.First(&current, u.Id).Error; err != nil || current.MFAFailures != 5 || current.MFABlockedUntil <= time.Now().Unix() {
+		t.Fatal("account lockout did not persist across challenges")
+	}
+
+	// Recovery regeneration and local reset must invalidate persisted
+	// credentials and sessions without disabling mandatory enrollment policy.
+	replacement, err := us.RegenerateRecoveryCodes(required.Id, requiredToken)
+	if err != nil || len(replacement) != 10 {
+		t.Fatalf("recovery regeneration failed: %v", err)
+	}
+	checkProtected(requiredToken, http.StatusOK)
+	first = request(http.MethodPost, "/api/admin/login", `{"username":"required-admin","password":"valid-password"}`)
+	data, _ = first["data"].(map[string]interface{})
+	challenge, _ = data["challenge"].(string)
+	if challenge == "" || service.IsMFAEnrollmentChallenge(challenge) {
+		t.Fatal("recovery regeneration changed enrollment")
+	}
+	verifyPayload, _ = json.Marshal(map[string]string{"challenge": challenge, "code": recovery[1].(string)})
+	if result := request(http.MethodPost, "/api/admin/login/2fa", string(verifyPayload)); result["code"] == float64(0) {
+		t.Fatal("replaced recovery code accepted")
+	}
+	verifyPayload, _ = json.Marshal(map[string]string{"challenge": challenge, "code": replacement[0]})
+	verified = request(http.MethodPost, "/api/admin/login/2fa", string(verifyPayload))
+	verifiedData, _ = verified["data"].(map[string]interface{})
+	requiredToken, _ = verifiedData["token"].(string)
+	if requiredToken == "" {
+		t.Fatal("replacement recovery code did not authorize")
+	}
+	if err := us.ResetMFA(required.Username); err != nil {
+		t.Fatal(err)
+	}
+	checkProtected(requiredToken, http.StatusOK)
+	if result := request(http.MethodPost, "/api/login", `{"username":"required-admin","password":"valid-password","type":"account"}`); result["error"] != service.ErrMFAEnrollmentRequired.Error() {
+		t.Fatal("operator reset bypassed mandatory enrollment")
+	}
 }

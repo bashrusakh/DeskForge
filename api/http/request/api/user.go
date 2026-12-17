@@ -47,12 +47,17 @@ type LoginRequest struct {
 	AutoLogin  bool              `json:"autoLogin"`
 	DeviceInfo DeviceInfoInLogin `json:"deviceInfo"`
 	Id         string            `json:"id"`
-	Type       string            `json:"type" description:"account (or omitted) for password login; email_code or tfa_code for second-factor completion"`
-	Uuid       string            `json:"uuid"`
-	Username   string            `json:"username" minLength:"2" maxLength:"32" description:"Required for password login only"`
-	Password   string            `json:"password" minLength:"4" maxLength:"32" description:"Required for password login only"`
-	TfaCode    string            `json:"tfaCode" description:"Required for second-factor completion; authenticator or recovery code"`
-	Secret     string            `json:"secret" description:"Required for second-factor completion; opaque first-factor challenge"`
+	// account (or omitted) for password login; email_code or tfa_code for second-factor completion
+	Type string `json:"type"`
+	Uuid string `json:"uuid"`
+	// Required for password login only
+	Username string `json:"username" minLength:"2" maxLength:"32"`
+	// Required for password login only
+	Password string `json:"password" minLength:"4" maxLength:"32"`
+	// Required for second-factor completion; authenticator or recovery code
+	TfaCode string `json:"tfaCode"`
+	// Required for second-factor completion; opaque first-factor challenge
+	Secret string `json:"secret"`
 }
 
 type UserListQuery struct {

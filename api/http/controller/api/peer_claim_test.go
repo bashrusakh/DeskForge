@@ -1,12 +1,12 @@
 package api
 
 import (
+	apilogger "rustdesk-server/api/lib/logger"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -62,8 +61,7 @@ func setupPeerClaimController(t *testing.T) (*gorm.DB, *controllerClaimLookup) {
 	}
 	previousDB, previousServices := service.DB, service.AllService
 	previousLogger := global.Logger
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	t.Cleanup(func() {
 		service.DB, service.AllService = previousDB, previousServices
 		global.Logger = previousLogger

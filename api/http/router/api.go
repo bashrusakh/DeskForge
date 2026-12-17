@@ -1,26 +1,18 @@
-﻿package router
+package router
 
 import (
 	"github.com/gin-gonic/gin"
-	_ "rustdesk-server/api/docs/api"
+	"net/http"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/model"
-	swaggerFiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
-	"net/http"
 	"rustdesk-server/api/utils"
 )
 
 func ApiInit(g *gin.Engine) {
 
-	//g.Use(middleware.Cors())
-	//swagger
-	if global.Config.App.ShowSwagger == 1 {
-		g.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.InstanceName("api")))
-	}
-	//  HTML 
+	//  HTML
 	g.LoadHTMLGlob("resources/templates/*")
 
 	frg := g.Group("/api")
@@ -54,15 +46,9 @@ func ApiInit(g *gin.Engine) {
 		// [method:POST] [uri:/api/oidc/auth]
 		oidc.POST("/auth", o.OidcAuth)
 		// [method:GET] [uri:/api/oidc/auth-query?code=abc&id=xxxxx&uuid=xxxxx]
-		oidc.GET("/auth-query", o.OidcAuthQuery)
-		oidc.GET("/callback", o.OauthCallback)
-		oidc.GET("/login", o.OauthCallback)
-		oidc.GET("/msg", o.Message)
-
-		//api/oauth/callback
-		frg.GET("/oauth/callback", o.OauthCallback)
-		frg.GET("/oauth/login", o.OauthCallback)
-		frg.GET("/oauth/msg", o.Message)
+		frg.GET("/oidc/auth-query", o.OidcAuthQuery)
+		frg.GET("/oidc/callback", o.OauthCallback)
+		frg.GET("/oidc/msg", o.Message)
 	}
 	{
 		pe := &api.Peer{}
@@ -88,7 +74,6 @@ func ApiInit(g *gin.Engine) {
 	frg.Use(middleware.RateLimit(utils.RateClassUser))
 	{
 		u := &api.User{}
-		frg.GET("/user/info", u.Info)
 		frg.POST("/currentUser", u.Info)
 	}
 	{
@@ -101,14 +86,6 @@ func ApiInit(g *gin.Engine) {
 		frg.GET("/peers", gr.Peers)
 		// /api/device-group/accessible?current=1&pageSize=100
 		frg.GET("/device-group/accessible", gr.Device)
-	}
-
-	{
-		ab := &api.Ab{}
-
-		frg.GET("/ab", ab.Ab)
-
-		frg.POST("/ab", ab.UpAb)
 	}
 
 	PersonalRoutes(frg)
@@ -161,7 +138,6 @@ func WebClientRoutes(frg *gin.RouterGroup) {
 		// Registered before the group-wide RustAuth/user class below, so the
 		// authenticated class is attached explicitly here.
 		wc.POST("/server-config", middleware.RustAuth(), middleware.RateLimit(utils.RateClassUser), w.ServerConfig)
-		wc.POST("/server-config-v2", middleware.RustAuth(), middleware.RateLimit(utils.RateClassUser), w.ServerConfigV2)
 	}
 
 }

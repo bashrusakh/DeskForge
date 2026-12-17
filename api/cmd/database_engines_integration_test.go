@@ -1,14 +1,13 @@
 package main
 
 import (
+	apilogger "rustdesk-server/api/lib/logger"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -118,8 +117,7 @@ func runStartupMigration(t *testing.T, db *gorm.DB) {
 func useServiceDB(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	prevDB, prevLogger := service.DB, service.Logger
-	log := logrus.New()
-	log.SetOutput(io.Discard)
+	log := apilogger.Discard()
 	service.DB = db
 	service.Logger = log
 	t.Cleanup(func() { service.DB, service.Logger = prevDB, prevLogger })

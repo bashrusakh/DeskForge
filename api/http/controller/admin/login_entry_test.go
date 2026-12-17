@@ -1,6 +1,7 @@
 package admin
 
 import (
+	apilogger "rustdesk-server/api/lib/logger"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -53,8 +53,8 @@ func TestAdminLoginEntryStaysOpenForLDAP(t *testing.T) {
 	global.Config.Ldap.Enable = true
 	service.DB = db
 	service.Config = &global.Config
-	service.Logger = logrus.New()
-	global.Logger = logrus.New()
+	service.Logger = apilogger.Discard()
+	global.Logger = apilogger.Discard()
 	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 5, BanThreshold: 5})
 	bundle := i18n.NewBundle(language.English)
 	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }

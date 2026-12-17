@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -114,7 +115,7 @@ func logThrottled(key, format string, args ...any) {
 	}
 	throttledLogState.last[key] = now
 	throttledLogState.mu.Unlock()
-	global.Logger.Warnf(format, args...)
+	global.Logger.Warn(fmt.Sprintf(format, args...))
 }
 
 func logRateLimited(class utils.RateClass, scope utils.RateScope, ip, user, path string) {

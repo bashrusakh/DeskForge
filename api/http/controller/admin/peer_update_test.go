@@ -10,10 +10,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"rustdesk-server/api/lib/logger"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
@@ -46,7 +46,7 @@ func TestPeerAdminUpdateOptionalMetadata(t *testing.T) {
 	service.DB = db
 	service.AllService = &service.Service{PeerService: &service.PeerService{}}
 	global.Config = config.Config{Lang: "en"}
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	bundle := i18n.NewBundle(language.English)
 	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }
 	global.ApiInitValidator()

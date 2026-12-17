@@ -18,7 +18,6 @@ type User struct {
 // @Produce  json
 // @Success 200 {object} apiResp.UserPayload
 // @Failure 500 {object} response.Response
-// @Router /user/info [get]
 // @Router /currentUser [post]
 // @Security BearerAuth
 func (u *User) Info(c *gin.Context) {

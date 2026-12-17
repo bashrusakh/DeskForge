@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -17,6 +19,15 @@ type Rustdesk struct {
 
 // Keep socket mutation and its persisted state in the same execution order.
 var serverCommandMutation sync.Mutex
+
+// Test seams over the service send call and startup replay delay. The defaults
+// preserve the production service call and replay timing.
+var (
+	sendServerCommand = func(port int, command service.ServerCommand) (string, error) {
+		return service.AllService.ServerCmdService.SendCmd(port, command)
+	}
+	replayServerCmdsDelay = 3 * time.Second
+)
 
 type RustdeskCmd struct {
 	Cmd    string `json:"cmd"`
@@ -235,17 +246,52 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 
 	serverCommandMutation.Lock()
 	defer serverCommandMutation.Unlock()
-	res, err := service.AllService.ServerCmdService.SendCmd(port, command)
+	svc := service.AllService.ServerCmdService
+	managed := os.Getenv("DESKFORGE_NATIVE_STARTUP") == "1"
+	// Persist before delivery in the bundled deployment. A daemon can exit
+	// immediately after replying; its replacement must see the saved policy.
+	cmd, option, mutation := service.NativeStartupMutation(rc.Target, rc.Cmd, rc.Option)
+	if mutation && (cmd == "rs" || cmd == "relay-servers") {
+		if os.Getenv("DESKFORGE_DOMAIN") != "" {
+			response.Fail(c, 101, "Relay configuration is managed by standalone deployment")
+			return
+		}
+		if err := service.ValidateRelayList(option); err != nil {
+			response.Fail(c, 101, err.Error())
+			return
+		}
+	}
+	if managed && mutation {
+		if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
+			response.Fail(c, 101, err.Error())
+			return
+		}
+		if err := svc.PersistCmd(rc.Target, cmd, option); err != nil {
+			global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, cmd, err))
+			response.Fail(c, 101, "Policy persistence failed; command was not sent")
+			return
+		}
+	}
+	res, err := sendServerCommand(port, command)
 	if err != nil {
-		response.Fail(c, 101, err.Error())
+		if managed && mutation {
+			response.Fail(c, 101, "Policy saved, but live application failed or is unknown; inspect current state before retrying")
+		} else {
+			response.Fail(c, 101, err.Error())
+		}
 		return
 	}
-	// Запоминаем применённую set-команду, чтобы восстановить её после
-	// рестарта (PersistCommand сам игнорирует read-команды без option).
-	if perr := service.AllService.ServerCmdService.PersistCommand(command); perr != nil {
-		global.Logger.Warnf("PersistCommand(%s %s): %v", rc.Target, rc.Cmd, perr)
-		response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
-		return
+	if !managed {
+		// Legacy manually launched API servers retain the old replay mechanism.
+		persistCmd, persistOption := rc.Cmd, rc.Option
+		if mutation && (cmd == "rs" || cmd == "relay-servers") {
+			persistCmd, persistOption = cmd, option
+		}
+		if perr := svc.PersistCmd(rc.Target, persistCmd, persistOption); perr != nil {
+			global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr))
+			response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
+			return
+		}
 	}
 	response.Success(c, res)
 }
@@ -260,14 +306,17 @@ func ReplayServerCmds() {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				global.Logger.Errorf("ReplayServerCmds panic: %v", r)
+				global.Logger.Error(fmt.Sprintf("ReplayServerCmds panic: %v", r))
 			}
 		}()
-		time.Sleep(3 * time.Second)
+		time.Sleep(replayServerCmdsDelay)
 		serverCommandMutation.Lock()
 		defer serverCommandMutation.Unlock()
 		states := service.AllService.ServerCmdService.AllCmdStates()
 		for _, st := range states {
+			if os.Getenv("DESKFORGE_DOMAIN") != "" && st.Target == model.ServerCmdTargetIdServer && (st.Cmd == "rs" || st.Cmd == "relay-servers") {
+				continue
+			}
 			port := 0
 			switch st.Target {
 			case model.ServerCmdTargetIdServer:
@@ -279,11 +328,11 @@ func ReplayServerCmds() {
 			}
 			command, err := service.ParseServerCommand(st.Target, st.Cmd, st.Option)
 			if err != nil {
-				global.Logger.Warnf("ReplayServerCmds: skipping %s %s: %v", st.Target, st.Cmd, err)
+				global.Logger.Warn(fmt.Sprintf("ReplayServerCmds: skipping %s %s: %v", st.Target, st.Cmd, err))
 				continue
 			}
-			if _, err := service.AllService.ServerCmdService.SendCmd(port, command); err != nil {
-				global.Logger.Warnf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err)
+			if _, err := sendServerCommand(port, command); err != nil {
+				global.Logger.Warn(fmt.Sprintf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err))
 			}
 		}
 	}()

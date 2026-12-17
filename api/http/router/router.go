@@ -3,7 +3,6 @@ package router
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/web"
 	"rustdesk-server/api/model"
@@ -18,13 +17,9 @@ func WebInit(g *gin.Engine) {
 		// activation profile off the guard is a no-op.
 		webClient := featureGuard(model.LicenseFeatureWebClient)
 		g.GET("/webclient-config/index.js", webClient, i.ConfigJs)
-		if config.WebsocketProxyEnabled() {
-			// Keep the gateway's client-IP resolution consistent with the
-			// engine trust policy: no header trust in standalone TLS mode or
-			// without an explicit gin.trust-proxy.
-			trustProxy := global.Config.Gin.TrustedProxyEnabled()
-			g.GET("/ws/id", webClient, websocketProxy(global.Config.Admin.IdServerPort+2, trustProxy))
-			g.GET("/ws/relay", webClient, websocketProxy(global.Config.Admin.RelayServerPort+2, trustProxy))
+		if global.Config.Rustdesk.GatewayEnabled() {
+			g.GET("/ws/id", webClient, websocketProxy(global.Config.Admin.IdServerPort+2))
+			g.GET("/ws/relay", webClient, websocketProxy(global.Config.Admin.RelayServerPort+2))
 		}
 	}
 
@@ -39,7 +34,7 @@ func WebInit(g *gin.Engine) {
 		webclient.Use(featureGuard(model.LicenseFeatureWebClient), redirectWebClientRoot)
 		webclient.StaticFS("/", http.Dir(global.Config.Gin.ResourcesPath+"/web"))
 	}
-	g.StaticFS("/admin", http.Dir(global.Config.Gin.ResourcesPath+"/admin"))
+	registerSwagger(g, global.Config.Gin.ResourcesPath, global.Config.App.ShowSwagger == 1)
 }
 
 func redirectWebClientUI(c *gin.Context) {

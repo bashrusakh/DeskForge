@@ -62,6 +62,9 @@ func TestAllConfigExposesPublicAddressKeysAdditively(t *testing.T) {
 				t.Fatalf("invalid response: %v", err)
 			}
 			got := payload.Data
+			if _, ok := got["personal"]; ok {
+				t.Fatal("obsolete personal address-book mode is still exposed")
+			}
 
 			// Additive contract: always present, empty string when unset.
 			for key, want := range map[string]string{
@@ -168,5 +171,29 @@ func TestServerAddressesEnumerationFailureReturnsHTTP500(t *testing.T) {
 	}
 	if strings.Contains(recorder.Body.String(), enumerationDetail) {
 		t.Fatalf("response leaked enumerator error: %s", recorder.Body.String())
+	}
+}
+
+func TestAppConfigReportsSwaggerFlag(t *testing.T) {
+	previous := global.Config
+	t.Cleanup(func() { global.Config = previous })
+	gin.SetMode(gin.TestMode)
+
+	for _, enabled := range []int{0, 1} {
+		global.Config.App.ShowSwagger = enabled
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		(&Config{}).AppConfig(c)
+		var payload struct {
+			Data struct {
+				ShowSwagger *int `json:"show_swagger"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusOK || payload.Data.ShowSwagger == nil || *payload.Data.ShowSwagger != enabled {
+			t.Fatalf("show_swagger=%d: status=%d body=%s", enabled, recorder.Code, recorder.Body.String())
+		}
 	}
 }

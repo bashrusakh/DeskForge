@@ -2,35 +2,6 @@ package api
 
 import "rustdesk-server/api/model"
 
-type AddressBookFormData struct {
-	Tags      []string               `json:"tags"`
-	Peers     []*AddressBookPeerForm `json:"peers"`
-	TagColors string                 `json:"tag_colors"`
-}
-
-// AddressBookPeerForm is the typed request representation used by address
-// book synchronization. Credentials remain accepted as input while the
-// storage model keeps them out of raw JSON responses.
-type AddressBookPeerForm struct {
-	model.AddressBook
-	Password string `json:"password"`
-	Hash     string `json:"hash"`
-}
-
-func (f *AddressBookPeerForm) ToAddressBook() *model.AddressBook {
-	if f == nil {
-		return nil
-	}
-	ab := f.AddressBook
-	ab.Password = f.Password
-	ab.Hash = f.Hash
-	return &ab
-}
-
-type AddressBookForm struct {
-	Data string `json:"data" example:"{\"tags\":[\"tag1\",\"tag2\",\"tag3\"],\"peers\":[{\"id\":\"abc\",\"username\":\"abv-l\",\"hostname\":\"\",\"platform\":\"Windows\",\"alias\":\"\",\"tags\":[\"tag1\",\"tag2\"],\"hash\":\"hash\"}],\"tag_colors\":\"{\\\"tag1\\\":4288585374,\\\"tag2\\\":4278238420,\\\"tag3\\\":4291681337}\"}"`
-}
-
 type PeerForm struct {
 	Cpu      string `json:"cpu"`
 	Hostname string `json:"hostname"`

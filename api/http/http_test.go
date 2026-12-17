@@ -40,7 +40,7 @@ func TestTrustedProxiesSafeByDefault(t *testing.T) {
 	// Unconfigured: no proxy is trusted, so forwarding headers are ignored.
 	global.Config.Gin.TrustProxy = ""
 	g := ipEngine(t)
-	if err := configureTrustedProxies(g); err != nil {
+	if err := configureTrustedProxies(g, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := queryIP(t, g, "198.51.100.7:1234", "203.0.113.9"); got != "198.51.100.7" {
@@ -50,7 +50,7 @@ func TestTrustedProxiesSafeByDefault(t *testing.T) {
 	// Explicit trusted proxy: headers count only from that peer.
 	global.Config.Gin.TrustProxy = "127.0.0.1, 10.0.0.0/8"
 	g = ipEngine(t)
-	if err := configureTrustedProxies(g); err != nil {
+	if err := configureTrustedProxies(g, "", global.Config.Gin.TrustProxy); err != nil {
 		t.Fatal(err)
 	}
 	if got := queryIP(t, g, "127.0.0.1:1234", "203.0.113.9"); got != "203.0.113.9" {
@@ -63,7 +63,7 @@ func TestTrustedProxiesSafeByDefault(t *testing.T) {
 	// Standalone TLS terminates at the API: forwarded headers never count.
 	t.Setenv("DESKFORGE_DOMAIN", "desk.example.org")
 	g = ipEngine(t)
-	if err := configureTrustedProxies(g); err != nil {
+	if err := configureTrustedProxies(g, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := queryIP(t, g, "127.0.0.1:1234", "203.0.113.9"); got != "127.0.0.1" {

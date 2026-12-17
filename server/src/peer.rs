@@ -21,11 +21,9 @@ use std::{
 };
 
 type IpBlockMap = HashMap<String, ((u32, Instant), (HashSet<String>, Instant))>;
-type UserStatusMap = HashMap<Vec<u8>, Arc<(Option<Vec<u8>>, bool)>>;
 type IpChangesMap = HashMap<String, (Instant, HashMap<String, i32>)>;
 lazy_static::lazy_static! {
     pub(crate) static ref IP_BLOCKER: Mutex<IpBlockMap> = Default::default();
-    pub(crate) static ref USER_STATUS: RwLock<UserStatusMap> = Default::default();
     pub(crate) static ref IP_CHANGES: Mutex<IpChangesMap> = Default::default();
 }
 pub const IP_CHANGE_DUR: u64 = 180;
@@ -3225,6 +3223,32 @@ mod tests {
         let peer = pm.get("111111").await.unwrap();
         assert!(peer.read().await.info.ip.is_empty());
         drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+    #[tokio::test]
+    async fn concurrent_load_returns_the_same_cached_peer() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-concurrent-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        db.insert_peer("123456789", b"uuid", b"pk", "")
+            .await
+            .unwrap();
+        let pm = PeerMap::with_database(db);
+        // Both loads miss the cache and race to populate it: the second must
+        // reconcile with the first entry instead of replacing it.
+        let (a, b) =
+            hbb_common::futures::future::join(pm.get("123456789"), pm.get("123456789")).await;
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(Arc::ptr_eq(
+            &a,
+            &pm.get_in_memory("123456789").await.unwrap()
+        ));
+        pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
 }

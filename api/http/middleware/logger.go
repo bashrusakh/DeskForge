@@ -1,20 +1,20 @@
-﻿package middleware
+package middleware
 
 import (
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
-	"github.com/sirupsen/logrus"
 )
 
-// Logger 
+// Logger
 func Logger() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		global.Logger.WithFields(
-			logrus.Fields{
-				"uri":    c.Request.URL,
-				"ip":     c.ClientIP(),
-				"method": c.Request.Method,
-			}).Debug("Request")
+		// Route templates retain useful diagnostics without logging query
+		// credentials (OAuth state, codes) or secret path parameters.
+		route := c.FullPath()
+		if route == "" {
+			route = "(unmatched)"
+		}
+		global.Logger.Debug("Request", "uri", route, "ip", c.ClientIP(), "method", c.Request.Method)
 		c.Next()
 	}
 }

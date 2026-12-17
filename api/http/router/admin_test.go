@@ -10,13 +10,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -102,24 +102,27 @@ func TestDashboardRequiresServerAdmin(t *testing.T) {
 	global.DB = db
 	global.Config.Admin.IdServerPort = 1 // invalid socket targets, no real daemons needed
 	global.Config.Admin.RelayServerPort = 0
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	bundle := i18n.NewBundle(language.English)
-	if err := bundle.AddMessages(language.English, &i18n.Message{ID:"NeedLogin", Other:"Need login"}, &i18n.Message{ID:"NoAccess", Other:"No access"}); err != nil {
+	if err := bundle.AddMessages(language.English, &i18n.Message{ID: "NeedLogin", Other: "Need login"}, &i18n.Message{ID: "NoAccess", Other: "No access"}); err != nil {
 		t.Fatal(err)
 	}
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
 	service.DB = db
-	service.Config = &config.Config{App:config.App{TokenExpire:time.Hour}}
+	service.Config = &config.Config{App: config.App{TokenExpire: time.Hour}}
 	service.Logger = global.Logger
-	service.AllService = &service.Service{UserService:&service.UserService{}, ServerCmdService:&service.ServerCmdService{}}
+	service.AllService = &service.Service{UserService: &service.UserService{}, ServerCmdService: &service.ServerCmdService{}}
 
-	for _, account := range []struct { token string; admin bool }{{"ordinary", false}, {"admin", true}} {
+	for _, account := range []struct {
+		token string
+		admin bool
+	}{{"ordinary", false}, {"admin", true}} {
 		isAdmin := account.admin
-		u := &model.User{Username:account.token, Status:model.COMMON_STATUS_ENABLE, IsAdmin:&isAdmin}
+		u := &model.User{Username: account.token, Status: model.COMMON_STATUS_ENABLE, IsAdmin: &isAdmin}
 		if err := db.Create(u).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Create(&model.UserToken{UserId:u.Id, Token:account.token, ExpiredAt:time.Now().Add(time.Hour).Unix()}).Error; err != nil {
+		if err := db.Create(&model.UserToken{UserId: u.Id, Token: account.token, ExpiredAt: time.Now().Add(time.Hour).Unix()}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -129,7 +132,7 @@ func TestDashboardRequiresServerAdmin(t *testing.T) {
 	group.Use(middleware.BackendUserAuth())
 	DashboardBind(group)
 	for _, endpoint := range []string{"stats", "health"} {
-		for _, token := range []string{"", "ordinary", "admin"} {
+		for _, token := range []string{"", "invalid", "ordinary", "admin"} {
 			w := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/api/admin/dashboard/"+endpoint, nil)
 			if token != "" {
@@ -147,9 +150,52 @@ func TestDashboardRequiresServerAdmin(t *testing.T) {
 				if body.Code != 0 || body.Data == nil {
 					t.Fatalf("%s admin denied: %s", endpoint, w.Body.String())
 				}
+				if endpoint == "health" {
+					data, ok := body.Data.(map[string]any)
+					if !ok {
+						t.Fatalf("invalid health data: %s", w.Body.String())
+					}
+					database, ok := data["database"].(map[string]any)
+					if !ok || database["online"] != true {
+						t.Fatalf("healthy database missing from health response: %s", w.Body.String())
+					}
+				}
 			} else if body.Code != 403 || body.Data != nil {
 				t.Fatalf("%s exposed global data to %q: %s", endpoint, token, w.Body.String())
 			}
 		}
 	}
+
+	// A database failure must not look like token expiration or disclose
+	// authenticated dashboard data. Missing credentials still fail normally.
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, endpoint := range []string{"stats", "health"} {
+		for _, token := range []string{"admin", "ordinary", "invalid", ""} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/dashboard/"+endpoint, nil)
+			if token != "" {
+				req.Header.Set("api-token", token)
+			}
+			r.ServeHTTP(w, req)
+			var body struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+				Data    any    `json:"data"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if token == "" {
+				if body.Code != 403 || body.Data != nil {
+					t.Fatalf("%s missing credentials: %s", endpoint, w.Body.String())
+				}
+			} else if w.Code != http.StatusServiceUnavailable || body.Code != http.StatusServiceUnavailable ||
+				body.Message != "AuthDatabaseUnavailable" || body.Data != nil {
+				t.Fatalf("%s infrastructure failure for %q: HTTP %d %s", endpoint, token, w.Code, w.Body.String())
+			}
+		}
+	}
+
 }

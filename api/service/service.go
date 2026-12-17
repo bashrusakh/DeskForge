@@ -1,7 +1,8 @@
 package service
 
 import (
-	log "github.com/sirupsen/logrus"
+	"log/slog"
+
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/jwt"
@@ -10,8 +11,6 @@ import (
 )
 
 type Service struct {
-	//AdminService     *AdminService
-	//AdminRoleService *AdminRoleService
 	*UserService
 	*AddressBookService
 	*TagService
@@ -32,23 +31,15 @@ type Service struct {
 	*LicenseService
 }
 
-type Dependencies struct {
-	Config *config.Config
-	DB     *gorm.DB
-	Logger *log.Logger
-	Jwt    *jwt.Jwt
-	Lock   *lock.Locker
-}
-
 var Config *config.Config
 var DB *gorm.DB
-var Logger *log.Logger
+var Logger *slog.Logger
 var Jwt *jwt.Jwt
 var Lock lock.Locker
 
 var AllService *Service
 
-func New(c *config.Config, g *gorm.DB, l *log.Logger, j *jwt.Jwt, lo lock.Locker) *Service {
+func New(c *config.Config, g *gorm.DB, l *slog.Logger, j *jwt.Jwt, lo lock.Locker) *Service {
 	Config = c
 	DB = g
 	Logger = l
@@ -66,11 +57,5 @@ func Paginate(page, pageSize uint) func(db *gorm.DB) *gorm.DB {
 		page, pageSize = model.NormalizePagination(page, pageSize)
 		offset := (page - 1) * pageSize
 		return db.Offset(int(offset)).Limit(int(pageSize))
-	}
-}
-
-func CommonEnable() func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		return db.Where("status = ?", model.COMMON_STATUS_ENABLE)
 	}
 }

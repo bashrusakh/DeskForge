@@ -176,3 +176,11 @@ other = "Too many requests."
 description = "Request body too large."
 one = "Request body too large."
 other = "Request body too large."
+
+[OAuthStoredSecretUnreadable]
+one = "The stored client secret cannot be read. Verify the original installation encryption key, then enter a new client secret if the stored secret is damaged."
+other = "The stored client secret cannot be read. Verify the original installation encryption key, then enter a new client secret if the stored secret is damaged."
+
+[OAuthInstallationKeyMissing]
+one = "The installation encryption key is missing. Restore the original key before saving."
+other = "The installation encryption key is missing. Restore the original key before saving."

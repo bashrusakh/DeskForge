@@ -42,49 +42,5 @@ test('only the accepted list generation may publish its snapshot metadata', asyn
   assert.deepEqual(state.list, [{ id: 'new' }])
 })
 
-test('device rows keep HBBS, HTTP and inventory times separate', () => {
-  const state = src('composables/usePeerSnapshot.js')
-  assert.match(state, /peerInstant\(row\?\.last_hbbs_seen\)/)
-  assert.match(state, /peerInstant\(row\?\.last_online_time\)/)
-  assert.match(state, /peerInstant\(row\?\.last_sysinfo_at\)/)
-  for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
-    const text = src(path)
-    assert.match(text, /#status="\{ row \}"/)
-    assert.match(text, /<peer-presence :status="presence\(row\)"/)
-    assert.match(text, /DashboardPresenceSnapshotUnavailable/)
-    for (const value of ['online', 'offline', 'unknown']) {
-      assert.match(text, new RegExp(`<el-option value="${value}"`))
-    }
-  }
-  const admin = src('views/peer/index.vue')
-  for (const slot of ['lastHbbsSeen', 'lastOnlineTime', 'lastSysinfoAt']) {
-    assert.ok(admin.includes(`#${slot}="{ row }"`), slot)
-  }
-  for (const name of ['last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'match_state', 'guid']) {
-    assert.ok(admin.includes(`name: '${name}'`), name)
-  }
-})
 
-test('registration states and the unresolved filter are explicit', () => {
-  assert.equal(peerMatchStateKey(0), 'PeerMatchStateUnreconciled')
-  assert.equal(peerMatchStateKey(1), 'PeerMatchStateMatched')
-  assert.equal(peerMatchStateKey(2), 'PeerMatchStateQuarantined')
-  assert.equal(peerMatchStateKey(3), 'PeerMatchStateRegistrationGone')
-  assert.equal(peerMatchStateKey(99), 'DashboardUnknown')
-  const admin = src('views/peer/index.vue')
-  assert.match(admin, /v-model="listQuery\.match_state"/)
-  assert.match(admin, /:label="T\('DeviceRegistrationState'\)"/)
-  assert.match(admin, /row\.quarantine_reason/)
-})
 
-test('the All Devices editor cannot create or rewrite registered identity', () => {
-  const admin = src('views/peer/index.vue')
-  assert.doesNotMatch(admin, /@click="toAdd"/)
-  assert.doesNotMatch(admin, /const toAdd =/)
-  assert.match(admin, /<el-input :model-value="formData\.id \|\| '—'" disabled\/>/)
-  assert.match(admin, /<el-input :model-value="formData\.uuid \|\| '—'" disabled\/>/)
-  const form = src('views/peer/peerForm.mjs')
-  for (const field of ['match_state', 'guid', 'quarantine_reason', 'last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'presence']) {
-    assert.ok(form.includes(field + ':'), field)
-  }
-})

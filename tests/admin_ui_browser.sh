@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Serve the freshly built admin-ui/dist under /admin/ on loopback and run the
-# headless Chromium smoke test against it. No Docker image or live Go API.
-# Run `npm run build` in admin-ui/ first (CI does).
+# headless Chromium smoke tests against it and the packaged Swagger UI.
+# No Docker image or live Go API. Build admin-ui and api/swagger-ui first (CI does).
 set -euo pipefail
 
 test -f admin-ui/dist/index.html || {
@@ -9,10 +9,13 @@ test -f admin-ui/dist/index.html || {
   exit 1
 }
 
+test -f api/resources/swagger/index.html || {
+  echo "Swagger UI assets missing; run npm --prefix api/swagger-ui ci and npm --prefix api/swagger-ui run build" >&2
+  exit 1
+}
+
 tmp=$(mktemp -d)
 www="$tmp/www"
-mkdir -p "$www"
-ln -s "$PWD/admin-ui/dist" "$www/admin"
 server_pid=""
 cleanup() {
   if [[ -n "$server_pid" ]]; then
@@ -21,6 +24,26 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
+
+mkdir -p "$www/admin" "$www/swagger" "$www/admin/swagger"
+for entry in "$PWD"/admin-ui/dist/*; do
+  ln -s "$entry" "$www/admin/"
+done
+if [[ -n "${DESKFORGE_VISUAL_BASE_DIST:-}" ]]; then
+  base_dist=$(realpath "$DESKFORGE_VISUAL_BASE_DIST")
+  test -f "$base_dist/index.html"
+  mkdir -p "$www/base/admin"
+  for entry in "$base_dist"/*; do
+    ln -s "$entry" "$www/base/admin/"
+  done
+fi
+for prefix in "$www/swagger" "$www/admin/swagger"; do
+  for asset in "$PWD"/api/resources/swagger/*; do
+    ln -s "$asset" "$prefix/"
+  done
+done
+ln -s "$PWD/api/docs/api/api_swagger.json" "$www/swagger/doc.json"
+ln -s "$PWD/api/docs/admin/admin_swagger.json" "$www/admin/swagger/doc.json"
 
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$www" >/dev/null 2>&1 &
@@ -53,3 +76,6 @@ if command -v google-chrome >/dev/null 2>&1; then
 fi
 
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_browser.py
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/swagger_ui_browser.py
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_server_visual.py
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_list_visual.py

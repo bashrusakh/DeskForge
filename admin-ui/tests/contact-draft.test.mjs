@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createContactDraft, contactDraftFromPeer } from '../src/views/address_book/contactDraft.mjs'
+import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.mjs'
 
 test('add from peer never inherits previous draft or edit state', () => {
   const form = contactDraftFromPeer({ id: 'one', username: 'operator', hostname: 'host', os: 'Windows 11' })
@@ -17,4 +17,17 @@ test('draft collections and tags are independent arrays', () => {
   a.user_ids.push(1)
   assert.deepEqual(b.tags, [])
   assert.deepEqual(b.user_ids, [])
+})
+
+test('contact credentials are bound to device, owner and collection, not metadata', () => {
+  const draft = { ...createContactDraft(), id: 'peer', user_id: 7, collection_id: 0, hash: 'hash', password: 'secret' }
+  const original = contactCredentialScope(draft)
+  assert.equal(contactCredentialScope({ ...draft, alias: 'renamed' }), original)
+  for (const change of [{ id: 'other' }, { user_id: 8 }, { collection_id: 1 }]) {
+    assert.notEqual(contactCredentialScope({ ...draft, ...change }), original)
+  }
+  clearContactCredentials(draft)
+  assert.equal(draft.hash, '')
+  assert.equal(draft.password, '')
+  assert.equal(contactCredentialScope(draft), original)
 })
