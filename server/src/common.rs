@@ -386,7 +386,7 @@ mod websocket_tests {
             if fragmented {
                 client
                     .send(Message::Frame(Frame::message(
-                        vec![0; limit].into(),
+                        vec![0u8; limit],
                         OpCode::Data(Data::Binary),
                         false,
                     )))
@@ -394,7 +394,7 @@ mod websocket_tests {
                     .unwrap();
                 client
                     .send(Message::Frame(Frame::message(
-                        vec![0; 1].into(),
+                        vec![0u8; 1],
                         OpCode::Data(Data::Continue),
                         true,
                     )))
