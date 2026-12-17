@@ -230,6 +230,30 @@ definitions:
     - grantee_id
     - grantee_type
     type: object
+  admin.DeviceTokenCreateForm:
+    properties:
+      expires_at:
+        minimum: 0
+        type: integer
+      name:
+        maxLength: 128
+        type: string
+      scopes:
+        items:
+          type: string
+        minItems: 1
+        type: array
+    required:
+    - name
+    - scopes
+    type: object
+  admin.DeviceTokenRevokeForm:
+    properties:
+      id:
+        type: integer
+    required:
+    - id
+    type: object
   admin.GithubBuildConfigForm:
     properties:
       payload_key:
@@ -1175,6 +1199,47 @@ definitions:
       list:
         items:
           $ref: '#/definitions/model.CustomPresetSafe'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+    type: object
+  model.DeviceApiTokenCreated:
+    properties:
+      secret:
+        type: string
+      token:
+        $ref: '#/definitions/model.DeviceApiTokenSafe'
+    type: object
+  model.DeviceApiTokenSafe:
+    properties:
+      created_at:
+        type: string
+      created_by_user_id:
+        type: integer
+      expires_at:
+        type: integer
+      id:
+        type: integer
+      last_used_at:
+        type: integer
+      name:
+        type: string
+      revoked_at:
+        type: integer
+      scopes:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  model.DeviceApiTokenSafeList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.DeviceApiTokenSafe'
         type: array
       page:
         type: integer
