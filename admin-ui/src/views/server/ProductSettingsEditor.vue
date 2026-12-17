@@ -22,13 +22,14 @@
         </div>
       </section>
 
-      <el-tabs v-model="activeGroup" class="product-settings-tabs" :aria-label="T('ServerConfig')">
+      <app-tabs v-model="activeGroup" class="product-settings-tabs" :label="T('ServerConfig')">
         <el-tab-pane v-for="group in tabs" :key="group.title" :name="group.title" :label="tabLabel(group)">
-          <page-section :title="T(group.title)" :subtitle="T(group.help)">
+          <page-section :subtitle="T(group.help)">
             <template v-for="section in group.sections" :key="section.title">
               <component :is="section.title === 'ProductLDAPMapping' ? 'details' : 'div'"
                          :class="section.title === 'ProductLDAPMapping' ? 'settings-mapping' : 'settings-fields'"
-                         :open="section.title === 'ProductLDAPMapping' && attention(section.fields) > 0 ? true : undefined">
+                         :open="section.title === 'ProductLDAPMapping' ? mappingOpen : undefined"
+                         @toggle="section.title === 'ProductLDAPMapping' && onMappingToggle($event)">
                 <summary v-if="section.title === 'ProductLDAPMapping'">{{ sectionLabel(section) }}</summary>
                 <p v-if="section.title === 'ProductLDAPMapping'" class="setting-hint">{{ T(section.help) }}</p>
                 <div v-for="field in section.fields.filter(item => visibleField(item, rows[item.name], drafts))"
@@ -131,7 +132,7 @@
             </page-section>
           </template>
         </el-tab-pane>
-      </el-tabs>
+      </app-tabs>
     </template>
   </div>
 </template>
@@ -145,16 +146,13 @@ import { useAppStore } from '@/store/app'
 import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings, connectionDiagnostics } from '@/api/config'
 import PageSection from '@/components/ui/PageSection.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
-import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField } from './productSettings.mjs'
+import AppTabs from '@/components/ui/AppTabs.vue'
+import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from './productSettings.mjs'
+
 import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 
 // Tabs are presentation only: all drafts, pending state and API operations retain one owner.
-const tabs = settingGroups.filter(group => group.title !== 'ProductLDAPMapping').map(group => ({
-  ...group,
-  sections: group.title === 'ProductLDAP'
-    ? [group, settingGroups.find(item => item.title === 'ProductLDAPMapping')]
-    : [group],
-}))
+const tabs = settingTabs
 const activeGroup = ref(tabs[0].title)
 const criticalHelp = new Set([
   'rustdesk.id-server', 'rustdesk.api-server', 'rustdesk.ws-host', 'gin.trust-proxy', 'app.show-swagger', 'app.register',
@@ -167,13 +165,15 @@ const snapshot = ref(null)
 const drafts = reactive({})
 const rows = computed(() => Object.fromEntries((snapshot.value?.settings || []).map(row => [row.name, row])))
 const dirty = computed(() => settingFields.some(field => isDirty(field, rows.value[field.name], drafts)))
-const attention = fields => fields.filter(field => rows.value[field.name]?.pending || isDirty(field, rows.value[field.name], drafts)).length
-const withAttention = (title, fields) => {
-  const count = attention(fields)
-  return T(title) + (count ? ' (' + count + ')' : '')
-}
+const attention = fields => attentionCount(fields, rows.value, drafts)
+const withAttention = (title, fields) => attentionLabel(T, title, attention(fields))
 const tabLabel = group => withAttention(group.title, group.sections.flatMap(section => section.fields))
 const sectionLabel = section => withAttention(section.title, section.fields)
+const mappingFields = tabs.find(tab => tab.title === 'ProductLDAP')
+  ?.sections.find(section => section.title === 'ProductLDAPMapping')?.fields || []
+const mappingOpen = ref(false)
+const mappingAttention = computed(() => attention(mappingFields))
+const onMappingToggle = event => { mappingOpen.value = !!event.target?.open }
 const pending = computed(() => (snapshot.value?.settings || []).some(row => row.pending))
 const activeGateway = computed(() => rows.value['rustdesk.ws-proxy']?.value === true)
 const activeWebClient = computed(() => rows.value['app.web-client']?.value === 1)
@@ -232,6 +232,8 @@ watch(busy, (value) => {
 
 function install (data, preserve = false, changed = '') {
   if (!Array.isArray(data?.settings) || typeof data.generation !== 'string') throw new Error('Invalid settings response')
+  const hadSnapshot = snapshot.value !== null
+  const previousAttention = mappingAttention.value
   const previous = rows.value
   const oldDrafts = { ...drafts }
   snapshot.value = data
@@ -244,6 +246,10 @@ function install (data, preserve = false, changed = '') {
   probe.value = ''
   diagnostics.value = null
   tlsError.value = false
+  // Attention may open the disclosure, but only the user closes or preserves it.
+  const nextAttention = mappingAttention.value
+  if (!hadSnapshot) mappingOpen.value = nextAttention > 0
+  else if (previousAttention === 0 && nextAttention > 0) mappingOpen.value = true
 }
 
 function activeDisplay (field, value) {
@@ -274,7 +280,11 @@ function fail (e, fallback) {
 async function refresh () {
   if (busy.value || loading.value) return
   if (dirty.value) {
-    try { await ElMessageBox.confirm(T('ProductDiscardConfirm'), T('Confirm'), { type: 'warning' }) } catch (_) { return }
+    try {
+      await ElMessageBox.confirm(T('ProductDiscardConfirm'), T('Confirm'), {
+        confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning',
+      })
+    } catch (_) { return }
   }
   busy.value = loading.value = true
   error.value = ''
@@ -293,7 +303,11 @@ async function mutate (field, remove, clear = false) {
   if (!remove && !clear && !validDraft(field, drafts[field.name])) return
   if (clear && field.type !== 'secret') return
   if (remove || clear) {
-    try { await ElMessageBox.confirm(T(clear ? 'ProductSecretClearConfirm' : 'ProductResetConfirm'), T('Confirm'), { type: 'warning' }) } catch (_) { return }
+    try {
+      await ElMessageBox.confirm(T(clear ? 'ProductSecretClearConfirm' : 'ProductResetConfirm'), T('Confirm'), {
+        confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning',
+      })
+    } catch (_) { return }
   }
   busy.value = true
   error.value = notice.value = ''
@@ -323,7 +337,11 @@ const clearSecret = (field, event) => runFocused(event, () => mutate(field, fals
 async function signInAgain () {
   if (busy.value) return
   if (dirty.value) {
-    try { await ElMessageBox.confirm(T('ProductDiscardConfirm'), T('Confirm'), { type: 'warning' }) } catch (_) { return }
+    try {
+      await ElMessageBox.confirm(T('ProductDiscardConfirm'), T('Confirm'), {
+        confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning',
+      })
+    } catch (_) { return }
   }
   busy.value = true
   await useUserStore().logout()
@@ -333,7 +351,11 @@ async function signInAgain () {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function applyChanges () {
   if (busy.value || dirty.value || !pending.value || !snapshot.value?.restart_available) return
-  try { await ElMessageBox.confirm(T('ProductApplyConfirm'), T('ProductApply'), { type: 'warning' }) } catch (_) { return }
+  try {
+    await ElMessageBox.confirm(T('ProductApplyConfirm'), T('ProductApply'), {
+      confirmButtonText: T('Confirm'), cancelButtonText: T('Cancel'), type: 'warning',
+    })
+  } catch (_) { return }
   busy.value = applying.value = true
   reauth.value = false
   error.value = notice.value = ''
@@ -455,14 +477,6 @@ async function probeGateway (event) {
 .setting-buttons :deep(.el-button + .el-button), .product-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .setting-label { font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
 .setting-hint { color: var(--color-muted); font-size: var(--font-size-secondary); overflow-wrap: anywhere; }
-.product-settings :deep(.el-tag--warning) {
-  --el-tag-text-color: var(--color-text);
-  --el-tag-bg-color: var(--color-warning-soft);
-  --el-tag-border-color: var(--color-warning);
-  color: var(--color-text);
-  background-color: var(--color-warning-soft);
-  border-color: var(--color-warning);
-}
 .setting-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); min-width: 0; }
 .settings-mapping > summary { cursor: pointer; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
 .settings-mapping { border-top: 1px solid var(--color-border); padding-top: var(--space-3); }

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hbb_common::{
     allow_err, bail,
-    bytes::{Bytes, BytesMut},
+    bytes::Bytes,
     futures_util::{future, sink::SinkExt, stream::StreamExt, Sink, Stream},
     log,
     protobuf::Message as _,
@@ -18,7 +18,7 @@ use hbb_common::{
         self,
         io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
         net::{TcpListener, TcpStream},
-        sync::{Mutex, RwLock},
+        sync::{Mutex, Notify, RwLock},
         time::{interval, Duration},
     },
     ResultType,
@@ -1866,9 +1866,8 @@ async fn make_pair_(
                         log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                         let id = format!("{}:{}", addr.ip(), addr.port());
                         USAGE.write().await.insert(id.clone(), Default::default());
-                        if !stream.is_ws() && !peer.is_ws() {
-                            peer.set_raw();
-                            stream.set_raw();
+                        let raw = !stream.is_ws() && !peer.is_ws();
+                        if raw {
                             log::info!("Both are raw");
                         }
                         // Hold the half-pair's reservations for the whole relay,
@@ -1895,6 +1894,7 @@ async fn make_pair_(
                             addr,
                             stream,
                             peer,
+                            raw,
                             limiter,
                             pair_class_guard,
                             id.clone(),
@@ -2008,13 +2008,23 @@ async fn forward(
     mut source: RelayRead,
     mut destination: RelayWrite,
     activity: &RelayActivity,
+    stop: &Notify,
     class: RelayPairClass,
     pair_limiter: &Limiter,
     blacklist_limiter: &Limiter,
     free_pool: &Limiter,
     total_limiter: &Limiter,
 ) -> ResultType<()> {
-    while let Some(Ok(bytes)) = source.next().await {
+    loop {
+        let bytes = tokio::select! {
+            biased;
+            _ = stop.notified() => return Ok(()),
+            item = source.next() => match item {
+                Some(Ok(bytes)) => bytes,
+                Some(Err(err)) => return Err(err.into()),
+                None => return Ok(()),
+            },
+        };
         activity
             .last_recv_ms
             .store(activity.elapsed_ms(), Ordering::Relaxed);
@@ -2033,13 +2043,13 @@ async fn forward(
         }
         activity.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
-    Ok(())
 }
 
 async fn relay(
     addr: SocketAddr,
     stream: impl StreamTrait,
     peer: Box<dyn StreamTrait>,
+    raw: bool,
     total_limiter: Limiter,
     pair_class: FairShareGuard,
     id: String,
@@ -2075,12 +2085,14 @@ async fn relay(
         total_bits: AtomicUsize::new(0),
         restricted: AtomicBool::new(false),
     };
-    let (stream_read, stream_write) = Box::new(stream).into_halves();
-    let (peer_read, peer_write) = peer.into_halves();
+    let (stream_read, stream_write) = Box::new(stream).into_halves(raw);
+    let (peer_read, peer_write) = peer.into_halves(raw);
+    let stop = Notify::new();
     let a_to_b = forward(
         stream_read,
         peer_write,
         &activity,
+        &stop,
         class,
         &limiter,
         &blacklist_limiter,
@@ -2091,6 +2103,7 @@ async fn relay(
         peer_read,
         stream_write,
         &activity,
+        &stop,
         class,
         &limiter,
         &blacklist_limiter,
@@ -2098,12 +2111,22 @@ async fn relay(
         &total_limiter,
     );
     tokio::pin!(a_to_b, b_to_a);
+    let mut a_done = false;
+    let mut b_done = false;
     let mut idle_timer = interval(Duration::from_secs(3));
     let mut stats_timer = interval(Duration::from_secs(1));
     loop {
         tokio::select! {
-            result = &mut a_to_b => return result,
-            result = &mut b_to_a => return result,
+            result = &mut a_to_b, if !a_done => {
+                result?;
+                a_done = true;
+                stop.notify_one();
+            }
+            result = &mut b_to_a, if !b_done => {
+                result?;
+                b_done = true;
+                stop.notify_one();
+            }
             _ = stats_timer.tick() => {}
             _ = idle_timer.tick() => {
                 // Preserve the original three-second cadence and whole-second
@@ -2118,6 +2141,11 @@ async fn relay(
             }
         }
 
+        // A normal EOF stops new reads, not an already accepted payload.
+        // Fatal errors and blocklist enforcement still abort both directions.
+        if a_done && b_done {
+            return Ok(());
+        }
         let n = tm.elapsed().as_millis() as usize;
         if n >= 1_000 {
             if BLOCKLIST.read().await.contains(&ip) {
@@ -2188,9 +2216,8 @@ type RelayWrite = Pin<Box<dyn Sink<Bytes, Error = hbb_common::anyhow::Error> + S
 #[async_trait]
 trait StreamTrait: Send + Sync + 'static {
     async fn recv(&mut self) -> Option<Result<Bytes, Error>>;
-    fn into_halves(self: Box<Self>) -> (RelayRead, RelayWrite);
+    fn into_halves(self: Box<Self>, raw: bool) -> (RelayRead, RelayWrite);
     fn is_ws(&self) -> bool;
-    fn set_raw(&mut self);
     /// Bound the largest inbound frame. A no-op where the transport already
     /// has its own bound.
     fn set_max_packet_length(&mut self, n: usize);
@@ -2204,11 +2231,42 @@ impl StreamTrait for FramedStream {
             .map(|result| result.map(|bytes| bytes.freeze()))
     }
 
-    fn into_halves(self: Box<Self>) -> (RelayRead, RelayWrite) {
-        // Relay transports have no server-side payload encryption or send
-        // deadline in FramedStream; the socket itself owns the stall timeout.
-        // Splitting the existing Framed preserves its codec and read-ahead.
+    fn into_halves(mut self: Box<Self>, raw: bool) -> (RelayRead, RelayWrite) {
+        use hbb_common::tokio_util::codec::{Framed, FramedParts};
+
         debug_assert!(!self.is_secured() && self.3 == 0);
+        if raw {
+            self.set_raw();
+            // The registration only reads. Retain the original sink if any
+            // pending output exists rather than bypassing those bytes.
+            if self.write_buffer().is_empty() {
+                let parts = self.0.into_parts();
+                let (reader, writer) = tokio::io::split(parts.io);
+                let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
+                read_parts.read_buf = parts.read_buf;
+                read_parts.write_buf = parts.write_buf;
+                let reader =
+                    Framed::from_parts(read_parts).map(|result| result.map(|bytes| bytes.freeze()));
+                let writer = hbb_common::futures_util::sink::unfold(
+                    writer,
+                    |mut writer, mut bytes: Bytes| async move {
+                        while !bytes.is_empty() {
+                            if writer.write_buf(&mut bytes).await? == 0 {
+                                return Err(Error::new(
+                                    std::io::ErrorKind::WriteZero,
+                                    "failed to write frame to transport",
+                                )
+                                .into());
+                            }
+                        }
+                        writer.flush().await?;
+                        Ok::<_, hbb_common::anyhow::Error>(writer)
+                    },
+                );
+                return (Box::pin(reader), Box::pin(writer));
+            }
+        }
+
         let (sink, stream) = self.0.split();
         (
             Box::pin(stream.map(|result| result.map(|bytes| bytes.freeze()))),
@@ -2218,10 +2276,6 @@ impl StreamTrait for FramedStream {
 
     fn is_ws(&self) -> bool {
         false
-    }
-
-    fn set_raw(&mut self) {
-        self.set_raw();
     }
 
     fn set_max_packet_length(&mut self, n: usize) {
@@ -2247,7 +2301,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> StreamTrait
         }
     }
 
-    fn into_halves(self: Box<Self>) -> (RelayRead, RelayWrite) {
+    fn into_halves(self: Box<Self>, _raw: bool) -> (RelayRead, RelayWrite) {
         let (sink, stream) = (*self).split();
         let stream = stream.map(|result| match result {
             Ok(tungstenite::Message::Binary(bytes)) => Ok(bytes),
@@ -2268,8 +2322,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> StreamTrait
         true
     }
 
-    fn set_raw(&mut self) {}
-
     fn set_max_packet_length(&mut self, _n: usize) {
         // The WebSocket transport keeps its own message/frame bounds.
     }
@@ -2278,6 +2330,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> StreamTrait
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hbb_common::bytes::BytesMut;
     use hbb_common::tokio::sync::mpsc;
     use std::{sync::atomic::AtomicBool, sync::Arc};
 
@@ -2313,7 +2366,7 @@ mod tests {
             self.incoming.recv().await.map(|bytes| Ok(bytes.freeze()))
         }
 
-        fn into_halves(self: Box<Self>) -> (RelayRead, RelayWrite) {
+        fn into_halves(self: Box<Self>, _raw: bool) -> (RelayRead, RelayWrite) {
             let TestStream {
                 incoming,
                 outgoing,
@@ -2345,8 +2398,6 @@ mod tests {
         fn is_ws(&self) -> bool {
             false
         }
-
-        fn set_raw(&mut self) {}
 
         fn set_max_packet_length(&mut self, _n: usize) {}
     }
@@ -4121,5 +4172,252 @@ mod tests {
         let raw = check_cmd(b"metrics ", limiter()).await;
         assert!(raw.trim_start().starts_with('{'));
         metrics_json(&raw);
+    }
+    #[tokio::test]
+    async fn relay_finishes_accepted_write_after_reverse_eof() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        for (raw, stall) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (client, source) = tokio::io::duplex(1024);
+            let (destination, mut receiver) = tokio::io::duplex(32);
+            let mut client = FramedStream::from(client, addr);
+            let mut codec = BytesCodec::new();
+            if raw {
+                client.set_raw();
+                codec.set_raw();
+            }
+            let mut task = tokio::spawn(relay(
+                addr,
+                FramedStream::from(source, addr),
+                Box::new(FramedStream::from(
+                    with_write_stall_timeout(destination, Duration::from_secs(2)),
+                    addr,
+                )),
+                raw,
+                Limiter::new(1024. * 1024. * 1024.),
+                FairShareGuard::acquire(RelayPairClass::Free),
+                uuid::Uuid::new_v4().to_string(),
+                None,
+            ));
+            let payload = Bytes::from(vec![7; 128]);
+            let mut expected = BytesMut::new();
+            codec.encode(payload.clone(), &mut expected).unwrap();
+            client.send_bytes(payload).await.unwrap();
+            let mut received = vec![0; 1];
+            timeout(1000, receiver.read_exact(&mut received))
+                .await
+                .unwrap()
+                .unwrap();
+            // The first write is blocked; subsequent bytes have not been accepted.
+            client
+                .send_bytes(Bytes::from_static(b"not yet accepted"))
+                .await
+                .unwrap();
+            receiver.shutdown().await.unwrap();
+            assert!(timeout(100, &mut task).await.is_err());
+            if stall {
+                let err = timeout(3000, task).await.unwrap().unwrap().unwrap_err();
+                assert_eq!(
+                    err.downcast_ref::<Error>().unwrap().kind(),
+                    std::io::ErrorKind::TimedOut
+                );
+            } else {
+                timeout(3000, receiver.read_to_end(&mut received))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(received.as_slice(), expected.as_ref());
+                timeout(1000, task).await.unwrap().unwrap().unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_finishes_shared_reservation_after_reverse_eof() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        for raw in [false, true] {
+            let (client, source) = tokio::io::duplex(1024);
+            let (destination, mut receiver) = tokio::io::duplex(1024);
+            let mut client = FramedStream::from(client, addr);
+            let mut codec = BytesCodec::new();
+            if raw {
+                client.set_raw();
+                codec.set_raw();
+            }
+            let limiter = Limiter::new(2048.);
+            let mut task = tokio::spawn(relay(
+                addr,
+                FramedStream::from(source, addr),
+                Box::new(FramedStream::from(destination, addr)),
+                raw,
+                limiter.clone(),
+                FairShareGuard::acquire(RelayPairClass::Free),
+                uuid::Uuid::new_v4().to_string(),
+                None,
+            ));
+            let payload = Bytes::from(vec![7; 512]);
+            let mut expected = BytesMut::new();
+            codec.encode(payload.clone(), &mut expected).unwrap();
+            client.send_bytes(payload.clone()).await.unwrap();
+            timeout(1000, async {
+                while limiter.total_bytes_consumed() != payload.len() * 8 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            receiver.shutdown().await.unwrap();
+            assert!(timeout(100, &mut task).await.is_err());
+            let mut received = Vec::new();
+            timeout(5000, receiver.read_to_end(&mut received))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(received.as_slice(), expected.as_ref());
+            timeout(1000, task).await.unwrap().unwrap().unwrap();
+            assert_eq!(limiter.total_bytes_consumed(), payload.len() * 8);
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_raw_sink_writes_original_bytes_and_propagates_errors() {
+        use std::{
+            io,
+            task::{Context, Poll},
+        };
+        use tokio::io::ReadBuf;
+
+        struct Probe {
+            expected: Bytes,
+            offset: usize,
+            error: Option<std::io::ErrorKind>,
+            flushed: Arc<AtomicBool>,
+        }
+
+        impl AsyncRead for Probe {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &mut ReadBuf<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Pending
+            }
+        }
+
+        impl AsyncWrite for Probe {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                buf: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
+                let this = self.get_mut();
+                let remaining = &this.expected[this.offset..];
+                assert_eq!(buf, remaining);
+                assert_eq!(buf.as_ptr(), remaining.as_ptr());
+                if this.offset != 0 {
+                    if let Some(kind) = this.error.take() {
+                        return Poll::Ready(if kind == std::io::ErrorKind::WriteZero {
+                            Ok(0)
+                        } else {
+                            Err(Error::from(kind))
+                        });
+                    }
+                }
+                let n = buf.len().min(3);
+                this.offset += n;
+                Poll::Ready(Ok(n))
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                assert_eq!(self.offset, self.expected.len());
+                self.flushed.store(true, Ordering::Relaxed);
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let addr = "192.0.2.1:12345".parse().unwrap();
+        let payload = BytesMut::from(&b"opaque relay payload"[..]).freeze();
+        for error in [
+            None,
+            Some(std::io::ErrorKind::WriteZero),
+            Some(std::io::ErrorKind::BrokenPipe),
+            Some(std::io::ErrorKind::Interrupted),
+        ] {
+            let flushed = Arc::new(AtomicBool::new(false));
+            let stream = FramedStream::from(
+                Probe {
+                    expected: payload.clone(),
+                    offset: 0,
+                    error,
+                    flushed: flushed.clone(),
+                },
+                addr,
+            );
+            let (_read, mut write) = Box::new(stream).into_halves(true);
+            let result = write.send(payload.clone()).await;
+            if let Some(kind) = error {
+                let err = result.unwrap_err();
+                assert_eq!(err.downcast_ref::<Error>().unwrap().kind(), kind);
+                assert!(!flushed.load(Ordering::Relaxed));
+            } else {
+                result.unwrap();
+                assert!(flushed.load(Ordering::Relaxed));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_raw_transition_keeps_read_ahead_and_pending_output() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let addr = "192.0.2.1:12345".parse().unwrap();
+        let (socket, mut remote) = tokio::io::duplex(128);
+        let mut tcp = FramedStream::from(socket, addr);
+        let mut wire = BytesMut::new();
+        BytesCodec::new()
+            .encode(Bytes::from_static(b"request"), &mut wire)
+            .unwrap();
+        wire.extend_from_slice(b"ahead");
+        remote.write_all(&wire).await.unwrap();
+        assert_eq!(tcp.recv().await.unwrap().unwrap().as_ref(), b"request");
+        assert_eq!(tcp.read_buffer().as_ref(), b"ahead");
+        let (mut read, _write) = Box::new(tcp).into_halves(true);
+        assert_eq!(
+            timeout(1000, read.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .as_ref(),
+            b"ahead"
+        );
+        remote.write_all(b"next").await.unwrap();
+        assert_eq!(
+            timeout(1000, read.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .as_ref(),
+            b"next"
+        );
+        remote.shutdown().await.unwrap();
+        assert!(timeout(1000, read.next()).await.unwrap().is_none());
+
+        let (socket, mut remote) = tokio::io::duplex(128);
+        let mut tcp = FramedStream::from(socket, addr);
+        tcp.write_buffer_mut().extend_from_slice(b"pending ");
+        let (_read, mut write) = Box::new(tcp).into_halves(true);
+        write.send(Bytes::from_static(b"next")).await.unwrap();
+        let mut received = [0; 12];
+        remote.read_exact(&mut received).await.unwrap();
+        assert_eq!(&received, b"pending next");
     }
 }

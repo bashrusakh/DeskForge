@@ -10,7 +10,7 @@ test('all admin stores initialize with the installed Pinia API', () => {
   const pinia = createPinia()
   const ctx = vm.createContext({
     defineStore,
-    logo: '', zhCn: {}, en: {}, ru: {},
+    logo: '', zhCn: {}, en: {}, ruBase: { el: { dialog: { close: '' } } },
     localStorage: { getItem: () => null },
     window: { matchMedia: () => ({ matches: false }) },
   })

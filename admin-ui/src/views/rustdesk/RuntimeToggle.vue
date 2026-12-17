@@ -2,7 +2,7 @@
   <section class="command-panel">
     <div class="card-header">
       <h2 class="card-title">{{ T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') }}</h2>
-      <details class="command-details"><summary :aria-label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">{{ name }}</span></details>
+      <info-hint :label="T(name === 'MUST_LOGIN' ? 'CommandMustLogin' : 'CommandAlwaysRelay') + ': ' + T('ProductFieldDetails')"><code>{{ name }}</code></info-hint>
     </div>
     <p>{{ T(name === 'MUST_LOGIN' ? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp') }}</p>
     <el-form class="command-toggle-form" :aria-busy="state.loading || state.saving" @submit.prevent="save">
@@ -32,6 +32,7 @@
   import { nextTick, reactive, ref, watch } from 'vue'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
+  import InfoHint from '@/components/ui/InfoHint.vue'
   import { sendCmd } from '@/api/rustdesk'
   import { ID_TARGET } from './options'
   import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.mjs'

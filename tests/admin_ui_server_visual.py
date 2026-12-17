@@ -11,7 +11,8 @@ import re
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from admin_ui_browser import BASE, mock_sidebar_api, require
+from admin_ui_browser import BASE, require
+from admin_ui_fixtures import command_help, command_request, mock_sidebar_api
 
 
 LOCALES = {
@@ -93,16 +94,16 @@ def visual_api(route):
             {"id": 0, "cmd": "u", "alias": "usage", "option": "", "target": "21117", "explain": "Usage"},
         ], "total": 2}
     elif path == "rustdesk/sendCmd":
-        payload = route.request.post_data_json
+        payload = command_request(route)
         require(not payload.get("option"), "visual capture must not mutate native state")
         results = {
-            "h": "must-login\nalways-use-relay",
+            "h": command_help(payload["target"]),
             "rsc": '{"servers":["relay.example.net:21117"],"locked":true}',
             "aur": "ALWAYS_USE_RELAY: false",
             "ml": "MUST_LOGIN: true",
             "blocklist": "192.0.2.14\n198.51.100.27",
             "blacklist": "203.0.113.8",
-            "u": "192.0.2.14 1760000000 1420 128 41 52\n198.51.100.27 1760000000 840 96 28 31",
+            "u": "192.0.2.14: 30s 1420.00MB 128kb/s 41kb/s 52kb/s\n198.51.100.27: 60s 840.00MB 96kb/s 28kb/s 31kb/s\n",
         }
         data = results[payload["cmd"]]
     else:
@@ -130,7 +131,14 @@ def capture(page, label, revision, output, report):
         const policyTitle = policy?.querySelector('.card-title'), policyInput = policy?.querySelector('.el-input')
         const blocked = document.querySelector('.command-list-grid .command-panel')
         const blockedTitle = blocked?.querySelector('.card-title'), blockedRefresh = blocked?.querySelector('button')
-        const table = document.querySelector('.command-panel .data-table'), usage = table?.closest('.command-panel')
+        const visible = el => !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0
+        const usageViews = document.querySelector('.usage-views')
+        const legacyTable = document.querySelector('.command-panel .data-table')
+        const usage = usageViews ? usageViews.closest('.command-panel') : legacyTable?.closest('.command-panel')
+        const table = usage?.querySelector('.data-table')
+        const records = usage?.querySelector('.usage-records') || usage?.querySelector('.usage-record-view')
+        const presentation = !usage ? null : visible(records) ? 'records' : visible(table) ? 'table' : null
+        const presentationElement = presentation === 'records' ? records : presentation === 'table' ? table : null
         const width = el => { const w = el?.getBoundingClientRect().width || 0; return w > 0 ? w : null }
         const gap = (from, to) => width(from) && width(to) ? to.getBoundingClientRect().x - from.getBoundingClientRect().x : null
         const actionGap = width(blockedTitle) && width(blockedRefresh) ? blockedRefresh.getBoundingClientRect().x - blockedTitle.getBoundingClientRect().right : null
@@ -152,7 +160,10 @@ def capture(page, label, revision, output, report):
             blockedWidth: width(blocked),
             blockedActionGap: actionGap,
             usageWidth: width(usage),
-            usageTableWidth: width(table),
+            usagePresentation: presentation,
+            usagePresentationWidth: width(presentationElement),
+            usageTableWidth: visible(table) ? width(table) : null,
+            usageRecordsWidth: visible(records) ? width(records) : null,
         }
     }""")
     report.append(dict(label=label, revision=revision, **geometry))
@@ -184,7 +195,9 @@ def capture(page, label, revision, output, report):
                     f"{label}: detached IP actions {geometry}")
         if geometry["usageWidth"] is not None:
             require(geometry["usageWidth"] >= geometry["columnWidth"] - 44 and
-                    abs(geometry["usageTableWidth"] - geometry["usageWidth"]) <= 2,
+                    geometry["usagePresentation"] is not None and
+                    geometry["usagePresentationWidth"] is not None and
+                    abs(geometry["usagePresentationWidth"] - geometry["usageWidth"]) <= 2,
                     f"{label}: usage not full width of shared workspace {geometry}")
 
 
@@ -192,18 +205,21 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
     row = editor.locator(".setting-row").filter(
         has=page.locator('[id="product-app.web-client"]'))
     expect(row).to_be_visible()
-    if revision == "base":
+    hint = row.locator(".info-hint__trigger")
+    if not hint.count():
+        # Legacy disclosure rendered by base revisions older than the contextual hints.
         details = row.locator("details.setting-details")
-        if details.count():
-            details.locator("summary").click()
-            expect(details).to_contain_text(translate("ProductWebClientHelp"))
-            capture(page, label + "-config-help", revision, output, report)
-            details.locator("summary").click()
+        require(details.count(), f"{label} {revision}: app.web-client has no contextual help control")
+        details.locator("summary").click()
+        expect(details).to_contain_text(translate("ProductWebClientHelp"))
+        capture(page, label + "-config-help", revision, output, report)
+        details.locator("summary").click()
         return
 
-    hint = row.locator(".info-hint__trigger")
     popup = page.locator(".info-hint-popper:visible")
     expect(hint).to_be_visible()
+    expect(hint).to_have_accessible_name(
+        translate("ConfigWebClient") + ": " + translate("ProductFieldDetails"))
     target = hint.bounding_box()
     require(target["width"] >= 24 and target["height"] >= 24, "contextual help target too small")
 
@@ -211,6 +227,11 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
         expect(popup).to_be_visible()
         expect(popup).to_contain_text(translate("ProductWebClientHelp"))
         expect(popup).to_contain_text(translate("ProductSourceEnv"))
+
+    def verify_described():
+        # Element Plus assigns the popper id while the tooltip opens, so an id
+        # captured earlier can be stale or absent. Retry on the live attribute,
+        # then prove it points at the visible info-hint popper.
         expect(hint).to_have_attribute("aria-describedby", popup.get_attribute("id"))
 
     if touch:
@@ -241,6 +262,7 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
     page.mouse.move(0, 0)
     hint.focus()
     verify_open()
+    verify_described()
     page.keyboard.press("Escape")
     expect(popup).to_have_count(0)
     expect(hint).to_be_focused()
@@ -290,7 +312,7 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
 
         def route_api(route):
             if "/rustdesk/sendCmd" in route.request.url:
-                payload = route.request.post_data_json
+                payload = command_request(route)
                 if payload["cmd"] in held_commands and not payload.get("option"):
                     pending.append(route)
                     return
@@ -308,6 +330,10 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         editor = page.locator(".product-settings")
         expect(editor.locator(".setting-row")).to_have_count(len(visual_settings()["settings"]))
         page.wait_for_load_state("networkidle")
+        if revision == "head":
+            require(page.evaluate("document.documentElement.lang") == lang,
+                    f"{label}: html lang {page.evaluate('document.documentElement.lang')!r} != {lang!r}")
+            expect(editor.get_by_role("tablist")).to_have_accessible_name(translate("ServerConfig"))
         if revision == "head" or editor.get_by_role("tab").count() == len(GROUPS):
             expect(editor.get_by_role("tab")).to_have_count(6)
             for key in GROUPS:
@@ -327,8 +353,29 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
             capture(page, label + "-config", revision, output, report)
         page.goto(prefix + "#/admin/server/cmd", wait_until="domcontentloaded")
         controls = page.locator(".server-control-page")
-        expect(controls.locator(".data-table").first).to_contain_text("192.0.2.14")
+        expect(controls.locator(".usage-views, .command-panel .data-table").first).to_contain_text("192.0.2.14")
         page.wait_for_load_state("networkidle")
+        if revision == "head":
+            expect(controls.get_by_role("tablist")).to_have_accessible_name(translate("ServerCommands"))
+            if width >= 1280:
+                header_cell = controls.locator(".usage-table-view th.el-table__cell > .cell").first
+                expect(header_cell).to_be_visible()
+                header_style = header_cell.evaluate("""el => {
+                    const cs = getComputedStyle(el)
+                    return { overflowWrap: cs.overflowWrap, wordBreak: cs.wordBreak, maxHeight: cs.maxHeight }
+                }""")
+                require(header_style == {"overflowWrap": "normal", "wordBreak": "normal", "maxHeight": "32px"},
+                        f"{label}: usage table header contract changed {header_style}")
+            else:
+                records = controls.locator(".usage-records")
+                expect(records).to_be_visible()
+                localized = [translate(key) for key in (
+                    "CommandUsageIp", "CommandUsageTime", "CommandUsageTotal",
+                    "CommandUsageHighest", "CommandUsageAvg", "CommandUsageSpeed",
+                )]
+                labels = records.locator("dt").all_inner_texts()
+                require(labels[:6] == localized,
+                        f"{label}: usage records lost localized labels {labels[:6]} != {localized}")
         capture(page, label + "-commands-simple", revision, output, report)
         if output and (width, height, lang, theme) == (1280, 800, "en", "light"):
             capture_pending_commands(page, controls, revision, output, held_commands, pending)

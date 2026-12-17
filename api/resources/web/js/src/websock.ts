@@ -1,6 +1,7 @@
 import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
 import { encrypt, decrypt } from "./crypto";
+import { PacketInbox } from "./packet-inbox";
 
 type Keys = "message" | "open" | "close" | "error";
 type Packet = rendezvous.RendezvousMessage | message.Message;
@@ -8,8 +9,8 @@ type Packet = rendezvous.RendezvousMessage | message.Message;
 export default class Websock {
   _websocket: WebSocket;
   _eventHandlers: { [key in Keys]: Function };
-  _buf: Packet[];
-  private pendingRead?: { resolve: (value: Packet) => void; reject: (reason: any) => void };
+  private readonly inbox = new PacketInbox<Packet>(
+    bytes => this.parsePacket(bytes), reason => this.failReceive(reason), "WebSocket");
   private cancelOpen?: (reason: any) => void;
   private opening?: Promise<Websock>;
   private closed = false;
@@ -28,7 +29,6 @@ export default class Websock {
     };
     this._uri = uri;
     this._status = "";
-    this._buf = [];
     this._websocket = new WebSocket(uri);
     this._websocket.onmessage = this._recv_message.bind(this);
     this._websocket.binaryType = "arraybuffer";
@@ -115,7 +115,7 @@ export default class Websock {
         this._status = e;
         this._websocket.onmessage = null;
         this.cancelOpen?.("Reset by the peer");
-        this.pendingRead?.reject(e);
+        this.inbox.end(e, false);
         this._eventHandlers.close(e);
       };
       this._websocket.onerror = (e) => {
@@ -127,7 +127,7 @@ export default class Websock {
           this.close();
           return;
         }
-        this.pendingRead?.reject(e);
+        this.inbox.end(e, false);
         this._eventHandlers.error(e);
       };
     });
@@ -135,32 +135,19 @@ export default class Websock {
   }
 
   next(timeout = 12000): Promise<Packet> {
-    // The RustDesk session has one sequential reader. Deliver queued packets
-    // first (including packets received just before a remote close).
-    if (this._buf.length) return Promise.resolve(this._buf.shift()!);
-    if (this._status !== "open") return Promise.reject(this._status);
-    if (this.pendingRead) return Promise.reject(new Error("Concurrent WebSocket read"));
-
-    return new Promise((resolve, reject) => {
-      const finish = () => {
-        clearTimeout(timer);
-        this.pendingRead = undefined;
-      };
-      const timer = setTimeout(() => this.pendingRead?.reject("Timeout"), timeout);
-      this.pendingRead = {
-        resolve: (value) => { finish(); resolve(value); },
-        reject: (reason) => { finish(); reject(reason); },
-      };
-    });
+    return this.inbox.next(timeout, this._status === "open" ? undefined : { reason: this._status });
   }
 
   close() {
+    this.terminate("");
+  }
+
+  private terminate(reason: unknown) {
     if (this.closed) return;
     this.closed = true;
-    this._status = "";
-    this.cancelOpen?.(this._status);
-    this.pendingRead?.reject(this._status);
-    this._buf.length = 0;
+    this._status = reason;
+    this.cancelOpen?.(reason);
+    this.inbox.end(reason, true);
     this._websocket.onmessage = null;
     if (
       this._websocket.readyState === WebSocket.OPEN ||
@@ -170,22 +157,35 @@ export default class Websock {
     }
   }
 
+  private parsePacket(bytes: Uint8Array): Packet {
+    return this._isRendezvous ? this.parseRendezvous(bytes) : this.parseMessage(bytes);
+  }
+
+  private failReceive(reason: unknown) {
+    this.terminate(reason);
+    this._eventHandlers.error(reason);
+  }
+
   _recv_message(e: any) {
     if (this.closed || this._status !== "open") return;
     if (e.data instanceof window.ArrayBuffer) {
-      let bytes = new Uint8Array(e.data);
-      const k = this._secretKey;
-      if (k) {
-        k[2] += 1;
-        bytes = decrypt(bytes, k[2], k[0]);
-      }
-      const packet = this._isRendezvous
-        ? this.parseRendezvous(bytes)
-        : this.parseMessage(bytes);
-      if (this.pendingRead) {
-        this.pendingRead.resolve(packet);
-      } else {
-        this._buf.push(packet);
+      try {
+        let bytes = new Uint8Array(e.data);
+        // Decrypt on arrival, before a handshake can change the active key.
+        const k = this._secretKey;
+        if (k) {
+          // Reject oversized ciphertext before allocating plaintext. The inbox
+          // separately accounts for the retained decrypted backing buffer.
+          if (!this.inbox.canAccept(bytes.byteLength)) {
+            throw new Error("WebSocket receive queue overflow");
+          }
+          k[2] += 1;
+          bytes = decrypt(bytes, k[2], k[0]);
+        }
+        this.inbox.push(bytes);
+      } catch (error) {
+        this.failReceive(error);
+        return;
       }
     }
     this._eventHandlers.message(e.data);

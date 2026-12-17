@@ -413,7 +413,10 @@ impl Database {
     /// Close the connection pool so later writes fail. Test-only.
     #[cfg(test)]
     pub(crate) fn close_for_test(&self) {
-        self.pool.close();
+        use hbb_common::futures::FutureExt;
+        // A dropped future does nothing, so poll once: that marks the pool
+        // closed and later writes fail.
+        let _ = self.pool.close().now_or_never();
     }
 
     /// Overwrite one registration's `status` marker. Test-only.
