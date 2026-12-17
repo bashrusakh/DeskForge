@@ -229,7 +229,7 @@ export function yuvFrameFromPlanes(p) {
 // URLs). One VideoDecoder per codec, created lazily on the first frame
 // of that codec; await-key and queue-drop state are per decoder.
 // Protocol in: {t:'init', codecs:{av1:VideoDecoderConfig,...}} /
-// {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
+// {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
 // Out: {t:'native'|'bitmap', frame, codec, revision, decoded} or
 // {t:'yuv', codec, revision, decoded, ...planes};
 // main returns {t:'consumed', fallback?} after handling each result.
@@ -251,6 +251,7 @@ var extracting = false;
 var pending = null;
 var decoded = 0;
 var activeCodec = null;
+var activeGeneration = 0;
 function dropPending() {
   if (pending) pending.frame.close();
   pending = null;
@@ -290,7 +291,7 @@ function getState(codec) {
   if (decoders[codec]) return decoders[codec];
   var config = decoderConfig(codec);
   if (!config) { postError(codec, 'no decoder config for ' + codec); return null; }
-  var st = { dec: null, awaitingKey: true, config: config, revision: revisions[codec] || 0 };
+  var st = { dec: null, awaitingKey: true, config: config, revision: revisions[codec] || 0, generation: activeGeneration };
   decoders[codec] = st;
   try {
     if (typeof VideoDecoder === 'undefined') throw new Error('VideoDecoder unavailable in worker');
@@ -307,7 +308,7 @@ function getState(codec) {
   }
 }
 function onOutput(codec, st, frame) {
-  if (decoders[codec] !== st || codec !== activeCodec) { frame.close(); return; }
+  if (decoders[codec] !== st || codec !== activeCodec || st.generation !== activeGeneration) { frame.close(); return; }
   decoded++;
   dropPending();
   pending = { codec: codec, st: st, frame: frame };
@@ -320,7 +321,7 @@ function pump() {
   var frame = item.frame;
   if (native) {
     try {
-      self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, frame: frame, decoded: decoded }, [frame]);
+      self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: frame, decoded: decoded }, [frame]);
       outstanding = true;
       decoded = 0;
       return; // ownership moved to the receiving thread
@@ -339,7 +340,7 @@ function pump() {
 }
 async function extract(codec, st, frame) {
   function current() {
-    return decoders[codec] === st && codec === activeCodec;
+    return decoders[codec] === st && codec === activeCodec && st.generation === activeGeneration;
   }
   try {
     if (!current()) return;
@@ -352,7 +353,7 @@ async function extract(codec, st, frame) {
           resizeWidth: frame.displayWidth, resizeHeight: frame.displayHeight
         });
         if (!current()) return;
-        self.postMessage({ t: 'bitmap', codec: codec, revision: st.revision, frame: image, decoded: decoded }, [image]);
+        self.postMessage({ t: 'bitmap', codec: codec, revision: st.revision, generation: st.generation, frame: image, decoded: decoded }, [image]);
         image = null; // ownership moved
         outstanding = true;
         decoded = 0;
@@ -386,7 +387,7 @@ async function extract(codec, st, frame) {
     }
     var y = plane(0), u = plane(1), v = plane(2);
     self.postMessage({
-      t: 'yuv', codec: codec, revision: st.revision, decoded: decoded, y: y, u: u, v: v,
+      t: 'yuv', codec: codec, revision: st.revision, generation: st.generation, decoded: decoded, y: y, u: u, v: v,
       yStride: layout[0].stride, uStride: layout[1].stride, vStride: layout[2].stride,
       width: rect.width, height: rect.height, chromaWidth: cw, chromaHeight: ch,
       cropLeft: 0, cropTop: 0, cropWidth: rect.width, cropHeight: rect.height,
@@ -428,12 +429,18 @@ self.addEventListener('message', function (e) {
     }
     return;
   }
+  if (m.t === 'select') {
+    // A stream may leave and later return to the same codec. Its old
+    // decoded output and reference frames must not cross that boundary.
+    // Re-enter at a key frame; retain the session-wide failure policy.
+    dropPending();
+    if (m.codec) teardown(m.codec);
+    activeCodec = m.codec;
+    activeGeneration = m.generation;
+    return;
+  }
   if (m.t === 'frame') {
-    if (failed[m.codec]) return;
-    if (activeCodec !== m.codec) {
-      activeCodec = m.codec;
-      dropPending();
-    }
+    if (failed[m.codec] || m.codec !== activeCodec) return;
     var st = getState(m.codec);
     if (!st) return;
     if (st.awaitingKey && !m.key) { self.postMessage({ t: 'need-key', codec: m.codec }); return; }
@@ -463,6 +470,7 @@ export class WebCodecsPipeline {
     this._onNativeFrame = callbacks.onNativeFrame;
     this._onDecoded = callbacks.onDecoded;
     this._activeCodec = null;
+    this._activeGeneration = 0;
     this._configs = {};
     this._revisions = {};
     this._onNeedKey = callbacks.onNeedKey;
@@ -490,7 +498,7 @@ export class WebCodecsPipeline {
         try {
           this._onDecoded?.(m.decoded);
           if (m.codec !== this._activeCodec || !this._configs[m.codec] ||
-              m.revision !== this._revisions[m.codec]) return;
+              m.revision !== this._revisions[m.codec] || m.generation !== this._activeGeneration) return;
           if (image) {
             if (!this._onNativeFrame?.(m.frame, m.codec)) {
               fallback = m.t;
@@ -530,9 +538,15 @@ export class WebCodecsPipeline {
     this._worker?.postMessage({ t: 'init', codecs: this._configs, revisions: this._revisions, native: !!this._onNativeFrame });
   }
 
+  selectCodec(codec) {
+    if (!this._worker || this._disposed || this._activeCodec === codec) return;
+    this._activeCodec = codec;
+    this._worker.postMessage({ t: 'select', codec, generation: ++this._activeGeneration });
+  }
+
   pushFrames(codec, frames) {
-    if (!this._worker || this._disposed) return;
-    if (frames.length) this._activeCodec = codec;
+    if (!this._worker || this._disposed || !frames.length) return;
+    this.selectCodec(codec);
     for (const f of frames) {
       // slice() copies, so the transferred buffer holds exactly this
       // frame's bytes even when f.data is a view into a larger buffer.

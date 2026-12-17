@@ -395,6 +395,9 @@ export default class Connection {
 
   private selectPresentationSource(source: string) {
     if (source !== this._presentationSource) {
+      // A return to OGV after another stream requires a fresh key frame.
+      if (this._presentationSource === "ogv-vp9") this._ogvAwaitingKey = true;
+      if (!source.startsWith("webcodecs:")) this._webcodecs?.selectCodec(null);
       this._presentationSource = source;
       this._presentationRevision++;
       this._sink.resetFrames?.();
@@ -602,6 +605,7 @@ export default class Connection {
         // Frame arrived in a codec the probe rejected, not yet probed,
         // or dead this session (VP9 never reaches here: OGV above).
         // Drop + ack (ack-on-receipt) + refresh; no OGV equivalent.
+        this.selectPresentationSource("");
         this._warnUnsupportedCodec(codec);
         this._requestRefresh();
       }

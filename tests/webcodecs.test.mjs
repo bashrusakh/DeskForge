@@ -46,8 +46,17 @@ function loadWorker(native = false, rejectTransfer = false, createBitmap) {
   assert.equal(typeof handler, 'function');
   const send = (data) => handler({data});
   send({t: 'init', codecs: CODECS, native});
-  const frame = (codec, key, pts) => send({t: 'frame', codec, data: new ArrayBuffer(2), key, pts});
-  return {posted, chunks, instances, send, frame};
+  let active = null, generation = 0;
+  const select = codec => {
+    if (codec === active) return;
+    active = codec;
+    send({t: 'select', codec, generation: ++generation});
+  };
+  const frame = (codec, key, pts) => {
+    select(codec);
+    send({t: 'frame', codec, data: new ArrayBuffer(2), key, pts});
+  };
+  return {posted, chunks, instances, send, frame, select};
 }
 
 function fakeFrame() {
@@ -344,7 +353,7 @@ test('advertisement builder encodes ranking, dead codecs and the OGV VP9 baselin
   );
 });
 
-test('per-codec key gating is independent (av1 delta dropped while vp9 decodes)', () => {
+test('codec switches preserve independent key recovery and reject deltas on return', () => {
   const w = loadWorker();
   w.frame('av1', false, 10); // av1 awaiting key: dropped
   assert.equal(w.chunks.length, 0);
@@ -358,10 +367,14 @@ test('per-codec key gating is independent (av1 delta dropped while vp9 decodes)'
   w.frame('av1', true, 30);
   assert.equal(w.chunks.length, 2);
   assert.equal(w.chunks[1].timestamp, 30000);
-  // queue pressure on av1 does not gate vp9
-  av1dec.decodeQueueSize = 99;
+  // Queue pressure on AV1 cannot let an old VP9 reference frame cross
+  // a stream boundary. VP9 can resume at its next key frame.
+  w.instances.at(-1).decodeQueueSize = 99;
   w.frame('av1', false, 40);
   w.frame('vp9', false, 40);
+  assert.equal(w.chunks.length, 2);
+  assert.equal(vp9dec.state, 'closed');
+  w.frame('vp9', true, 50);
   assert.equal(w.chunks.length, 3);
 });
 
@@ -393,6 +406,7 @@ function loadConnection() {
     constructor(callbacks) { this.callbacks = callbacks; pipelines.push(this); }
     start(configs) { this.configs = configs; }
     setConfigs(configs) { this.configs = configs; }
+    selectCodec(codec) { this.selected = codec; }
     close() { this.closed = true; }
   }
   const Connection = vm.runInNewContext(stripTypeScriptTypes(body) + '\nConnection;', {
@@ -611,24 +625,34 @@ test('native transfer closes on receipt, including obsolete codec and detached p
     pipeline.start(CODECS);
     pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
     const a = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, decoded: 1, frame: a } });
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: a } });
     assert.equal(a.closed, true);
     assert.deepEqual(presented, [a]);
     assert.deepEqual(decoded, [1]);
     assert.equal(worker.sent.at(-1).t, 'consumed');
     pipeline.setConfigs({ ...CODECS, vp9: { ...CODECS.vp9, codedWidth: 3840 } });
     const outdated = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, decoded: 1, frame: outdated } });
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: outdated } });
     assert.equal(outdated.closed, true);
     assert.deepEqual(presented, [a]);
     pipeline.pushFrames('av1', [{ data: new Uint8Array(2), key: true }]);
     const old = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, decoded: 1, frame: old } });
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: old } });
     assert.equal(old.closed, true);
     assert.deepEqual(presented, [a]);
+    pipeline.selectCodec(null); // OGV or unsupported stream
+    pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
+    const priorActivation = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 2, generation: 1, decoded: 1, frame: priorActivation } });
+    assert.equal(priorActivation.closed, true);
+    assert.deepEqual(presented, [a]);
+    const current = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 2, generation: 4, decoded: 1, frame: current } });
+    assert.equal(current.closed, true);
+    assert.deepEqual(presented, [a, current]);
     pipeline.close();
     const late = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, decoded: 1, frame: late } });
+    worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, generation: 2, decoded: 1, frame: late } });
     assert.equal(late.closed, true);
     assert.equal(worker.terminated, true);
   } finally {
@@ -814,4 +838,30 @@ test('obsolete bitmap is closed instead of transferred after decoder reconfigura
   assert.equal(old.closed, true);
   assert.equal(image.closed, true);
   assert.equal(w.posted.some(m => m.t === 'bitmap'), false);
+});
+
+test('returning to a codec after another presentation source discards old decoded output', () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const oldDecoder = w.instances[0];
+  const a = fakeFrame(), b = fakeFrame();
+  oldDecoder.callbacks.output(a);
+  oldDecoder.callbacks.output(b);
+  w.select(null); // OGV, unsupported codec, or other source
+  assert.equal(b.closed, true);
+  w.frame('vp9', false, 1);
+  assert.equal(oldDecoder.state, 'closed');
+  assert.equal(w.chunks.length, 1);
+  const late = fakeFrame();
+  oldDecoder.callbacks.output(late);
+  assert.equal(late.closed, true);
+  w.frame('vp9', true, 2);
+  const current = fakeFrame();
+  w.instances.at(-1).callbacks.output(current);
+  w.send({t: 'consumed'});
+  const outputs = w.posted.filter(m => m.t === 'native');
+  assert.equal(outputs.length, 2);
+  assert.equal(outputs[0].generation, 1);
+  assert.equal(outputs[1].generation, 3);
+  assert.equal(outputs[1].frame, current);
 });
