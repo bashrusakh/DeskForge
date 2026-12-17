@@ -352,53 +352,67 @@ test('paired WSS queue benchmark', {skip: !process.env.DESKFORGE_WSS_BENCH_BASE}
   }]})
   try { await build.write({file:out,format:'esm'}) } finally {await build.close()}
   assert.ok(loaded,'exact base source was used')
-  const {default:Base} = await import(pathToFileURL(out).href)
-  const sender = await opened(false)
-  sender.sendMessage({clipboard:{content:new Uint8Array(64*1024)}})
-  const large = sender._websocket.sent.pop()
-  sender.sendMessage({misc:{chat_message:{text:'control'}}})
-  const small = sender._websocket.sent.pop()
-  sender.close()
-  const run = async (Socket,mode,trial) => {
+  // Each sample has an independent heap, JIT warmup and identical workload.
+  const worker = join(dir,'wss-bench-worker.mjs')
+  const {writeFileSync} = await import('node:fs')
+  writeFileSync(worker, `
+    import assert from 'node:assert/strict'
+    import {pathToFileURL} from 'node:url'
+    ${FakeWebSocket.toString()}
+    globalThis.WebSocket = FakeWebSocket
+    globalThis.window = {ArrayBuffer}
+    const [module,mode,trial] = process.argv.slice(2)
+    const {default:Socket} = await import(pathToFileURL(module).href)
     const ws = new Socket('wss://example.test',false)
     const opening = ws.open()
     ws._websocket.opened()
     await opening
-    const rssStart = process.memoryUsage.rss()
-    let peakRss = rssStart, bytes = 0, frames = 0
-    const sample = () => {peakRss = Math.max(peakRss,process.memoryUsage.rss())}
-    const cpu = process.cpuUsage(), start = performance.now()
+    ws.sendMessage({clipboard:{content:new Uint8Array(64*1024)}})
+    const large = ws._websocket.sent.pop()
+    ws.sendMessage({misc:{chat_message:{text:'control'}}})
+    const small = ws._websocket.sent.pop()
+    let bytes=0, frames=0
     const deliver = packet => {
       ws._websocket.receive(packet.slice().buffer)
       bytes += packet.byteLength
       frames++
     }
-    try {
-      for (let batch=0;batch<8;batch++) {
-        for (let i=0;i<64;i++) {deliver(large); deliver(small)}
-        sample()
-        for (let i=0;i<64;i++) {
-          assert.equal((await ws.next()).clipboard.content.byteLength,64*1024)
-          assert.equal((await ws.next()).misc.chat_message.text,'control')
-        }
-        // Exercise an already pending reader, as well as a queued burst.
-        const pending = ws.next()
-        deliver(small)
-        assert.equal((await pending).misc.chat_message.text,'control')
-        sample()
+    const batch = async () => {
+      for(let i=0;i<64;i++){deliver(large);deliver(small)}
+      for(let i=0;i<64;i++){
+        assert.equal((await ws.next()).clipboard.content.byteLength,64*1024)
+        assert.equal((await ws.next()).misc.chat_message.text,'control')
       }
-      const elapsedMs = performance.now()-start
-      const usage = process.cpuUsage(cpu)
-      assert.equal(frames,1032)
-      return {mode,trial,elapsedMs,cpuMs:(usage.user+usage.system)/1000,
-        peakRss,peakRssGrowth:peakRss-rssStart,bytes,frames,
-        mibPerSecond:bytes/1048576/(elapsedMs/1000)}
+      const pending=ws.next()
+      deliver(small)
+      assert.equal((await pending).misc.chat_message.text,'control')
+    }
+    try {
+      const warmup=performance.now()+2000
+      do {await batch()} while(performance.now()<warmup)
+      global.gc()
+      bytes=0;frames=0
+      const rssStart=process.memoryUsage.rss()
+      let peakRss=rssStart
+      const cpu=process.cpuUsage(),start=performance.now()
+      do {
+        await batch()
+        peakRss=Math.max(peakRss,process.memoryUsage.rss())
+      } while(performance.now()-start<5000)
+      const elapsedMs=performance.now()-start
+      const usage=process.cpuUsage(cpu)
+      assert.equal(frames%129,0)
+      console.log(JSON.stringify({mode,trial:Number(trial),elapsedMs,
+        cpuMs:(usage.user+usage.system)/1000,peakRss,peakRssGrowth:peakRss-rssStart,
+        bytes,frames,mibPerSecond:bytes/1048576/(elapsedMs/1000),
+        messagesPerSecond:frames/(elapsedMs/1000)}))
     } finally {ws.close()}
-  }
-  await run(Base,'base',0)
-  await run(Websock,'candidate',0)
+  `)
   for (let trial=1;trial<=10;trial++) {
-    const variants = trial%2 ? [[Base,'base'],[Websock,'candidate']] : [[Websock,'candidate'],[Base,'base']]
-    for (const [Socket,mode] of variants) console.log('WSS_QUEUE_METRIC '+JSON.stringify(await run(Socket,mode,trial)))
+    const variants=trial%2 ? [[out,'base'],[outfile,'candidate']] : [[outfile,'candidate'],[out,'base']]
+    for(const [module,mode] of variants) {
+      const result=execFileSync(process.execPath,['--expose-gc',worker,module,mode,String(trial)],{encoding:'utf8',timeout:60000})
+      console.log('WSS_QUEUE_METRIC '+result.trim())
+    }
   }
 })
