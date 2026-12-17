@@ -1603,6 +1603,7 @@ impl RendezvousServer {
                 ph.nat_type = NatType::SYMMETRIC.into(); // will force legacy relay
             }
             let same_intranet: bool = ph.webrtc_sdp_offer.is_empty()
+                && !ph.force_relay
                 && !ws
                 && (peer_is_lan && is_lan || {
                     match (peer_addr, addr) {
