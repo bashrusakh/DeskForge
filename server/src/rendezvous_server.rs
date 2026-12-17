@@ -621,7 +621,8 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
-                    self.handle_hole_sent(phs, addr, Some(socket), false).await?;
+                    self.handle_hole_sent(phs, addr, Some(socket), false)
+                        .await?;
                 }
                 Some(rendezvous_message::Union::IceCandidate(ice)) => {
                     if !ice.id.is_empty() {
@@ -756,9 +757,7 @@ impl RendezvousServer {
                     if !rr.webrtc_sdp_answer.is_empty() {
                         keep_webrtc_signaling = rr.refuse_reason.is_empty()
                             && (ws || Self::sink_is_encrypted(sink).await)
-                            && self
-                                .note_webrtc_answer(&id, addr_b, addr, ws)
-                                .await;
+                            && self.note_webrtc_answer(&id, addr_b, addr, ws).await;
                         if !keep_webrtc_signaling {
                             rr.webrtc_sdp_answer.clear();
                         }
@@ -776,7 +775,11 @@ impl RendezvousServer {
                     if keep_webrtc_signaling {
                         if !self.send_to_tcp_keep(msg_out.clone(), addr_b).await {
                             if let Err(err) = self.tx.send(Data::Msg(msg_out.into(), addr_b)) {
-                                log::warn!("failed to return WebRTC relay answer to UDP initiator {}: {}", addr_b, err);
+                                log::warn!(
+                                    "failed to return WebRTC relay answer to UDP initiator {}: {}",
+                                    addr_b,
+                                    err
+                                );
                             }
                         }
                     } else {
@@ -800,7 +803,11 @@ impl RendezvousServer {
                     } {
                         Ok(routed) => routed,
                         Err(err) => {
-                            log::warn!("failed to route WebRTC ICE candidate from {}: {}", addr, err);
+                            log::warn!(
+                                "failed to route WebRTC ICE candidate from {}: {}",
+                                addr,
+                                err
+                            );
                             false
                         }
                     };
@@ -923,9 +930,7 @@ impl RendezvousServer {
         // outstanding offer per initiator/peer pair so their answer has one
         // unambiguous route back to the requesting connection.
         if routes.iter().any(|(key, route)| {
-            key != session_key
-                && route.initiator_addr == initiator_addr
-                && route.peer_id == peer_id
+            key != session_key && route.initiator_addr == initiator_addr && route.peer_id == peer_id
         }) {
             return false;
         }
@@ -1426,9 +1431,7 @@ impl RendezvousServer {
                 p.relay_server = phs.relay_server.clone();
                 p.pk = pk;
                 p.webrtc_sdp_answer = if webrtc_sdp_answer.is_empty()
-                    || self
-                        .note_webrtc_answer(&peer_id, addr_a, addr, ws)
-                        .await
+                    || self.note_webrtc_answer(&peer_id, addr_a, addr, ws).await
                 {
                     webrtc_sdp_answer
                 } else {
@@ -1446,8 +1449,7 @@ impl RendezvousServer {
             }
         }
         msg_out.set_punch_hole_response(p);
-        let has_webrtc_answer =
-            !msg_out.punch_hole_response().webrtc_sdp_answer.is_empty();
+        let has_webrtc_answer = !msg_out.punch_hole_response().webrtc_sdp_answer.is_empty();
         // The controller keeps its TCP/WSS rendezvous socket for WebRTC signaling,
         // even when the answerer returned the answer over UDP. Prefer that retained
         // channel so subsequent trickled ICE arrives on the same signaling session.
@@ -1718,12 +1720,7 @@ impl RendezvousServer {
     }
 
     async fn send_to_tcp_keep(&self, msg: RendezvousMessage, addr: SocketAddr) -> bool {
-        let sink = self
-            .tcp_punch
-            .lock()
-            .await
-            .get(&try_into_v4(addr))
-            .cloned();
+        let sink = self.tcp_punch.lock().await.get(&try_into_v4(addr)).cloned();
         if let Some(sink) = sink {
             Self::send_to_shared_sink(sink, msg).await;
             true
@@ -2579,7 +2576,6 @@ mod tests {
         (server, rx)
     }
 
-
     const TEST_WEBRTC_OFFER_FINGERPRINT: &str =
         "sha-256 00:01:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F:10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F";
 
@@ -2596,7 +2592,6 @@ mod tests {
             STANDARD.encode(payload.to_string().as_bytes())
         )
     }
-
 
     fn test_webrtc_answer_endpoint() -> String {
         let payload = serde_json::json!({
@@ -2621,7 +2616,10 @@ mod tests {
             "type": "answer",
             "sdp": format!("v=0\r\na=fingerprint:{key}\r\n")
         });
-        let answer = format!("webrtc://{}", STANDARD.encode(answer.to_string().as_bytes()));
+        let answer = format!(
+            "webrtc://{}",
+            STANDARD.encode(answer.to_string().as_bytes())
+        );
         assert_eq!(webrtc_offer_session_key(&answer), None);
 
         let video_only = serde_json::json!({
@@ -2697,7 +2695,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-
     #[tokio::test]
     async fn server_forced_relay_suppresses_the_webrtc_offer() {
         let path = temp_db_path("webrtc-server-relay-policy");
@@ -2727,12 +2724,7 @@ mod tests {
             ..Default::default()
         };
         let (message, target) = server
-            .handle_punch_hole_request(
-                "198.51.100.10:30000".parse().unwrap(),
-                request,
-                "",
-                false,
-            )
+            .handle_punch_hole_request("198.51.100.10:30000".parse().unwrap(), request, "", false)
             .await
             .unwrap();
 
@@ -2754,12 +2746,7 @@ mod tests {
             ..Default::default()
         };
         let (message, target) = server
-            .handle_punch_hole_request(
-                "10.0.0.10:30000".parse().unwrap(),
-                request,
-                "",
-                false,
-            )
+            .handle_punch_hole_request("10.0.0.10:30000".parse().unwrap(), request, "", false)
             .await
             .unwrap();
         assert_eq!(target, Some(peer_addr));
@@ -2773,7 +2760,6 @@ mod tests {
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
-
 
     #[tokio::test]
     async fn unencrypted_tcp_punch_request_falls_back_without_registering_webrtc() {
@@ -2966,7 +2952,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-
     #[tokio::test]
     async fn webrtc_route_limits_bound_peer_and_source_fanout() {
         let path = temp_db_path("webrtc-route-limits");
@@ -3059,12 +3044,10 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..MAX_WEBRTC_CANDIDATES_PER_DIRECTION {
-            assert!(
-                server
-                    .authorize_webrtc_candidate(&candidate, initiator_addr, true, false)
-                    .await
-                    .is_some()
-            );
+            assert!(server
+                .authorize_webrtc_candidate(&candidate, initiator_addr, true, false)
+                .await
+                .is_some());
         }
         assert!(
             server
@@ -3783,7 +3766,11 @@ mod tests {
         sender: SocketAddr,
     ) -> PunchHoleResponse {
         match request {
-            Request::Hole(phs) => server.handle_hole_sent(phs, sender, Some(socket), false).await,
+            Request::Hole(phs) => {
+                server
+                    .handle_hole_sent(phs, sender, Some(socket), false)
+                    .await
+            }
             Request::Local(la) => server.handle_local_addr(la, sender, Some(socket)).await,
         }
         .unwrap();
@@ -3929,8 +3916,6 @@ mod tests {
         (addr, Framed::new(client, BytesCodec::new()), read_half)
     }
 
-
-
     #[tokio::test]
     async fn webrtc_punch_hole_answer_keeps_the_tcp_signaling_sink_for_ice() {
         let path = temp_db_path("webrtc-punch-answer");
@@ -3987,12 +3972,14 @@ mod tests {
             candidate: "candidate:1 1 UDP 1 192.0.2.1 5000 typ host".to_owned(),
             ..Default::default()
         };
-        assert!(
-            server
-                .handle_ice_candidate_from_answerer(candidate, "203.0.113.20:40000".parse().unwrap(), false)
-                .await
-                .unwrap()
-        );
+        assert!(server
+            .handle_ice_candidate_from_answerer(
+                candidate,
+                "203.0.113.20:40000".parse().unwrap(),
+                false
+            )
+            .await
+            .unwrap());
         let bytes = timeout(1000, receiver.next())
             .await
             .expect("timed out waiting for the trickled ICE candidate")
@@ -4048,7 +4035,10 @@ mod tests {
             .unwrap()
             .unwrap();
         let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(response.relay_response().webrtc_sdp_answer, test_webrtc_answer_endpoint());
+        assert_eq!(
+            response.relay_response().webrtc_sdp_answer,
+            test_webrtc_answer_endpoint()
+        );
         assert!(server
             .tcp_punch
             .lock()
@@ -4061,12 +4051,14 @@ mod tests {
             candidate: "candidate:2 1 UDP 1 192.0.2.2 5001 typ host".to_owned(),
             ..Default::default()
         };
-        assert!(
-            server
-                .handle_ice_candidate_from_answerer(candidate, "203.0.113.20:40001".parse().unwrap(), false)
-                .await
-                .unwrap()
-        );
+        assert!(server
+            .handle_ice_candidate_from_answerer(
+                candidate,
+                "203.0.113.20:40001".parse().unwrap(),
+                false
+            )
+            .await
+            .unwrap());
         let bytes = timeout(1000, receiver.next())
             .await
             .expect("timed out waiting for the trickled ICE candidate")
@@ -4080,7 +4072,6 @@ mod tests {
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
-
 
     #[tokio::test]
     async fn webrtc_relay_response_returns_over_udp_when_initiator_has_no_tcp_sink() {
@@ -4132,7 +4123,6 @@ mod tests {
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
-
 
     #[tokio::test]
     async fn unencrypted_tcp_relay_answer_does_not_forward_webrtc_sdp() {
