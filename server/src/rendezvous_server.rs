@@ -1444,12 +1444,18 @@ impl RendezvousServer {
             }
         }
         msg_out.set_punch_hole_response(p);
+        let has_webrtc_answer =
+            !msg_out.punch_hole_response().webrtc_sdp_answer.is_empty();
+        // The controller keeps its TCP/WSS rendezvous socket for WebRTC signaling,
+        // even when the answerer returned the answer over UDP. Prefer that retained
+        // channel so subsequent trickled ICE arrives on the same signaling session.
+        if has_webrtc_answer && self.send_to_tcp_keep(msg_out.clone(), addr_a).await {
+            return Ok(());
+        }
         if let Some(socket) = socket {
             socket.send(&msg_out, addr_a).await?;
-        } else if !msg_out.punch_hole_response().webrtc_sdp_answer.is_empty() {
-            if !self.send_to_tcp_keep(msg_out.clone(), addr_a).await {
-                self.tx.send(Data::Msg(msg_out.into(), addr_a))?;
-            }
+        } else if has_webrtc_answer {
+            self.tx.send(Data::Msg(msg_out.into(), addr_a))?;
         } else {
             self.send_to_tcp(msg_out, addr_a).await;
         }
