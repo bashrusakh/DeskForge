@@ -50,6 +50,13 @@ EXCHANGE = """async (mode) => {
         dc.maxRetransmits === null && dc.maxPacketLifeTime === null &&
         dc.binaryType === 'arraybuffer', 'channel contract');
     }
+    if (mode === 'session') {
+      const {checkBrowserSession} = await import('/webrtc-handshake-fixtures.mjs');
+      const fingerprint = answerer.localDescription.sdp.split(/\\r?\\n/)
+        .find(line => line.startsWith('a=fingerprint:'))?.slice('a=fingerprint:'.length);
+      assert(fingerprint, 'native SDP fingerprint missing');
+      return await checkBrowserSession(peer, channel, remote, fingerprint);
+    }
     if (mode) {
       // The base has no framing implementation. Compare identical wire messages
       // against an explicitly unpaced DataChannel reference, not historical code.
@@ -269,8 +276,15 @@ if __name__ == "__main__":
                         page.on("console", lambda message: print(message.text, flush=True))
                         page.goto(f"http://127.0.0.1:{server.server_port}/", timeout=15000)
                         print(page.evaluate(EXCHANGE), flush=True)
+                        print("PASS: authenticated WebRTC session, handshake ms:",
+                              page.evaluate(EXCHANGE, "session"), flush=True)
                         if "--benchmark" in sys.argv[1:]:
                             benchmark(browser, page)
+                            samples = [page.evaluate(EXCHANGE, "session") for _ in range(10)]
+                            print("WEBRTC_SESSION_HANDSHAKE_MS " + json.dumps({
+                                "samples": samples, "median": statistics.median(samples),
+                                "min": min(samples), "max": max(samples),
+                            }), flush=True)
                     finally:
                         browser.close()
             finally:
