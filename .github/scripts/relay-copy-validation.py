@@ -403,6 +403,18 @@ async def main():
                         # Alternate the order to avoid warm-cache and time drift bias.
                         for binary in ((base,head) if i%2==0 else (head,base)):
                             await measure(binary,kind,mode,i)
+    elif phase == "three_way":
+        from itertools import permutations
+        control = os.environ["CONTROL_BINARY"]
+        orders = list(permutations((base, control, head)))
+        # Every sample uses the same fixed, verified payload and isolated network.
+        # Rotate all six orders to mitigate thermal/cache/order effects.
+        with tls_proxy():
+            for kind in ("tw", "ts"):
+                for mode in ("duplex", "interactive", "ws_to_tcp", "tcp_to_ws", "ws_bulk_interactive"):
+                    for i in range(SAMPLES):
+                        for binary in orders[i % len(orders)]:
+                            await measure(binary, kind, mode, i)
     elif phase == "syscalls":
         await trace_writes(base, "baseline")
         await trace_writes(head, "candidate")
