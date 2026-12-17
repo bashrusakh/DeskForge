@@ -215,6 +215,16 @@ jobs:
       - run: go test -count=1 ./...
         id: go-tests
         if: ${{ needs.changes.outputs.go == 'true' }}
+      - name: Regenerate and verify MFA Swagger contract
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        run: |
+          set -euo pipefail
+          generated=$(mktemp -d)
+          trap 'rm -rf "$generated"' EXIT
+          version=$(go list -m -f '{{.Version}}' github.com/swaggo/swag)
+          go run github.com/swaggo/swag/cmd/swag@"$version" init -g cmd/apimain.go --output "$generated/api" --instanceName api --exclude http/controller/admin --outputTypes json
+          go run github.com/swaggo/swag/cmd/swag@"$version" init -g cmd/apimain.go --output "$generated/admin" --instanceName admin --exclude http/controller/api --outputTypes json
+          DESKFORGE_SWAGGER_GENERATED="$generated" go test -count=1 ./docs/api ./docs/admin -run 'Test(Native)?MFASwaggerContract$'
       - name: Protocol credential upgrade and MFA on supported database engines
         if: ${{ needs.changes.outputs.go == 'true' }}
         run: bash ../tests/protocol-credential-upgrade.sh
