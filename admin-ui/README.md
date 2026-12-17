@@ -2,7 +2,7 @@
 
 Vue 3 admin panel for [DeskForge](../README.md) — a unified, self-hosted, RustDesk-compatible server.
 
-UI changes must comply with [UI Rules](../rules/UI_RULES.md).
+UI changes must comply with [UI Rules](../rules/UI_RULES.md) and [UI Component Rules](../rules/UI_COMPONENT_RULES.md).
 
 ## Tech stack
 
