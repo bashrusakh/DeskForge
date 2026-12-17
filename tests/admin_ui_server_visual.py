@@ -246,6 +246,35 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
     expect(hint).to_be_focused()
 
 
+def capture_pending_commands(page, controls, revision, output, held_commands, pending):
+    """Two representative held-request states, identical fixtures on base/head."""
+    for command, count, label, panel, button in (
+        ("h", 2, "check-availability", controls.locator(".mb-15[role=status]"),
+         controls.get_by_role("button", name="Check availability", exact=True)),
+        ("aur", 1, "runtime-refresh",
+         controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Always use relay")),
+         controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Always use relay"))
+         .get_by_role("button", name="Refresh", exact=True)),
+    ):
+        held_commands.add(command)
+        try:
+            button.click()
+            expect(button).to_be_disabled()
+            for _ in range(200):
+                if len(pending) == count:
+                    break
+                page.wait_for_timeout(10)
+            require(len(pending) == count, f"{revision} {label}: requests were not held")
+            page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            panel.screenshot(path=str(output / f"{revision}-review-{label}-pending.png"), animations="disabled")
+        finally:
+            held_commands.discard(command)
+            while pending:
+                visual_api(pending.pop(0))
+        expect(button).to_be_enabled()
+        page.wait_for_load_state("networkidle")
+
+
 def check_context(browser, width, height, lang, theme, revision, output, report):
     locale, filename = LOCALES[lang]
     catalog = json.loads((CATALOG / filename).read_text(encoding="utf-8"))
@@ -256,7 +285,18 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
     with browser.new_context(locale=locale, viewport={"width": width, "height": height},
                              color_scheme=theme, has_touch=touch) as context:
         context.set_default_timeout(15000)
-        context.route("**/api/admin/**", visual_api)
+        held_commands = set()
+        pending = []
+
+        def route_api(route):
+            if "/rustdesk/sendCmd" in route.request.url:
+                payload = route.request.post_data_json
+                if payload["cmd"] in held_commands and not payload.get("option"):
+                    pending.append(route)
+                    return
+            visual_api(route)
+
+        context.route("**/api/admin/**", route_api)
         context.add_init_script(
             "localStorage.setItem('access_token', 'sidebar-test-token');"
             f"localStorage.setItem('lang', {json.dumps(lang)});"
@@ -290,6 +330,8 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         expect(controls.locator(".data-table").first).to_contain_text("192.0.2.14")
         page.wait_for_load_state("networkidle")
         capture(page, label + "-commands-simple", revision, output, report)
+        if output and (width, height, lang, theme) == (1280, 800, "en", "light"):
+            capture_pending_commands(page, controls, revision, output, held_commands, pending)
         controls.get_by_role("tab", name=translate("Advanced"), exact=True).click()
         expect(controls.get_by_text(translate("CommandCatalog"), exact=True)).to_be_visible()
         capture(page, label + "-commands-advanced", revision, output, report)

@@ -166,7 +166,7 @@ test('IP-list mutation controls share the loading and busy gate and restore focu
     assert.match(text, /if \(!form\.form_visible\) await focusRemainingControl\(\)/, path)
   }
   const usage = src('views/rustdesk/usage.vue')
-  assert.match(usage, /<el-button ref="refreshButton" :loading="loading" :disabled="!canSend \|\| loading" @click="refresh">/)
+  assert.match(usage, /<el-button ref="refreshButton" icon="ElIconRefresh" :loading="loading" :disabled="!canSend \|\| loading" @click="refresh">/)
   assert.match(usage, /const initiatedWithFocus = event\?\.currentTarget === document\.activeElement/)
   assert.match(usage, /if \(document\.activeElement === document\.body && el && !el\.disabled\) el\.focus\(\)/)
 })

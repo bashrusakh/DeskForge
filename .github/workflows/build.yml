@@ -349,6 +349,15 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           compression-level: 0
+      - name: Upload selected command review screenshots
+        if: ${{ !cancelled() && steps.visual-base.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admin-ui-command-review
+          path: ${{ runner.temp }}/admin-ui-visual/*-review-*-pending.png
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod
