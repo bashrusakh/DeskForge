@@ -151,25 +151,20 @@ func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
 }
 
 func TestNormalizeRelayListIP(t *testing.T) {
-	tests := []struct {
-		name, input, want string
-	}{
-		{"IPv4", "192.0.2.1", "192.0.2.1"},
-		{"mapped IPv4", "::ffff:192.0.2.1", "192.0.2.1"},
-		{"mapped loopback", "::ffff:127.0.0.1", "127.0.0.1"},
-		{"IPv4-compatible", "::192.0.2.1", "192.0.2.1"},
-		{"IPv4-compatible loopback", "::127.0.0.1", "127.0.0.1"},
-		{"IPv6 loopback", "::1", "::1"},
-		{"unspecified compatible", "::", "0.0.0.0"},
-		{"canonical IPv6", "2001:0DB8:0:0:0:0:0:1", "2001:db8::1"},
-		{"zoned IPv6", "fe80::1%eth0", "fe80::1%eth0"},
-		{"invalid legacy value", "not-an-ip", "not-an-ip"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := normalizeRelayListIP(tt.input); got != tt.want {
-				t.Fatalf("normalizeRelayListIP(%q) = %q, want %q", tt.input, got, tt.want)
-			}
-		})
+	for input, want := range map[string]string{
+		"192.0.2.1": "192.0.2.1",
+		"::ffff:192.0.2.1": "192.0.2.1",
+		"::ffff:127.0.0.1": "127.0.0.1",
+		"::192.0.2.1": "192.0.2.1",
+		"::127.0.0.1": "127.0.0.1",
+		"::1": "::1",
+		"::": "0.0.0.0",
+		"2001:0DB8:0:0:0:0:0:1": "2001:db8::1",
+		"fe80::1%eth0": "fe80::1%eth0",
+		"not-an-ip": "not-an-ip",
+	} {
+		if got := normalizeRelayListIP(input); got != want {
+			t.Errorf("normalizeRelayListIP(%q) = %q, want %q", input, got, want)
+		}
 	}
 }

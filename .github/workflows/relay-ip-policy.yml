@@ -1,7 +1,21 @@
 name: Relay IP policy normalization
 on:
+  pull_request:
+    paths:
+      - ".github/scripts/relay-ip-policy.py"
+      - ".github/workflows/relay-ip-policy.yml"
+      - "api/service/serverCmd.go"
+      - "api/service/server_cmd_relay_list_test.go"
+      - "server/src/relay_server.rs"
   push:
-    branches: [fix/516-relay-ip-normalization]
+    branches: [main]
+    paths:
+      - ".github/scripts/relay-ip-policy.py"
+      - ".github/workflows/relay-ip-policy.yml"
+      - "api/service/serverCmd.go"
+      - "api/service/server_cmd_relay_list_test.go"
+      - "server/src/relay_server.rs"
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

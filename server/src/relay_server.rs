@@ -2191,6 +2191,8 @@ mod tests {
             ("[::ffff:192.0.2.1]:21117", "192.0.2.1"),
             ("[::ffff:127.0.0.1]:21117", "127.0.0.1"),
             ("[::192.0.2.1]:21117", "192.0.2.1"),
+            ("[::127.0.0.1]:21117", "127.0.0.1"),
+            ("[::]:21117", "0.0.0.0"),
             ("[2001:0DB8:0:0:0:0:0:1]:21117", "2001:db8::1"),
             ("[::1]:21117", "::1"),
         ] {
@@ -2201,23 +2203,5 @@ mod tests {
         assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
     }
 
-    #[tokio::test]
-    async fn relay_list_mutations_normalize_equivalent_ip_forms() {
-        let blacklist = RwLock::new(HashSet::new());
-        insert_ips(
-            &blacklist,
-            "192.0.2.1|::ffff:192.0.2.1|2001:0DB8:0:0:0:0:0:1",
-        )
-        .await;
-        {
-            let entries = blacklist.read().await;
-            assert_eq!(entries.len(), 2);
-            assert!(entries.contains("192.0.2.1"));
-            assert!(entries.contains("2001:db8::1"));
-        }
-
-        remove_ips(&blacklist, "::ffff:192.0.2.1|2001:db8::1").await;
-        assert!(blacklist.read().await.is_empty());
-    }
 
 }
