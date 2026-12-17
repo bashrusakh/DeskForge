@@ -767,7 +767,9 @@ impl RendezvousServer {
                     msg_out.set_relay_response(rr);
                     if keep_webrtc_signaling {
                         if !self.send_to_tcp_keep(msg_out.clone(), addr_b).await {
-                            allow_err!(self.send_to_tcp_sync(msg_out, addr_b).await);
+                            if let Err(err) = self.tx.send(Data::Msg(msg_out.into(), addr_b)) {
+                                log::warn!("failed to return WebRTC relay answer to UDP initiator {}: {}", addr_b, err);
+                            }
                         }
                     } else {
                         allow_err!(self.send_to_tcp_sync(msg_out, addr_b).await);
@@ -1427,7 +1429,7 @@ impl RendezvousServer {
             socket.send(&msg_out, addr_a).await?;
         } else if !msg_out.punch_hole_response().webrtc_sdp_answer.is_empty() {
             if !self.send_to_tcp_keep(msg_out.clone(), addr_a).await {
-                self.send_to_tcp(msg_out, addr_a).await;
+                self.tx.send(Data::Msg(msg_out.into(), addr_a))?;
             }
         } else {
             self.send_to_tcp(msg_out, addr_a).await;
@@ -3778,6 +3780,58 @@ mod tests {
             RendezvousMessage::parse_from_bytes(&bytes).unwrap().union,
             Some(rendezvous_message::Union::IceCandidate(_))
         ));
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+
+    #[tokio::test]
+    async fn webrtc_relay_response_returns_over_udp_when_initiator_has_no_tcp_sink() {
+        let path = temp_db_path("webrtc-relay-answer-udp");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, mut rx) = test_server(db).await;
+        let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        let session_key = "sha-256 99:AA:BB:CC";
+        assert!(
+            server
+                .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
+                .await
+        );
+
+        let mut relay_response = RelayResponse {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            version: "test".to_owned(),
+            webrtc_sdp_answer: "webrtc://answer".to_owned(),
+            ..Default::default()
+        };
+        relay_response.set_id("123456789".to_owned());
+        let mut message = RendezvousMessage::new();
+        message.set_relay_response(relay_response);
+        assert!(
+            !server
+                .handle_tcp(
+                    &message.write_to_bytes().unwrap(),
+                    &mut None,
+                    peer_addr,
+                    "",
+                    true
+                )
+                .await
+        );
+
+        match rx.recv().await.unwrap() {
+            Data::Msg(message, addr) => {
+                assert_eq!(addr, initiator_addr);
+                assert!(matches!(
+                    message.union.as_ref(),
+                    Some(rendezvous_message::Union::RelayResponse(response))
+                        if response.webrtc_sdp_answer == "webrtc://answer"
+                ));
+            }
+            other => panic!("expected UDP RelayResponse for native initiator, got {other:?}"),
+        }
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
