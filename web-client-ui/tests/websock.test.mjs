@@ -244,12 +244,16 @@ test('byte budget admits large valid relay messages, is reclaimed on dequeue and
   } finally { ws.close() }
 })
 
-test('queued plaintext survives key installation and encrypted relay messages preserve nonce order', async () => {
+async function transportKey() {
   // Valid Ed25519-signed peer identity used by the existing handshake fixture.
   const key = 'iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w='
   const signed = Uint8Array.from(Buffer.from('7070e866f8ca145d702d690a5a8dbe7ceb2e2fe998d951ff8ae2e437982f3f300dd59b8cf9ff317a908bead410db31e1673f47403fc1017a55b51abd072000060a047065657212208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394', 'hex'))
   await verify(signed, key)
-  const secret = genSecretKey()
+  return genSecretKey()
+}
+
+test('queued plaintext survives key installation and encrypted relay messages preserve nonce order', async () => {
+  const secret = await transportKey()
   const sender = await opened(false)
   const ws = await opened(false)
   const deliver = text => {
@@ -299,5 +303,37 @@ test('invalid protobuf rejects both immediate and buffered reads without continu
       assert.equal(ws._websocket.closeCalls, 1)
       await assert.rejects(ws.next())
     } finally { ws.close() }
+  }
+})
+
+test('authentication failure clears queued data and rejects pending reads without accepting later ciphertext', async () => {
+  for (const waiting of [true, false]) {
+    const secret = await transportKey()
+    const sender = await opened(false)
+    const ws = await opened(false)
+    try {
+      sender.setSecretKey(secret)
+      ws.setSecretKey(secret)
+      const raw = ws._websocket
+      const receive = raw.onmessage
+      const errors = []
+      ws.on('error', error => errors.push(error))
+      const packet = text => {
+        sender.sendMessage({ misc: { chat_message: { text } } })
+        const data = sender._websocket.sent.pop()
+        return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+      }
+      if (!waiting) raw.receive(packet('queued'))
+      const read = waiting ? assert.rejects(ws.next(), reason => reason === errors[0] && reason instanceof Error) : undefined
+      const tampered = packet('corrupted')
+      new Uint8Array(tampered)[0] ^= 1
+      raw.receive(tampered)
+      assert.equal(raw.closeCalls, 1)
+      assert.equal(errors.length, 1)
+      if (read) await read
+      receive({ data: packet('late valid ciphertext') })
+      await assert.rejects(ws.next(), reason => reason === errors[0] && reason instanceof Error)
+      await assert.rejects(ws.open(), reason => reason === errors[0])
+    } finally { sender.close(); ws.close() }
   }
 })
