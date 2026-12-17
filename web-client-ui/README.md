@@ -59,7 +59,10 @@ select a display or reconnect. Previously forwarded
 buttons and keys are released on capture invalidation, cancellation and
 focus loss. The software YUV worker tags its actual coalesced output with
 the generation and frame size; late conversions cannot reopen input or
-overwrite a newer capture.
+overwrite a newer capture. Peers from 1.2.4 identify the video source in
+each frame, so queued frames for the previous monitor are acknowledged and
+discarded before decoding. Older peers retain their legacy single-display
+stream behavior; their frames cannot be disambiguated by source index.
 
 The toolbar is the video profile editor; the settings drawer shows the active
 preference and explains the trade-offs. Profiles use the existing per-peer

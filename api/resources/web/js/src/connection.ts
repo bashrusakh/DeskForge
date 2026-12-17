@@ -13,6 +13,7 @@ import { decompress, mapKey, sleep } from "./common";
 import { getPeers, setPeer } from "./peers-store";
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from "./peer-options";
 import { qualityProfile } from "./quality-profile";
+import { acceptsDisplayFrame } from "./display-protocol";
 import { verify, genBoxKeyPair, genSecretKey, seal } from "./crypto";
 import { isDesktop } from "./platform";
 
@@ -394,6 +395,7 @@ export default class Connection {
 
   close() {
     this._closed = true;
+    this._peerInfo = undefined;
     this._quality = new QualityMonitor();
     this._attempt++;
     this._ws?.close();
@@ -497,6 +499,13 @@ export default class Connection {
   }
 
   handleVideoFrame(vf: message.VideoFrame) {
+    // Explicit monitor switches can be acknowledged before queued frames
+    // of the previous video service have drained. A modern peer identifies
+    // those frames, including monitors with identical dimensions.
+    if (!acceptsDisplayFrame(this._peerInfo?.version, this._peerInfo?.current_display, vf.display)) {
+      this.sendVideoReceived();
+      return;
+    }
     if (!this._firstFrame) {
       this.msgbox("", "", "");
       this._firstFrame = true;
@@ -670,6 +679,7 @@ export default class Connection {
       }
       this._sink.emit({ name: "permission", payload: { [name]: p.enabled } });
     } else if (misc.switch_display) {
+      if (this._peerInfo) this._peerInfo = { ...this._peerInfo, current_display: misc.switch_display.display };
       this.loadVideoDecoder();
       this._sink.emit({ name: "switch_display", payload: misc.switch_display });
     } else if (misc.close_reason) {

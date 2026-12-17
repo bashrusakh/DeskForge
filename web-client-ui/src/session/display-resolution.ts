@@ -4,13 +4,7 @@ export function resolutionKey(size: Size): string {
   return `${size.width}×${size.height}`
 }
 
-// RustDesk 1.2.4 introduced the display-scoped request.
-export function supportsDisplayResolution(version: string | undefined): boolean {
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(version || '')
-  if (!match) return false
-  const [, major, minor, patch] = match.map(Number)
-  return major > 1 || (major === 1 && (minor > 2 || (minor === 2 && patch >= 4)))
-}
+export { supportsDisplayResolution } from '../../../api/resources/web/js/src/display-protocol.ts'
 
 export function advertisedResolutions(modes: readonly Size[] | undefined): Size[] {
   const unique = new Map<string, Size>()
