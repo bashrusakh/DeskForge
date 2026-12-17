@@ -1025,7 +1025,19 @@ impl StreamTrait for FramedStream {
                 move |mut writer, bytes: Bytes| async move {
                     if raw {
                         // A single contiguous payload has no gather-write benefit.
-                        writer.write_all(&bytes).await?;
+                        // Preserve the original single-write error semantics, including Interrupted.
+                        let mut remaining = bytes.as_ref();
+                        while !remaining.is_empty() {
+                            let written = writer.write(remaining).await?;
+                            if written == 0 {
+                                return Err(Error::new(
+                                    std::io::ErrorKind::WriteZero,
+                                    "failed to write relay payload",
+                                )
+                                .into());
+                            }
+                            remaining = &remaining[written..];
+                        }
                     } else {
                         let (header, len) = BytesCodec::encode_header(bytes.len())?;
                         let mut frame = Buf::chain(&header[..len], bytes);
