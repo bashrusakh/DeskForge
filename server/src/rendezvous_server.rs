@@ -59,6 +59,32 @@ enum Data {
 }
 
 const REG_TIMEOUT: i32 = 30_000;
+// Match the upstream HBBS default and ceiling. The limit covers wire payload,
+// including encryption overhead, not the TCP or WebSocket frame header.
+const DEFAULT_MAX_MESSAGE_KB: usize = 64;
+const MAX_MESSAGE_KB_CAP: usize = 64 << 10;
+
+fn parse_max_message_kb(value: &str) -> ResultType<usize> {
+    match value.parse::<usize>() {
+        Ok(kb) if (1..=MAX_MESSAGE_KB_CAP).contains(&kb) => Ok(kb << 10),
+        _ => bail!("MAX_MESSAGE_KB must be an integer in 1..={MAX_MESSAGE_KB_CAP}"),
+    }
+}
+
+fn control_codec(max_message: usize) -> BytesCodec {
+    let mut codec = BytesCodec::new();
+    codec.set_max_packet_length(max_message);
+    codec
+}
+
+fn control_websocket_config(max_message: usize) -> tungstenite::protocol::WebSocketConfig {
+    tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(max_message))
+        .max_frame_size(Some(max_message.min(16 << 20)))
+        .read_buffer_size(8 * 1024)
+        .write_buffer_size(8 * 1024)
+}
+
 // Upper bound on UDP RegisterPk registrations in flight at once. Registrations
 // are short and mostly wait on SQLite, whose pool defaults to one connection
 // (MAX_DATABASE_CONNECTIONS), so a larger in-flight set only queues: 64 leaves
@@ -166,6 +192,7 @@ pub struct RendezvousServer {
     // Registration work allowed at once, across UDP, TCP and WS; see
     // handle_register_pk.
     registration_slots: Arc<Semaphore>,
+    max_message: usize,
 }
 
 enum LoopFailure {
@@ -182,6 +209,11 @@ impl RendezvousServer {
         // opening listeners. Saved relay-server policy overrides the env/CLI
         // baseline (-r -> RELAY-SERVERS).
         let startup_commands = crate::startup::load_commands()?;
+        let max_message = parse_max_message_kb(&get_arg_or(
+            "max-message-kb",
+            DEFAULT_MAX_MESSAGE_KB.to_string(),
+        ))?;
+        log::info!("MAX_MESSAGE_KB={}", max_message >> 10);
         let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
             &get_arg("relay-servers"),
             startup_commands.as_deref().unwrap_or(&[]),
@@ -234,6 +266,7 @@ impl RendezvousServer {
             }),
             ws_map: Arc::new(Mutex::new(HashMap::new())),
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+            max_message,
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
@@ -1566,7 +1599,8 @@ impl RendezvousServer {
             });
             return;
         }
-        let stream = FramedStream::from(stream, addr);
+        let mut stream = FramedStream::from(stream, addr);
+        stream.codec_mut().set_max_packet_length(self.max_message);
         tokio::spawn(async move {
             let mut stream = stream;
             if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
@@ -1624,7 +1658,7 @@ impl RendezvousServer {
             let ws_stream = crate::common::accept_websocket(
                 stream,
                 callback,
-                8 * 1024,
+                control_websocket_config(self.max_message),
                 crate::common::WS_HANDSHAKE_TIMEOUT_MS,
             )
             .await?;
@@ -1641,7 +1675,7 @@ impl RendezvousServer {
                 }
             }
         } else {
-            let (a, mut b) = Framed::new(stream, BytesCodec::new()).split();
+            let (a, mut b) = Framed::new(stream, control_codec(self.max_message)).split();
             sink = Some(Sink::Tss(SafeTcpStreamSink {
                 sink: a,
                 encrypt: None,
@@ -1879,6 +1913,43 @@ mod tests {
     use sqlx::Connection as _;
     use std::task::Poll;
 
+    #[test]
+    fn control_message_limit_bounds_and_config() {
+        let limit = parse_max_message_kb("64").unwrap();
+        assert_eq!(limit, 65536);
+        assert_eq!(parse_max_message_kb("65536").unwrap(), 64 << 20);
+        for invalid in ["", "0", "-1", "65537", "abc", "999999999999999999999"] {
+            assert!(parse_max_message_kb(invalid).is_err());
+        }
+        let config = control_websocket_config(limit);
+        assert_eq!(config.max_message_size, Some(limit));
+        assert_eq!(config.max_frame_size, Some(limit));
+        assert_eq!(
+            control_websocket_config(64 << 20).max_frame_size,
+            Some(16 << 20)
+        );
+    }
+
+    #[test]
+    fn control_codec_checks_wire_length_before_payload() {
+        use hbb_common::tokio_util::codec::{Decoder, Encoder};
+        let limit = DEFAULT_MAX_MESSAGE_KB << 10;
+        let mut frame = BytesMut::new();
+        BytesCodec::new()
+            .encode(Bytes::from(vec![0; limit]), &mut frame)
+            .unwrap();
+        assert_eq!(
+            control_codec(limit).decode(&mut frame).unwrap().unwrap().len(),
+            limit
+        );
+        let mut frame = BytesMut::new();
+        BytesCodec::new()
+            .encode(Bytes::from(vec![0; limit + 1]), &mut frame)
+            .unwrap();
+        frame.truncate(3); // only the declared length, no payload
+        assert!(control_codec(limit).decode(&mut frame).is_err());
+    }
+
     async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
         test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
     }
@@ -1909,6 +1980,7 @@ mod tests {
             }),
             ws_map: Default::default(),
             registration_slots: Arc::new(Semaphore::new(limit)),
+            max_message: DEFAULT_MAX_MESSAGE_KB << 10,
         };
         (server, rx)
     }
