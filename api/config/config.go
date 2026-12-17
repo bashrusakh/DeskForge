@@ -133,7 +133,7 @@ func (a *Admin) Init() {
 	}
 }
 
-// Init 
+// Init
 func Init(rowVal *Config, path string) *viper.Viper {
 	if path == "" {
 		path = DefaultConfig
@@ -143,6 +143,11 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.SetEnvPrefix("RUSTDESK_API")
 	v.SetDefault("app.require-admin-mfa", false)
+	// Protective starting defaults for the commercial relay context, not
+	// final tariffs: an operator overrides them per deployment.
+	v.SetDefault("license.relay.free-channels", 1)
+	v.SetDefault("license.relay.free-bandwidth-mbps", 5)
+	v.SetDefault("license.relay.pro-bandwidth-mbps", 32)
 	// Bind the request-protection keys explicitly so RUSTDESK_API_APP_*
 	// overrides work even with an older config file that predates them.
 	for _, key := range []string{
@@ -165,6 +170,9 @@ func Init(rowVal *Config, path string) *viper.Viper {
 		"audit.retention-days",
 		"license.public-keys",
 		"license.clock-skew",
+		"license.relay.free-channels",
+		"license.relay.free-bandwidth-mbps",
+		"license.relay.pro-bandwidth-mbps",
 	} {
 		_ = v.BindEnv(key)
 	}
@@ -195,7 +203,7 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	return v
 }
 
-// ReadEnv 
+// ReadEnv
 func ReadEnv(rowVal interface{}) *viper.Viper {
 	v := viper.New()
 	v.AutomaticEnv()

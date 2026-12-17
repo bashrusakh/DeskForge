@@ -108,8 +108,9 @@ func (s *LicenseService) CheckQuotaAdditional(name string, additional uint64) er
 		return nil
 	}
 	if name == model.LicenseQuotaRelayChannels {
-		// Relay channel and bandwidth limits belong to relay fair share (L3);
-		// this package must not pretend to enforce them with a zero usage.
+		// Relay channels are a concurrent-pair cap enforced by HBBR from the
+		// relay admission context (see relayCommercialContext), not a count of
+		// API rows; there is nothing to check against a stored usage here.
 		return nil
 	}
 	ent := s.Entitlements()
@@ -257,9 +258,9 @@ func AssignedDeviceCount(db *gorm.DB) (int64, error) {
 	return count, err
 }
 
-// QuotaUsage returns the current usage of one quota. An unknown quota or a
-// quota owned by a later package (relay_channels, enforced by relay fair
-// share in L3) reports zero.
+// QuotaUsage returns the current usage of one quota. An unknown quota, or
+// relay_channels (a concurrent-pair cap enforced by HBBR, not a row count),
+// reports zero.
 func (s *LicenseService) QuotaUsage(name string) (uint64, error) {
 	switch name {
 	case model.LicenseQuotaUsers:
@@ -273,7 +274,8 @@ func (s *LicenseService) QuotaUsage(name string) (uint64, error) {
 		count, err := AssignedDeviceCount(DB)
 		return uint64(count), err
 	case model.LicenseQuotaRelayChannels:
-		// Relay channel and bandwidth limits belong to relay fair share (L3).
+		// A concurrent relay pair cap, not a row count: HBBR enforces it from
+		// the admission context, so the API reports no usage.
 		return 0, nil
 	default:
 		return 0, nil
@@ -304,7 +306,9 @@ func warnLicenseQuotaUnset(name string) {
 
 // freeTierQuotas returns the configured quotas of the Free tier: commercial
 // mode is on but no valid license is present. Only positive, known entries
-// apply; zero means unset (no limit), never "zero allowed". Tariff numbers are
+// apply; zero means unset (no limit), never "zero allowed". relay_channels is
+// the documented exception: zero/unset falls back to license.relay.free-channels
+// (see freeRelayChannels), which is itself 0 = no cap. Tariff numbers are
 // deployment policy, never hard-coded.
 func freeTierQuotas() map[string]uint64 {
 	quotas := map[string]uint64{}
@@ -317,4 +321,146 @@ func freeTierQuotas() map[string]uint64 {
 		}
 	}
 	return quotas
+}
+
+// Bounds of the relay admission context. They are shared with the HBBS/HBBR
+// grammar (server/src/command_line.rs) and the Go command mirror
+// (api/service/serverCmd.go): a value outside them is never emitted, and the
+// Rust side rejects it.
+const (
+	// maxRelayChannels bounds a concurrent outgoing relay pair cap.
+	maxRelayChannels = 1_000_000
+	// maxRelayBandwidthKbps bounds a per-pair cap in kbit/s.
+	maxRelayBandwidthKbps = 1_000_000_000
+	// maxRelayScopeBytes bounds the opaque scope id.
+	maxRelayScopeBytes = 64
+	// maxRelayBandwidthConfigMbps bounds the configured per-pair bandwidth so
+	// the conversion cannot overflow the wire bound.
+	maxRelayBandwidthConfigMbps = 1_000_000.0
+)
+
+// relayCommercialContext resolves the bounded commercial context of one RELAY
+// admission answer from the effective entitlements. It never grants Pro on
+// doubt: with the profile off, an unknown state or a missing license service
+// it returns the zero context, which HBBS treats as "no commercial context"
+// (today's behavior). A Pro entitlement without a usable license scope falls
+// back to the Free context, so the relay channel caps stay enforced instead of
+// silently disappearing. A denied ACL decision never reaches this function.
+func relayCommercialContext(s *LicenseService, operatorId uint) model.RelayCommercialContext {
+	if s == nil {
+		return model.RelayCommercialContext{}
+	}
+	ent := s.Entitlements()
+	if !ent.Enforced {
+		return model.RelayCommercialContext{}
+	}
+	freeBandwidth, proBandwidth := 0.0, 0.0
+	if Config != nil {
+		freeBandwidth = Config.License.Relay.FreeBandwidthMbps
+		proBandwidth = Config.License.Relay.ProBandwidthMbps
+	}
+	if ent.Pro && operatorId > 0 {
+		if scope := s.RelayScope(); validRelayScope(scope) {
+			context := model.RelayCommercialContext{
+				Class:         model.RelayClassPro,
+				Scope:         scope,
+				BandwidthKbps: relayBandwidthKbps(proBandwidth),
+			}
+			// The channel cap needs both the feature and a positive signed
+			// quota: a Pro license without them has no commercial channel cap.
+			if ent.FeatureEnabled(model.LicenseFeatureConcurrentRelayLimit) {
+				if limit, ok := ent.Quota(model.LicenseQuotaRelayChannels); ok {
+					context.Channels = boundedRelayChannels(limit)
+				}
+			}
+			return context
+		}
+		// Never Pro on doubt: an unusable license scope (for example an empty
+		// artifact hash) yields no Pro identity, so the requester is evaluated
+		// as Free below and never gets the Pro class or Pro caps. The Free
+		// channel cap is still enforced instead of silently disappearing.
+	}
+	context := model.RelayCommercialContext{
+		Class:         model.RelayClassFree,
+		BandwidthKbps: relayBandwidthKbps(freeBandwidth),
+	}
+	if operatorId == 0 {
+		// Anonymous users are never the licensee: they always share the
+		// global Free pool (no scope, no channels field; HBBR applies its own
+		// anonymous pool cap), even on an installation with a Pro license.
+		return context
+	}
+	// An authenticated Free user gets an identity-keyed cap.
+	scope := fmt.Sprintf("user:%d", operatorId)
+	if !validRelayScope(scope) {
+		return model.RelayCommercialContext{}
+	}
+	context.Scope = scope
+	context.Channels = boundedRelayChannels(freeRelayChannels())
+	return context
+}
+
+// freeRelayChannels resolves the Free per-user concurrent relay pair cap: the
+// explicit Free quota map entry (`license.free-quotas.relay_channels`) when
+// positive, otherwise the configured relay default
+// (`license.relay.free-channels`). It deliberately never reads a Pro license's
+// signed quota: a requester evaluated as Free - including a Pro license whose
+// scope is unusable - is capped by the Free policy only.
+func freeRelayChannels() uint64 {
+	channels := uint64(0)
+	if Config != nil {
+		channels = Config.License.Relay.FreeChannels
+	}
+	if limit := freeTierQuotas()[model.LicenseQuotaRelayChannels]; limit > 0 {
+		channels = limit
+	}
+	return channels
+}
+
+// validRelayScope mirrors the scope token grammar: 1..64 characters from
+// A-Z a-z 0-9 . _ : -.
+func validRelayScope(scope string) bool {
+	if scope == "" || len(scope) > maxRelayScopeBytes {
+		return false
+	}
+	for i := 0; i < len(scope); i++ {
+		b := scope[i]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+			b == '.' || b == '_' || b == ':' || b == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// boundedRelayChannels clamps a signed quota to the wire bound. Zero (unset)
+// stays zero = no commercial cap; an oversized value keeps the strongest
+// representable cap instead of silently becoming unlimited.
+func boundedRelayChannels(value uint64) uint64 {
+	if value == 0 {
+		return 0
+	}
+	if value > maxRelayChannels {
+		return maxRelayChannels
+	}
+	return value
+}
+
+// relayBandwidthKbps converts a configured Mb/s value to the kbit/s unit of the
+// admission context, using the binary unit of every other relay bandwidth
+// setting (1 Mb/s = 1024 kbit/s). A non-positive or non-finite value means no
+// commercial cap.
+func relayBandwidthKbps(mbps float64) uint64 {
+	if !(mbps > 0) {
+		return 0
+	}
+	if mbps > maxRelayBandwidthConfigMbps {
+		mbps = maxRelayBandwidthConfigMbps
+	}
+	kbps := uint64(mbps * 1024)
+	if kbps > maxRelayBandwidthKbps {
+		kbps = maxRelayBandwidthKbps
+	}
+	return kbps
 }

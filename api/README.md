@@ -122,6 +122,16 @@ denies with `session_invalid` and never falls back to anonymous. A claimed
 operator without a token and a token without a claimed operator are also
 denied. The route is reserved: it does not change the current matrix.
 
+An allowed `relay` answer additionally carries the bounded commercial context
+as flat, optional members after the ACL verdict: `class` (`pro` or `free`),
+`scope` (opaque counter id, at most 64 characters from `A-Z a-z 0-9 . _ : -`),
+`channels` (1..1000000 concurrent outgoing relay pairs) and `bandwidth_kbps`
+(1..1000000000 per-pair cap in kbit/s). With the activation profile off none of
+them is present and the answer is byte-identical to the ACL-only form. The
+members are advisory caps for HBBR, never an authorization; see
+[Relay grants](#relay-grants) and
+[Deployment](../docs/DEPLOYMENT.md#relay-commercial-context).
+
 HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
 key is empty, no presented token can be verified and every one is refused (fail
 closed; the stock server accepted any token when the key was empty). A request
@@ -137,14 +147,39 @@ always dials `127.0.0.1`, using the port of the chosen relay entry
 relay hostname is only what clients are told: it is not resolved and does not
 need to be loopback.
 
+Several HBBR nodes may run on that host, each with its own port. HBBS then
+splits each scope's channel cap across the configured relay list (shares
+summing to the cap, so the nodes enforce one global ceiling together); a node
+whose share is zero refuses new pairs for the scope. The shares follow the
+configured list, not reachability, so a relay coming back never raises a share.
+A share change applies to new grants only; active pairs are never killed, so
+the aggregate can stay above the cap until they end. See
+[Deployment](../docs/DEPLOYMENT.md#several-hbbr-nodes).
+
+When the admission answer carries commercial context, the same line gains four
+bounded fields:
+
+```text
+relay-grant <uuid> <guid> <subject-id> <class> <scope> <channels> <bandwidth-kbps>
+```
+
+`class` is `free` or `pro`, `scope` is `-` or 1–64 characters from
+`A-Z a-z 0-9 . _ : -`, `channels` is `-` or 1–1000000 and `bandwidth-kbps` is
+`-` or 1–1000000000 (kbit/s, 1 kbit = 1024 bit). The three-field form is the
+legacy line and means "no commercial context". Anything between the two forms,
+an out-of-bounds value, a Pro claim without a scope or an unscoped context with
+a channel cap is rejected with `ERROR`. HBBR enforces the per-scope concurrent
+pair cap at pairing and applies `min(SINGLE_BANDWIDTH, bandwidth-kbps)` to the
+pair; with no context it behaves exactly as before.
+
 Grants are create-once and consume-once. A repeated push for the same uuid and
-target is a no-op that does not extend the TTL; a push for the same uuid with a
-different target is refused and logged, leaving the original grant. HBBR pairs
-two relay legs only when both carry the same granted uuid, consumes the grant
-on pairing, closes a direct connection without a grant, and denies a second
-pair with the same uuid. A grant expires after 30 seconds, and a first leg is
-parked for at most the grant's remaining lifetime, so a parked leg cannot
-outlive its grant.
+target is a no-op that does not extend the TTL or replace the commercial
+context; a push for the same uuid with a different target is refused and
+logged, leaving the original grant. HBBR pairs two relay legs only when both
+carry the same granted uuid, consumes the grant on pairing, closes a direct
+connection without a grant, and denies a second pair with the same uuid. A
+grant expires after 30 seconds, and a first leg is parked for at most the
+grant's remaining lifetime, so a parked leg cannot outlive its grant.
 
 HBBR cannot verify the target or subject against the legs: the stock relay
 wire carries no verifiable identifier for them, so the guid and subject-id are
@@ -159,6 +194,28 @@ has no grant and denies the pair (or HBBS refuses the attempt when no local
 command port is reachable). That is a proven boundary of the current
 wire/contract, not a silently broken configuration: correlating a remote HBBR
 would need a wire/contract change.
+
+`relay-grant` is HBBS-internal and is never admin-sendable: the admin
+`sendCmd` path rejects the command name explicitly for every target, even
+though its grammar is mirrored in `api/service/serverCmd.go` for tests and
+documentation. Only HBBS may authorize a relay pair.
+
+Commercial relay enforcement needs API, HBBS and HBBR all at the same
+version. An older HBBS ignores the added JSON members and pushes the legacy
+grant (protective caps only); an older HBBR rejects the seven-field line and
+relays are refused; an older API sends no commercial members (protective caps
+again). Upgrade order: **HBBR, then HBBS, then the API** - the relay server
+must never be older than the ID server.
+
+Bandwidth is shared fairly between classes on HBBR: Free pairs (including
+anonymous ones) pass through an aggregate Free pool and then the hard total
+limiter, while Pro pairs use only the total limiter. The Free pool is capped at
+`total - reserved`, with `reserved = min(total * RELAY_PRO_RESERVED_SHARE,
+pro_pairs * SINGLE_BANDWIDTH)` while Pro pairs are connected (zero otherwise),
+so Pro is never starved and Free may use everything when no Pro pair is
+connected. The reservation follows connected Pro pairs, not traffic: an idle
+Pro pair reserves like a busy one. See
+[Deployment](../docs/DEPLOYMENT.md#relay-bandwidth-fair-share).
 
 ## Shared-session lists
 
@@ -641,7 +698,8 @@ Admin-only routes: `GET /api/admin/license/status`,
 "confirm": true}`), `POST /api/admin/license/revoke` (`{"confirm": true}`),
 `POST /api/admin/license/reset-clock` (`{"confirm": true}`).
 See [Deployment](../docs/DEPLOYMENT.md#commercial-licensing) for the operator
-view.
+view. Program acceptance status is recorded in
+[Licensing and resource governance acceptance](../docs/LICENSING-ACCEPTANCE.md).
 
 ## Secrets and schema
 

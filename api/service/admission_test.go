@@ -389,11 +389,11 @@ func TestDecideAdmissionDatabaseError(t *testing.T) {
 		t.Fatalf("error leaks the session token: %v", err)
 	}
 
-	decision, err = (&PolicyHandler{}).Admission(context.Background(), projectionGuid(0xf3), 1, model.AccessRouteLocal, token)
+	answer, err := (&PolicyHandler{}).Admission(context.Background(), projectionGuid(0xf3), 1, model.AccessRouteLocal, token)
 	if err == nil {
 		t.Fatal("closed database context call returned no error")
 	}
-	if decision.Allow || decision.Reason != model.AccessReasonEvaluationError {
-		t.Fatalf("closed database context decision = %+v, want a deny with %s", decision, model.AccessReasonEvaluationError)
+	if answer.Allow || answer.Reason != model.AccessReasonEvaluationError {
+		t.Fatalf("closed database context answer = %+v, want a deny with %s", answer, model.AccessReasonEvaluationError)
 	}
 }

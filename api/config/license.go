@@ -31,9 +31,33 @@ type License struct {
 	// FreeQuotas are the quota limits applied when commercial mode is active
 	// but no valid license is present (the Free tier). Names come from the
 	// bounded quota vocabulary; a zero or unset entry means no limit and logs
-	// a warning. Tariff numbers are deployment policy and are never
-	// hard-coded.
+	// a warning. Exception: relay_channels is a concurrent-pair cap carried to
+	// HBBR, and a zero or unset entry there means "use the per-user default
+	// from license.relay.free-channels" (itself 0 = no cap, like the other
+	// relay caps; never a hidden number). Tariff numbers are deployment policy
+	// and are never hard-coded.
 	FreeQuotas map[string]uint64 `mapstructure:"free-quotas"`
+	// Relay is the commercial relay context HBBS hands to HBBR with each
+	// admission. These are protective starting defaults, not final tariffs.
+	Relay LicenseRelay `mapstructure:"relay"`
+}
+
+// LicenseRelay configures the bounded commercial context of relay admissions.
+// The values are deployment policy: they are read from the signed license or
+// this configuration and are never hard-coded in the relay. Bandwidth is in
+// Mb/s with the same binary unit as HBBR's own bandwidth settings (1 Mb/s =
+// 1024 kbit/s). A zero value disables that commercial cap for the dimension;
+// the channels field only applies to authenticated Free users and the
+// bandwidth fields are per relay pair.
+type LicenseRelay struct {
+	// FreeChannels is the per-user concurrent outgoing relay pair cap of the
+	// Free tier. The starter profile uses 1.
+	FreeChannels uint64 `mapstructure:"free-channels"`
+	// FreeBandwidthMbps is the per-pair bandwidth cap of the Free tier.
+	FreeBandwidthMbps float64 `mapstructure:"free-bandwidth-mbps"`
+	// ProBandwidthMbps is the per-pair bandwidth cap of the Pro tier. It never
+	// raises HBBR's protective SINGLE_BANDWIDTH cap, only lowers it.
+	ProBandwidthMbps float64 `mapstructure:"pro-bandwidth-mbps"`
 }
 
 // EffectiveClockSkew resolves the configured skew with the protective default.

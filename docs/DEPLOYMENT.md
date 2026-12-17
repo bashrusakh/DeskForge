@@ -66,6 +66,14 @@ denies the pair (or HBBS refuses the attempt when no local command port is
 reachable). A split relay deployment is a proven boundary, not a silently
 broken configuration, and correlating it would need a wire/contract change.
 
+Several HBBR nodes may run on that host: list each in `RELAY_SERVERS` with its
+own port (for example `relay1:21117,relay2:21118`). HBBS splits each scope's
+channel cap across the configured relay list (see [Relay commercial
+context](#relay-commercial-context)), so the nodes together enforce one global
+ceiling instead of each admitting the whole cap. All relay nodes must be local
+to HBBS for grant delivery; a relay on another host remains the proven
+boundary above.
+
 Keep the deployment directory and `.env` accessible only to trusted administrators.
 Docker access is root-equivalent for a standard rootful daemon. New deployment and data
 directories use mode `770`, Compose `640`, and `.env` `600`. With sudo, new files
@@ -154,9 +162,12 @@ WebSocket relay traffic and are independent of any commercial license:
 | `RELAY_MAX_ACTIVE_PAIRS` | 1024 | Concurrently relaying pairs |
 | `RELAY_MAX_CONNECTIONS_PER_IP` | 128 | Concurrent relay connections per source IP |
 | `RELAY_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted |
+| `RELAY_ANON_FREE_CHANNELS` | 8 | Shared channel cap of anonymous Free relay pairs when commercial mode is on |
+| `RELAY_PRO_RESERVED_SHARE` | 0.5 | Largest share of the total relay bandwidth reserved for Pro pairs (0..0.99) |
 
 Positive integers only; a zero or invalid value for a numeric limit logs a
-warning and falls back to its default. This does not apply to
+warning and falls back to its default (for `RELAY_PRO_RESERVED_SHARE`: a
+number outside 0..0.99 or a non-number). This does not apply to
 `RELAY_TRUSTED_PROXIES`: invalid proxy entries are ignored with a warning, and
 an explicitly empty value trusts no proxy. Excess connections are closed
 immediately and the relay log names the rejected limit (for example
@@ -178,6 +189,46 @@ matching the WebSocket default; raw-mode relays keep their raw framing.
 
 These defaults are protective starting values, not final commercial quotas;
 tune them to the expected relay load.
+
+### Relay bandwidth fair share
+
+Relay bandwidth is limited by three layers that are applied in order:
+
+1. **Per pair** (always): `min(SINGLE_BANDWIDTH, the grant's bandwidth cap)`.
+   A commercial cap only lowers the protective single cap, never raises it.
+2. **Free pool** (Free-class pairs only): one aggregate limiter shared by all
+   Free pairs (authenticated and anonymous). Pro pairs skip it.
+3. **Total** (always): `TOTAL_BANDWIDTH` is the hard aggregate ceiling. It is
+   never raised by a commercial class.
+
+The Free pool's cap is `total - reserved` (at least one bit), where
+
+```text
+reserved = min(total * RELAY_PRO_RESERVED_SHARE, pro_pairs * SINGLE_BANDWIDTH)
+           when at least one Pro pair is connected, else 0
+```
+
+So a connected Pro pair reserves a bounded part of the total, Free can never
+consume it, and with no connected Pro pairs Free may use everything. The
+reservation follows connected pairs, not measured traffic: an idle but
+connected Pro pair reserves exactly like a busy one. That over-reserves for
+idle Pro sessions but never under-reserves for a burst, and it needs no traffic
+estimator; the tradeoff is deliberate. The reservation is recomputed on
+class-count changes at most once a second, with hysteresis (a change is applied
+only when it exceeds 1% of the total and a quarter of one Pro pair cap), and a
+deferred change is applied by the next relay tick. Hysteresis never holds a
+reservation after the last Pro pair disconnects: it drops to zero at once. The
+last pair always applies its release immediately. There is no absolute priority
+and no session is ever terminated: the pools only schedule bandwidth.
+
+`RELAY_PRO_RESERVED_SHARE` (0..0.99, default 0.5) is the protective starting
+value for the largest reserved share; it is meant to be tuned after measuring
+a deployment, and it is not a tariff. `free_pool_bandwidth_limit`,
+`pro_reserved_bandwidth`, `fair_share_pairs_free` and `fair_share_pairs_pro`
+in `metrics` show the applied values, and `limits` shows the reserved share and
+the Free-pool split. The measurement scenario in the load harness (see
+[Load and capacity harness](#load-and-capacity-harness)) reports throughput
+per class for a mixed Free/Pro load.
 
 ## HBBS admission and message limits
 
@@ -357,7 +408,17 @@ anything themselves.
 | `relay_sessions_total` | sessions | Pairs relayed since start. |
 | `relay_bytes_total` | bytes | Payload bytes relayed in both directions since start. |
 | `downgraded_sessions_total` | sessions | Sessions throttled to the downgrade cap since start. |
-| `admission_rejections` | connections | Connections refused by admission. |
+| `admission_rejections` | connections | Connections and pairings refused by admission (connection, per-IP, pending, active, relay channel or scope caps). |
+| `relay_pairs_free` | pairs | Active Free relay pairs with an authenticated scope. |
+| `relay_pairs_pro` | pairs | Active Pro relay pairs. |
+| `relay_pairs_anonymous` | pairs | Active anonymous Free relay pairs (one shared pool). |
+| `relay_scope_entries` | scopes | Distinct commercial scopes with an active pair. |
+| `relay_quota_rejections` | pairs | Relay pairings refused by a commercial channel cap or the scope-entry bound. |
+| `anonymous_channels_limit` | pairs | Configured shared anonymous pool cap (`RELAY_ANON_FREE_CHANNELS`). |
+| `free_pool_bandwidth_limit` | bit/s | Applied aggregate cap of the Free pool (`total - pro_reserved_bandwidth`, at least 1 bit/s). |
+| `pro_reserved_bandwidth` | bit/s | Part of the total reserved for Pro pairs by the fair share. |
+| `fair_share_pairs_free` | pairs | Active relay pairs consuming the Free pool (any Free-class pair, scoped or anonymous). |
+| `fair_share_pairs_pro` | pairs | Active Pro relay pairs; this count sets the reservation, independent of their traffic. |
 | `blacklist_entries` | IPs | Addresses on the blacklist (speed-limited). |
 | `blocklist_entries` | IPs | Addresses on the blocklist (refused). |
 | `total_bandwidth_limit` | bit/s | Aggregate relay bandwidth cap. |
@@ -388,8 +449,9 @@ cd server
 DESKFORGE_LOAD_TEST=1 cargo test --test load_limits -- --ignored --nocapture
 ```
 
-With the default (small) caps the run takes about a minute and a half, because
-each pending-cap cycle waits for the product's 30 s pending hold.
+With the default (small) caps the run takes about two minutes, because each
+pending-cap cycle and the multi-node over-share leg wait for the product's 30 s
+pending hold.
 
 Both servers run with an empty key (`-k ""`): no key exchange and no relay
 licence-key check, so the figures exclude cryptographic cost. The figures also
@@ -433,7 +495,29 @@ Scenarios:
    to 16 of the pairs), a clean client performs connect + `RegisterPeer` round
    trips; p50/p95 are printed, and the held connection and active-pair counts
    are re-read afterwards so a load that decayed during sampling fails the
-   run.
+   run. The active-cap wait also requires the pending counter to drain, so a
+   pairing that is one scheduling step behind the active count is not reported
+   as a pending-pair failure.
+6. **hbbr fair share**: one Free and one Pro relay pair saturate a small total
+   cap with a per-pair cap far above it. The applied `free_pool_bandwidth_limit`
+   and `pro_reserved_bandwidth` are asserted exactly; throughput per class is
+   printed and checked only against loose machine-specific bounds (both classes
+   deliver all payload, each gets at least a quarter of the pool, Free stays
+   within its pool plus a 25% tolerance instead of taking the total, and Pro
+   receives at least half of its reservation). It is a measurement aid, not a
+   hardware promise: rates vary with the machine and the debug build.
+7. **hbbr multi-node share**: two HBBR processes on one host get the two shares
+   of one scope's channel cap (5 = 3 + 2). Each node relays exactly its share,
+   one more pair is refused and counted per node, and the aggregate accepted
+   pairs never exceed the quota. Both nodes must return to idle afterwards;
+   the parked over-share leg is reclaimed when its grant expires, so this
+   scenario waits for that bounded hold like scenario 1.
+8. **hbbs multi-node share**: one HBBS has two HBBR command ports configured
+   (recorders; HBBR's own enforcement is scenario 7) and a local admission
+   double answers a Pro context with five channels. Two relay requests rotate
+   over both entries; each pushed grant must carry the share of the entry it
+   lands on (3 + 2), the two grants must be distinct, and each entry must
+   receive exactly one.
 
 The criteria are constants at the top of the harness, pinned before any
 measurement and printed with their justification at the start of every run:
@@ -852,6 +936,9 @@ license tables are inert. Only an administrator can change the profile, from
 the admin UI (`Server -> License`) or `POST /api/admin/license/profile` with
 `confirm: true`.
 
+Program acceptance status (what was verified, what was not) is recorded in
+[Licensing and resource governance acceptance](LICENSING-ACCEPTANCE.md).
+
 ### Offline license file
 
 A license is a JSON file:
@@ -913,10 +1000,24 @@ configuration disables import.
 | --- | --- | --- |
 | `RUSTDESK_API_LICENSE_PUBLIC_KEYS` | empty | Comma-separated base64 Ed25519 public keys for offline license verification |
 | `RUSTDESK_API_LICENSE_CLOCK_SKEW` | 5m | Tolerance before a clock rollback is declared |
+| `RUSTDESK_API_LICENSE_RELAY_FREE_CHANNELS` | 1 | Concurrent outgoing relay pairs per authenticated Free user (`0` = no cap) |
+| `RUSTDESK_API_LICENSE_RELAY_FREE_BANDWIDTH_MBPS` | 5 | Per-pair Free relay bandwidth cap in Mb/s (`0` = no cap) |
+| `RUSTDESK_API_LICENSE_RELAY_PRO_BANDWIDTH_MBPS` | 32 | Per-pair Pro relay bandwidth cap in Mb/s (`0` = no cap) |
+
+The relay values are protective starting defaults, not final tariffs; the
+bandwidth unit is binary, matching HBBR's own Mb/s settings.
 
 Free-tier quotas are a map and are configured only in the config file:
 `license.free-quotas` (`users`, `managed_devices`, `address_book_entries`,
-`assignments`; 0/unset = no limit).
+`assignments`, `relay_channels`; 0/unset = no limit). A positive
+`relay_channels` is the Free per-user relay pair cap and overrides
+`license.relay.free-channels`; it never applies to the anonymous pool, whose cap
+is HBBR's `RELAY_ANON_FREE_CHANNELS`. A zero or unset `relay_channels` means
+"use `license.relay.free-channels`" (the one exception to "0 = no limit", and
+only for choosing the fallback): that setting is itself `0` = no cap, exactly
+like the other relay caps, so setting both to 0 deliberately disables the Free
+relay cap instead of silently hiding an unlimited default. A Pro license's own
+`relay_channels` quota is never read for a Free evaluation.
 
 ### State machine
 
@@ -1013,7 +1114,7 @@ truncation: batches are rejected as a whole.
 | `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group |
 | `address_book_entries` | Address-book entry rows, on create and bulk sync |
 | `assignments` | Devices assigned to an account |
-| `relay_channels` | Not enforced here; relay fair share is L3 |
+| `relay_channels` | Not an API row count: carried to HBBR as the Pro concurrent relay pair cap (see [Relay commercial context](#relay-commercial-context)) |
 
 Anonymous HBBS registrations are not managed licensed devices: they never
 appear in the API device table and never count. The managed-device count is a
@@ -1025,6 +1126,143 @@ exceed a quota is rejected with an entitlement error (`managed_devices` or
 `assignments`) and writes nothing. Session duration and P2P are never
 commercially limited. Audit retention stays a separate setting (0 by default).
 
+### Relay commercial context
+
+Relay is the one resource the API cannot count as rows, so an allowed RELAY
+admission answer carries a bounded commercial context to HBBS, which forwards
+it to HBBR with the relay grant:
+
+| Field | Bounds | Meaning |
+| --- | --- | --- |
+| `class` | `pro` or `free` | Evaluated tier of the requester. Omitted with the profile off. |
+| `scope` | 1..64 characters from `A-Z a-z 0-9 . _ : -` | Opaque counter key: `user:<id>` for an authenticated Free user, `license:<16 hex of the artifact hash>` for Pro. Omitted for anonymous. |
+| `channels` | 1..1000000 | Concurrent outgoing relay pair cap. Omitted = no commercial cap. |
+| `bandwidth_kbps` | 1..1000000000 | Per-pair cap in kbit/s (1 kbit = 1024 bit). Omitted = no commercial cap. |
+
+An omitted field is simply absent from the JSON; the grant line below writes it
+as `-`.
+
+With the activation profile off none of these fields is sent and the answer is
+exactly `{"allow":...,"reason":...}` as before. With it on:
+
+| Requester | class | scope | channels | bandwidth |
+| --- | --- | --- | --- | --- |
+| Pro with `concurrent_relay_limit` and a positive `relay_channels` quota | `pro` | `license:<hash>` | the quota | Pro per-pair |
+| Pro without either | `pro` | `license:<hash>` | none | Pro per-pair |
+| Authenticated Free | `free` | `user:<id>` | configured Free per-user | Free per-pair |
+| Anonymous | `free` | none (one global pool) | none | Free per-pair |
+
+Every value is bounded: an oversized, malformed or inconsistent context is
+dropped by HBBS (the relay still proceeds with no commercial cap), never
+guessed, and a Pro claim without its scope is never honored. For an
+authenticated Free user, `license.free-quotas.relay_channels` overrides
+`license.relay.free-channels` when set. The Pro channel quota is a
+concurrent-pair cap, not a row count: `relay_channels` has no API-side usage.
+
+HBBS pushes the context on the existing loopback grant line:
+
+```text
+relay-grant <uuid> <guid> <subject-id> [<class> <scope> <channels> <bandwidth-kbps>]
+```
+
+The three-field form is the legacy line with no commercial context; the
+seven-field form is complete. Anything in between, an unknown class, a
+malformed or oversized scope or cap, a Pro context without a scope, or an
+unscoped context with a channel cap is rejected (`ERROR`) so the push fails
+closed. A repeated push is a no-op: the first target *and* context win.
+
+#### Several HBBR nodes
+
+When the relay list has several configured nodes, HBBS gives each node only its
+share of a scope's channel cap instead of the whole cap:
+
+```text
+share_i = channels / nodes + (i < channels % nodes ? 1 : 0)
+```
+
+`i` is the selected relay's unique index in the configured relay list (the
+`relay-servers` list, which only changes on operator action) and `nodes` is
+that list's length, so the shares sum to exactly `channels` and parallel
+admissions
+on different nodes cannot exceed the global ceiling. Reachability is
+deliberately not part of the partition: a relay going down or coming back never
+changes a share, so it can only lower utilization, never raise it while pairs
+admitted under a larger share are still active. One node keeps the full cap. A
+node whose share is zero (more nodes than channels) refuses new pairs for that
+scope: the grant grammar has no zero cap, so HBBS refuses the relay attempt
+instead of granting it uncapped. The per-node share is conservative: a node can
+sit below its share while another node's unused capacity cannot be borrowed.
+
+A share change - a relay list change, or a license quota change including a
+reduction - applies to new grants only: already-active pairs keep the scope
+counters they were admitted under, so the aggregate can stay above the cap
+until they end. Active pairs are never killed. A LAN client's local relay entry
+must also be in the configured list and own the command port the grant is
+delivered to: the entry whose host matches this host's address is preferred,
+but a unique command-port match attributes the entry even when its advertised
+host differs from that address. An address HBBS cannot attribute to one
+consistent node has no provable share, so a capped attempt is refused instead
+of granted uncapped.
+
+The anonymous Free pool is not partitioned by HBBS - an anonymous grant carries
+no identity context. Set `RELAY_ANON_FREE_CHANNELS` per node so their sum is at
+most the intended global anonymous pool; that is a manual but safe
+distribution.
+
+`relay-grant` is internal: HBBR must parse it from HBBS pushes, but it is not
+admin-sendable. The API's `sendCmd` path rejects the name explicitly for every
+target even though the grammar is mirrored for tests and documentation, so an
+admin session can neither inject nor extend a grant. Persisted rows of an older
+version are skipped on replay.
+
+#### Mixed-version rollout
+
+Commercial relay enforcement requires API, HBBS and HBBR all at this version.
+With one of them older:
+
+- **Older HBBS**: it ignores the new JSON members of the admission answer and
+  pushes the legacy three-field grant. HBBR then applies only its protective
+  caps (no commercial scope or per-pair cap), so nothing breaks but nothing is
+  enforced either.
+- **Older HBBR**: it rejects the seven-field grant line (`ERROR`). HBBS fails
+  closed and refuses the relay attempt, so relays stop working.
+- **Older API**: it answers without the commercial members; HBBS pushes the
+  legacy grant, again protective caps only.
+
+Required upgrade order: **HBBR first, then HBBS, then the API**. The relay
+server must never be older than the ID server. Upgrading the API first is
+harmless (an older HBBS ignores the added members); upgrading HBBS before HBBR
+refuses relays. All three may be upgraded in one deployment.
+
+HBBR enforces the context at pairing, under the same grants lock that consumes
+the grant:
+
+- One RAII per-scope counter is taken when a pair completes and released when
+  the relay ends; entries are removed at zero. At cap `N` a second pair is
+  rejected, leaving the parked leg and its unconsumed grant usable (exactly
+  like the active-pair cap). Anonymous Free pairs share one pool capped by
+  `RELAY_ANON_FREE_CHANNELS`. The scope map is bounded by
+  `max(4096, RELAY_MAX_ACTIVE_PAIRS)`: every active commercial pair owns at
+  least one entry, so raising the pair cap raises the map bound with it.
+- Bandwidth is shared fairly between classes: Free pairs pass through the Free
+  pool and then the total limiter, Pro pairs only through the total limiter,
+  whose hard ceiling always applies. See
+  [Relay bandwidth fair share](#relay-bandwidth-fair-share).
+- The pair's bandwidth limiter is `min(SINGLE_BANDWIDTH, grant bandwidth)`;
+  the downgrade limiter is capped the same way. Protective caps always win.
+- With the profile off, a legacy grant or no grant context, nothing changes:
+  no scope counter and no extra cap.
+
+Finite states: counters are in-memory and per HBBR process, so a restart clears
+them; a grant lives at most 30 seconds and a parked leg no longer than that; a
+license change (renewal, expiry, downgrade) affects new admissions only, and a
+running relay is never killed mid-session by a normal downgrade. Security
+revocation is a separate concern and is not made instantaneous here. This
+package keeps the existing single-local-HBBR grant transport (`127.0.0.1`
+command port): a split relay deployment already fails closed without a grant.
+The channel quota is distributed across the configured relay nodes as
+described in [Several HBBR nodes](#several-hbbr-nodes).
+
 ### Free tier
 
 When commercial mode is on and no valid license is present, the installation
@@ -1035,6 +1273,7 @@ from configuration:
 | --- | --- |
 | Basic address-book entries | Available, subject to `address_book_entries` |
 | Device assignment | Available, subject to `assignments` |
+| Relay | Available within the Free relay context: one outgoing pair per authenticated user, one shared anonymous pool, per-pair bandwidth cap |
 | Group/ACL configuration, audit views, SSO administration (SSO/LDAP sign-in itself always stays available), web client, custom client builder, API tokens, multi-user administration | Not included |
 
 ### Downgrade

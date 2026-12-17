@@ -2763,5 +2763,140 @@
   },
   "Reason": {
     "One": "Reason"
+  },
+  "Metrics": {
+    "One": "Metrics"
+  },
+  "MetricsPageHelp": {
+    "One": "Point-in-time snapshot of API protection counters and the ID/relay servers' own metrics. Values a server does not report are omitted, never shown as zero."
+  },
+  "MetricsAutoRefresh": {
+    "One": "Auto-refresh every {seconds} s"
+  },
+  "MetricsPaused": {
+    "One": "Auto-refresh paused"
+  },
+  "MetricsPause": {
+    "One": "Pause"
+  },
+  "MetricsResume": {
+    "One": "Resume"
+  },
+  "MetricsUpdatedAt": {
+    "One": "Updated {time}"
+  },
+  "MetricsAPITitle": {
+    "One": "API protection"
+  },
+  "MetricsAPIHelp": {
+    "One": "Rate-limit and body-limit counters of the API, plus database pool state when the server exposes it."
+  },
+  "MetricsRateLimitDenials": {
+    "One": "Rate-limit denials"
+  },
+  "MetricsClass": {
+    "One": "Class"
+  },
+  "MetricsScope": {
+    "One": "Scope"
+  },
+  "MetricsCount": {
+    "One": "Count"
+  },
+  "MetricsNoDenials": {
+    "One": "No rate-limit denials recorded."
+  },
+  "MetricsBodyLimitRejections": {
+    "One": "Body-limit rejections"
+  },
+  "MetricsBannedSources": {
+    "One": "Banned sources"
+  },
+  "MetricsDatabasePool": {
+    "One": "Database pool"
+  },
+  "MetricsUptime": {
+    "One": "Uptime"
+  },
+  "MetricsPort": {
+    "One": "Port"
+  },
+  "MetricsIDServer": {
+    "One": "ID server"
+  },
+  "MetricsRelayServer": {
+    "One": "Relay server"
+  },
+  "MetricsServerHelp": {
+    "One": "Reported by the server's metrics command. Not available means unknown, not zero."
+  },
+  "MetricsServerUnavailable": {
+    "One": "Metrics not available"
+  },
+  "MetricsServerError": {
+    "One": "The server did not return a readable metrics document."
+  },
+  "MetricsNoMetrics": {
+    "One": "The server reported no metrics."
+  },
+  "MetricsGroupAdmission": {
+    "One": "Admission and drops"
+  },
+  "MetricsGroupCapacity": {
+    "One": "Capacity and connections"
+  },
+  "MetricsGroupBandwidth": {
+    "One": "Bandwidth and fair share"
+  },
+  "MetricsGroupAccounting": {
+    "One": "Accounting"
+  },
+  "MetricsGroupOther": {
+    "One": "Other"
+  },
+  "MetricsTrue": {
+    "One": "Yes"
+  },
+  "MetricsFalse": {
+    "One": "No"
+  },
+  "MetricsDurationDay": {
+    "One": "{count}d"
+  },
+  "MetricsDurationHour": {
+    "One": "{count}h"
+  },
+  "MetricsDurationMinute": {
+    "One": "{count}m"
+  },
+  "MetricsDurationSecond": {
+    "One": "{count}s"
+  },
+  "MetricsDBMaxOpen": {
+    "One": "Max open connections"
+  },
+  "MetricsDBOpen": {
+    "One": "Open connections"
+  },
+  "MetricsDBInUse": {
+    "One": "In use"
+  },
+  "MetricsDBIdle": {
+    "One": "Idle"
+  },
+  "MetricsDBWaitCount": {
+    "One": "Wait count"
+  },
+  "MetricsDBWaitDuration": {
+    "One": "Wait duration (ms)"
+  },
+  "MetricsDBMaxIdleClosed": {
+    "One": "Closed by idle cap"
+  },
+  "MetricsDBMaxIdleTimeClosed": {
+    "One": "Closed by idle time cap"
+  },
+  "MetricsDBMaxLifetimeClosed": {
+    "One": "Closed by lifetime cap"
   }
 }

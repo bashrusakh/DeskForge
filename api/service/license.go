@@ -153,6 +153,27 @@ func (s *LicenseService) Entitlements() Entitlements {
 	return evaluateLicenseEntitlements(s.snapshot(), s.now(), s.clockSkew())
 }
 
+// RelayScope is the bounded opaque identity of the applied license, used as
+// the relay channel scope in the admission context. It is a short prefix of
+// the non-secret artifact hash: stable while the same license is applied and
+// different after a renewal, so HBBR's in-memory counters of an old license
+// never charge a new one. It is a counter key, not an authorization, and it
+// carries no license content. Empty when no license (or no hash) is applied.
+func (s *LicenseService) RelayScope() string {
+	if s == nil {
+		return ""
+	}
+	snap := s.snapshot()
+	if snap.license == nil || snap.license.ArtifactHash == "" {
+		return ""
+	}
+	hash := snap.license.ArtifactHash
+	if len(hash) > 16 {
+		hash = hash[:16]
+	}
+	return "license:" + hash
+}
+
 // Status assembles the secret-free admin status view.
 func (s *LicenseService) Status() LicenseStatus {
 	snap := s.snapshot()
@@ -182,7 +203,8 @@ func (s *LicenseService) Status() LicenseStatus {
 			continue
 		}
 		if name == model.LicenseQuotaRelayChannels {
-			// Enforced by relay fair share (L3), not counted here.
+			// A concurrent-pair cap carried to HBBR's admission context, not a
+			// row count: there is no API-side usage to display.
 			continue
 		}
 		used, err := s.QuotaUsage(name)
