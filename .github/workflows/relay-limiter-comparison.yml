@@ -1,0 +1,66 @@
+name: Relay limiter dependency A/B
+on:
+  push:
+    branches: [chore/501-current-base-validation-final]
+permissions:
+  contents: read
+env:
+  BASE: 84a421b7860f2677a8a8bfdc157934b2f2eaa1e4
+  HEAD: 7dbb20b77fe346b756c62efec7e7e287482cc177
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build exact release revisions
+        run: |
+          set -euxo pipefail
+          lscpu
+          rustc --version
+          test "$(git diff --name-only "$BASE" "$HEAD")" = "$(printf '%s\n' docs/FORKS-AND-PINS.md server/Cargo.lock server/Cargo.toml)"
+          for rev in "$BASE" "$HEAD"; do
+            git worktree add --detach "/tmp/$rev" "$rev"
+            (cd "/tmp/$rev/server"; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+            cp /tmp/relay-target/release/hbbr "/tmp/hbbr-$rev"
+          done
+          sha256sum /tmp/hbbr-*
+      - name: Prepare isolated test network
+        run: |
+          set -eux
+          python3 -m venv /tmp/relay-venv
+          /tmp/relay-venv/bin/pip install websockets==15.0.1
+          sudo ip netns add df501
+          sudo ip -n df501 link set lo up
+          sudo ip -n df501 addr add 192.0.2.1/32 dev lo
+      - name: Compare ordinary and aggregate-limited traffic
+        run: |
+          set -euo pipefail
+          sudo ip netns exec df501 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-limiter-metrics.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" | tee /tmp/relay-metrics.jsonl
+      - name: Compare concurrent FIN and RST
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sudo ip netns exec df501 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-limiter-teardown.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" | tee /tmp/relay-teardown.jsonl
+      - name: Evaluate upstream cancellation API with deterministic clock
+        if: ${{ !cancelled() }}
+        run: |
+          set -euxo pipefail
+          cp server/tests/limiter_cancellation.rs "/tmp/$HEAD/server/tests/"
+          (cd "/tmp/$HEAD/server"; CARGO_TARGET_DIR=/tmp/relay-target cargo test --release --locked --test limiter_cancellation) | tee /tmp/limiter-api.txt
+      - name: Save raw samples
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: limiter-comparison
+          path: |
+            /tmp/relay-metrics.jsonl
+            /tmp/relay-teardown.jsonl
+            /tmp/limiter-api.txt
+          if-no-files-found: warn
+      - name: Remove isolated network
+        if: always()
+        run: sudo ip netns delete df501 || true
