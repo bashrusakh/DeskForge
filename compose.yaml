@@ -10,6 +10,13 @@ services:
     image: ghcr.io/bashrusakh/deskforge:latest
     env_file:
       - .env
+    environment:
+      - RUSTDESK_API_LOGGER_PATH=${RUSTDESK_API_LOGGER_PATH:-/app/data/log/api.log}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     ports:
       - 21114:21114
       - 21115:21115

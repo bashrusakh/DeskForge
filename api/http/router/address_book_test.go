@@ -13,7 +13,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
@@ -22,6 +21,7 @@ import (
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/lib/jwt"
+	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/model/custom_types"
 	"rustdesk-server/api/service"
@@ -82,7 +82,7 @@ func TestModernAddressBooksWithObsoleteConfiguration(t *testing.T) {
 	})
 	global.Config = cfg
 	global.Jwt = jwt.NewJwt("address-book-route-test", time.Hour)
-	global.Logger = logrus.New()
+	global.Logger = apilogger.Discard()
 	bundle := i18n.NewBundle(language.English)
 	if err := bundle.AddMessages(language.English,
 		&i18n.Message{ID: "NoAccess", Other: "No access"},

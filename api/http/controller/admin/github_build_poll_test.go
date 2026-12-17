@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,11 +17,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"net/http/httptest"
 	"rustdesk-server/api/global"
+	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -111,7 +112,7 @@ func TestGithubPollTerminalStatusErrorFailsEveryActiveLifecycleState(t *testing.
 			previousServiceDB, previousLogger := service.DB, global.Logger
 			previousTransport := http.DefaultTransport
 			global.DB = db
-			global.Logger = logrus.New()
+			global.Logger = apilogger.Discard()
 			service.DB = db
 			service.AllService = &service.Service{
 				CustomBuildService:       &service.CustomBuildService{},
@@ -186,7 +187,7 @@ func TestGithubPollRejectsRunHeadSHAMismatchWithStoredWorkflowSHA(t *testing.T) 
 	previousServiceDB, previousLogger := service.DB, global.Logger
 	previousTransport := http.DefaultTransport
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = apilogger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},
@@ -421,7 +422,7 @@ func TestResumePendingPollsUsesStoredProvenanceAndGuardsIncompleteRows(t *testin
 	previousDB, previousService := global.DB, service.AllService
 	previousServiceDB, previousLogger := service.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = apilogger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},
@@ -538,7 +539,7 @@ func TestPollConfigCredentialExhaustionPersistsGuardedFailure(t *testing.T) {
 	previousDB, previousService := global.DB, service.AllService
 	previousServiceDB, previousLogger := service.DB, global.Logger
 	global.DB = db
-	global.Logger = logrus.New()
+	global.Logger = apilogger.Discard()
 	service.DB = db
 	service.AllService = &service.Service{
 		CustomBuildService:       &service.CustomBuildService{},
@@ -718,8 +719,7 @@ func TestCustomBuildDeleteReturnsSuccessWhenArtifactCleanupIsPending(t *testing.
 	previousOutputDir := service.BuildOutputDir
 	previousLogger, previousLocalizer := global.Logger, global.Localizer
 	var logs bytes.Buffer
-	logger := logrus.New()
-	logger.SetOutput(&logs)
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	t.Cleanup(func() {
 		global.DB = previousGlobalDB
 		service.DB = previousServiceDB

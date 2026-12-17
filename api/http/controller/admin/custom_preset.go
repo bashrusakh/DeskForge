@@ -24,7 +24,7 @@ func failCustomPresetRead(c *gin.Context, err error) {
 		return
 	}
 	if global.Logger != nil {
-		global.Logger.Errorf("custom preset read failed: %v", err)
+		global.Logger.Error(fmt.Sprintf("custom preset read failed: %v", err))
 	}
 	response.FailStatus(c, http.StatusInternalServerError, 101, "custom preset is unavailable")
 }

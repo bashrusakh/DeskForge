@@ -63,7 +63,7 @@ func (l *Login) Login(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": service.ErrMFA.Error(), "mfa_error": "expired"})
 			default:
 				if errors.Is(err, service.ErrMFAInvalidCode) {
-					global.Logger.WithField("ip", clientIp).Warn("Invalid second-factor code")
+					global.Logger.Warn("Invalid second-factor code", "ip", clientIp)
 				}
 				response.Error(c, service.ErrMFA.Error())
 			}
@@ -138,8 +138,8 @@ func (l *Login) Login(c *gin.Context) {
 	loginLimiter.RemoveAttempts(clientIp)
 	c.JSON(http.StatusOK, apiResp.LoginRes{
 		AccessToken: ut.Token,
-		Type: "access_token",
-		User: *(&apiResp.UserPayload{}).FromUser(u),
+		Type:        "access_token",
+		User:        *(&apiResp.UserPayload{}).FromUser(u),
 	})
 }
 

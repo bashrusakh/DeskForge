@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -159,7 +159,7 @@ func TestCustomBuildDownloadRouteRequiresBackendAuthAndAdminPrivilege(t *testing
 	global.DB = db
 	service.DB = db
 	service.Config = &config.Config{App: config.App{TokenExpire: time.Hour}}
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	global.Localizer = testManifestLocalizer
 	service.AllService = &service.Service{UserService: &service.UserService{}, CustomBuildService: &service.CustomBuildService{}}
 
@@ -219,7 +219,7 @@ func setupDownloadBuild(t *testing.T, status string) (*model.CustomBuild, *gorm.
 	previousLogger := global.Logger
 	global.DB = db
 	service.DB = db
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	service.AllService = &service.Service{CustomBuildService: &service.CustomBuildService{}}
 	cleanup := func() {
 		global.DB = previousGlobalDB

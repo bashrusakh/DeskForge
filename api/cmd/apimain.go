@@ -99,7 +99,10 @@ var rootCmd = &cobra.Command{
 	Use:   "apimain",
 	Short: "RUSTDESK API SERVER",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		return InitGlobal()
+		// Only the serving command may open the rotating log file: maintenance
+		// subcommands run as a second process and must not rotate the file the
+		// running server is writing.
+		return InitGlobal(cmd == cmd.Root())
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Migrate legacy credentials once before loading settings or starting
@@ -178,7 +181,7 @@ var resetPwdCmd = &cobra.Command{
 		}
 		err := service.AllService.UserService.UpdatePassword(admin, pwd)
 		if err != nil {
-			global.Logger.Error("reset password fail! ", err)
+			global.Logger.Error("reset password fail! ", "error", err)
 			return
 		}
 		global.Logger.Info("reset password success! ")
@@ -192,7 +195,7 @@ var resetMFACmd = &cobra.Command{
 		if err := service.AllService.UserService.ResetMFA(args[0]); err != nil {
 			return fmt.Errorf("reset 2FA failed: %w", err)
 		}
-		global.Logger.WithField("username", args[0]).Info("Account 2FA reset; sessions revoked")
+		global.Logger.Info("Account 2FA reset; sessions revoked", "username", args[0])
 		return nil
 	},
 }
@@ -205,7 +208,7 @@ var unlockMFACmd = &cobra.Command{
 		if err := service.AllService.UserService.UnlockMFA(args[0]); err != nil {
 			return fmt.Errorf("unlock 2FA failed: %w", err)
 		}
-		global.Logger.WithField("username", args[0]).Info("Account 2FA lockout cleared")
+		global.Logger.Info("Account 2FA lockout cleared", "username", args[0])
 		return nil
 	},
 }
@@ -234,7 +237,7 @@ var resetUserPwdCmd = &cobra.Command{
 		}
 		err = service.AllService.UserService.UpdatePassword(u, pwd)
 		if err != nil {
-			global.Logger.Warn("reset password fail! ", err)
+			global.Logger.Warn("reset password fail! ", "error", err)
 			return
 		}
 		global.Logger.Info("reset password success!")
@@ -298,18 +301,24 @@ func init() {
 func main() {
 	if err := rootCmd.Execute(); err != nil {
 		if global.Logger != nil {
-			global.Logger.Error(err)
+			global.Logger.Error(err.Error())
 		}
 		os.Exit(1)
 	}
 }
 
-func InitGlobal() error {
+func InitGlobal(serve bool) error {
 
 	global.Viper = config.Init(&global.Config, global.ConfigPath)
 
+	// Maintenance subcommands log to stdout only; a second process sharing the
+	// server's rotating file could lose lines on concurrent rotation.
+	logPath := global.Config.Logger.Path
+	if !serve {
+		logPath = ""
+	}
 	global.Logger = logger.New(&logger.Config{
-		Path:         global.Config.Logger.Path,
+		Path:         logPath,
 		Level:        global.Config.Logger.Level,
 		ReportCaller: global.Config.Logger.ReportCaller,
 	})
@@ -331,7 +340,7 @@ func InitGlobal() error {
 			Dsn:          dsn,
 			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
 			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
+		}, logger.GormWriter(global.Logger))
 	} else if global.Config.Gorm.Type == config.TypePostgresql {
 		dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
 			global.Config.Postgresql.Host,
@@ -346,13 +355,13 @@ func InitGlobal() error {
 			Dsn:          dsn,
 			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
 			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
+		}, logger.GormWriter(global.Logger))
 	} else {
 		//sqlite
 		global.DB = orm.NewSqlite(&orm.SqliteConfig{
 			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
 			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, global.Logger)
+		}, logger.GormWriter(global.Logger))
 	}
 
 	//validator
@@ -393,22 +402,22 @@ func DatabaseAutoUpdate() error {
 
 			dbWithoutDB := orm.NewMysql(&orm.MysqlConfig{
 				Dsn: dsnWithoutDB,
-			}, global.Logger)
+			}, logger.GormWriter(global.Logger))
 			//  *sql.DB пјЊ
 			sqlDBWithoutDB, err := dbWithoutDB.DB()
 			if err != nil {
-				global.Logger.Errorf(" *sql.DB : %v", err)
+				global.Logger.Error(fmt.Sprintf(" *sql.DB : %v", err))
 				return err
 			}
 			defer func() {
 				if err := sqlDBWithoutDB.Close(); err != nil {
-					global.Logger.Errorf(": %v", err)
+					global.Logger.Error(fmt.Sprintf(": %v", err))
 				}
 			}()
 
 			err = dbWithoutDB.Exec("CREATE DATABASE IF NOT EXISTS " + dbName + " DEFAULT CHARSET utf8mb4").Error
 			if err != nil {
-				global.Logger.Error(err)
+				global.Logger.Error(err.Error())
 				return err
 			}
 		}
@@ -613,7 +622,7 @@ func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 }
 
 func Migrate(version uint) error {
-	global.Logger.Info("Migrating....", version)
+	global.Logger.Info(fmt.Sprint("Migrating....", version))
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
 		return db.AutoMigrate(
 			&model.Version{},
@@ -644,7 +653,7 @@ func Migrate(version uint) error {
 		)
 	})
 	if err != nil {
-		global.Logger.Error("migrate err :=>", err)
+		global.Logger.Error("migrate err :=>", "error", err)
 		return err
 	}
 
@@ -673,11 +682,12 @@ func Migrate(version uint) error {
 		}
 
 		pwd := utils.RandomString(8)
-		global.Logger.Info("Admin Password Is: ", pwd)
+		global.Logger.Info(fmt.Sprint("Admin Password Is: ", pwd))
 		var err error
 		admin.Password, err = utils.EncryptPassword(pwd)
 		if err != nil {
-			global.Logger.Fatalf("failed to generate admin password: %v", err)
+			global.Logger.Error(fmt.Sprintf("failed to generate admin password: %v", err))
+			os.Exit(1)
 		}
 		global.DB.Create(admin)
 	}

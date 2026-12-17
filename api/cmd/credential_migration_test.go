@@ -90,7 +90,7 @@ func rawCredentialColumn(t *testing.T, db *gorm.DB, table, column string, id uin
 
 func TestFreshInstallCompletesCredentialMigration(t *testing.T) {
 	global.ConfigPath = prepareIsolatedStartup(t, nil)
-	mustNoError(t, InitGlobal())
+	mustNoError(t, InitGlobal(false))
 	var latest model.Version
 	mustNoError(t, global.DB.Last(&latest).Error)
 	if latest.Version != DatabaseVersion {

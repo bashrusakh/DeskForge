@@ -26,7 +26,7 @@ func failGithubConfigError(c *gin.Context, err error) bool {
 		return false
 	}
 	if global.Logger != nil {
-		global.Logger.Errorf("GitHub workflow/provider operation failed: %s", service.GithubErrorDetail(err))
+		global.Logger.Error(fmt.Sprintf("GitHub workflow/provider operation failed: %s", service.GithubErrorDetail(err)))
 	}
 	if status, handled := service.GithubErrorHTTPStatus(err); handled {
 		response.FailStatus(c, status, 101, service.GithubSafeErrorMessage(err))
