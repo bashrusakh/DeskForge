@@ -14,7 +14,7 @@ inputs:
     description: Enable optional Rust compiler cache for this invocation
     required: true
   cache-export:
-    description: Export the registry build cache (suppressed for beta publications)
+    description: Export the registry build cache from the trusted automatic main build
     required: false
     default: 'true'
 outputs:
