@@ -173,8 +173,9 @@ def run(browser, label):
         page.goto(URL, wait_until="domcontentloaded")
         page.locator(".connect__row input").fill("987654321")
         page.locator(".connect__row button").click()
-        page.locator(".prompt input").fill(password, timeout=60000)
-        page.locator(".prompt__actions button").first.click()
+        prompt = page.locator(".prompt")
+        prompt.locator('input[type="password"]').fill(password, timeout=60000)
+        prompt.get_by_role("button", name="Confirm", exact=True).click()
         xy = until(lambda: screen(page, (32, 192, 80)), 90, "remote desktop green pixels")
         assert any("/ws/relay" in url for url in ws_urls), ws_urls
         assert paired(), "HBBR must have both TCP and WS connections"
