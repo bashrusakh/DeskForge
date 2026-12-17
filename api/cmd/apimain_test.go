@@ -692,17 +692,34 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 			global.Config.App.RequireAdminMFA = tc.required
 			logMFAPolicy()
 			got := output.String()
-			if tc.policyWarning && !strings.Contains(got,
-				"\\n============================================================\\n"+
-					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED\\n"+
-					"Administrator accounts without an enrolled factor may sign in without 2FA.\\n"+
-					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then enable administrator 2FA in the effective product configuration.\\n"+
-					"============================================================") {
-				t.Fatal("startup warning banner must appear as a single log record")
+			if tc.policyWarning {
+				lines := strings.Split(strings.TrimSpace(got), "\n")
+				want := []string{
+					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED",
+					"Administrator accounts without an enrolled factor may sign in without 2FA.",
+					"ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then enable administrator 2FA in the effective product configuration.",
+				}
+				if len(lines) < len(want) {
+					t.Fatal("startup policy warning must contain separate readable records")
+				}
+				for i, msg := range want {
+					if !strings.Contains(lines[i], "level=WARN") || !strings.Contains(lines[i], msg) {
+						t.Fatalf("missing startup warning record %d", i+1)
+					}
+				}
+			}
+			wantWarnings := 0
+			if tc.policyWarning {
+				wantWarnings += 3
+			}
+			if tc.keyWarning {
+				wantWarnings++
+			}
+			if strings.Count(got, "level=WARN") != wantWarnings || strings.Contains(got, `\n`) {
+				t.Fatal("unexpected warning count or escaped line break")
 			}
 			if strings.Contains(got, "SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.policyWarning ||
 				strings.Contains(got, "ACTION REQUIRED:") != tc.policyWarning ||
-				(strings.Count(got, "============================================================") == 2) != tc.policyWarning ||
 				strings.Contains(got, "SECRET_ENCRYPTION_KEY is not configured") != tc.keyWarning ||
 				strings.Contains(got, "Administrator 2FA enforcement enabled") != tc.required ||
 				strings.Contains(got, "test-secret") {
