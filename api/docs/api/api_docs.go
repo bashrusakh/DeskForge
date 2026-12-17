@@ -167,12 +167,12 @@ const docTemplateapi = `{
         },
         "/ab/peers": {
             "post": {
-                "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
+                "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1435,20 +1435,25 @@ const docTemplateapi = `{
                     "type": "string"
                 },
                 "password": {
+                    "description": "Required for password login only",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 4
                 },
                 "secret": {
+                    "description": "Required for second-factor completion; opaque first-factor challenge",
                     "type": "string"
                 },
                 "tfaCode": {
+                    "description": "Required for second-factor completion; authenticator or recovery code",
                     "type": "string"
                 },
                 "type": {
+                    "description": "account (or omitted) for password login; email_code or tfa_code for second-factor completion",
                     "type": "string"
                 },
                 "username": {
+                    "description": "Required for password login only",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 2

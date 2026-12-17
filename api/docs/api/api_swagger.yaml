@@ -66,16 +66,23 @@ definitions:
       id:
         type: string
       password:
+        description: Required for password login only
         maxLength: 32
         minLength: 4
         type: string
       secret:
+        description: Required for second-factor completion; opaque first-factor challenge
         type: string
       tfaCode:
+        description: Required for second-factor completion; authenticator or recovery
+          code
         type: string
       type:
+        description: account (or omitted) for password login; email_code or tfa_code
+          for second-factor completion
         type: string
       username:
+        description: Required for password login only
         maxLength: 32
         minLength: 2
         type: string
@@ -298,7 +305,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
+      description: Returns total, data and licensed_devices after the requested book
+        read ACL. Personal entries may include the original hash; shared entries may
+        include the original password. Credential authentication failure returns HTTP
+        500 without partial data.
       parameters:
       - description: Current page number for address book peers
         in: query
@@ -914,7 +924,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Exchanges a valid share token for server settings and the original peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password) after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.
+      description: Exchanges a valid share token for server settings and the original
+        peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password)
+        after expiry and peer checks. Rejected tokens or credential authentication
+        failures return a nonzero response code without credentials.
       produces:
       - application/json
       responses:

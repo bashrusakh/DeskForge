@@ -216,6 +216,32 @@ definitions:
     required:
     - name
     type: object
+  admin.LicenseImportForm:
+    properties:
+      artifact:
+        type: string
+    required:
+    - artifact
+    type: object
+  admin.LicenseProfileForm:
+    properties:
+      confirm:
+        type: boolean
+      profile:
+        type: string
+    required:
+    - profile
+    type: object
+  admin.LicenseResetClockForm:
+    properties:
+      confirm:
+        type: boolean
+    type: object
+  admin.LicenseRevokeForm:
+    properties:
+      confirm:
+        type: boolean
+    type: object
   admin.LoginLogIds:
     properties:
       ids:
@@ -971,6 +997,14 @@ definitions:
       id:
         type: integer
       info:
+        description: |-
+          Stored values are bounded by the request layer (request/api
+          AuditInfoMaxLen = 4096 bytes of file-list JSON, AuditPathMaxLen = 1024
+          bytes). MySQL maps untagged strings to varchar(256) via
+          DefaultStringSize, which strict mode rejects for legitimate rows, so
+          these two columns are text: 64 KiB on MySQL, plain text on PostgreSQL
+          and unconstrained on SQLite. No default is declared because MySQL does
+          not accept a literal default on TEXT; every insert supplies the field.
         type: string
       ip:
         type: string
@@ -1706,6 +1740,32 @@ definitions:
     - password
     - username
     type: object
+  service.APIMetrics:
+    properties:
+      banned_sources:
+        description: |-
+          BannedSources is the login-limiter ban count; omitted when the limiter
+          does not exist. Only the count is exported, never an address.
+        type: integer
+      body_limit_rejections:
+        type: integer
+      database:
+        allOf:
+        - $ref: '#/definitions/service.DatabasePoolMetrics'
+        description: Database is omitted when no database handle is available.
+      rate_limit_denials:
+        items:
+          $ref: '#/definitions/service.RateLimitDenialMetric'
+        type: array
+      uptime_seconds:
+        description: |-
+          UptimeSeconds is omitted when the process start time is unknown: an
+          unknown uptime must never be rendered as a measured zero.
+        type: integer
+      version:
+        description: Version is omitted when the version resource could not be read.
+        type: string
+    type: object
   service.BuildHandoffAsset:
     properties:
       id:
@@ -1831,6 +1891,116 @@ definitions:
       path:
         type: string
     type: object
+  service.DatabasePoolMetrics:
+    properties:
+      idle:
+        type: integer
+      in_use:
+        type: integer
+      max_idle_closed:
+        type: integer
+      max_idle_time_closed:
+        type: integer
+      max_lifetime_closed:
+        type: integer
+      max_open_connections:
+        type: integer
+      open_connections:
+        type: integer
+      wait_count:
+        type: integer
+      wait_duration_ms:
+        type: integer
+    type: object
+  service.LicenseStatus:
+    properties:
+      artifact_hash:
+        type: string
+      denied_features:
+        description: |-
+          DeniedFeatures are the known features the effective entitlements do not
+          include. It is empty with the profile off and lets the UI show what a
+          downgrade removed without inventing a marketing screen.
+        items:
+          type: string
+        type: array
+      enforced:
+        type: boolean
+      expires_at:
+        type: integer
+      features:
+        items:
+          type: string
+        type: array
+      grace_period_seconds:
+        type: integer
+      grace_until:
+        type: integer
+      imported_at:
+        type: integer
+      issued_at:
+        type: integer
+      last_seen_at:
+        type: integer
+      license_id:
+        type: string
+      not_before:
+        type: integer
+      now:
+        type: integer
+      over_quota:
+        items:
+          type: string
+        type: array
+      policy_version:
+        type: string
+      pro:
+        type: boolean
+      profile:
+        type: string
+      public_keys_configured:
+        type: integer
+      quotas:
+        additionalProperties:
+          format: int64
+          type: integer
+        type: object
+      scope_identifier:
+        type: string
+      scope_type:
+        type: string
+      source:
+        type: string
+      state:
+        type: string
+      state_reason:
+        type: string
+      usage:
+        additionalProperties:
+          format: int64
+          type: integer
+        description: |-
+          Usage is the current usage of every quota that has an effective limit,
+          and OverQuota names those already above it. Over-quota state blocks only
+          new operations: existing rows stay listable and manageable.
+        type: object
+      warnings:
+        items:
+          $ref: '#/definitions/service.LicenseWarning'
+        type: array
+    type: object
+  service.LicenseWarning:
+    properties:
+      code:
+        type: string
+      days_left:
+        type: integer
+      severity:
+        description: info | warning | error
+        type: string
+      threshold:
+        type: integer
+    type: object
   service.MFAEnrollment:
     properties:
       proof:
@@ -1838,6 +2008,17 @@ definitions:
       qr:
         type: string
       secret:
+        type: string
+    type: object
+  service.MetricsSnapshot:
+    properties:
+      api:
+        $ref: '#/definitions/service.APIMetrics'
+      id_server:
+        $ref: '#/definitions/service.ServerMetrics'
+      relay_server:
+        $ref: '#/definitions/service.ServerMetrics'
+      timestamp:
         type: string
     type: object
   service.PeerAssignResult:
@@ -1861,6 +2042,27 @@ definitions:
         type: string
       result:
         type: string
+    type: object
+  service.RateLimitDenialMetric:
+    properties:
+      class:
+        type: string
+      count:
+        type: integer
+      scope:
+        type: string
+    type: object
+  service.ServerMetrics:
+    properties:
+      available:
+        type: boolean
+      error:
+        type: string
+      metrics:
+        additionalProperties: {}
+        type: object
+      port:
+        type: integer
     type: object
   service.WorkflowTagOption:
     properties:
@@ -2699,6 +2901,92 @@ paths:
       security:
       - token: []
       summary: APP
+      tags:
+      - ADMIN
+  /admin/config/connection_diagnostics:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Inspect standalone DNS and TLS status
+      tags:
+      - ADMIN
+  /admin/config/product_settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Read product configuration and precedence
+      tags:
+      - ADMIN
+  /admin/config/product_settings/apply:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Apply staged product configuration
+      tags:
+      - ADMIN
+  /admin/config/product_settings/reset:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Reset a product configuration override
+      tags:
+      - ADMIN
+  /admin/config/product_settings/save:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Save a product configuration override
       tags:
       - ADMIN
   /admin/config/server:
@@ -3899,6 +4187,184 @@ paths:
       - token: []
       tags:
       - ""
+  /admin/license/import:
+    post:
+      consumes:
+      - application/json
+      description: Admin-only import of a signed offline license file. Only payload-derived
+        fields and the payload hash are stored; the file and signature are discarded.
+      parameters:
+      - description: Signed license artifact
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.LicenseImportForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.LicenseStatus'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Import an offline license
+      tags:
+      - ADMIN
+  /admin/license/profile:
+    post:
+      consumes:
+      - application/json
+      description: Admin-only activation profile change. "off" preserves existing
+        behavior; "self_hosted" and "cloud" enforce the imported license and require
+        confirmation.
+      parameters:
+      - description: Activation profile
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.LicenseProfileForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.LicenseStatus'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Set the activation profile
+      tags:
+      - ADMIN
+  /admin/license/reset-clock:
+    post:
+      consumes:
+      - application/json
+      description: Admin-only recovery from a forward clock error. Requires confirmation;
+        lowers only the watermark and recomputes the state.
+      parameters:
+      - description: Clock reset confirmation
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.LicenseResetClockForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.LicenseStatus'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Reset the license clock watermark
+      tags:
+      - ADMIN
+  /admin/license/revoke:
+    post:
+      consumes:
+      - application/json
+      description: Admin-only local revocation. Effective state becomes "revoked"
+        and no commercial feature is granted until a new license is imported.
+      parameters:
+      - description: Revocation confirmation
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.LicenseRevokeForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.LicenseStatus'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Revoke the applied license
+      tags:
+      - ADMIN
+  /admin/license/status:
+    get:
+      description: Admin-only secret-free license status. Commercial mode is opt-in;
+        profile "off" preserves an unrestricted installation.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.LicenseStatus'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Commercial license status
+      tags:
+      - ADMIN
   /admin/login:
     post:
       consumes:
@@ -4106,6 +4572,37 @@ paths:
       summary: Log out of the admin panel
       tags:
       - Auth
+  /admin/metrics:
+    get:
+      description: 'Admin-only observability snapshot: API rate-limit/body-limit counters,
+        database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus
+        for the Prometheus text exposition format.'
+      parameters:
+      - description: 'Response format: json (default) or prometheus'
+        in: query
+        name: format
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.MetricsSnapshot'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Get protection and server metrics
+      tags:
+      - Dashboard
   /admin/my/address_book/batchCreateFromPeers:
     post:
       consumes:
