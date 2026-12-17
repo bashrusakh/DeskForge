@@ -8,24 +8,27 @@ export function list (params, options = {}) {
   })
 }
 
-export function create (data) {
+export function create (data, options = {}) {
   return request({
+    ...options,
     url: '/rustdesk/cmdCreate',
     method: 'post',
     data,
   })
 }
 
-export function update (data) {
+export function update (data, options = {}) {
   return request({
+    ...options,
     url: '/rustdesk/cmdUpdate',
     method: 'post',
     data,
   })
 }
 
-export function remove (data) {
+export function remove (data, options = {}) {
   return request({
+    ...options,
     url: '/rustdesk/cmdDelete',
     method: 'post',
     data,

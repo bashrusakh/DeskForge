@@ -46,7 +46,7 @@ For comparable base/head screenshots and geometry reports, set
 ## Layout
 
 - `src/views/` — page modules
-- `src/components/ui/` — shared design-system primitives (`DataTable`, `AppDialog`, `FilterBar`, `PageHeader`, `PageSection`, `DangerZone`, …)
+- `src/components/ui/` — shared design-system primitives (`DataTable`, `AppDialog`, `AppTabs`, `FilterBar`, `PageHeader`, `PageSection`, `DangerZone`, …)
 - `src/store/` — Pinia stores
 - `src/api/` — REST client wrappers
 - `src/utils/i18n/` — locale JSON (English, Russian, Chinese)
@@ -57,6 +57,9 @@ unavailable. The toolbar owns the selection count and its accessible live
 announcement; action labels remain constant. Do not mount/unmount the toolbar
 or insert selection-dependent content that shifts the table. Preserve each
 consumer's authorization, confirmation and selection scope.
+
+`AppTabs` wraps Element Plus tabs and applies the required localized `label` to the internal `role="tablist"`.
+
 
 The authenticated shell (`src/layout/index.vue`, `.app-main`) owns the available
 workspace and page gutters. Operational and configuration pages use that

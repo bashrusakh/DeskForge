@@ -57,7 +57,7 @@
             <div v-if="loading" role="status">{{ T('TableLoading') }}</div>
             <div v-else-if="error" role="alert">
               {{ T('FailedToLoad') }}
-              <el-button text @click="$emit('retry')">{{ T('Refresh') }}</el-button>
+              <el-button text @click="$emit('retry', $event)">{{ T('Refresh') }}</el-button>
             </div>
             <slot v-else name="empty">
               <empty-state
