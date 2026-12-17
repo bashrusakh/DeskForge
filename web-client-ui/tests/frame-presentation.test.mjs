@@ -17,18 +17,21 @@ const hooks = registerHooks({
 const { SessionFrameSink } = await import('../src/session/frame-bus.ts')
 hooks.deregister()
 
-const frame = (width, height) => ({ format: { displayWidth: width, displayHeight: height } })
+const frame = (width, height) => ({
+  format: { width, height, cropWidth: width, cropHeight: height, cropLeft: 0, cropTop: 0, displayWidth: width, displayHeight: height },
+  ...Object.fromEntries(['y','u','v'].map(k => [k, {bytes: new Uint8Array(width * height), stride: width}]))
+})
 
 test('WebGL: equal-sized frames from a new generation notify only after draw', () => {
   const previous = globalThis.YUVCanvas
   const order = []
   globalThis.YUVCanvas = {
-    WebGLFrameSink: { isAvailable: () => true },
+    WebGLFrameSink: { isAvailable: () => true, contextForCanvas: () => ({isContextLost: () => false, getExtension: () => null}) },
     attach: () => ({ drawFrame: () => order.push('draw') }),
   }
   try {
     const sink = new SessionFrameSink()
-    sink.attach({})
+    sink.attach({getContext: () => ({})}, {})
     sink.onFormat(format => order.push(format.generation))
     sink.setGeneration(1)
     sink.draw(frame(1920, 1080))
@@ -56,7 +59,7 @@ test('software path: no submission or stale worker reply can report a presented 
     set('window', { __DESKFORGE_WEB_ROOT__: '/webclient/' })
     set('YUVCanvas', undefined)
     set('Worker', class {
-      constructor(url) { worker = this; assert.equal(url.searchParams.get('presentation'), '1') }
+      constructor(url) { worker = this; assert.equal(url.searchParams.get('presentation'), '2') }
       postMessage(message) { messages.push(message) }
       terminate() {}
       reply(generation, width, height, bytes = width * height * 4) {
@@ -72,8 +75,9 @@ test('software path: no submission or stale worker reply can report a presented 
     assert.equal(messages[0].presentationGeneration, 1)
     assert.deepEqual(presented, [])
     assert.deepEqual(draws, [])
+    const old = worker
     sink.setGeneration(2)
-    worker.reply(1, 4, 2)
+    old.reply(1, 4, 2)
     assert.deepEqual(draws, [])
     sink.draw(frame(4, 2))
     sink.draw(frame(2, 2))
@@ -83,7 +87,7 @@ test('software path: no submission or stale worker reply can report a presented 
     // Coalescing may skip submissions; use the actual returned dimensions.
     worker.reply(2, 2, 2)
     assert.deepEqual(draws, [[2, 2]])
-    assert.deepEqual(presented, [{ generation: 2, width: 2, height: 2 }])
+    assert.deepEqual(presented, [{ generation: 2, width: 2, height: 2, surface: '2d' }])
     assert.equal(canvas.width, 2)
     assert.equal(canvas.height, 2)
     sink.setGeneration(3)

@@ -1,28 +1,30 @@
 // The frame sink owns decoded pixels and reports only presented format and
 // capture generation. Queued conversions from a previous target are ignored.
 import { CanvasFrameSink } from '@core/frame-sink'
-import type { FrameSink, YuvFrame } from '@core/frame-sink'
+import type { CanvasSurface, FrameSink, NativeFrame, Presentation, YuvFrame } from '@core/frame-sink'
 
-type FormatListener = (format: { width: number; height: number; generation: number }) => void
+type FormatListener = (format: Presentation) => void
 
 export class SessionFrameSink implements FrameSink {
   private listeners = new Set<FormatListener>()
   private width = 0
   private height = 0
+  private surface: CanvasSurface = '2d'
   private generation = -1
   private presentedGeneration = -1
   private sink = new CanvasFrameSink((format) => {
     if (format.generation !== this.generation) return
     if (format.width === this.width && format.height === this.height &&
-        format.generation === this.presentedGeneration) return
+        format.generation === this.presentedGeneration && format.surface === this.surface) return
     this.width = format.width
     this.height = format.height
     this.presentedGeneration = format.generation
+    this.surface = format.surface
     for (const listener of this.listeners) listener(format)
   })
 
-  attach(canvas: HTMLCanvasElement): void {
-    this.sink.attach(canvas)
+  attach(canvas: HTMLCanvasElement, legacyCanvas?: HTMLCanvasElement): void {
+    this.sink.attach(canvas, legacyCanvas)
   }
 
   setGeneration(generation: number): void {
@@ -34,6 +36,10 @@ export class SessionFrameSink implements FrameSink {
     // View-only playback remains available even when input is suspended.
     this.sink.draw(frame)
   }
+
+  drawNativeFrame(frame: NativeFrame): boolean { return this.sink.drawNativeFrame(frame) }
+  reset(): void { this.sink.reset() }
+  takePresentedFrames(): number { return this.sink.takePresentedFrames() }
 
   detach(): void {
     this.sink.detach()

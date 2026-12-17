@@ -6,13 +6,10 @@
 // decode-queue backpressure policy. The session, worker plumbing and
 // canvas sink of that project are NOT copied: its VideoPipeline draws
 // VideoFrames on an OffscreenCanvas inside a worker-resident session,
-// whereas DeskForge's sink (YUVCanvas WebGL, or the yuv.js worker's RGBA
-// output) consumes YUV420 plane objects on the main thread.
-// This module therefore runs decoders (one per codec, lazily created)
-// in a Blob-URL inline worker (Vite-emitted worker assets would land
-// under dist/assets/ with root-absolute paths that break under the
-// /webclient/ subpath), extracts I420 planes there, and hands
-// main-thread code the same YUV frame shape the OGV decoder produces.
+// whereas DeskForge retains its own main-thread canvas and OGV fallback.
+// The worker transfers native VideoFrames when possible, with ImageBitmap
+// and actual I420 data as fallbacks. Only one result may await main-thread consumption;
+// the newest decoded frame replaces any pending frame.
 // See NOTICE-webcodecs.txt in this directory.
 //
 // Codec strings are cortendesk's (same RustDesk-protocol host family):
@@ -232,8 +229,10 @@ export function yuvFrameFromPlanes(p) {
 // URLs). One VideoDecoder per codec, created lazily on the first frame
 // of that codec; await-key and queue-drop state are per decoder.
 // Protocol in: {t:'init', codecs:{av1:VideoDecoderConfig,...}} /
-// {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
-// Out: {t:'yuv', codec, ...planes} (buffers transferred),
+// {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
+// Out: {t:'native'|'bitmap', frame, codec, revision, decoded} or
+// {t:'yuv', codec, revision, decoded, ...planes};
+// main returns {t:'consumed', fallback?} after handling each result.
 // {t:'need-key', codec}, {t:'error', codec, message}.
 export const WEBCODEC_WORKER_SOURCE = `
 // noinspection
@@ -244,10 +243,23 @@ var failed = {};
 // One retry with the previously accepted default configuration per codec
 // per worker. Do not retry the hardware hint on later config updates.
 var defaultOnly = {};
-var extractChain = Promise.resolve();
+var native = null;
+var bitmap = false;
+var revisions = {};
+var outstanding = false;
+var extracting = false;
+var pending = null;
+var decoded = 0;
+var activeCodec = null;
+var activeGeneration = 0;
+function dropPending() {
+  if (pending) pending.frame.close();
+  pending = null;
+}
 function teardown(codec) {
   var st = decoders[codec];
   delete decoders[codec];
+  if (pending && pending.codec === codec) dropPending();
   if (st && st.dec && st.dec.state !== 'closed') {
     try { st.dec.close(); } catch (e) {}
   }
@@ -279,7 +291,7 @@ function getState(codec) {
   if (decoders[codec]) return decoders[codec];
   var config = decoderConfig(codec);
   if (!config) { postError(codec, 'no decoder config for ' + codec); return null; }
-  var st = { dec: null, awaitingKey: true, config: config };
+  var st = { dec: null, awaitingKey: true, config: config, revision: revisions[codec] || 0, generation: activeGeneration };
   decoders[codec] = st;
   try {
     if (typeof VideoDecoder === 'undefined') throw new Error('VideoDecoder unavailable in worker');
@@ -296,60 +308,114 @@ function getState(codec) {
   }
 }
 function onOutput(codec, st, frame) {
-  // Outputs from closed/reconfigured decoders must never reach the sink,
-  // even when an asynchronous copyTo was already in flight.
-  extractChain = extractChain.then(function () {
-    if (decoders[codec] !== st) { frame.close(); return; }
-    return extract(codec, st, frame);
-  }).catch(function (e) { decoderError(codec, st, e); });
+  if (decoders[codec] !== st || codec !== activeCodec || st.generation !== activeGeneration) { frame.close(); return; }
+  decoded++;
+  dropPending();
+  pending = { codec: codec, st: st, frame: frame };
+  pump();
 }
-function extract(codec, st, frame) {
-  var buf = null;
-  var copied = Promise.resolve().then(function () {
-    var opts = { format: 'I420' };
-    buf = new ArrayBuffer(frame.allocationSize(opts));
-    return frame.copyTo(buf, opts);
+function pump() {
+  if (outstanding || extracting || !pending) return;
+  var item = pending;
+  pending = null;
+  var frame = item.frame;
+  if (native) {
+    try {
+      self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: frame, decoded: decoded }, [frame]);
+      outstanding = true;
+      decoded = 0;
+      return; // ownership moved to the receiving thread
+    } catch (e) {
+      // Transfer may be unsupported even when decoding is supported.
+      native = false;
+    }
+  }
+  extracting = true;
+  extract(item.codec, item.st, frame).catch(function (e) {
+    decoderError(item.codec, item.st, e);
+  }).finally(function () {
+    extracting = false;
+    pump();
   });
-  return copied.then(function (layout) {
-    // copyTo() copies the visible rectangle only: plane rows and chroma
-    // dimensions follow visibleRect, while each row keeps the decoder's
-    // stride. Using codedHeight here would read past the copied planes
-    // whenever coded size exceeds the visible size (alignment padding).
-    var rect = frame.visibleRect || { x: 0, y: 0, width: frame.displayWidth, height: frame.displayHeight };
-    var rows = [rect.height, Math.ceil(rect.height / 2), Math.ceil(rect.height / 2)];
+}
+async function extract(codec, st, frame) {
+  function current() {
+    return decoders[codec] === st && codec === activeCodec && st.generation === activeGeneration;
+  }
+  try {
+    if (!current()) return;
+    if (bitmap) {
+      var image = null;
+      try {
+        // Browser conversion honors visibleRect and color space; explicitly
+        // retain the display dimensions (including non-square pixel scaling).
+        image = await createImageBitmap(frame, {
+          resizeWidth: frame.displayWidth, resizeHeight: frame.displayHeight
+        });
+        if (!current()) return;
+        self.postMessage({ t: 'bitmap', codec: codec, revision: st.revision, generation: st.generation, frame: image, decoded: decoded }, [image]);
+        image = null; // ownership moved
+        outstanding = true;
+        decoded = 0;
+        return;
+      } catch (e) {
+        if (!current()) return;
+        bitmap = false;
+      } finally {
+        if (image) image.close();
+      }
+    }
+    if (!current()) return;
+    // copyTo does not promise conversion to a YUV format. Only extract
+    // I420 when that is already the frame's native pixel format.
+    if (frame.format !== 'I420') throw new Error('Unsupported readback format: ' + frame.format);
+    var buf = new ArrayBuffer(frame.allocationSize());
+    var layout = await frame.copyTo(buf);
+    if (!current()) return;
+    var rect = frame.visibleRect;
+    var cw = Math.ceil(rect.width / 2), ch = Math.ceil(rect.height / 2);
+    var rows = [rect.height, ch, ch], widths = [rect.width, cw, cw];
+    if (layout.length !== 3) throw new Error('Invalid I420 plane count');
     function plane(i) {
       var lay = layout[i];
-      var span = lay.stride * rows[i];
-      var max = lay.allocationSize != null ? lay.allocationSize : span;
-      var size = Math.min(span, max, buf.byteLength - lay.offset);
-      return buf.slice(lay.offset, lay.offset + size);
+      var size = lay.stride * rows[i];
+      if (!Number.isSafeInteger(lay.stride) || lay.stride < widths[i] ||
+          !Number.isSafeInteger(lay.offset) || lay.offset < 0 ||
+          lay.offset + size > buf.byteLength) throw new Error('Invalid I420 plane layout');
+      // Views of one transferred allocation, not three additional copies.
+      return new Uint8Array(buf, lay.offset, size);
     }
     var y = plane(0), u = plane(1), v = plane(2);
-    var msg = {
-      t: 'yuv', y: y, u: u, v: v,
+    self.postMessage({
+      t: 'yuv', codec: codec, revision: st.revision, generation: st.generation, decoded: decoded, y: y, u: u, v: v,
       yStride: layout[0].stride, uStride: layout[1].stride, vStride: layout[2].stride,
-      // The extracted planes are the visible region: describe it as the
-      // whole frame (no crop offset) so YUVCanvas' stride*height check on
-      // the plane buffers holds, and let display* carry the scaling.
-      width: rect.width, height: rect.height,
-      chromaWidth: Math.ceil(rect.width / 2), chromaHeight: Math.ceil(rect.height / 2),
-      cropLeft: 0, cropTop: 0,
-      cropWidth: rect.width, cropHeight: rect.height,
+      width: rect.width, height: rect.height, chromaWidth: cw, chromaHeight: ch,
+      cropLeft: 0, cropTop: 0, cropWidth: rect.width, cropHeight: rect.height,
       displayWidth: frame.displayWidth, displayHeight: frame.displayHeight
-    };
-    if (decoders[codec] === st) self.postMessage(msg, [y, u, v]);
-  }).then(function () {
-    try { frame.close(); } catch (e) {}
-  }, function (e) {
-    try { frame.close(); } catch (err) {}
-    throw e;
-  });
+    }, [buf]);
+    outstanding = true;
+    decoded = 0;
+  } finally {
+    frame.close();
+  }
 }
 self.addEventListener('message', function (e) {
   var m = e.data;
   if (!m) return;
+  if (m.t === 'consumed') {
+    if (m.fallback) native = false;
+    if (m.fallback === 'bitmap') bitmap = false;
+    outstanding = false;
+    pump();
+    return;
+  }
   if (m.t === 'init') {
+    if (native === null) {
+      native = !!m.native;
+      bitmap = native && typeof createImageBitmap === 'function';
+    }
     CODECS = m.codecs || {};
+    revisions = m.revisions || {};
     // Changed or withdrawn configurations invalidate the old decoder.
     // The next key frame starts a fresh decoder with the accepted config.
     for (var codec of Object.keys(decoders)) {
@@ -357,12 +423,24 @@ self.addEventListener('message', function (e) {
       if (!next || JSON.stringify(next) !== JSON.stringify(decoders[codec].config)) {
         teardown(codec);
         if (next) self.postMessage({ t: 'need-key', codec: codec });
+      } else {
+        decoders[codec].revision = revisions[codec] || 0;
       }
     }
     return;
   }
+  if (m.t === 'select') {
+    // A stream may leave and later return to the same codec. Its old
+    // decoded output and reference frames must not cross that boundary.
+    // Re-enter at a key frame; retain the session-wide failure policy.
+    dropPending();
+    if (m.codec) teardown(m.codec);
+    activeCodec = m.codec;
+    activeGeneration = m.generation;
+    return;
+  }
   if (m.t === 'frame') {
-    if (failed[m.codec]) return;
+    if (failed[m.codec] || m.codec !== activeCodec) return;
     var st = getState(m.codec);
     if (!st) return;
     if (st.awaitingKey && !m.key) { self.postMessage({ t: 'need-key', codec: m.codec }); return; }
@@ -389,6 +467,12 @@ self.addEventListener('message', function (e) {
 export class WebCodecsPipeline {
   constructor(callbacks) {
     this._onYuvFrame = callbacks.onYuvFrame;
+    this._onNativeFrame = callbacks.onNativeFrame;
+    this._onDecoded = callbacks.onDecoded;
+    this._activeCodec = null;
+    this._activeGeneration = 0;
+    this._configs = {};
+    this._revisions = {};
     this._onNeedKey = callbacks.onNeedKey;
     this._onError = callbacks.onError;
     this._worker = null;
@@ -402,11 +486,37 @@ export class WebCodecsPipeline {
     const worker = new Worker(this._objectUrl);
     this._worker = worker;
     worker.onmessage = (e) => {
-      if (this._disposed) return;
       const m = e.data;
       if (!m) return;
-      if (m.t === 'yuv') this._onYuvFrame(yuvFrameFromPlanes(m));
-      else if (m.t === 'need-key') this._onNeedKey(m.codec);
+      const image = m.t === 'native' || m.t === 'bitmap';
+      if (this._disposed) {
+        if (image) m.frame.close();
+        return;
+      }
+      if (image || m.t === 'yuv') {
+        let fallback = false;
+        try {
+          this._onDecoded?.(m.decoded);
+          if (m.codec !== this._activeCodec || !this._configs[m.codec] ||
+              m.revision !== this._revisions[m.codec] || m.generation !== this._activeGeneration) return;
+          if (image) {
+            if (!this._onNativeFrame?.(m.frame, m.codec)) {
+              fallback = m.t;
+              this._onNeedKey(m.codec);
+            }
+          } else {
+            this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
+          }
+        } catch (err) {
+          if (image) {
+            fallback = m.t;
+            this._onNeedKey(m.codec);
+          } else this._onError(m.codec, err);
+        } finally {
+          if (image) m.frame.close();
+          if (!this._disposed) worker.postMessage({ t: 'consumed', fallback });
+        }
+      } else if (m.t === 'need-key') this._onNeedKey(m.codec);
       else if (m.t === 'error') this._onError(m.codec, new Error(m.message || 'webcodecs worker error'));
     };
     worker.onerror = (e) => {
@@ -418,11 +528,25 @@ export class WebCodecsPipeline {
   // The worker retains unchanged decoders and restarts only those whose
   // accepted configuration changed, waiting for the next key frame.
   setConfigs(codecs) {
-    this._worker?.postMessage({ t: 'init', codecs: codecs || {} });
+    const next = codecs || {};
+    for (const codec of new Set([...Object.keys(this._configs), ...Object.keys(next)])) {
+      if (JSON.stringify(this._configs[codec]) !== JSON.stringify(next[codec])) {
+        this._revisions[codec] = (this._revisions[codec] || 0) + 1;
+      }
+    }
+    this._configs = next;
+    this._worker?.postMessage({ t: 'init', codecs: this._configs, revisions: this._revisions, native: !!this._onNativeFrame });
+  }
+
+  selectCodec(codec) {
+    if (!this._worker || this._disposed || this._activeCodec === codec) return;
+    this._activeCodec = codec;
+    this._worker.postMessage({ t: 'select', codec, generation: ++this._activeGeneration });
   }
 
   pushFrames(codec, frames) {
-    if (!this._worker || this._disposed) return;
+    if (!this._worker || this._disposed || !frames.length) return;
+    this.selectCodec(codec);
     for (const f of frames) {
       // slice() copies, so the transferred buffer holds exactly this
       // frame's bytes even when f.data is a view into a larger buffer.

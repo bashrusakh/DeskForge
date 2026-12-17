@@ -11,7 +11,7 @@ const CODECS = Object.fromEntries(Object.entries(mod.CODEC_STRINGS).map(([name, 
   [name, { codec, optimizeForLatency: true }]));
 
 // Run the shipped worker source against stub WebCodecs objects.
-function loadWorker() {
+function loadWorker(native = false, rejectTransfer = false, createBitmap) {
   const posted = [];
   const chunks = [];
   const instances = [];
@@ -34,21 +34,35 @@ function loadWorker() {
   const sandbox = {
     VideoDecoder: FakeVideoDecoder,
     EncodedVideoChunk: FakeChunk,
+    createImageBitmap: createBitmap,
     self: {
       addEventListener: (ev, cb) => { handler = cb; },
-      postMessage: (m) => posted.push(m),
+      postMessage: (m) => {
+        if (rejectTransfer && m.t === 'native') throw new Error('transfer unsupported');
+        posted.push(m);
+      },
     },
   };
   vm.runInNewContext(mod.WEBCODEC_WORKER_SOURCE, sandbox);
   assert.equal(typeof handler, 'function');
   const send = (data) => handler({data});
-  send({t: 'init', codecs: CODECS});
-  const frame = (codec, key, pts) => send({t: 'frame', codec, data: new ArrayBuffer(2), key, pts});
-  return {posted, chunks, instances, send, frame};
+  send({t: 'init', codecs: CODECS, native});
+  let active = null, generation = 0;
+  const select = codec => {
+    if (codec === active) return;
+    active = codec;
+    send({t: 'select', codec, generation: ++generation});
+  };
+  const frame = (codec, key, pts) => {
+    select(codec);
+    send({t: 'frame', codec, data: new ArrayBuffer(2), key, pts});
+  };
+  return {posted, chunks, instances, send, frame, select};
 }
 
 function fakeFrame() {
   return {
+    format: 'I420',
     codedWidth: 4, codedHeight: 2, displayWidth: 4, displayHeight: 2,
     visibleRect: {x: 0, y: 0, width: 4, height: 2},
     closed: false,
@@ -120,6 +134,8 @@ test('worker extracts I420 planes in decode order and closes the frame', async (
   assert.equal(yuv.y.byteLength, 8);
   assert.equal(yuv.u.byteLength, 2);
   assert.equal(yuv.v.byteLength, 2);
+  assert.equal(yuv.y.buffer, yuv.u.buffer);
+  assert.equal(yuv.y.buffer, yuv.v.buffer);
   assert.equal(yuv.yStride, 4);
   assert.equal(yuv.uStride, 2);
   assert.equal(yuv.width, 4);
@@ -137,6 +153,7 @@ test('worker sizes visible planes from visibleRect, not coded dimensions', async
   // 4x2 visible region inside an 8x6 coded frame (alignment padding):
   // copyTo() only copies the visible rectangle.
   const frame = {
+    format: 'I420',
     codedWidth: 8, codedHeight: 6, displayWidth: 4, displayHeight: 2,
     visibleRect: {x: 2, y: 2, width: 4, height: 2},
     closed: false,
@@ -171,10 +188,11 @@ test('worker sizes visible planes from visibleRect, not coded dimensions', async
   assert.equal(frame.closed, true);
 });
 
-test('worker clamps plane slices to the copyTo allocation size', async () => {
+test('worker rejects a truncated I420 layout and releases the frame', async () => {
   const w = loadWorker();
   w.frame('vp9', true, 0);
   const frame = {
+    format: 'I420',
     codedWidth: 4, codedHeight: 2, displayWidth: 4, displayHeight: 2,
     visibleRect: {x: 0, y: 0, width: 4, height: 2},
     closed: false,
@@ -188,13 +206,13 @@ test('worker clamps plane slices to the copyTo allocation size', async () => {
         {stride: 2, offset: 12, allocationSize: 2},
       ];
     },
-    close() {},
+    close() { this.closed = true; },
   };
   w.instances[0].callbacks.output(frame);
   await new Promise((r) => setTimeout(r, 10));
-  const yuv = w.posted.find((m) => m.t === 'yuv');
-  assert.ok(yuv);
-  assert.equal(yuv.y.byteLength, 10); // clamped, never reads past the plane
+  assert.equal(w.posted.some(m => m.t === 'yuv'), false);
+  assert.match(w.posted.find(m => m.t === 'error').message, /Invalid I420 plane layout/);
+  assert.equal(frame.closed, true);
 });
 
 test('worker posts a per-codec fatal error when decode throws', () => {
@@ -336,7 +354,7 @@ test('advertisement builder encodes ranking, dead codecs and the OGV VP9 baselin
   );
 });
 
-test('per-codec key gating is independent (av1 delta dropped while vp9 decodes)', () => {
+test('codec switches preserve independent key recovery and reject deltas on return', () => {
   const w = loadWorker();
   w.frame('av1', false, 10); // av1 awaiting key: dropped
   assert.equal(w.chunks.length, 0);
@@ -350,10 +368,14 @@ test('per-codec key gating is independent (av1 delta dropped while vp9 decodes)'
   w.frame('av1', true, 30);
   assert.equal(w.chunks.length, 2);
   assert.equal(w.chunks[1].timestamp, 30000);
-  // queue pressure on av1 does not gate vp9
-  av1dec.decodeQueueSize = 99;
+  // Queue pressure on AV1 cannot let an old VP9 reference frame cross
+  // a stream boundary. VP9 can resume at its next key frame.
+  w.instances.at(-1).decodeQueueSize = 99;
   w.frame('av1', false, 40);
   w.frame('vp9', false, 40);
+  assert.equal(w.chunks.length, 2);
+  assert.equal(vp9dec.state, 'closed');
+  w.frame('vp9', true, 50);
   assert.equal(w.chunks.length, 3);
 });
 
@@ -385,6 +407,7 @@ function loadConnection() {
     constructor(callbacks) { this.callbacks = callbacks; pipelines.push(this); }
     start(configs) { this.configs = configs; }
     setConfigs(configs) { this.configs = configs; }
+    selectCodec(codec) { this.selected = codec; }
     close() { this.closed = true; }
   }
   const Connection = vm.runInNewContext(stripTypeScriptTypes(body) + '\nConnection;', {
@@ -399,7 +422,8 @@ function loadConnection() {
     setPeer() {},
     console: { info() {}, log() {}, warn() {} },
   });
-  const conn = new Connection({ emit() {} });
+  let resets = 0;
+  const conn = new Connection({ emit() {}, resetFrames() { resets++; } });
   conn._options = {};
   conn._loginSent = true;
   conn._sendSupportedDecodingUpdate = () => advertisements.push(conn._supportedDecoding);
@@ -409,11 +433,11 @@ function loadConnection() {
     pending[index].resolve({ configs, preference });
     await Promise.resolve();
   };
-  return { conn, pending, advertisements, pipelines, resolve };
+  return { conn, pending, advertisements, pipelines, resolve, resets: () => resets };
 }
 
 test('connection rejects stale probes, retains fatal failures across displays and avoids redundant negotiation', async () => {
-  const { conn, pending, advertisements, pipelines, resolve } = loadConnection();
+  const { conn, pending, advertisements, pipelines, resolve, resets } = loadConnection();
   conn.loadVideoDecoder(); // unsized probe still pending
   conn._setDecoderDisplay(0, 1920, 1080);
   conn._refreshDecodingCapabilities();
@@ -433,6 +457,7 @@ test('connection rejects stale probes, retains fatal failures across displays an
 
   conn.handleMisc({ switch_display: { display: 1, width: 3840, height: 2160 } });
   assert.equal(pipelines[0].closed, true);
+  assert.ok(resets() >= 2);
   assert.equal(pending.length, 3);
   assert.equal(conn._webcodecs, undefined); // never start with the old display's config
   assert.equal(conn._supportedDecoding.ability_h264, 0);
@@ -522,6 +547,327 @@ test('withdrawn decoder cannot publish an in-flight frame or invalidate its repl
   assert.equal(w.instances[1].state, 'configured');
 });
 
+test('native transfer keeps only the latest pending decoded frame until consumed', () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const a = fakeFrame(), b = fakeFrame(), c = fakeFrame();
+  a.copyTo = () => { throw new Error('unexpected extraction'); };
+  for (const f of [a, b, c]) w.instances[0].callbacks.output(f);
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].frame, a);
+  assert.equal(b.closed, true);
+  assert.equal(c.closed, false);
+  w.send({t: 'consumed'});
+  assert.equal(w.posted.length, 2);
+  assert.equal(w.posted[1].frame, c);
+  assert.equal(w.posted[1].decoded, 2);
+});
+
+test('unsupported native transfer falls back to bounded I420 extraction', async () => {
+  const w = loadWorker(true, true);
+  w.frame('vp9', true, 0);
+  const frames = Array.from({length: 10}, fakeFrame);
+  for (const f of frames) w.instances[0].callbacks.output(f);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].t, 'yuv');
+  assert.equal(w.posted[0].decoded, 10);
+  assert.ok(frames.slice(0, -1).every(f => f.closed));
+  assert.equal(frames.at(-1).closed, false);
+  w.send({t: 'consumed'});
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(w.posted.length, 2);
+  assert.equal(frames.at(-1).closed, true);
+});
+
+test('display path failure switches subsequent output to I420', async () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const a = fakeFrame(), b = fakeFrame();
+  w.instances[0].callbacks.output(a);
+  w.instances[0].callbacks.output(b);
+  w.send({t: 'consumed', fallback: true});
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(w.posted[1].t, 'yuv');
+  assert.equal(b.closed, true);
+});
+
+test('obsolete codec output and pending frames are closed on a codec switch', () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const a = fakeFrame(), b = fakeFrame(), late = fakeFrame();
+  w.instances[0].callbacks.output(a);
+  w.instances[0].callbacks.output(b);
+  w.frame('av1', true, 1);
+  assert.equal(b.closed, true);
+  w.instances[0].callbacks.output(late);
+  assert.equal(late.closed, true);
+  w.send({t: 'consumed'});
+  assert.equal(w.posted.length, 1);
+});
+
+test('native transfer closes on receipt, including obsolete codec and detached pipeline', () => {
+  const priorWorker = globalThis.Worker;
+  let worker;
+  class FakeWorker {
+    constructor() { worker = this; this.sent = []; }
+    postMessage(m) { this.sent.push(m); }
+    terminate() { this.terminated = true; }
+  }
+  globalThis.Worker = FakeWorker;
+  try {
+    const presented = [], decoded = [];
+    const pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: frame => { presented.push(frame); return true; },
+      onYuvFrame: () => assert.fail('unexpected I420'),
+      onDecoded: count => decoded.push(count),
+      onNeedKey: () => assert.fail('unexpected refresh'),
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
+    const a = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: a } });
+    assert.equal(a.closed, true);
+    assert.deepEqual(presented, [a]);
+    assert.deepEqual(decoded, [1]);
+    assert.equal(worker.sent.at(-1).t, 'consumed');
+    pipeline.setConfigs({ ...CODECS, vp9: { ...CODECS.vp9, codedWidth: 3840 } });
+    const outdated = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: outdated } });
+    assert.equal(outdated.closed, true);
+    assert.deepEqual(presented, [a]);
+    pipeline.pushFrames('av1', [{ data: new Uint8Array(2), key: true }]);
+    const old = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: old } });
+    assert.equal(old.closed, true);
+    assert.deepEqual(presented, [a]);
+    pipeline.selectCodec(null); // OGV or unsupported stream
+    pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
+    const priorActivation = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 2, generation: 1, decoded: 1, frame: priorActivation } });
+    assert.equal(priorActivation.closed, true);
+    assert.deepEqual(presented, [a]);
+    const current = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 2, generation: 4, decoded: 1, frame: current } });
+    assert.equal(current.closed, true);
+    assert.deepEqual(presented, [a, current]);
+    pipeline.close();
+    const late = fakeFrame();
+    worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, generation: 2, decoded: 1, frame: late } });
+    assert.equal(late.closed, true);
+    assert.equal(worker.terminated, true);
+  } finally {
+    if (priorWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = priorWorker;
+  }
+});
+
+function loadCanvasSink(withWebGL = false) {
+  const source = readFileSync(new URL('../api/resources/web/js/src/frame-sink.ts', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('export interface YuvFormat')).replace(/export /g, '');
+  const workers = [], drawn = [], sizes = [], surfaces = [], yuvDraws = [];
+  let glLost = false, glReleased = false;
+  const gl = {
+    isContextLost: () => glLost,
+    getExtension: () => ({ loseContext: () => { glReleased = true; } }),
+  };
+  const legacyCanvas = { getContext: () => gl };
+  class FakeWorker {
+    constructor() { workers.push(this); this.sent = []; }
+    postMessage(frame) { this.sent.push(frame); }
+    reply(pixels) { this.onmessage({data: { generation: this.sent.at(-1).presentationGeneration, pixels }}); }
+    terminate() { this.terminated = true; }
+  }
+  class FakeImageData {
+    constructor(pixels, width, height) { Object.assign(this, { pixels, width, height }); }
+  }
+  const canvas = {
+    width: 0, height: 0,
+    getContext: () => ({
+      drawImage: (...args) => drawn.push(args),
+      putImageData: (...args) => drawn.push(args),
+    }),
+  };
+  const ctx = {
+    Worker: FakeWorker, ImageData: FakeImageData,
+    console: { warn() {} },
+    YUVCanvas: withWebGL ? {
+      WebGLFrameSink: { isAvailable: () => true, contextForCanvas: () => gl },
+      attach: canvas => {
+        assert.equal(canvas, legacyCanvas);
+        return { drawFrame: frame => yuvDraws.push(frame) };
+      },
+    } : undefined,
+    webAssetUrl: value => new URL(value, 'https://desk.example/'),
+    document: { createElement: () => ({
+      width: 0, height: 0, getContext: () => ({ putImageData() {} }),
+    }) },
+  };
+  const Sink = vm.runInNewContext(stripTypeScriptTypes(body) + '\nCanvasFrameSink;', ctx);
+  const sink = new Sink(({ width, height, surface }) => {
+    sizes.push([width, height]);
+    surfaces.push(surface);
+  });
+  sink.attach(canvas, legacyCanvas);
+  return { sink, canvas, workers, drawn, sizes, surfaces, yuvDraws,
+    loseGL: () => { glLost = true; }, glReleased: () => glReleased };
+
+}
+
+function yuv(value, width = 4, height = 2, crop = {}) {
+  const plane = (w, h) => ({ bytes: new Uint8Array(w * h).fill(value), stride: w });
+  return {
+    y: plane(width, height), u: plane(width / 2, height / 2), v: plane(width / 2, height / 2),
+    format: {
+      width, height, chromaWidth: width / 2, chromaHeight: height / 2,
+      cropLeft: 0, cropTop: 0, cropWidth: width, cropHeight: height,
+      displayWidth: width, displayHeight: height, ...crop,
+    },
+  };
+}
+
+test('canvas sink bounds WASM conversion, owns queued planes and uses result dimensions', () => {
+  const { sink, canvas, workers, drawn, sizes } = loadCanvasSink();
+  sink.draw(yuv(1));
+  sink.draw(yuv(2));
+  const latest = yuv(3, 8, 4, { cropLeft: 2, cropWidth: 4, displayWidth: 6 });
+  sink.draw(latest);
+  latest.y.bytes.fill(99);
+  const worker = workers[0];
+  assert.equal(worker.sent.length, 1);
+  assert.equal(sink.takePresentedFrames(), 0);
+  worker.reply(new Uint8Array(4 * 2 * 4));
+  assert.equal(canvas.width, 4);
+  assert.equal(canvas.height, 2);
+  assert.equal(worker.sent.length, 2);
+  assert.equal(worker.sent[1].y.bytes[0], 3);
+  worker.reply(new Uint8Array(8 * 4 * 4));
+  assert.equal(canvas.width, 6);
+  assert.equal(canvas.height, 4);
+  assert.deepEqual(drawn[1].slice(1), [2, 0, 4, 4, 0, 0, 6, 4]);
+  assert.deepEqual(sizes, [[4, 2], [6, 4]]);
+  assert.equal(sink.takePresentedFrames(), 2);
+});
+
+test('native draw cancels older conversion and detach rejects late results', () => {
+  const { sink, canvas, workers, drawn } = loadCanvasSink();
+  sink.draw(yuv(1));
+  sink.draw(yuv(2));
+  const worker = workers[0];
+  const native = { displayWidth: 10, displayHeight: 6 };
+  assert.equal(sink.drawNativeFrame(native), true);
+  assert.equal(worker.terminated, true);
+  worker.reply(new Uint8Array(4 * 2 * 4));
+  assert.equal(drawn.length, 1);
+  assert.equal(drawn[0][0], native);
+  assert.equal(canvas.width, 10);
+  sink.draw(yuv(3));
+  const next = workers[1];
+  sink.detach();
+  next.reply(new Uint8Array(4 * 2 * 4));
+  assert.equal(next.terminated, true);
+  assert.equal(drawn.length, 1);
+});
+
+test('canvas sink accepts an explicit dropped completion without wedging the queue', () => {
+  const { sink, workers, drawn } = loadCanvasSink();
+  sink.draw(yuv(1));
+  sink.draw(yuv(2));
+  const worker = workers[0];
+  worker.reply(null);
+  assert.equal(worker.sent.length, 2);
+  assert.equal(drawn.length, 0);
+  worker.reply(new Uint8Array(4 * 2 * 4));
+  assert.equal(sink.takePresentedFrames(), 1);
+});
+
+test('native and legacy WebGL draw directly to their own visible surfaces', () => {
+  const { sink, workers, drawn, surfaces, yuvDraws, loseGL, glReleased } = loadCanvasSink(true);
+  const frame = yuv(1);
+  sink.draw(frame);
+  assert.deepEqual(yuvDraws, [frame]);
+  assert.equal(drawn.length, 0); // no legacy WebGL to 2D copy
+  assert.equal(workers.length, 0);
+  assert.deepEqual(surfaces, ['webgl']);
+  const native = { displayWidth: 4, displayHeight: 2 };
+  assert.equal(sink.drawNativeFrame(native), true);
+  assert.equal(drawn[0][0], native);
+  assert.deepEqual(surfaces, ['webgl', '2d']);
+  sink.reset();
+  sink.draw(frame);
+  assert.deepEqual(surfaces, ['webgl', '2d', 'webgl']);
+  loseGL();
+  sink.draw(frame);
+  assert.equal(workers.length, 1);
+  workers[0].reply(new Uint8Array(4 * 2 * 4));
+  assert.deepEqual(surfaces, ['webgl', '2d', 'webgl', '2d']);
+  assert.equal(glReleased(), true);
+  sink.detach();
+});
+
+test('native transfer failure uses browser bitmap conversion before I420', async () => {
+  const image = { width: 8, height: 6, closed: false, close() { this.closed = true; } };
+  const frame = fakeFrame();
+  frame.format = 'NV12';
+  frame.displayWidth = 8;
+  frame.displayHeight = 6;
+  frame.copyTo = () => { throw new Error('unexpected plane extraction'); };
+  const w = loadWorker(true, true, async (source, options) => {
+    assert.equal(source, frame);
+    assert.equal(options.resizeWidth, 8);
+    assert.equal(options.resizeHeight, 6);
+    return image;
+  });
+  w.frame('vp9', true, 0);
+  w.instances[0].callbacks.output(frame);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(w.posted[0].t, 'bitmap');
+  assert.equal(w.posted[0].frame, image);
+  assert.equal(frame.closed, true);
+  assert.equal(image.closed, false);
+});
+
+test('obsolete bitmap is closed instead of transferred after decoder reconfiguration', async () => {
+  let complete;
+  const w = loadWorker(true, true, () => new Promise(resolve => { complete = resolve; }));
+  w.frame('vp9', true, 0);
+  const old = fakeFrame();
+  w.instances[0].callbacks.output(old);
+  const image = { closed: false, close() { this.closed = true; } };
+  w.send({ t: 'init', codecs: { ...CODECS, vp9: { ...CODECS.vp9, codedWidth: 3840 } } });
+  complete(image);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(old.closed, true);
+  assert.equal(image.closed, true);
+  assert.equal(w.posted.some(m => m.t === 'bitmap'), false);
+});
+
+test('returning to a codec after another presentation source discards old decoded output', () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const oldDecoder = w.instances[0];
+  const a = fakeFrame(), b = fakeFrame();
+  oldDecoder.callbacks.output(a);
+  oldDecoder.callbacks.output(b);
+  w.select(null); // OGV, unsupported codec, or other source
+  assert.equal(b.closed, true);
+  w.frame('vp9', false, 1);
+  assert.equal(oldDecoder.state, 'closed');
+  assert.equal(w.chunks.length, 1);
+  const late = fakeFrame();
+  oldDecoder.callbacks.output(late);
+  assert.equal(late.closed, true);
+  w.frame('vp9', true, 2);
+  const current = fakeFrame();
+  w.instances.at(-1).callbacks.output(current);
+  w.send({t: 'consumed'});
+  const outputs = w.posted.filter(m => m.t === 'native');
+  assert.equal(outputs.length, 2);
+  assert.equal(outputs[0].generation, 1);
+  assert.equal(outputs[1].generation, 3);
+  assert.equal(outputs[1].frame, current);
+});
 test('connection discards queued video from a previously confirmed display before decoding', () => {
   const { conn } = loadConnection();
   conn._peerInfo = { version: '1.2.4', current_display: 0 };

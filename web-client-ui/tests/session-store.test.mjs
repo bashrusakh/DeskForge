@@ -267,7 +267,7 @@ test('quality statistics and codec capabilities reset with the session', () => {
   store.beginConnect('123456')
   store.showQualityMonitor = true
   sink.emit({ name: 'available_codecs', payload: ['av1', 'vp9'] })
-  const quality = { codec: 'av1', decodedFps: 25, videoKbps: 1200, delayMs: 40, targetKbps: 2000 }
+  const quality = { codec: 'av1', decodedFps: 25, presentedFps: 24, videoKbps: 1200, delayMs: 40, targetKbps: 2000 }
   sink.emit({ name: 'quality_status', payload: quality })
   assert.deepEqual(store.qualityStatus, quality)
   assert.deepEqual(store.availableCodecs, ['av1', 'vp9'])

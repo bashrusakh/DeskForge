@@ -88,8 +88,22 @@ RustDesk negotiates the actual stream; a preference is not a forced encoder
 selection. WebCodecs requires a secure browser context; OGV software VP9
 remains available when WebCodecs cannot decode the stream. Fatal decoder
 failures remain excluded until reconnect.
+Where supported, decoded VideoFrames are transferred directly to the visible
+canvas without explicit I420 readback. The decode worker retains at most one
+pending decoded frame alongside one extraction or unconsumed result; obsolete
+pending frames are discarded without affecting encoded-frame acknowledgements.
+If native transfer or drawing fails, browser ImageBitmap conversion is
+attempted before readback of actual I420 frames; unsupported readback
+formats follow the existing codec failure/recovery policy. I420 is not
+requested as a conversion target from arbitrary decoded formats.
+Native/2D and legacy WebGL rendering use separate canvas contexts, with only
+the last successfully drawn surface visible. The WebGL path retains direct
+YUV rendering without an additional canvas-to-canvas copy.
+Decoder FPS reflects output counts reported by the worker, which may arrive
+later under load; canvas draw FPS does not measure compositor refresh or
+end-to-end latency.
 The optional local quality monitor uses peer TestDelay messages as its sample
-clock and reports the incoming codec, decoded FPS, encoded video payload
+clock and reports the incoming codec, decoded FPS, local canvas draw FPS, encoded video payload
 bitrate, peer-reported delay and target bitrate. Missing measurements show —.
 
 ## Internationalization
