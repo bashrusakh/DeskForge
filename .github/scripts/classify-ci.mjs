@@ -77,8 +77,8 @@ export function classify(paths, forceFull = false) {
     if (["go.mod", "go.work", ".node-version", "rust-toolchain.toml"].includes(path)) {
       full(); continue;
     }
-    // Shared npm dependencies can select architecture-specific native build tools.
-    if (/^api\/resources\/web\/js\/(?:bun\\.lock)$/.test(path)) {
+    // Shared browser dependencies can select architecture-specific native build tools.
+    if (/^api\/resources\/web\/js\/(?:bun\.lock)$/.test(path)) {
       enable("go", "ui", "amd64", "arm64"); continue;
     }
     // A Go test file is not part of the production Go binary or runtime resources.
