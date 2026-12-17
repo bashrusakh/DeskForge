@@ -133,22 +133,20 @@ def run(relay,renderer):
                 initial_image=True
             except RuntimeError:
                 pass
+            # Exercise new content after every reconnect, irrespective of
+            # renderer or initial static-image result. The stock client can
+            # block input until its first-image UI initialization finishes.
             assert docker("exec","relay-e2e-target","cat","/tmp/remote-input-received").stdout=="a"
-            # Deliver a new real keyboard event through the stock client.
-            # Locate the content area by geometry, not by screenshot colors.
-            geom=exec_ui("relay-e2e-controller","xdotool getwindowgeometry --shell "+str(int(window,16)))
-            assert geom.returncode==0,geom.stdout
-            dims=dict(re.findall(r"^(WIDTH|HEIGHT)=(\d+)$",geom.stdout,re.M))
-            assert int(dims["WIDTH"])>200 and int(dims["HEIGHT"])>200
-            x,y=int(dims["WIDTH"])//2,int(dims["HEIGHT"])//2
-            def deliver_input():
-                assert relay_established(),"relay disconnected before input"
-                if docker("exec","relay-e2e-target","cat","/tmp/remote-input-received",check=False).stdout=="b":
-                    return True
-                action=exec_ui("relay-e2e-controller",f"xdotool mousemove --window {int(window,16)} {x} {y} click 1 key b")
-                assert action.returncode==0,action.stdout
-                return False
-            until(deliver_input,20,"new remote keyboard input without initial image dependency")
+            assert relay_established()
+            local=exec_ui("relay-e2e-target",'xdotool search --onlyvisible --name "Relay E2E target" windowactivate --sync key c')
+            assert local.returncode==0,local.stdout
+            until(lambda:screen("relay-e2e-target","blue"),10,"fresh local target image")
+            xy=until(lambda:screen("relay-e2e-controller","blue") if relay_established() else None,30,"fresh image through reconnected relay")
+            assert docker("exec","relay-e2e-target","cat","/tmp/remote-input-received").stdout=="a","local display update changed input oracle"
+            x,y,_=xy.split()
+            result=exec_ui("relay-e2e-controller",f"xdotool mousemove {x} {y} click 1 key b")
+            assert result.returncode==0,result.stdout
+            until(lambda:docker("exec","relay-e2e-target","cat","/tmp/remote-input-received",check=False).stdout=="b",20,"new remote keyboard input after reconnect")
             print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"renderer":renderer,"initial_reconnect_image":initial_image,"new_remote_input":"pass"}))
             until(lambda:screen("relay-e2e-target","green"),10,"target changed after new input")
             until(lambda:screen("relay-e2e-controller","green"),30,"fresh remote pixels caused by new input")
@@ -179,7 +177,7 @@ try:
     # Same official binary, protocol and acceptance checks, two supported
     # local renderer settings. Keep failures visible for either setting.
     for renderer in ("software","texture"):
-        order=("/tmp/hbbr-base","/tmp/hbbr-head") if renderer=="software" else ("/tmp/hbbr-head","/tmp/hbbr-base")
+        order=("/tmp/hbbr-base","/tmp/hbbr-head","/tmp/hbbr-head","/tmp/hbbr-base") if renderer=="software" else ("/tmp/hbbr-head","/tmp/hbbr-base","/tmp/hbbr-base","/tmp/hbbr-head")
         for relay in order:
             try:
                 run(relay,renderer)
