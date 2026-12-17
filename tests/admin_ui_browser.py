@@ -1294,6 +1294,81 @@ def verify_server_ui_contrast(browser):
     print(f"PASS server UI computed contrast {summary}", flush=True)
 
 
+def verify_oauth_secret_recovery(browser):
+    # Exercise the built UI against the same status/envelope contract as the
+    # Go controller recovery test. Only the API transport is mocked.
+    locales = [
+        ("en", "Edit", "Edit sign-in provider", "Save", "The stored client secret cannot be read. Verify the original installation encryption key, then enter a new client secret if the stored secret is damaged."),
+        ("ru", "Редактировать", "Редактировать провайдера", "Сохранить", "Не удалось прочитать сохранённый секрет клиента. Проверьте исходный ключ шифрования установки; если секрет повреждён, введите новый секрет клиента."),
+        ("zh-CN", "编辑", "编辑登录提供商", "保存", "无法读取已保存的客户端密钥。请检查安装时使用的原始加密密钥；如果已保存的密钥损坏，请输入新的客户端密钥。"),
+    ]
+    for lang, edit_label, dialog_title, save_label, message in locales:
+        with browser.new_context(locale=lang, viewport={"width": 1280, "height": 800}) as context:
+            context.set_default_timeout(20000)
+            updates = []
+            repaired = [False]
+            provider = {
+                "id": 7, "op": "github", "oauth_type": "github",
+                "client_id": "oauth-client", "issuer": "", "scopes": "",
+                "auto_register": False, "pkce_enable": False, "pkce_method": "S256",
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+            }
+
+            def oauth_api(route):
+                path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+                if path == "oauth/list":
+                    route.fulfill(json={"code": 0, "data": {"list": [provider], "total": 1}})
+                elif path == "oauth/update":
+                    payload = route.request.post_data_json
+                    updates.append((payload.get("id"), payload.get("client_secret")))
+                    if not repaired[0] and not payload.get("client_secret"):
+                        route.fulfill(status=500, json={"code": 500, "message": message, "data": None})
+                    else:
+                        repaired[0] = True
+                        route.fulfill(json={"code": 0, "data": None})
+                else:
+                    mock_sidebar_api(route)
+
+            context.route("**/api/admin/**", oauth_api)
+            context.add_init_script(
+                "localStorage.setItem('access_token', 'sidebar-test-token');"
+                f"localStorage.setItem('lang', {json.dumps(lang)})")
+            page = context.new_page()
+            pageerrors = []
+            page.on("pageerror", lambda error: pageerrors.append(str(error)))
+            page.goto(BASE + "/admin/#/admin/security/oauth", wait_until="domcontentloaded")
+            edit = page.locator(".row-actions").get_by_role("button", name=edit_label, exact=True)
+            expect(edit).to_be_visible()
+            edit.click()
+            dialog = page.get_by_role("dialog", name=dialog_title)
+            expect(dialog).to_be_visible()
+            secret = dialog.locator('input[autocomplete="new-password"]')
+            save = dialog.get_by_role("button", name=save_label, exact=True)
+            expect(secret).to_have_value("")
+            expect(secret).to_have_attribute("type", "password")
+            save.click()
+            toast = page.locator(".el-message--error")
+            expect(toast.filter(has_text=message)).to_be_visible()
+            expect(dialog).to_be_visible()
+            expect(save).to_be_enabled()
+            require(toast.count() == 1, f"{lang}: duplicate recovery errors")
+            require(updates == [(7, "")], f"{lang}: blank update did not reach provider")
+            secret.fill("replacement-test-secret")
+            save.click()
+            expect(dialog).not_to_be_visible()
+            require(updates == [(7, ""), (7, "replacement-test-secret")],
+                    f"{lang}: replacement was not submitted correctly")
+            edit.click()
+            expect(dialog).to_be_visible()
+            expect(secret).to_have_value("")
+            save.click()
+            expect(dialog).not_to_be_visible()
+            require(updates == [(7, ""), (7, "replacement-test-secret"), (7, "")],
+                    f"{lang}: repaired secret was not preserved on blank update")
+            require(not pageerrors, f"{lang}: pageerror during OAuth recovery")
+    print("PASS OAuth secret recovery: localized failure, explicit replacement and blank preservation (en, ru, zh-CN)", flush=True)
+
+
 def main():
     pageerrors = []
     channel = os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL") or None
@@ -1353,6 +1428,7 @@ def main():
         verify_usage_states(browser)
         verify_command_error_feedback(browser)
         verify_app_dialog_consumer(browser)
+        verify_oauth_secret_recovery(browser)
         verify_server_ui_contrast(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)

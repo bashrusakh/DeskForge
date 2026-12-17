@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
+	"rustdesk-server/api/utils"
 )
 
 type Oauth struct {
@@ -227,13 +229,16 @@ func (o *Oauth) Unbind(c *gin.Context) {
 func (o *Oauth) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
-	u := service.AllService.OauthService.InfoById(uint(iid))
-	if u.Id > 0 {
-		response.Success(c, u)
+	u, err := service.AllService.OauthService.MetadataById(uint(iid))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-	return
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load providers")
+		return
+	}
+	response.Success(c, u)
 }
 
 // Create Oauth
@@ -268,9 +273,13 @@ func (o *Oauth) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	ex := service.AllService.OauthService.InfoByOp(u.Op)
-	if ex.Id > 0 {
+	_, err = service.AllService.OauthService.MetadataByOp(u.Op)
+	if err == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
+		return
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		response.FailStatus(c, 500, 500, "failed to load providers")
 		return
 	}
 	err = service.AllService.OauthService.Create(u)
@@ -333,9 +342,27 @@ func (o *Oauth) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	existing := service.AllService.OauthService.InfoById(f.Id)
-	if existing.Id == 0 {
+	svc := service.AllService.OauthService
+	lookup := svc.MetadataById
+	if f.ClientSecret == "" {
+		lookup = svc.InfoById
+	}
+	existing, err := lookup(f.Id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if err != nil {
+		var keyErr *utils.SecretEncryptionKeyError
+		var ciphertextErr *utils.SecretCiphertextError
+		messageID := "SystemError"
+		switch {
+		case errors.As(err, &keyErr):
+			messageID = "OAuthInstallationKeyMissing"
+		case errors.As(err, &ciphertextErr):
+			messageID = "OAuthStoredSecretUnreadable"
+		}
+		response.FailStatus(c, 500, 500, response.TranslateMsg(c, messageID))
 		return
 	}
 	// The response intentionally never returns the secret. An empty update
@@ -345,8 +372,13 @@ func (o *Oauth) Update(c *gin.Context) {
 		return
 	}
 	u := f.ToOauth()
-	err := service.AllService.OauthService.Update(u)
+	err = svc.Update(u)
 	if err != nil {
+		var keyErr *utils.SecretEncryptionKeyError
+		if errors.As(err, &keyErr) {
+			response.Fail(c, 101, response.TranslateMsg(c, "OAuthInstallationKeyMissing"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -376,22 +408,30 @@ func (o *Oauth) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := service.AllService.OauthService.InfoById(f.Id)
-	if u.Id > 0 {
-		// Не удаляем провайдер, если через него привязаны аккаунты —
-		// иначе у этих пользователей пропадёт способ входа. Сначала отвязать.
-		if bound := service.AllService.OauthService.CountBoundUsers(u.Op); bound > 0 {
-			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+
-				fmt.Sprintf("%d account(s) are linked to this OAuth provider; unlink them before deleting", bound))
-			return
-		}
-		err := service.AllService.OauthService.Delete(u)
-		if err == nil {
-			response.Success(c, nil)
-			return
-		}
+	u, err := service.AllService.OauthService.MetadataById(f.Id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load providers")
+		return
+	}
+	// Не удаляем провайдер, если через него привязаны аккаунты —
+	// иначе у этих пользователей пропадёт способ входа. Сначала отвязать.
+	bound, err := service.AllService.OauthService.CountBoundUsers(u.Op)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load provider bindings")
+		return
+	}
+	if bound > 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+
+			fmt.Sprintf("%d account(s) are linked to this OAuth provider; unlink them before deleting", bound))
+		return
+	}
+	if err := service.AllService.OauthService.Delete(u); err != nil {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	response.Success(c, nil)
 }

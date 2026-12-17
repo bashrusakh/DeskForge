@@ -586,6 +586,21 @@ original OAuth or remote-access credential. For rollback use the pre-upgrade bac
 Existing backups and database pages/logs may contain historical plaintext; protect
 and retire them according to your database's backup and sanitization procedures.
 
+If the migration has completed and the API is running, an administrator can
+recover an individual damaged OAuth client secret in **Security → Sign-in
+providers → Edit**. First verify that the original installation encryption key
+is configured. Enter a new client secret from the identity provider and save,
+then verify sign-in with that provider. Leaving the field blank keeps the
+existing secret only if it can be read. A provider with linked accounts cannot
+be deleted as a substitute for repairing its secret.
+
+If the key is missing or incorrect, restore the original deployment key and
+recreate the API container before editing credentials. Do not generate a
+replacement installation key to repair an individual provider. If the startup
+migration has not completed and prevents the API from serving requests, the
+admin panel is not a recovery path; follow the backup and key recovery
+instructions above first.
+
 ### Retired configuration
 
 Before upgrading, keep the existing native private/public keypair and the

@@ -272,6 +272,13 @@ non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
+OAuth provider list and detail responses contain only metadata and remain
+available when a stored client secret cannot be decrypted. An empty secret
+on update preserves the existing credential only if it can be read; an
+explicit new secret can replace a damaged credential using the installation
+key. Removing a provider does not require decrypting its secret, but still
+requires a successful check that no accounts are linked to it.
+
 Schema 293 widens the address-book password/hash and share-record password
 columns for authenticated encryption using the existing installation key. The
 separate one-time data migration preserves opaque protocol values exactly and
