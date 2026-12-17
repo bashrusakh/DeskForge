@@ -134,33 +134,26 @@ async def command(value):
             await writer.wait_closed()
 
 
-async def assert_new_connection_blocked(kind, host, headers, add_ip, query_ip, remove_ip):
-    await command("Ba " + add_ip)
-    assert await command("B " + query_ip) == "true"
-    peer = await open_peer(kind, host, headers)
-    try:
-        with contextlib.suppress(ConnectionError, OSError, ConnectionClosed):
-            await peer.send(relay_request())
-        await peer.wait_closed()
-    finally:
-        await peer.close()
-    await command("Br " + remove_ip)
-    assert await command("B " + query_ip) == "false"
-    healthy = await pair(kind, host, headers)
-    await asyncio.gather(*(peer.close() for peer in healthy))
-    print(json.dumps({"test": "new_connection_blocked", "transport": kind, "host": host, "ip": add_ip}), flush=True)
-
-
-async def assert_active_blocklist(kind, host, headers, add_ip, query_ip, remove_ip):
+async def assert_blocklist(kind, host, headers, add_ip, query_ip, remove_ip):
     peers = await pair(kind, host, headers)
     try:
         await command("Ba " + add_ip)
         assert await command("B " + query_ip) == "true"
         await asyncio.gather(*(peer.wait_closed() for peer in peers))
+
+        blocked = await open_peer(kind, host, headers)
+        try:
+            with contextlib.suppress(ConnectionError, OSError, ConnectionClosed):
+                await blocked.send(relay_request())
+            await blocked.wait_closed()
+        finally:
+            await blocked.close()
+
         await command("Br " + remove_ip)
         assert await command("B " + query_ip) == "false"
         healthy = await pair(kind, host, headers)
         await asyncio.gather(*(peer.close() for peer in healthy))
+        print(json.dumps({"test": "blocklist", "transport": kind, "host": host, "ip": add_ip}), flush=True)
     finally:
         await asyncio.gather(*(peer.close() for peer in peers), return_exceptions=True)
 
@@ -239,17 +232,14 @@ async def server(binary):
 async def main():
     async with server(sys.argv[1]):
         await assert_active_blacklist()
-        await assert_new_connection_blocked("tcp", HOST, None, "::ffff:" + HOST, HOST, HOST)
-        await assert_active_blocklist(
+        await assert_blocklist("tcp", HOST, None, "::ffff:" + HOST, HOST, HOST)
+        await assert_blocklist(
             "tcp", HOST6, None, "2001:0DB8:0:0:0:0:0:1", "2001:db8::1", "2001:db8::1"
         )
-        await assert_new_connection_blocked(
+        await assert_blocklist(
             "ws", HOST, {"X-Real-IP": "::ffff:" + HOST}, HOST, "::ffff:" + HOST, "::ffff:" + HOST
         )
-        await assert_active_blocklist(
-            "ws", HOST, {"X-Real-IP": "::ffff:" + HOST}, HOST, "::ffff:" + HOST, "::ffff:" + HOST
-        )
-        await assert_active_blocklist(
+        await assert_blocklist(
             "ws",
             HOST,
             {"X-Forwarded-For": "2001:0DB8:0:0:0:0:0:2"},

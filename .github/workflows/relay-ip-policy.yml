@@ -1,6 +1,7 @@
 name: Relay IP policy normalization
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/scripts/relay-ip-policy.py"
       - ".github/workflows/relay-ip-policy.yml"
