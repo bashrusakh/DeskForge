@@ -2172,36 +2172,128 @@ impl RendezvousServer {
     /// Persist a status change and mirror it into the cached registration so
     /// admission reflects it immediately. `OK` is returned only for a
     /// confirmed database change.
+    ///
+    /// The mutation runs under the same per-peer write lock as registration,
+    /// so a status change cannot land between a registration's persisted
+    /// pre-read and its insert.
     async fn peer_set_status(&self, guid: &[u8], disabled: bool) -> String {
         let status = if disabled { 1 } else { 0 };
-        match self.pm.db.set_peer_status_by_guid(guid, Some(status)).await {
-            Ok(PeerLifecycleOutcome::Applied) => {
-                self.pm.apply_cached_status(guid, Some(status)).await;
-                "OK".to_owned()
-            }
-            Ok(PeerLifecycleOutcome::NotFound) => "NOT_FOUND".to_owned(),
+        // The registration lock is per id, so resolve the id that owns the
+        // GUID first.
+        let mut id = match self.pm.db.get_peer_record_by_guid(guid).await {
+            Ok(Some(record)) => record.id,
+            Ok(None) => return "NOT_FOUND".to_owned(),
             Err(err) => {
                 log::error!("peer-status: {}", err);
-                "SERVER_ERROR".to_owned()
+                return "SERVER_ERROR".to_owned();
+            }
+        };
+        // A concurrent rename can move the row between the resolve and the
+        // lock; retry on the id that now owns the GUID instead of mutating
+        // under another id's lock.
+        for _ in 0..3 {
+            let peer = self.pm.get_or(&id).await;
+            let mut w = peer.write().await;
+            // Re-read inside the lock: the row may have been deleted or moved
+            // while this command waited for the registration critical section.
+            match self.pm.db.get_peer_record_by_guid(guid).await {
+                Ok(Some(record)) => {
+                    if record.id != id {
+                        drop(w);
+                        id = record.id;
+                        continue;
+                    }
+                }
+                Ok(None) => return "NOT_FOUND".to_owned(),
+                Err(err) => {
+                    log::error!("peer-status: {}", err);
+                    return "SERVER_ERROR".to_owned();
+                }
+            }
+            match self.pm.db.set_peer_status_by_guid(guid, Some(status)).await {
+                Ok(PeerLifecycleOutcome::Applied) => {
+                    if w.guid == guid {
+                        w.status = Some(status);
+                        w.status_checked = Instant::now();
+                    }
+                    drop(w);
+                    // Refresh any other cached key for the same GUID; the
+                    // locked registration is already current.
+                    self.pm
+                        .apply_cached_status_except(guid, Some(status), &peer)
+                        .await;
+                    return "OK".to_owned();
+                }
+                Ok(PeerLifecycleOutcome::NotFound) => return "NOT_FOUND".to_owned(),
+                Err(err) => {
+                    log::error!("peer-status: {}", err);
+                    return "SERVER_ERROR".to_owned();
+                }
             }
         }
+        "SERVER_ERROR".to_owned()
     }
 
     /// Delete the persisted registration and drop its cached peer. `OK` is
     /// returned only for a confirmed database change; a later registration
     /// starts a fresh identity.
+    ///
+    /// The mutation runs under the same per-peer write lock as registration,
+    /// so a delete cannot land between a registration's persisted pre-read and
+    /// its insert, which would resurrect the device without a deployment
+    /// consult.
     async fn peer_delete(&self, guid: &[u8]) -> String {
-        match self.pm.db.delete_peer_by_guid(guid).await {
-            Ok(PeerLifecycleOutcome::Applied) => {
-                self.pm.remove_cached_by_guid(guid).await;
-                "OK".to_owned()
-            }
-            Ok(PeerLifecycleOutcome::NotFound) => "NOT_FOUND".to_owned(),
+        // The registration lock is per id, so resolve the id that owns the
+        // GUID first.
+        let mut id = match self.pm.db.get_peer_record_by_guid(guid).await {
+            Ok(Some(record)) => record.id,
+            Ok(None) => return "NOT_FOUND".to_owned(),
             Err(err) => {
                 log::error!("peer-delete: {}", err);
-                "SERVER_ERROR".to_owned()
+                return "SERVER_ERROR".to_owned();
             }
+        };
+        // A concurrent rename can move the row between the resolve and the
+        // lock; retry on the id that now owns the GUID instead of mutating
+        // under another id's lock.
+        for _ in 0..3 {
+            let peer = self.pm.get_or(&id).await;
+            let w = peer.write().await;
+            // Re-read inside the lock: the row may have been deleted or moved
+            // while this command waited for the registration critical section.
+            match self.pm.db.get_peer_record_by_guid(guid).await {
+                Ok(Some(record)) => {
+                    if record.id != id {
+                        drop(w);
+                        id = record.id;
+                        continue;
+                    }
+                }
+                Ok(None) => return "NOT_FOUND".to_owned(),
+                Err(err) => {
+                    log::error!("peer-delete: {}", err);
+                    return "SERVER_ERROR".to_owned();
+                }
+            }
+            let outcome = self.pm.db.delete_peer_by_guid(guid).await;
+            drop(w);
+            return match outcome {
+                Ok(PeerLifecycleOutcome::Applied) => {
+                    // The sweep takes the map lock, so it runs after the peer
+                    // lock is released (the established order is map -> peer).
+                    // A registration that reuses this id in between gets a new
+                    // GUID, which the sweep never removes.
+                    self.pm.remove_cached_by_guid(guid).await;
+                    "OK".to_owned()
+                }
+                Ok(PeerLifecycleOutcome::NotFound) => "NOT_FOUND".to_owned(),
+                Err(err) => {
+                    log::error!("peer-delete: {}", err);
+                    "SERVER_ERROR".to_owned()
+                }
+            };
         }
+        "SERVER_ERROR".to_owned()
     }
 
     async fn peer_get(&self, result: ResultType<Option<PeerRecord>>) -> String {
@@ -3142,6 +3234,147 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn register_pk_new_registration_is_gated_by_deployment() {
+        use register_pk_response::Result::{NOT_DEPLOYED, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.26:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from(vec![0xab; 32]);
+        // The API denies while no deployment record matches the identity.
+        ts.policy.set_deploy(Some(false));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            NOT_DEPLOYED
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 1);
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(
+            !ts.server
+                .pm
+                .is_peer_online("123456789", REG_TIMEOUT as u128)
+                .await
+        );
+
+        // After a successful deploy the same registration is accepted.
+        ts.policy.set_deploy(Some(true));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 2);
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .is_some());
+
+        // A refresh of the existing registration never asks again, even
+        // while the API would deny.
+        ts.policy.set_deploy(Some(false));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_queries_no_deployment() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.27:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 1);
+        ts.policy.set_deploy(Some(false));
+        // A rename moves an existing registration; it consumes nothing.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_register_pk_for_a_new_id_yields_one_row() {
+        use register_pk_response::Result::{OK, TOO_FREQUENT};
+
+        let ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.28:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"same-uuid");
+        let pk = Bytes::from(vec![0xab; 32]);
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let mut server = ts.server.clone();
+            let uuid = uuid.clone();
+            let pk = pk.clone();
+            tasks.push(tokio::spawn(async move {
+                register(
+                    &mut server,
+                    addr,
+                    register_pk_msg("123456789", "", &uuid, &pk),
+                )
+                .await
+            }));
+        }
+        let mut results = Vec::new();
+        for task in tasks {
+            results.push(task.await.unwrap());
+        }
+        // The registration critical section defines every answer; a rate
+        // limit refusal is possible, a deployment refusal is not.
+        assert!(
+            results.iter().all(|r| matches!(*r, OK | TOO_FREQUENT)),
+            "{results:?}"
+        );
+        assert!(results.iter().any(|r| *r == OK), "{results:?}");
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 1);
+        // At most one first registration consumed a deployment authorization.
+        assert_eq!(ts.policy.deploy_calls().len(), 1);
+    }
+
+    #[tokio::test]
     async fn register_peer_placeholder_is_not_online_and_gets_no_punch() {
         let mut ts = test_server().await;
         let placeholder = ts.server.pm.get_or("123456789").await.unwrap();
@@ -3827,6 +4060,116 @@ mod tests {
         assert_ne!(row.guid, old_guid);
         let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
         assert!(!peer.read().await.is_disabled());
+    }
+
+    /// A delete that interleaves with a registration between its persisted
+    /// pre-read and its insert must not remove the row under that critical
+    /// section: the registration would then insert a replacement without
+    /// asking the deployment policy, resurrecting a device whose deployment
+    /// was already consumed.
+    #[tokio::test]
+    async fn peer_delete_serializes_with_a_registration_pre_read() {
+        use crate::database::InsertPeerOutcome;
+        use register_pk_response::Result::{NOT_DEPLOYED, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.33:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from(vec![0xab; 32]);
+        // A placeholder cached before the row exists, then an already
+        // deployed persisted registration: the next registration pre-reads
+        // the row and takes the insert path.
+        ts.server.pm.get_or("123456789").await;
+        let guid = match ts
+            .server
+            .pm
+            .db
+            .insert_peer("123456789", &uuid, &pk, "{}")
+            .await
+            .unwrap()
+        {
+            InsertPeerOutcome::Inserted(guid) => guid,
+            InsertPeerOutcome::IdExists => panic!("fresh database already has the id"),
+        };
+        // The deployment was already consumed; a resurrection must not get a
+        // second consult.
+        ts.policy.set_deploy(Some(false));
+
+        let (reached_tx, mut reached_rx) = mpsc::unbounded_channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        ts.server.pm.install_pre_read_pause(PreReadPause {
+            reached: reached_tx,
+            resume: resume_rx,
+        });
+        let pm = ts.server.pm.clone();
+        let policy = ts.policy.clone();
+        let registration_uuid = uuid.clone();
+        let registration_pk = pk.clone();
+        let registration = tokio::spawn(async move {
+            let peer = pm.get_or("123456789").await;
+            pm.update_pk(
+                "123456789".to_owned(),
+                peer,
+                "127.0.0.1:1000".parse().unwrap(),
+                registration_uuid,
+                registration_pk,
+                "127.0.0.1".to_owned(),
+                policy.as_ref(),
+            )
+            .await
+        });
+        // The registration holds the peer write lock between its pre-read and
+        // its insert.
+        reached_rx.recv().await.unwrap();
+
+        let server = ts.server.clone();
+        let delete_guid = guid.clone();
+        let mut delete = tokio::spawn(async move {
+            server
+                .check_cmd(format!("peer-delete {}", bin2hex(&delete_guid)).as_bytes())
+                .await
+        });
+        // The delete must wait for that lock instead of mutating the row under
+        // the paused registration.
+        assert!(
+            timeout(100, &mut delete).await.is_err(),
+            "peer-delete completed inside the registration critical section"
+        );
+        assert!(
+            ts.server
+                .pm
+                .db
+                .get_peer_record_by_guid(&guid)
+                .await
+                .unwrap()
+                .is_some(),
+            "peer-delete removed the row inside the registration critical section"
+        );
+
+        resume_tx.send(()).unwrap();
+        assert_eq!(registration.await.unwrap(), OK);
+        assert_eq!(delete.await.unwrap(), "OK");
+        // The delete ran after the registration: nothing is left to serve.
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer_record_by_guid(&guid)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_none());
+        // A later registration is genuinely new and must consult deployment.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            NOT_DEPLOYED
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 1);
     }
 
     #[tokio::test]

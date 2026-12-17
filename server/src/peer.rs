@@ -8,6 +8,7 @@ use hbb_common::{
     tokio::sync::{Mutex, OwnedMutexGuard, RwLock},
     ResultType,
 };
+use libsodium_rs::utils::bin2hex;
 use serde_derive::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -108,12 +109,23 @@ struct RegistrationLocks {
     since_prune: usize,
 }
 
+/// Test-only pause between the persisted pre-read and the insert of a new
+/// registration. It lets a test interleave an administrative lifecycle
+/// command exactly inside the window the peer write lock closes.
+#[cfg(test)]
+pub(crate) struct PreReadPause {
+    pub(crate) reached: hbb_common::tokio::sync::mpsc::UnboundedSender<()>,
+    pub(crate) resume: hbb_common::tokio::sync::oneshot::Receiver<()>,
+}
+
 #[derive(Clone)]
 pub(crate) struct PeerMap {
     map: Arc<RwLock<HashMap<String, LockPeer>>>,
     // Serializes registrations per id; see `lock_registration`.
     registration_locks: Arc<Mutex<RegistrationLocks>>,
     pub(crate) db: database::Database,
+    #[cfg(test)]
+    pre_read_pause: Arc<std::sync::Mutex<Option<PreReadPause>>>,
 }
 
 impl PeerMap {
@@ -181,6 +193,8 @@ impl PeerMap {
             map: Default::default(),
             registration_locks: Default::default(),
             db: database::Database::new(&db).await?,
+            #[cfg(test)]
+            pre_read_pause: Default::default(),
         };
         Ok(pm)
     }
@@ -192,7 +206,15 @@ impl PeerMap {
             map: Default::default(),
             registration_locks: Default::default(),
             db,
+            pre_read_pause: Default::default(),
         }
+    }
+
+    /// Arm a one-shot pause between the persisted pre-read and the insert of a
+    /// new registration. Test-only.
+    #[cfg(test)]
+    pub(crate) fn install_pre_read_pause(&self, pause: PreReadPause) {
+        *self.pre_read_pause.lock().unwrap() = Some(pause);
     }
 
     /// Re-read one cached registration's `status` marker when the bounded
@@ -220,9 +242,35 @@ impl PeerMap {
     /// Apply a confirmed persisted `status` marker to every cached
     /// registration carrying `guid` and refresh its stamp, so admission uses
     /// the new marker immediately instead of after the bounded interval.
+    #[cfg(test)]
     pub(crate) async fn apply_cached_status(&self, guid: &[u8], status: Option<i64>) {
+        self.apply_cached_status_to(guid, status, None).await;
+    }
+
+    /// Apply a confirmed persisted `status` marker to every cached
+    /// registration carrying `guid` except `skip`, whose marker the caller
+    /// already applied under its write lock. Re-locking `skip` here could
+    /// overwrite a newer confirmed marker with this stale sweep.
+    pub(crate) async fn apply_cached_status_except(
+        &self,
+        guid: &[u8],
+        status: Option<i64>,
+        skip: &LockPeer,
+    ) {
+        self.apply_cached_status_to(guid, status, Some(skip)).await;
+    }
+
+    async fn apply_cached_status_to(
+        &self,
+        guid: &[u8],
+        status: Option<i64>,
+        skip: Option<&LockPeer>,
+    ) {
         let peers: Vec<LockPeer> = self.map.read().await.values().cloned().collect();
         for peer in peers {
+            if skip.is_some_and(|skip| Arc::ptr_eq(&peer, skip)) {
+                continue;
+            }
             let mut p = peer.write().await;
             if p.guid == guid {
                 p.status = status;
@@ -293,8 +341,48 @@ impl PeerMap {
         policy: &dyn RegistrationPolicy,
     ) -> register_pk_response::Result {
         use register_pk_response::Result::{
-            ID_EXISTS, NOT_SUPPORT, OK, SERVER_ERROR, UUID_MISMATCH,
+            ID_EXISTS, NOT_DEPLOYED, NOT_SUPPORT, OK, SERVER_ERROR, UUID_MISMATCH,
         };
+
+        // Only a genuinely new registration consumes a deployment
+        // authorization. A persisted row means this request updates or adopts
+        // an existing identity, which the continuity checks below decide and
+        // which never queries the deployment policy. The pre-read runs under
+        // the peer write lock the caller holds, so concurrent first
+        // registrations of one id are serialized and at most one asks.
+        match self.db.get_peer(id).await {
+            Ok(None) => {
+                let uuid_hex = if uuid.is_empty() {
+                    "-".to_owned()
+                } else {
+                    bin2hex(&uuid)
+                };
+                let pk_hex = bin2hex(&pk);
+                if policy.deploy_policy(id, &uuid_hex, &pk_hex).await != Some(true) {
+                    // A deny and an undetermined answer are the same refusal:
+                    // nothing is inserted and the in-memory peer stays a
+                    // placeholder. The client re-runs deployment and retries.
+                    log::info!("registration of {} is not deployed", id);
+                    return NOT_DEPLOYED;
+                }
+            }
+            Ok(Some(_)) => {}
+            Err(err) => {
+                log::error!("db.get_peer failed: {}", err);
+                return SERVER_ERROR;
+            }
+        }
+
+        // Test-only: let a test interleave an administrative lifecycle command
+        // between the pre-read and the insert.
+        #[cfg(test)]
+        {
+            let pause = self.pre_read_pause.lock().unwrap().take();
+            if let Some(pause) = pause {
+                let _ = pause.reached.send(());
+                let _ = pause.resume.await;
+            }
+        }
 
         match self.db.insert_peer(id, &uuid, &pk, &info_str).await {
             Ok(database::InsertPeerOutcome::Inserted(guid)) => {
@@ -924,7 +1012,7 @@ pub(crate) fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_policy::test_support::FakePolicy;
+    use crate::api_policy::test_support::{DeployCall, FakePolicy};
     use async_trait::async_trait;
     use hbb_common::{futures::poll, tokio};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -943,6 +1031,7 @@ mod tests {
             map: Default::default(),
             registration_locks: Default::default(),
             db,
+            pre_read_pause: Default::default(),
         };
         let peer = pm.get_or("123456789").await.unwrap();
         assert_eq!(pm.db.count_peers().await.unwrap(), 0);
@@ -2115,6 +2204,343 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_registration_queries_deployment_with_the_claimed_identity() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"\x01\xfe");
+        let pk = Bytes::from(vec![0xab; 32]);
+        let policy = FakePolicy::unmanaged();
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1"
+            )
+            .await,
+            OK
+        );
+        // An empty UUID is presented as "-".
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "987654321",
+                &Bytes::new(),
+                &pk,
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            policy.deploy_calls(),
+            vec![
+                DeployCall {
+                    id: "123456789".to_owned(),
+                    uuid_hex: "01fe".to_owned(),
+                    pk_hex: "ab".repeat(32),
+                },
+                DeployCall {
+                    id: "987654321".to_owned(),
+                    uuid_hex: "-".to_owned(),
+                    pk_hex: "ab".repeat(32),
+                }
+            ]
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 2);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn denied_deployment_creates_no_registration() {
+        use register_pk_response::Result::NOT_DEPLOYED;
+        let (pm, path) = test_peer_map().await;
+        let policy = FakePolicy::unmanaged();
+        policy.set_deploy(Some(false));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &Bytes::from_static(b"uuid-a"),
+                &Bytes::from_static(b"pk"),
+                "127.0.0.1:1000",
+                "127.0.0.1"
+            )
+            .await,
+            NOT_DEPLOYED
+        );
+        assert_eq!(policy.deploy_calls().len(), 1);
+        assert_eq!(pm.db.count_peers().await.unwrap(), 0);
+        // The cached entry stays an unpublished placeholder.
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        {
+            let p = peer.read().await;
+            assert!(p.guid.is_empty());
+            assert!(p.pk.is_empty());
+            assert!(!is_online(&p, 30_000));
+        }
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn unavailable_deployment_fails_closed() {
+        use register_pk_response::Result::NOT_DEPLOYED;
+        let (pm, path) = test_peer_map().await;
+        let policy = FakePolicy::unmanaged();
+        policy.set_deploy(None);
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &Bytes::from_static(b"uuid-a"),
+                &Bytes::from_static(b"pk"),
+                "127.0.0.1:1000",
+                "127.0.0.1"
+            )
+            .await,
+            NOT_DEPLOYED
+        );
+        assert_eq!(policy.deploy_calls().len(), 1);
+        assert_eq!(pm.db.count_peers().await.unwrap(), 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn existing_registration_refresh_makes_no_deploy_call() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let policy = FakePolicy::unmanaged();
+        register_with(
+            &pm,
+            &policy,
+            "123456789",
+            &uuid,
+            &pk,
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        assert_eq!(policy.deploy_calls().len(), 1);
+        // A later deny cannot affect a registration that already exists. A
+        // changed key reaches the real update path instead of an unchanged
+        // tuple.
+        policy.set_deploy(Some(false));
+        let pk2 = Bytes::from_static(b"pk2");
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk2,
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.deploy_calls().len(), 1);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            pk2.to_vec()
+        );
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn retry_after_deployment_flips_to_allow_registers() {
+        use register_pk_response::Result::{NOT_DEPLOYED, OK};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let policy = FakePolicy::unmanaged();
+        // One deny, then an allow: the retry after deployment succeeds.
+        policy.script_deploy(&[Some(false), Some(true)]);
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1"
+            )
+            .await,
+            NOT_DEPLOYED
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 0);
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1"
+            )
+            .await,
+            OK
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert_eq!(policy.deploy_calls().len(), 2);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn rename_queries_no_deployment() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let policy = FakePolicy::unmanaged();
+        register_with(
+            &pm,
+            &policy,
+            "123456789",
+            &uuid,
+            &pk,
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        assert_eq!(policy.deploy_calls().len(), 1);
+        policy.set_deploy(Some(false));
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &policy).await,
+            OK
+        );
+        assert_eq!(policy.deploy_calls().len(), 1);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn uuid_mismatch_queries_no_deployment() {
+        use register_pk_response::Result::{OK, UUID_MISMATCH};
+        let (pm, path) = test_peer_map().await;
+        let policy = FakePolicy::unmanaged();
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &Bytes::from_static(b"uuid-a"),
+                &Bytes::from_static(b"pk"),
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.deploy_calls().len(), 1);
+        policy.set_deploy(Some(false));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &Bytes::from_static(b"uuid-b"),
+                &Bytes::from_static(b"pk"),
+                "127.0.0.1:1000",
+                "127.0.0.1"
+            )
+            .await,
+            UUID_MISMATCH
+        );
+        assert_eq!(policy.deploy_calls().len(), 1);
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn insert_conflict_never_queries_deployment() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        // A placeholder cached before the row exists makes the insert conflict.
+        let placeholder = pm.get_or("123456789").await;
+        pm.db
+            .insert_peer("123456789", &uuid, &pk, "{}")
+            .await
+            .unwrap();
+        let policy = FakePolicy::unmanaged();
+        policy.set_deploy(Some(false));
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                placeholder,
+                "127.0.0.1:1000".parse().unwrap(),
+                uuid,
+                pk,
+                "127.0.0.1".to_owned(),
+                &policy,
+            )
+            .await,
+            OK
+        );
+        assert!(policy.deploy_calls().is_empty());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn concurrent_new_registrations_query_deployment_once() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let policy = std::sync::Arc::new(FakePolicy::unmanaged());
+        let uuid = Bytes::from_static(b"same-uuid");
+        let pk = Bytes::from(vec![0xab; 32]);
+        let mut tasks = Vec::new();
+        for i in 0..8 {
+            let pm = pm.clone();
+            let policy = policy.clone();
+            let uuid = uuid.clone();
+            let pk = pk.clone();
+            tasks.push(tokio::spawn(async move {
+                register_with(
+                    &pm,
+                    policy.as_ref(),
+                    "123456789",
+                    &uuid,
+                    &pk,
+                    &format!("127.0.0.{i}:1000"),
+                    "127.0.0.1",
+                )
+                .await
+            }));
+        }
+        let mut results = Vec::new();
+        for task in tasks {
+            results.push(task.await.unwrap());
+        }
+        assert!(results.iter().all(|r| *r == OK), "{results:?}");
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        // The peer write lock serializes first registrations: only the one
+        // that inserted consumed a deployment authorization.
+        assert_eq!(policy.deploy_calls().len(), 1);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
     async fn get_during_rename_leaves_a_single_map_key_per_guid() {
         let (pm, path) = test_peer_map().await;
         let uuid = Bytes::from_static(b"uuid-a");
@@ -2300,6 +2726,11 @@ mod tests {
         ) -> Option<bool> {
             None
         }
+
+        // Deployment is not modeled by this double.
+        async fn deploy_policy(&self, _id: &str, _uuid_hex: &str, _pk_hex: &str) -> Option<bool> {
+            Some(true)
+        }
     }
 
     #[tokio::test]
@@ -2414,6 +2845,11 @@ mod tests {
         ) -> Option<bool> {
             None
         }
+
+        // Deployment is not modeled by this double.
+        async fn deploy_policy(&self, _id: &str, _uuid_hex: &str, _pk_hex: &str) -> Option<bool> {
+            Some(true)
+        }
     }
 
     #[tokio::test]
@@ -2516,6 +2952,11 @@ mod tests {
             _switch_code: Option<&str>,
         ) -> Option<bool> {
             None
+        }
+
+        // Deployment is not modeled by this double.
+        async fn deploy_policy(&self, _id: &str, _uuid_hex: &str, _pk_hex: &str) -> Option<bool> {
+            Some(true)
         }
     }
 

@@ -1,8 +1,9 @@
-//! Registration-continuity and admission policy client.
+//! Registration-continuity, admission and deployment policy client.
 //!
 //! HBBS asks the local API whether a persisted registration is managed before
-//! it replaces that registration's key or renames it, and whether a new
-//! connection to a registration is admitted. The channel is the loopback-only
+//! it replaces that registration's key or renames it, whether a new
+//! connection to a registration is admitted, and whether a genuinely new
+//! registration is deployed. The channel is the loopback-only
 //! internal command listener documented in `api/internalcmd`: one request
 //! line per connection, answered with one exact JSON line.
 //!
@@ -73,6 +74,12 @@ const MAX_RESPONSE_BYTES: usize = 128;
 /// a slower answer is unavailable and the connection is refused.
 const ADMISSION_EXCHANGE_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Bound for one deployment exchange. A deployment decision happens once per
+/// new registration, but it runs under the registration lock, so it gets the
+/// same tight bound as an admission decision; a slower answer is unavailable
+/// and the registration is refused.
+const DEPLOY_EXCHANGE_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// A GUID is 16 bytes, sent as 32 lower-case hex characters.
 const GUID_BYTES: usize = 16;
 
@@ -85,8 +92,17 @@ const MAX_ADMISSION_TOKEN_BYTES: usize = 256;
 /// Longest switch code accepted by the API grammar.
 const MAX_SWITCH_CODE_BYTES: usize = 128;
 
+/// Longest deployment UUID argument accepted by the API grammar: 64 bytes as
+/// lower-case hex.
+const MAX_DEPLOY_UUID_HEX_CHARS: usize = MAX_UUID_BYTES * 2;
+
+/// One Ed25519 registration public key as lower-case hex.
+const DEPLOY_PK_HEX_CHARS: usize = 64;
+
 const RESPONSE_MANAGED: &[u8] = br#"{"managed":true}"#;
 const RESPONSE_UNMANAGED: &[u8] = br#"{"managed":false}"#;
+const RESPONSE_DEPLOY_ALLOW: &[u8] = br#"{"allow":true}"#;
+const RESPONSE_DEPLOY_DENY: &[u8] = br#"{"allow":false}"#;
 
 /// Connection path of one admission request. Mirrors `model.AccessRoute` in
 /// the Go API: the route is typed and reserved, and today's access matrix does
@@ -135,6 +151,15 @@ pub(crate) trait RegistrationPolicy: Send + Sync {
         token: Option<&str>,
         switch_code: Option<&str>,
     ) -> Option<bool>;
+
+    /// Decide whether a genuinely new registration of `id` may be created.
+    /// `uuid_hex` is the canonical lower-case hex UUID or `-` when empty;
+    /// `pk_hex` is the registration public key as lower-case hex.
+    ///
+    /// `Some(true)` is a confirmed allow. `Some(false)` is a confirmed deny and
+    /// `None` is undetermined (channel unavailable, timeout, `ERROR`,
+    /// malformed answer); both refuse the registration.
+    async fn deploy_policy(&self, id: &str, uuid_hex: &str, pk_hex: &str) -> Option<bool>;
 }
 
 /// Whether a registration mutation is allowed by `policy`.
@@ -231,6 +256,28 @@ impl TcpRegistrationPolicy {
         ))
     }
 
+    /// Build the exact deployment request line, or `None` when the arguments
+    /// cannot be represented by the API grammar (then the policy is
+    /// undetermined and the registration is refused). Every token is
+    /// validated before it is concatenated: the id uses the peer-id grammar,
+    /// the UUID is `-` or an even number of lower-case hex characters and the
+    /// public key is exactly 64 lower-case hex characters.
+    fn deploy_request(id: &str, uuid_hex: &str, pk_hex: &str) -> Option<String> {
+        crate::command_line::parse_peer_id(id).ok()?;
+        if uuid_hex != "-"
+            && (uuid_hex.is_empty()
+                || uuid_hex.len() > MAX_DEPLOY_UUID_HEX_CHARS
+                || uuid_hex.len() % 2 != 0
+                || !is_lower_hex(uuid_hex))
+        {
+            return None;
+        }
+        if pk_hex.len() != DEPLOY_PK_HEX_CHARS || !is_lower_hex(pk_hex) {
+            return None;
+        }
+        Some(format!("deploy-policy {} {} {}\n", id, uuid_hex, pk_hex))
+    }
+
     /// One bounded exchange with the API listener. Returns the raw answer on
     /// a complete read, `None` on any connection, write, read or timeout
     /// failure. Values are never logged.
@@ -291,6 +338,14 @@ fn valid_switch_code(code: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
 }
 
+/// Whether `value` is only lower-case hexadecimal digits. An empty value is
+/// vacuously accepted; callers check the length first.
+fn is_lower_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
 /// One admission answer. The reason code is an unknown field and is ignored;
 /// a missing or non-boolean `allow` is malformed. Only a parsed `true` is an
 /// allow.
@@ -303,6 +358,17 @@ fn admission_answer(response: &[u8]) -> Option<bool> {
     serde_json::from_slice::<AdmissionAnswer>(response)
         .ok()
         .map(|answer| answer.allow)
+}
+
+/// One deployment answer. The wire contract is exact: only the two literal
+/// answers are accepted, so `ERROR`, whitespace variants, extra fields or any
+/// other body leave the policy undetermined.
+fn deploy_answer(response: &[u8]) -> Option<bool> {
+    match response {
+        RESPONSE_DEPLOY_ALLOW => Some(true),
+        RESPONSE_DEPLOY_DENY => Some(false),
+        _ => None,
+    }
 }
 
 #[async_trait]
@@ -365,6 +431,31 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
             }
         }
     }
+
+    async fn deploy_policy(&self, id: &str, uuid_hex: &str, pk_hex: &str) -> Option<bool> {
+        let request = Self::deploy_request(id, uuid_hex, pk_hex)?;
+        // Same saturation rule as the other policy queries: a deployment
+        // decision never waits for a slot.
+        let _permit = match self.permits.try_acquire() {
+            Ok(permit) => permit,
+            Err(_) => {
+                log::debug!("deploy-policy query saturated");
+                return None;
+            }
+        };
+        let exchange_timeout = self.exchange_timeout.min(DEPLOY_EXCHANGE_TIMEOUT);
+        let Some(response) = self.exchange_with_timeout(&request, exchange_timeout).await else {
+            log::debug!("deploy-policy query failed");
+            return None;
+        };
+        match deploy_answer(&response) {
+            Some(allow) => Some(allow),
+            None => {
+                log::debug!("deploy-policy answer rejected");
+                None
+            }
+        }
+    }
 }
 
 /// Resolve the configured internal port. An absent, empty, zero or unparsable
@@ -418,10 +509,17 @@ pub(crate) mod test_support {
         pub(crate) switch_code: Option<String>,
     }
 
-    /// Scriptable policy double shared by the registration and admission
-    /// tests. Records how often and with what it was consulted so tests can
-    /// prove skipped or misaddressed queries.
-    #[derive(Default)]
+    /// One recorded deployment query, in call order.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) struct DeployCall {
+        pub(crate) id: String,
+        pub(crate) uuid_hex: String,
+        pub(crate) pk_hex: String,
+    }
+
+    /// Scriptable policy double shared by the registration, admission and
+    /// deployment tests. Records how often and with what it was consulted so
+    /// tests can prove skipped or misaddressed queries.
     pub(crate) struct FakePolicy {
         answer: AtomicU8,
         /// One answer per call, consumed before the constant `answer`.
@@ -431,6 +529,29 @@ pub(crate) mod test_support {
         /// One answer per call, consumed before `admission_answer`.
         admission_script: Mutex<VecDeque<u8>>,
         admission_calls: Mutex<Vec<AdmissionCall>>,
+        deploy_answer: AtomicU8,
+        /// One answer per call, consumed before `deploy_answer`.
+        deploy_script: Mutex<VecDeque<u8>>,
+        deploy_calls: Mutex<Vec<DeployCall>>,
+    }
+
+    impl Default for FakePolicy {
+        fn default() -> Self {
+            Self {
+                answer: AtomicU8::new(UNAVAILABLE),
+                script: Mutex::new(VecDeque::new()),
+                calls: AtomicUsize::new(0),
+                admission_answer: AtomicU8::new(UNAVAILABLE),
+                admission_script: Mutex::new(VecDeque::new()),
+                admission_calls: Mutex::new(Vec::new()),
+                // A deployment is allowed unless a test scripts another
+                // answer: the tests that do not exercise the deployment gate
+                // still create registrations.
+                deploy_answer: AtomicU8::new(answer_byte(Some(true))),
+                deploy_script: Mutex::new(VecDeque::new()),
+                deploy_calls: Mutex::new(Vec::new()),
+            }
+        }
     }
 
     impl FakePolicy {
@@ -486,6 +607,26 @@ pub(crate) mod test_support {
         pub(crate) fn admission_calls(&self) -> Vec<AdmissionCall> {
             self.admission_calls.lock().unwrap().clone()
         }
+
+        /// Set the constant deployment answer and drop any queued script.
+        pub(crate) fn set_deploy(&self, answer: Option<bool>) {
+            self.deploy_answer
+                .store(answer_byte(answer), Ordering::SeqCst);
+            self.deploy_script.lock().unwrap().clear();
+        }
+
+        /// Queue one deployment answer per call, consumed before the constant
+        /// deployment answer.
+        pub(crate) fn script_deploy(&self, answers: &[Option<bool>]) {
+            let mut script = self.deploy_script.lock().unwrap();
+            script.clear();
+            script.extend(answers.iter().map(|answer| answer_byte(*answer)));
+        }
+
+        /// Every deployment query received, in call order.
+        pub(crate) fn deploy_calls(&self) -> Vec<DeployCall> {
+            self.deploy_calls.lock().unwrap().clone()
+        }
     }
 
     #[async_trait]
@@ -522,6 +663,21 @@ pub(crate) mod test_support {
                 .unwrap()
                 .pop_front()
                 .unwrap_or_else(|| self.admission_answer.load(Ordering::SeqCst));
+            byte_answer(value)
+        }
+
+        async fn deploy_policy(&self, id: &str, uuid_hex: &str, pk_hex: &str) -> Option<bool> {
+            self.deploy_calls.lock().unwrap().push(DeployCall {
+                id: id.to_owned(),
+                uuid_hex: uuid_hex.to_owned(),
+                pk_hex: pk_hex.to_owned(),
+            });
+            let value = self
+                .deploy_script
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| self.deploy_answer.load(Ordering::SeqCst));
             byte_answer(value)
         }
     }
@@ -566,6 +722,11 @@ pub(crate) mod test_support {
             _switch_code: Option<&str>,
         ) -> Option<bool> {
             None
+        }
+
+        // Deployment is not modeled: a new registration is admitted.
+        async fn deploy_policy(&self, _id: &str, _uuid_hex: &str, _pk_hex: &str) -> Option<bool> {
+            Some(true)
         }
     }
 }
@@ -946,6 +1107,127 @@ mod tests {
             policy.permits.try_acquire().is_ok(),
             "permit was not released"
         );
+    }
+
+    async fn deploy_query(port: u16, id: &str, uuid_hex: &str, pk_hex: &str) -> Option<bool> {
+        TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(500))
+            .deploy_policy(id, uuid_hex, pk_hex)
+            .await
+    }
+
+    #[tokio::test]
+    async fn sends_the_exact_deploy_request_line_and_accepts_the_exact_answers() {
+        let pk = "cd".repeat(32);
+        // Canonical UUID hex, and "-" for the empty UUID.
+        for uuid_hex in ["01fe", "-"] {
+            let expected = format!("deploy-policy 123456789 {uuid_hex} {pk}\n").into_bytes();
+            let (port, server) = serve_once(expected, Some(RESPONSE_DEPLOY_ALLOW)).await;
+            assert_eq!(
+                deploy_query(port, "123456789", uuid_hex, &pk).await,
+                Some(true)
+            );
+            server.await.unwrap();
+        }
+        // The full peer-id character set is passed through verbatim.
+        let expected = format!("deploy-policy A.b_c-9 - {pk}\n").into_bytes();
+        let (port, server) = serve_once(expected, Some(RESPONSE_DEPLOY_DENY)).await;
+        assert_eq!(deploy_query(port, "A.b_c-9", "-", &pk).await, Some(false));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn undetermined_deploy_answers_map_to_none() {
+        let pk = "cd".repeat(32);
+        for response in [
+            b"ERROR".as_slice(),
+            b"".as_slice(),
+            br#"{"allow":true }"#.as_slice(),
+            br#"{"allow":true}
+"#
+            .as_slice(),
+            br#"{"allow":"true"}"#.as_slice(),
+            br#"{"allow":false,"reason":"x"}"#.as_slice(),
+        ] {
+            let expected = format!("deploy-policy 123456789 - {pk}\n").into_bytes();
+            let (port, server) = serve_once(expected, Some(response)).await;
+            let got = deploy_query(port, "123456789", "-", &pk).await;
+            server.await.unwrap();
+            assert_eq!(got, None, "{response:?}");
+        }
+    }
+
+    #[test]
+    fn unrepresentable_deploy_arguments_are_not_queried() {
+        let pk = "cd".repeat(32);
+        assert!(TcpRegistrationPolicy::deploy_request("123456789", "-", &pk).is_some());
+        let long_id = "a".repeat(crate::command_line::MAX_PEER_ID_BYTES + 1);
+        for id in ["", "peer/1", "a b", long_id.as_str()] {
+            assert!(
+                TcpRegistrationPolicy::deploy_request(id, "-", &pk).is_none(),
+                "{id:?}"
+            );
+        }
+        let long_uuid = "ab".repeat(MAX_UUID_BYTES + 1);
+        for uuid in ["", "abc", "ABC", "abzz", long_uuid.as_str()] {
+            assert!(
+                TcpRegistrationPolicy::deploy_request("123456789", uuid, &pk).is_none(),
+                "{uuid:?}"
+            );
+        }
+        // The full 16-byte UUID, 128 lower-case hex characters, is the
+        // accepted boundary.
+        assert!(TcpRegistrationPolicy::deploy_request(
+            "123456789",
+            &"ab".repeat(MAX_UUID_BYTES),
+            &pk
+        )
+        .is_some());
+        let upper_pk = "CD".repeat(32);
+        for pk in ["", "cd", upper_pk.as_str()] {
+            assert!(
+                TcpRegistrationPolicy::deploy_request("123456789", "-", pk).is_none(),
+                "{pk:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn saturated_deploy_queries_fail_closed_without_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let policy = TcpRegistrationPolicy {
+            port,
+            exchange_timeout: Duration::from_millis(500),
+            permits: Arc::new(Semaphore::new(0)),
+        };
+        assert_eq!(
+            policy
+                .deploy_policy("123456789", "-", &"cd".repeat(32))
+                .await,
+            None
+        );
+        assert!(timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_silent_deploy_server_times_out_to_none() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            drop(stream);
+        });
+        let policy = TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(50));
+        assert_eq!(
+            policy
+                .deploy_policy("123456789", "-", &"cd".repeat(32))
+                .await,
+            None
+        );
+        server.abort();
     }
 
     #[test]
