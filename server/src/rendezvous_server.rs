@@ -2131,6 +2131,7 @@ impl RendezvousServer {
         ws: bool,
     ) -> ResultType<()> {
         let mut sink;
+        let connection_sink;
         if ws {
             use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
             let callback = |req: &Request, response: Response| {
@@ -2156,6 +2157,7 @@ impl RendezvousServer {
                 sink: a,
                 encrypt: None,
             }))));
+            connection_sink = sink.as_ref().map(Arc::downgrade);
             while let Ok(Some(Ok(msg))) = timeout(30_000, b.next()).await {
                 if let tungstenite::Message::Binary(bytes) = msg {
                     if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
@@ -2169,6 +2171,7 @@ impl RendezvousServer {
                 sink: a,
                 encrypt: None,
             }))));
+            connection_sink = sink.as_ref().map(Arc::downgrade);
             // Avoid key exchange if answering on nat helper port
             if !key.is_empty() {
                 self.key_exchange_phase1(addr, &mut sink).await?;
@@ -2192,23 +2195,27 @@ impl RendezvousServer {
             }
         }
         let addr_key = try_into_v4(addr);
-        if let Some(local_sink) = sink.as_ref() {
+        if let Some(connection_sink) = connection_sink.as_ref() {
             // A reconnect may already have reused this address. Remove only entries
-            // still owned by this connection; never tear down a newer session's sink.
+            // still owned by this connection; the weak reference must not keep a
+            // one-shot legacy sink alive after its response has been sent.
             let mut tcp_punch = self.tcp_punch.lock().await;
-            let tcp_owned = tcp_punch
-                .get(&addr_key)
-                .is_some_and(|current| Arc::ptr_eq(current, local_sink));
+            let tcp_owned = tcp_punch.get(&addr_key).is_some_and(|current| {
+                connection_sink
+                    .upgrade()
+                    .is_some_and(|owned| Arc::ptr_eq(&owned, current))
+            });
             if tcp_owned {
                 tcp_punch.remove(&addr_key);
             }
             drop(tcp_punch);
 
             let mut ws_map = self.ws_map.lock().await;
-            if ws_map
-                .get(&addr_key)
-                .is_some_and(|current| Arc::ptr_eq(current, local_sink))
-            {
+            if ws_map.get(&addr_key).is_some_and(|current| {
+                connection_sink
+                    .upgrade()
+                    .is_some_and(|owned| Arc::ptr_eq(&owned, current))
+            }) {
                 ws_map.remove(&addr_key);
             }
             drop(ws_map);
