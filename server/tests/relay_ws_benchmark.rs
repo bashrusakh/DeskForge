@@ -31,11 +31,16 @@ struct Peer {
     rx: Rx,
 }
 
-async fn connect(port: u16, ws: bool, request: &RendezvousMessage) -> Peer {
-    let addr = ("127.0.0.1", if ws { port + 2 } else { port });
+async fn connect(host: &str, port: u16, ws: bool, request: &RendezvousMessage) -> Peer {
+    let addr = (host, if ws { port + 2 } else { port });
+    let socket = TcpStream::connect(addr).await.unwrap();
+    socket.set_nodelay(true).unwrap();
+    let local = socket.local_addr().unwrap();
+    assert!(
+        !local.ip().is_loopback(),
+        "HBBR treats loopback TCP connections as management commands"
+    );
     if ws {
-        let socket = TcpStream::connect(addr).await.unwrap();
-        socket.set_nodelay(true).unwrap();
         let (mut client, _) = client_async("ws://localhost/", socket).await.unwrap();
         client
             .send(Message::Binary(request.write_to_bytes().unwrap().into()))
@@ -55,9 +60,7 @@ async fn connect(port: u16, ws: bool, request: &RendezvousMessage) -> Peer {
             })),
         }
     } else {
-        let mut client = FramedStream::new(format!("127.0.0.1:{port}"), None, 5000)
-            .await
-            .unwrap();
+        let mut client = FramedStream::from(socket, local);
         client.send(request).await.unwrap();
         let (sink, stream) = client.0.split();
         Peer {
@@ -77,14 +80,14 @@ async fn exchange(from: &mut Peer, to: &mut Peer, payload: &Bytes) {
     result.unwrap();
 }
 
-async fn pair(port: u16, mixed: bool) -> (Peer, Peer) {
+async fn pair(host: &str, port: u16, mixed: bool) -> (Peer, Peer) {
     let mut request = RendezvousMessage::new();
     request.set_request_relay(RequestRelay {
         uuid: uuid::Uuid::new_v4().to_string(),
         ..Default::default()
     });
-    let mut a = connect(port, !mixed, &request).await;
-    let mut b = connect(port, true, &request).await;
+    let mut a = connect(host, port, !mixed, &request).await;
+    let mut b = connect(host, port, true, &request).await;
     // Confirm pairing and touch both read buffers before taking the idle/active baseline.
     let warmup = Bytes::from(vec![0x42; 4096]);
     exchange(&mut a, &mut b, &warmup).await;
@@ -213,7 +216,12 @@ async fn workload(a: &mut Peer, b: &mut Peer, kind: &str) -> Sample {
 // Linux process accounting for the separate, uninstrumented HBBR binary.
 fn process_stats(pid: u32) -> (u64, u64, u64) {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-    let fields: Vec<_> = stat.rsplit_once(')').unwrap().1.split_whitespace().collect();
+    let fields: Vec<_> = stat
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .collect();
     let cpu_ticks = fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap();
     let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     let kib = |key: &str| {
@@ -252,6 +260,7 @@ fn percentile_us(sorted: &[u64], p: usize) -> Option<f64> {
 #[ignore = "requires an external HBBR experiment process"]
 async fn measure_relay() {
     timeout(Duration::from_secs(90), async {
+        let host = env::var("DF_BENCH_HOST").unwrap();
         let port = env::var("DF_BENCH_PORT").unwrap().parse::<u16>().unwrap();
         let pid = env::var("DF_BENCH_PID").unwrap().parse::<u32>().unwrap();
         let topology = env::var("DF_BENCH_TOPOLOGY").unwrap();
@@ -261,7 +270,7 @@ async fn measure_relay() {
         let empty = process_stats(pid);
         let mut pairs = Vec::with_capacity(count);
         for _ in 0..count {
-            pairs.push(pair(port, topology == "mixed").await);
+            pairs.push(pair(&host, port, topology == "mixed").await);
         }
         let before = process_stats(pid);
         let start = Instant::now();
@@ -287,6 +296,13 @@ async fn measure_relay() {
         let after = process_stats(pid);
         // Keep all sockets alive until the server metrics have been read.
         assert_eq!(pairs.len(), count);
+        if kind == "idle" {
+            let probe = Bytes::from_static(b"still connected");
+            for (a, b) in &mut pairs {
+                exchange(a, b, &probe).await;
+                exchange(b, a, &probe).await;
+            }
+        }
         let bytes: usize = samples.iter().map(|sample| sample.bytes).sum();
         let bulk_send_us = samples.iter().map(|sample| sample.bulk_send_us).max();
         let mut latencies: Vec<_> = samples

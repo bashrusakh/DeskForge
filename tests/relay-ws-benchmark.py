@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import ipaddress
 import os
 from pathlib import Path
 import random
@@ -20,6 +21,23 @@ def run(args, cwd, **kwargs):
     return subprocess.run(args, cwd=cwd, check=True, text=True, **kwargs)
 
 
+def local_relay_host():
+    # A connection to an address owned by this host stays local, but HBBR
+    # recognizes only literal loopback source addresses as the management plane.
+    interfaces = json.loads(run(
+        ["ip", "-j", "-4", "address", "show", "scope", "global"],
+        Path.cwd(), stdout=subprocess.PIPE,
+    ).stdout)
+    for interface in interfaces:
+        if "UP" not in interface.get("flags", []):
+            continue
+        for address in interface.get("addr_info", []):
+            host = address["local"]
+            if not ipaddress.ip_address(host).is_loopback:
+                return host
+    raise RuntimeError("benchmark requires a local non-loopback IPv4 address")
+
+
 def free_port():
     for _ in range(100):
         with socket.socket() as first, socket.socket() as second:
@@ -35,14 +53,14 @@ def free_port():
     raise RuntimeError("no adjacent relay ports available")
 
 
-def wait_ready(server, port):
+def wait_ready(server, host, port):
     deadline = time.monotonic() + 10
     for target in (port, port + 2):
         while True:
             if server.poll() is not None:
                 raise RuntimeError("HBBR exited during startup")
             try:
-                with socket.create_connection(("127.0.0.1", target), timeout=0.2):
+                with socket.create_connection((host, target), timeout=0.2):
                     break
             except OSError:
                 if time.monotonic() >= deadline:
@@ -86,22 +104,24 @@ def build_variants(worktree, scratch, sizes):
     return binaries, Path(executables[0])
 
 
-def measure(binary, client, topology, workload, scratch):
+def measure(binary, client, topology, workload, scratch, host):
     port = free_port()
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         cwd = Path(directory)
         # Keep the existing limiter active but above loopback capacity for every variant.
-        env = dict(os.environ, RUST_LOG="error", SINGLE_BANDWIDTH="100000",
+        env = dict(os.environ, RUST_LOG="info", SINGLE_BANDWIDTH="100000",
                    TOTAL_BANDWIDTH="100000", MAX_RELAY_CONNECTIONS="4096")
         with (cwd / "server.log").open("w+") as log:
             server = subprocess.Popen(
                 [str(binary), "--port", str(port), "--key", ""],
                 cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
             )
+            succeeded = False
             try:
-                wait_ready(server, port)
+                wait_ready(server, host, port)
                 client_env = dict(
-                    os.environ, DF_BENCH_PORT=str(port), DF_BENCH_PID=str(server.pid),
+                    os.environ, DF_BENCH_HOST=host, DF_BENCH_PORT=str(port),
+                    DF_BENCH_PID=str(server.pid),
                     DF_BENCH_TOPOLOGY=topology, DF_BENCH_WORKLOAD=workload,
                 )
                 result = run(
@@ -113,7 +133,9 @@ def measure(binary, client, topology, workload, scratch):
                          for line in result.stdout.splitlines() if "BENCH_RESULT " in line]
                 if len(lines) != 1:
                     raise RuntimeError(f"missing/duplicate measurement:\n{result.stdout}")
-                return json.loads(lines[0])
+                metrics = json.loads(lines[0])
+                succeeded = True
+                return metrics
             except subprocess.CalledProcessError as error:
                 print(error.stdout, flush=True)
                 raise
@@ -126,7 +148,7 @@ def measure(binary, client, topology, workload, scratch):
                     server.wait()
                 log.seek(0)
                 output = log.read()
-                if output:
+                if output and not succeeded:
                     print(output, flush=True)
 
 
@@ -144,6 +166,7 @@ def main():
     args.output = args.output.resolve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     rng = random.Random(497)
+    host = local_relay_host()
     with tempfile.TemporaryDirectory(prefix="deskforge-ws-bench-") as directory:
         scratch = Path(directory)
         worktree = scratch / "worktree"
@@ -164,6 +187,7 @@ def main():
                                        if line.startswith("model name")), None),
                     "sizes_kib": args.sizes, "repetitions": args.repetitions,
                     "single_total_mibits_s": 100000, "write_kib": 64,
+                    "address_mode": "local non-loopback IPv4",
                     "latency": {"interactive": "RTT", "slow": "reverse one-way",
                                 "slow_ws_to_tcp": "reverse one-way"},
                 })
@@ -176,7 +200,9 @@ def main():
                         order = list(args.sizes)
                         rng.shuffle(order)
                         for size in order:
-                            metrics = measure(binaries[size], client, topology, workload, scratch)
+                            print(f"CASE repetition={repetition + 1} topology={topology} "
+                                  f"workload={workload} read_kib={size}", flush=True)
+                            metrics = measure(binaries[size], client, topology, workload, scratch, host)
                             metrics.update(kind="sample", repetition=repetition + 1,
                                            topology=topology, workload=workload, read_kib=size)
                             record(metrics)
