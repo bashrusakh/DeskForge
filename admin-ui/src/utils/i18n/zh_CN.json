@@ -1,4 +1,37 @@
 {
+  "ProductSavedValue": {
+    "One": "已保存值：{value}"
+  },
+  "ProductDesiredSource": {
+    "One": "已保存值来源：{value}"
+  },
+  "ProductActiveSource": {
+    "One": "生效值来源：{value}"
+  },
+  "CommandStaleList": {
+    "One": "刷新失败；显示上次加载的列表。"
+  },
+  "CommandListUnconfirmed": {
+    "One": "命令已发送，但无法刷新当前列表。请检查列表后再重试。"
+  },
+  "ProductFieldDetails": {
+    "One": "详情"
+  },
+  "ProductDraftField": {
+    "One": "未保存的更改"
+  },
+  "CommandConnectionPolicies": {
+    "One": "连接策略"
+  },
+  "CommandIPPolicies": {
+    "One": "IP 访问与限速"
+  },
+  "CommandEmptyList": {
+    "One": "无条目"
+  },
+  "CommandRuntimeHelp": {
+    "One": "更改将发送到运行中的服务器。重启后是否保留取决于命令和部署方式；重试未确认的操作前请检查当前状态。"
+  },
   "ProductSwaggerHelp": {
     "One": "启用后无需登录即可访问交互式 API 文档。API 请求的授权规则保持不变。"
   },
@@ -334,9 +367,6 @@
   },
   "OperationSuccess": {
     "One": "操作成功"
-  },
-  "RuntimeSettingsWarning": {
-    "One": "这些设置仅在运行时生效，服务器重启后将重置为默认值，不会持久化到磁盘。"
   },
   "PeerImportSummary": {
     "One": "CSV 记录：{total}；已导入：{ok}；已跳过：{skipped}；未确认：{failed}。"
@@ -1319,12 +1349,6 @@
   "CommandPageHelp": {
     "One": "操作 ID 和中继服务器。"
   },
-  "CommandSimpleTitle": {
-    "One": "常用操作"
-  },
-  "CommandSimpleHelp": {
-    "One": "运行时服务器设置。"
-  },
   "CommandAdvancedTitle": {
     "One": "高级命令"
   },
@@ -2077,6 +2101,24 @@
   },
   "CommandUsage": {
     "One": "使用情况"
+  },
+  "CommandUsageIp": {
+    "One": "IP"
+  },
+  "CommandUsageTime": {
+    "One": "时间"
+  },
+  "CommandUsageTotal": {
+    "One": "总计"
+  },
+  "CommandUsageHighest": {
+    "One": "最高"
+  },
+  "CommandUsageAvg": {
+    "One": "平均"
+  },
+  "CommandUsageSpeed": {
+    "One": "速度"
   },
   "CommandBlocklistHelp": {
     "One": "拒绝这些 IP 的中继连接。"

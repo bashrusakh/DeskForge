@@ -29,6 +29,14 @@ mkdir -p "$www/admin" "$www/swagger" "$www/admin/swagger"
 for entry in "$PWD"/admin-ui/dist/*; do
   ln -s "$entry" "$www/admin/"
 done
+if [[ -n "${DESKFORGE_VISUAL_BASE_DIST:-}" ]]; then
+  base_dist=$(realpath "$DESKFORGE_VISUAL_BASE_DIST")
+  test -f "$base_dist/index.html"
+  mkdir -p "$www/base/admin"
+  for entry in "$base_dist"/*; do
+    ln -s "$entry" "$www/base/admin/"
+  done
+fi
 for prefix in "$www/swagger" "$www/admin/swagger"; do
   for asset in "$PWD"/api/resources/swagger/*; do
     ln -s "$asset" "$prefix/"
@@ -69,3 +77,4 @@ fi
 
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_browser.py
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/swagger_ui_browser.py
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_server_visual.py

@@ -1,4 +1,37 @@
 {
+  "ProductSavedValue": {
+    "One": "Saved value: {value}"
+  },
+  "ProductDesiredSource": {
+    "One": "Saved source: {value}"
+  },
+  "ProductActiveSource": {
+    "One": "Active source: {value}"
+  },
+  "CommandStaleList": {
+    "One": "Refresh failed; showing the last loaded list."
+  },
+  "CommandListUnconfirmed": {
+    "One": "Command sent, but the current list could not be refreshed. Check the list before retrying."
+  },
+  "ProductFieldDetails": {
+    "One": "Details"
+  },
+  "ProductDraftField": {
+    "One": "Unsaved change"
+  },
+  "CommandConnectionPolicies": {
+    "One": "Connection policies"
+  },
+  "CommandIPPolicies": {
+    "One": "IP access and speed limits"
+  },
+  "CommandEmptyList": {
+    "One": "No entries"
+  },
+  "CommandRuntimeHelp": {
+    "One": "Changes are sent to the running server. Persistence depends on the command and deployment; inspect the current state before retrying an unconfirmed change."
+  },
   "ProductSwaggerHelp": {
     "One": "Expose interactive API documentation without login when enabled. API authorization is unchanged."
   },
@@ -331,9 +364,6 @@
   },
   "OperationSuccess": {
     "One": "Operation Success"
-  },
-  "RuntimeSettingsWarning": {
-    "One": "These settings are applied at runtime only and reset to defaults on server restart — they are not persisted to disk."
   },
   "PeerImportSummary": {
     "One": "CSV records: {total}; imported: {ok}; skipped: {skipped}; not confirmed: {failed}."
@@ -1624,12 +1654,6 @@
   "CommandPageHelp": {
     "One": "Operate ID and relay server controls."
   },
-  "CommandSimpleTitle": {
-    "One": "Common controls"
-  },
-  "CommandSimpleHelp": {
-    "One": "Available controls for runtime server settings."
-  },
   "CommandAdvancedTitle": {
     "One": "Advanced commands"
   },
@@ -2193,6 +2217,24 @@
   },
   "CommandUsage": {
     "One": "Usage"
+  },
+  "CommandUsageIp": {
+    "One": "IP"
+  },
+  "CommandUsageTime": {
+    "One": "Time"
+  },
+  "CommandUsageTotal": {
+    "One": "Total"
+  },
+  "CommandUsageHighest": {
+    "One": "Highest"
+  },
+  "CommandUsageAvg": {
+    "One": "Average"
+  },
+  "CommandUsageSpeed": {
+    "One": "Speed"
   },
   "CommandBlocklistHelp": {
     "One": "Reject relay connections from these IPs."
