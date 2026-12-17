@@ -49,7 +49,11 @@ export class CanvasFrameSink implements FrameSink {
   _height = 0;
   private generation = 0;
 
-  constructor(private readonly onPresented?: (presentation: Presentation) => void) {}
+  private readonly onPresented?: (presentation: Presentation) => void;
+
+  constructor(onPresented?: (presentation: Presentation) => void) {
+    this.onPresented = onPresented;
+  }
 
   // A capture change invalidates queued conversions, even before another
   // frame arrives. The current canvas is retained until a new frame is drawn.
@@ -121,7 +125,7 @@ export class CanvasFrameSink implements FrameSink {
     if (!this._ctx || !this._canvas || result?.generation !== this.generation) return;
     const { width, height, pixels: data } = result;
     const size = width * height * 4;
-    if (!(width > 0 && height > 0) || data.length !== size) return;
+    if (!(width > 0 && height > 0) || !data || data.length !== size) return;
     // Resize only for the frame being presented, never a later queued job.
     if (width !== this._width || height !== this._height) {
       this._width = width;

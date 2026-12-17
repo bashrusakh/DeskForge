@@ -1,0 +1,130 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+
+// Use the same TypeScript sources as Vite, resolving only its two imports.
+const coreUrl = new URL('../../api/resources/web/js/src/frame-sink.ts', import.meta.url).href
+const rootUrl = new URL('../../api/resources/web/js/src/web-root.ts', import.meta.url).href
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@core/frame-sink') return nextResolve(coreUrl, context)
+    if (specifier === './web-root' && context.parentURL === coreUrl) return nextResolve(rootUrl, context)
+    return nextResolve(specifier, context)
+  },
+})
+const { SessionFrameSink } = await import('../src/session/frame-bus.ts')
+hooks.deregister()
+
+const frame = (width, height) => ({ format: { displayWidth: width, displayHeight: height } })
+
+test('WebGL: equal-sized frames from a new generation notify only after draw', () => {
+  const previous = globalThis.YUVCanvas
+  const order = []
+  globalThis.YUVCanvas = {
+    WebGLFrameSink: { isAvailable: () => true },
+    attach: () => ({ drawFrame: () => order.push('draw') }),
+  }
+  try {
+    const sink = new SessionFrameSink()
+    sink.attach({})
+    sink.onFormat(format => order.push(format.generation))
+    sink.setGeneration(1)
+    sink.draw(frame(1920, 1080))
+    sink.draw(frame(1920, 1080))
+    sink.setGeneration(2)
+    sink.draw(frame(1920, 1080))
+    assert.deepEqual(order, ['draw', 1, 'draw', 'draw', 2])
+    sink.detach()
+  } finally {
+    if (previous === undefined) delete globalThis.YUVCanvas
+    else globalThis.YUVCanvas = previous
+  }
+})
+
+test('software path: no submission or stale worker reply can report a presented frame', () => {
+  const original = Object.fromEntries(['Worker', 'ImageData', 'document', 'window', 'YUVCanvas'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]))
+  const set = (key, value) => Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+  let worker
+  const messages = []
+  const draws = []
+  const presented = []
+  const canvas = { width: 0, height: 0, getContext: () => ({ putImageData: image => draws.push([image.width, image.height]) }) }
+  try {
+    set('document', { baseURI: 'https://desk.example/webclient/ui/' })
+    set('window', { __DESKFORGE_WEB_ROOT__: '/webclient/' })
+    set('YUVCanvas', undefined)
+    set('Worker', class {
+      constructor(url) { worker = this; assert.equal(url.searchParams.get('presentation'), '1') }
+      postMessage(message) { messages.push(message) }
+      terminate() {}
+      reply(generation, width, height, bytes = width * height * 4) {
+        this.onmessage({ data: { generation, width, height, pixels: new Uint8Array(bytes) } })
+      }
+    })
+    set('ImageData', class { constructor(pixels, width, height) { this.width = width; this.height = height } })
+    const sink = new SessionFrameSink()
+    sink.attach(canvas)
+    sink.onFormat(format => presented.push(format))
+    sink.setGeneration(1)
+    sink.draw(frame(4, 2))
+    assert.equal(messages[0].presentationGeneration, 1)
+    assert.deepEqual(presented, [])
+    assert.deepEqual(draws, [])
+    sink.setGeneration(2)
+    worker.reply(1, 4, 2)
+    assert.deepEqual(draws, [])
+    sink.draw(frame(4, 2))
+    sink.draw(frame(2, 2))
+    assert.equal(messages.at(-1).presentationGeneration, 2)
+    worker.reply(2, 4, 2, 8)
+    assert.deepEqual(presented, [])
+    // Coalescing may skip submissions; use the actual returned dimensions.
+    worker.reply(2, 2, 2)
+    assert.deepEqual(draws, [[2, 2]])
+    assert.deepEqual(presented, [{ generation: 2, width: 2, height: 2 }])
+    assert.equal(canvas.width, 2)
+    assert.equal(canvas.height, 2)
+    sink.setGeneration(3)
+    worker.reply(2, 4, 2)
+    assert.deepEqual(draws, [[2, 2]])
+    sink.detach()
+    worker.reply(3, 4, 2)
+    assert.equal(presented.length, 1)
+  } finally {
+    for (const [key, descriptor] of Object.entries(original)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete globalThis[key]
+    }
+  }
+})
+
+test('YUV worker echoes the actual coalesced generation and preserves legacy reply', () => {
+  const code = readFileSync(new URL('../../api/resources/web/yuv.js', import.meta.url), 'utf8')
+  let receive
+  const outputs = []
+  const timers = []
+  const context = {
+    self: { addEventListener: (_, fn) => { receive = fn }, postMessage: value => outputs.push(value) },
+    fetch: () => new Promise(() => {}),
+    setTimeout: fn => timers.push(fn),
+    console: { log() {}, warn() {} },
+  }
+  runInNewContext(code, context)
+  // Mock only WASM conversion, preserving the actual worker's coalescing
+  // and message-handling code.
+  context.I420ToARGB = input => new Uint8Array(input.format.displayWidth * input.format.displayHeight * 4)
+  receive({ data: { ...frame(4, 2), presentationGeneration: 1 } })
+  receive({ data: { ...frame(2, 2), presentationGeneration: 2 } })
+  timers.shift()()
+  assert.equal(outputs.length, 1)
+  assert.equal(outputs[0].generation, 2)
+  assert.equal(outputs[0].width, 2)
+  assert.equal(outputs[0].height, 2)
+  assert.equal(outputs[0].pixels.length, 16)
+  receive({ data: frame(4, 2) })
+  timers.shift()()
+  assert.equal(outputs[1].length, 32)
+  assert.equal(outputs[1].generation, undefined)
+})

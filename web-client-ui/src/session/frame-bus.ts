@@ -11,9 +11,8 @@ export class SessionFrameSink implements FrameSink {
   private height = 0
   private generation = -1
   private presentedGeneration = -1
-  private confirmed = false
   private sink = new CanvasFrameSink((format) => {
-    if (!this.confirmed || format.generation !== this.generation) return
+    if (format.generation !== this.generation) return
     if (format.width === this.width && format.height === this.height &&
         format.generation === this.presentedGeneration) return
     this.width = format.width
@@ -26,18 +25,17 @@ export class SessionFrameSink implements FrameSink {
     this.sink.attach(canvas)
   }
 
-  setCapture(generation: number, confirmed: boolean): void {
+  setGeneration(generation: number): void {
     this.generation = generation
-    this.confirmed = confirmed
     this.sink.setGeneration(generation)
   }
 
   draw(frame: YuvFrame): void {
-    if (this.confirmed) this.sink.draw(frame)
+    // View-only playback remains available even when input is suspended.
+    this.sink.draw(frame)
   }
 
   detach(): void {
-    this.confirmed = false
     this.sink.detach()
     this.width = 0
     this.height = 0

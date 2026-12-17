@@ -96,8 +96,7 @@ function onFocus(): void {
 
 function onBlur(): void {
   focused.value = false
-  releaseForwarded()
-  pointer.cancel()
+  releaseInput()
 }
 
 function captureKeyboard(): void {
@@ -113,8 +112,7 @@ function releaseKeyboard(): void {
   released.value = true
   focused.value = false
   rootEl.value?.blur()
-  releaseForwarded()
-  pointer.cancel()
+  releaseInput()
 }
 
 // In actual-size mode, let the browser scroll natively using touch, wheel
@@ -134,13 +132,14 @@ watch(() => store.displayMode, (mode) => {
   if (mode === 'fit') panMode.value = false
 })
 
-function onCompositionStart(): void {
-  composing.value = true
+function onCompositionStart(e: CompositionEvent): void {
+  composing.value = canCapture(e)
 }
 
 function onCompositionEnd(e: CompositionEvent): void {
+  const started = composing.value
   composing.value = false
-  const text = compositionInput(e.data, canCapture(e))
+  const text = compositionInput(e.data, started && canCapture(e))
   if (text) remoteSession.inputString(text)
 }
 
@@ -215,8 +214,9 @@ function onPointerMove(e: PointerEvent): void {
   if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
-  store.recordLocalCursorPosition(pos)
-  pointer.move(e.pointerId, e.buttons, pos, modifiersFrom(e))
+  if (pointer.move(e.pointerId, e.buttons, pos, modifiersFrom(e))) {
+    store.recordLocalCursorPosition(pos)
+  }
 }
 
 function onWheel(e: WheelEvent): void {
@@ -287,14 +287,14 @@ onBeforeUnmount(() => {
     </p>
     <p v-else-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
     <button
-      v-else-if="!focused && !store.msgbox"
+      v-else-if="!focused && store.canSendDesktopInput && !store.msgbox"
       type="button"
       class="session-shell__hint"
       @click="captureKeyboard"
     >
       {{ t('ClickToCaptureKeyboard') }}
     </button>
-    <p v-else-if="!panMode && focused && !store.msgbox" class="session-shell__escape-hint">
+    <p v-else-if="!panMode && focused && store.canSendDesktopInput && !store.msgbox" class="session-shell__escape-hint">
       {{ t('EscapeReleasesKeyboard') }}
     </p>
     <QualityMonitor v-if="store.showQualityMonitor" />

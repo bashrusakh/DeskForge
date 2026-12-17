@@ -377,3 +377,67 @@ test('local display preference survives reconnect and store recreation without w
     else delete globalThis.localStorage
   }
 })
+
+test('input waits for the presented generation, even for equal-sized monitors', () => {
+  const { store, sink } = setup()
+  const info = peerInfo()
+  const second = { ...info.displays[0], x: 1920, name: 'Secondary' }
+  store.beginConnect('1')
+  sink.emit({ name: 'peer_info', payload: { ...info, displays: [...info.displays, second] } })
+  const first = store.captureGeneration
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(first)
+  assert.equal(store.canSendDesktopInput, true)
+  // Repeated topology reports are routine and must not interrupt input.
+  sink.emit({ name: 'displays_changed', payload: [...info.displays, second] })
+  assert.equal(store.captureGeneration, first)
+  assert.equal(store.canSendDesktopInput, true)
+  sink.emit({ name: 'switch_display', payload: { display: 1, ...second } })
+  const switched = store.captureGeneration
+  assert.notEqual(switched, first)
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(first)
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(switched)
+  assert.equal(store.canSendDesktopInput, true)
+  sink.emit({ name: 'permission', payload: { keyboard: false } })
+  assert.equal(store.captureReady, true)
+  assert.equal(store.canSendDesktopInput, false)
+  sink.emit({ name: 'permission', payload: { keyboard: true } })
+  assert.equal(store.canSendDesktopInput, true)
+  store.beginConnect('1')
+  store.markCapturePresented(switched)
+  assert.equal(store.canSendDesktopInput, false)
+  sink.emit({ name: 'peer_info', payload: info })
+  store.markCapturePresented(switched)
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(store.captureGeneration)
+  assert.equal(store.canSendDesktopInput, true)
+})
+
+test('topology changes pause input until a confirmed stream boundary and presented frame', () => {
+  const { store, sink } = setup()
+  const info = peerInfo()
+  store.beginConnect('1')
+  sink.emit({ name: 'peer_info', payload: info })
+  store.markCapturePresented(store.captureGeneration)
+  const moved = { ...info.displays[0], x: -1920 }
+  sink.emit({ name: 'displays_changed', payload: [moved] })
+  assert.equal(store.captureConfirmed, false)
+  store.markCapturePresented(store.captureGeneration)
+  assert.equal(store.canSendDesktopInput, false)
+  sink.emit({ name: 'switch_display', payload: { display: 0, ...moved } })
+  assert.equal(store.captureConfirmed, true)
+  assert.equal(store.canSendDesktopInput, false)
+  store.markCapturePresented(store.captureGeneration)
+  assert.equal(store.canSendDesktopInput, true)
+  // A later matching topology snapshot must not re-invalidate this stream.
+  sink.emit({ name: 'displays_changed', payload: [moved] })
+  assert.equal(store.canSendDesktopInput, true)
+  sink.emit({ name: 'displays_changed', payload: [] })
+  assert.equal(store.captureConfirmed, false)
+  assert.equal(store.canSendDesktopInput, false)
+  assert.equal(store.currentDisplay, -1)
+  store.closeSession()
+  assert.equal(store.captureReady, false)
+})

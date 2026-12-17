@@ -97,9 +97,9 @@ function measureDpr(): void {
 // Synchronous invalidation discards queued software conversion replies
 // before they can mark a different capture ready.
 function updateCapture(): void {
-  sessionFrameSink.setCapture(store.captureGeneration, store.captureConfirmed)
+  sessionFrameSink.setGeneration(store.captureGeneration)
 }
-watch(() => [store.captureGeneration, store.captureConfirmed], updateCapture, { flush: 'sync' })
+watch(() => store.captureGeneration, updateCapture, { flush: 'sync' })
 
 onMounted(() => {
   if (remoteCanvas.value) sessionFrameSink.attach(remoteCanvas.value)

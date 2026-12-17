@@ -53,8 +53,9 @@ which may change when the requested mode is applied.
 
 Input is paused when the active capture changes, and resumes only after a
 frame of the confirmed capture generation is presented with its new layout.
-A topology update is not a video-stream confirmation. If the peer does not
-confirm the new target, select a display or reconnect. Previously forwarded
+A topology update is not a video-stream confirmation. Playback continues
+while desktop input is suspended. If the peer does not confirm the new target,
+select a display or reconnect. Previously forwarded
 buttons and keys are released on capture invalidation, cancellation and
 focus loss. The software YUV worker tags its actual coalesced output with
 the generation and frame size; late conversions cannot reopen input or

@@ -125,7 +125,11 @@ const noModifiers = { alt: false, ctrl: false, shift: false, command: false }
 export class ForwardedPointer {
   private held = new Map<number, { buttons: number; position: Point }>()
 
-  constructor(private readonly send: SendMouse) {}
+  private readonly send: SendMouse
+
+  constructor(send: SendMouse) {
+    this.send = send
+  }
 
   down(id: number, button: number, position: Point, mods: MouseModifiers): void {
     const bit = buttonToButtons(button)
@@ -137,14 +141,15 @@ export class ForwardedPointer {
     this.held.set(id, { buttons, position })
   }
 
-  move(id: number, buttons: number, position: Point, mods: MouseModifiers): void {
+  move(id: number, buttons: number, position: Point, mods: MouseModifiers): boolean {
     const held = this.held.get(id)
     // Never resume a cancelled drag merely because a physical button is
     // still held when the new target becomes ready.
-    if (buttons && !held) return
+    if (buttons && !held) return false
     if (held) held.position = position
     this.send(pointerMask('move', buttons & (held?.buttons ?? 0)), position.x, position.y, mods)
     if (held) this.releaseBits(id, held.buttons & ~buttons, mods)
+    return true
   }
 
   up(id: number, button: number, buttons: number, mods: MouseModifiers): void {

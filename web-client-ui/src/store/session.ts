@@ -159,7 +159,7 @@ export const useSessionStore = defineStore('session', {
       }
       return reportedResolution({ width: state.remoteWidth, height: state.remoteHeight }, state.peerInfo?.platform, display?.scale)
     },
-    canChangeResolution: (state): boolean => state.phase === 'session' && state.permissions.keyboard &&
+    canChangeResolution: (state): boolean => state.phase === 'session' && state.captureConfirmed && state.permissions.keyboard &&
       !!state.displays[state.currentDisplay] && supportsDisplayResolution(state.peerInfo?.version) &&
       state.resolutionModes.length > 0,
     activeDisplay(state) {
