@@ -8,11 +8,11 @@ import (
 )
 
 type WebClientPeerPayload struct {
-	ViewStyle string                   `json:"view-style"`
-	Tm        int64                    `json:"tm"`
-	Info      WebClientPeerInfoPayload `json:"info"`
-	Tmppwd    string                   `json:"tmppwd"`
-	DevicePassword string              `json:"device_password,omitempty"`
+	ViewStyle       string                   `json:"view-style"`
+	Tm              int64                    `json:"tm"`
+	Info            WebClientPeerInfoPayload `json:"info"`
+	Tmppwd          string                   `json:"tmppwd"`
+	DevicePassword  string                   `json:"device_password,omitempty"`
 }
 
 type WebClientPeerInfoPayload struct {

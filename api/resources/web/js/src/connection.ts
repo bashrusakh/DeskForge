@@ -137,7 +137,9 @@ export default class Connection {
       licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
       conn_type,
       nat_type,
-      token: this.guest ? undefined : localStorage.getItem("access_token") || undefined,
+      // A share supplies a device credential, not an account authorization.
+      // Preserve the existing account token for servers requiring login.
+      token: localStorage.getItem("access_token") || undefined,
     });
     ws.sendRendezvous({ punch_hole_request });
     const msg = (await ws.next()) as rendezvous.RendezvousMessage;

@@ -14,13 +14,13 @@ const (
 
 type ShareRecord struct {
 	IdModel
-	UserId       uint   `json:"user_id" gorm:"default:0;not null;index"`
-	PeerId       string `json:"peer_id" gorm:"default:'';not null;index"`
-	ShareToken   string `json:"-" gorm:"default:'';not null;index"`
-	PasswordType string `json:"password_type" gorm:"default:'';not null;"`
-	Password     string `json:"-" gorm:"type:text;not null;"` // encrypted in storage
-	CredentialFormat string `json:"-" gorm:"size:16;not null;default:hash"`
-	Expire       int64  `json:"expire" gorm:"default:0;not null;"`
+	UserId            uint   `json:"user_id" gorm:"default:0;not null;index"`
+	PeerId            string `json:"peer_id" gorm:"default:'';not null;index"`
+	ShareToken        string `json:"-" gorm:"default:'';not null;index"`
+	PasswordType      string `json:"password_type" gorm:"default:'';not null;"`
+	Password          string `json:"-" gorm:"type:text;not null;"` // encrypted in storage
+	CredentialFormat  string `json:"-" gorm:"size:16;not null;default:hash"`
+	Expire            int64  `json:"expire" gorm:"default:0;not null;"`
 	TimeModel
 }
 

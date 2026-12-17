@@ -111,6 +111,8 @@ The token exchange returns `peer.device_password` only for this format, after
 token, expiry and peer checks. The browser uses the normal RustDesk salted
 SHA-256 challenge-response login, with the password held in session memory.
 Neither the guest credential nor its derived hash is saved in browser storage.
+Share links do not bypass the HBBS require-login policy; when enabled, the
+browser must already hold a valid account session for the server.
 
 An omitted format (or explicit `"hash"`) retains the legacy Base64
 precomputed credential contract: exchange returns the original `peer.tmppwd`.

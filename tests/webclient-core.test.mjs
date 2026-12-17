@@ -126,3 +126,10 @@ test('OGV loading drops and acknowledges early frames instead of using a closed 
   const video = methodBody(connection, 'handleVideoFrame(');
   assert.match(video, /if \(!this\._videoDecoder\) \{\s*this\._ogvAwaitingKey = true;\s*this\.sendVideoReceived\(\);\s*this\._requestRefresh\(\);\s*return;/);
 });
+
+// Guest sharing must not remove the account token used by HBBS require-login.
+test('guest shares retain the rendezvous account authorization contract', () => {
+  const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
+  const request = methodBody(connection, 'async _start(id: string)');
+  assert.match(request, /token: localStorage\.getItem\("access_token"\) \|\| undefined/);
+});
