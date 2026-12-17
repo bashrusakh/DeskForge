@@ -2654,7 +2654,7 @@ mod tests {
     async fn webrtc_offer_is_forwarded_and_bypasses_legacy_local_address_lookup() {
         let path = temp_db_path("webrtc-offer-forwarding");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
+        let (mut server, mut rx) = test_server(db).await;
         server
             .pm
             .db
@@ -2707,6 +2707,28 @@ mod tests {
             other => panic!("expected PunchHole with SDP offer, got {other:?}"),
         }
         assert!(server.webrtc_routes.lock().await.contains_key(session_key));
+
+        let udp_request = PunchHoleRequest {
+            id: "123456789".to_owned(),
+            webrtc_sdp_offer: offer,
+            ..Default::default()
+        };
+        let udp_initiator: SocketAddr = "198.51.100.11:30001".parse().unwrap();
+        server
+            .handle_udp_punch_hole_request(udp_initiator, udp_request, "")
+            .await
+            .unwrap();
+        let Some(Data::Msg(udp_message, udp_target)) = rx.recv().await else {
+            panic!("expected legacy UDP PunchHole forwarding");
+        };
+        assert_eq!(udp_target, peer_addr);
+        match udp_message.union {
+            Some(rendezvous_message::Union::PunchHole(punch)) => {
+                assert!(punch.webrtc_sdp_offer.is_empty());
+            }
+            other => panic!("expected PunchHole without WebRTC offer, got {other:?}"),
+        }
+        assert_eq!(server.webrtc_routes.lock().await.len(), 1);
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
