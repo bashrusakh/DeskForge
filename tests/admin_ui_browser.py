@@ -39,6 +39,15 @@ def require_focus_within(locator, message):
     require(locator.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"), message)
 
 
+def save_browser_screenshot(page, name, full_page=False):
+    raw = os.environ.get("DESKFORGE_VISUAL_OUTPUT")
+    if not raw:
+        return
+    directory = Path(raw) / "browser"
+    directory.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(directory / (name + ".png")), full_page=full_page, animations="disabled")
+
+
 def authenticated_context(browser, viewport=(1280, 900)):
     context = browser.new_context(locale="en-US", viewport={"width": viewport[0], "height": viewport[1]})
     context.set_default_timeout(20000)
@@ -55,8 +64,97 @@ def wait_pending(page, pending, message):
     require(len(pending) == 1, message)
 
 
+def wait_pending_count(page, pending, count, message):
+    for _ in range(200):
+        if len(pending) == count:
+            break
+        page.wait_for_timeout(10)
+    require(len(pending) == count, message)
+
+
+def wait_for_new_toast(page, kind, before, message):
+    page.wait_for_function(
+        "([kind, before]) => document.querySelectorAll('.el-message--' + kind).length > before",
+        arg=[kind, before],
+    )
+    require(page.locator(f".el-message--{kind}").count() > before, message)
+
+
 def require_dialog_focus(dialog, message):
     require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"), message)
+
+
+def wait_dialog_settled(dialog):
+    settled = dialog.evaluate("""async el => {
+        const overlay = el.closest('.el-overlay')
+        for (let attempt = 0; attempt < 240; attempt++) {
+            const busy = el.getAnimations({ subtree: true }).some(animation => animation.playState === 'running') ||
+                (overlay && (overlay.className.includes('dialog-fade-enter') || overlay.className.includes('dialog-fade-leave')))
+            if (!busy) {
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                const stillBusy = el.getAnimations({ subtree: true }).some(animation => animation.playState === 'running') ||
+                    (overlay && (overlay.className.includes('dialog-fade-enter') || overlay.className.includes('dialog-fade-leave')))
+                if (!stillBusy) return true
+            }
+            await new Promise(resolve => requestAnimationFrame(resolve))
+        }
+        return false
+    }""")
+    require(settled, "dialog animation did not settle")
+
+
+def active_dialog_metrics(page):
+    return page.evaluate("""() => {
+        const active = document.activeElement
+        const dialog = active.closest('.el-dialog')
+        const scroller = dialog ? dialog.closest('.el-overlay-dialog') : null
+        const rect = active.getBoundingClientRect()
+        return {
+            isClose: active.classList.contains('el-dialog__headerbtn'),
+            top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right,
+            scrollTop: scroller ? scroller.scrollTop : null,
+            scrollHeight: scroller ? scroller.scrollHeight : null,
+            clientHeight: scroller ? scroller.clientHeight : null,
+            viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
+        }
+    }""")
+
+
+def require_visible_in_viewport(metrics, width, height, label):
+    require(metrics["top"] >= 0 and metrics["bottom"] <= height and
+            metrics["left"] >= 0 and metrics["right"] <= width,
+            f"{label}: focused dialog control is outside the viewport {metrics}")
+
+
+def verify_dialog_wrap(page, dialog, label, width, height):
+    wait_dialog_settled(dialog)
+    close = dialog.locator(".el-dialog__headerbtn")
+    footer_buttons = dialog.locator(".app-dialog__footer .el-button")
+    expect(footer_buttons).to_have_count(2)
+    last = footer_buttons.last
+
+    close.focus()
+    expect(close).to_be_focused()
+    close_metrics = active_dialog_metrics(page)
+    require_visible_in_viewport(close_metrics, width, height, label + " close")
+    require(close_metrics["scrollTop"] == 0, f"{label}: close focus left overlay scrolled {close_metrics}")
+
+    page.keyboard.press("Shift+Tab")
+    expect(last).to_be_focused()
+    last_metrics = active_dialog_metrics(page)
+    require_visible_in_viewport(last_metrics, width, height, label + " last footer action")
+    if last_metrics["scrollHeight"] and last_metrics["clientHeight"] is not None and last_metrics["scrollHeight"] > last_metrics["clientHeight"]:
+        require(last_metrics["scrollTop"] > 0,
+                f"{label}: focus wrap did not scroll the overlay to reveal the footer action {last_metrics}")
+    else:
+        require(last_metrics["scrollTop"] == 0, f"{label}: unexpected overlay scroll {last_metrics}")
+
+    page.keyboard.press("Tab")
+    expect(close).to_be_focused()
+    close_again = active_dialog_metrics(page)
+    require_visible_in_viewport(close_again, width, height, label + " close after forward wrap")
+    require(close_again["scrollTop"] == 0,
+            f"{label}: forward wrap did not restore the overlay scroll to the close button {close_again}")
 
 
 def verify_sidebar_scroll(page):
@@ -500,6 +598,7 @@ def verify_product_settings(browser):
         data = product_fixture()
         writes = []
         denied = [False]
+        server_error = [False]
 
         def settings_api(route):
             path = route.request.url.split("?", 1)[0].split("/config/product_settings", 1)[-1]
@@ -509,6 +608,9 @@ def verify_product_settings(browser):
             body = route.request.post_data_json if path != "/apply" else {}
             if denied[0]:
                 route.fulfill(status=403, json={"code": 403, "message": "RecentLoginRequired", "data": None})
+                return
+            if server_error[0]:
+                route.fulfill(status=500, json={"code": 500, "message": "Save failed", "data": None})
                 return
             writes.append((path, body))
             if path in ("/save", "/reset"):
@@ -536,6 +638,7 @@ def verify_product_settings(browser):
         page.on("pageerror", lambda error: pageerrors.append(str(error)))
         page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
         editor = page.locator(".product-settings")
+        refresh_button = page.locator(".server-config .page-header button")
         title = editor.get_by_role("textbox", name="Server title", exact=True)
         expect(title).to_have_value("DeskForge")
         expect(editor.get_by_role("tablist")).to_have_accessible_name("Server Config")
@@ -585,12 +688,17 @@ def verify_product_settings(browser):
         expect(title).to_have_value("DeskForge")
         expect(editor.get_by_role("tab", name=re.compile(r"^General"))).to_be_focused()
         title.fill("Changed title")
-        row.get_by_role("button", name="Save", exact=True).click()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/save")) as save_response:
+            row.get_by_role("button", name="Save", exact=True).click()
+        require(save_response.value.ok, "title save response failed")
         expect(row).to_contain_text("Pending restart")
         expect(row).to_contain_text("Current value: DeskForge")
         expect(title).to_be_focused()
         expect(editor.get_by_role("tab", name=re.compile(r"^General"))).to_contain_text("(1)")
         require(writes[-1] == ("/save", {"name": "admin.title", "value": "Changed title"}), "unexpected saved setting")
+        expect(editor.locator(".el-alert--info")).to_be_visible()
+        save_browser_screenshot(page, "product-settings-info-1280x900-en-light", full_page=True)
         if not details.evaluate("el => el.open"):
             details_summary.focus()
             page.keyboard.press("Enter")
@@ -598,12 +706,16 @@ def verify_product_settings(browser):
         expect(details).to_contain_text("Active source: Set during deployment")
         expect(apply).to_be_enabled()
         row.get_by_role("button", name="Reset", exact=True).click()
-        page.locator(".el-message-box__btns .el-button--primary").click()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/reset")):
+            page.locator(".el-message-box__btns .el-button--primary").click()
         expect(title).to_have_value("DeskForge")
         expect(apply).to_be_disabled()
         expect(title).to_be_focused()
         title.fill("New title")
-        row.get_by_role("button", name="Save", exact=True).click()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/save")):
+            row.get_by_role("button", name="Save", exact=True).click()
         swagger_switch = editor.get_by_role("switch", name="API docs", exact=True)
         swagger_row = editor.locator(".setting-row").filter(has=page.get_by_role("switch", name="API docs", exact=True))
         menu = page.get_by_role("button", name="API docs", exact=True)
@@ -613,30 +725,58 @@ def verify_product_settings(browser):
         expect(swagger_switch).to_be_enabled()
         swagger_row.locator(".el-switch__core").click()
         expect(swagger_switch).not_to_be_checked()
-        swagger_row.get_by_role("button", name="Save", exact=True).click()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/save")):
+            swagger_row.get_by_role("button", name="Save", exact=True).click()
         expect(swagger_row).to_contain_text("Pending restart")
         require(writes[-1] == ("/save", {"name": "app.show-swagger", "value": 0}), "unexpected Swagger setting")
         expect(menu).to_be_visible()
         expect(apply).to_be_enabled()
         apply.click()
-        page.locator(".el-message-box__btns .el-button--primary").click()
-        expect(editor).to_contain_text("API restarted and saved settings are active.")
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/apply")):
+            page.locator(".el-message-box__btns .el-button--primary").click()
+        expect(editor.locator(".el-alert--success")).to_contain_text("API restarted and saved settings are active.")
+        save_browser_screenshot(page, "product-settings-success-1280x900-en-light", full_page=True)
         expect(apply).to_be_disabled()
         expect(editor.get_by_role("tab", name=re.compile(r"^General"))).to_be_focused()
         expect(menu).to_have_count(0)
         swagger_row.get_by_role("button", name="Reset", exact=True).click()
-        page.locator(".el-message-box__btns .el-button--primary").click()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/reset")):
+            page.locator(".el-message-box__btns .el-button--primary").click()
         expect(swagger_switch).to_be_checked()
         expect(menu).to_have_count(0)
         apply.click()
-        page.locator(".el-message-box__btns .el-button--primary").click()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/apply")):
+            page.locator(".el-message-box__btns .el-button--primary").click()
         expect(menu).to_be_visible()
         expect(apply).to_be_disabled()
+
+        server_error[0] = True
+        title.fill("Error title")
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/save")) as failed_save:
+            row.get_by_role("button", name="Save", exact=True).click()
+        require(failed_save.value.status == 500, "expected a failed save response")
+        server_error[0] = False
+        error_alert = editor.locator(".el-alert--error")
+        expect(error_alert).to_be_visible()
+        expect(error_alert).to_contain_text("Could not save")
+        save_browser_screenshot(page, "product-settings-error-1280x900-en-light", full_page=True)
+
         denied[0] = True
         title.fill("Denied title")
-        row.get_by_role("button", name="Save", exact=True).click()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/save")) as denied_save:
+            row.get_by_role("button", name="Save", exact=True).click()
+        require(denied_save.value.status == 403, "expected a reauth response")
         expect(editor.get_by_role("button", name="Sign in again")).to_be_visible()
         expect(title).to_have_value("Denied title")
+        reauth_alert = editor.locator(".el-alert--warning")
+        expect(reauth_alert).to_be_visible()
+        save_browser_screenshot(page, "product-settings-reauth-1280x900-en-light", full_page=True)
 
         denied[0] = False
         page.reload(wait_until="domcontentloaded")
@@ -644,19 +784,70 @@ def verify_product_settings(browser):
         editor.get_by_role("tab", name=re.compile(r"^LDAP directory")).click()
         mapping = editor.locator(".settings-mapping")
         mapping_summary = mapping.locator("> summary")
+        username = mapping.get_by_role("textbox", name="Username attribute", exact=True)
         expect(mapping_summary).to_have_text("LDAP user attributes")
         require(not mapping.evaluate("el => el.open"), "LDAP mapping should start collapsed without attention")
         mapping_summary.click()
         require(mapping.evaluate("el => el.open"), "LDAP mapping did not open")
-        username = mapping.get_by_role("textbox", name="Username attribute", exact=True)
+
+        with page.expect_response(lambda response: response.request.method == "GET" and
+                                  response.url.split("?")[0].endswith("/api/admin/config/product_settings")) as manual_refresh:
+            refresh_button.click()
+        require(manual_refresh.value.ok, "manual-open mapping refresh failed")
+        expect(refresh_button).to_be_enabled()
+        require(mapping.evaluate("el => el.open"), "LDAP mapping closed after refresh without attention")
+        expect(mapping_summary).to_have_text("LDAP user attributes")
+
         expect(username).to_have_value("uid")
+        username.fill("uid-dirty")
+        expect(mapping_summary).to_have_text("LDAP user attributes (1)")
+        expect(username).to_be_focused()
+        username.fill("uid")
+        expect(mapping_summary).to_have_text("LDAP user attributes")
+        expect(username).to_be_focused()
+        require(mapping.evaluate("el => el.open"), "LDAP mapping closed when dirty attention cleared without save")
+
+        username.fill("uid-discard")
+        expect(mapping_summary).to_have_text("LDAP user attributes (1)")
+        discard = editor.get_by_role("button", name="Discard unsaved edits")
+        expect(discard).to_be_visible()
+        discard.click()
+        expect(username).to_have_value("uid")
+        expect(mapping_summary).to_have_text("LDAP user attributes")
+        expect(discard).to_have_count(0)
+        require(mapping.evaluate("el => el.open"), "LDAP mapping closed when discarding drafts")
+        require_focus_within(editor, "discarding drafts dropped focus outside product settings")
+
+        mapping_summary.focus()
+        page.keyboard.press("Enter")
+        require(not mapping.evaluate("el => el.open"), "keyboard toggle did not close clean LDAP mapping")
+        filter_row = next(item for item in data["settings"] if item["name"] == "ldap.user.filter")
+        original_filter_pending = filter_row["pending"]
+        filter_row["pending"] = True
+        with page.expect_response(lambda response: response.request.method == "GET" and
+                                  response.url.split("?")[0].endswith("/api/admin/config/product_settings")) as attention_refresh:
+            refresh_button.click()
+        require(attention_refresh.value.ok, "attention transition refresh failed")
+        require(mapping.evaluate("el => el.open"), "LDAP mapping did not open on 0->attention transition")
+        expect(mapping_summary).to_have_text("LDAP user attributes (1)")
+        filter_row["pending"] = original_filter_pending
+        with page.expect_response(lambda response: response.request.method == "GET" and
+                                  response.url.split("?")[0].endswith("/api/admin/config/product_settings")) as cleared_refresh:
+            refresh_button.click()
+        require(cleared_refresh.value.ok, "attention-clearing refresh failed")
+        require(mapping.evaluate("el => el.open"), "LDAP mapping auto-closed when attention cleared")
+        expect(mapping_summary).to_have_text("LDAP user attributes")
+
         username.fill("uid2")
         expect(mapping_summary).to_have_text("LDAP user attributes (1)")
         mapping_row = mapping.locator(".setting-row").filter(has=page.get_by_role("textbox", name="Username attribute", exact=True))
         expect(mapping_row).to_contain_text("Unsaved change")
         save_mapping = mapping_row.get_by_role("button", name="Save", exact=True)
-        save_mapping.focus()
-        page.keyboard.press("Enter")
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/save")) as mapping_save:
+            save_mapping.focus()
+            page.keyboard.press("Enter")
+        require(mapping_save.value.ok, "LDAP mapping save failed")
         expect(mapping_row).to_contain_text("Pending restart")
         require(writes[-1] == ("/save", {"name": "ldap.user.username", "value": "uid2"}), "unexpected LDAP mapping save")
         require(mapping.evaluate("el => el.open"), "LDAP mapping closed after saving a field")
@@ -670,7 +861,7 @@ def verify_product_settings(browser):
         mapping_summary.focus()
         page.keyboard.press("Enter")
         require(not mapping.evaluate("el => el.open"), "keyboard toggle did not close LDAP mapping")
-        filter_row = next(item for item in data["settings"] if item["name"] == "ldap.user.filter")
+
         filter_row.update(desired="(objectClass=inetOrgPerson)", desired_source="override", saved=True, pending=True)
         page.reload(wait_until="domcontentloaded")
         expect(title).to_have_value("New title")
@@ -682,6 +873,13 @@ def verify_product_settings(browser):
         mapping_summary.focus()
         page.keyboard.press("Enter")
         require(not mapping.evaluate("el => el.open"), "pending LDAP mapping did not close via keyboard")
+        with page.expect_response(lambda response: response.request.method == "GET" and
+                                  response.url.split("?")[0].endswith("/api/admin/config/product_settings")) as closed_refresh:
+            refresh_button.click()
+        require(closed_refresh.value.ok, "closed pending mapping refresh failed")
+        expect(refresh_button).to_be_enabled()
+        require(not mapping.evaluate("el => el.open"), "refresh reopened a user-closed pending LDAP mapping")
+        expect(mapping_summary).to_have_text("LDAP user attributes (2)")
         mapping_summary.focus()
         page.keyboard.press("Enter")
         require(mapping.evaluate("el => el.open"), "pending LDAP mapping did not reopen via keyboard")
@@ -691,7 +889,10 @@ def verify_product_settings(browser):
         expect(secret_row).to_contain_text("No password configured")
         expect(secret_input).to_have_value("")
         secret_input.fill("replacement-secret")
-        secret_row.get_by_role("button", name="Save", exact=True).click()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/save")) as secret_save:
+            secret_row.get_by_role("button", name="Save", exact=True).click()
+        require(secret_save.value.ok, "secret save failed")
         expect(secret_row).to_contain_text("Password configured")
         expect(secret_row).to_contain_text("Pending restart")
         expect(secret_input).to_have_value("")
@@ -700,7 +901,13 @@ def verify_product_settings(browser):
         clear_secret = secret_row.get_by_role("button", name="Clear password", exact=True)
         expect(clear_secret).to_be_visible()
         clear_secret.click()
-        page.locator(".el-message-box__btns .el-button--primary").click()
+        confirm_clear = page.locator(".el-message-box__btns .el-button--primary")
+        expect(confirm_clear).to_be_visible()
+        with page.expect_response(lambda response: response.request.method == "POST" and
+                                  response.url.split("?")[0].endswith("/config/product_settings/save")) as clear_save:
+            confirm_clear.click()
+        require(clear_save.value.ok, "secret clear failed")
+        expect(clear_secret).to_have_count(0)
         expect(secret_row).to_contain_text("No password configured")
         expect(secret_input).to_have_value("")
         require(writes[-1] == ("/save", {"name": "ldap.bind-password", "value": ""}),
@@ -1244,6 +1451,7 @@ def verify_usage_states(browser):
         require(page.locator(".el-message--error").filter(has_text="Usage failed").count() == 0,
                 "usage load failure duplicated its inline alert with an interceptor toast")
         expect(usage.locator(".data-table")).to_have_count(0)
+        save_browser_screenshot(page, "usage-load-error-1280x900-en-light", full_page=True)
         state["fail"] = False
         usage.get_by_role("button", name="Refresh").click()
         expect(usage.locator(".data-table")).to_contain_text("192.0.2.10")
@@ -1252,6 +1460,7 @@ def verify_usage_states(browser):
         state["data"] = ""
         usage.get_by_role("button", name="Refresh").click()
         expect(usage.get_by_text("No records", exact=True)).to_have_count(1)
+        save_browser_screenshot(page, "usage-empty-1280x900-en-light", full_page=True)
         state["fail"] = True
         usage.get_by_role("button", name="Refresh").click()
         expect(usage.get_by_role("alert")).to_contain_text("Refresh failed; showing the last loaded list.")
@@ -1259,11 +1468,13 @@ def verify_usage_states(browser):
                 "stale usage refresh duplicated its inline alert with an interceptor toast")
         expect(usage.locator(".data-table")).to_be_visible()
         expect(usage.get_by_text("Failed to load", exact=True)).to_have_count(0)
+        save_browser_screenshot(page, "usage-stale-1280x900-en-light", full_page=True)
         state["available"] = False
         controls.get_by_role("button", name="Check availability").click()
         expect(usage.get_by_role("status")).to_contain_text("Unknown")
         expect(usage.get_by_text("Unknown", exact=True)).to_have_count(1)
         expect(usage.locator(".data-table")).to_have_count(0)
+        save_browser_screenshot(page, "usage-unknown-1280x900-en-light", full_page=True)
 
         state["available"] = True
         state["fail"] = False
@@ -1291,11 +1502,13 @@ def verify_usage_states(browser):
                     "usage narrow layout overflowed the main workspace")
             require(usage.evaluate("el => el.scrollWidth - el.clientWidth") <= 1,
                     "usage narrow layout overflowed the usage panel")
+            save_browser_screenshot(page, "usage-records-390x844-en-light", full_page=True)
             state["data"] = ""
             usage.get_by_role("button", name="Refresh").click()
             expect(usage.get_by_text("No records", exact=True)).to_have_count(1)
             expect(usage.get_by_text("No records", exact=True)).to_be_visible()
             expect(usage.locator(".usage-records")).to_have_count(0)
+            save_browser_screenshot(page, "usage-empty-390x844-en-light", full_page=True)
         finally:
             if original_viewport:
                 page.set_viewport_size(original_viewport)
@@ -1378,6 +1591,7 @@ def verify_command_capabilities(browser):
         require(page.locator(".el-message--error").count() == 0, "capability probe failure showed an error toast")
         require(page.locator(".el-message").filter(has_text="Probe failed").count() == 0,
                 "capability probe failure leaked the raw response")
+        save_browser_screenshot(page, "capabilities-id-only-1280x900-en-light", full_page=True)
 
         # Relay target available only: relay-target operations work while ID-target controls stay unknown.
         state["id"] = None
@@ -1398,6 +1612,7 @@ def verify_command_capabilities(browser):
         expect(blocked.get_by_role("button", name="Add", exact=True)).to_be_enabled()
         expect(limited.get_by_role("button", name="Add", exact=True)).to_be_enabled()
         require(page.locator(".el-message--error").count() == 0, "relay-only capability probe showed an error toast")
+        save_browser_screenshot(page, "capabilities-relay-only-1280x900-en-light", full_page=True)
 
         # Both targets unavailable: all panels report unknown, probe failure stays inline.
         state["id"] = None
@@ -1414,6 +1629,7 @@ def verify_command_capabilities(browser):
         require(page.locator(".el-message--error").count() == 0, "unavailable probes showed an error toast")
         require(page.locator(".el-message").filter(has_text="Probe failed").count() == 0,
                 "unavailable probes leaked the raw response")
+        save_browser_screenshot(page, "capabilities-unavailable-1280x900-en-light", full_page=True)
 
         # Invalid/empty runtime response keeps the toggle unknown and unavailable.
         state["id"] = "must-login\nalways-use-relay"
@@ -1539,6 +1755,21 @@ def verify_command_error_feedback(browser):
             rendered_headers = usage_panel.locator(".usage-table-view .data-table th .cell").all_inner_texts()
             require(rendered_headers == expected_headers,
                     f"{lang}: usage table headers {rendered_headers} != {expected_headers}")
+            controls.get_by_role("tab", name=translate(catalog_data, "Advanced"), exact=True).click()
+            controls.get_by_role("button", name=translate(catalog_data, "CommandCreate"), exact=True).click()
+            create_dialog = page.get_by_role("dialog", name=translate(catalog_data, "CommandCreate"))
+            expect(create_dialog).to_be_visible()
+            close_labels = {"en": "Close this dialog", "ru": "Закрыть это диалоговое окно", "zh-CN": "关闭此对话框"}
+            dialog_close = create_dialog.locator(".el-dialog__headerbtn")
+            expect(dialog_close).to_have_accessible_name(close_labels[lang])
+            require(dialog_close.get_attribute("aria-label") == close_labels[lang],
+                    f"{lang}: dialog close accessible label was {dialog_close.get_attribute('aria-label')!r}")
+            if lang == "ru":
+                require(dialog_close.get_attribute("aria-label") != "Close this dialog",
+                        "ru dialog close button fell back to English")
+            page.keyboard.press("Escape")
+            expect(create_dialog).not_to_be_visible()
+            controls.get_by_role("tab", name=translate(catalog_data, "Simple"), exact=True).click()
             panel = page.locator(".command-policies .command-panel").filter(has=page.locator(".el-input__inner"))
             expect(panel).to_have_count(1)
             relay_input = panel.locator("input.el-input__inner")
@@ -1751,6 +1982,7 @@ def verify_catalog(browser):
         require(page.locator(".el-message--error").count() == 0, "list load failure showed an interceptor toast")
         require(page.locator(".el-message").filter(has_text="Load failed").count() == 0,
                 "list load failure leaked the raw server message")
+        save_browser_screenshot(page, "catalog-list-error-1280x900-en-light", full_page=True)
 
         state["list_fail"] = False
         state["hold_list"] = True
@@ -1792,10 +2024,11 @@ def verify_catalog(browser):
         create_dialog.get_by_role("textbox", name="Arguments / example", exact=True).fill("opt")
         create_dialog.get_by_role("textbox", name="Description", exact=True).fill("explain")
         create_dialog.locator(".el-radio", has_text="ID server").click()
-        create_dialog.get_by_role("button", name="Create", exact=True).click()
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/cmdCreate")) as create_fail_response:
+            create_dialog.get_by_role("button", name="Create", exact=True).click()
+        require(create_fail_response.value.ok, "create failure response was not delivered")
         error_toasts = page.locator(".el-message--error")
         expect(error_toasts.filter(has_text="Operation failed")).to_be_visible()
-        page.wait_for_timeout(50)
         require(error_toasts.count() == 1, f"create failure showed {error_toasts.count()} error toasts instead of one")
         require(error_toasts.locator(".el-message__content").all_inner_texts() == ["Operation failed"],
                 "create failure did not show only the localized error toast")
@@ -1806,11 +2039,13 @@ def verify_catalog(browser):
         expect(create_dialog.get_by_role("textbox", name="Alias", exact=True)).to_have_value("alias1")
         require(mutations[-1][0] == "rustdesk/cmdCreate" and mutations[-1][1]["cmd"] == "newcmd",
                 "create failure sent an unexpected payload")
-        create_dialog.get_by_role("button", name="Create", exact=True).click()
-        expect(page.locator(".el-message--success").filter(has_text="Operation Success")).to_be_visible()
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/cmdCreate")) as create_ok_response:
+            create_dialog.get_by_role("button", name="Create", exact=True).click()
+        require(create_ok_response.value.ok, "create success response was not delivered")
         expect(create_dialog).not_to_be_visible()
         expect(table_rows).to_have_count(3)
         expect(table_rows.filter(has_text="newcmd")).to_have_count(1)
+        expect(page.locator(".el-message--success").filter(has_text="Operation Success").last).to_be_visible()
 
         # Edit failure and success through the row action menu.
         row = table_rows.filter(has_text="newcmd")
@@ -1825,17 +2060,25 @@ def verify_catalog(browser):
         require(edit_values == ["newcmd", "alias1", "opt", "explain"],
                 f"edit dialog did not prefill values: {edit_values}")
         edit_inputs.nth(1).fill("alias2")
-        edit_dialog.get_by_role("button", name="Save", exact=True).click()
-        expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
+        expect(page.locator(".el-message--error")).to_have_count(0, timeout=5000)
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/cmdUpdate")) as update_fail_response:
+            edit_dialog.get_by_role("button", name="Save", exact=True).click()
+        require(update_fail_response.value.ok, "update failure response was not delivered")
+        expect(page.locator(".el-message--error")).to_have_count(1)
+        expect(page.locator(".el-message--error").filter(has_text="Operation failed")).to_be_visible()
+        require(page.locator(".el-message--error .el-message__content").all_inner_texts() == ["Operation failed"],
+                "update failure did not show only the localized error toast")
         require(page.locator(".el-message").filter(has_text="Raw update failure").count() == 0,
                 "update failure leaked the raw server message into a toast")
         expect(edit_dialog).to_be_visible()
         expect(edit_inputs.nth(1)).to_have_value("alias2")
         expect(table_rows.filter(has_text="newcmd")).to_contain_text("alias1")
-        edit_dialog.get_by_role("button", name="Save", exact=True).click()
-        expect(page.locator(".el-message--success").filter(has_text="Operation Success").last).to_be_visible()
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/cmdUpdate")) as update_ok_response:
+            edit_dialog.get_by_role("button", name="Save", exact=True).click()
+        require(update_ok_response.value.ok, "update success response was not delivered")
         expect(edit_dialog).not_to_be_visible()
         expect(table_rows.filter(has_text="newcmd")).to_contain_text("alias2")
+        expect(page.locator(".el-message--success").filter(has_text="Operation Success").last).to_be_visible()
 
         # Delete failure keeps the row, success removes it.
         row = table_rows.filter(has_text="newcmd")
@@ -1845,8 +2088,14 @@ def verify_catalog(browser):
         delete_item.click()
         delete_confirm = page.locator(".el-message-box:visible")
         expect(delete_confirm).to_be_visible()
-        delete_confirm.get_by_role("button", name="Confirm", exact=True).click()
-        expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
+        expect(page.locator(".el-message--error")).to_have_count(0, timeout=5000)
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/cmdDelete")) as delete_fail_response:
+            delete_confirm.get_by_role("button", name="Confirm", exact=True).click()
+        require(delete_fail_response.value.ok, "delete failure response was not delivered")
+        expect(page.locator(".el-message--error")).to_have_count(1)
+        expect(page.locator(".el-message--error").filter(has_text="Operation failed")).to_be_visible()
+        require(page.locator(".el-message--error .el-message__content").all_inner_texts() == ["Operation failed"],
+                "delete failure did not show only the localized error toast")
         require(page.locator(".el-message").filter(has_text="Raw delete failure").count() == 0,
                 "delete failure leaked the raw server message into a toast")
         expect(table_rows).to_have_count(3)
@@ -1857,10 +2106,12 @@ def verify_catalog(browser):
         expect(delete_item).to_be_visible()
         delete_item.click()
         delete_confirm = page.locator(".el-message-box:visible")
-        delete_confirm.get_by_role("button", name="Confirm", exact=True).click()
-        expect(page.locator(".el-message--success").filter(has_text="Operation Success").last).to_be_visible()
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/cmdDelete")) as delete_ok_response:
+            delete_confirm.get_by_role("button", name="Confirm", exact=True).click()
+        require(delete_ok_response.value.ok, "delete success response was not delivered")
         expect(table_rows).to_have_count(2)
         expect(table_rows.filter(has_text="newcmd")).to_have_count(0)
+        expect(page.locator(".el-message--success").filter(has_text="Operation Success").last).to_be_visible()
 
         # Send dialog from the toolbar: cancel, confirm success, copy/clear and inline failure.
         list_body.get_by_role("button", name="Send to ID server", exact=True).click()
@@ -1880,7 +2131,9 @@ def verify_catalog(browser):
         expect(send_dialog).to_be_visible()
         send_dialog.get_by_role("button", name="Send", exact=True).click()
         send_confirm = page.locator(".el-message-box:visible")
-        send_confirm.get_by_role("button", name="Send", exact=True).click()
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/sendCmd")) as send_ok_response:
+            send_confirm.get_by_role("button", name="Send", exact=True).click()
+        require(send_ok_response.value.ok, "send success response was not delivered")
         toolbar = send_dialog.locator(".command-result-toolbar")
         expect(toolbar).to_contain_text("Command sent")
         result_area = send_dialog.locator(".command-result textarea")
@@ -1890,6 +2143,7 @@ def verify_catalog(browser):
         clear_button = send_dialog.get_by_role("button", name="Clear", exact=True)
         expect(copy_button).to_be_enabled()
         expect(clear_button).to_be_enabled()
+        save_browser_screenshot(page, "catalog-send-result-1280x900-en-light")
         copy_button.click()
         expect(page.locator(".el-message--success").filter(has_text="Copy Success")).to_be_visible()
         require(page.evaluate("navigator.clipboard.readText()") == "result line 1\nresult line 2",
@@ -1900,21 +2154,22 @@ def verify_catalog(browser):
         expect(clear_button).to_be_disabled()
         state["send_fail"] = True
         send_inputs.nth(0).fill("test")
-        error_before = page.locator(".el-message--error").count()
+        expect(page.locator(".el-message--error")).to_have_count(0, timeout=5000)
         send_dialog.get_by_role("button", name="Send", exact=True).click()
         send_confirm = page.locator(".el-message-box:visible")
-        send_confirm.get_by_role("button", name="Send", exact=True).click()
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/sendCmd")) as send_fail_response:
+            send_confirm.get_by_role("button", name="Send", exact=True).click()
+        require(send_fail_response.value.ok, "send failure response was not delivered")
         expect(toolbar).to_contain_text("Failed to load")
         expect(result_area).to_have_value("")
         expect(copy_button).to_be_disabled()
         expect(clear_button).to_be_disabled()
-        page.wait_for_timeout(100)
-        require(page.locator(".el-message--error").count() <= error_before,
-                "send failure showed an extra error toast")
+        expect(page.locator(".el-message--error")).to_have_count(0)
         require(page.locator(".el-message").filter(has_text="Raw send failure").count() == 0,
                 "send failure leaked the raw server message into a toast")
 
-        # Dialog geometry at desktop and 390x844, restoring the viewport afterwards.
+        # Dialog geometry, focus wrapping and artifacts at desktop and narrow viewports.
+        wait_dialog_settled(page.locator(".el-dialog.app-dialog:visible"))
         dialog = page.locator(".el-dialog.app-dialog:visible")
         desktop_send = dialog_metrics(dialog)
         box = desktop_send["box"]
@@ -1935,6 +2190,7 @@ def verify_catalog(browser):
         list_body.get_by_role("button", name="Create command", exact=True).click()
         create_dialog = page.get_by_role("dialog", name="Create command")
         expect(create_dialog).to_be_visible()
+        wait_dialog_settled(page.locator(".el-dialog.app-dialog:visible"))
         dialog = page.locator(".el-dialog.app-dialog:visible")
         desktop_create = dialog_metrics(dialog)
         require(abs(desktop_create["box"]["width"] - 600) <= 2 and abs((desktop_create["box"]["x"] + desktop_create["box"]["right"]) / 2 - 640) <= 2,
@@ -1949,6 +2205,8 @@ def verify_catalog(browser):
                 f"desktop dialog footer actions are unreachable: {desktop_create}")
         require(desktop_create["documentOverflow"] <= 1 and desktop_create["overlayOverflow"] <= 1,
                 f"desktop create dialog overflowed: {desktop_create}")
+        save_browser_screenshot(page, "catalog-create-dialog-1280x900-en-light")
+        verify_dialog_wrap(page, create_dialog, "1280x900 create dialog", 1280, 900)
         page.keyboard.press("Escape")
         expect(create_dialog).not_to_be_visible()
 
@@ -1958,6 +2216,7 @@ def verify_catalog(browser):
             list_body.get_by_role("button", name="Create command", exact=True).click()
             create_dialog = page.get_by_role("dialog", name="Create command")
             expect(create_dialog).to_be_visible()
+            wait_dialog_settled(page.locator(".el-dialog.app-dialog:visible"))
             dialog = page.locator(".el-dialog.app-dialog:visible")
             mobile_create = dialog_metrics(dialog)
             box = mobile_create["box"]
@@ -1976,12 +2235,15 @@ def verify_catalog(browser):
                     f"mobile dialog footer actions are unreachable: {mobile_create}")
             require(mobile_create["documentOverflow"] <= 1 and mobile_create["overlayOverflow"] <= 1,
                     f"mobile create dialog overflowed: {mobile_create}")
+            save_browser_screenshot(page, "catalog-create-dialog-390x844-en-light")
+            verify_dialog_wrap(page, create_dialog, "390x844 create dialog", 390, 844)
             page.keyboard.press("Escape")
             expect(create_dialog).not_to_be_visible()
 
             list_body.get_by_role("button", name="Send to ID server", exact=True).click()
             send_dialog = page.get_by_role("dialog", name="Send Cmd")
             expect(send_dialog).to_be_visible()
+            wait_dialog_settled(page.locator(".el-dialog.app-dialog:visible"))
             dialog = page.locator(".el-dialog.app-dialog:visible")
             mobile_send = dialog_metrics(dialog)
             box = mobile_send["box"]
@@ -1995,6 +2257,20 @@ def verify_catalog(browser):
                     "mobile send dialog body did not scroll within max-height")
             require(mobile_send["documentOverflow"] <= 1 and mobile_send["overlayOverflow"] <= 1,
                     f"mobile send dialog overflowed: {mobile_send}")
+            page.keyboard.press("Escape")
+            expect(send_dialog).not_to_be_visible()
+
+            for short_width, short_height in ((640, 400), (320, 256)):
+                page.set_viewport_size({"width": short_width, "height": short_height})
+                list_body.get_by_role("button", name="Create command", exact=True).click()
+                create_dialog = page.get_by_role("dialog", name="Create command")
+                expect(create_dialog).to_be_visible()
+                wait_dialog_settled(page.locator(".el-dialog.app-dialog:visible"))
+                if short_width == 640:
+                    save_browser_screenshot(page, "catalog-create-dialog-640x400-en-light")
+                verify_dialog_wrap(page, create_dialog, f"{short_width}x{short_height} create dialog", short_width, short_height)
+                page.keyboard.press("Escape")
+                expect(create_dialog).not_to_be_visible()
         finally:
             if original_viewport:
                 page.set_viewport_size(original_viewport)
@@ -2065,6 +2341,12 @@ def require_contrast(measurement, label):
     return measurement["ratio"]
 
 
+def require_icon_contrast(measurement, label):
+    require(measurement["ratio"] >= 3.0,
+            f"{label} contrast {measurement['ratio']:.2f}:1 ({measurement['fg']} on {measurement['bg']})")
+    return measurement["ratio"]
+
+
 def oklab_to_srgb(lightness, a, b):
     l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
     m_ = lightness - 0.1055613458 * a - 0.0638541728 * b
@@ -2111,6 +2393,19 @@ def channels_differ(first, second, minimum=16):
 def channels_in_text(text):
     return [css_channels(match.group(0)) for match in
             re.finditer(r"rgba?\([^)]*\)|color\(srgb\s+[^)]*\)|oklab\([^)]*\)|oklch\([^)]*\)", text or "")]
+
+
+def relative_luminance(channels):
+    def linear(value):
+        normalized = value / 255
+        return normalized / 12.92 if normalized <= 0.04045 else ((normalized + 0.055) / 1.055) ** 2.4
+    return 0.2126 * linear(channels[0]) + 0.7152 * linear(channels[1]) + 0.0722 * linear(channels[2])
+
+
+def contrast_ratio(first, second):
+    a = relative_luminance(first)
+    b = relative_luminance(second)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
 
 
 EFFECTIVE_BG_JS = r"""
@@ -2178,6 +2473,54 @@ TOKEN_JS = r"""
     inputBg: probe('backgroundColor', '--color-input-bg'),
     inputBorder: probe('color', '--color-input-border'),
     tableHeaderBg: probe('backgroundColor', '--color-table-header-bg'),
+  }
+}
+"""
+
+TAB_TOKENS_JS = r"""
+() => {
+  const probe = (name) => {
+    const el = document.createElement('span')
+    el.style.position = 'absolute'
+    el.style.visibility = 'hidden'
+    el.style.left = '-9999px'
+    el.style.color = `var(${name})`
+    document.body.appendChild(el)
+    const value = getComputedStyle(el).color
+    el.remove()
+    return value
+  }
+  return {
+    primary: probe('--color-primary'),
+    bg: probe('--color-bg'),
+    tabInk: probe('--tab-active-ink'),
+  }
+}
+"""
+
+SEMANTIC_TOKENS_JS = r"""
+() => {
+  const probe = (prop, name) => {
+    const el = document.createElement('span')
+    el.style.position = 'absolute'
+    el.style.visibility = 'hidden'
+    el.style.left = '-9999px'
+    el.style[prop] = `var(${name})`
+    document.body.appendChild(el)
+    const value = getComputedStyle(el)[prop]
+    el.remove()
+    return value
+  }
+  return {
+    '--tab-active-ink': probe('color', '--tab-active-ink'),
+    '--semantic-success-ink': probe('color', '--semantic-success-ink'),
+    '--semantic-warning-ink': probe('color', '--semantic-warning-ink'),
+    '--semantic-danger-ink': probe('color', '--semantic-danger-ink'),
+    '--semantic-info-ink': probe('color', '--semantic-info-ink'),
+    '--semantic-success-bg': probe('backgroundColor', '--semantic-success-bg'),
+    '--semantic-warning-bg': probe('backgroundColor', '--semantic-warning-bg'),
+    '--semantic-danger-bg': probe('backgroundColor', '--semantic-danger-bg'),
+    '--semantic-info-bg': probe('backgroundColor', '--semantic-info-bg'),
   }
 }
 """
@@ -2254,6 +2597,38 @@ def check_focus_ring(target, label, measured):
     require(info["ratio"] >= 3.0,
             f"{label}: focus ring contrast {info['ratio']:.2f}:1 ({info['outlineColor']})")
     measured[label] = round(info["ratio"], 2)
+
+
+def verify_tab_ink(page, tabs, label, measured):
+    tokens = page.evaluate(TAB_TOKENS_JS)
+    active = tabs.locator(".el-tabs__item.is-active")
+    expect(active).to_be_visible()
+    active_color = active.evaluate("el => getComputedStyle(el).color")
+    require(css_channels(active_color) == css_channels(tokens["tabInk"]),
+            f"{label}: active tab ink does not match --tab-active-ink ({active_color} vs {tokens['tabInk']})")
+    foreground = css_channels(active_color)
+    base_bg = css_channels(tokens["bg"])
+    primary = css_channels(tokens["primary"])
+    worst_bg = tuple(0.12 * primary[index] + 0.88 * base_bg[index] for index in range(3))
+    base_ratio = contrast_ratio(foreground, base_bg)
+    worst_ratio = contrast_ratio(foreground, worst_bg)
+    require(base_ratio >= 4.5 and worst_ratio >= 4.5,
+            f"{label}: active tab contrast base {base_ratio:.2f}:1 worst-case {worst_ratio:.2f}:1")
+    measured[f"{label} tab ink base"] = round(base_ratio, 2)
+    measured[f"{label} tab ink worst"] = round(worst_ratio, 2)
+
+    inactive = tabs.locator(".el-tabs__item:not(.is-active):not(.is-disabled)").first
+    expect(inactive).to_be_visible()
+    inactive.hover()
+    expect(inactive).to_have_css("color", tokens["tabInk"])
+    page.mouse.move(2, 2)
+    page.keyboard.press("Tab")
+    inactive.evaluate("el => el.focus()")
+    require(inactive.evaluate("el => el.matches(':focus-visible')"),
+            f"{label}: inactive tab did not become focus-visible")
+    expect(inactive).to_have_css("color", tokens["tabInk"])
+    page.evaluate("document.activeElement?.blur()")
+    page.mouse.move(2, 2)
 
 
 def verify_theme_surfaces(page, label, measured, dialog=None):
@@ -2395,12 +2770,15 @@ def check_contrast_states(page, locator, label):
 
 def verify_server_ui_contrast(browser):
     summary = {}
+    light_semantic_tokens = None
     for theme in ("light", "dark"):
-        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
+        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}, color_scheme=theme) as context:
             context.set_default_timeout(20000)
             settings = product_fixture()
             title_row = next(row for row in settings["settings"] if row["name"] == "admin.title")
             title_row.update(desired="Changed title", desired_source="override", saved=True, pending=True)
+            settings_state = {"fail": False, "denied": False}
+            h_state = {"mode": "ok", "pending": []}
             entries = {"blocklist": ["192.0.2.10", "192.0.2.11"], "blacklist": []}
             relay_servers = ["relay.example:21117"]
 
@@ -2408,13 +2786,47 @@ def verify_server_ui_contrast(browser):
                 path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
                 if path == "config/product_settings":
                     route.fulfill(json={"code": 0, "data": settings})
-                elif path == "peer/list":
+                    return
+                if path.startswith("config/product_settings/"):
+                    suffix = path[len("config/product_settings"):]
+                    body = route.request.post_data_json if suffix != "/apply" else {}
+                    if settings_state["denied"]:
+                        route.fulfill(status=403, json={"code": 403, "message": "RecentLoginRequired", "data": None})
+                        return
+                    if settings_state["fail"]:
+                        route.fulfill(status=500, json={"code": 500, "message": "Save failed", "data": None})
+                        return
+                    if suffix in ("/save", "/reset"):
+                        row = next(item for item in settings["settings"] if item["name"] == body["name"])
+                        if suffix == "/save":
+                            row.update(desired=body["value"], desired_source="override", saved=True)
+                        else:
+                            row.update(desired=row["fallback"], desired_source=row["fallback_source"], saved=False)
+                        row["pending"] = row["desired"] != row["value"] or row["desired_source"] != row["source"]
+                    elif suffix == "/apply":
+                        for row in settings["settings"]:
+                            row.update(value=row["desired"], source=row["desired_source"], pending=False)
+                        settings["generation"] = f"generation-{int(settings['generation'].split('-')[-1]) + 1}"
+                    else:
+                        raise AssertionError(f"unexpected settings mutation {suffix}")
+                    route.fulfill(json={"code": 0, "data": None})
+                    return
+                if path == "peer/list":
                     route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
-                elif path == "rustdesk/cmdList":
+                    return
+                if path == "rustdesk/cmdList":
                     route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
-                elif path == "rustdesk/sendCmd":
+                    return
+                if path == "rustdesk/sendCmd":
                     payload = route.request.post_data_json
                     cmd = payload["cmd"]
+                    if cmd == "h":
+                        if h_state["mode"] == "hold":
+                            h_state["pending"].append(route)
+                            return
+                        if h_state["mode"] == "relay-fail" and payload.get("target") == "21117":
+                            route.fulfill(json={"code": 101, "message": "Probe failed"})
+                            return
                     if cmd == "rs":
                         if payload.get("option") == "relay3.example:21117":
                             if theme == "dark":
@@ -2435,8 +2847,8 @@ def verify_server_ui_contrast(browser):
                     if cmd in entries:
                         values[cmd] = "\n".join(entries[cmd])
                     route.fulfill(json={"code": 0, "data": values[cmd]})
-                else:
-                    mock_sidebar_api(route, swagger=1, web_client=1)
+                    return
+                mock_sidebar_api(route, swagger=1, web_client=1)
 
             context.route("**/api/admin/**", api)
             context.add_init_script(
@@ -2451,13 +2863,19 @@ def verify_server_ui_contrast(browser):
             blocked = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Blocked IPs"))
             expect(blocked.locator(".command-ip-list li")).to_have_count(2)
             page.wait_for_load_state("networkidle")
+            semantic_tokens = page.evaluate(SEMANTIC_TOKENS_JS)
+            if theme == "light":
+                light_semantic_tokens = semantic_tokens
             alert = controls.locator(".command-runtime-alert")
             require("el-alert--warning" in (alert.get_attribute("class") or ""),
                     f"{theme}: runtime alert lost warning semantics")
             measured = {
                 "alert": require_contrast(contrast(alert.locator(".el-alert__title")),
                                           f"{theme} runtime alert"),
+                f"{theme} runtime alert icon": require_icon_contrast(
+                    contrast(alert.locator(".el-alert__icon")), f"{theme} runtime alert icon"),
             }
+            verify_tab_ink(page, controls.locator(".server-command-tabs"), f"{theme} commands", measured)
             accents = {}
             tokens = verify_theme_surfaces(page, theme, measured)
 
@@ -2515,6 +2933,66 @@ def verify_server_ui_contrast(browser):
             relay_save.click()
             measure_toast(page, "error", "Operation failed", theme, measured, accents)
             expect(relay_save).to_be_enabled()
+
+            controls.get_by_role("tab", name="Advanced", exact=True).click()
+            list_body = controls.locator(".list-body")
+            expect(list_body).to_be_visible()
+            list_body.get_by_role("button", name="Send to ID server", exact=True).click()
+            send_dialog = page.get_by_role("dialog", name="Send Cmd")
+            expect(send_dialog).to_be_visible()
+            target_alert = send_dialog.locator(".command-target-alert")
+            expect(target_alert).to_be_visible()
+            measured[f"{theme} send target alert"] = require_contrast(
+                contrast(target_alert.locator(".el-alert__title")), f"{theme} send target alert")
+            measured[f"{theme} send target alert icon"] = require_icon_contrast(
+                contrast(target_alert.locator(".el-alert__icon")), f"{theme} send target alert icon")
+            page.keyboard.press("Escape")
+            expect(send_dialog).not_to_be_visible()
+
+            list_body.get_by_role("button", name="Create command", exact=True).click()
+            create_dialog = page.get_by_role("dialog", name="Create command")
+            expect(create_dialog).to_be_visible()
+            wait_dialog_settled(page.locator(".el-dialog.app-dialog:visible"))
+            create_dialog.locator("input").first.focus()
+            dialog_close = create_dialog.locator(".el-dialog__headerbtn")
+            page.keyboard.press("Shift+Tab")
+            expect(dialog_close).to_be_focused()
+            ring = dialog_close.evaluate(FOCUS_RING_JS)
+            require(ring["focusVisible"] and ring["outlineStyle"] == "solid" and
+                    abs(ring["outlineWidth"] - 2) <= 0.1 and abs(ring["outlineOffset"] - 2) <= 0.1,
+                    f"{theme}: dialog close focus ring missing {ring}")
+            require(ring["ratio"] >= 3.0,
+                    f"{theme}: dialog close focus ring contrast {ring['ratio']:.2f}:1 ({ring['outlineColor']})")
+            measured[f"{theme} dialog close focus ring"] = round(ring["ratio"], 2)
+            page.keyboard.press("Escape")
+            expect(create_dialog).not_to_be_visible()
+
+            h_state["mode"] = "hold"
+            controls.get_by_role("button", name="Check availability").click()
+            tag_bar = controls.locator("div.mb-15[role='status']")
+            info_tags = tag_bar.locator(".el-tag--info")
+            expect(info_tags).to_have_count(2)
+            wait_pending_count(page, h_state["pending"], 2, "capability probes were not held")
+            measured[f"{theme} capability info tag"] = require_contrast(
+                contrast(info_tags.first), f"{theme} capability info tag")
+            held_routes = list(h_state["pending"])
+            h_state["pending"].clear()
+            for held in held_routes:
+                payload = held.request.post_data_json
+                if payload["target"] == "21115":
+                    held.fulfill(json={"code": 0, "data": "must-login\nalways-use-relay"})
+                else:
+                    held.fulfill(json={"code": 101, "message": "Probe failed"})
+            h_state["mode"] = "ok"
+            expect(tag_bar.locator(".el-tag--success")).to_have_count(1)
+            expect(tag_bar.locator(".el-tag--warning")).to_have_count(1)
+            expect(tag_bar).to_contain_text("ID server: Available")
+            expect(tag_bar).to_contain_text("Relay Server: Availability check failed")
+            measured[f"{theme} capability success tag"] = require_contrast(
+                contrast(tag_bar.locator(".el-tag--success")), f"{theme} capability success tag")
+            measured[f"{theme} capability warning tag"] = require_contrast(
+                contrast(tag_bar.locator(".el-tag--warning")), f"{theme} capability warning tag")
+
             page.goto(BASE + "/admin/#/admin/devices", wait_until="domcontentloaded")
             devices = page.locator(".devices-page")
             export_button = devices.get_by_role("button", name="Export", exact=True)
@@ -2542,11 +3020,92 @@ def verify_server_ui_contrast(browser):
             check_focus_ring(register_submit, f"{theme} success focus ring", measured)
 
             page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
-            tag = page.locator(".product-settings .el-tag--warning")
+            editor = page.locator(".product-settings")
+            title_input = editor.get_by_role("textbox", name="Server title", exact=True)
+            expect(title_input).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            tag = editor.locator(".el-tag--warning").first
             expect(tag).to_be_visible()
             measured["pending tag"] = require_contrast(contrast(tag), f"{theme} pending tag")
+            verify_tab_ink(page, editor.locator(".product-settings-tabs"), f"{theme} config", measured)
+            title_setting_row = editor.locator(".setting-row").filter(
+                has=page.get_by_role("textbox", name="Server title", exact=True))
+
+            title_input.fill("Saved title")
+            with page.expect_response(lambda response: response.request.method == "POST" and
+                                      response.url.split("?")[0].endswith("/config/product_settings/save")):
+                title_setting_row.get_by_role("button", name="Save", exact=True).click()
+            info_alert = editor.locator(".el-alert--info")
+            expect(info_alert).to_be_visible()
+            measured[f"{theme} product info alert"] = require_contrast(
+                contrast(info_alert.locator(".el-alert__title")), f"{theme} product info alert")
+            measured[f"{theme} product info alert icon"] = require_icon_contrast(
+                contrast(info_alert.locator(".el-alert__icon")), f"{theme} product info alert icon")
+
+            apply_button = editor.get_by_role("button", name="Apply and restart API")
+            expect(apply_button).to_be_enabled()
+            apply_button.click()
+            page.locator(".el-message-box__btns .el-button--primary").click()
+            success_alert = editor.locator(".el-alert--success")
+            expect(success_alert).to_be_visible(timeout=15000)
+            measured[f"{theme} product success alert"] = require_contrast(
+                contrast(success_alert.locator(".el-alert__title")), f"{theme} product success alert")
+            measured[f"{theme} product success alert icon"] = require_icon_contrast(
+                contrast(success_alert.locator(".el-alert__icon")), f"{theme} product success alert icon")
+
+            settings_state["fail"] = True
+            title_input.fill("Error title")
+            with page.expect_response(lambda response: response.request.method == "POST" and
+                                      response.url.split("?")[0].endswith("/config/product_settings/save")):
+                title_setting_row.get_by_role("button", name="Save", exact=True).click()
+            settings_state["fail"] = False
+            error_alert = editor.locator(".el-alert--error")
+            expect(error_alert).to_be_visible()
+            measured[f"{theme} product error alert"] = require_contrast(
+                contrast(error_alert.locator(".el-alert__title")), f"{theme} product error alert")
+            measured[f"{theme} product error alert icon"] = require_icon_contrast(
+                contrast(error_alert.locator(".el-alert__icon")), f"{theme} product error alert icon")
+
+            settings_state["denied"] = True
+            title_input.fill("Denied title")
+            with page.expect_response(lambda response: response.request.method == "POST" and
+                                      response.url.split("?")[0].endswith("/config/product_settings/save")):
+                title_setting_row.get_by_role("button", name="Save", exact=True).click()
+            reauth_alert = editor.locator(".el-alert--warning")
+            expect(reauth_alert).to_be_visible()
+            measured[f"{theme} product reauth title"] = require_contrast(
+                contrast(reauth_alert.locator(".el-alert__title")), f"{theme} product reauth title")
+            measured[f"{theme} product reauth icon"] = require_icon_contrast(
+                contrast(reauth_alert.locator(".el-alert__icon")), f"{theme} product reauth icon")
+            reauth_description = reauth_alert.locator(".el-alert__description")
+            expect(reauth_description).to_be_visible()
+            measured[f"{theme} product reauth description"] = require_contrast(
+                contrast(reauth_description), f"{theme} product reauth description")
+            reauth_button = reauth_description.get_by_role("button")
+            expect(reauth_button).to_be_visible()
+            measured[f"{theme} product reauth button"] = require_contrast(
+                contrast(reauth_button), f"{theme} product reauth button")
+
             require(not pageerrors, f"pageerror during {theme} contrast checks: {pageerrors}")
             summary[theme] = {key: round(value, 2) for key, value in measured.items()}
+
+    with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900},
+                             color_scheme="light") as context:
+        context.set_default_timeout(20000)
+        context.route("**/api/admin/**", mock_sidebar_api)
+        context.add_init_script("localStorage.setItem('theme-mode', 'auto')")
+        page = context.new_page()
+        page.goto(BASE + "/admin/", wait_until="domcontentloaded")
+        expect(page.locator(".login-card .login-form")).to_be_visible()
+        resolved = page.evaluate(
+            "({theme: document.documentElement.dataset.theme, dark: document.documentElement.classList.contains('dark')})")
+        require(resolved == {"theme": "auto", "dark": False},
+                f"auto light theme did not resolve without the dark class: {resolved}")
+        auto_tokens = page.evaluate(SEMANTIC_TOKENS_JS)
+        for name, value in light_semantic_tokens.items():
+            require(css_channels(value) == css_channels(auto_tokens[name]),
+                    f"auto-light semantic token {name} differs: {auto_tokens[name]} != {value}")
+    summary["auto-light"] = "matches light tokens"
     print(f"PASS server UI computed contrast and theme surfaces {summary}", flush=True)
 
 
@@ -3050,6 +3609,77 @@ def verify_required_admin_mfa(browser):
             require(not pageerrors, f"{primary}: pageerror during MFA: {pageerrors}")
     print("PASS required admin MFA: password/OIDC challenge, retry, cancel, enrollment, recovery acknowledgement and fresh login (mock API)", flush=True)
 
+def capture_dialog_evidence(browser):
+    if not os.environ.get("DESKFORGE_VISUAL_OUTPUT"):
+        return
+
+    def evidence_api(route):
+        path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+        if path == "rustdesk/cmdList":
+            route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
+            return
+        if path == "rustdesk/sendCmd":
+            payload = route.request.post_data_json
+            values = {
+                "h": "must-login\nalways-use-relay",
+                "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
+                "rs": "",
+                "aur": "ALWAYS_USE_RELAY: false",
+                "ml": "MUST_LOGIN: false",
+                "u": "192.0.2.10 1 2 3 4 5",
+                "blocklist": "",
+                "blacklist": "",
+            }
+            route.fulfill(json={"code": 0, "data": values[payload["cmd"]]})
+            return
+        mock_sidebar_api(route)
+
+    with browser.new_context(locale="ru-RU", viewport={"width": 390, "height": 844},
+                             color_scheme="dark") as context:
+        context.set_default_timeout(20000)
+        context.route("**/api/admin/**", evidence_api)
+        context.add_init_script(
+            "localStorage.setItem('access_token', 'sidebar-test-token');"
+            "localStorage.setItem('lang', 'ru');"
+            "localStorage.setItem('theme-mode', 'dark')")
+        page = context.new_page()
+        page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+        controls = page.locator(".server-control-page")
+        controls.get_by_role("tab", name="Расширенный", exact=True).click()
+        list_body = controls.locator(".list-body")
+        expect(list_body).to_be_visible()
+        list_body.get_by_role("button", name="Создать команду", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Создать команду")
+        expect(dialog).to_be_visible()
+        wait_dialog_settled(page.locator(".el-dialog.app-dialog:visible"))
+        save_browser_screenshot(page, "catalog-create-dialog-390x844-ru-dark")
+        page.keyboard.press("Escape")
+        expect(dialog).not_to_be_visible()
+
+    if os.environ.get("DESKFORGE_VISUAL_BASE_DIST"):
+        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900},
+                                 color_scheme="light") as context:
+            context.set_default_timeout(20000)
+            context.route("**/api/admin/**", evidence_api)
+            context.add_init_script(
+                "localStorage.setItem('access_token', 'sidebar-test-token');"
+                "localStorage.setItem('lang', 'en');"
+                "localStorage.setItem('theme-mode', 'light')")
+            page = context.new_page()
+            page.goto(BASE + "/base/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+            controls = page.locator(".server-control-page")
+            expect(controls.get_by_role("heading", name="Server Commands", level=1)).to_be_visible()
+            controls.get_by_role("tab", name="Advanced", exact=True).click()
+            list_body = controls.locator(".list-body")
+            expect(list_body).to_be_visible()
+            list_body.get_by_role("button", name="Create command", exact=True).click()
+            dialog = page.get_by_role("dialog", name="Create command")
+            expect(dialog).to_be_visible()
+            save_browser_screenshot(page, "base-catalog-create-dialog-1280x900-en-light")
+            page.keyboard.press("Escape")
+            expect(dialog).not_to_be_visible()
+
+
 
 def main():
     pageerrors = []
@@ -3116,6 +3746,7 @@ def main():
         verify_required_admin_mfa(browser)
         verify_server_ui_contrast(browser)
         verify_design_system(browser)
+        capture_dialog_evidence(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)
 
