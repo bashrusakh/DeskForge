@@ -69,6 +69,7 @@ runs:
         outputs: ${{ inputs.publish == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', inputs.image) || '' }}
         build-args: |
           SOURCE_DATE_EPOCH=0
+          VERSION=${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
           SCCACHE_ENABLED=${{ inputs.sccache }}
           RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
           GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
@@ -82,6 +83,7 @@ runs:
         IMAGE: ${{ inputs.image }}
         PUBLISH: ${{ inputs.publish }}
         DIGEST: ${{ steps.build.outputs.digest }}
+        EXPECTED_VERSION: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
       run: |
         if [ "$PUBLISH" = true ]; then
           test -n "$DIGEST"
@@ -89,7 +91,7 @@ runs:
           docker pull --platform "linux/$PLATFORM" "$IMAGE"
         fi
         test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = "$PLATFORM"
-        bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE"
+        bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE" "$EXPECTED_VERSION"
     - name: Save populated Go Docker caches
       if: ${{ github.ref == 'refs/heads/main' && steps.go-cache.outputs.needs-save == 'true' }}
       continue-on-error: true

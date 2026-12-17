@@ -201,7 +201,6 @@ SHELL ["/bin/sh", "-c"]
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 ARG BUILDARCH
-ARG VERSION=dev
 
 WORKDIR /app
 
@@ -331,6 +330,10 @@ VOLUME /app/data
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD /usr/bin/healthcheck.sh
+
+# Override the packaged application version only when a release supplies it.
+ARG VERSION
+RUN if [ -n "$VERSION" ]; then printf '%s' "$VERSION" > /app/resources/version; fi
 
 # Entry point
 ENTRYPOINT ["/init"]

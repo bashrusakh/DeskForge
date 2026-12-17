@@ -376,6 +376,10 @@ release channel. After the first tagged release under this policy:
 | `beta` | Tested development build from main or an explicit manual branch build; not for production by default. |
 | `sha-<full commit SHA>` | Tested build identified by source commit. |
 
+Stable images report the corresponding Git tag (for example `v1.2.3`) as the
+application version. Beta and local source builds retain the version from
+`api/resources/version`. Stable publication does not require editing that file.
+
 There is no scheduled publication. PR validation does not publish images.
 Before the first stable tag is successfully published, the previous `latest`
 image remains available and does not become a tagged release retroactively.

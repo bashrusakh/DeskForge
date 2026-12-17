@@ -319,6 +319,23 @@ test('native PR and release builds share the same action and smoke contract', ()
   assert.ok(action.indexOf('Test exact native image') < action.indexOf('Save populated Go Docker caches'));
 });
 
+test('stable Docker publication supplies the Git tag as the application version', () => {
+  const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
+  const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
+  const smoke = readFileSync(new URL('../../docker/scripts/ci-smoke-test.sh', import.meta.url), 'utf8');
+  const version = "${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}";
+  assert.ok(action.includes('VERSION=' + version));
+  assert.ok(action.includes('EXPECTED_VERSION: ' + version));
+  assert.ok(action.includes('ci-smoke-test.sh "$PLATFORM" "$IMAGE" "$EXPECTED_VERSION"'));
+  assert.ok(docker.includes('ARG VERSION\n'));
+  assert.ok(docker.includes('if [ -n "$VERSION" ]'));
+  assert.ok(docker.includes("printf '%s' \"$VERSION\" > /app/resources/version"));
+  assert.ok(docker.indexOf('ARG VERSION\n') > docker.indexOf('COPY api/resources /app/resources'));
+  assert.ok(smoke.includes('expected_version=${3:-$(cat api/resources/version)}'));
+  assert.ok(smoke.includes('/api/version'));
+  assert.ok(smoke.includes('.code == 0 and .data == $version'));
+});
+
 test('native action uses an explicit sccache input, not workflow-only vars', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
