@@ -573,8 +573,8 @@ async fn handle_connection(
     handshakes: &Arc<Semaphore>,
     sessions: &Arc<Semaphore>,
 ) {
-    let peer_ip = hbb_common::try_into_v4(addr).ip();
-    if !ws && peer_ip.is_loopback() {
+    let peer_addr = hbb_common::try_into_v4(addr);
+    if !ws && peer_addr.ip().is_loopback() {
         let limiter = limiter.clone();
         tokio::spawn(async move {
             let mut stream = stream;
@@ -590,7 +590,7 @@ async fn handle_connection(
         });
         return;
     }
-    let ip = relay_ip_key(addr);
+    let ip = peer_addr.ip().to_string();
     if BLOCKLIST.read().await.contains(&ip) {
         log::info!("{} blocked", ip);
         return;
