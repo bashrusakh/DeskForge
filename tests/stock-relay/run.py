@@ -73,7 +73,27 @@ def run(relay):
             assert docker("exec","relay-e2e-target","cat","/tmp/remote-input-received").stdout=="a"
             until(lambda:screen("relay-e2e-controller","purple"),30,"updated remote pixels after input")
             assert relay_established(),"relay disconnected during input"
-            print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"desktop":"pass","remote_keyboard":"pass","updated_pixels":"pass","relay_tcp_both_legs":"pass"}))
+            # A normal user-initiated window close must reach the controlled
+            # application as CloseReason, not merely as a TCP reset.
+            def close_reasons():
+                p=exec_ui("relay-e2e-target", "find ~/.local/share/logs -type f -name '*.log' -exec grep -h -F 'receive close reason:' {} +")
+                return p.stdout.count("receive close reason:")
+            before=close_reasons()
+            title=exec_ui("relay-e2e-controller","xdotool getactivewindow getwindowname")
+            print("closing active remote window:",title.stdout.strip())
+            assert title.returncode==0
+            assert exec_ui("relay-e2e-controller","xdotool key alt+F4").returncode==0
+            until(lambda:close_reasons()>before,30,"explicit CloseReason received by controlled RustDesk")
+            until(lambda:not relay_established(),15,"both relay legs disconnected")
+            docker("exec","-d","relay-e2e-controller","bash","-c",
+                   'source /tmp/session.env; exec rustdesk --connect 987654321 --password "$TEST_PASSWORD" --relay')
+            xy=until(lambda:screen("relay-e2e-controller","purple") if relay_established() else None,90,"reconnected desktop")
+            x,y,_=xy.split()
+            assert exec_ui("relay-e2e-controller",f"xdotool mousemove {x} {y} click 1 key b").returncode==0
+            until(lambda:docker("exec","relay-e2e-target","cat","/tmp/remote-input-received",check=False).stdout=="b",20,"input after reconnect")
+            until(lambda:screen("relay-e2e-controller","green"),30,"fresh desktop pixels after reconnect")
+            assert relay_established()
+            print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"desktop":"pass","remote_keyboard":"pass","updated_pixels":"pass","relay_tcp_both_legs":"pass","close_reason":"pass","reconnect_and_new_input":"pass"}))
         finally:
             print("screen diagnostics",SCREEN_ERRORS)
             for role in ("target","controller"):

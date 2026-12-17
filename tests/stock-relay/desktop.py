@@ -8,10 +8,11 @@ root.configure(bg="#20c050")
 label=tk.Label(root,text="Relay E2E target",bg="#20c050",fg="white",font=("Sans",30))
 label.pack(expand=True)
 def key(event):
-    if event.char=="a":
-        Path("/tmp/remote-input-received").write_text("a")
-        root.configure(bg="#a020d0")
-        label.configure(bg="#a020d0",text="Remote input received")
+    if event.char in ("a","b"):
+        Path("/tmp/remote-input-received").write_text(event.char)
+        color="#a020d0" if event.char=="a" else "#20c050"
+        root.configure(bg=color)
+        label.configure(bg=color,text="Remote input received")
 root.bind("<KeyPress>",key)
 root.bind("<Button-1>",lambda e: root.focus_force())
 root.after(500,root.focus_force)

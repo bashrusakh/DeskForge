@@ -1,7 +1,7 @@
-name: Stock RustDesk drain regression E2E
+name: Stock RustDesk disconnect and reconnect E2E
 on:
   push:
-    branches: [chore/491-relay-drain-validation]
+    branches: [chore/491-stock-disconnect-validation]
 permissions:
   contents: read
 jobs:
