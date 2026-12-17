@@ -138,7 +138,7 @@ async fn write_set_to_file(file: &str, lock: &RwLock<HashSet<String>>) {
 
 async fn insert_ips(set: &RwLock<HashSet<String>>, ips: &str) {
     let mut w = set.write().await;
-    for ip in ips.split('|') {
+    for ip in ips.split('|').filter(|ip| !ip.is_empty()) {
         w.insert(normalize_relay_ip(ip));
     }
 }
@@ -148,7 +148,7 @@ async fn remove_ips(set: &RwLock<HashSet<String>>, ips: &str) {
     if ips == "all" {
         w.clear();
     } else {
-        for ip in ips.split('|') {
+        for ip in ips.split('|').filter(|ip| !ip.is_empty()) {
             w.remove(&normalize_relay_ip(ip));
         }
     }
@@ -178,7 +178,8 @@ fn load_list_file(file: &str) -> HashSet<String> {
         let mut contents = String::new();
         if handle.read_to_string(&mut contents).is_ok() {
             for x in contents.split('\n') {
-                if let Some(ip) = x.trim().split(' ').next() {
+                let ip = x.trim().split(' ').next().unwrap_or_default();
+                if !ip.is_empty() {
                     set.insert(normalize_relay_ip(ip));
                 }
             }
@@ -2191,7 +2192,7 @@ mod tests {
     #[tokio::test]
     async fn relay_list_mutations_normalize_equivalent_ip_keys() {
         let set = RwLock::new(HashSet::new());
-        insert_ips(&set, "::ffff:192.0.2.1|2001:0DB8:0:0:0:0:0:1").await;
+        insert_ips(&set, "::ffff:192.0.2.1||2001:0DB8:0:0:0:0:0:1|").await;
         {
             let entries = set.read().await;
             assert_eq!(entries.len(), 2);
@@ -2199,7 +2200,7 @@ mod tests {
             assert!(entries.contains("2001:db8::1"));
         }
 
-        remove_ips(&set, "192.0.2.1|2001:db8::1").await;
+        remove_ips(&set, "192.0.2.1||2001:db8::1|").await;
         assert!(set.read().await.is_empty());
     }
 
