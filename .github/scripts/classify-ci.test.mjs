@@ -20,6 +20,7 @@ const cases = [
   {"paths":["go.mod"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["go.work"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":[".node-version"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":[".bun-version"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["rust-toolchain.toml"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
   {"paths":["admin-ui/bun.lock"],"want":["ui","amd64","arm64"]},
