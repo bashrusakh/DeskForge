@@ -187,9 +187,11 @@ var rootCmd = &cobra.Command{
 		// The bundled services restore their policies before opening listeners.
 		// Keep the legacy startup behavior for manually launched API servers.
 		if replayServerCmdsEnabled() {
-			admin.ReplayServerCmds()
+			replayDone := admin.ReplayServerCmds()
+			startPeerProjectionSync(replayDone)
+		} else {
+			startPeerProjectionSync(nil)
 		}
-		startPeerProjectionSync()
 		startInternalCmdListener()
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
@@ -708,16 +710,83 @@ const peerProjectionSyncInterval = 10 * time.Second
 // tick; a run that cannot take it is skipped, not queued.
 var peerProjectionSyncLock sync.Mutex
 
+// accessPolicyMustLoginSource returns the HBBS MUST_LOGIN reader used for
+// policy initialization. Tests replace it with a fake.
+var accessPolicyMustLoginSource = func() service.MustLoginReader {
+	return &service.ServerCmdService{}
+}
+
+// accessPolicyReplayTimeout bounds how long the first policy initialization
+// waits for the startup replay of persisted server commands. The replay
+// re-applies MUST_LOGIN (and the other saved switches) after giving the
+// daemons time to bind, so reading HBBS earlier could mirror a stale value;
+// the bound keeps a stuck replay from blocking initialization forever.
+const accessPolicyReplayTimeout = 30 * time.Second
+
+// awaitServerCmdReplay waits up to timeout for the startup replay signal. A
+// nil channel means no replay is pending. It reports whether the replay
+// finished within the bound.
+func awaitServerCmdReplay(done <-chan struct{}, timeout time.Duration) bool {
+	if done == nil {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// initializeAccessPolicy mirrors the actual HBBS MUST_LOGIN switch into the
+// singleton policy while it is uninitialized: Y stores logged_in and N stores
+// any, so anonymous access stays allowed exactly when HBBS allows it. A stored
+// valid mode is never overwritten, which makes the startup call and the
+// sync-tick retries idempotent. An unreadable HBBS leaves the policy
+// uninitialized (fail-closed) and logs a fixed message; the next tick retries.
+func initializeAccessPolicy() {
+	changed, err := service.EnsureAccessPolicyInitialized(global.DB, accessPolicyMustLoginSource())
+	if err != nil {
+		if errors.Is(err, service.ErrMustLoginUnavailable) {
+			global.Logger.Error(service.AccessPolicyInitUnavailableMessage)
+		} else {
+			global.Logger.Error("access policy initialization: ", err)
+		}
+		return
+	}
+	if changed {
+		global.Logger.Info("access policy initialized from HBBS MUST_LOGIN")
+	}
+}
+
+// initializeAccessPolicyAfterReplay is the startup entry point: it waits
+// (bounded) for the server-command replay before the first MUST_LOGIN read, so
+// a persisted MUST_LOGIN that the replay re-applies is the value mirrored.
+// Later retry ticks call initializeAccessPolicy directly: the replay runs once.
+func initializeAccessPolicyAfterReplay(replayDone <-chan struct{}) {
+	if !awaitServerCmdReplay(replayDone, accessPolicyReplayTimeout) {
+		global.Logger.Warn("access policy initialization: server command replay still running; reading HBBS MUST_LOGIN now")
+	}
+	initializeAccessPolicy()
+}
+
 // startPeerProjectionSync reconciles the peer projection once and then on
 // every tick. It is started only by rootCmd.Run, never by a CLI maintenance
 // command. A failure (for example HBBS not reachable yet) is logged and
-// retried on the next tick; it never stops the API process.
-func startPeerProjectionSync() {
+// retried on the next tick; it never stops the API process. The same loop is
+// the retry point for access-policy initialization while MUST_LOGIN is
+// unreadable. replayDone is the startup server-command replay signal the first
+// initialization waits for.
+func startPeerProjectionSync(replayDone <-chan struct{}) {
 	go func() {
+		initializeAccessPolicyAfterReplay(replayDone)
 		syncPeerProjectionOnce()
 		ticker := time.NewTicker(peerProjectionSyncInterval)
 		defer ticker.Stop()
 		for range ticker.C {
+			initializeAccessPolicy()
 			syncPeerProjectionOnce()
 		}
 	}()

@@ -37,6 +37,7 @@ func Init(g *gin.Engine) {
 
 	RustdeskCmdBind(adg)
 	DeviceGroupBind(adg)
+	AccessBind(adg)
 	CustomBuildBind(adg)
 	CustomPresetBind(adg)
 	GithubBuildConfigBind(adg)
@@ -133,6 +134,24 @@ func DeviceGroupBind(rg *gin.RouterGroup) {
 		aR.POST("/create", cont.Create)
 		aR.POST("/update", cont.Update)
 		aR.POST("/delete", cont.Delete)
+	}
+}
+
+// AccessBind exposes the access-control administration. Every route is
+// administrator-only, including the read-only policy and report views.
+func AccessBind(rg *gin.RouterGroup) {
+	aR := rg.Group("/access").Use(middleware.AdminPrivilege())
+	{
+		cont := &admin.Access{}
+		aR.GET("/policy", cont.Policy)
+		aR.POST("/policy", cont.UpdatePolicy)
+		aR.GET("/user_group_rule/list", cont.UserGroupRuleList)
+		aR.POST("/user_group_rule/create", cont.UserGroupRuleCreate)
+		aR.POST("/user_group_rule/delete", cont.UserGroupRuleDelete)
+		aR.GET("/device_group_grant/list", cont.DeviceGroupGrantList)
+		aR.POST("/device_group_grant/create", cont.DeviceGroupGrantCreate)
+		aR.POST("/device_group_grant/delete", cont.DeviceGroupGrantDelete)
+		aR.GET("/report", cont.Report)
 	}
 }
 

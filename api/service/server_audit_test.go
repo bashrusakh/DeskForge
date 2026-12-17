@@ -35,7 +35,7 @@ func newServerAuditTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&model.User{}, &model.UserToken{}, &model.MFAChallenge{}, &model.UserThird{},
 		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{},
-		&model.Peer{}, &model.ServerAudit{},
+		&model.Peer{}, &model.ServerAudit{}, &model.DeviceGroupGrant{},
 	); err != nil {
 		t.Fatalf("migrate server audit tables: %v", err)
 	}

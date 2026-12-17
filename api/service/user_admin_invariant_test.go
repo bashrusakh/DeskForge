@@ -23,7 +23,7 @@ func TestAccountAdminInvariant(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	sqlDB.SetMaxOpenConns(4)
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{}, &model.AddressBook{},
-		&model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}); err != nil {
+		&model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}, &model.DeviceGroupGrant{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousServices := DB, AllService

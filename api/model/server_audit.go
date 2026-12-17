@@ -22,6 +22,13 @@ const (
 	ServerAuditActionPeerAssign      = "peer_assign"
 	ServerAuditActionMySessionRevoke = "my_session_revoke"
 	ServerAuditActionUserDelete      = "user_delete"
+	// Access administration. Each entry names the mutated object id and a
+	// bounded id context.
+	ServerAuditActionAccessPolicyUpdate     = "access_policy_update"
+	ServerAuditActionUserGroupRuleCreate    = "user_group_rule_create"
+	ServerAuditActionUserGroupRuleDelete    = "user_group_rule_delete"
+	ServerAuditActionDeviceGroupGrantCreate = "device_group_grant_create"
+	ServerAuditActionDeviceGroupGrantDelete = "device_group_grant_delete"
 )
 
 // ServerAudit records what a trusted server process actually did: the real

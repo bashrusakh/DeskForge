@@ -119,6 +119,26 @@ func (c *ServerAuditContext) Ids(key string, before, after uint) {
 		key+"="+strconv.FormatUint(uint64(before), 10)+"->"+strconv.FormatUint(uint64(after), 10))
 }
 
+// State appends one fixed state name as key=value, for server-owned enum
+// tokens such as a grantee type or an access mode. value must be a constant
+// token, never request text.
+func (c *ServerAuditContext) State(key, value string) {
+	if c == nil || value == "" {
+		return
+	}
+	c.fields = append(c.fields, key+"="+value)
+}
+
+// Transition appends one state transition as key=before->after. Both values
+// are server-owned enum tokens, never request text; before is empty when no
+// state existed yet.
+func (c *ServerAuditContext) Transition(key, before, after string) {
+	if c == nil || after == "" {
+		return
+	}
+	c.fields = append(c.fields, key+"="+before+"->"+after)
+}
+
 // String joins the fields and stops at the Context column bound. Every field is
 // short and server-built, so the bound only guards future callers and never
 // splits a field.

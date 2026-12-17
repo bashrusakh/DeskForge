@@ -197,9 +197,9 @@ live verifier may convert a pure permission denial (`no_grant`,
 `unassigned_admin_required`) into an allow with reason `switch_bypass`; it
 never overrides a validity denial (invalid, disabled, unknown or missing
 registration, quarantined/gone registration, blocked or unverified assignment,
-invalid session, evaluation error). The singleton policy row and this flag are
-initialized and edited only by a later admin stage; no current endpoint
-changes them.
+invalid session, evaluation error). The access admin API edits only the
+unassigned mode and the rule/grant rows; `SwitchBypass` stays read-only and no
+endpoint changes it (see [Access control administration](#access-control-administration)).
 
 The grant proves possession of a registered device key, not that the switch
 code was agreed with the target device: the requester's device identity is not
@@ -216,6 +216,72 @@ an allow, so it is not a bypass. The six-token admission line requires
 matching HBBS and API versions: an old HBBS with a new API, or the reverse, is
 rejected by the grammar and answered with `ERROR`, so a mixed deployment fails
 closed.
+
+## Access control administration
+
+The ACL is enforced as committed. The administrative surface only edits its
+policy and rules; there is no runtime "report-only" or "enforced" switch, and
+the pre-activation report plus the review procedure below is the activation
+gate.
+
+**Policy initialization.** After migrations, while the singleton policy row is
+absent or its unassigned mode is empty/unknown, the API reads the actual HBBS
+`MUST_LOGIN` switch over the loopback command port. `MUST_LOGIN=Y` stores
+`logged_in`; `MUST_LOGIN=N` stores `any`, so anonymous access stays allowed
+exactly when HBBS allows it (never login-required by default). A stored valid
+mode is never overwritten. The first read waits (bounded) for the startup replay
+of persisted server commands to finish, because that replay re-applies a saved
+`MUST_LOGIN`; reading earlier could mirror a stale value permanently. If HBBS is
+unreachable the mode stays uninitialized (unassigned devices are denied,
+fail-closed), a fixed message is logged, and the read is retried on the next
+projection sync tick (every 10 s while uninitialized).
+
+Endpoints under `/api/admin/access` (all administrator-only):
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /policy` | `{unassigned, switch_bypass, configured}`; `configured=false` while the stored mode is empty/unknown |
+| `POST /policy` | `{unassigned}` updates only the unassigned mode after validating `any`, `logged_in` or `admin_only`; `switch_bypass` stays read-only (disabled by decision) |
+| `GET /user_group_rule/list` | page of directional rules; filters `from_group_id`, `to_group_id` |
+| `POST /user_group_rule/create` | `{from_group_id,to_group_id}`; both groups must exist and the pair must be unique; a self pair is the intra-group rule |
+| `POST /user_group_rule/delete` | `{id}` |
+| `GET /device_group_grant/list` | page of grants; filters `device_group_id`, `grantee_type`, `grantee_id` |
+| `POST /device_group_grant/create` | `{device_group_id,grantee_type,grantee_id}`; the device group and the user or group grantee must exist and the triple must be unique |
+| `POST /device_group_grant/delete` | `{id}` |
+| `GET /report` | pre-activation report; `page`/`page_size` page its unverified list (hard cap 100) |
+
+List and report page sizes are capped at 100, and the echoed `page`/`page_size`
+are the effective values (`page=0` is served and echoed as page 1).
+
+Every mutation writes a server-observed audit entry (`access_policy_update`,
+`user_group_rule_create`/`_delete`, `device_group_grant_create`/`_delete`) with
+the actual operator, the observed result and bounded id context, in the same
+transaction as the mutation. A policy update records the mode transition
+(`unassigned=old->new`, with an empty old mode when the row did not exist). A
+rejected request (unknown group, duplicate pair/triple) writes nothing.
+
+Lifecycle cleanup runs in the deletion transaction: deleting a user group
+removes its `user_group_rules` in both directions and its grants as the `group`
+grantee, deleting a device group removes its `device_group_grants`, and deleting
+a user removes the grants where it is the `user` grantee.
+
+**Pre-activation report.** `GET /api/admin/access/report` returns the actual
+HBBS `MUST_LOGIN` value, the stored unassigned mode (or the mode
+initialization would write when none is stored), and the matched-device counts
+`total`, `assigned_verified`, `assigned_unverified`, `group_assigned`,
+`unassigned` and `hbbs_disabled` (independent predicates, not a partition).
+It also lists, with an explicit total, the assigned-unverified devices
+(`row_id`, `id`, `guid`, `user_id`): each carries
+`before=pre-ACL: login-derived owner could connect` and
+`after=denied until an administrator reviews and verifies the assignment`. An
+unverified owner is not a permission: the report never presents it as one, and
+the ACL denies it. HBBS unreachable is an error (503), never a zero-filled
+report.
+
+**Activation review.** An administrator resolves each assigned-unverified
+device through `POST /api/admin/peer/assign` (an explicit `user_id` verifies
+the owner) or clears the stale owner, then re-reads the report. Unverified
+assignments are intentionally not activated.
 
 ## Relay grants
 
@@ -634,6 +700,8 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 302 adds `access_policies.switch_bypass` (false by default; the admin API keeps it read-only); the 301 migration below is not rerun by it.
 
 Schema 301 adds the access-policy tables `access_policies` (singleton row id 1; `unassigned` is `any`, `logged_in` or `admin_only`), `user_group_rules` (directional `from_group_id` -> `to_group_id` grant, unique per pair; the row's existence grants and there is no allow/deny flag) and `device_group_grants` (a `user` or `group` grantee of one device group, unique per group/type/id). It is a table addition only with no data transform, and it does not create the singleton row: an absent or empty `unassigned` value means uninitialized and fails closed (unassigned devices are denied) until a later package initializes it from the actual MUST_LOGIN value. Deleting a user group, device group or user does not cascade to its rules or grants; grant cleanup is owned by the later grant-management package. The 300 and 299 migrations below are not rerun by it.
 

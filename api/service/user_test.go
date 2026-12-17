@@ -105,7 +105,7 @@ func TestDeleteUserDeviceAssignments(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{},
-		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}); err != nil {
+		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}, &model.DeviceGroupGrant{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices := DB, AllService
@@ -184,7 +184,7 @@ func TestDeleteUserFailsClosedOnConcurrentVerifiedAssignment(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{},
-		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}); err != nil {
+		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}, &model.DeviceGroupGrant{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices := DB, AllService
@@ -335,7 +335,7 @@ func TestDeleteUserRemovesPendingMFA(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{},
-		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}); err != nil {
+		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}, &model.DeviceGroupGrant{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices := DB, AllService

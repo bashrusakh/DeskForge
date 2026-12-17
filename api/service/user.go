@@ -304,6 +304,12 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
 			return err
 		}
+		// Device-group grants name the account as grantee; they could never
+		// grant access to a deleted account and would otherwise stay dangling.
+		if err := tx.Where("grantee_type = ? AND grantee_id = ?", model.GranteeTypeUser, current.Id).
+			Delete(&model.DeviceGroupGrant{}).Error; err != nil {
+			return err
+		}
 		var context ServerAuditContext
 		context.Count("cleared_assignments", clearedAssignments)
 		return recordServerAudit(tx, ServerAuditEntry{

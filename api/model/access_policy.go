@@ -12,6 +12,18 @@ const (
 	AccessUnassignedAdminOnly = "admin_only"
 )
 
+// AccessUnassignedModeValid reports whether mode is one of the stored
+// unassigned-device modes. An empty or unknown mode means the singleton policy
+// is uninitialized, which the evaluator treats as fail-closed.
+func AccessUnassignedModeValid(mode string) bool {
+	switch mode {
+	case AccessUnassignedAny, AccessUnassignedLoggedIn, AccessUnassignedAdminOnly:
+		return true
+	default:
+		return false
+	}
+}
+
 // AccessPolicy is the singleton global access policy (row 1).
 //
 // Unassigned is the mode applied to a device that has neither a verified user
@@ -61,6 +73,18 @@ type DeviceGroupGrant struct {
 	GranteeType   GranteeType `json:"grantee_type" gorm:"size:16;not null;uniqueIndex:idx_device_group_grant"`
 	GranteeId     uint        `json:"grantee_id" gorm:"not null;uniqueIndex:idx_device_group_grant"`
 	TimeModel
+}
+
+// UserGroupRuleList is one page of directional group rules.
+type UserGroupRuleList struct {
+	UserGroupRules []*UserGroupRule `json:"list"`
+	Pagination
+}
+
+// DeviceGroupGrantList is one page of device-group grants.
+type DeviceGroupGrantList struct {
+	DeviceGroupGrants []*DeviceGroupGrant `json:"list"`
+	Pagination
 }
 
 // AccessRoute names the connection path a decision is made for. It is

@@ -50,12 +50,23 @@ func (us *GroupService) Create(u *model.Group) error {
 	return res
 }
 // Delete removes a Group and nulls out user.group_id references in a transaction.
+// It also removes every directional user-group rule that names the group in
+// either direction and every device-group grant that names it as the group
+// grantee: neither could ever match a live member again.
 // peer.group_id is NOT touched here: it stores DeviceGroup IDs, never Group IDs
 // (the peer admin UI populates the group dropdown from /device_group/list).
 // Peer–DeviceGroup cleanup is handled exclusively by DeviceGroupDelete.
 func (us *GroupService) Delete(u *model.Group) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&model.User{}).Where("group_id = ?", u.Id).Update("group_id", 0).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("from_group_id = ? OR to_group_id = ?", u.Id, u.Id).
+			Delete(&model.UserGroupRule{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("grantee_type = ? AND grantee_id = ?", model.GranteeTypeGroup, u.Id).
+			Delete(&model.DeviceGroupGrant{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(u).Error
@@ -101,13 +112,18 @@ func (us *GroupService) DeviceGroupCreate(u *model.DeviceGroup) error {
 	res := DB.Create(u).Error
 	return res
 }
-// DeviceGroupDelete removes a DeviceGroup and nulls out peer.group_id references
-// in a transaction. peer.group_id stores DeviceGroup IDs (the peer admin UI
-// populates the group dropdown from /device_group/list), so this is the correct
-// and only place that clears peer–group assignments.
+// DeviceGroupDelete removes a DeviceGroup, nulls out peer.group_id references
+// and removes its device-group grants in a transaction. peer.group_id stores
+// DeviceGroup IDs (the peer admin UI populates the group dropdown from
+// /device_group/list), so this is the correct and only place that clears
+// peer–group assignments. A grant to a deleted device group could never grant
+// access again and would otherwise stay dangling.
 func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&model.Peer{}).Where("group_id = ?", u.Id).Update("group_id", 0).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("device_group_id = ?", u.Id).Delete(&model.DeviceGroupGrant{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(u).Error

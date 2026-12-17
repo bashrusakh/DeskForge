@@ -384,6 +384,13 @@ func IdHelpCommand() ServerCommand {
 	return ServerCommand{target: model.ServerCmdTargetIdServer, name: "h"}
 }
 
+// MustLoginCommand reads the current hbbs MUST_LOGIN switch. The daemon
+// answers "MUST_LOGIN: true" (Y: login required) or "MUST_LOGIN: false" (N:
+// anonymous access stays allowed).
+func MustLoginCommand() (ServerCommand, error) {
+	return ParseServerCommand(model.ServerCmdTargetIdServer, "must-login", "")
+}
+
 // RelayHelpCommand lists the hbbr control commands.
 func RelayHelpCommand() ServerCommand {
 	return ServerCommand{target: model.ServerCmdTargetRelayServer, name: "h"}
@@ -1212,6 +1219,51 @@ func decodePeerJSON(data []byte, target any) error {
 		return fmt.Errorf("%w: trailing data", ErrPeerResponseMalformed)
 	}
 	return nil
+}
+
+// MustLoginReader reads the live HBBS MUST_LOGIN switch. It is a seam so
+// policy initialization and the pre-activation report are testable without a
+// running HBBS.
+type MustLoginReader interface {
+	MustLogin() (bool, error)
+}
+
+// ErrMustLoginResponseMalformed means the HBBS must-login answer was not the
+// expected MUST_LOGIN line. It is never read as a default.
+var ErrMustLoginResponseMalformed = errors.New("malformed must-login response")
+
+// MustLogin reads the live HBBS MUST_LOGIN switch over the local loopback
+// control port. true means Y (login required), false means N (anonymous
+// access stays allowed).
+func (is *ServerCmdService) MustLogin() (bool, error) {
+	command, err := MustLoginCommand()
+	if err != nil {
+		return false, err
+	}
+	raw, err := is.SendCmd(idServerCommandPort(), command)
+	if err != nil {
+		return false, err
+	}
+	return ParseMustLoginResponse(raw)
+}
+
+// ParseMustLoginResponse parses hbbs's answer to a must-login read. The daemon
+// prints the debug form of its boolean, "MUST_LOGIN: true" or
+// "MUST_LOGIN: false"; the Y/N spellings are accepted with the same meaning.
+// Anything else is malformed, never a default.
+func ParseMustLoginResponse(raw string) (bool, error) {
+	value, ok := strings.CutPrefix(strings.TrimSpace(raw), "MUST_LOGIN:")
+	if !ok {
+		return false, fmt.Errorf("%w: missing MUST_LOGIN prefix", ErrMustLoginResponseMalformed)
+	}
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", "y":
+		return true, nil
+	case "false", "n":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%w: unexpected value", ErrMustLoginResponseMalformed)
+	}
 }
 
 func (is *ServerCmdService) Update(f *model.ServerCmd) error {

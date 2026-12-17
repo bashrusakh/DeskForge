@@ -12,7 +12,22 @@ import (
 // AccessService decides whether one operator may open one device
 // registration. The policy matrix itself is model.EvaluateAccess; this
 // service only loads its inputs from the database.
-type AccessService struct{}
+type AccessService struct {
+	// MustLogin is the HBBS MUST_LOGIN reader used by policy initialization
+	// and the pre-activation report. It is nil in production, where the local
+	// loopback command client is used; tests inject a fake.
+	MustLogin MustLoginReader
+}
+
+// mustLoginReader returns the injected reader or the local HBBS command
+// client. The AccessService itself may be a nil embedded pointer, so the
+// receiver is checked before its field is read.
+func (as *AccessService) mustLoginReader() MustLoginReader {
+	if as != nil && as.MustLogin != nil {
+		return as.MustLogin
+	}
+	return &ServerCmdService{}
+}
 
 // DecideForRegistration returns the ACL decision for the registration GUID
 // guid. operatorId identifies the authenticated requester and is reloaded from

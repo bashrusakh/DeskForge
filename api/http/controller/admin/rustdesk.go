@@ -312,17 +312,27 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 // если hbbs/hbbr ещё не подняли сокет — логируем и идём дальше. Небольшая задержка
 // даёт локальным серверам время забиндиться. Должен вызываться из cmd/apimain.go
 // ПОСЛЕ AutoMigrate.
-func ReplayServerCmds() {
+//
+// The returned channel is closed when the replay goroutine has finished
+// (including after a panic or a failed command). It is closed without the
+// startup delay when there is nothing to replay, so a caller that must read a
+// daemon value the replay can change (MUST_LOGIN) can order its read after it.
+func ReplayServerCmds() <-chan struct{} {
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer func() {
 			if r := recover(); r != nil {
 				global.Logger.Error(fmt.Sprintf("ReplayServerCmds panic: %v", r))
 			}
 		}()
+		states := service.AllService.ServerCmdService.AllCmdStates()
+		if len(states) == 0 {
+			return
+		}
 		time.Sleep(replayServerCmdsDelay)
 		serverCommandMutation.Lock()
 		defer serverCommandMutation.Unlock()
-		states := service.AllService.ServerCmdService.AllCmdStates()
 		for _, st := range states {
 			if os.Getenv("DESKFORGE_DOMAIN") != "" && st.Target == model.ServerCmdTargetIdServer && (st.Cmd == "rs" || st.Cmd == "relay-servers") {
 				continue
@@ -341,4 +351,5 @@ func ReplayServerCmds() {
 			}
 		}
 	}()
+	return done
 }
