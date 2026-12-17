@@ -391,6 +391,14 @@ jobs:
       - run: npm test
       - run: node --test ../tests/webcodecs.test.mjs ../tests/yuv-worker.test.mjs
       - run: node --test ../tests/webclient-core.test.mjs
+      - name: WebRTC browser contract
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        timeout-minutes: 3
+        run: |
+          python3 -m venv "$RUNNER_TEMP/deskforge-webrtc"
+          "$RUNNER_TEMP/deskforge-webrtc/bin/python" -m pip install playwright==1.66.0
+          "$RUNNER_TEMP/deskforge-webrtc/bin/python" tests/webclient_webrtc_browser.py
       - name: Web client video browser acceptance
         if: github.event_name == 'pull_request'
         working-directory: .
