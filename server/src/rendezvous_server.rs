@@ -2547,6 +2547,9 @@ mod tests {
     }
 
 
+    const TEST_WEBRTC_OFFER_FINGERPRINT: &str =
+        "sha-256 00:01:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F:10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F";
+
     fn test_webrtc_offer_endpoint(session_key: &str) -> String {
         let payload = serde_json::json!({
             "type": "offer",
@@ -2575,7 +2578,7 @@ mod tests {
 
     #[test]
     fn webrtc_offer_session_key_matches_the_upstream_envelope() {
-        let key = "sha-256 AA:BB:CC:DD";
+        let key = TEST_WEBRTC_OFFER_FINGERPRINT;
         assert_eq!(
             webrtc_offer_session_key(&test_webrtc_offer_endpoint(key)),
             Some(key.to_owned())
@@ -2620,7 +2623,7 @@ mod tests {
             peer.last_reg_time = Instant::now();
         }
 
-        let session_key = "sha-256 AA:BB:CC:DD";
+        let session_key = TEST_WEBRTC_OFFER_FINGERPRINT;
         let offer = test_webrtc_offer_endpoint(session_key);
         let request = PunchHoleRequest {
             id: "123456789".to_owned(),
@@ -2681,7 +2684,7 @@ mod tests {
 
         let request = PunchHoleRequest {
             id: "123456789".to_owned(),
-            webrtc_sdp_offer: test_webrtc_offer_endpoint("sha-256 AA:BB:CC:DD"),
+            webrtc_sdp_offer: test_webrtc_offer_endpoint(TEST_WEBRTC_OFFER_FINGERPRINT),
             ..Default::default()
         };
         let (message, target) = server
@@ -2730,7 +2733,7 @@ mod tests {
 
         let request = PunchHoleRequest {
             id: "123456789".to_owned(),
-            webrtc_sdp_offer: test_webrtc_offer_endpoint("sha-256 AA:BB:CC:DD"),
+            webrtc_sdp_offer: test_webrtc_offer_endpoint(TEST_WEBRTC_OFFER_FINGERPRINT),
             ..Default::default()
         };
         let mut message = RendezvousMessage::new();
@@ -2772,7 +2775,7 @@ mod tests {
         let (mut server, mut rx) = test_server(db).await;
         let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
         let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
-        let session_key = "sha-256 AA:BB:CC:DD";
+        let session_key = TEST_WEBRTC_OFFER_FINGERPRINT;
         assert!(
             server
                 .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
@@ -2780,7 +2783,7 @@ mod tests {
         );
         assert!(
             !server
-                .register_webrtc_route("sha-256 EE:FF", "123456789", initiator_addr, peer_addr)
+                .register_webrtc_route("sha-256 40:41:42:43:44:45:46:47:48:49:4A:4B:4C:4D:4E:4F:50:51:52:53:54:55:56:57:58:59:5A:5B:5C:5D:5E:5F", "123456789", initiator_addr, peer_addr)
                 .await,
             "a second answer-ambiguous session for the same initiator/peer must be declined"
         );
@@ -3760,7 +3763,7 @@ mod tests {
         let (mut server, _rx) = test_server(db).await;
         let (initiator_addr, mut receiver, _read_half) = tcp_sink_pair(&server).await;
         let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
-        let session_key = "sha-256 11:22:33:44";
+        let session_key = "sha-256 60:61:62:63:64:65:66:67:68:69:6A:6B:6C:6D:6E:6F:70:71:72:73:74:75:76:77:78:79:7A:7B:7C:7D:7E:7F";
         assert!(
             server
                 .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
@@ -3823,7 +3826,7 @@ mod tests {
         let (mut server, _rx) = test_server(db).await;
         let (initiator_addr, mut receiver, _read_half) = tcp_sink_pair(&server).await;
         let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
-        let session_key = "sha-256 55:66:77:88";
+        let session_key = "sha-256 80:81:82:83:84:85:86:87:88:89:8A:8B:8C:8D:8E:8F:90:91:92:93:94:95:96:97:98:99:9A:9B:9C:9D:9E:9F";
         assert!(
             server
                 .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
@@ -3898,7 +3901,7 @@ mod tests {
         let (mut server, mut rx) = test_server(db).await;
         let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
         let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
-        let session_key = "sha-256 99:AA:BB:CC";
+        let session_key = "sha-256 A0:A1:A2:A3:A4:A5:A6:A7:A8:A9:AA:AB:AC:AD:AE:AF:B0:B1:B2:B3:B4:B5:B6:B7:B8:B9:BA:BB:BC:BD:BE:BF";
         assert!(
             server
                 .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
