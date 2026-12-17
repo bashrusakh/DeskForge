@@ -2883,7 +2883,7 @@ mod tests {
             "WSS answerer signaling must match the registered peer connection, not just its IP"
         );
         assert!(
-            timeout(20, rx.recv()).await.is_err(),
+            timeout(100, rx.recv()).await.is_err(),
             "a candidate from another WSS connection must not be forwarded"
         );
 
@@ -2900,7 +2900,7 @@ mod tests {
             "unencrypted TCP must not be accepted as an answerer ICE channel"
         );
         assert!(
-            timeout(20, rx.recv()).await.is_err(),
+            timeout(100, rx.recv()).await.is_err(),
             "a candidate from an unbound transport must not be forwarded"
         );
 
@@ -3924,7 +3924,7 @@ mod tests {
         let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
         assert_eq!(response.punch_hole_response().webrtc_sdp_answer, answer);
         assert!(
-            udp_socket.next_timeout(20).await.is_none(),
+            udp_socket.next_timeout(100).await.is_none(),
             "a retained TCP signaling sink must receive the answer instead of UDP"
         );
         assert!(server
