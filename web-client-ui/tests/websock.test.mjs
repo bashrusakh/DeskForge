@@ -142,3 +142,26 @@ test('socket error after open rejects a pending read', async () => {
   await rejected
   ws.close()
 })
+
+test('a remote close cannot resurrect an already opened socket', async () => {
+  const ws = await opened()
+  const event = { type: 'close', code: 1006 }
+  const receive = ws._websocket.onmessage
+  ws._websocket.remoteClose(event)
+  ws._websocket.onopen?.({})
+  receive({ data: Uint8Array.of(0x32, 2, 0x10, 7).buffer })
+  await assert.rejects(ws.open(), reason => reason === event)
+  await assert.rejects(ws.next(), reason => reason === event)
+  ws.close()
+})
+
+test('remote close during open settles the attempt and ignores a late open', async () => {
+  const ws = new Websock('wss://example.test')
+  const opening = assert.rejects(ws.open(), reason => reason === 'Reset by the peer')
+  const event = { type: 'close', code: 1006 }
+  ws._websocket.remoteClose(event)
+  ws._websocket.onopen?.({})
+  await opening
+  await assert.rejects(ws.open(), reason => reason === event)
+  ws.close()
+})

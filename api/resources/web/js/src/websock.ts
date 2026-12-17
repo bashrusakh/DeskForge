@@ -83,7 +83,12 @@ export default class Websock {
 
   open(timeout: number = 12000): Promise<Websock> {
     if (this.closed) return Promise.reject(this._status);
-    if (this.opening) return this.opening;
+    if (this.opening) {
+      // A Websock owns exactly one native socket. A fulfilled open promise
+      // must not advertise a socket that has since terminated.
+      return this.cancelOpen || this._status === "open"
+        ? this.opening : Promise.reject(this._status);
+    }
     this.opening = new Promise((resolve, reject) => {
       const finish = () => {
         clearTimeout(timer);
@@ -98,7 +103,7 @@ export default class Websock {
         this.close();
       }, timeout);
       this._websocket.onopen = () => {
-        if (this.closed) return;
+        if (this.closed || !this.cancelOpen) return;
         this._latency = new Date().getTime() - this._latency;
         this._status = "open";
         finish();
@@ -108,6 +113,7 @@ export default class Websock {
       this._websocket.onclose = (e) => {
         if (this.closed) return;
         this._status = e;
+        this._websocket.onmessage = null;
         this.cancelOpen?.("Reset by the peer");
         this.pendingRead?.reject(e);
         this._eventHandlers.close(e);
@@ -115,6 +121,7 @@ export default class Websock {
       this._websocket.onerror = (e) => {
         if (this.closed) return;
         this._status = e;
+        this._websocket.onmessage = null;
         if (this.cancelOpen) {
           this.cancelOpen("Failed to connect to " + (this._isRendezvous ? "rendezvous" : "relay") + " server");
           this.close();
@@ -164,7 +171,7 @@ export default class Websock {
   }
 
   _recv_message(e: any) {
-    if (this.closed) return;
+    if (this.closed || this._status !== "open") return;
     if (e.data instanceof window.ArrayBuffer) {
       let bytes = new Uint8Array(e.data);
       const k = this._secretKey;

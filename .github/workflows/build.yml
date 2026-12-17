@@ -284,6 +284,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -319,10 +320,44 @@ jobs:
         run: |
           npm ci
           npm run build
+      # Compare against the actual PR base, only when Admin UI presentation can change.
+      - name: Prepare Admin UI visual baseline
+        id: visual-base
+        if: ${{ github.event_name == 'pull_request' }}
+        working-directory: .
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- admin-ui/src; then
+            exit 0
+          fi
+          base="$RUNNER_TEMP/admin-ui-base"
+          git worktree add --detach "$base" HEAD^1
+          npm --prefix "$base/admin-ui" ci
+          npm --prefix "$base/admin-ui" run build
+          echo "DESKFORGE_VISUAL_BASE_DIST=$base/admin-ui/dist" >> "$GITHUB_ENV"
+          echo "DESKFORGE_VISUAL_OUTPUT=$RUNNER_TEMP/admin-ui-visual" >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: Admin UI browser smoke test
         working-directory: .
         timeout-minutes: 10
         run: bash tests/admin_ui_browser.sh
+      - name: Upload Admin UI visual comparison
+        if: ${{ !cancelled() && steps.visual-base.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admin-ui-visual
+          path: ${{ runner.temp }}/admin-ui-visual
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload selected command review screenshots
+        if: ${{ !cancelled() && steps.visual-base.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admin-ui-command-review
+          path: ${{ runner.temp }}/admin-ui-visual/*-review-*-pending.png
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod

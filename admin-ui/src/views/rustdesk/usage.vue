@@ -5,7 +5,7 @@
         <h2 class="card-title">{{ T('CommandUsage') }}</h2>
         <details class="command-details"><summary :aria-label="T('CommandUsage') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">USAGE</span></details>
       </div>
-      <el-button ref="refreshButton" :loading="loading" :disabled="!canSend || loading" @click="refresh">{{ T('Refresh') }}</el-button>
+      <el-button ref="refreshButton" icon="ElIconRefresh" :loading="loading" :disabled="!canSend || loading" @click="refresh">{{ T('Refresh') }}</el-button>
     </div>
     <p v-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
     <p v-else-if="failed" role="alert">{{ T(loaded ? 'CommandStaleList' : 'FailedToLoad') }}</p>
