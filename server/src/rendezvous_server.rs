@@ -151,9 +151,11 @@ const DEFAULT_MAX_CONCURRENT_REGISTRATIONS: usize = 64;
 // CONNECT_TIMEOUT, while the route needs a little margin for delayed candidates.
 const WEBRTC_ROUTE_TTL: Duration = Duration::from_secs(30);
 const MAX_WEBRTC_ROUTES: usize = 1024;
-const MAX_WEBRTC_ROUTES_PER_IP: usize = 32;
-// Match the native answerer's 16 concurrent WebRTC setup slots.
-const MAX_WEBRTC_ROUTES_PER_PEER: usize = 16;
+// Allow several native hosts behind one NAT without letting one source dominate the table.
+const MAX_WEBRTC_ROUTES_PER_IP: usize = 128;
+// Twice the native answerer's 16 setup slots, allowing completed routes to expire
+// while the host accepts another wave of offers.
+const MAX_WEBRTC_ROUTES_PER_PEER: usize = 32;
 // Allow retries and the native ICE dedup window without unbounded forwarding.
 const MAX_WEBRTC_CANDIDATES_PER_DIRECTION: usize = 256;
 const MAX_WEBRTC_SESSION_KEY_BYTES: usize = 256;
