@@ -15,6 +15,8 @@ type Pending = {
   reject: (error: Error) => void;
 };
 
+export class WebRtcRemoteClose extends Error {}
+
 export class WebRtcStream {
   private readonly peer: RTCPeerConnection;
   private readonly channel: RTCDataChannel;
@@ -43,7 +45,7 @@ export class WebRtcStream {
     channel.addEventListener("message", this.receive);
     channel.addEventListener("bufferedamountlow", this.pump);
     channel.addEventListener("close", this.ended);
-    channel.addEventListener("error", this.ended);
+    channel.addEventListener("error", this.errored);
   }
 
   // The caller must not mutate bytes until this write settles. Resolution means
@@ -140,29 +142,36 @@ export class WebRtcStream {
     this.stallTimer = undefined;
   }
 
-  private ended = () => this.fail(new Error("WebRTC channel closed"));
+  private ended = () => this.fail(this.received
+    ? new Error("WebRTC channel closed during fragmented message")
+    : new WebRtcRemoteClose("WebRTC channel closed"));
+
+  private errored = () => this.fail(new Error("WebRTC channel error"));
 
   private fail(error: Error) {
     if (this.closed) return;
-    this.terminate(error);
-    this.onFailure(error);
+    this.terminate(error, true);
   }
 
   close() {
     if (!this.closed) this.terminate(new Error("WebRTC stream closed"));
   }
 
-  private terminate(error: Error) {
+  private terminate(error: Error, notify = false) {
     this.closed = true;
     this.clearStall();
     this.channel.removeEventListener("message", this.receive);
     this.channel.removeEventListener("bufferedamountlow", this.pump);
     this.channel.removeEventListener("close", this.ended);
-    this.channel.removeEventListener("error", this.ended);
+    this.channel.removeEventListener("error", this.errored);
     for (const item of this.pending) item.reject(error);
     this.pending = [];
     this.pendingBytes = 0;
     this.resetReceive();
-    this.peer.close();
+    try {
+      if (notify) this.onFailure(error);
+    } finally {
+      this.peer.close();
+    }
   }
 }
