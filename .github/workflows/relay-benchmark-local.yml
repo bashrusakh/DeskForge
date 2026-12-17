@@ -1,0 +1,28 @@
+name: Relay comparison (isolated)
+on:
+  push:
+    branches: [chore/422-relay-benchmark]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build exact revisions with the same toolchain
+        run: |
+          set -eux
+          rustup show
+          lscpu
+          ulimit -n
+          for rev in be77eea707a7b29b43b93ee8ec7c8952060ea434 c1e96f20d577e9bfd6788b7fe80df5e2ea605b30; do
+            git worktree add --detach "/tmp/$rev" "$rev"
+            (cd "/tmp/$rev/server"; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+            cp /tmp/relay-target/release/hbbr "/tmp/hbbr-$rev"
+          done
+      - name: Compare relay binaries on one runner
+        run: python3 .github/scripts/relay-benchmark-local.py /tmp/hbbr-be77eea707a7b29b43b93ee8ec7c8952060ea434 /tmp/hbbr-c1e96f20d577e9bfd6788b7fe80df5e2ea605b30
