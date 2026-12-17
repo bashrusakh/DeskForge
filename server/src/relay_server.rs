@@ -987,8 +987,8 @@ impl StreamTrait for FramedStream {
                 let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
                 read_parts.read_buf = parts.read_buf;
                 read_parts.write_buf = parts.write_buf;
-                let reader =
-                    Framed::from_parts(read_parts).map(|result| result.map(|bytes| bytes.freeze()));
+                let reader = Framed::from_parts(read_parts)
+                    .map(|result| result.map(|bytes| bytes.freeze()));
                 let writer = hbb_common::futures_util::sink::unfold(
                     writer,
                     |mut writer, mut bytes: Bytes| async move {
@@ -1647,7 +1647,10 @@ mod tests {
 
     #[tokio::test]
     async fn relay_raw_sink_writes_original_bytes_and_propagates_errors() {
-        use std::task::{Context, Poll};
+        use std::{
+            io,
+            task::{Context, Poll},
+        };
         use tokio::io::ReadBuf;
 
         struct Probe {
@@ -1691,13 +1694,13 @@ mod tests {
                 Poll::Ready(Ok(n))
             }
 
-            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
                 assert_eq!(self.offset, self.expected.len());
                 self.flushed.store(true, Ordering::Relaxed);
                 Poll::Ready(Ok(()))
             }
 
-            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
                 Poll::Ready(Ok(()))
             }
         }
