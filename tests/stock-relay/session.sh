@@ -38,6 +38,12 @@ for i in $(seq 1 50); do
 done
 xdpyinfo >/dev/null
 openbox >/tmp/openbox.log 2>&1 &
+# Wait for the EWMH window manager before starting either desktop.
+for i in $(seq 1 50); do
+  if wmctrl -m >/dev/null 2>&1; then break; fi
+  sleep .1
+done
+wmctrl -m >/dev/null
 if [ "$TEST_ROLE" = target ]; then
   rustdesk --server >/tmp/rustdesk.log 2>&1 &
   exec python3 /e2e/desktop.py

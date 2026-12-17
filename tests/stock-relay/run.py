@@ -33,6 +33,7 @@ def cleanup():
     docker("rm","-f","relay-e2e-target","relay-e2e-controller",check=False)
 def run(relay,renderer):
     print(json.dumps({"relay":relay,"renderer":renderer,"stage":"start"}),flush=True)
+    SCREEN_ERRORS.clear()
     cleanup()
     with tempfile.TemporaryDirectory() as tmp,open(tmp+"/hbbs.log","w+") as hbbslog,open(tmp+"/hbbr.log","w+") as hbbrlog:
         env=dict(os.environ,RUST_LOG="debug",ALWAYS_USE_RELAY="Y")
@@ -154,7 +155,8 @@ def run(relay,renderer):
             print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"renderer":renderer,"desktop":"pass","remote_keyboard":"pass","updated_pixels":"pass","relay_tcp_both_legs":"pass","close_reason":"pass","initial_reconnect_image":initial_image,"reconnect_and_new_input":"pass","fresh_remote_pixels":"pass"}))
         finally:
             print("screen diagnostics",SCREEN_ERRORS)
-            print("controller windows:",exec_ui("relay-e2e-controller","wmctrl -lG; xdotool getactivewindow getwindowname").stdout)
+            for role in ("target","controller"):
+                print(role+" windows:",exec_ui("relay-e2e-"+role,"wmctrl -lG; xdotool getactivewindow getwindowname").stdout)
             for role in ("target","controller"):
                 name="relay-e2e-"+role
                 print(name,docker("logs","--tail","80",name,check=False).stdout[-8000:].replace(password,"[test password]"))
