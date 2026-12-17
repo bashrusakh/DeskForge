@@ -52,7 +52,9 @@ const GRANT_TTL: Duration = Duration::from_secs(30);
 /// Upper bound of stored grants. Each entry is a uuid and a few small fields;
 /// the cap keeps a flood of pushes from growing the map without limit.
 /// Expired entries are purged on every access, and at the cap the entry
-/// closest to expiry is evicted.
+/// closest to expiry is evicted. With the 30 s TTL this also means one
+/// admitted client can evict other in-flight parked legs' grants by pushing
+/// enough of its own.
 const MAX_GRANTS: usize = 4096;
 
 /// Protective floor of the distinct relay scope counter bound. The effective
@@ -253,7 +255,10 @@ fn with_write_stall_timeout<S: AsyncWrite>(
 fn parse_max_relay_connections(name: &str, value: &str) -> ResultType<usize> {
     match value.parse::<usize>() {
         Ok(n) if (2..=Semaphore::MAX_PERMITS).contains(&n) => Ok(n),
-        _ => bail!("{name} must be an integer in 2..={}", Semaphore::MAX_PERMITS),
+        _ => bail!(
+            "{name} must be an integer in 2..={}",
+            Semaphore::MAX_PERMITS
+        ),
     }
 }
 
@@ -582,7 +587,9 @@ fn fair_share_caps(
     } else if target.abs_diff(previous_reserved) > hysteresis {
         target
     } else {
-        previous_reserved.min(total)
+        // A held value obeys the current bounds too: after a total decrease
+        // it must not pin the Free pool below the configured share.
+        previous_reserved.min(share_cap).min(total)
     };
     FairShareCaps {
         reserved,
@@ -1025,71 +1032,149 @@ async fn write_set_to_file(file: &str, lock: &RwLock<HashSet<String>>) {
     }
 }
 
+fn load_list_file(file: &str) -> HashSet<String> {
+    let mut set = HashSet::new();
+    if let Ok(mut handle) = std::fs::File::open(file) {
+        let mut contents = String::new();
+        if handle.read_to_string(&mut contents).is_ok() {
+            for x in contents.split('\n') {
+                if let Some(ip) = x.trim().split(' ').next() {
+                    set.insert(ip.to_owned());
+                }
+            }
+        }
+    }
+    set
+}
+
+fn insert_ips(set: &mut HashSet<String>, ips: &str) {
+    for ip in ips.split('|') {
+        set.insert(ip.to_owned());
+    }
+}
+
+fn remove_ips(set: &mut HashSet<String>, ips: &str) {
+    if ips == "all" {
+        set.clear();
+    } else {
+        for ip in ips.split('|') {
+            set.remove(ip);
+        }
+    }
+}
+
 // Insert IP(s) ('|'-separated) into `set`, then persist atomically. Co-locating the
 // mutation with the disk write means a new call site cannot forget to persist.
 async fn set_insert(file: &str, set: &RwLock<HashSet<String>>, ips: &str) {
-    {
-        let mut w = set.write().await;
-        for ip in ips.split('|') {
-            w.insert(ip.to_owned());
-        }
-    } // drop write guard before write_set_to_file re-locks for reading
+    insert_ips(&mut *set.write().await, ips); // the guard drops at the end of the statement
     write_set_to_file(file, set).await;
 }
 
 // Remove IP(s) ('|'-separated), or clear the whole set when `ips == "all"`, then
 // persist atomically.
 async fn set_remove(file: &str, set: &RwLock<HashSet<String>>, ips: &str) {
-    {
-        let mut w = set.write().await;
-        if ips == "all" {
-            w.clear();
-        } else {
-            for ip in ips.split('|') {
-                w.remove(ip);
-            }
-        }
-    } // drop write guard before write_set_to_file re-locks for reading
+    remove_ips(&mut *set.write().await, ips);
     write_set_to_file(file, set).await;
+}
+
+async fn apply_list_command(
+    blacklist: &RwLock<HashSet<String>>,
+    blocklist: &RwLock<HashSet<String>>,
+    cmd: &str,
+    arg: &str,
+) {
+    match cmd {
+        "blacklist-add" | "ba" => insert_ips(&mut *blacklist.write().await, arg),
+        "blacklist-remove" | "br" => remove_ips(&mut *blacklist.write().await, arg),
+        "blocklist-add" | "Ba" => insert_ips(&mut *blocklist.write().await, arg),
+        "blocklist-remove" | "Br" => remove_ips(&mut *blocklist.write().await, arg),
+        _ => {}
+    }
+}
+
+// In managed mode the validated snapshot is the complete relay-list policy:
+// ignored legacy files must not resurrect entries, and the legacy files are
+// rewritten to match the snapshot state. Without a snapshot keep reading the
+// legacy files for standalone binary compatibility.
+async fn initialize_relay_lists(
+    policy: Option<&[(&str, &str)]>,
+    blacklist_file: &str,
+    blocklist_file: &str,
+    blacklist: &RwLock<HashSet<String>>,
+    blocklist: &RwLock<HashSet<String>>,
+) {
+    match policy {
+        Some(policy) => {
+            blacklist.write().await.clear();
+            blocklist.write().await.clear();
+            for (cmd, arg) in policy {
+                apply_list_command(blacklist, blocklist, cmd, arg).await;
+            }
+            write_set_to_file(blacklist_file, blacklist).await;
+            write_set_to_file(blocklist_file, blocklist).await;
+        }
+        None => {
+            *blacklist.write().await = load_list_file(blacklist_file);
+            *blocklist.write().await = load_list_file(blocklist_file);
+        }
+    }
 }
 
 #[tokio::main(flavor = "multi_thread")]
 pub async fn start(port: &str, key: &str) -> ResultType<()> {
     crate::common::init_start_time();
+    // Load and validate the managed snapshot before opening listeners or
+    // mutating policy state: a missing or malformed snapshot must abort with
+    // its own diagnostic instead of starting with stale defaults.
+    let startup_commands = crate::startup::load_commands()?;
+    let startup_policy = match &startup_commands {
+        Some(commands) => Some(crate::startup::validate_relay_commands(commands)?),
+        None => None,
+    };
     // Validate limits before opening listeners or touching key state: an
     // invalid value must abort startup with its own diagnostic.
     check_params()?;
     let key = get_server_sk(key)?;
-    if let Ok(mut file) = std::fs::File::open(BLACKLIST_FILE) {
-        let mut contents = String::new();
-        if file.read_to_string(&mut contents).is_ok() {
-            for x in contents.split('\n') {
-                if let Some(ip) = x.trim().split(' ').next() {
-                    BLACKLIST.write().await.insert(ip.to_owned());
-                }
-            }
-        }
-    }
+    let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
+    initialize_relay_lists(
+        startup_policy.as_deref(),
+        BLACKLIST_FILE,
+        BLOCKLIST_FILE,
+        &BLACKLIST,
+        &BLOCKLIST,
+    )
+    .await;
     log::info!(
         "#blacklist({}): {}",
         BLACKLIST_FILE,
         BLACKLIST.read().await.len()
     );
-    if let Ok(mut file) = std::fs::File::open(BLOCKLIST_FILE) {
-        let mut contents = String::new();
-        if file.read_to_string(&mut contents).is_ok() {
-            for x in contents.split('\n') {
-                if let Some(ip) = x.trim().split(' ').next() {
-                    BLOCKLIST.write().await.insert(ip.to_owned());
-                }
-            }
-        }
-    }
     log::info!(
         "#blocklist({}): {}",
         BLOCKLIST_FILE,
         BLOCKLIST.read().await.len()
     );
+    // Apply the snapshot's limit commands through the same typed command path
+    // the admin CLI uses, so a saved value behaves exactly like a live one.
+    if let Some(policy) = &startup_policy {
+        for (cmd, arg) in policy {
+            if matches!(
+                *cmd,
+                "downgrade-threshold"
+                    | "dt"
+                    | "downgrade-start-check"
+                    | "t"
+                    | "limit-speed"
+                    | "ls"
+                    | "total-bandwidth"
+                    | "tb"
+                    | "single-bandwidth"
+                    | "sb"
+            ) {
+                check_cmd(format!("{cmd} {arg}").as_bytes(), limiter.clone()).await;
+            }
+        }
+    }
     let port: u16 = port.parse()?;
     log::info!("Listening on tcp :{}", port);
     let port2 = port + 2;
@@ -1097,7 +1182,13 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     let main_task = async move {
         loop {
             log::info!("Start");
-            io_loop(listen_any(port).await?, listen_any(port2).await?, &key).await;
+            io_loop(
+                listen_any(port).await?,
+                listen_any(port2).await?,
+                &key,
+                &limiter,
+            )
+            .await;
         }
     };
     let listen_signal = crate::common::listen_signal();
@@ -1620,15 +1711,14 @@ fn is_relay_grant_command(cmd: &[u8]) -> bool {
     &rest[..end] == b"relay-grant"
 }
 
-async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str) {
-    let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
+async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str, limiter: &Limiter) {
     loop {
         tokio::select! {
             res = listener.accept() => {
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, &limiter, key, false).await;
+                        handle_connection(stream, addr, limiter, key, false).await;
                     }
                     Err(err) => {
                        log::error!("listener.accept failed: {}", err);
@@ -1640,7 +1730,7 @@ async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str) {
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, &limiter, key, true).await;
+                        handle_connection(stream, addr, limiter, key, true).await;
                     }
                     Err(err) => {
                        log::error!("listener2.accept failed: {}", err);
@@ -2353,9 +2443,162 @@ mod tests {
     use super::*;
     use hbb_common::bytes::BytesMut;
     use hbb_common::tokio::sync::mpsc;
+    use std::fs;
     use std::{sync::atomic::AtomicBool, sync::Arc};
 
     const GUID: [u8; 16] = [0xab; 16];
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "deskforge-relay-{}-{}-{}",
+            std::process::id(),
+            name,
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    struct EnvGuard {
+        name: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvGuard {
+        fn set(name: &'static str, value: &std::path::Path) -> Self {
+            let previous = std::env::var_os(name);
+            std::env::set_var(name, value);
+            Self { name, previous }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(value) => std::env::set_var(self.name, value),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn managed_snapshot_replaces_legacy_lists_and_syncs_files() {
+        let dir = temp_dir("managed");
+        let blacklist_file = dir.join("blacklist.txt");
+        let blocklist_file = dir.join("blocklist.txt");
+        let blacklist_file = blacklist_file.to_str().unwrap();
+        let blocklist_file = blocklist_file.to_str().unwrap();
+        let blacklist = RwLock::new(HashSet::new());
+        let blocklist = RwLock::new(HashSet::new());
+
+        // Legacy files contain stale entries, but an empty managed snapshot
+        // must clear memory and rewrite the files without those entries.
+        fs::write(blacklist_file, "192.0.2.1\n").unwrap();
+        fs::write(blocklist_file, "192.0.2.2\n").unwrap();
+        let commands: Vec<String> = Vec::new();
+        let policy = crate::startup::validate_relay_commands(&commands).unwrap();
+        initialize_relay_lists(
+            Some(&policy),
+            blacklist_file,
+            blocklist_file,
+            &blacklist,
+            &blocklist,
+        )
+        .await;
+        assert!(blacklist.read().await.is_empty());
+        assert!(blocklist.read().await.is_empty());
+        assert_eq!(fs::read_to_string(blacklist_file).unwrap(), "");
+        assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "");
+
+        // Even if legacy files reappear, a nonempty managed snapshot is the
+        // sole source of list state and rewrites the files to match.
+        fs::write(blacklist_file, "192.0.2.1\n").unwrap();
+        fs::write(blocklist_file, "192.0.2.2\n").unwrap();
+        blacklist.write().await.insert("192.0.2.1".to_owned());
+        blocklist.write().await.insert("192.0.2.2".to_owned());
+        let commands = vec!["blocklist-add 192.0.2.3".to_owned()];
+        let policy = crate::startup::validate_relay_commands(&commands).unwrap();
+        initialize_relay_lists(
+            Some(&policy),
+            blacklist_file,
+            blocklist_file,
+            &blacklist,
+            &blocklist,
+        )
+        .await;
+        let blacklist_set = blacklist.read().await;
+        let blocklist_set = blocklist.read().await;
+        assert!(blacklist_set.is_empty());
+        assert_eq!(
+            blocklist_set.iter().cloned().collect::<Vec<_>>(),
+            vec!["192.0.2.3".to_owned()]
+        );
+        assert_eq!(fs::read_to_string(blacklist_file).unwrap(), "");
+        assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "192.0.2.3\n");
+        drop(blacklist_set);
+        drop(blocklist_set);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn standalone_mode_loads_legacy_lists() {
+        let dir = temp_dir("standalone");
+        let blacklist_file = dir.join("blacklist.txt");
+        let blocklist_file = dir.join("blocklist.txt");
+        fs::write(&blacklist_file, "192.0.2.1\n192.0.2.9\n").unwrap();
+        fs::write(&blocklist_file, "192.0.2.2\n").unwrap();
+        let blacklist_file = blacklist_file.to_str().unwrap();
+        let blocklist_file = blocklist_file.to_str().unwrap();
+        let blacklist = RwLock::new(HashSet::new());
+        let blocklist = RwLock::new(HashSet::new());
+
+        initialize_relay_lists(None, blacklist_file, blocklist_file, &blacklist, &blocklist).await;
+        let blacklist_set = blacklist.read().await;
+        let blocklist_set = blocklist.read().await;
+        assert!(blacklist_set.contains("192.0.2.1"));
+        assert!(blacklist_set.contains("192.0.2.9"));
+        assert!(blocklist_set.contains("192.0.2.2"));
+        assert_eq!(
+            fs::read_to_string(blacklist_file).unwrap(),
+            "192.0.2.1\n192.0.2.9\n"
+        );
+        assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "192.0.2.2\n");
+        drop(blacklist_set);
+        drop(blocklist_set);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn start_rejects_snapshot_before_port_parse() {
+        let dir = temp_dir("startup-error");
+        let state_path = dir.join("state.json");
+        let port_error = "not-a-port".parse::<u16>().unwrap_err().to_string();
+
+        {
+            let _guard = EnvGuard::set("DESKFORGE_NATIVE_STATE_FILE", &state_path);
+            let err = start("not-a-port", "").unwrap_err();
+            assert_ne!(err.to_string(), port_error);
+        }
+
+        fs::write(&state_path, "{not json").unwrap();
+        {
+            let _guard = EnvGuard::set("DESKFORGE_NATIVE_STATE_FILE", &state_path);
+            let err = start("not-a-port", "").unwrap_err();
+            assert_ne!(err.to_string(), port_error);
+        }
+
+        fs::write(&state_path, r#"["tb NaN"]"#).unwrap();
+        {
+            let _guard = EnvGuard::set("DESKFORGE_NATIVE_STATE_FILE", &state_path);
+            let err = start("not-a-port", "").unwrap_err();
+            assert_ne!(err.to_string(), port_error);
+            assert!(err.to_string().contains("invalid native limit"));
+        }
+
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     /// Sets `closed` when the last clone (the last relay half) is dropped, so a
     /// leg still counts as open while either direction is in use.
@@ -2756,7 +2999,7 @@ mod tests {
 
         // A retry takes the same uuid: new grant, new parked leg, new sleeper.
         assert_eq!(grant(uuid, GUID, 2).await, "OK");
-        let mut retry = new_leg();
+        let retry = new_leg();
         retry.request.send(request_relay(uuid, "")).unwrap();
         tokio::spawn(pair(retry.stream, addr(32), "", limiter()));
         let retry_generation = parked_generation(uuid).await;
@@ -3415,21 +3658,29 @@ mod tests {
         );
         // A zero total has no bandwidth at all.
         assert_eq!(fair_share_caps(0, 5, 100, 0.5, 0), FairShareCaps::default());
-        // A stale previous reservation above the total is clamped, never
-        // returned as-is and never overflowing the subtraction.
+        // A stale previous reservation is re-clamped to the current share
+        // bound, never returned as-is and never overflowing the subtraction.
         assert_eq!(
             fair_share_caps(1000, 10, 100, 0.99, 995),
             FairShareCaps {
-                reserved: 995,
-                free: 5
+                reserved: 990,
+                free: 10
             }
         );
-        // The Free pool keeps at least one bit even when the reservation (held
-        // by hysteresis) is the whole total: a limiter cannot take zero.
+        // A held value never exceeds the share bound either, and the Free pool
+        // keeps at least one bit even on a one-bit total: a limiter cannot
+        // take zero.
         assert_eq!(
             fair_share_caps(1000, 1, usize::MAX, 0.99, 1000),
             FairShareCaps {
-                reserved: 1000,
+                reserved: 990,
+                free: 10
+            }
+        );
+        assert_eq!(
+            fair_share_caps(1, 1, usize::MAX, 0.99, 1),
+            FairShareCaps {
+                reserved: 0,
                 free: 1
             }
         );
@@ -3478,6 +3729,29 @@ mod tests {
     }
 
     #[test]
+    fn fair_share_held_reservation_is_reclamped_after_a_total_decrease() {
+        // A 0.99 share of 1010 applies 999, leaving Free 11 bit/s ...
+        assert_eq!(
+            fair_share_caps(1010, 1, 1000, 0.99, 0),
+            FairShareCaps {
+                reserved: 999,
+                free: 11
+            }
+        );
+        // ... lowering the total to 1000 moves the target to 990, 9 below the
+        // applied value: inside the 10-bit hysteresis, so the old value is
+        // held, but only up to the new share bound. Free must not stay pinned
+        // to a single bit until some unrelated change.
+        assert_eq!(
+            fair_share_caps(1000, 1, 1000, 0.99, 999),
+            FairShareCaps {
+                reserved: 990,
+                free: 10
+            }
+        );
+    }
+
+    #[test]
     fn fair_share_applies_the_computed_value_to_the_free_pool() {
         let fair = FairShare::new(1000);
         assert_eq!(fair.free_limiter.speed_limit(), 1000.0);
@@ -3520,14 +3794,14 @@ mod tests {
         assert_eq!(fair.free_limiter.speed_limit(), 700.0);
         assert!(!fair.lock().pending);
 
-        // A reservation held at the whole total still leaves the limiter a
-        // positive speed, applied, instead of keeping a stale larger pool.
+        // A held reservation is re-clamped to the current share bound and
+        // applied, instead of keeping a stale larger pool.
         fair.lock().pro_pairs = 1;
         fair.lock().max_reserved_share = 0.99;
         fair.lock().reserved = 1000;
         fair.recompute_with(1000, usize::MAX, true);
-        assert_eq!(fair.free_limiter.speed_limit(), 1.0);
-        assert_eq!(fair.snapshot().free_cap, 1);
+        assert_eq!(fair.free_limiter.speed_limit(), 10.0);
+        assert_eq!(fair.snapshot().free_cap, 10);
     }
 
     // ---- Admission and metrics coverage ----

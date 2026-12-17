@@ -87,14 +87,6 @@ fn control_codec(max_message: usize) -> BytesCodec {
     codec
 }
 
-fn control_websocket_config(max_message: usize) -> tungstenite::protocol::WebSocketConfig {
-    tungstenite::protocol::WebSocketConfig::default()
-        .max_message_size(Some(max_message))
-        .max_frame_size(Some(max_message.min(16 << 20)))
-        .read_buffer_size(8 * 1024)
-        .write_buffer_size(8 * 1024)
-}
-
 // Upper bound on UDP RegisterPk registrations in flight at once. Registrations
 // are short and mostly wait on SQLite, whose pool defaults to one connection
 // (MAX_DATABASE_CONNECTIONS), so a larger in-flight set only queues: 64 leaves
@@ -265,10 +257,6 @@ const MAX_CONCURRENT_PUNCH_TASKS: usize = 256;
 // pin a connection task forever: 30 s matches the existing read timeout and is
 // far beyond what a healthy client needs for a control message.
 const SEND_TIMEOUT_MS: u64 = 30_000;
-// The WebSocket upgrade must complete within this window, matching the relay's
-// bound. Without it a stalled HTTP request could hold an admission slot (and
-// its task) indefinitely.
-const WS_UPGRADE_TIMEOUT_MS: u64 = 10_000;
 
 lazy_static::lazy_static! {
     static ref ADMISSION: Arc<Admission> = Arc::new(Admission::new(AdmissionLimits::default()));

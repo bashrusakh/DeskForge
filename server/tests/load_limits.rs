@@ -1247,19 +1247,22 @@ async fn scenario_active_pairs(cfg: Config, root: PathBuf) -> (Row, Vec<String>)
 
 /// Scenario 6: fair share of the relay bandwidth between classes.
 ///
-/// One Free and one Pro relay pair saturate a deliberately small total cap
+/// Four Free pairs and one Pro pair saturate a deliberately small total cap
 /// while the per-pair cap is far above it, so only the pools bind. Half the
-/// total is reserved for the single Pro pair, so each class should get about
-/// half. The metric assertions are exact (the applied pool values); the
-/// throughput bounds are deliberately loose because rates are machine-specific:
-/// they prove that Free stays within its pool (plus a tolerance) instead of
-/// taking the whole total, and that Pro still receives its reservation.
+/// total is reserved for the single Pro pair, so the Free class as a whole must
+/// stay at the other half even though its demand is far above it: plain equal
+/// sharing among five pairs would give Free about four fifths of the total.
+/// The metric assertions are exact (the applied pool values); the throughput
+/// bounds are deliberately loose because rates are machine-specific: they
+/// prove that Free stays within its pool (plus a tolerance) instead of taking
+/// the whole total, and that Pro still receives its reservation.
 async fn scenario_fair_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) {
     let label = "hbbr fair share";
     // 1 Mbit/s total, 2 Mbit/s per pair. Reserved = min(total/2, 1 pair x 2
     // Mbit/s) = total/2, so the Free pool is the other half.
     let total: u64 = 1024 * 1024;
     let pool: u64 = total / 2;
+    let free_pairs = 4;
     let server = Server::start(
         Role::Relay,
         root.join("hbbr-fair-share"),
@@ -1280,21 +1283,31 @@ async fn scenario_fair_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) 
     let mut failures = Vec::new();
 
     let guid = "00000000000000000000000000000000";
-    let free_uuid = format!("load-fair-free-{}", run_tag());
+    let free_uuids: Vec<String> = (0..free_pairs)
+        .map(|index| format!("load-fair-free-{}-{}", run_tag(), index))
+        .collect();
     let pro_uuid = format!("load-fair-pro-{}", run_tag());
-    for line in [
-        format!("relay-grant {free_uuid} {guid} 1 free user:load - -"),
-        format!("relay-grant {pro_uuid} {guid} 1 pro license:load - -"),
-    ] {
+    let mut lines: Vec<String> = free_uuids
+        .iter()
+        .map(|uuid| format!("relay-grant {uuid} {guid} 1 free user:load - -"))
+        .collect();
+    lines.push(format!(
+        "relay-grant {pro_uuid} {guid} 1 pro license:load - -"
+    ));
+    for line in lines {
         let answer = admin_cmd(admin, &line).await;
         assert_eq!(answer.trim(), "OK", "{line}: {answer:?}");
     }
 
     // Two legs per pair: the first parks, the second completes it.
-    let mut free_a = ws_connect(server.ws_port()).await;
-    ws_send(&mut free_a, request_relay_bytes(&free_uuid)).await;
-    let mut free_b = ws_connect(server.ws_port()).await;
-    ws_send(&mut free_b, request_relay_bytes(&free_uuid)).await;
+    let mut free_legs = Vec::new();
+    for uuid in &free_uuids {
+        let mut a = ws_connect(server.ws_port()).await;
+        ws_send(&mut a, request_relay_bytes(uuid)).await;
+        let mut b = ws_connect(server.ws_port()).await;
+        ws_send(&mut b, request_relay_bytes(uuid)).await;
+        free_legs.push((a, b));
+    }
     let mut pro_a = ws_connect(server.ws_port()).await;
     ws_send(&mut pro_a, request_relay_bytes(&pro_uuid)).await;
     let mut pro_b = ws_connect(server.ws_port()).await;
@@ -1308,7 +1321,7 @@ async fn scenario_fair_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) 
         StdDuration::from_secs(20),
         move |v| {
             v["fair_share_pairs_pro"].as_u64() == Some(1)
-                && v["fair_share_pairs_free"].as_u64() == Some(1)
+                && v["fair_share_pairs_free"].as_u64() == Some(free_pairs as u64)
                 && v["pro_reserved_bandwidth"].as_u64() == Some(pool)
                 && v["free_pool_bandwidth_limit"].as_u64() == Some(pool)
         },
@@ -1321,50 +1334,72 @@ async fn scenario_fair_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) 
         ));
     }
 
-    // Saturate both classes at the same time: 96 KiB per class is about 1.5 s
-    // at the pool, so the two pairs really compete for the total cap.
-    let payload = vec![0x5au8; 16 * 1024];
-    let messages = 6;
+    // Saturate every class at the same time. 32 KiB per pair is about 2 s for
+    // one Free pair at a quarter of the pool, so the Free pairs really compete
+    // for their shared pool while Pro keeps demanding its reservation.
+    let payload = vec![0x5au8; 8 * 1024];
+    let messages = 4;
     let expected_bytes = (messages * payload.len()) as u64;
-    let (free, pro) = tokio::join!(
-        measure_relay(free_a, free_b, payload.clone(), messages),
-        measure_relay(pro_a, pro_b, payload.clone(), messages),
-    );
-    let free_rate = relay_rate(free);
+    let mut tasks = Vec::new();
+    for (a, b) in free_legs {
+        tasks.push(tokio::spawn(measure_relay(a, b, payload.clone(), messages)));
+    }
+    tasks.push(tokio::spawn(measure_relay(
+        pro_a,
+        pro_b,
+        payload.clone(),
+        messages,
+    )));
+    let mut results = Vec::new();
+    for task in tasks {
+        results.push(task.await.expect("relay measurement task"));
+    }
+    let pro = results.remove(free_pairs);
+    let free_bytes: u64 = results.iter().map(|result| result.1).sum();
+    // Aggregate over the longest Free window: summing per-pair rates would
+    // over-count pairs that finish early with a larger share.
+    let free_elapsed = results
+        .iter()
+        .map(|result| result.0)
+        .max()
+        .expect("free measurements");
+    let free_rate = free_bytes as f64 * 8.0 / free_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
     let pro_rate = relay_rate(pro);
     println!(
-        "{label}: free {:.0} bit/s ({} B), pro {:.0} bit/s ({} B), pool {pool} bit/s",
-        free_rate, free.1, pro_rate, pro.1
+        "{label}: free aggregate {:.0} bit/s ({} B over {} pairs), pro {:.0} bit/s ({} B), pool {pool} bit/s",
+        free_rate, free_bytes, free_pairs, pro_rate, pro.1
     );
 
-    for (class, (_, received)) in [("free", free), ("pro", pro)] {
-        if received < expected_bytes {
+    for (index, (_, received)) in results.iter().enumerate() {
+        if *received < expected_bytes {
             failures.push(format!(
-                "{label}: {class} pair was starved: {received} of {expected_bytes} bytes relayed"
+                "{label}: free pair {index} was starved: {received} of {expected_bytes} bytes relayed"
             ));
         }
     }
-    // At least a quarter of the pool in each class (a loaded machine slows
-    // both). Free must also stay within its pool: the total is twice the pool,
-    // so a Free class taking the whole total would sit near 2x and pass a
-    // "> 2x" check. Pro must receive its reservation: with Free saturating its
-    // pool, a broken split starves Pro. Both bounds keep measurement slack;
-    // rates are machine-specific.
+    if pro.1 < expected_bytes {
+        failures.push(format!(
+            "{label}: pro pair was starved: {} of {expected_bytes} bytes relayed",
+            pro.1
+        ));
+    }
+    // At least a quarter of the pool for Free in aggregate (a loaded machine
+    // slows everyone), and never the whole total: with plain equal sharing
+    // four of five pairs would take about 1.6x the pool, beyond the tolerance.
     let free_tolerance = 1.25;
-    for (class, rate) in [("free", free_rate), ("pro", pro_rate)] {
-        if rate < pool as f64 * 0.25 {
-            failures.push(format!(
-                "{label}: {class} throughput {rate:.0} bit/s is below a quarter of the {} bit/s pool",
-                pool
-            ));
-        }
+    if free_rate < pool as f64 * 0.25 {
+        failures.push(format!(
+            "{label}: free aggregate throughput {free_rate:.0} bit/s is below a quarter of the {pool} bit/s pool"
+        ));
     }
     if free_rate > pool as f64 * free_tolerance {
         failures.push(format!(
-            "{label}: free throughput {free_rate:.0} bit/s exceeds its {pool} bit/s pool by more than {:.0}%",
+            "{label}: free aggregate throughput {free_rate:.0} bit/s exceeds its {pool} bit/s pool by more than {:.0}%",
             (free_tolerance - 1.0) * 100.0
         ));
     }
+    // Pro must receive its reservation while Free saturates the pool: under
+    // plain equal sharing it would get about a fifth of the total.
     if pro_rate < pool as f64 * 0.5 {
         failures.push(format!(
             "{label}: pro throughput {pro_rate:.0} bit/s did not receive its {pool} bit/s reservation (at least half expected)"
@@ -1376,7 +1411,8 @@ async fn scenario_fair_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) 
         Row {
             scenario: "6. hbbr fair share",
             load: format!(
-                "2 pairs (free+pro) x {messages} x {} KiB, pool {} kbit/s",
+                "{} pairs ({free_pairs} free+1 pro) x {messages} x {} KiB, pool {} kbit/s",
+                free_pairs + 1,
                 payload.len() / 1024,
                 pool / 1024
             ),
@@ -1385,7 +1421,7 @@ async fn scenario_fair_share(_cfg: Config, root: PathBuf) -> (Row, Vec<String>) 
             cpu_ms: cpu_ms(base, after),
             db_kib: None,
             latency: None,
-            relayed_bytes: free.1 + pro.1,
+            relayed_bytes: free_bytes + pro.1,
         },
         failures,
     )

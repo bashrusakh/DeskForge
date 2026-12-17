@@ -298,6 +298,9 @@ impl Database {
         cap: usize,
     ) -> ResultType<InsertPeerOutcome> {
         let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
+        // The cap is a usize operator policy; the SQL comparison is signed.
+        // Saturate instead of wrapping a very large cap into a negative bound.
+        let cap = i64::try_from(cap).unwrap_or(i64::MAX);
         let mut conn = self.pool.acquire().await?;
         let done = sqlx::query(
             "insert into peer(guid, id, uuid, pk, info) \
@@ -310,8 +313,8 @@ impl Database {
         .bind(uuid)
         .bind(pk)
         .bind(info)
-        .bind(cap as i64)
-        .bind(cap as i64)
+        .bind(cap)
+        .bind(cap)
         .bind(id)
         .execute(&mut *conn)
         .await;
@@ -477,6 +480,25 @@ mod tests {
     #[test]
     fn test_peer_roundtrip() {
         roundtrip();
+    }
+
+    #[tokio::test]
+    async fn a_cap_beyond_i64_does_not_wrap() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-cap-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        // usize::MAX exceeds i64::MAX on 64-bit: the cap must saturate, not
+        // become a negative SQL bound that rejects every insert.
+        assert!(matches!(
+            db.insert_peer_bounded("peer-1", &[1], &[2], "{}", usize::MAX)
+                .await
+                .unwrap(),
+            super::InsertPeerOutcome::Inserted(_)
+        ));
+        db.pool.close().await;
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::main(flavor = "multi_thread")]

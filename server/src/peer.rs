@@ -1106,18 +1106,31 @@ impl PeerMap {
                 return Err(GetOrError::Database);
             }
         };
+        self.get_or_loaded(id, loaded).await
+    }
+
+    /// Cache decision for a finished [`PeerMap::get_or`] load: `loaded` is
+    /// published under `id` only while the persisted owner still agrees, and
+    /// an unregistered id gets a placeholder.
+    async fn get_or_loaded(
+        &self,
+        id: &str,
+        loaded: Option<LockPeer>,
+    ) -> Result<LockPeer, GetOrError> {
+        if let Some(peer) = loaded {
+            // A concurrent rename may have moved the persisted owner and
+            // published the same GUID under its new id while the load was in
+            // flight. Reuse the owner check of `publish`: inserting the stale
+            // load would cache a second key for one GUID. A vanished row
+            // returns None and falls through to the placeholder below, like a
+            // cache miss on an unregistered id.
+            if let Some(peer) = self.publish(id, peer).await {
+                return Ok(peer);
+            }
+        }
         let mut map = self.map.write().await;
         if let Some(peer) = map.get(id) {
             return Ok(peer.clone());
-        }
-        if let Some(peer) = loaded {
-            // Cache the existing registration when there is room; otherwise
-            // serve it uncached. It is valid either way, and no live entry is
-            // evicted to make room for it.
-            if !self.insert_locked(&mut map, id, peer.clone()) {
-                log::debug!("peer map at capacity, serving {} uncached", id);
-            }
-            return Ok(peer);
         }
         let peer = LockPeer::default();
         if !self.insert_locked(&mut map, id, peer.clone()) {
@@ -2335,6 +2348,37 @@ mod tests {
         let renamed = pm.get_in_memory("987654321").await.unwrap();
         assert!(Arc::ptr_eq(&published, &renamed));
         assert!(Arc::ptr_eq(&reused, &renamed));
+        assert_eq!(pm.map.read().await.len(), 1);
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn get_or_does_not_cache_a_stale_load_after_rename() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        pm.db
+            .insert_peer("123456789", &uuid, &pk, "{}")
+            .await
+            .unwrap();
+        // A get_or load reads the persisted row ...
+        let loaded = pm.load("123456789").await.unwrap();
+        let published = pm.get("123456789").await.unwrap();
+        // ... a concurrent rename moves the published entry ...
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &FakePolicy::unmanaged())
+                .await,
+            register_pk_response::Result::OK
+        );
+        // ... and the stale load is cached afterwards. It must reuse the
+        // renamed entry instead of inserting a second key for the GUID.
+        let reused = pm.get_or_loaded("123456789", Some(loaded)).await.unwrap();
+        let renamed = pm.get_in_memory("987654321").await.unwrap();
+        assert!(Arc::ptr_eq(&published, &renamed));
+        assert!(Arc::ptr_eq(&reused, &renamed));
+        assert!(pm.get_in_memory("123456789").await.is_none());
         assert_eq!(pm.map.read().await.len(), 1);
         assert_map_matches_db(&pm).await;
         drop(pm);
