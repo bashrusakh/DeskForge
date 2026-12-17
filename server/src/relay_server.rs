@@ -1232,9 +1232,13 @@ mod tests {
             "mapped and IPv4 entries must deduplicate"
         );
         assert!(blocklist_set.contains("192.0.2.2"));
+        assert_eq!(blocklist_set.len(), 1);
+        assert!(!blacklist_set.contains(""));
+        assert!(!blocklist_set.contains(""));
+        // Legacy files are normalized in memory and rewritten on mutation.
         assert_eq!(
             fs::read_to_string(blacklist_file).unwrap(),
-            "192.0.2.1\n192.0.2.9\n"
+            "192.0.2.1\n::ffff:192.0.2.1\n192.0.2.9\n"
         );
         assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "192.0.2.2\n");
 
