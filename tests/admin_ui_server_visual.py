@@ -321,6 +321,8 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         expect(editor.locator(".setting-row")).to_have_count(len(visual_settings()["settings"]))
         page.wait_for_load_state("networkidle")
         if revision == "head":
+            require(page.evaluate("document.documentElement.lang") == lang,
+                    f"{label}: html lang {page.evaluate('document.documentElement.lang')!r} != {lang!r}")
             expect(editor.get_by_role("tablist")).to_have_accessible_name(translate("ServerConfig"))
         if revision == "head" or editor.get_by_role("tab").count() == len(GROUPS):
             expect(editor.get_by_role("tab")).to_have_count(6)

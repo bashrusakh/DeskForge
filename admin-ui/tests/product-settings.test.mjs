@@ -66,9 +66,9 @@ test('settingTabs keep the six presentation tabs and nest LDAP mapping under LDA
   assert.deepEqual(ldap.sections[1], settingGroups.find(group => group.title === 'ProductLDAPMapping'))
 
   const nestedFields = settingTabs.flatMap(tab => tab.sections.flatMap(section => section.fields))
-  assert.equal(nestedFields.length, 34)
-  assert.equal(new Set(nestedFields.map(field => field.name)).size, 34)
-  assert.deepEqual(nestedFields.map(field => field.name), settingFields.map(field => field.name))
+  const nestedNames = nestedFields.map(field => field.name)
+  assert.equal(new Set(nestedNames).size, nestedNames.length)
+  assert.deepEqual(nestedNames, settingFields.map(field => field.name))
   assert.equal(nestedFields.every(field => settingFields.includes(field)), true)
 })
 

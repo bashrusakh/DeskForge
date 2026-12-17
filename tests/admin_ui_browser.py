@@ -72,16 +72,33 @@ def wait_pending_count(page, pending, count, message):
     require(len(pending) == count, message)
 
 
-def wait_for_new_toast(page, kind, before, message):
-    page.wait_for_function(
-        "([kind, before]) => document.querySelectorAll('.el-message--' + kind).length > before",
-        arg=[kind, before],
-    )
-    require(page.locator(f".el-message--{kind}").count() > before, message)
-
-
 def require_dialog_focus(dialog, message):
     require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"), message)
+
+
+def require_localized_message_box(page, message_box, *, title, message, buttons, close_label, lang):
+    expect(message_box).to_be_visible()
+    wrapper = page.locator(".el-overlay-message-box:visible")
+    expect(wrapper).to_have_attribute("role", "dialog")
+    expect(wrapper).to_have_accessible_name(title)
+    require(wrapper.get_attribute("aria-label") == title,
+            f"{lang}: message box accessible name {wrapper.get_attribute('aria-label')!r} != {title!r}")
+    expect(message_box.locator(".el-message-box__title")).to_have_text(title)
+    expect(message_box).to_contain_text(message)
+    rendered_buttons = message_box.locator(".el-message-box__btns .el-button").all_inner_texts()
+    require(rendered_buttons == buttons,
+            f"{lang}: message box buttons {rendered_buttons} != {buttons}")
+    close = message_box.locator(".el-message-box__headerbtn")
+    require(close.get_attribute("aria-label") == close_label,
+            f"{lang}: message box close label {close.get_attribute('aria-label')!r} != {close_label!r}")
+    if lang in ("ru", "zh-CN"):
+        require("Cancel" not in rendered_buttons and "OK" not in rendered_buttons and "Confirm" not in rendered_buttons,
+                f"{lang}: English message box buttons leaked: {rendered_buttons}")
+        require(close.get_attribute("aria-label") != "Close this dialog",
+                f"{lang}: English message box close label leaked")
+        require("Cancel" not in message_box.inner_text() and "Close this dialog" not in message_box.inner_text(),
+                f"{lang}: English message box text leaked")
+    return close
 
 
 def wait_dialog_settled(dialog):
@@ -1734,6 +1751,7 @@ def verify_command_error_feedback(browser):
             pageerrors = []
             page.on("pageerror", lambda error: pageerrors.append(str(error)))
             page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+            expect(page.locator("html")).to_have_attribute("lang", lang)
             catalog_data = catalog(lang)
             controls = page.locator(".server-control-page")
             headings = controls.locator(".command-panel .card-title")
@@ -1933,14 +1951,6 @@ def verify_catalog(browser):
             const footer = el.querySelector('.el-dialog__footer')
             const appFooter = el.querySelector('.app-dialog__footer')
             const body = el.querySelector('.app-dialog__body')
-            const parse = value => {
-                const text = (value || '').trim()
-                const rgb = text.match(/^rgba?\\(([^)]+)\\)$/)
-                if (rgb) return rgb[1].split(/[,\\s/]+/).filter(Boolean).map(Number)
-                const srgb = text.match(/^color\\(srgb\\s+([^)]+)\\)$/)
-                return srgb ? srgb[1].trim().split(/[\\s/]+/).filter(Boolean).map(Number).slice(0, 3).map(v => v * 255) : []
-            }
-            const space = style => style.split(' ').map(part => parseFloat(part))
             const hs = header ? getComputedStyle(header) : null
             const fs = appFooter ? getComputedStyle(appFooter) : null
             const bs = body ? getComputedStyle(body) : null
@@ -2010,6 +2020,55 @@ def verify_catalog(browser):
         pending.clear()
         expect(top_refresh).to_be_enabled()
         expect(top_refresh).to_be_focused()
+
+        # A failed refresh hides stale rows behind the DataTable error state and recovers on retry.
+        state["list_fail"] = True
+        top_refresh.click()
+        failed_alert = list_body.locator(".data-table__empty [role=alert]")
+        expect(failed_alert).to_be_visible()
+        expect(failed_alert).to_contain_text("Failed to load")
+        expect(list_body.get_by_role("alert")).to_have_count(1)
+        expect(list_body.get_by_text("No records", exact=True)).to_have_count(0)
+        expect(table_rows).to_have_count(0)
+        require(list_body.get_by_text("help", exact=True).count() == 0,
+                "failed catalog refresh kept stale rows visible")
+        state["list_fail"] = False
+        with page.expect_response(lambda response: response.url.split("?")[0].endswith("/rustdesk/cmdList")):
+            failed_alert.get_by_role("button", name="Refresh", exact=True).click()
+        expect(table_rows).to_have_count(2)
+        expect(list_body).to_contain_text("help")
+        expect(list_body.get_by_role("alert")).to_have_count(0)
+
+        # Row action overflow commands restore focus to the surviving trigger.
+        restore_row = table_rows.filter(has_text="h")
+        restore_trigger = restore_row.locator(".row-actions__trigger")
+        restore_trigger.click()
+        expect(page.locator(".row-actions-menu:visible")).to_be_visible()
+        page.locator(".row-actions-menu:visible .el-dropdown-menu__item").filter(has_text="Edit").click()
+        edit_probe = page.get_by_role("dialog", name="Edit command")
+        expect(edit_probe).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(edit_probe).not_to_be_visible()
+        expect(restore_trigger).to_be_focused()
+        restore_trigger.focus()
+        expect(restore_trigger).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.locator(".row-actions-menu:visible")).to_be_visible()
+        page.locator(".row-actions-menu:visible .el-dropdown-menu__item").filter(has_text="Edit").click()
+        edit_probe = page.get_by_role("dialog", name="Edit command")
+        expect(edit_probe).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(edit_probe).not_to_be_visible()
+        expect(restore_trigger).to_be_focused()
+        restore_trigger.click()
+        expect(page.locator(".row-actions-menu:visible")).to_be_visible()
+        page.locator(".row-actions-menu:visible .el-dropdown-menu__item").filter(has_text="Delete").click()
+        delete_probe = page.locator(".el-message-box:visible")
+        expect(delete_probe).to_be_visible()
+        delete_probe.get_by_role("button", name="Cancel", exact=True).click()
+        expect(delete_probe).not_to_be_visible()
+        expect(restore_trigger).to_be_focused()
+        expect(table_rows).to_have_count(2)
 
         # Create validation, failure and success.
         list_body.get_by_role("button", name="Create command", exact=True).click()
@@ -2278,8 +2337,7 @@ def verify_catalog(browser):
     print("PASS command catalog retry, CRUD, send, copy/clear, inline failure and responsive dialog geometry", flush=True)
 
 
-CONTRAST_JS = r"""
-(el) => {
+COLOR_JS_HELPERS = r"""
   const oklabToSrgb = (L, a, b) => {
     const l_ = L + 0.3963377774 * a + 0.2158037573 * b
     const m_ = L - 0.1055613458 * a - 0.0638541728 * b
@@ -2291,7 +2349,7 @@ CONTRAST_JS = r"""
     const enc = v => { v = Math.max(0, Math.min(1, v)); return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055 }
     return [enc(r) * 255, enc(g) * 255, enc(bl) * 255]
   }
-  const parse = value => {
+  const parseColor = value => {
     const text = (value || '').trim()
     const rgb = text.match(/^rgba?\(([^)]+)\)$/)
     if (rgb) { const p = rgb[1].split(/[,\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1] }
@@ -2313,21 +2371,34 @@ CONTRAST_JS = r"""
     }
     throw new Error('unsupported color: ' + text)
   }
-  const over = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3])).concat(1)
-  const background = node => {
+  const overColor = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3])).concat(1)
+  const effectiveBackground = node => {
     const layers = []
-    for (let n = node; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c) }
-    let out = over(parse(getComputedStyle(document.body).backgroundColor), [255, 255, 255, 1])
-    for (let i = layers.length - 1; i >= 0; i--) out = over(layers[i], out)
+    for (let n = node; n; n = n.parentElement) { const c = parseColor(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c) }
+    let out = [255, 255, 255, 1]
+    for (let i = layers.length - 1; i >= 0; i--) out = overColor(layers[i], out)
     return out
   }
-  const luminance = c => {
+  const relativeLuminance = c => {
     const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
     return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
   }
-  const cs = getComputedStyle(el), fg = parse(cs.color), bg = background(el)
-  const text = fg[3] < 1 ? over(fg, bg) : fg, a = luminance(text), b = luminance(bg)
-  return { ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), fg: cs.color, bg: `rgb(${bg.slice(0, 3).map(v => Math.round(v)).join(', ')})` }
+  const contrastRatio = (foreground, background) => {
+    const a = relativeLuminance(foreground), b = relativeLuminance(background)
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  }
+"""
+
+CONTRAST_JS = "(el) => {\n" + COLOR_JS_HELPERS + r"""
+  const cs = getComputedStyle(el)
+  const fg = parseColor(cs.color)
+  const bg = effectiveBackground(el)
+  const text = fg[3] < 1 ? overColor(fg, bg) : fg
+  return {
+    ratio: contrastRatio(text, bg),
+    fg: cs.color,
+    bg: `rgb(${bg.slice(0, 3).map(v => Math.round(v)).join(', ')})`,
+  }
 }
 """
 
@@ -2408,47 +2479,8 @@ def contrast_ratio(first, second):
     return (max(a, b) + 0.05) / (min(a, b) + 0.05)
 
 
-EFFECTIVE_BG_JS = r"""
-(el) => {
-  const oklabToSrgb = (L, a, b) => {
-    const l_ = L + 0.3963377774 * a + 0.2158037573 * b
-    const m_ = L - 0.1055613458 * a - 0.0638541728 * b
-    const s_ = L - 0.0894841775 * a - 1.2914855480 * b
-    const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3
-    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
-    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
-    const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
-    const enc = v => { v = Math.max(0, Math.min(1, v)); return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055 }
-    return [enc(r) * 255, enc(g) * 255, enc(bl) * 255]
-  }
-  const parse = value => {
-    const text = (value || '').trim()
-    const rgb = text.match(/^rgba?\(([^)]+)\)$/)
-    if (rgb) { const p = rgb[1].split(/[,\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1] }
-    const srgb = text.match(/^color\(srgb\s+([^)]+)\)$/)
-    if (srgb) {
-      const p = srgb[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
-      return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]
-    }
-    const ok = text.match(/^oklab\(([^)]+)\)$/)
-    if (ok) {
-      const p = ok[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
-      return oklabToSrgb(p[0], p[1], p[2]).concat(p.length > 3 ? p[3] : 1)
-    }
-    const lch = text.match(/^oklch\(([^)]+)\)$/)
-    if (lch) {
-      const p = lch[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
-      const h = (p[2] || 0) * Math.PI / 180
-      return oklabToSrgb(p[0], p[1] * Math.cos(h), p[1] * Math.sin(h)).concat(p.length > 3 ? p[3] : 1)
-    }
-    throw new Error('unsupported color: ' + text)
-  }
-  const over = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3])).concat(1)
-  const layers = []
-  for (let n = el; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c) }
-  let out = [255, 255, 255, 1]
-  for (let i = layers.length - 1; i >= 0; i--) out = over(layers[i], out)
-  return out.slice(0, 3).map(v => Math.round(v))
+EFFECTIVE_BG_JS = "(el) => {\n" + COLOR_JS_HELPERS + r"""
+  return effectiveBackground(el).slice(0, 3).map(v => Math.round(v))
 }
 """
 
@@ -2525,64 +2557,17 @@ SEMANTIC_TOKENS_JS = r"""
 }
 """
 
-FOCUS_RING_JS = r"""
-(el) => {
-  const oklabToSrgb = (L, a, b) => {
-    const l_ = L + 0.3963377774 * a + 0.2158037573 * b
-    const m_ = L - 0.1055613458 * a - 0.0638541728 * b
-    const s_ = L - 0.0894841775 * a - 1.2914855480 * b
-    const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3
-    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
-    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
-    const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
-    const enc = v => { v = Math.max(0, Math.min(1, v)); return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055 }
-    return [enc(r) * 255, enc(g) * 255, enc(bl) * 255]
-  }
-  const parse = value => {
-    const text = (value || '').trim()
-    const rgb = text.match(/^rgba?\(([^)]+)\)$/)
-    if (rgb) { const p = rgb[1].split(/[,\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1] }
-    const srgb = text.match(/^color\(srgb\s+([^)]+)\)$/)
-    if (srgb) {
-      const p = srgb[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
-      return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]
-    }
-    const ok = text.match(/^oklab\(([^)]+)\)$/)
-    if (ok) {
-      const p = ok[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
-      return oklabToSrgb(p[0], p[1], p[2]).concat(p.length > 3 ? p[3] : 1)
-    }
-    const lch = text.match(/^oklch\(([^)]+)\)$/)
-    if (lch) {
-      const p = lch[1].trim().split(/[\s/]+/).filter(Boolean).map(Number)
-      const h = (p[2] || 0) * Math.PI / 180
-      return oklabToSrgb(p[0], p[1] * Math.cos(h), p[1] * Math.sin(h)).concat(p.length > 3 ? p[3] : 1)
-    }
-    throw new Error('unsupported color: ' + text)
-  }
-  const over = (fg, bg) => [0, 1, 2].map(i => fg[i] * fg[3] + bg[i] * (1 - fg[3])).concat(1)
-  const background = node => {
-    const layers = []
-    for (let n = node; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c) }
-    let out = over(parse(getComputedStyle(document.body).backgroundColor), [255, 255, 255, 1])
-    for (let i = layers.length - 1; i >= 0; i--) out = over(layers[i], out)
-    return out
-  }
-  const luminance = c => {
-    const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
-    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
-  }
+FOCUS_RING_JS = "(el) => {\n" + COLOR_JS_HELPERS + r"""
   const cs = getComputedStyle(el)
-  const ring = parse(cs.outlineColor)
-  const base = background(el.parentElement || document.body)
-  const visible = ring[3] < 1 ? over(ring, base) : ring
-  const a = luminance(visible), b = luminance(base)
+  const ring = parseColor(cs.outlineColor)
+  const base = effectiveBackground(el.parentElement || document.body)
+  const visible = ring[3] < 1 ? overColor(ring, base) : ring
   return {
     focusVisible: el.matches(':focus-visible'),
     outlineStyle: cs.outlineStyle,
     outlineWidth: parseFloat(cs.outlineWidth),
     outlineOffset: parseFloat(cs.outlineOffset),
-    ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    ratio: contrastRatio(visible, base),
     outlineColor: cs.outlineColor,
   }
 }
@@ -2631,7 +2616,7 @@ def verify_tab_ink(page, tabs, label, measured):
     page.mouse.move(2, 2)
 
 
-def verify_theme_surfaces(page, label, measured, dialog=None):
+def verify_theme_surfaces(page, label, measured):
     tokens = page.evaluate(TOKEN_JS)
     body_bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
     card_bg = page.locator(".page-section.el-card").first.evaluate("el => getComputedStyle(el).backgroundColor")
@@ -2699,11 +2684,6 @@ def verify_theme_surfaces(page, label, measured, dialog=None):
             f"{label}: input wrapper background does not match input token {wrapper}")
     require(any(color == css_channels(tokens["inputBorder"]) for color in channels_in_text(wrapper["boxShadow"])),
             f"{label}: input wrapper border does not match input border token {wrapper}")
-    if dialog is not None:
-        expect(dialog).to_be_visible()
-        dialog_bg = dialog.evaluate("el => getComputedStyle(el).backgroundColor")
-        require(css_channels(dialog_bg) == surface,
-                f"{label}: dialog background {dialog_bg} does not match surface {tokens['surface']}")
     return tokens
 
 
@@ -2912,6 +2892,23 @@ def verify_server_ui_contrast(browser):
             page.keyboard.press("Tab")
             expect(plain).to_be_focused()
             check_focus_ring(plain, f"{theme} clear list focus ring", measured)
+
+            plain.click()
+            clear_box = page.locator(".el-message-box:visible")
+            expect(clear_box).to_be_visible()
+            page.keyboard.press("Tab")
+            message_box_close = clear_box.locator(".el-message-box__headerbtn")
+            message_box_close.focus()
+            expect(message_box_close).to_be_focused()
+            message_box_ring = message_box_close.evaluate(FOCUS_RING_JS)
+            require(message_box_ring["focusVisible"] and message_box_ring["outlineStyle"] == "solid" and
+                    abs(message_box_ring["outlineWidth"] - 2) <= 0.1 and abs(message_box_ring["outlineOffset"] - 2) <= 0.1,
+                    f"{theme}: message box close focus ring missing {message_box_ring}")
+            require(message_box_ring["ratio"] >= 3.0,
+                    f"{theme}: message box close focus ring contrast {message_box_ring['ratio']:.2f}:1")
+            measured[f"{theme} messagebox close focus ring"] = round(message_box_ring["ratio"], 2)
+            clear_box.get_by_role("button", name="Cancel", exact=True).click()
+            expect(clear_box).not_to_be_visible()
 
             blocked_add.click()
             warning_dialog = page.get_by_role("dialog", name="Add: Blocked IPs")
@@ -3681,6 +3678,217 @@ def capture_dialog_evidence(browser):
 
 
 
+def verify_message_box_localization(browser):
+    close_labels = {
+        "en": "Close this dialog",
+        "ru": "Закрыть это диалоговое окно",
+        "zh-CN": "关闭此对话框",
+    }
+    locales = [("en", "en-US"), ("ru", "ru-RU"), ("zh-CN", "zh-CN")]
+
+    def locale_fixture():
+        data = product_fixture()
+        title_row = next(row for row in data["settings"] if row["name"] == "admin.title")
+        title_row.update(desired="Changed title", desired_source="override", saved=True, pending=True)
+        secret_row = next(row for row in data["settings"] if row["name"] == "ldap.bind-password")
+        secret_row.update(desired=True)
+        return data
+
+    def locale_api(data):
+        def api(route):
+            path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+            if path == "config/product_settings":
+                route.fulfill(json={"code": 0, "data": data})
+                return
+            if path == "rustdesk/cmdList":
+                route.fulfill(json={"code": 0, "data": {"list": [
+                    {"id": 1, "cmd": "h", "alias": "help", "option": "", "target": "21115", "explain": "Help"},
+                ], "total": 1}})
+                return
+            if path == "rustdesk/sendCmd":
+                payload = route.request.post_data_json
+                cmd = payload["cmd"]
+                option = payload.get("option", "")
+                if cmd == "h":
+                    result = "must-login\nalways-use-relay"
+                elif cmd == "rsc":
+                    result = json.dumps({"servers": ["relay.example:21117"], "locked": False})
+                elif cmd == "rs":
+                    result = ""
+                elif cmd in ("aur", "ml"):
+                    result = "" if option else ("ALWAYS_USE_RELAY" if cmd == "aur" else "MUST_LOGIN") + ": false"
+                elif cmd == "u":
+                    result = "192.0.2.10 1 2 3 4 5"
+                elif cmd == "blocklist":
+                    result = "192.0.2.10\n192.0.2.11"
+                elif cmd == "blacklist":
+                    result = "203.0.113.8"
+                elif cmd in ("blocklist-add", "blocklist-remove", "blacklist-add", "blacklist-remove"):
+                    result = ""
+                else:
+                    raise AssertionError(f"unexpected command: {payload}")
+                route.fulfill(json={"code": 0, "data": result})
+                return
+            mock_sidebar_api(route)
+        return api
+
+    for lang, locale in locales:
+        catalog_data = catalog(lang)
+        def t(key, **params):
+            value = translate(catalog_data, key)
+            for name, replacement in params.items():
+                value = value.replace("{" + name + "}", replacement)
+            return value
+        close_label = close_labels[lang]
+        with browser.new_context(locale=locale, viewport={"width": 1280, "height": 900},
+                                 color_scheme="light") as context:
+            context.set_default_timeout(20000)
+            context.route("**/api/admin/**", locale_api(locale_fixture()))
+            context.add_init_script(
+                "localStorage.setItem('access_token', 'sidebar-test-token');"
+                f"localStorage.setItem('lang', {json.dumps(lang)})")
+            page = context.new_page()
+            pageerrors = []
+            page.on("pageerror", lambda error: pageerrors.append(str(error)))
+            page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
+            expect(page.locator("html")).to_have_attribute("lang", lang)
+            editor = page.locator(".product-settings")
+            title_input = editor.locator('input[id="product-admin.title"]')
+            expect(title_input).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            title_row = editor.locator(".setting-row").filter(has=page.locator('input[id="product-admin.title"]'))
+
+            title_row.get_by_role("button", name=t("Reset"), exact=True).click()
+            box = page.locator(".el-message-box:visible")
+            require_localized_message_box(
+                page, box, title=t("Confirm"), message=t("ProductResetConfirm"),
+                buttons=[t("Cancel"), t("Confirm")], close_label=close_label, lang=lang)
+            box.get_by_role("button", name=t("Cancel"), exact=True).click()
+            expect(box).not_to_be_visible()
+
+            editor.get_by_role("button", name=t("ProductApply"), exact=True).click()
+            box = page.locator(".el-message-box:visible")
+            require_localized_message_box(
+                page, box, title=t("ProductApply"), message=t("ProductApplyConfirm"),
+                buttons=[t("Cancel"), t("Confirm")], close_label=close_label, lang=lang)
+            box.get_by_role("button", name=t("Cancel"), exact=True).click()
+            expect(box).not_to_be_visible()
+
+            title_input.fill("Dirty title")
+            page.locator(".server-config .page-header button").click()
+            box = page.locator(".el-message-box:visible")
+            require_localized_message_box(
+                page, box, title=t("Confirm"), message=t("ProductDiscardConfirm"),
+                buttons=[t("Cancel"), t("Confirm")], close_label=close_label, lang=lang)
+            if lang == "ru":
+                save_browser_screenshot(page, "product-confirm-ru-1280x900-light")
+            box.get_by_role("button", name=t("Cancel"), exact=True).click()
+            expect(box).not_to_be_visible()
+
+            editor.get_by_role("tab", name=re.compile("^" + re.escape(t("ProductLDAP")))).click()
+            clear_password = editor.get_by_role("button", name=t("ProductSecretClear"), exact=True)
+            expect(clear_password).to_be_visible()
+            clear_password.click()
+            box = page.locator(".el-message-box:visible")
+            require_localized_message_box(
+                page, box, title=t("Confirm"), message=t("ProductSecretClearConfirm"),
+                buttons=[t("Cancel"), t("Confirm")], close_label=close_label, lang=lang)
+            box.get_by_role("button", name=t("Cancel"), exact=True).click()
+            expect(box).not_to_be_visible()
+
+            page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+            expect(page.locator("html")).to_have_attribute("lang", lang)
+            controls = page.locator(".server-control-page")
+            expect(controls).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            for panel_key, list_key in (("CommandBlocklist", "CommandBlocklist"), ("CommandBlacklist", "CommandBlacklist")):
+                panel = controls.locator(".command-panel").filter(
+                    has=page.get_by_role("heading", name=t(panel_key), exact=True))
+                panel.get_by_role("button", name=t("CommandClearList"), exact=True).click()
+                box = page.locator(".el-message-box:visible")
+                require_localized_message_box(
+                    page, box, title=t("CommandClearList"),
+                    message=t("CommandClearListConfirm", list=t(list_key)),
+                    buttons=[t("Cancel"), t("CommandClearList")], close_label=close_label, lang=lang)
+                box.get_by_role("button", name=t("Cancel"), exact=True).click()
+                expect(box).not_to_be_visible()
+
+            controls.get_by_role("tab", name=t("Advanced"), exact=True).click()
+            list_body = controls.locator(".list-body")
+            expect(list_body).to_be_visible()
+            row = list_body.locator(".el-table__body tbody tr").first
+            row.locator(".row-actions__trigger").click()
+            page.locator(".row-actions-menu:visible .el-dropdown-menu__item").filter(has_text=t("Delete")).click()
+            box = page.locator(".el-message-box:visible")
+            require_localized_message_box(
+                page, box, title=t("Delete"), message=t("Confirm?", param=t("Delete")),
+                buttons=[t("Cancel"), t("Confirm")], close_label=close_label, lang=lang)
+            box.get_by_role("button", name=t("Cancel"), exact=True).click()
+            expect(box).not_to_be_visible()
+            expect(list_body.locator(".el-table__body tbody tr")).to_have_count(1)
+
+            list_body.get_by_role("button", name=t("CommandSendId"), exact=True).click()
+            send_dialog = page.locator(".el-dialog.app-dialog:visible")
+            expect(send_dialog).to_be_visible()
+            send_dialog.locator("input").first.fill("test")
+            send_dialog.get_by_role("button", name=t("Send"), exact=True).click()
+            box = page.locator(".el-message-box:visible")
+            require_localized_message_box(
+                page, box, title=t("SendCmd"),
+                message=t("CommandConfirmSend", target=t("CommandIdServer")) + "\ntest",
+                buttons=[t("Cancel"), t("Send")], close_label=close_label, lang=lang)
+            box.get_by_role("button", name=t("Cancel"), exact=True).click()
+            expect(box).not_to_be_visible()
+            page.keyboard.press("Escape")
+            expect(send_dialog).not_to_be_visible()
+            require(not pageerrors, f"{lang}: pageerror during message box localization: {pageerrors}")
+
+    with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900},
+                             color_scheme="light") as context:
+        context.set_default_timeout(20000)
+        context.route("**/api/admin/**", locale_api(locale_fixture()))
+        context.add_init_script(
+            "localStorage.setItem('access_token', 'sidebar-test-token');"
+            "localStorage.setItem('lang', 'en')")
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
+        expect(page.locator("html")).to_have_attribute("lang", "en")
+        editor = page.locator(".product-settings")
+        title_input = editor.locator('input[id="product-admin.title"]')
+        expect(title_input).to_be_visible()
+
+        page.locator(".setting .menu-item .el-icon").first.click()
+        language_items = page.locator(".el-dropdown-menu:visible .el-dropdown-menu__item")
+        expect(language_items.filter(has_text="Русский")).to_be_visible()
+        language_items.filter(has_text="Русский").click()
+        expect(page.locator("html")).to_have_attribute("lang", "ru")
+        catalog_ru = catalog("ru")
+        expect(editor.get_by_role("tablist")).to_have_accessible_name(translate(catalog_ru, "ServerConfig"))
+        title_input.fill("Dirty title")
+        page.locator(".server-config .page-header button").click()
+        box = page.locator(".el-message-box:visible")
+        require_localized_message_box(
+            page, box, title=translate(catalog_ru, "Confirm"),
+            message=translate(catalog_ru, "ProductDiscardConfirm"),
+            buttons=[translate(catalog_ru, "Cancel"), translate(catalog_ru, "Confirm")],
+            close_label=close_labels["ru"], lang="ru")
+        box.get_by_role("button", name=translate(catalog_ru, "Cancel"), exact=True).click()
+        expect(box).not_to_be_visible()
+
+        page.locator(".setting .menu-item .el-icon").first.click()
+        language_items = page.locator(".el-dropdown-menu:visible .el-dropdown-menu__item")
+        expect(language_items.filter(has_text="中文")).to_be_visible()
+        language_items.filter(has_text="中文").click()
+        expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+        catalog_zh = catalog("zh-CN")
+        expect(editor.get_by_role("tablist")).to_have_accessible_name(translate(catalog_zh, "ServerConfig"))
+        require(page.evaluate("localStorage.getItem('lang')") == "zh-CN", "language switch did not persist")
+        require(not pageerrors, f"pageerror during runtime language switch: {pageerrors}")
+    print("PASS message box localization: localized titles, buttons, close names, accessible names and runtime language switch (en, ru, zh-CN)", flush=True)
+
+
 def main():
     pageerrors = []
     channel = os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL") or None
@@ -3744,6 +3952,7 @@ def main():
         verify_catalog(browser)
         verify_oauth_secret_recovery(browser)
         verify_required_admin_mfa(browser)
+        verify_message_box_localization(browser)
         verify_server_ui_contrast(browser)
         verify_design_system(browser)
         capture_dialog_evidence(browser)
