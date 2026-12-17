@@ -108,9 +108,11 @@ def measure(binary, client, topology, workload, scratch, host):
     port = free_port()
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         cwd = Path(directory)
-        # Keep the existing limiter active but above loopback capacity for every variant.
-        env = dict(os.environ, RUST_LOG="info", SINGLE_BANDWIDTH="100000",
-                   TOTAL_BANDWIDTH="100000", MAX_RELAY_CONNECTIONS="4096")
+        # Use the verified HBBR defaults for the shaped workload only.
+        # All other cases keep the same elevated rate as the initial experiment.
+        single, total = (32, 1024) if workload == "bulk_default_rate" else (100000, 100000)
+        env = dict(os.environ, RUST_LOG="info", SINGLE_BANDWIDTH=str(single),
+                   TOTAL_BANDWIDTH=str(total), MAX_RELAY_CONNECTIONS="4096")
         with (cwd / "server.log").open("w+") as log:
             server = subprocess.Popen(
                 [str(binary), "--port", str(port), "--key", ""],
@@ -134,6 +136,7 @@ def measure(binary, client, topology, workload, scratch, host):
                 if len(lines) != 1:
                     raise RuntimeError(f"missing/duplicate measurement:\n{result.stdout}")
                 metrics = json.loads(lines[0])
+                metrics.update(single_mibits_s=single, total_mibits_s=total)
                 succeeded = True
                 return metrics
             except subprocess.CalledProcessError as error:
@@ -157,6 +160,8 @@ def main():
     parser.add_argument("--repetitions", type=int, default=10)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sizes", type=int, nargs="+", default=SIZES)
+    parser.add_argument("--bulk-confirmation", action="store_true",
+                        help="repeat only extended bulk and default-rate bulk workloads")
     args = parser.parse_args()
     if (args.repetitions < 1 or 64 not in args.sizes or len(set(args.sizes)) != len(args.sizes)
             or not set(args.sizes).issubset(SIZES)):
@@ -186,15 +191,19 @@ def main():
                     "cpu_model": next((line for line in Path("/proc/cpuinfo").read_text().splitlines()
                                        if line.startswith("model name")), None),
                     "sizes_kib": args.sizes, "repetitions": args.repetitions,
-                    "single_total_mibits_s": 100000, "write_kib": 64,
+                    "bulk_confirmation": args.bulk_confirmation, "write_kib": 64,
                     "address_mode": "local non-loopback IPv4",
                     "latency": {"interactive": "RTT", "slow": "reverse one-way",
                                 "slow_ws_to_tcp": "reverse one-way"},
                 })
                 for repetition in range(args.repetitions):
-                    cases = [(t, w) for t in ("ws", "mixed")
-                             for w in ("interactive", "bulk", "idle", "slow")]
-                    cases.append(("mixed", "slow_ws_to_tcp"))
+                    if args.bulk_confirmation:
+                        cases = [(t, w) for t in ("ws", "mixed")
+                                 for w in ("bulk_long", "bulk_default_rate")]
+                    else:
+                        cases = [(t, w) for t in ("ws", "mixed")
+                                 for w in ("interactive", "bulk", "idle", "slow")]
+                        cases.append(("mixed", "slow_ws_to_tcp"))
                     rng.shuffle(cases)
                     for topology, workload in cases:
                         order = list(args.sizes)

@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - run: rustup show
       - name: Run 10 interleaved repetitions
-        run: python3 tests/relay-ws-benchmark.py --repetitions 10 --output "${RUNNER_TEMP}/relay-ws-results.jsonl"
+        run: python3 tests/relay-ws-benchmark.py --repetitions 10 --sizes 16 32 64 --bulk-confirmation --output "${RUNNER_TEMP}/relay-ws-results.jsonl"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

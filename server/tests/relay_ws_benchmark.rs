@@ -177,10 +177,14 @@ async fn workload(a: &mut Peer, b: &mut Peer, kind: &str) -> Sample {
                 sample.bytes += message.len() * 2;
             }
         }
-        "bulk" => {
+        "bulk" | "bulk_long" | "bulk_default_rate" => {
             let ab = payloads(2, &[16 << 10, 64 << 10, 256 << 10]);
             let ba = payloads(3, &[16 << 10, 64 << 10, 256 << 10]);
-            let count = 512;
+            let count = match kind {
+                "bulk_long" => 8192,
+                "bulk_default_rate" => 256,
+                _ => 512,
+            };
             let (send_ab, (), send_ba, ()) = tokio::join!(
                 send_many(&mut a.tx, &ab, count),
                 receive_many(&mut b.rx, &ab, count, Duration::ZERO),
