@@ -31,11 +31,11 @@ inactive until signaling and interoperability are verified.
 From `api/resources/web/js`:
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 python3 ts_proto.py
 ```
 
-Buf and ts-proto 2.25.0 are locked in the existing package lockfiles.
+Buf and ts-proto 2.25.0 are locked in `bun.lock`.
 The generator writes one canonical pair:
 `api/resources/web/js/src/{message,rendezvous}.ts`. The web client and
 its golden-wire tests consume these files directly. Admin UI does not

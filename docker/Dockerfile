@@ -130,34 +130,44 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM scratch AS go-cache-export
 COPY --from=go-cache-collect /export/ /
 
+# Shared Node.js build toolchain with the pinned Bun package manager.
+# Bun installs dependencies; npm scripts continue to execute with Node.js.
+FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS js-toolchain
+COPY .bun-version /tmp/.bun-version
+RUN npm install --global --no-audit --no-fund "bun@$(cat /tmp/.bun-version)" \
+    && test "$(bun --version)" = "$(cat /tmp/.bun-version)"
+
 # Stage 3: Web Admin (Vue 3 + Element Plus) — build from source inside Docker
-FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS admin-ui-builder
+FROM js-toolchain AS admin-ui-builder
 WORKDIR /build/admin-ui
-COPY admin-ui/package*.json ./
-RUN npm ci
+COPY admin-ui/package.json admin-ui/bun.lock ./
+RUN bun install --frozen-lockfile
 COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/jsconfig.json admin-ui/vite.config.js ./
 COPY admin-ui/src ./src
 COPY admin-ui/public ./public
 RUN npm run build
 
 # Official Swagger UI assets, shared by both API documentation pages.
-FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS swagger-ui-builder
+# Keep dependency installation independent from the build scripts and assets.
+FROM js-toolchain AS swagger-ui-builder
 WORKDIR /build/api/swagger-ui
-COPY api/swagger-ui/package.json api/swagger-ui/package-lock.json api/swagger-ui/.npmrc ./
-RUN npm ci
+COPY api/swagger-ui/package.json api/swagger-ui/bun.lock api/swagger-ui/.npmrc ./
+RUN bun install --frozen-lockfile --ignore-scripts
 COPY api/swagger-ui/build.mjs api/swagger-ui/swagger-initializer.js ./
 RUN npm run build
 
 # Stage 3b: Web Client UI (Vue 3 + Element Plus on-demand subset) - build from source inside Docker
-FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS web-client-ui-builder
+FROM js-toolchain AS web-client-ui-builder
 WORKDIR /build/web-client-ui
-COPY web-client-ui/package*.json ./
-RUN npm ci
+COPY web-client-ui/package.json web-client-ui/bun.lock ./
+RUN bun install --frozen-lockfile
 # vite.config.ts aliases @core to <repo>/api/resources/web/js/src. Mirror the
 # checkout layout there so the shared sources resolve their own dependencies
 # from api/resources/web/js/node_modules instead of duplicating them here.
-COPY api/resources/web/js/package.json api/resources/web/js/package-lock.json /build/api/resources/web/js/
-RUN cd /build/api/resources/web/js && npm ci
+# Install shared dependencies before copying Web Client sources to retain the
+# dependency layer cache when only Web Client source files change.
+COPY api/resources/web/js/package.json api/resources/web/js/bun.lock /build/api/resources/web/js/
+RUN cd /build/api/resources/web/js && bun install --frozen-lockfile
 COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
 COPY web-client-ui/src ./src
 COPY api/resources/web/js/src /build/api/resources/web/js/src

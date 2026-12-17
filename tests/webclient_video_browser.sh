@@ -39,7 +39,18 @@ fi
 if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
   base="$tmp/base"
   git worktree add --detach "$base" "$VIDEO_BASE_SHA"
-  npm --prefix "$base/web-client-ui" ci --prefer-offline
-  npm --prefix "$base/api/resources/web/js" ci --prefer-offline
+  (
+    cd "$base/web-client-ui"
+    bun install --lockfile-only --ignore-scripts
+    bun install --frozen-lockfile
+  )
+  (
+    cd "$base/api/resources/web/js"
+    # The base revision predates the Bun migration and carries both npm and Yarn
+    # locks. The original CI used package-lock.json; import that exact baseline.
+    rm -f yarn.lock
+    bun install --lockfile-only --ignore-scripts
+    bun install --frozen-lockfile
+  )
   "$python" tests/webclient_video_browser.py "$base" "$output/base" base
 fi
