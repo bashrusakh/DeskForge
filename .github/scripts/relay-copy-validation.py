@@ -318,7 +318,7 @@ async def trace_writes(binary, label):
         a, b = await pair("wt")
         native_port = b.writer.get_extra_info("sockname")[1]
         proc = subprocess.Popen(
-            ["strace", "-f", "-yy", "-s", "0", "-e", "trace=write,writev,sendto,sendmsg",
+            ["strace", "-f", "-yy", "-v", "-s", "1", "-e", "trace=write,writev,sendto,sendmsg",
              "-o", str(path), "-p", str(pid)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
