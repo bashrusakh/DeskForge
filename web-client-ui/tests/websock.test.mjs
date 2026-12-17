@@ -337,3 +337,95 @@ test('authentication failure clears queued data and rejects pending reads withou
     } finally { sender.close(); ws.close() }
   }
 })
+
+test('paired WSS queue benchmark', {skip: !process.env.DESKFORGE_WSS_BENCH_BASE}, async () => {
+  const {execFileSync} = await import('node:child_process')
+  const base = process.env.DESKFORGE_WSS_BENCH_BASE
+  assert.match(base,/^[0-9a-f]{40}$/)
+  const root = fileURLToPath(new URL('../../',import.meta.url))
+  const path = 'api/resources/web/js/src/websock.ts'
+  const source = execFileSync('git',['show',base+':'+path],{cwd:root,encoding:'utf8'})
+  const input = join(root,path), baseDir = join(dir,'base'), out = join(baseDir,'websock.mjs')
+  let loaded = false
+  const build = await rolldown({input:{websock:input,crypto:fileURLToPath(new URL('../../api/resources/web/js/src/crypto.ts',import.meta.url))},plugins:[{
+    name:'exact-base-websocket', load(id) {if (id === input) {loaded = true; return source}},
+  }]})
+  try { await build.write({dir:baseDir,format:'esm',entryFileNames:'[name].mjs',chunkFileNames:'[name]-[hash].mjs'}) } finally {await build.close()}
+  assert.ok(loaded,'exact base source was used')
+  // Each sample has an independent heap, JIT warmup and identical workload.
+  const worker = join(dir,'wss-bench-worker.mjs')
+  const {writeFileSync} = await import('node:fs')
+  writeFileSync(worker, `
+    import assert from 'node:assert/strict'
+    import {pathToFileURL} from 'node:url'
+    ${FakeWebSocket.toString()}
+    globalThis.WebSocket = FakeWebSocket
+    globalThis.window = {ArrayBuffer}
+    const [module,cryptoModule,mode,trial,scenario] = process.argv.slice(2)
+    const {default:Socket} = await import(pathToFileURL(module).href)
+    const ws = new Socket('wss://example.test',false)
+    const opening = ws.open()
+    ws._websocket.opened()
+    await opening
+    const {verify,genSecretKey}=await import(pathToFileURL(cryptoModule).href)
+    ${transportKey.toString()}
+    const secret=scenario==='encrypted' ? await transportKey() : undefined
+    const sender=new Socket('wss://example.test',false)
+    if(secret) sender.setSecretKey(secret)
+    const packets=[]
+    for(let n=0;n<64;n++){
+      sender.sendMessage({clipboard:{content:new Uint8Array(64*1024)}})
+      sender.sendMessage({misc:{chat_message:{text:'control'}}})
+    }
+    sender.sendMessage({misc:{chat_message:{text:'control'}}})
+    packets.push(...sender._websocket.sent)
+    sender.close()
+    let bytes=0, frames=0
+    const deliver = packet => {
+      ws._websocket.receive(packet.slice().buffer)
+      bytes += packet.byteLength
+      frames++
+    }
+    const batch = async () => {
+      // Replay one valid nonce sequence per synthetic batch; encryption of fixtures is outside timing.
+      if(secret) ws.setSecretKey(secret)
+      for(let i=0;i<128;i++) deliver(packets[i])
+      for(let i=0;i<64;i++){
+        assert.equal((await ws.next()).clipboard.content.byteLength,64*1024)
+        assert.equal((await ws.next()).misc.chat_message.text,'control')
+      }
+      const pending=ws.next()
+      deliver(packets[128])
+      assert.equal((await pending).misc.chat_message.text,'control')
+    }
+    try {
+      const warmup=performance.now()+2000
+      do {await batch()} while(performance.now()<warmup)
+      global.gc()
+      bytes=0;frames=0
+      const rssStart=process.memoryUsage.rss()
+      let peakRss=rssStart
+      const cpu=process.cpuUsage(),start=performance.now()
+      do {
+        await batch()
+        peakRss=Math.max(peakRss,process.memoryUsage.rss())
+      } while(performance.now()-start<5000)
+      const elapsedMs=performance.now()-start
+      const usage=process.cpuUsage(cpu)
+      assert.equal(frames%129,0)
+      console.log(JSON.stringify({mode,scenario,trial:Number(trial),elapsedMs,
+        cpuMs:(usage.user+usage.system)/1000,peakRss,peakRssGrowth:peakRss-rssStart,
+        bytes,frames,mibPerSecond:bytes/1048576/(elapsedMs/1000),
+        messagesPerSecond:frames/(elapsedMs/1000)}))
+    } finally {ws.close()}
+  `)
+  const variants = [[out,join(baseDir,'crypto.mjs'),'base'],[outfile,join(dir,'crypto.mjs'),'candidate']]
+  for(const scenario of ['plaintext','encrypted']) {
+    for(let trial=1;trial<=10;trial++) {
+      for(const [module,cryptoModule,mode] of (trial%2 ? variants : [...variants].reverse())) {
+        const result=execFileSync(process.execPath,['--expose-gc',worker,module,cryptoModule,mode,String(trial),scenario],{encoding:'utf8',timeout:60000})
+        console.log('WSS_QUEUE_METRIC '+result.trim())
+      }
+    }
+  }
+})
