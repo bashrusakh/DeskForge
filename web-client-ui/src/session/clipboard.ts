@@ -52,13 +52,17 @@ export function browserClipboardEnv(): ClipboardEnv {
 
 export async function copyTextToClipboard(
   text: string,
-  env: ClipboardEnv = browserClipboardEnv()
+  env: ClipboardEnv = browserClipboardEnv(),
+  isCurrent: () => boolean = () => true
 ): Promise<boolean> {
+  if (!isCurrent()) return false
   if (env.isSecureContext && env.clipboard?.writeText) {
     try {
       await env.clipboard.writeText(text)
       return true
     } catch (error) {
+      // The browser write cannot be aborted, but a stale attempt must not retry.
+      if (!isCurrent()) return false
       env.warn?.('Copy to clipboard via navigator.clipboard failed; falling back.', error)
     }
   }

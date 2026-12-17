@@ -46,7 +46,7 @@ export interface SessionSink {
   drawNativeFrame?(frame: NativeFrame): boolean;
   resetFrames?(): void;
   takePresentedFrames?(): number;
-  copyToClipboard(text: string): void | boolean | Promise<void | boolean>;
+  copyToClipboard(text: string, isCurrent: () => boolean): void | boolean | Promise<void | boolean>;
   initAudio(channels: number, sampleRate: number): void;
   playAudio(packet: Uint8Array): void;
   // Display-only decode-path notification; sinks that do not show it omit it.
