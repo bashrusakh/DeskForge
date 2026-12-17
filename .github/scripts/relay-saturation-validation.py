@@ -231,4 +231,5 @@ async def main():
                 print(repr(e))
     print(json.dumps({"failures":failures}))
     assert not failures,failures
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
