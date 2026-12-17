@@ -160,9 +160,8 @@ There is no HTTP/RPC channel; the API talks to the Rust servers over a
 
 ### WSS reverse proxy (`/ws/id`, `/ws/relay`)
 
-When the web client is enabled **and** `WebsocketProxyEnabled()`
-(`DESKFORGE_DOMAIN` set or `DESKFORGE_WS_PROXY=1`,
-[`api/config/rustdesk.go`](../api/config/rustdesk.go)), the API registers
+When the web client is enabled **and** the resolved `Rustdesk.GatewayEnabled()`
+([`api/config/rustdesk.go`](../api/config/rustdesk.go)) is true, the API registers
 `GET /ws/id` and `GET /ws/relay` in
 [`api/http/router/router.go`](../api/http/router/router.go), proxying to
 `127.0.0.1:<IdServerPort+2>` and `127.0.0.1:<RelayServerPort+2>`
