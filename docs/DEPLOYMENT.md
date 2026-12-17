@@ -19,10 +19,9 @@ without a domain uses `compose.yaml`. For ambiguous file selection, set
 resolve the conflict or restore the original files before retrying.
 
 Fresh installs enable the WebSocket gateway and administrator 2FA.
-The installer reports the admin URL and initial password. For standard HTTP,
-open `http://<host>:21114/admin/`; configure HTTPS before entering credentials
-remotely. Retrieve the password from the service logs using the deployment's
-Compose files and project name (`docker compose logs rustdesk`).
+The installer reports the admin URL and a command to retrieve the initial
+password. Sign in as `admin`. For standard HTTP, open `http://<host>:21114/admin/`;
+configure HTTPS before entering credentials remotely.
 
 ### Manual setup
 
@@ -97,7 +96,10 @@ Let's Encrypt certificate; renewal is automatic and certificates persist in
 `data/api/acme/`. Port 80 handles challenges and redirects; port 21114 is not served.
 Standalone Compose advertises domain-based ID, relay and API endpoints.
 HTTPS mode and domain are deployment settings, not GUI-editable.
-Use the same Compose project and file for subsequent operations.
+Use the same Compose project and file for subsequent operations. To return to
+standard HTTP, stop standalone, unset `DESKFORGE_DOMAIN`, restore the standard
+Compose file and client-reachable endpoints, then start with the same project.
+Previously saved connection overrides become active again.
 
 ## Connect clients
 
@@ -155,7 +157,9 @@ In standard mode, use Server settings → Connection to select the WebSocket mod
 direct endpoint or trusted proxies; save and apply pending changes (API-only
 restart in the bundled deployment). Reset restores the deployment fallback.
 Saved settings override the environment. Standalone HTTPS forces the gateway
-and locks these settings. See [diagnostics and API contract](../api/README.md#ldap-product-settings).
+and locks these settings. Server settings also shows the HTTPS mode and offers
+local TLS/DNS and gateway checks where applicable; verify public reachability
+separately. See [API contract](../api/README.md#product-configuration-storage).
 
 ### External reverse proxy
 
@@ -163,6 +167,7 @@ Leave `DESKFORGE_DOMAIN` unset. Terminate TLS at the proxy and forward the entir
 host to HTTP 21114, preserving Host and WebSocket upgrades. Configure only
 the actual trusted proxy IPs/CIDRs (fallback `RUSTDESK_API_GIN_TRUST_PROXY`);
 without trust, clients behind the proxy share its IP for security limits.
+Configure trust before upgrading older deployments that relied on implicit trust.
 Restrict backend access and keep interactive web-login middleware off protocol
 WebSocket routes.
 
@@ -171,7 +176,8 @@ WebSocket routes.
 For distributed HBBS/HBBR or dedicated endpoints, select Direct in the GUI
 (fallback `DESKFORGE_WS_PROXY=0` or unset). Publish TCP 21118/21119 if clients
 connect directly to local listeners. HTTPS requires TLS on both WS endpoints;
-configure client-reachable direct addresses before switching.
+configure a client-reachable direct WebSocket endpoint (fallback
+`RUSTDESK_API_RUSTDESK_WS_HOST`) before switching.
 
 ### Existing deployments
 
