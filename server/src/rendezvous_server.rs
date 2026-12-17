@@ -737,10 +737,9 @@ impl RendezvousServer {
                             .await
                             .insert(try_into_v4(addr), sink.clone());
                     }
-                    let keep_signaling = self
-                        .has_webrtc_route_for_initiator(try_into_v4(addr), &rf.id)
-                        .await;
+                    let mut keep_signaling = false;
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
+                        keep_signaling = self.has_webrtc_route_for_initiator(addr, &rf.id).await;
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
                         msg_out.set_request_relay(rf);
