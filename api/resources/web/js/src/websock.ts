@@ -3,11 +3,16 @@ import * as rendezvous from "./rendezvous.js";
 import { encrypt, decrypt } from "./crypto";
 
 type Keys = "message" | "open" | "close" | "error";
+type Packet = rendezvous.RendezvousMessage | message.Message;
 
 export default class Websock {
   _websocket: WebSocket;
   _eventHandlers: { [key in Keys]: Function };
-  _buf: (rendezvous.RendezvousMessage | message.Message)[];
+  _buf: Packet[];
+  private pendingRead?: { resolve: (value: Packet) => void; reject: (reason: any) => void };
+  private cancelOpen?: (reason: any) => void;
+  private opening?: Promise<Websock>;
+  private closed = false;
   _status: any;
   _latency: number;
   _secretKey: [Uint8Array, number, number] | undefined;
@@ -76,95 +81,90 @@ export default class Websock {
     this._eventHandlers[evt] = handler;
   }
 
-  async open(timeout: number = 12000): Promise<Websock> {
-    return new Promise((resolve, reject) => {
-      setTimeout(() => {
-        if (this._status != "open") {
-          reject(this._status || "Timeout");
-        }
+  open(timeout: number = 12000): Promise<Websock> {
+    if (this.closed) return Promise.reject(this._status);
+    if (this.opening) return this.opening;
+    this.opening = new Promise((resolve, reject) => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.cancelOpen = undefined;
+      };
+      this.cancelOpen = (reason) => {
+        finish();
+        reject(reason);
+      };
+      const timer = setTimeout(() => {
+        this.cancelOpen?.("Timeout");
+        this.close();
       }, timeout);
       this._websocket.onopen = () => {
+        if (this.closed) return;
         this._latency = new Date().getTime() - this._latency;
         this._status = "open";
-        console.debug(">> WebSock.onopen");
-        if (this._websocket?.protocol) {
-          console.info(
-            "Server choose sub-protocol: " + this._websocket.protocol
-          );
-        }
-
-        this._eventHandlers.open();
-        console.info("WebSock.onopen");
+        finish();
         resolve(this);
+        this._eventHandlers.open();
       };
       this._websocket.onclose = (e) => {
-        if (this._status == "open") {
-          // e.code 1000 means that the connection was closed normally.
-          //
-        }
+        if (this.closed) return;
         this._status = e;
-        console.error("WebSock.onclose: ");
-        console.error(e);
+        this.cancelOpen?.("Reset by the peer");
+        this.pendingRead?.reject(e);
         this._eventHandlers.close(e);
-        reject("Reset by the peer");
       };
-      this._websocket.onerror = (e: any) => {
-        if (!this._status) {
-          reject("Failed to connect to " + (this._isRendezvous ? "rendezvous" : "relay") + " server");
+      this._websocket.onerror = (e) => {
+        if (this.closed) return;
+        this._status = e;
+        if (this.cancelOpen) {
+          this.cancelOpen("Failed to connect to " + (this._isRendezvous ? "rendezvous" : "relay") + " server");
+          this.close();
           return;
         }
-        this._status = e;
-        console.error("WebSock.onerror: ")
-        console.error(e);
+        this.pendingRead?.reject(e);
         this._eventHandlers.error(e);
       };
     });
+    return this.opening;
   }
 
-  async next(
-    timeout = 12000
-  ): Promise<rendezvous.RendezvousMessage | message.Message> {
-    const func = (
-      resolve: (value: rendezvous.RendezvousMessage | message.Message) => void,
-      reject: (reason: any) => void,
-      tm0: number
-    ) => {
-      if (this._buf.length) {
-        resolve(this._buf[0]);
-        this._buf.splice(0, 1);
-      } else {
-        if (this._status != "open") {
-          reject(this._status);
-          return;
-        }
-        if (new Date().getTime() > tm0 + timeout) {
-          reject("Timeout");
-        } else {
-          setTimeout(() => func(resolve, reject, tm0), 1);
-        }
-      }
-    };
+  next(timeout = 12000): Promise<Packet> {
+    // The RustDesk session has one sequential reader. Deliver queued packets
+    // first (including packets received just before a remote close).
+    if (this._buf.length) return Promise.resolve(this._buf.shift()!);
+    if (this._status !== "open") return Promise.reject(this._status);
+    if (this.pendingRead) return Promise.reject(new Error("Concurrent WebSocket read"));
+
     return new Promise((resolve, reject) => {
-      func(resolve, reject, new Date().getTime());
+      const finish = () => {
+        clearTimeout(timer);
+        this.pendingRead = undefined;
+      };
+      const timer = setTimeout(() => this.pendingRead?.reject("Timeout"), timeout);
+      this.pendingRead = {
+        resolve: (value) => { finish(); resolve(value); },
+        reject: (reason) => { finish(); reject(reason); },
+      };
     });
   }
 
   close() {
+    if (this.closed) return;
+    this.closed = true;
     this._status = "";
-    if (this._websocket) {
-      if (
-        this._websocket.readyState === WebSocket.OPEN ||
-        this._websocket.readyState === WebSocket.CONNECTING
-      ) {
-        console.info("Closing WebSocket connection");
-        this._websocket.close();
-      }
-
-      this._websocket.onmessage = () => {};
+    this.cancelOpen?.(this._status);
+    this.pendingRead?.reject(this._status);
+    this._buf.length = 0;
+    this._websocket.onmessage = null;
+    if (
+      this._websocket.readyState === WebSocket.OPEN ||
+      this._websocket.readyState === WebSocket.CONNECTING
+    ) {
+      this._websocket.close();
     }
   }
 
   _recv_message(e: any) {
+    if (this.closed) return;
     if (e.data instanceof window.ArrayBuffer) {
       let bytes = new Uint8Array(e.data);
       const k = this._secretKey;
@@ -172,11 +172,14 @@ export default class Websock {
         k[2] += 1;
         bytes = decrypt(bytes, k[2], k[0]);
       }
-      this._buf.push(
-        this._isRendezvous
-          ? this.parseRendezvous(bytes)
-          : this.parseMessage(bytes)
-      );
+      const packet = this._isRendezvous
+        ? this.parseRendezvous(bytes)
+        : this.parseMessage(bytes);
+      if (this.pendingRead) {
+        this.pendingRead.resolve(packet);
+      } else {
+        this._buf.push(packet);
+      }
     }
     this._eventHandlers.message(e.data);
   }
