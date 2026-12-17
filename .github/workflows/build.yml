@@ -391,6 +391,9 @@ jobs:
 
   docker:
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
     needs: [changes, go, installer, admin-ui, web-client-ui, rust]
     # Run both native image jobs only after all applicable source checks pass.
     # Explicitly accept skipped checks only for unselected components.
@@ -443,6 +446,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Registry cache access is read-only here; a missing registry must not block validation.
+      - name: Log in to GHCR for cache reads
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        continue-on-error: true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Build and test native image
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         uses: ./.github/actions/native-image
