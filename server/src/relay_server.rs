@@ -750,7 +750,9 @@ async fn make_pair_(
                             if raw {
                                 log::info!("Both are raw");
                             }
-                            if let Err(err) = relay(addr, stream, peer, raw, limiter, id.clone()).await {
+                            if let Err(err) =
+                                relay(addr, stream, peer, raw, limiter, id.clone()).await
+                            {
                                 log::info!("Relay of {} closed: {}", addr, err);
                             } else {
                                 log::info!("Relay of {} closed", addr);
@@ -985,8 +987,8 @@ impl StreamTrait for FramedStream {
                 let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
                 read_parts.read_buf = parts.read_buf;
                 read_parts.write_buf = parts.write_buf;
-                let reader = Framed::from_parts(read_parts)
-                    .map(|result| result.map(|bytes| bytes.freeze()));
+                let reader =
+                    Framed::from_parts(read_parts).map(|result| result.map(|bytes| bytes.freeze()));
                 let writer = hbb_common::futures_util::sink::unfold(
                     writer,
                     |mut writer, mut bytes: Bytes| async move {
@@ -1676,7 +1678,7 @@ mod tests {
                 assert_eq!(buf, remaining);
                 assert_eq!(buf.as_ptr(), remaining.as_ptr());
                 if this.offset != 0 {
-                    if let Some(kind) = this.error {
+                    if let Some(kind) = this.error.take() {
                         return Poll::Ready(if kind == std::io::ErrorKind::WriteZero {
                             Ok(0)
                         } else {
@@ -1689,19 +1691,13 @@ mod tests {
                 Poll::Ready(Ok(n))
             }
 
-            fn poll_flush(
-                self: Pin<&mut Self>,
-                _: &mut Context<'_>,
-            ) -> Poll<std::io::Result<()>> {
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
                 assert_eq!(self.offset, self.expected.len());
                 self.flushed.store(true, Ordering::Relaxed);
                 Poll::Ready(Ok(()))
             }
 
-            fn poll_shutdown(
-                self: Pin<&mut Self>,
-                _: &mut Context<'_>,
-            ) -> Poll<std::io::Result<()>> {
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
                 Poll::Ready(Ok(()))
             }
         }
@@ -1754,12 +1750,22 @@ mod tests {
         assert_eq!(tcp.read_buffer().as_ref(), b"ahead");
         let (mut read, _write) = Box::new(tcp).into_halves(true);
         assert_eq!(
-            timeout(1000, read.next()).await.unwrap().unwrap().unwrap().as_ref(),
+            timeout(1000, read.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .as_ref(),
             b"ahead"
         );
         remote.write_all(b"next").await.unwrap();
         assert_eq!(
-            timeout(1000, read.next()).await.unwrap().unwrap().unwrap().as_ref(),
+            timeout(1000, read.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .as_ref(),
             b"next"
         );
         remote.shutdown().await.unwrap();
@@ -1809,13 +1815,50 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(&reverse, b"input");
-        assert_eq!(limiter.total_bytes_consumed(), (payload.len() + reverse.len()) * 8);
+        assert_eq!(
+            limiter.total_bytes_consumed(),
+            (payload.len() + reverse.len()) * 8
+        );
 
         let err = timeout(5000, task).await.unwrap().unwrap().unwrap_err();
         assert_eq!(
             err.downcast_ref::<Error>().unwrap().kind(),
             std::io::ErrorKind::TimedOut
         );
+        let mut received = prefix.to_vec();
+        timeout(1000, receiver.read_to_end(&mut received))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(received.len() < payload.len());
+        assert_eq!(received.as_slice(), &payload[..received.len()]);
+    }
+
+    #[tokio::test]
+    async fn relay_raw_eof_cancels_pending_write() {
+        let addr = "192.0.2.1:12345".parse().unwrap();
+        let (mut client, source) = tokio::io::duplex(1024);
+        let (destination, mut receiver) = tokio::io::duplex(32);
+        let task = tokio::spawn(relay(
+            addr,
+            FramedStream::from(source, addr),
+            Box::new(FramedStream::from(destination, addr)),
+            true,
+            Limiter::new(1024. * 1024. * 1024.),
+            uuid::Uuid::new_v4().to_string(),
+        ));
+        let payload = [9; 128];
+        client.write_all(&payload).await.unwrap();
+        let mut prefix = [0; 1];
+        timeout(1000, receiver.read_exact(&mut prefix))
+            .await
+            .unwrap()
+            .unwrap();
+
+        // EOF in the reverse direction ends the session without draining or
+        // retrying the pending forward write.
+        receiver.shutdown().await.unwrap();
+        timeout(1000, task).await.unwrap().unwrap().unwrap();
         let mut received = prefix.to_vec();
         timeout(1000, receiver.read_to_end(&mut received))
             .await
