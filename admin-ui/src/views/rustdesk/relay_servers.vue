@@ -26,6 +26,7 @@
   import { sendCmd } from '@/api/rustdesk'
   import { ElMessage } from 'element-plus'
   import { ID_TARGET } from '@/views/rustdesk/options'
+  import { parseRelayConfig, relayOption } from './relayConfig.mjs'
   import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 
   const props = defineProps({
@@ -49,12 +50,7 @@
   let generation = 0
   const readConfigured = async () => {
     const res = await sendCmd({ cmd: 'rsc', target: ID_TARGET }, { skipErrorMessage: true }).catch(() => false)
-    if (res?.code !== 0 || typeof res.data !== 'string') return null
-    try {
-      const cfg = JSON.parse(res.data)
-      if (!Array.isArray(cfg.servers) || !cfg.servers.every(s => typeof s === 'string') || typeof cfg.locked !== 'boolean') return null
-      return cfg
-    } catch (_) { return null }
+    return parseRelayConfig(res)
   }
   const get = async () => {
     if (!props.canSend || saving.value) return
@@ -87,8 +83,8 @@
   }
   const save = async (event) => {
     if (!props.canSend || locked.value || !ready.value || loading.value || saving.value || !form.option.trim()) return
-    const option = form.option.split(',').map(s => s.trim()).join(',')
-    if (option.split(',').some(s => !s)) return
+    const option = relayOption(form.option)
+    if (!option) return
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
     const current = generation

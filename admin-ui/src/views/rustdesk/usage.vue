@@ -11,21 +11,33 @@
     <p v-else-if="failed" role="alert">{{ T(loaded ? 'CommandStaleList' : 'FailedToLoad') }}</p>
     <el-form v-if="canSend && (loaded || !failed)" :disabled="!canSend || loading">
       <el-form-item>
-          <data-table
-              :data="form.list"
-              :loading="loading"
-              :empty-title="T('TableNoRecords')"
-              row-key="0"
-              :columns="[
-                { prop: '0', label: T('CommandUsageIp'), type: 'text' },
-                { prop: '1', label: T('CommandUsageTime'), type: 'date' },
-                { prop: '2', label: T('CommandUsageTotal'), type: 'number' },
-                { prop: '3', label: T('CommandUsageHighest'), type: 'number' },
-                { prop: '4', label: T('CommandUsageAvg'), type: 'number' },
-                { prop: '5', label: T('CommandUsageSpeed'), type: 'number' }
-              ]"
-              size="small"
-          />
+        <div class="usage-views">
+          <div class="usage-table-view">
+            <data-table
+                :data="form.list"
+                :loading="loading"
+                :empty-title="T('TableNoRecords')"
+                row-key="0"
+                :columns="columns"
+                size="small"
+            >
+              <template #empty><span class="usage-empty-placeholder" hidden></span></template>
+            </data-table>
+          </div>
+          <div class="usage-record-view" :aria-busy="loading">
+            <p v-if="loading && !form.list.length" class="usage-record-status" role="status">{{ T('TableLoading') }}</p>
+            <span v-else-if="loading" class="visually-hidden" role="status">{{ T('TableLoading') }}</span>
+            <dl v-if="form.list.length" class="usage-records">
+              <div v-for="(record, index) in form.list" :key="index" class="usage-record">
+                <template v-for="column in columns" :key="column.prop">
+                  <dt>{{ column.label }}</dt>
+                  <dd>{{ record[column.prop] }}</dd>
+                </template>
+              </div>
+            </dl>
+          </div>
+          <empty-state v-if="!loading && loaded && !form.list.length" :title="T('TableNoRecords')" />
+        </div>
       </el-form-item>
     </el-form>
   </section>
@@ -33,10 +45,12 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
-  import { nextTick, reactive, ref, watch } from 'vue'
+  import { computed, nextTick, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
+  import EmptyState from '@/components/ui/EmptyState.vue'
+  import { parseUsage, usageColumns } from './usage.mjs'
 
   const props = defineProps({
     canSend: Boolean,
@@ -52,18 +66,7 @@
     list: [],
     target: RELAY_TARGET,
   })
-  // устойчивый парсинг ответа usage. Раньше res.data.split('\n')...
-  // split(" ") падал, если data не строка, и ломался на CRLF / повторных пробелах.
-  const parseUsage = (raw) => {
-    if (typeof raw !== 'string') {
-      return []
-    }
-    return raw
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .filter(line => line.length > 0)
-      .map(line => line.split(/\s+/))
-  }
+  const columns = computed(() => usageColumns(T))
   const getList = async () => {
     if (!props.canSend || loading.value) return
     const current = generation
@@ -102,3 +105,77 @@
 
 
 </script>
+<style scoped lang="scss">
+.command-panel {
+  container: usage / inline-size;
+  min-width: 0;
+}
+
+.usage-views,
+.usage-table-view,
+.usage-record-view {
+  width: 100%;
+  min-width: 0;
+}
+
+.usage-record-view {
+  display: none;
+}
+
+/* Six usage columns require 786px before the shared table starts scrolling. */
+@container usage (width < 786px) {
+  .usage-table-view {
+    display: none;
+  }
+
+  .usage-record-view {
+    display: block;
+  }
+}
+
+.usage-record-status {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+}
+
+.usage-records {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.usage-record {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.usage-record:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.usage-record dt {
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
+}
+
+.usage-record dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+:deep(.data-table__empty:has(.usage-empty-placeholder)) {
+  display: none;
+}
+</style>

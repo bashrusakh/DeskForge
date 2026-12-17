@@ -12,9 +12,10 @@
       </el-space>
       <p v-if="canSendIdServerCmd && !canControlMustLogin">{{ T('CommandMustLoginUnsupported') }}</p>
     </div>
-    <el-tabs
+    <app-tabs
         v-model="activeName"
         class="server-command-tabs"
+        :label="T('ServerCommands')"
     >
       <el-tab-pane :label="T('Simple')" name="Simple">
         <el-alert type="warning" :closable="false" show-icon class="mb-15 command-runtime-alert" :title="T('CommandRuntimeHelp')" />
@@ -44,10 +45,11 @@
             <el-button :disabled="!canSendRelayServerCmd" @click="showCmd({cmd:'',option:'',target:RELAY_TARGET})">{{ T('CommandSendRelay') }}</el-button>
             <el-button type="primary" @click="toAdd">{{ T('CommandCreate') }}</el-button>
           </template>
-          <div v-if="listRes.error" role="alert">{{ T('FailedToLoad') }}</div>
           <data-table
               :data="listRes.list"
               :loading="listRes.loading"
+              :error="listRes.error"
+              @retry="refreshList"
               row-key="commandKey"
               :columns="[
                 { prop: 'cmd', label: T('CommandName'), type: 'text' },
@@ -148,7 +150,7 @@
         </page-section>
         </danger-zone>
       </el-tab-pane>
-    </el-tabs>
+    </app-tabs>
 
   </div>
 </template>
@@ -161,6 +163,7 @@
   import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { ID_TARGET, RELAY_TARGET } from '@/views/rustdesk/options'
+  import { classifyCommandHelp } from './commandCapabilities.mjs'
   import blocklist from '@/views/rustdesk/blocklist.vue'
   import blacklist from '@/views/rustdesk/blacklist.vue'
   import alwaysUseRelay from '@/views/rustdesk/always_use_relay.vue'
@@ -173,6 +176,7 @@
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import AppTabs from '@/components/ui/AppTabs.vue'
 
   const activeName = ref('Simple')
 
@@ -186,11 +190,10 @@
     status === 'DashboardLoading' ? 'info' : 'warning'
   const probe = async (target, status) => {
     const res = await sendCmd({ cmd: 'h', target }, { skipErrorMessage: true }).catch(() => false)
-    const available = res?.code === 0 && typeof res.data === 'string' && res.data.trim().length > 0
-    status.value = available ? 'CommandAvailable' :
-      res?.code === 0 ? 'CommandHelpMissing' : 'CommandProbeFailed'
+    const help = classifyCommandHelp(res, target, ID_TARGET)
+    status.value = help.status
     if (target === ID_TARGET) {
-      canControlMustLogin.value = available && res.data.split('\n').some(line => line.includes('must-login'))
+      canControlMustLogin.value = help.mustLoginSupported
     }
   }
   const refreshCapabilities = async (event) => {
@@ -270,7 +273,7 @@
   }
   onMounted(getList)
   const del = async (row) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
+    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), T('Delete'), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
       type: 'warning',
@@ -279,10 +282,12 @@
       return false
     }
 
-    const res = await remove({ id: row.id }).catch(_ => false)
+    const res = await remove({ id: row.id }, { skipErrorMessage: true }).catch(_ => false)
     if (res) {
       ElMessage.success(T('OperationSuccess'))
       getList()
+    } else {
+      ElMessage.error(T('OperationFailed'))
     }
   }
   const targetLabel = target => T(target === ID_TARGET ? 'CommandIdServer' : target === RELAY_TARGET ? 'RelayServer' : 'DashboardUnknown')
@@ -318,11 +323,13 @@
     saving.value = true
     try {
       const api = formData.id ? update : create
-      const res = await api({ ...formData }).catch(() => false)
+      const res = await api({ ...formData }, { skipErrorMessage: true }).catch(() => false)
       if (res?.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
         getList()
+      } else {
+        ElMessage.error(T('OperationFailed'))
       }
     } finally {
       saving.value = false
@@ -360,7 +367,7 @@
     const payload = { cmd: customCmd.cmd, option: customCmd.option, target: customCmd.target }
     try {
       const cf = await ElMessageBox.confirm(T('CommandConfirmSend', { target: targetLabel(payload.target) }) + '\n' +
-        payload.cmd + (payload.option ? ' ' + payload.option : ''), {
+        payload.cmd + (payload.option ? ' ' + payload.option : ''), T('SendCmd'), {
         confirmButtonText: T('Send'), cancelButtonText: T('Cancel'), type: 'warning',
       }).catch(() => false)
       if (!cf || !canSendCmd(payload.target)) return
@@ -476,44 +483,6 @@
   .el-form-item { margin-bottom: 10px; min-width: 0; }
   .el-form-item:last-child { margin-bottom: 0; }
   .el-button + .el-button { margin-left: 0; }
-  .el-button--danger:not(.is-plain):not(.is-text) {
-    --el-button-text-color: var(--color-surface);
-    --el-button-bg-color: var(--color-danger);
-    --el-button-border-color: var(--color-danger);
-    --el-button-hover-text-color: var(--color-surface);
-    --el-button-hover-bg-color: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
-    --el-button-hover-border-color: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
-    --el-button-active-text-color: var(--color-surface);
-    --el-button-active-bg-color: color-mix(in srgb, var(--color-danger) 75%, var(--color-text));
-    --el-button-active-border-color: color-mix(in srgb, var(--color-danger) 75%, var(--color-text));
-    --el-button-outline-color: var(--color-danger);
-  }
-  .el-button--danger.is-plain {
-    --el-button-text-color: var(--color-danger);
-    --el-button-bg-color: var(--color-surface);
-    --el-button-border-color: var(--color-danger);
-    --el-button-hover-text-color: var(--color-surface);
-    --el-button-hover-bg-color: var(--color-danger);
-    --el-button-hover-border-color: var(--color-danger);
-    --el-button-active-text-color: var(--color-surface);
-    --el-button-active-bg-color: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
-    --el-button-active-border-color: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
-    --el-button-outline-color: var(--color-danger);
-  }
-  .el-button--danger.is-text {
-    --el-button-text-color: var(--color-danger);
-    --el-button-hover-text-color: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
-    --el-button-active-text-color: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
-    --el-button-outline-color: var(--color-danger);
-  }
-  .el-button--danger.is-text:not(.is-disabled):hover {
-    color: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
-    background-color: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
-  }
-  .el-button--danger.is-text:not(.is-disabled):active {
-    color: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
-    background-color: color-mix(in srgb, var(--color-danger) 14%, var(--color-surface));
-  }
   .data-table { width: 100%; min-width: 0; }
   .command-toggle-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .command-toggle-form .el-form-item { margin: 0; }
@@ -557,16 +526,6 @@
 
 .command-target-alert {
   margin-bottom: 16px;
-}
-
-.command-runtime-alert.el-alert--warning {
-  --el-alert-bg-color: var(--color-warning-soft);
-  background-color: var(--color-warning-soft);
-  color: var(--color-text);
-}
-.command-runtime-alert.el-alert--warning :deep(.el-alert__icon),
-.command-runtime-alert.el-alert--warning :deep(.el-alert__title) {
-  color: var(--color-text);
 }
 
 .command-result-wrap {

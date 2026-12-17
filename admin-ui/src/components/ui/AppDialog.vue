@@ -188,11 +188,12 @@ const onDialogKeydown = event => {
   if (event.shiftKey) {
     if (active === container || active === first) {
       event.preventDefault()
-      last.focus({ preventScroll: true })
+      // Let the scrollable overlay reveal the control across the wrap boundary.
+      last.focus()
     }
   } else if (active === container || active === last) {
     event.preventDefault()
-    first.focus({ preventScroll: true })
+    first.focus()
   }
 }
 watch(() => props.loading, loading => {
@@ -208,31 +209,43 @@ watch(dialogOpen, open => {
 }, { flush: 'post' })
 </script>
 
-<style scoped lang="scss">
-.app-dialog {
-  max-width: calc(100vw - 24px);
+<style lang="scss">
+.el-dialog.app-dialog {
+  max-width: calc(100% - 2 * var(--spacing-page));
+  padding: 0;
   border-radius: var(--radius-lg);
 }
 
-.app-dialog :deep(.el-dialog__header) {
-  padding: 20px 24px 16px;
+.app-dialog .el-dialog__header {
+  padding: 20px 64px 16px 24px;
   margin-right: 0;
   border-bottom: 1px solid var(--color-border);
 }
 
-.app-dialog :deep(.el-dialog__title) {
+.app-dialog .el-dialog__title {
   color: var(--color-text);
   font-size: 16px;
   font-weight: 700;
+  line-height: var(--line-height-section);
+  overflow-wrap: anywhere;
 }
 
-.app-dialog :deep(.el-dialog__headerbtn) {
+.app-dialog .el-dialog__headerbtn {
   top: 20px;
   right: 20px;
 }
 
-.app-dialog :deep(.el-dialog__body) {
+.app-dialog .el-dialog__headerbtn:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.app-dialog .el-dialog__body {
   padding: 24px;
+}
+
+.app-dialog .el-dialog__footer {
+  padding: 0;
 }
 
 .app-dialog__body {
@@ -242,17 +255,29 @@ watch(dialogOpen, open => {
 
 .app-dialog__footer {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 10px;
   padding: 16px 24px;
   border-top: 1px solid var(--color-border);
 }
 
-.app-dialog--danger :deep(.el-dialog__title) {
+.app-dialog__footer .el-button {
+  margin-left: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--el-button-size, 32px);
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app-dialog--danger .el-dialog__title {
   color: var(--color-danger);
 }
 
-.app-dialog--danger :deep(.el-dialog__header) {
+.app-dialog--danger .el-dialog__header {
   border-bottom-color: color-mix(in srgb, var(--color-danger) 20%, transparent);
 }
 </style>
