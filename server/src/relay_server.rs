@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hbb_common::{
     allow_err, bail,
     bytes::Bytes,
-    futures_util::{sink::SinkExt, stream::StreamExt},
+    futures_util::{future, sink::SinkExt, stream::StreamExt, Sink, Stream},
     log,
     protobuf::Message as _,
     rendezvous_proto::*,
@@ -27,7 +27,7 @@ use std::{
     net::SocketAddr,
     pin::Pin,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
 };
@@ -752,7 +752,7 @@ async fn make_pair_(
                                 log::info!("Both are raw");
                             }
                             if let Err(err) =
-                                relay(addr, &mut stream, &mut peer, limiter, id.clone()).await
+                                relay(addr, stream, peer, limiter, id.clone()).await
                             {
                                 log::info!("Relay of {} closed: {}", addr, err);
                             } else {
@@ -775,70 +775,110 @@ async fn make_pair_(
     }
 }
 
+type RelayRead = Pin<Box<dyn Stream<Item = Result<Bytes, Error>> + Send>>;
+type RelayWrite = Pin<Box<dyn Sink<Bytes, Error = hbb_common::anyhow::Error> + Send>>;
+
+// Both directions are polled within the same session task. There is one shared
+// bandwidth policy and accounting, with at most one received chunk per direction.
+struct RelayActivity {
+    started: std::time::Instant,
+    last_recv_ms: AtomicU64,
+    in_flight: AtomicUsize,
+    total_bits: AtomicUsize,
+    restricted: AtomicBool,
+}
+
+impl RelayActivity {
+    fn elapsed_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+}
+
+async fn forward(
+    mut source: RelayRead,
+    mut destination: RelayWrite,
+    activity: &RelayActivity,
+    limiter: &Limiter,
+    blacklist_limiter: &Limiter,
+    total_limiter: &Limiter,
+) -> ResultType<()> {
+    while let Some(Ok(bytes)) = source.next().await {
+        activity
+            .last_recv_ms
+            .store(activity.elapsed_ms(), Ordering::Relaxed);
+        activity.in_flight.fetch_add(1, Ordering::Relaxed);
+        let nb = bytes.len() * 8;
+        if activity.restricted.load(Ordering::Relaxed) {
+            blacklist_limiter.consume(nb).await;
+        } else {
+            limiter.consume(nb).await;
+        }
+        total_limiter.consume(nb).await;
+        activity.total_bits.fetch_add(nb, Ordering::Relaxed);
+        if !bytes.is_empty() {
+            destination.send(bytes).await?;
+        }
+        activity.in_flight.fetch_sub(1, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
 async fn relay(
     addr: SocketAddr,
-    stream: &mut impl StreamTrait,
-    peer: &mut Box<dyn StreamTrait>,
+    stream: impl StreamTrait,
+    peer: Box<dyn StreamTrait>,
     total_limiter: Limiter,
     id: String,
 ) -> ResultType<()> {
     let ip = addr.ip().to_string();
     let mut tm = std::time::Instant::now();
     let mut elapsed = 0;
-    let mut total = 0;
-    let mut total_s = 0;
+    let mut last_total = 0;
     let mut highest_s = 0;
-    let mut downgrade: bool = false;
-    let mut blacked: bool = false;
+    let mut downgrade = false;
     let sb = SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64;
-    let limiter = <Limiter>::new(sb);
-    let blacklist_limiter = <Limiter>::new(LIMIT_SPEED.load(Ordering::SeqCst) as _);
+    let limiter = Limiter::new(sb);
+    let blacklist_limiter = Limiter::new(LIMIT_SPEED.load(Ordering::SeqCst) as _);
     let downgrade_threshold =
-        (sb * DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64 / 100. / 1000.) as usize; // in bit/ms
-    let mut timer = interval(Duration::from_secs(3));
-    let mut last_recv_time = std::time::Instant::now();
+        (sb * DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64 / 100. / 1000.) as usize;
+    let activity = RelayActivity {
+        started: tm,
+        last_recv_ms: AtomicU64::new(0),
+        in_flight: AtomicUsize::new(0),
+        total_bits: AtomicUsize::new(0),
+        restricted: AtomicBool::new(BLACKLIST.read().await.contains(&ip)),
+    };
+    let (stream_read, stream_write) = Box::new(stream).into_halves();
+    let (peer_read, peer_write) = peer.into_halves();
+    let a_to_b = forward(
+        stream_read,
+        peer_write,
+        &activity,
+        &limiter,
+        &blacklist_limiter,
+        &total_limiter,
+    );
+    let b_to_a = forward(
+        peer_read,
+        stream_write,
+        &activity,
+        &limiter,
+        &blacklist_limiter,
+        &total_limiter,
+    );
+    tokio::pin!(a_to_b, b_to_a);
+    let mut timer = interval(Duration::from_secs(1));
     loop {
         tokio::select! {
-            res = peer.recv() => {
-                if let Some(Ok(bytes)) = res {
-                    last_recv_time = std::time::Instant::now();
-                    let nb = bytes.len() * 8;
-                    if blacked || downgrade {
-                        blacklist_limiter.consume(nb).await;
-                    } else {
-                        limiter.consume(nb).await;
-                    }
-                    total_limiter.consume(nb).await;
-                    total += nb;
-                    total_s += nb;
-                    if !bytes.is_empty() {
-                        stream.send_raw(bytes).await?;
-                    }
-                } else {
-                    break;
-                }
-            },
-            res = stream.recv() => {
-                if let Some(Ok(bytes)) = res {
-                    last_recv_time = std::time::Instant::now();
-                    let nb = bytes.len() * 8;
-                    if blacked || downgrade {
-                        blacklist_limiter.consume(nb).await;
-                    } else {
-                        limiter.consume(nb).await;
-                    }
-                    total_limiter.consume(nb).await;
-                    total += nb;
-                    total_s += nb;
-                    if !bytes.is_empty() {
-                        peer.send_raw(bytes).await?;
-                    }
-                } else {
-                    break;
-                }
-            },
+            result = &mut a_to_b => return result,
+            result = &mut b_to_a => return result,
             _ = timer.tick() => {
-                if last_recv_time.elapsed().as_secs() > 30 {
+                // In-flight limiter waits and progressing writes are not idle.
+                if activity.in_flight.load(Ordering::Relaxed) == 0
+                    && activity.elapsed_ms().saturating_sub(
+                        activity.last_recv_ms.load(Ordering::Relaxed)
+                    ) > 30_000
+                {
                     bail!("Timeout");
                 }
             }
@@ -846,13 +886,14 @@ async fn relay(
 
         let n = tm.elapsed().as_millis() as usize;
         if n >= 1_000 {
-            if BLOCKLIST.read().await.get(&ip).is_some() {
+            if BLOCKLIST.read().await.contains(&ip) {
                 log::info!("{} blocked", ip);
                 break;
             }
-            blacked = BLACKLIST.read().await.get(&ip).is_some();
+            let blacked = BLACKLIST.read().await.contains(&ip);
             tm = std::time::Instant::now();
-            let speed = total_s / n;
+            let total = activity.total_bits.load(Ordering::Relaxed);
+            let speed = total.wrapping_sub(last_total) / n;
             if speed > highest_s {
                 highest_s = speed;
             }
@@ -861,7 +902,7 @@ async fn relay(
                 id.clone(),
                 (elapsed as _, total as _, highest_s as _, speed as _),
             );
-            total_s = 0;
+            last_total = total;
             if elapsed > DOWNGRADE_START_CHECK.load(Ordering::SeqCst)
                 && !downgrade
                 && total > elapsed * downgrade_threshold
@@ -874,6 +915,7 @@ async fn relay(
                     elapsed
                 );
             }
+            activity.restricted.store(blacked || downgrade, Ordering::Relaxed);
         }
     }
     Ok(())
@@ -913,7 +955,7 @@ fn get_server_sk(key: &str) -> ResultType<String> {
 #[async_trait]
 trait StreamTrait: Send + Sync + 'static {
     async fn recv(&mut self) -> Option<Result<Bytes, Error>>;
-    async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()>;
+    fn into_halves(self: Box<Self>) -> (RelayRead, RelayWrite);
     fn is_ws(&self) -> bool;
     fn set_raw(&mut self);
     fn set_max_packet_length(&mut self, n: usize);
@@ -927,8 +969,16 @@ impl StreamTrait for FramedStream {
             .map(|result| result.map(|bytes| bytes.freeze()))
     }
 
-    async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()> {
-        self.send_bytes(bytes).await
+    fn into_halves(self: Box<Self>) -> (RelayRead, RelayWrite) {
+        // Relay transports have no server-side payload encryption or send
+        // deadline in FramedStream; the socket itself owns the stall timeout.
+        // Splitting the existing Framed preserves its codec and read-ahead.
+        debug_assert!(!self.is_secured() && self.3 == 0);
+        let (sink, stream) = self.0.split();
+        (
+            Box::pin(stream.map(|result| result.map(|bytes| bytes.freeze()))),
+            Box::pin(sink.sink_map_err(hbb_common::anyhow::Error::from)),
+        )
     }
 
     fn is_ws(&self) -> bool {
@@ -962,8 +1012,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> StreamTrait
         }
     }
 
-    async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()> {
-        Ok(self.send(tungstenite::Message::Binary(bytes)).await?)
+    fn into_halves(self: Box<Self>) -> (RelayRead, RelayWrite) {
+        let (sink, stream) = (*self).split();
+        let stream = stream.map(|result| match result {
+            Ok(tungstenite::Message::Binary(bytes)) => Ok(bytes),
+            Ok(_) => Ok(Bytes::new()),
+            Err(err) => Err(Error::new(std::io::ErrorKind::Other, err.to_string())),
+        });
+        let sink = sink
+            .with(|bytes: Bytes| future::ready(Ok::<_, tungstenite::Error>(
+                tungstenite::Message::Binary(bytes),
+            )))
+            .sink_map_err(hbb_common::anyhow::Error::from);
+        (Box::pin(stream), Box::pin(sink))
     }
 
     fn is_ws(&self) -> bool {
@@ -1423,8 +1484,8 @@ mod tests {
         let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
         let (client, source) = tokio::io::duplex(1024);
         let (destination, mut receiver) = tokio::io::duplex(32);
-        let mut stream = FramedStream::from(source, addr);
-        let mut peer: Box<dyn StreamTrait> = Box::new(FramedStream::from(
+        let stream = FramedStream::from(source, addr);
+        let peer: Box<dyn StreamTrait> = Box::new(FramedStream::from(
             with_write_stall_timeout(destination, Duration::from_millis(100)),
             addr,
         ));
@@ -1432,8 +1493,8 @@ mod tests {
         let task = tokio::spawn(async move {
             relay(
                 addr,
-                &mut stream,
-                &mut peer,
+                stream,
+                peer,
                 Limiter::new(1024. * 1024. * 1024.),
                 uuid::Uuid::new_v4().to_string(),
             )
@@ -1455,14 +1516,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_slow_receiver_preserves_both_directions_after_drain() {
+    async fn relay_reverse_direction_progresses_before_forward_drain() {
         use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
 
         let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
         let (client, source) = tokio::io::duplex(1024);
         let (destination, mut receiver) = tokio::io::duplex(32);
-        let mut stream = FramedStream::from(source, addr);
-        let mut peer: Box<dyn StreamTrait> = Box::new(FramedStream::from(
+        let stream = FramedStream::from(source, addr);
+        let peer: Box<dyn StreamTrait> = Box::new(FramedStream::from(
             with_write_stall_timeout(destination, Duration::from_secs(2)),
             addr,
         ));
@@ -1470,8 +1531,8 @@ mod tests {
         let task = tokio::spawn(async move {
             relay(
                 addr,
-                &mut stream,
-                &mut peer,
+                stream,
+                peer,
                 Limiter::new(1024. * 1024. * 1024.),
                 uuid::Uuid::new_v4().to_string(),
             )
@@ -1489,9 +1550,8 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        // Send reverse input while the forward frame is blocked by the
-        // receiver's small buffer. Record latency but do not encode today's
-        // head-of-line blocking as a required behavior.
+        // Send reverse input while the forward frame is blocked. Require the
+        // reverse payload before releasing any more forward buffer space.
         let reverse = Bytes::from_static(b"input");
         let mut reverse_frame = BytesMut::new();
         BytesCodec::new()
@@ -1499,28 +1559,50 @@ mod tests {
             .unwrap();
         let start = tokio::time::Instant::now();
         receiver.write_all(&reverse_frame).await.unwrap();
-        let ((received, reverse_latency), drained) = tokio::join!(
-            async {
-                let received = client.next_timeout(5000).await.unwrap().unwrap();
-                (received, start.elapsed())
-            },
-            async {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                timeout(5000, receiver.read_exact(&mut forward[1..])).await
-            }
-        );
-        drained.unwrap().unwrap();
+        let received = client.next_timeout(1000).await.unwrap().unwrap();
         assert_eq!(received.as_ref(), reverse.as_ref());
-        assert_eq!(forward.as_slice(), expected.as_ref());
-        // Write directly to stderr so CI retains the diagnostic on success.
         writeln!(
             std::io::stderr(),
-            "relay reverse latency with 100 ms delayed receiver: {:?}",
-            reverse_latency
+            "relay reverse latency before forward drain: {:?}",
+            start.elapsed()
         )
         .unwrap();
+        timeout(5000, receiver.read_exact(&mut forward[1..]))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(forward.as_slice(), expected.as_ref());
         drop(client);
         drop(receiver);
+        timeout(5000, task).await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn relay_both_directions_charge_one_shared_limiter() {
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        let (a, left) = tokio::io::duplex(1024);
+        let (b, right) = tokio::io::duplex(1024);
+        let mut a = FramedStream::from(a, addr);
+        let mut b = FramedStream::from(b, addr);
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let task = tokio::spawn(relay(
+            addr,
+            FramedStream::from(left, addr),
+            Box::new(FramedStream::from(right, addr)),
+            limiter.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        ));
+        let x = Bytes::from_static(b"left");
+        let y = Bytes::from_static(b"right");
+        let (sent_a, sent_b) =
+            tokio::join!(a.send_bytes(x.clone()), b.send_bytes(y.clone()));
+        sent_a.unwrap();
+        sent_b.unwrap();
+        assert_eq!(a.next_timeout(1000).await.unwrap().unwrap().as_ref(), y.as_ref());
+        assert_eq!(b.next_timeout(1000).await.unwrap().unwrap().as_ref(), x.as_ref());
+        assert_eq!(limiter.total_bytes_consumed(), (x.len() + y.len()) * 8);
+        drop(a);
+        drop(b);
         timeout(5000, task).await.unwrap().unwrap().unwrap();
     }
 
