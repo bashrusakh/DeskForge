@@ -396,9 +396,6 @@
 
 <style scoped lang="scss">
 .server-control-page {
-  width: 100%;
-  max-width: 1120px;
-  margin-inline: auto;
   min-width: 0;
 }
 
@@ -413,6 +410,7 @@
 .command-policies {
   display: flex;
   flex-direction: column;
+  max-width: 1080px;
   min-width: 0;
 }
 .command-list-grid {
@@ -421,6 +419,9 @@
   gap: 16px;
   align-items: start;
   min-width: 0;
+}
+.command-list-grid :deep(.command-panel) {
+  max-width: 560px;
 }
 .command-policies :deep(.command-panel) {
   display: grid;

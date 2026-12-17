@@ -116,7 +116,12 @@ def capture(page, label, revision, output, report):
     page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     geometry = page.evaluate("""() => {
         const root = document.documentElement, main = document.querySelector('.app-main')
-        const column = document.querySelector('.server-config, .server-control-page')
+        const column = Array.from(main.querySelectorAll('.server-config, .server-control-page, .devices-page')).find(el => el.getClientRects().length)
+        const mainStyle = getComputedStyle(main)
+        const contentLeft = main.getBoundingClientRect().left + main.clientLeft + parseFloat(mainStyle.paddingLeft)
+        const contentWidth = main.clientWidth - parseFloat(mainStyle.paddingLeft) - parseFloat(mainStyle.paddingRight)
+        const header = column?.querySelector('.page-header')
+        const tabs = column?.querySelector('.product-settings-tabs, .server-command-tabs')
         const row = Array.from(document.querySelectorAll('.setting-row')).find(item => item.querySelector('.el-input') && item.getBoundingClientRect().width > 0)
         const rowLabel = row?.querySelector('.setting-label'), rowInput = row?.querySelector('.el-input')
         const bar = document.querySelector('.product-change-bar')
@@ -133,6 +138,12 @@ def capture(page, label, revision, output, report):
             pageOverflow: root.scrollWidth - root.clientWidth,
             mainOverflow: main.scrollWidth - main.clientWidth,
             columnWidth: width(column),
+            columnLeft: column?.getBoundingClientRect().left,
+            contentWidth,
+            contentLeft,
+            headerWidth: width(header),
+            headerLeft: header?.getBoundingClientRect().left,
+            tabsWidth: width(tabs),
             rowWidth: width(row),
             labelToInput: gap(rowLabel, rowInput),
             changeBarSpan: gap(bar?.querySelector('h2'), barApply),
@@ -151,15 +162,22 @@ def capture(page, label, revision, output, report):
     if revision == "head":
         require(geometry["pageOverflow"] <= 1 and geometry["mainOverflow"] <= 1,
                 f"{label}: horizontal overflow {geometry}")
-        require(geometry["columnWidth"] is None or geometry["columnWidth"] <= 1122,
-                f"{label}: unbounded content column {geometry}")
+        require(geometry["columnWidth"] is not None and
+                abs(geometry["columnWidth"] - geometry["contentWidth"]) <= 2 and
+                abs(geometry["columnLeft"] - geometry["contentLeft"]) <= 2,
+                f"{label}: page does not fill the shared workspace {geometry}")
+        require(geometry["headerWidth"] is not None and
+                abs(geometry["headerWidth"] - geometry["contentWidth"]) <= 2 and
+                abs(geometry["headerLeft"] - geometry["contentLeft"]) <= 2 and
+                (geometry["tabsWidth"] is None or abs(geometry["tabsWidth"] - geometry["contentWidth"]) <= 2),
+                f"{label}: header or tabs do not align with the workspace {geometry}")
         if geometry["rowWidth"] is not None:
             require(geometry["rowWidth"] <= 1080 and geometry["labelToInput"] <= 700 and
-                    geometry["changeBarSpan"] <= geometry["columnWidth"] - 24,
+                    geometry["changeBarSpan"] <= 1080,
                     f"{label}: unbounded settings row {geometry}")
         if geometry["policyWidth"] is not None:
             require(geometry["policyWidth"] <= 1080 and geometry["policyGap"] <= 600 and
-                    (geometry["blockedWidth"] <= 560 or geometry["blockedWidth"] >= geometry["columnWidth"] - 44),
+                    geometry["blockedWidth"] <= 562,
                     f"{label}: unbounded command policy {geometry}")
         if geometry["blockedWidth"] is not None:
             require(geometry["blockedActionGap"] <= geometry["blockedWidth"] * 0.85,
@@ -167,7 +185,7 @@ def capture(page, label, revision, output, report):
         if geometry["usageWidth"] is not None:
             require(geometry["usageWidth"] >= geometry["columnWidth"] - 44 and
                     abs(geometry["usageTableWidth"] - geometry["usageWidth"]) <= 2,
-                    f"{label}: usage not full width of bounded column {geometry}")
+                    f"{label}: usage not full width of shared workspace {geometry}")
 
 
 def check_context(browser, width, height, lang, theme, revision, output, report):
@@ -214,6 +232,12 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         controls.get_by_role("tab", name=translate("Advanced"), exact=True).click()
         expect(controls.get_by_text(translate("CommandCatalog"), exact=True)).to_be_visible()
         capture(page, label + "-commands-advanced", revision, output, report)
+        # A regular data-management page in the same shell is the wide-screen reference.
+        if width >= 1280:
+            page.goto(prefix + "#/admin/devices", wait_until="domcontentloaded")
+            expect(page.locator(".devices-page .page-header")).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            capture(page, label + "-devices-reference", revision, output, report)
         require(not pageerrors, f"{label} {revision}: {pageerrors}")
 
 
