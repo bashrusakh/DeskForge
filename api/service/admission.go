@@ -49,6 +49,13 @@ func (h *PolicyHandler) Admission(ctx context.Context, guid string, operatorId u
 //     the SwitchBypass policy rule, which defaults off, and a mismatching code
 //     changes nothing.
 //
+// Admission deliberately does not apply the admin-console MFA-enrollment
+// policy (AdminMFAEnrollmentRequired): it validates the session row (exists,
+// owner, expiry) and the account status through the ACL service, but the
+// adopted TZ separates the administrative role from remote-access permission.
+// A pending administrator enrollment therefore blocks a new admin-console
+// login, not device admission, and established sessions are not terminated.
+//
 // route is typed and reserved: the current matrix is route-independent and no
 // route value changes a decision. A database failure returns a deny decision
 // with evaluation_error plus the error, so the caller fails closed.

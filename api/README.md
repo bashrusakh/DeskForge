@@ -159,6 +159,11 @@ name an existing unexpired session of exactly the claimed operator; any failure
 denies with `session_invalid` and never falls back to anonymous. A claimed
 operator without a token and a token without a claimed operator are also
 denied. The route is reserved: it does not change the current matrix.
+Admission validates the session row (exists, owner, expiry) and the account
+status through the ACL service. It does not apply the web-admin MFA-enrollment
+policy: the adopted TZ separates the administrative role from remote-access
+permission, so a pending administrator enrollment blocks a new admin-console
+login, not device admission, and an established session is not terminated.
 
 The same listener accepts
 `deploy-policy <id> <uuid-hex> <pk-hex>`: a peer id of 1–128 characters from

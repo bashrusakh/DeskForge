@@ -97,9 +97,11 @@ func requireDeploymentEnabled(db *gorm.DB) (bool, error) {
 //     unreachable HBBS is SERVER_ERROR.
 //  3. With RequireDeployment off the answer is NOT_ENABLED: no row is written.
 //  4. Otherwise the one row for the id is created or reused in one audited
-//     transaction: the same tuple is OK, a different unconsumed tuple is
-//     ID_TAKEN, and a consumed or expired row is replaced with a bounded
-//     expiry. A database failure is SERVER_ERROR.
+//     transaction: the presenting token is re-checked there (still existing,
+//     unrevoked and unexpired) before any row is written, the same tuple is
+//     OK, a different unconsumed tuple is ID_TAKEN, and a consumed or expired
+//     row is replaced with a bounded expiry. A database failure or a token
+//     revoked in flight is SERVER_ERROR.
 //
 // The deployment never creates or changes an HBBS registration. Every answer
 // is recorded as a device_deploy server audit entry carrying the token id and
@@ -229,6 +231,36 @@ func decideDeviceDeployment(tx *gorm.DB, row *model.DeviceDeployment, id, uuidHe
 // first read). A fresh transaction reads the committed row.
 var errDeviceDeployRace = errors.New("device deployment: concurrent update")
 
+// requireDeployTokenActive re-checks the presenting token inside the deploy
+// transaction, before any deployment row is written. The token was
+// authenticated before the request, but a revoke can commit between that
+// answer and this write, and a retry runs in a fresh transaction after it:
+// without this check the retry could recreate the row the revoke deleted and
+// answer OK for a revoked token. The check is repeated by every attempt
+// because each attempt is a new transaction. tokenId 0 means no token row was
+// presented (internal callers), so there is no credential to check.
+func requireDeployTokenActive(tx *gorm.DB, tokenId uint, now int64) error {
+	if tokenId == 0 {
+		return nil
+	}
+	var token model.DeviceApiToken
+	// Find, not First: a token revoked and removed before this attempt is an
+	// expected answer, not a query error to log.
+	if err := tx.Select("id", "revoked_at", "expires_at").
+		Where("id = ?", tokenId).Limit(1).Find(&token).Error; err != nil {
+		return err
+	}
+	switch {
+	case token.Id == 0:
+		return ErrDeviceTokenInvalid
+	case token.RevokedAt != 0:
+		return ErrDeviceTokenRevoked
+	case token.ExpiresAt > 0 && token.ExpiresAt <= now:
+		return ErrDeviceTokenExpired
+	}
+	return nil
+}
+
 // upsertDeviceDeployment keeps exactly one row per peer id. The row and its
 // audit entry commit together, so a failed audit write does not leave a
 // deployment that was never recorded.
@@ -269,6 +301,9 @@ func auditedDeviceDeploymentUpsert(id, uuidHex, pkHex string, tokenId uint) (Dev
 	result := DeviceDeployResultServerError
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		now := deviceDeployNow().Unix()
+		if err := requireDeployTokenActive(tx, tokenId, now); err != nil {
+			return err
+		}
 		expiresAt := now + int64(DeviceDeployTTL/time.Second)
 		row, err := loadDeviceDeployment(tx, id)
 		if err != nil {

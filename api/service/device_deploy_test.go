@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -114,6 +115,30 @@ func deployPkBase64(seed byte) string {
 
 func deployToken(id uint) *model.DeviceApiToken {
 	return &model.DeviceApiToken{IdModel: model.IdModel{Id: id}}
+}
+
+// seedDeployToken stores (once) one active device API token with the explicit
+// id a deploy test presents. The deployment upsert re-checks that row inside
+// its transaction, so a test that reaches it needs the row to exist.
+func seedDeployToken(t *testing.T, db *gorm.DB, id uint) *model.DeviceApiToken {
+	t.Helper()
+	var token model.DeviceApiToken
+	if err := db.Where("id = ?", id).Limit(1).Find(&token).Error; err != nil {
+		t.Fatalf("load deploy token %d: %v", id, err)
+	}
+	if token.Id != 0 {
+		return &token
+	}
+	token = model.DeviceApiToken{
+		IdModel:   model.IdModel{Id: id},
+		Name:      fmt.Sprintf("deploy-token-%d", id),
+		TokenHash: fmt.Sprintf("%064x", id),
+		Scopes:    model.DeviceTokenScopeDevicesWrite,
+	}
+	if err := db.Create(&token).Error; err != nil {
+		t.Fatalf("seed deploy token %d: %v", id, err)
+	}
+	return &token
 }
 
 func seedDeployPolicy(t *testing.T, db *gorm.DB, require bool) {
@@ -269,6 +294,7 @@ func TestDeployUpsertsOneRowPerId(t *testing.T) {
 	lookup := &fakeDeployLookup{}
 	deploy := func(uuidSeed, pkSeed byte, tokenId uint) DeviceDeployResult {
 		t.Helper()
+		seedDeployToken(t, db, tokenId)
 		return AllService.DeviceDeploymentService.Deploy(
 			"peer-1", deployUuidBase64(uuidSeed), deployPkBase64(pkSeed), deployToken(tokenId), lookup,
 		)
@@ -414,6 +440,7 @@ func TestDeployInsertRaceAnswersForExistingRow(t *testing.T) {
 			now := time.Unix(1_700_000_000, 0)
 			fixDeviceDeployNow(t, now)
 			seedDeployPolicy(t, db, true)
+			seedDeployToken(t, db, 5)
 			seedCompetingDeploy(t, db, "peer-1", test.winnerUuid, test.winnerPk, now.Add(time.Hour).Unix())
 
 			if got := AllService.DeviceDeploymentService.Deploy(
@@ -444,6 +471,7 @@ func TestDeployInsertRaceRetriesInvisibleWinner(t *testing.T) {
 	db := newDeviceDeployTestDB(t)
 	fixDeviceDeployNow(t, time.Unix(1_700_000_000, 0))
 	seedDeployPolicy(t, db, true)
+	seedDeployToken(t, db, 5)
 	realTransaction := serverAuditTransaction
 	attempts := 0
 	serverAuditTransaction = func(fn func(tx *gorm.DB) error) serverAuditTxResult {
@@ -516,6 +544,7 @@ func TestDeployReplaceRaceAnswersForStoredRow(t *testing.T) {
 			now := time.Unix(1_700_000_000, 0)
 			fixDeviceDeployNow(t, now)
 			seedDeployPolicy(t, db, true)
+			seedDeployToken(t, db, 5)
 			if err := db.Create(&model.DeviceDeployment{
 				Id: "peer-1", UuidHex: deployUuidHex(3), PkHex: deployPkHex(3), TokenId: 5,
 				ExpiresAt: now.Add(-time.Hour).Unix(),
@@ -553,6 +582,7 @@ func TestDeployReplaceRaceDoesNotRecreateRevokedRow(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	fixDeviceDeployNow(t, now)
 	seedDeployPolicy(t, db, true)
+	seedDeployToken(t, db, 5)
 	if err := db.Create(&model.DeviceDeployment{
 		Id: "peer-1", UuidHex: deployUuidHex(3), PkHex: deployPkHex(3), TokenId: 5,
 		ExpiresAt: now.Add(-time.Hour).Unix(),
@@ -572,6 +602,118 @@ func TestDeployReplaceRaceDoesNotRecreateRevokedRow(t *testing.T) {
 	audits := loadDeployAudits(t, db)
 	if len(audits) != 1 || !strings.Contains(audits[0].Context, "deploy_result=SERVER_ERROR") {
 		t.Fatalf("audits = %+v, want one SERVER_ERROR entry", audits)
+	}
+}
+
+// TestDeployInactiveTokenIsDenied pins the in-transaction token re-check: a
+// token that is revoked, expired or no longer stored must not create a
+// deployment row or audit success, even though it was authenticated before the
+// request.
+func TestDeployInactiveTokenIsDenied(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		setup func(t *testing.T, db *gorm.DB, now time.Time)
+	}{
+		{"revoked", func(t *testing.T, db *gorm.DB, now time.Time) {
+			seedDeployToken(t, db, 5)
+			if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", 5).
+				Update("revoked_at", now.Unix()).Error; err != nil {
+				t.Fatalf("revoke token: %v", err)
+			}
+		}},
+		{"expired", func(t *testing.T, db *gorm.DB, now time.Time) {
+			seedDeployToken(t, db, 5)
+			if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", 5).
+				Update("expires_at", now.Unix()).Error; err != nil {
+				t.Fatalf("expire token: %v", err)
+			}
+		}},
+		{"missing", func(t *testing.T, db *gorm.DB, now time.Time) {}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db := newDeviceDeployTestDB(t)
+			now := time.Unix(1_700_000_000, 0)
+			fixDeviceDeployNow(t, now)
+			seedDeployPolicy(t, db, true)
+			test.setup(t, db, now)
+
+			got := AllService.DeviceDeploymentService.Deploy(
+				"peer-1", deployUuidBase64(1), deployPkBase64(1), deployToken(5), &fakeDeployLookup{},
+			)
+			if got != DeviceDeployResultServerError {
+				t.Fatalf("deploy with an inactive token = %q, want SERVER_ERROR", got)
+			}
+			if got := countDeployments(t, db); got != 0 {
+				t.Fatalf("deployments = %d for an inactive token, want none", got)
+			}
+			for _, entry := range loadDeployAudits(t, db) {
+				if entry.Result == model.ServerAuditResultSuccess ||
+					strings.Contains(entry.Context, "deploy_result=OK") {
+					t.Fatalf("inactive token audited success: %+v", entry)
+				}
+			}
+		})
+	}
+}
+
+// TestDeployRetryDoesNotResurrectRevokedToken pins the revoke/retry race: the
+// first attempt loses its row to a concurrent revoke and, on a snapshot that
+// still shows the pre-revoke row, reports the race. The retry runs in a fresh
+// transaction and must re-check the token: a revoked token gets no fresh
+// deployment row and no OK answer.
+func TestDeployRetryDoesNotResurrectRevokedToken(t *testing.T) {
+	db := newDeviceDeployTestDB(t)
+	now := time.Unix(1_700_000_000, 0)
+	fixDeviceDeployNow(t, now)
+	seedDeployPolicy(t, db, true)
+	token := seedDeployToken(t, db, 5)
+	if err := db.Create(&model.DeviceDeployment{
+		Id: "peer-1", UuidHex: deployUuidHex(3), PkHex: deployPkHex(3), TokenId: token.Id,
+		ExpiresAt: now.Add(-time.Hour).Unix(),
+	}).Error; err != nil {
+		t.Fatalf("seed expired deployment: %v", err)
+	}
+
+	realTransaction := serverAuditTransaction
+	attempts := 0
+	serverAuditTransaction = func(fn func(tx *gorm.DB) error) serverAuditTxResult {
+		attempts++
+		if attempts == 1 {
+			// The revoke commits between this attempt's read and its
+			// compare-and-swap. The attempt's snapshot still shows the old
+			// row, so it reports the race instead of a decision.
+			if err := db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Model(&model.DeviceApiToken{}).Where("id = ?", token.Id).
+					Update("revoked_at", now.Unix()).Error; err != nil {
+					return err
+				}
+				return tx.Where("token_id = ? AND consumed_at = 0", token.Id).
+					Delete(&model.DeviceDeployment{}).Error
+			}); err != nil {
+				t.Fatalf("simulate revoke: %v", err)
+			}
+			return serverAuditTxResult{
+				closureErr: errDeviceDeployRace, txErr: errDeviceDeployRace, closureRan: true,
+			}
+		}
+		return realTransaction(fn)
+	}
+	t.Cleanup(func() { serverAuditTransaction = realTransaction })
+
+	if got := upsertDeviceDeployment("peer-1", deployUuidHex(1), deployPkHex(1), token.Id); got != DeviceDeployResultServerError {
+		t.Fatalf("retry after the revoke = %q, want SERVER_ERROR", got)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want exactly one retry", attempts)
+	}
+	if got := countDeployments(t, db); got != 0 {
+		t.Fatalf("deployments = %d after the revoke, want none", got)
+	}
+	for _, entry := range loadDeployAudits(t, db) {
+		if entry.Result == model.ServerAuditResultSuccess ||
+			strings.Contains(entry.Context, "deploy_result=OK") {
+			t.Fatalf("revoked token audited success: %+v", entry)
+		}
 	}
 }
 

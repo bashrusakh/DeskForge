@@ -2854,6 +2854,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_revert_reread_refreshes_the_guid() {
+        use register_pk_response::Result::{OK, SERVER_ERROR};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            OK
+        );
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        let stale_guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+        // A concurrent lifecycle operation removes the registration and the id
+        // is registered again with a fresh GUID and identity. The map still
+        // carries the stale GUID.
+        assert!(matches!(
+            pm.db.delete_peer_by_guid(&stale_guid).await.unwrap(),
+            database::PeerLifecycleOutcome::Applied
+        ));
+        assert!(matches!(
+            pm.db
+                .insert_peer("123456789", b"uuid-b", b"pk-b", "{\"ip\":\"10.0.0.1\"}")
+                .await
+                .unwrap(),
+            database::InsertPeerOutcome::Inserted(_)
+        ));
+        let persisted = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_ne!(persisted.guid, stale_guid);
+
+        let before = Instant::now();
+        let mut w = peer.write().await;
+        // The revert is addressed to the stale GUID, so it matches no row; the
+        // re-read must refresh every persisted field, GUID included.
+        assert_eq!(
+            pm.revalidate_key_write(
+                &mut w,
+                "123456789",
+                &stale_guid,
+                &uuid,
+                &pk,
+                &PeerInfo::default(),
+                &Bytes::from_static(b"pk2"),
+                &PeerInfo::default(),
+                &FakePolicy::managed(),
+            )
+            .await,
+            SERVER_ERROR
+        );
+        assert_eq!(w.guid, persisted.guid);
+        assert_eq!(w.uuid, Bytes::from(persisted.uuid));
+        assert_eq!(w.pk, Bytes::from(persisted.pk));
+        assert_eq!(w.status, persisted.status);
+        assert!(w.status_checked >= before);
+        assert_eq!(w.info.ip, "10.0.0.1");
+        drop(w);
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
     async fn rename_post_write_managed_answer_reverts_the_id() {
         use register_pk_response::Result::{NOT_SUPPORT, OK};
         let (pm, path) = test_peer_map().await;
