@@ -226,7 +226,24 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
         expect(popup).to_be_visible()
         expect(popup).to_contain_text(translate("ProductWebClientHelp"))
         expect(popup).to_contain_text(translate("ProductSourceEnv"))
-        expect(hint).to_have_attribute("aria-describedby", popup.get_attribute("id"))
+
+    def verify_described():
+        # Element Plus assigns the popper id while the tooltip opens, so an id
+        # captured earlier can be stale or absent. Retry on the live attribute,
+        # then prove it points at the visible info-hint popper.
+        expect(hint).to_have_attribute("aria-describedby", re.compile(r"^el-id-"))
+        described = hint.evaluate("""el => {
+            const id = el.getAttribute('aria-describedby')
+            const popper = id ? document.getElementById(id) : null
+            return {
+                id,
+                popperId: popper?.id ?? null,
+                isVisibleInfoHint: !!popper && popper.classList.contains('info-hint-popper') &&
+                    popper.getClientRects().length > 0,
+            }
+        }""")
+        require(described["isVisibleInfoHint"],
+                f"contextual help trigger does not describe its visible tooltip: {described}")
 
     if touch:
         hint.tap()
@@ -256,6 +273,7 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
     page.mouse.move(0, 0)
     hint.focus()
     verify_open()
+    verify_described()
     page.keyboard.press("Escape")
     expect(popup).to_have_count(0)
     expect(hint).to_be_focused()

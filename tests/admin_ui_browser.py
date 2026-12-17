@@ -3142,6 +3142,8 @@ DESIGN_TOKENS_JS = r"""
     bg: probe('color', '--color-bg'),
     muted: probe('color', '--color-muted'),
     codeBg: probe('backgroundColor', '--color-code-bg'),
+    tooltipBg: probe('backgroundColor', '--color-tooltip-bg'),
+    tooltipText: probe('color', '--color-tooltip-text'),
     h1Size: root.getPropertyValue('--font-size-h1').trim(),
     sectionSize: root.getPropertyValue('--font-size-section').trim(),
     bodySize: root.getPropertyValue('--font-size-body').trim(),
@@ -3292,6 +3294,65 @@ def verify_design_system(browser):
                 f"PageHeader subtitle color is not muted: {header_info}")
         require(header_info["title"] and header_info["title"] == header_info["text"],
                 f"PageHeader subtitle lost its full-text title attribute: {header_info}")
+
+        # Tooltip theme tokens: the dark popper and its arrow must resolve to
+        # the tooltip background/text tokens with readable contrast in both themes.
+        hint = editor.locator(".setting-row").filter(
+            has=page.locator('[id="product-app.web-client"]')).locator(".info-hint__trigger")
+        expect(hint).to_be_visible()
+        tooltip = page.locator(".info-hint-popper:visible")
+        tooltip_tokens = {}
+
+        def verify_tooltip(theme):
+            hint.hover()
+            expect(tooltip).to_be_visible()
+            tooltip_tokens[theme] = page.evaluate(DESIGN_TOKENS_JS)
+            measured = tooltip.evaluate("""el => {
+                const style = getComputedStyle(el)
+                const arrow = el.querySelector('.el-popper__arrow')
+                const arrowStyle = arrow ? getComputedStyle(arrow, '::before') : null
+                const alpha = color => {
+                    const parts = color.match(/rgba?\\(([^)]+)\\)/)
+                    if (!parts) return 1
+                    const values = parts[1].split(/[,\\s/]+/).filter(Boolean)
+                    return values.length > 3 ? parseFloat(values[3]) : 1
+                }
+                const borders = arrowStyle
+                    ? ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor']
+                        .map(key => arrowStyle[key]).filter(color => alpha(color) > 0)
+                    : null
+                return {
+                    color: style.color,
+                    background: style.backgroundColor,
+                    arrowBackground: arrowStyle?.backgroundColor ?? null,
+                    arrowBorder: borders,
+                }
+            }""")
+            require(css_channels(measured["color"]) == css_channels(tooltip_tokens[theme]["tooltipText"]),
+                    f"{theme}: tooltip text does not resolve to --color-tooltip-text: {measured}")
+            require(css_channels(measured["background"]) == css_channels(tooltip_tokens[theme]["tooltipBg"]),
+                    f"{theme}: tooltip background does not resolve to --color-tooltip-bg: {measured}")
+            require(measured["arrowBackground"] is not None and
+                    css_channels(measured["arrowBackground"]) == css_channels(measured["background"]),
+                    f"{theme}: tooltip arrow background does not match the popper: {measured}")
+            require(measured["arrowBorder"], f"{theme}: tooltip arrow has no visible border: {measured}")
+            for side in measured["arrowBorder"]:
+                require(css_channels(side) == css_channels(measured["background"]),
+                        f"{theme}: tooltip arrow border does not match the popper: {measured}")
+            require_contrast(contrast(tooltip), f"{theme} tooltip")
+            page.keyboard.press("Escape")
+            expect(tooltip).to_have_count(0)
+            page.mouse.move(0, 0)
+
+        verify_tooltip("light")
+        page.emulate_media(color_scheme="dark")
+        expect(page.locator("html")).to_have_class(re.compile(r"\bdark\b"))
+        verify_tooltip("dark")
+        page.emulate_media(color_scheme="light")
+        expect(page.locator("html")).not_to_have_class(re.compile(r"\bdark\b"))
+        require(css_channels(tooltip_tokens["light"]["tooltipBg"]) !=
+                css_channels(tooltip_tokens["dark"]["tooltipBg"]),
+                f"tooltip background token does not follow the theme: {tooltip_tokens}")
 
         editor.get_by_role("tab", name=re.compile("^Client connection")).click()
         section_title = page.locator(".page-section__title").filter(has_text="Connection status")
