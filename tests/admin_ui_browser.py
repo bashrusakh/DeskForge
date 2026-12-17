@@ -15,6 +15,8 @@ import re
 from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
+from admin_ui_fixtures import (ID_HELP, RELAY_HELP, USAGE_ROW, command_help, command_request,
+                               command_responses, mock_sidebar_api, peer_fixture, product_fixture)
 
 
 BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
@@ -369,71 +371,6 @@ def verify_navigation_modes(page):
         page.evaluate("document.querySelector('#sidebar-test-page-spacer')?.remove()")
         if original_viewport:
             page.set_viewport_size(original_viewport)
-
-
-def peer_fixture():
-    return {
-        "list": [
-            {"id": str(123456780 + i), "row_id": i + 1, "hostname": f"peer-{i}",
-             "last_online_time": 990, "group_id": 0, "os": "Linux"}
-            for i in range(3)
-        ],
-        "total": 3, "snapshot_at": 1000, "presence_window_seconds": 60,
-    }
-
-
-def product_fixture(id_server="old.example", generation="generation-1"):
-    def setting(name, value, locked=False):
-        return {"name": name, "value": value, "desired": value, "source": "deployment" if locked else "env",
-                "desired_source": "deployment" if locked else "env", "fallback": value,
-                "fallback_source": "env", "locked": locked, "saved": False, "pending": False}
-    return {
-        "settings": [
-            setting("admin.title", "DeskForge"),
-            setting("app.web-client", 1),
-            setting("app.show-swagger", 1),
-            setting("rustdesk.id-server", id_server),
-            setting("rustdesk.ws-proxy", True),
-            setting("rustdesk.ws-host", ""),
-            setting("rustdesk.public-api-server", "https://desk.example", True),
-            setting("proxy.enable", False),
-            setting("proxy.host", "http://proxy.example:3128"),
-            setting("ldap.enable", False),
-            setting("ldap.bind-password", False),
-            setting("ldap.user.filter", "(objectClass=person)"),
-            setting("ldap.user.username", "uid"),
-        ],
-        "generation": generation, "restart_available": True, "domain": "",
-    }
-
-
-def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0):
-    # All requests are intercepted in this isolated browser context only.
-    path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
-    fixtures = {
-        "user/current": {"id": 1, "username": "sidebar-test", "token": "sidebar-test-token",
-                         "route_names": ["*"] if route_names is None else route_names,
-                         "role": "admin" if route_names is None else "user"},
-        "config/admin": {"title": "DeskForge"},
-        "config/app": {"web_client": web_client, "show_swagger": swagger},
-        "config/server": {},
-        "config/all": {"id_server": "old.example", "key": "public-key"},
-        "config/product_settings": product_fixture(),
-        "user/2fa": {"enabled": True, "required": True, "configured": True},
-        "dashboard/stats": dict.fromkeys(("online_ids", "registered_ids", "online_peers",
-                                         "total_peers", "total_users", "total_groups",
-                                         "recent_logins", "total_logins"), 0),
-        "dashboard/health": {"active_connections": 0, "usage": []},
-        "login_log/list": {"list": [], "total": 0},
-        "user/list": {"list": [], "total": 0},
-        "device_group/list": {"list": [], "total": 0},
-        "peer/list": peer_fixture(),
-        "my/login_log/list": {"list": [], "total": 0},
-    }
-    if path not in fixtures:
-        route.fulfill(status=404, json={"code": 404, "message": "Unexpected test API"})
-        return
-    route.fulfill(json={"code": 0, "data": fixtures[path]})
 
 
 def verify_authenticated_sidebar(browser):
@@ -972,7 +909,7 @@ def verify_server_commands(browser):
             route.fulfill(json={"code": 101, "message": message})
 
         def commands_api(route):
-            payload = route.request.post_data_json
+            payload = command_request(route)
             cmd = payload["cmd"]
             option = payload.get("option", "")
             if cmd in hold:
@@ -981,7 +918,7 @@ def verify_server_commands(browser):
                 pending_payload.append(payload)
                 return
             if cmd == "h":
-                result = "must-login\nalways-use-relay"
+                result = command_help(payload["target"])
             elif cmd == "rsc":
                 result = json.dumps({"servers": relay_servers, "locked": False})
             elif cmd == "rs":
@@ -995,7 +932,7 @@ def verify_server_commands(browser):
                 else:
                     result = ("ALWAYS_USE_RELAY" if cmd == "aur" else "MUST_LOGIN") + (": true" if runtime[cmd] == "Y" else ": false")
             elif cmd == "u":
-                result = "192.0.2.10 1 2 3 4 5"
+                result = USAGE_ROW
             elif cmd in entries:
                 if fail_reads[0]:
                     route.fulfill(json={"code": 101, "message": "Read failed"})
@@ -1099,7 +1036,7 @@ def verify_server_commands(browser):
         for panel, command, response in (
             (blocked, "blocklist", "\n".join(entries["blocklist"])),
             (limited, "blacklist", "\n".join(entries["blacklist"])),
-            (usage, "u", "192.0.2.10 1 2 3 4 5"),
+            (usage, "u", USAGE_ROW),
         ):
             refresh = panel.get_by_role("button", name="Refresh")
             refresh.scroll_into_view_if_needed()
@@ -1348,13 +1285,13 @@ def verify_server_commands(browser):
 
 
 def verify_usage_states(browser):
-    state = {"fail": True, "data": "192.0.2.10 1 2 3 4 5", "available": True, "reads": 0}
+    state = {"fail": True, "data": USAGE_ROW, "available": True, "reads": 0}
 
     def commands_api(route):
-        payload = route.request.post_data_json
+        payload = command_request(route)
         cmd = payload["cmd"]
         if cmd == "h":
-            data = "must-login\nalways-use-relay" if state["available"] else ""
+            data = command_help(payload["target"]) if state["available"] else ""
         elif cmd == "rsc":
             data = json.dumps({"servers": ["relay.example:21117"], "locked": False})
         elif cmd == "aur":
@@ -1415,17 +1352,18 @@ def verify_usage_states(browser):
 
         state["available"] = True
         state["fail"] = False
-        state["data"] = "192.0.2.10 1 2 3 4 5"
+        state["data"] = USAGE_ROW
         controls.get_by_role("button", name="Check availability").click()
         expect(usage.locator(".usage-table-view")).to_be_visible()
-        expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
+        cells = usage.locator(".usage-table-view .el-table__body tbody tr").first.locator("td")
+        expect(cells).to_have_text(["192.0.2.10:", "30s", "12.50MB", "128kb/s", "41kb/s", "52kb/s"])
         expect(usage.locator(".usage-record-view")).to_have_count(0)
         reads = state["reads"]
         try:
             usage.evaluate("el => el.style.width = '785px'")
             expect(usage.locator(".usage-record-view")).to_be_visible()
             expect(usage.locator(".usage-table-view")).to_have_count(0)
-            expect(usage.locator(".usage-record dd").first).to_have_text("192.0.2.10")
+            expect(usage.locator(".usage-record dd").first).to_have_text("192.0.2.10:")
             usage.evaluate("el => el.style.width = '786px'")
             expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
             expect(usage.locator(".usage-record-view")).to_have_count(0)
@@ -1442,7 +1380,7 @@ def verify_usage_states(browser):
             expect(records.locator("dt")).to_have_count(6)
             require(records.locator("dt").all_inner_texts() == ["IP", "Time", "Total", "Highest", "Average", "Speed"],
                     f"usage records lost labels: {records.locator('dt').all_inner_texts()}")
-            require(records.locator("dd").all_inner_texts() == ["192.0.2.10", "1", "2", "3", "4", "5"],
+            require(records.locator("dd").all_inner_texts() == ["192.0.2.10:", "30s", "12.50MB", "128kb/s", "41kb/s", "52kb/s"],
                     f"usage records lost values: {records.locator('dd').all_inner_texts()}")
             require(page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1,
                     "usage narrow layout overflowed the document")
@@ -1452,7 +1390,7 @@ def verify_usage_states(browser):
                     "usage narrow layout overflowed the usage panel")
             save_browser_screenshot(page, "usage-records-390x844-en-light", full_page=True)
             require(state["reads"] == reads, "usage viewport resize refetched data")
-            state["data"] = "\n".join(f"192.0.2.{i} 1 2 3 4 5" for i in range(1, 101))
+            state["data"] = "\n".join(f"192.0.2.{i}: 30s 12.50MB 128kb/s 41kb/s 52kb/s" for i in range(1, 101))
             usage.get_by_role("button", name="Refresh").click()
             expect(records.locator(".usage-record")).to_have_count(100)
             expect(usage.locator(".usage-table-view")).to_have_count(0)
@@ -1478,10 +1416,10 @@ def verify_usage_states(browser):
 
 
 def verify_command_capabilities(browser):
-    state = {"id": "always-use-relay", "relay": None, "aur": "ok"}
+    state = {"id": "always-use-relay(aur) [Y|N]\npeer-counts\n", "relay": None, "aur": "ok"}
 
     def commands_api(route):
-        payload = route.request.post_data_json
+        payload = command_request(route)
         cmd = payload["cmd"]
         option = payload.get("option", "")
         if cmd == "h":
@@ -1504,7 +1442,7 @@ def verify_command_capabilities(browser):
         elif cmd == "ml":
             data = "" if option else "MUST_LOGIN: false"
         elif cmd == "u":
-            data = "192.0.2.10 1 2 3 4 5"
+            data = USAGE_ROW
         elif cmd == "blocklist":
             data = "192.0.2.10"
         elif cmd == "blacklist":
@@ -1556,7 +1494,7 @@ def verify_command_capabilities(browser):
 
         # Relay target available only: relay-target operations work while ID-target controls stay unknown.
         state["id"] = None
-        state["relay"] = "usage"
+        state["relay"] = RELAY_HELP
         check.click()
         expect(capabilities).to_contain_text("ID server: Availability check failed")
         expect(capabilities).to_contain_text("Relay Server: Available")
@@ -1593,8 +1531,8 @@ def verify_command_capabilities(browser):
         save_browser_screenshot(page, "capabilities-unavailable-1280x900-en-light", full_page=True)
 
         # Invalid/empty runtime response keeps the toggle unknown and unavailable.
-        state["id"] = "must-login\nalways-use-relay"
-        state["relay"] = "usage"
+        state["id"] = ID_HELP
+        state["relay"] = RELAY_HELP
         state["aur"] = "empty"
         check.click()
         expect(capabilities).to_contain_text("ID server: Available")
@@ -1661,19 +1599,6 @@ def verify_public_key_fallback(browser):
     print("PASS settings public key fallback hidden during load and retained on failed load", flush=True)
 
 
-def command_responses():
-    return {
-        "h": "must-login\nalways-use-relay",
-        "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
-        "rs": "",
-        "aur": "ALWAYS_USE_RELAY: false",
-        "ml": "MUST_LOGIN: false",
-        "u": "192.0.2.10 1 2 3 4 5",
-        "blocklist": "",
-        "blacklist": "",
-    }
-
-
 def verify_command_error_feedback(browser):
     expected = {"en": "Operation failed", "ru": "Операция не выполнена", "zh-CN": "操作失败"}
     for lang, message in expected.items():
@@ -1681,12 +1606,12 @@ def verify_command_error_feedback(browser):
             context.set_default_timeout(20000)
 
             def commands_api(route):
-                payload = route.request.post_data_json
+                payload = command_request(route)
                 cmd = payload["cmd"]
                 if cmd == "rs":
                     route.fulfill(json={"code": 101, "message": "Save failed"})
                     return
-                values = command_responses()
+                values = command_responses(payload["target"])
                 route.fulfill(json={"code": 0, "data": values[cmd]})
 
             context.route("**/api/admin/**", mock_sidebar_api)
@@ -1869,7 +1794,7 @@ def verify_catalog(browser):
             route.fulfill(json={"code": 0, "data": None})
             return
         if path == "rustdesk/sendCmd":
-            payload = route.request.post_data_json
+            payload = command_request(route)
             cmd = payload["cmd"]
             if cmd == "test":
                 send_calls.append(payload)
@@ -1878,7 +1803,7 @@ def verify_catalog(browser):
                     return
                 route.fulfill(json={"code": 0, "data": "result line 1\nresult line 2"})
                 return
-            values = command_responses()
+            values = command_responses(payload["target"])
             route.fulfill(json={"code": 0, "data": values[cmd]})
             return
         mock_sidebar_api(route)
@@ -2738,7 +2663,7 @@ def verify_server_ui_contrast(browser):
                     route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
                     return
                 if path == "rustdesk/sendCmd":
-                    payload = route.request.post_data_json
+                    payload = command_request(route)
                     cmd = payload["cmd"]
                     if cmd == "h":
                         if h_state["mode"] == "hold":
@@ -2758,11 +2683,11 @@ def verify_server_ui_contrast(browser):
                             route.fulfill(json={"code": 0, "data": ""})
                         return
                     values = {
-                        "h": "must-login\nalways-use-relay",
+                        "h": command_help(payload["target"]),
                         "rsc": json.dumps({"servers": relay_servers, "locked": False}),
                         "aur": "ALWAYS_USE_RELAY: false",
                         "ml": "MUST_LOGIN: true",
-                        "u": "192.0.2.10 1 2 3 4 5",
+                        "u": USAGE_ROW,
                     }
                     if cmd in entries:
                         values[cmd] = "\n".join(entries[cmd])
@@ -2919,7 +2844,7 @@ def verify_server_ui_contrast(browser):
             for held in held_routes:
                 payload = held.request.post_data_json
                 if payload["target"] == "21115":
-                    held.fulfill(json={"code": 0, "data": "must-login\nalways-use-relay"})
+                    held.fulfill(json={"code": 0, "data": ID_HELP})
                 else:
                     held.fulfill(json={"code": 101, "message": "Probe failed"})
             h_state["mode"] = "ok"
@@ -3138,9 +3063,9 @@ def verify_design_system(browser):
     }
 
     def send_api(route):
-        payload = route.request.post_data_json
+        payload = command_request(route)
         cmd = payload["cmd"]
-        values = command_responses()
+        values = command_responses(payload["target"])
         route.fulfill(json={"code": 0, "data": values[cmd]})
 
     with authenticated_context(browser, viewport=(1280, 900)) as context:
@@ -3611,7 +3536,7 @@ def capture_dialog_evidence(browser):
             return
         if path == "rustdesk/sendCmd":
             payload = route.request.post_data_json
-            values = command_responses()
+            values = command_responses(payload["target"])
             route.fulfill(json={"code": 0, "data": values[payload["cmd"]]})
             return
         mock_sidebar_api(route)
@@ -3691,11 +3616,11 @@ def verify_message_box_localization(browser):
                 ], "total": 1}})
                 return
             if path == "rustdesk/sendCmd":
-                payload = route.request.post_data_json
+                payload = command_request(route)
                 cmd = payload["cmd"]
                 option = payload.get("option", "")
                 if cmd == "h":
-                    result = "must-login\nalways-use-relay"
+                    result = command_help(payload["target"])
                 elif cmd == "rsc":
                     result = json.dumps({"servers": ["relay.example:21117"], "locked": False})
                 elif cmd == "rs":
@@ -3703,7 +3628,7 @@ def verify_message_box_localization(browser):
                 elif cmd in ("aur", "ml"):
                     result = "" if option else ("ALWAYS_USE_RELAY" if cmd == "aur" else "MUST_LOGIN") + ": false"
                 elif cmd == "u":
-                    result = "192.0.2.10 1 2 3 4 5"
+                    result = USAGE_ROW
                 elif cmd == "blocklist":
                     result = "192.0.2.10\n192.0.2.11"
                 elif cmd == "blacklist":
