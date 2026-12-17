@@ -10,8 +10,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -135,8 +133,8 @@ func TestOauthAdminRecoveryWithUnreadableSecret(t *testing.T) {
 	service.AllService = &service.Service{OauthService: &service.OauthService{}}
 	global.Config = config.Config{Lang: "en"}
 	global.Logger = logger.Discard()
-	bundle := i18n.NewBundle(language.English)
-	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }
+	global.Config.Gin.ResourcesPath = "../../../resources"
+	global.InitI18n()
 	global.ApiInitValidator()
 
 	provider := &model.Oauth{Op: "github", OauthType: "github", ClientId: "client", ClientSecret: "original-secret"}
@@ -156,12 +154,15 @@ func TestOauthAdminRecoveryWithUnreadableSecret(t *testing.T) {
 		}
 		return value
 	}
-	call := func(handler func(*gin.Context), body string, wantHTTP int, wantSuccess bool) {
+	call := func(handler func(*gin.Context), body string, wantHTTP int, wantSuccess bool, langAndMessage ...string) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 		c.Request.Header.Set("Content-Type", "application/json")
+		if len(langAndMessage) != 0 {
+			c.Request.Header.Set("Accept-Language", langAndMessage[0])
+		}
 		c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(uint64(provider.Id), 10)}}
 		handler(c)
 		if w.Code != wantHTTP || strings.Contains(w.Body.String(), "original-secret") ||
@@ -169,14 +170,18 @@ func TestOauthAdminRecoveryWithUnreadableSecret(t *testing.T) {
 			t.Fatal("unexpected OAuth response status or credential disclosure")
 		}
 		var payload struct {
-			Code int             `json:"code"`
-			Data json.RawMessage `json:"data"`
+			Code    int             `json:"code"`
+			Message string          `json:"message"`
+			Data    json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
 			t.Fatal(err)
 		}
 		if (payload.Code == 0) != wantSuccess || (!wantSuccess && string(payload.Data) != "null") {
 			t.Fatalf("unexpected OAuth response code %d", payload.Code)
+		}
+		if len(langAndMessage) != 0 && payload.Message != langAndMessage[1] {
+			t.Fatalf("unexpected localized recovery message for %s", langAndMessage[0])
 		}
 	}
 	ct := &Oauth{}
@@ -186,12 +191,19 @@ func TestOauthAdminRecoveryWithUnreadableSecret(t *testing.T) {
 	update := func(secret string) string {
 		return fmt.Sprintf(`{"id":%d,"oauth_type":"github","client_id":"updated","client_secret":%q}`, provider.Id, secret)
 	}
-	call(ct.Update, update(""), http.StatusInternalServerError, false)
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "en", "The stored client secret cannot be read. Verify the original installation encryption key, then enter a new client secret if the stored secret is damaged.")
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "ru", "Не удалось прочитать сохранённый секрет клиента. Проверьте исходный ключ шифрования установки; если секрет повреждён, введите новый секрет клиента.")
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "zh-CN", "无法读取已保存的客户端密钥。请检查安装时使用的原始加密密钥；如果已保存的密钥损坏，请输入新的客户端密钥。")
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "zh-TW", "無法讀取已儲存的用戶端密鑰。請檢查安裝時使用的原始加密金鑰；如果已儲存的密鑰損毀，請輸入新的用戶端密鑰。")
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "es", "No se puede leer el secreto de cliente guardado. Compruebe la clave de cifrado original de la instalación; si el secreto está dañado, introduzca uno nuevo.")
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "fr", "Impossible de lire le secret client enregistré. Vérifiez la clé de chiffrement d’origine de l’installation ; si le secret est endommagé, saisissez un nouveau secret client.")
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "ko", "저장된 클라이언트 시크릿을 읽을 수 없습니다. 설치 시 사용한 원래 암호화 키를 확인하고, 저장된 시크릿이 손상된 경우 새 클라이언트 시크릿을 입력하세요.")
 	if rawSecret() != broken {
 		t.Fatal("failed preservation changed the stored secret")
 	}
 	t.Setenv("SECRET_ENCRYPTION_KEY", "")
-	call(ct.Update, update("replacement-secret"), http.StatusOK, false)
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "en", "The installation encryption key is missing. Restore the original key before saving.")
+	call(ct.Update, update("replacement-secret"), http.StatusOK, false, "en", "The installation encryption key is missing. Restore the original key before saving.")
 	if rawSecret() != broken {
 		t.Fatal("replacement without an installation key modified the old secret")
 	}
@@ -227,4 +239,8 @@ func TestOauthAdminRecoveryWithUnreadableSecret(t *testing.T) {
 	if _, err := service.AllService.OauthService.MetadataById(provider.Id); err != gorm.ErrRecordNotFound {
 		t.Fatal("unbound provider was not removed")
 	}
+	if err := db.Migrator().DropTable(&model.Oauth{}); err != nil {
+		t.Fatal(err)
+	}
+	call(ct.Update, update(""), http.StatusInternalServerError, false, "en", "System error.")
 }

@@ -13,6 +13,7 @@ import (
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
+	"rustdesk-server/api/utils"
 )
 
 type Oauth struct {
@@ -352,7 +353,16 @@ func (o *Oauth) Update(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		response.FailStatus(c, 500, 500, "failed to load providers")
+		var keyErr *utils.SecretEncryptionKeyError
+		var ciphertextErr *utils.SecretCiphertextError
+		messageID := "SystemError"
+		switch {
+		case errors.As(err, &keyErr):
+			messageID = "OAuthInstallationKeyMissing"
+		case errors.As(err, &ciphertextErr):
+			messageID = "OAuthStoredSecretUnreadable"
+		}
+		response.FailStatus(c, 500, 500, response.TranslateMsg(c, messageID))
 		return
 	}
 	// The response intentionally never returns the secret. An empty update
@@ -362,8 +372,13 @@ func (o *Oauth) Update(c *gin.Context) {
 		return
 	}
 	u := f.ToOauth()
-	err = service.AllService.OauthService.Update(u)
+	err = svc.Update(u)
 	if err != nil {
+		var keyErr *utils.SecretEncryptionKeyError
+		if errors.As(err, &keyErr) {
+			response.Fail(c, 101, response.TranslateMsg(c, "OAuthInstallationKeyMissing"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
