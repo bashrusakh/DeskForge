@@ -66,6 +66,20 @@ $primaryColor: #2563eb;
   --sidebar-brand-height: 82px;
   --tag-bg-color: var(--color-surface-2);
 
+  --semantic-success-bg: var(--color-success-soft);
+  --semantic-success-border: color-mix(in srgb, var(--color-success) 65%, var(--color-text));
+  --semantic-success-ink: color-mix(in srgb, var(--color-success) 65%, var(--color-text));
+  --semantic-warning-bg: var(--color-warning-soft);
+  --semantic-warning-border: color-mix(in srgb, var(--color-warning) 50%, var(--color-text));
+  --semantic-warning-ink: color-mix(in srgb, var(--color-warning) 50%, var(--color-text));
+  --semantic-danger-bg: var(--color-danger-soft);
+  --semantic-danger-border: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
+  --semantic-danger-ink: color-mix(in srgb, var(--color-danger) 80%, var(--color-text));
+  --semantic-info-bg: color-mix(in srgb, var(--color-muted) 12%, var(--color-surface));
+  --semantic-info-border: var(--color-muted);
+  --semantic-info-ink: var(--color-muted);
+  --tab-active-ink: color-mix(in srgb, var(--color-primary) 80%, var(--color-text));
+
   --focus-ring-color: var(--color-primary);
   --button-primary-solid: var(--color-primary);
   --button-primary-hover: color-mix(in srgb, var(--color-primary) 86%, var(--color-text));
@@ -176,6 +190,20 @@ html[data-theme="auto"].dark {
   --color-table-row-hover: #1b2a42;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.32);
   --tag-bg-color: var(--color-surface-2);
+
+  --semantic-success-bg: var(--color-success-soft);
+  --semantic-success-border: color-mix(in srgb, var(--color-success) 85%, var(--color-text));
+  --semantic-success-ink: color-mix(in srgb, var(--color-success) 85%, var(--color-text));
+  --semantic-warning-bg: var(--color-warning-soft);
+  --semantic-warning-border: color-mix(in srgb, var(--color-warning) 85%, var(--color-text));
+  --semantic-warning-ink: color-mix(in srgb, var(--color-warning) 85%, var(--color-text));
+  --semantic-danger-bg: var(--color-danger-soft);
+  --semantic-danger-border: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+  --semantic-danger-ink: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+  --semantic-info-bg: color-mix(in srgb, var(--color-muted) 16%, transparent);
+  --semantic-info-border: color-mix(in srgb, var(--color-muted) 85%, var(--color-text));
+  --semantic-info-ink: color-mix(in srgb, var(--color-muted) 85%, var(--color-text));
+  --tab-active-ink: var(--color-primary);
 
   --focus-ring-color: var(--color-primary);
   --button-primary-solid: var(--color-primary);
@@ -331,6 +359,65 @@ body {
 
 .el-message.el-message--info .el-message-icon--info {
   color: var(--color-muted);
+}
+
+.el-alert--success,
+.el-tag--light.el-tag--success {
+  --semantic-bg: var(--semantic-success-bg);
+  --semantic-border: var(--semantic-success-border);
+  --semantic-ink: var(--semantic-success-ink);
+}
+
+.el-alert--warning,
+.el-tag--light.el-tag--warning {
+  --semantic-bg: var(--semantic-warning-bg);
+  --semantic-border: var(--semantic-warning-border);
+  --semantic-ink: var(--semantic-warning-ink);
+}
+
+.el-alert--danger,
+.el-alert--error,
+.el-tag--light.el-tag--danger,
+.el-tag--light.el-tag--error {
+  --semantic-bg: var(--semantic-danger-bg);
+  --semantic-border: var(--semantic-danger-border);
+  --semantic-ink: var(--semantic-danger-ink);
+}
+
+.el-alert--info,
+.el-tag--light.el-tag--info {
+  --semantic-bg: var(--semantic-info-bg);
+  --semantic-border: var(--semantic-info-border);
+  --semantic-ink: var(--semantic-info-ink);
+}
+
+.el-alert.is-light:is(.el-alert--success, .el-alert--warning, .el-alert--danger, .el-alert--error, .el-alert--info) {
+  --el-alert-bg-color: var(--semantic-bg);
+  background-color: var(--semantic-bg);
+  color: var(--semantic-ink);
+}
+
+.el-alert.is-light:is(.el-alert--success, .el-alert--warning, .el-alert--danger, .el-alert--error, .el-alert--info) .el-alert__title,
+.el-alert.is-light:is(.el-alert--success, .el-alert--warning, .el-alert--danger, .el-alert--error, .el-alert--info) .el-alert__description,
+.el-alert.is-light:is(.el-alert--success, .el-alert--warning, .el-alert--danger, .el-alert--error, .el-alert--info) .el-alert__icon {
+  color: var(--semantic-ink);
+}
+
+.el-tag--light.el-tag--success,
+.el-tag--light.el-tag--warning,
+.el-tag--light.el-tag--danger,
+.el-tag--light.el-tag--error,
+.el-tag--light.el-tag--info {
+  --el-tag-bg-color: var(--semantic-bg);
+  --el-tag-border-color: var(--semantic-border);
+  --el-tag-text-color: var(--semantic-ink);
+  --el-tag-hover-color: var(--semantic-ink);
+}
+
+.el-tabs__item.is-active:not(.is-disabled),
+.el-tabs__item:not(.is-disabled):hover,
+.el-tabs__item:not(.is-disabled):focus-visible {
+  color: var(--tab-active-ink);
 }
 
 .el-table {

@@ -188,11 +188,12 @@ const onDialogKeydown = event => {
   if (event.shiftKey) {
     if (active === container || active === first) {
       event.preventDefault()
-      last.focus({ preventScroll: true })
+      // Let the scrollable overlay reveal the control across the wrap boundary.
+      last.focus()
     }
   } else if (active === container || active === last) {
     event.preventDefault()
-    first.focus({ preventScroll: true })
+    first.focus()
   }
 }
 watch(() => props.loading, loading => {
@@ -232,6 +233,11 @@ watch(dialogOpen, open => {
 .app-dialog .el-dialog__headerbtn {
   top: 20px;
   right: 20px;
+}
+
+.app-dialog .el-dialog__headerbtn:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 
 .app-dialog .el-dialog__body {

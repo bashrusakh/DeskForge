@@ -528,16 +528,6 @@
   margin-bottom: 16px;
 }
 
-.command-runtime-alert.el-alert--warning {
-  --el-alert-bg-color: var(--color-warning-soft);
-  background-color: var(--color-warning-soft);
-  color: var(--color-text);
-}
-.command-runtime-alert.el-alert--warning :deep(.el-alert__icon),
-.command-runtime-alert.el-alert--warning :deep(.el-alert__title) {
-  color: var(--color-text);
-}
-
 .command-result-wrap {
   width: 100%;
   overflow: hidden;

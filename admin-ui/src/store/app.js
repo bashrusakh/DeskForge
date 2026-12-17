@@ -2,11 +2,19 @@ import { defineStore, acceptHMRUpdate } from 'pinia'
 import logo from '@/assets/logo.png'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
-import ru from 'element-plus/es/locale/lang/ru'
+import ruBase from 'element-plus/es/locale/lang/ru'
 import { admin, app, server } from '@/api/config'
 
 const SIDEBAR_WIDTH = '240px'
 const RU_SIDEBAR_WIDTH = '264px'
+// Element Plus 2.14 ru locale leaves the dialog close label in English; override without mutating the shared import.
+const ru = {
+  ...ruBase,
+  el: {
+    ...ruBase.el,
+    dialog: { ...ruBase.el.dialog, close: 'Закрыть это диалоговое окно' },
+  },
+}
 const langs = {
   'zh-CN': { name: '中文', value: zhCn, sideBarWidth: SIDEBAR_WIDTH },
   'en': { name: 'English', value: en, sideBarWidth: SIDEBAR_WIDTH },

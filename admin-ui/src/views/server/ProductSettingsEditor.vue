@@ -232,6 +232,8 @@ watch(busy, (value) => {
 
 function install (data, preserve = false, changed = '') {
   if (!Array.isArray(data?.settings) || typeof data.generation !== 'string') throw new Error('Invalid settings response')
+  const hadSnapshot = snapshot.value !== null
+  const previousAttention = mappingAttention.value
   const previous = rows.value
   const oldDrafts = { ...drafts }
   snapshot.value = data
@@ -244,6 +246,10 @@ function install (data, preserve = false, changed = '') {
   probe.value = ''
   diagnostics.value = null
   tlsError.value = false
+  // Attention may open the disclosure, but only the user closes or preserves it.
+  const nextAttention = mappingAttention.value
+  if (!hadSnapshot) mappingOpen.value = nextAttention > 0
+  else if (previousAttention === 0 && nextAttention > 0) mappingOpen.value = true
 }
 
 function activeDisplay (field, value) {
@@ -280,10 +286,7 @@ async function refresh () {
   error.value = ''
   try {
     const res = await productSettings()
-    if (alive) {
-      install(res.data)
-      mappingOpen.value = mappingAttention.value > 0
-    }
+    if (alive) install(res.data)
   } catch (e) {
     if (alive) fail(e, 'FailedToLoad')
   } finally { busy.value = loading.value = false; attempted.value = true }
@@ -458,14 +461,6 @@ async function probeGateway (event) {
 .setting-buttons :deep(.el-button + .el-button), .product-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .setting-label { font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
 .setting-hint { color: var(--color-muted); font-size: var(--font-size-secondary); overflow-wrap: anywhere; }
-.product-settings :deep(.el-tag--warning) {
-  --el-tag-text-color: var(--color-text);
-  --el-tag-bg-color: var(--color-warning-soft);
-  --el-tag-border-color: var(--color-warning);
-  color: var(--color-text);
-  background-color: var(--color-warning-soft);
-  border-color: var(--color-warning);
-}
 .setting-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); min-width: 0; }
 .settings-mapping > summary { cursor: pointer; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
 .settings-mapping { border-top: 1px solid var(--color-border); padding-top: var(--space-3); }
