@@ -55,3 +55,27 @@ test('a successful transport with mismatched readback does not report success', 
   assert.equal(state.confirmed, 'N')
   assert.equal(state.error, true)
 })
+
+test('refresh preserves the last known toggle while pending, then invalidates it on failure', async () => {
+  const state = runtimeToggleState()
+  let resolve
+  let calls = 0
+  const ctrl = createRuntimeToggle(state, () => {
+    calls++
+    if (calls === 1) return Promise.resolve(reply('MUST_LOGIN: true'))
+    return new Promise(r => { resolve = r })
+  }, 'ml', 'MUST_LOGIN', '21115')
+  await ctrl.setAvailable(true)
+  const pending = ctrl.refresh()
+  assert.equal(state.loading, true)
+  assert.equal(state.option, 'Y')
+  assert.equal(state.confirmed, 'Y')
+  assert.equal(await ctrl.refresh(), false)
+  assert.equal(await ctrl.save(), false)
+  resolve(reply('invalid'))
+  assert.equal(await pending, false)
+  assert.equal(state.option, null)
+  assert.equal(state.confirmed, null)
+  assert.equal(state.error, true)
+  assert.equal(state.loading, false)
+})

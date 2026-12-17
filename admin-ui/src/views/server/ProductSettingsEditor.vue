@@ -108,7 +108,7 @@
               </div>
               <p class="setting-hint">{{ T('ProductDiagnosticsLimit') }}</p>
               <div v-if="snapshot.domain" class="product-actions">
-                <el-button :loading="checkingTLS" :disabled="busy || checkingTLS" @click="checkTLS">{{ T('ProductCheckTLS') }}</el-button>
+                <el-button icon="ElIconRefresh" :loading="checkingTLS" :disabled="busy || checkingTLS" @click="checkTLS">{{ T('ProductCheckTLS') }}</el-button>
                 <span v-if="tlsError" role="status">{{ T('ProductCheckFailed') }}</span>
               </div>
               <div v-if="diagnostics" class="diagnostic-grid" role="status">
@@ -120,7 +120,7 @@
                   <span v-if="diagnostics.tls_not_after">{{ T('ProductCertificateExpiry', { value: new Date(diagnostics.tls_not_after).toLocaleString() }) }}</span></div>
               </div>
               <div v-if="activeGateway && activeWebClient" class="product-actions">
-                <el-button :loading="probing" :disabled="busy || probing" @click="probeGateway">{{ T('ProductCheckGateway') }}</el-button>
+                <el-button icon="ElIconRefresh" :loading="probing" :disabled="busy || probing" @click="probeGateway">{{ T('ProductCheckGateway') }}</el-button>
                 <span v-if="probe" role="status">{{ T(probe) }}</span>
               </div>
             </page-section>

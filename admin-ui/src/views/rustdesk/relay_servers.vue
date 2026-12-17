@@ -13,8 +13,8 @@
         <el-input v-model="form.option" :disabled="locked || !ready" :aria-label="T('CommandRelayServers')"></el-input>
       </el-form-item>
       <el-form-item>
-        <el-button ref="refreshButton" :loading="loading" @click="refresh">{{ T('Refresh') }}</el-button>
-        <el-button ref="saveButton" native-type="submit" type="primary" :loading="saving" :disabled="locked || !ready || !form.option.trim()">{{ T('Save') }}</el-button>
+        <el-button ref="refreshButton" icon="ElIconRefresh" :loading="loading" @click="refresh">{{ T('Refresh') }}</el-button>
+        <el-button ref="saveButton" icon="ElIconCheck" native-type="submit" type="primary" :loading="saving" :disabled="locked || !ready || !form.option.trim()">{{ T('Save') }}</el-button>
       </el-form-item>
     </el-form>
   </section>
@@ -74,7 +74,7 @@
     }
   }
   const refresh = async (event) => {
-    if (!props.canSend || saving.value) return
+    if (!props.canSend || loading.value || saving.value) return
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
     const run = get()

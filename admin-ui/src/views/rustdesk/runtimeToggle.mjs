@@ -23,7 +23,8 @@ export function createRuntimeToggle(state, send, command, name, target) {
     const current = generation
     state.loading = true
     state.error = false
-    unknown()
+    // Keep the last known state mounted while an explicit refresh is pending.
+    // It remains non-editable; an unsuccessful read invalidates it.
     try {
       const value = await read()
       if (current !== generation) return false
@@ -31,7 +32,10 @@ export function createRuntimeToggle(state, send, command, name, target) {
       state.option = state.confirmed = value
       return true
     } catch {
-      if (current === generation) state.error = true
+      if (current === generation) {
+        unknown()
+        state.error = true
+      }
       return false
     } finally {
       state.loading = false
