@@ -1144,6 +1144,81 @@ mod tests {
         assert_eq!(received.unwrap().unwrap().len(), MAX_RELAY_REQUEST_LEN + 1);
     }
 
+    #[tokio::test]
+    async fn relay_pairs_preserve_mixed_session_payloads_and_release_slots() {
+        let slots = Arc::new(Semaphore::new(2));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let tcp = TcpStream::connect(addr).await.unwrap();
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let first = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter.clone(),
+            false,
+            slots.clone().try_acquire_owned().unwrap(),
+        ));
+        let mut tcp = FramedStream::from(tcp, addr);
+        let mut request = RendezvousMessage::new();
+        let uuid = uuid::Uuid::new_v4().to_string();
+        request.set_request_relay(RequestRelay {
+            uuid: uuid.clone(),
+            ..Default::default()
+        });
+        tcp.send(&request).await.unwrap();
+
+        let ws = TcpStream::connect(addr).await.unwrap();
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let second = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter,
+            true,
+            slots.clone().try_acquire_owned().unwrap(),
+        ));
+        let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/", ws)
+            .await
+            .unwrap();
+        ws.send(tungstenite::Message::Binary(
+            request.write_to_bytes().unwrap().into(),
+        ))
+        .await
+        .unwrap();
+
+        // Active mixed sessions must still accept framed data larger than
+        // the initial relay request, in both directions.
+        let payload = vec![7u8; MAX_RELAY_REQUEST_LEN + 1];
+        tcp.send_bytes(Bytes::copy_from_slice(&payload))
+            .await
+            .unwrap();
+        let message = timeout(5000, ws.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(message.into_data().as_ref(), payload.as_slice());
+        assert_eq!(slots.available_permits(), 0);
+        ws.send(tungstenite::Message::Binary(payload.clone().into()))
+            .await
+            .unwrap();
+        let bytes = tcp.next_timeout(5000).await.unwrap().unwrap();
+        assert_eq!(bytes.as_ref(), payload.as_slice());
+
+        drop(tcp);
+        drop(ws);
+        timeout(5000, async {
+            while slots.available_permits() != 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!PEERS.lock().await.contains_key(&uuid));
+        // The first registration task may still be sleeping until its
+        // original pairing timeout; it no longer owns either socket.
+        first.abort();
+        second.abort();
+    }
+
     #[test]
     fn peer_registration_pairs_duplicates_and_is_owner_scoped() {
         let mut peers: HashMap<String, (usize, String)> = HashMap::new();
