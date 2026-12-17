@@ -204,18 +204,21 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
     row = editor.locator(".setting-row").filter(
         has=page.locator('[id="product-app.web-client"]'))
     expect(row).to_be_visible()
-    if revision == "base":
+    hint = row.locator(".info-hint__trigger")
+    if not hint.count():
+        # Legacy disclosure rendered by base revisions older than the contextual hints.
         details = row.locator("details.setting-details")
-        if details.count():
-            details.locator("summary").click()
-            expect(details).to_contain_text(translate("ProductWebClientHelp"))
-            capture(page, label + "-config-help", revision, output, report)
-            details.locator("summary").click()
+        require(details.count(), f"{label} {revision}: app.web-client has no contextual help control")
+        details.locator("summary").click()
+        expect(details).to_contain_text(translate("ProductWebClientHelp"))
+        capture(page, label + "-config-help", revision, output, report)
+        details.locator("summary").click()
         return
 
-    hint = row.locator(".info-hint__trigger")
     popup = page.locator(".info-hint-popper:visible")
     expect(hint).to_be_visible()
+    expect(hint).to_have_accessible_name(
+        translate("ConfigWebClient") + ": " + translate("ProductFieldDetails"))
     target = hint.bounding_box()
     require(target["width"] >= 24 and target["height"] >= 24, "contextual help target too small")
 
