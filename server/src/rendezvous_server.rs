@@ -4177,13 +4177,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn webrtc_relay_response_returns_over_udp_when_initiator_has_no_tcp_sink() {
-        let path = temp_db_path("webrtc-relay-answer-udp");
+    async fn webrtc_signaling_is_not_downgraded_to_udp_without_tcp_sink() {
+        let path = temp_db_path("webrtc-no-udp-downgrade");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
         let (mut server, mut rx) = test_server(db).await;
+        server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", "{\"ip\":\"203.0.113.20\"}")
+            .await
+            .unwrap();
         let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
         let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
-        let session_key = "sha-256 A0:A1:A2:A3:A4:A5:A6:A7:A8:A9:AA:AB:AC:AD:AE:AF:B0:B1:B2:B3:B4:B5:B6:B7:B8:B9:BA:BB:BC:BD:BE:BF";
+        let session_key = TEST_WEBRTC_OFFER_FINGERPRINT;
         assert!(
             server
                 .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
@@ -4210,18 +4216,27 @@ mod tests {
                 )
                 .await
         );
+        assert!(
+            timeout(100, rx.recv()).await.is_err(),
+            "a WebRTC answer must not be sent to a UDP socket when its TCP signaling sink is gone"
+        );
 
-        match rx.recv().await.unwrap() {
-            Data::Msg(message, addr) => {
-                assert_eq!(addr, initiator_addr);
-                assert!(matches!(
-                    message.union.as_ref(),
-                    Some(rendezvous_message::Union::RelayResponse(response))
-                        if response.webrtc_sdp_answer == test_webrtc_answer_endpoint()
-                ));
-            }
-            other => panic!("expected UDP RelayResponse for native initiator, got {other:?}"),
-        }
+        let answerer_ice = IceCandidate {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            session_key: session_key.to_owned(),
+            candidate: "{\"candidate\":\"candidate:2 1 UDP 1 192.0.2.2 5001 typ host\"}".to_owned(),
+            ..Default::default()
+        };
+        assert!(
+            !server
+                .handle_ice_candidate_from_answerer(answerer_ice, peer_addr, true)
+                .await
+                .unwrap()
+        );
+        assert!(
+            timeout(100, rx.recv()).await.is_err(),
+            "an ICE candidate must not be sent to UDP when the original TCP signaling sink is gone"
+        );
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
