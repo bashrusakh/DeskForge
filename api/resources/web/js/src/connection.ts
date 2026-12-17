@@ -2,7 +2,7 @@ import Websock from "./websock";
 import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
 import { loadVp9 } from "./codec";
-import { probeDecoding, buildSupportedDecoding, CODEC_STRINGS, CODEC_PREFERENCE, WebCodecsPipeline } from "./webcodecs";
+import { probeDecoding, buildSupportedDecoding, CODEC_PREFERENCE, WebCodecsPipeline } from "./webcodecs";
 import { passwordHash, credentialHash, challengeResponse } from "./password";
 import type { SharedPeer, ShareCredential } from "./share";
 import { SessionSink } from "./session-sink";
@@ -945,15 +945,10 @@ export default class Connection {
       return;
     }
     if (this._probedDecoding) {
-      // Keep decoding already advertised codecs during the asynchronous
-      // display probe. Do not reuse the previous display's size hints.
-      const transitional: any = {};
-      for (const codec of CODEC_PREFERENCE) {
-        if (this._probedDecoding[codec]) {
-          transitional[codec] = { codec: (CODEC_STRINGS as any)[codec], optimizeForLatency: true };
-        }
-      }
-      this._installWebCodecs(generation, transitional);
+      // Keep the last accepted configuration provisionally until the
+      // new display's probe completes. The worker replaces changed
+      // configurations at a key frame; do not synthesize unprobed ones.
+      this._installWebCodecs(generation, this._probedDecoding);
     }
     this._refreshDecodingCapabilities();
   }

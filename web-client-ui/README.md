@@ -41,7 +41,12 @@ capabilities. Auto ranks WebCodecs-supported codec configurations using
 browser-reported smoothness and power efficiency when available, rechecking
 on connection and remote display changes. MediaCapabilities is advisory
 (container playback, using a representative 30 FPS workload when the stream
-rate is unknown); a hardware preference is not proof of hardware decoding.
+rate is unknown). The codec level is chosen for the requested picture size
+and frame rate using the existing profiles; this is a capability estimate,
+not bitstream-level negotiation. A hardware preference is not proof of
+hardware decoding. On decoder failure the worker retries the accepted
+default configuration once before declaring the codec dead. Changed
+configurations replace only the affected decoder at the next key frame.
 RustDesk negotiates the actual stream; a preference is not a forced encoder
 selection. WebCodecs requires a secure browser context; OGV software VP9
 remains available when WebCodecs cannot decode the stream. Fatal decoder

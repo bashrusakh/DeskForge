@@ -247,9 +247,9 @@ test('Auto ranks smooth, efficient codecs, but only advertises supported WebCode
   globalThis.isSecureContext = true;
   globalThis.VideoDecoder = {
     isConfigSupported: async cfg => {
-      if (cfg.codec === mod.CODEC_STRINGS.av1) return { supported: false };
-      if (cfg.codec === mod.CODEC_STRINGS.h264 && cfg.hardwareAcceleration) throw Error('hint rejected');
-      if (cfg.codec === mod.CODEC_STRINGS.h265 && cfg.codedWidth > 1920) return { supported: false };
+      if (cfg.codec.startsWith('av01.')) return { supported: false };
+      if (cfg.codec.startsWith('avc1.') && cfg.hardwareAcceleration) throw Error('hint rejected');
+      if (cfg.codec.startsWith('hev1.') && cfg.codedWidth > 1920) return { supported: false };
       return { supported: true };
     },
   };
@@ -257,9 +257,9 @@ test('Auto ranks smooth, efficient codecs, but only advertises supported WebCode
     mediaCapabilities: { decodingInfo: async ({ type, video }) => {
       assert.equal(type, 'file');
       mediaQueries.push(video);
-      if (video.contentType.includes(mod.CODEC_STRINGS.h264)) return { supported: true, smooth: true, powerEfficient: true };
-      if (video.contentType.includes(mod.CODEC_STRINGS.vp9)) return { supported: true, smooth: false, powerEfficient: false };
-      if (video.contentType.includes(mod.CODEC_STRINGS.h265)) return { supported: false };
+      if (video.contentType.includes('avc1.')) return { supported: true, smooth: true, powerEfficient: true };
+      if (video.contentType.includes('vp09.')) return { supported: true, smooth: false, powerEfficient: false };
+      if (video.contentType.includes('hev1.')) return { supported: false };
       throw Error('media query rejected');
     } },
   } });
@@ -288,7 +288,7 @@ test('Auto ranks smooth, efficient codecs, but only advertises supported WebCode
   }
 });
 
-test('worker uses accepted configuration updates only for future lazy decoders', () => {
+test('worker retains unchanged decoders and applies updated configurations at a key frame', () => {
   const w = loadWorker();
   w.frame('vp9', true, 0);
   const existing = w.instances[0].config;
@@ -298,6 +298,15 @@ test('worker uses accepted configuration updates only for future lazy decoders',
   assert.equal(w.instances[1].config, h264);
   assert.equal(w.instances[0].config, existing);
   assert.equal(w.instances.length, 2);
+  const updated = { ...CODECS.vp9, codedWidth: 3840, codedHeight: 2160 };
+  w.send({ t: 'init', codecs: { ...CODECS, h264, vp9: updated } });
+  assert.equal(w.instances[0].state, 'closed');
+  assert.equal(w.instances[1].state, 'configured');
+  w.frame('vp9', false, 1);
+  assert.equal(w.chunks.length, 2);
+  w.frame('vp9', true, 2);
+  assert.equal(w.instances[2].config, updated);
+  assert.equal(w.chunks.length, 3);
 });
 
 test('advertisement builder encodes ranking, dead codecs and the OGV VP9 baseline', () => {
@@ -452,4 +461,59 @@ test('worker withdrawal recreates a decoder at the next key frame', () => {
   assert.equal(w.chunks.length, 1);
   w.frame('h264', true, 2);
   assert.equal(w.chunks.length, 2);
+});
+
+
+test('codec level follows the display size and workload rate, retaining the existing profiles', () => {
+  const size = (codedWidth, codedHeight) => ({ codedWidth, codedHeight });
+  const str = (codec, width, height, fps) => mod.codecStringForWorkload(codec, size(width, height), fps);
+  assert.equal(str('vp9', 1920, 1080, 30), 'vp09.00.40.08');
+  assert.equal(str('vp9', 3840, 2160, 60), 'vp09.00.51.08');
+  assert.equal(str('av1', 3840, 2160, 60), 'av01.0.13M.08');
+  assert.equal(str('h264', 1920, 1080, 30), 'avc1.640028');
+  assert.equal(str('h264', 3840, 2160, 60), 'avc1.640034');
+  assert.equal(str('h265', 1920, 1080, 30), 'hev1.1.6.L120.B0');
+  assert.equal(str('h265', 3840, 2160, 60), 'hev1.1.6.L153.B0');
+  assert.equal(str('vp9', 20000, 20000, 60), null);
+  assert.equal(str('vp8', 1920, 1080, 30), 'vp8');
+});
+
+test('hardware-preferred decoder retries default once, then reports fatal failure', () => {
+  const w = loadWorker();
+  const config = { ...CODECS.h264, hardwareAcceleration: 'prefer-hardware' };
+  w.send({ t: 'init', codecs: { h264: config } });
+  w.frame('h264', true, 0);
+  const first = w.instances[0];
+  first.callbacks.error(Error('hardware failed'));
+  assert.equal(first.state, 'closed');
+  assert.equal(w.posted.at(-1).t, 'need-key');
+  assert.equal(w.posted.filter(m => m.t === 'error').length, 0);
+  w.frame('h264', false, 1);
+  assert.equal(w.chunks.length, 1);
+  w.frame('h264', true, 2);
+  assert.equal(w.instances[1].config.hardwareAcceleration, undefined);
+  w.instances[1].callbacks.error(Error('default failed'));
+  assert.equal(w.posted.at(-1).t, 'error');
+  w.frame('h264', true, 3);
+  assert.equal(w.instances.length, 2);
+});
+
+test('withdrawn decoder cannot publish an in-flight frame or invalidate its replacement', async () => {
+  const w = loadWorker();
+  w.frame('vp9', true, 0);
+  const old = w.instances[0];
+  const frame = fakeFrame();
+  let complete;
+  frame.copyTo = () => new Promise(resolve => { complete = resolve; });
+  old.callbacks.output(frame);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof complete, 'function');
+  w.send({ t: 'init', codecs: { vp9: { ...CODECS.vp9, codedWidth: 1920, codedHeight: 1080 } } });
+  w.frame('vp9', true, 1);
+  complete([{ stride: 4, offset: 0 }, { stride: 2, offset: 8 }, { stride: 2, offset: 10 }]);
+  await new Promise(resolve => setImmediate(resolve));
+  old.callbacks.error(Error('late error'));
+  assert.equal(frame.closed, true);
+  assert.equal(w.posted.some(m => m.t === 'yuv' || m.t === 'error'), false);
+  assert.equal(w.instances[1].state, 'configured');
 });

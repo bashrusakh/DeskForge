@@ -58,15 +58,78 @@ async function supports(VD, config) {
   }
 }
 
-async function probeOne(VD, codec, size) {
-  const config = { codec: CODEC_STRINGS[codec], optimizeForLatency: true, ...size };
+// Level limits for the existing 8-bit profiles (not a bitstream parser).
+// [level, max picture units, units/sec, max width, max height].
+// AVC uses 16x16 macroblocks; HEVC uses luma samples. Their maximum
+// side is sqrt(8 * max picture units), per Annex A of H.264 / H.265.
+// VP9: https://www.webmproject.org/vp9/levels/
+// AV1: https://aomediacodec.github.io/av1-spec/#levels
+// AVC / HEVC: https://www.itu.int/rec/T-REC-H.264/ and
+// https://www.itu.int/rec/T-REC-H.265/ (Annex A).
+const LEVELS = {
+  vp9: [
+    [10, 36864, 829440, 512], [11, 73728, 2764800, 768],
+    [20, 122880, 4608000, 960], [21, 245760, 9216000, 1344],
+    [30, 552960, 20736000, 2048], [31, 983040, 36864000, 2752],
+    [40, 2228224, 83558400, 4160], [41, 2228224, 160432128, 4160],
+    [50, 8912896, 311951360, 8384], [51, 8912896, 588251136, 8384],
+    [52, 8912896, 1176502272, 8384], [60, 35651584, 1176502272, 16832],
+    [61, 35651584, 2353004544, 16832], [62, 35651584, 4706009088, 16832],
+  ],
+  av1: [
+    [0, 147456, 4423680, 2048, 1152], [1, 278784, 8363520, 2816, 1584],
+    [4, 665856, 19975680, 4352, 2448], [5, 1065024, 31950720, 5504, 3096],
+    [8, 2359296, 70778880, 6144, 3456], [9, 2359296, 141557760, 6144, 3456],
+    [12, 8912896, 267386880, 8192, 4352], [13, 8912896, 534773760, 8192, 4352],
+    [14, 8912896, 1069547520, 8192, 4352], [16, 35651584, 1069547520, 16384, 8704],
+    [17, 35651584, 2139095040, 16384, 8704], [18, 35651584, 4278190080, 16384, 8704],
+  ],
+  h264: [
+    [10, 99, 1485], [11, 396, 3000], [12, 396, 6000], [13, 396, 11880],
+    [20, 396, 11880], [21, 792, 19800], [22, 1620, 20250], [30, 1620, 40500],
+    [31, 3600, 108000], [32, 5120, 216000], [40, 8192, 245760],
+    [42, 8704, 522240], [50, 22080, 589824], [51, 36864, 983040],
+    [52, 36864, 2073600], [60, 139264, 4177920], [61, 139264, 8355840],
+    [62, 139264, 16711680],
+  ],
+  h265: [
+    [30, 36864, 552960], [60, 122880, 3686400], [63, 245760, 7372800],
+    [90, 552960, 16588800], [93, 983040, 33177600], [120, 2228224, 66846720],
+    [123, 2228224, 133693440], [150, 8912896, 267386880],
+    [153, 8912896, 534773760], [156, 8912896, 1069547520],
+    [180, 35651584, 1069547520], [183, 35651584, 2139095040],
+    [186, 35651584, 4278190080],
+  ],
+};
+
+export function codecStringForWorkload(codec, size, framerate = 30) {
+  if (!size.codedWidth || codec === 'vp8') return CODEC_STRINGS[codec];
+  const unit = codec === 'h264' ? 16 : 1;
+  const width = Math.ceil(size.codedWidth / unit);
+  const height = Math.ceil(size.codedHeight / unit);
+  const picture = width * height;
+  const entry = LEVELS[codec]?.find(([, maxPicture, maxRate, maxWidth = Math.sqrt(8 * maxPicture), maxHeight = maxWidth]) =>
+    picture <= maxPicture && picture * framerate <= maxRate && width <= maxWidth && height <= maxHeight);
+  if (!entry) return null;
+  const [level] = entry;
+  switch (codec) {
+    case 'vp9': return 'vp09.00.' + String(level).padStart(2, '0') + '.08';
+    case 'av1': return 'av01.0.' + String(level).padStart(2, '0') + 'M.08';
+    case 'h264': return 'avc1.6400' + level.toString(16).padStart(2, '0');
+    case 'h265': return 'hev1.1.6.L' + level + '.B0';
+  }
+}
+
+async function probeOne(VD, codecString, size) {
+  if (!codecString) return null;
+  const config = { codec: codecString, optimizeForLatency: true, ...size };
   if (!await supports(VD, config)) return null;
   const hardware = { ...config, hardwareAcceleration: 'prefer-hardware' };
   // Acceptance of a hardware preference is NOT evidence of hardware decoding.
   return await supports(VD, hardware) ? hardware : config;
 }
 
-async function efficiency(codec, size, workload) {
+async function efficiency(codec, config, size, framerate, workload) {
   if (!size.codedWidth) return 1;
   try {
     const mc = globalThis.navigator?.mediaCapabilities;
@@ -74,13 +137,12 @@ async function efficiency(codec, size, workload) {
     // The RustDesk peer does not advertise an exact encoded frame rate or
     // bitrate at login. Use a representative workload, not measured output
     // FPS (which would create a feedback loop when a decoder is overloaded).
-    const framerate = workload?.framerate > 0 ? workload.framerate : 30;
     const bitrate = workload?.bitrate > 0 ? workload.bitrate :
       Math.min(50_000_000, Math.max(1, Math.round(size.codedWidth * size.codedHeight * framerate * 0.1)));
     const info = await mc.decodingInfo({
       type: 'file',
       video: {
-        contentType: CONTENT_TYPES[codec] + '; codecs="' + CODEC_STRINGS[codec] + '"',
+        contentType: CONTENT_TYPES[codec] + '; codecs="' + config.codec + '"',
         width: size.codedWidth, height: size.codedHeight, framerate, bitrate,
       },
     });
@@ -107,9 +169,10 @@ export async function probeDecoding(display, workload) {
   const width = display?.width, height = display?.height;
   const size = Number.isSafeInteger(width) && width > 0 &&
     Number.isSafeInteger(height) && height > 0 ? { codedWidth: width, codedHeight: height } : {};
+  const framerate = Number.isFinite(workload?.framerate) && workload.framerate > 0 ? workload.framerate : 30;
   const entries = await Promise.all(CODEC_PREFERENCE.map(async (codec) => {
-    const config = await probeOne(VD, codec, size);
-    return { codec, config, score: config ? await efficiency(codec, size, workload) : -1 };
+    const config = await probeOne(VD, codecStringForWorkload(codec, size, framerate), size);
+    return { codec, config, score: config ? await efficiency(codec, config, size, framerate, workload) : -1 };
   }));
   const supported = entries.filter((entry) => entry.config);
   return {
@@ -178,6 +241,9 @@ var CODECS = {};
 var MAX_QUEUE = ${MAX_DECODE_QUEUE};
 var decoders = {};
 var failed = {};
+// One retry with the previously accepted default configuration per codec
+// per worker. Do not retry the hardware hint on later config updates.
+var defaultOnly = {};
 var extractChain = Promise.resolve();
 function teardown(codec) {
   var st = decoders[codec];
@@ -192,31 +258,52 @@ function postError(codec, e) {
   teardown(codec);
   self.postMessage({ t: 'error', codec: codec, message: String((e && e.message) || e) });
 }
+function decoderConfig(codec) {
+  var config = CODECS[codec];
+  if (!config || !defaultOnly[codec]) return config;
+  var fallback = Object.assign({}, config);
+  delete fallback.hardwareAcceleration;
+  return fallback;
+}
+function decoderError(codec, st, e) {
+  if (decoders[codec] !== st) return;
+  if (st.config.hardwareAcceleration === 'prefer-hardware' && !defaultOnly[codec]) {
+    defaultOnly[codec] = true;
+    teardown(codec);
+    self.postMessage({ t: 'need-key', codec: codec });
+    return;
+  }
+  postError(codec, e);
+}
 function getState(codec) {
   if (decoders[codec]) return decoders[codec];
-  var config = CODECS[codec];
+  var config = decoderConfig(codec);
   if (!config) { postError(codec, 'no decoder config for ' + codec); return null; }
-  var st = { dec: null, awaitingKey: true };
+  var st = { dec: null, awaitingKey: true, config: config };
+  decoders[codec] = st;
   try {
     if (typeof VideoDecoder === 'undefined') throw new Error('VideoDecoder unavailable in worker');
     var dec = new VideoDecoder({
-      output: function (frame) { onOutput(frame); },
-      error: function (e) { postError(codec, e); }
+      output: function (frame) { onOutput(codec, st, frame); },
+      error: function (e) { decoderError(codec, st, e); }
     });
     st.dec = dec;
-    decoders[codec] = st;
     dec.configure(config);
-    return st;
+    return decoders[codec] === st ? st : null;
   } catch (e) {
-    postError(codec, e);
+    decoderError(codec, st, e);
     return null;
   }
 }
-function onOutput(frame) {
-  // Serialise plane extraction so outputs reach the sink in decode order.
-  extractChain = extractChain.then(function () { return extract(frame); }).catch(function (e) { postError('unknown', e); });
+function onOutput(codec, st, frame) {
+  // Outputs from closed/reconfigured decoders must never reach the sink,
+  // even when an asynchronous copyTo was already in flight.
+  extractChain = extractChain.then(function () {
+    if (decoders[codec] !== st) { frame.close(); return; }
+    return extract(codec, st, frame);
+  }).catch(function (e) { decoderError(codec, st, e); });
 }
-function extract(frame) {
+function extract(codec, st, frame) {
   var buf = null;
   var copied = Promise.resolve().then(function () {
     var opts = { format: 'I420' };
@@ -250,7 +337,7 @@ function extract(frame) {
       cropWidth: rect.width, cropHeight: rect.height,
       displayWidth: frame.displayWidth, displayHeight: frame.displayHeight
     };
-    self.postMessage(msg, [y, u, v]);
+    if (decoders[codec] === st) self.postMessage(msg, [y, u, v]);
   }).then(function () {
     try { frame.close(); } catch (e) {}
   }, function (e) {
@@ -263,10 +350,14 @@ self.addEventListener('message', function (e) {
   if (!m) return;
   if (m.t === 'init') {
     CODECS = m.codecs || {};
-    // A withdrawn codec may be usable on a later display. Its old decoder
-    // must not resume across a gap in input without waiting for a key frame.
+    // Changed or withdrawn configurations invalidate the old decoder.
+    // The next key frame starts a fresh decoder with the accepted config.
     for (var codec of Object.keys(decoders)) {
-      if (!CODECS[codec]) teardown(codec);
+      var next = decoderConfig(codec);
+      if (!next || JSON.stringify(next) !== JSON.stringify(decoders[codec].config)) {
+        teardown(codec);
+        if (next) self.postMessage({ t: 'need-key', codec: codec });
+      }
     }
     return;
   }
@@ -287,7 +378,7 @@ self.addEventListener('message', function (e) {
         data: m.data
       }));
       st.awaitingKey = false;
-    } catch (err) { postError(m.codec, err); }
+    } catch (err) { decoderError(m.codec, st, err); }
   }
 });
 `;
@@ -324,8 +415,8 @@ export class WebCodecsPipeline {
     this.setConfigs(codecs);
   }
 
-  // Update configurations for future lazy decoders without interrupting an
-  // already decoding stream. Display changes recreate the worker as before.
+  // The worker retains unchanged decoders and restarts only those whose
+  // accepted configuration changed, waiting for the next key frame.
   setConfigs(codecs) {
     this._worker?.postMessage({ t: 'init', codecs: codecs || {} });
   }
