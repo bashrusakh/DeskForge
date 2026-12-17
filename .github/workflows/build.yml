@@ -403,7 +403,7 @@ jobs:
         working-directory: web-client-ui
       - name: Check WS proxy marker in web client bundle
         run: grep -rq 'deskforgeWsProxy' ../api/resources/web/ui/assets
-      - run: npm test
+      - run: bun run test
       - run: node --test ../tests/webcodecs.test.mjs ../tests/yuv-worker.test.mjs
       - run: node --test ../tests/webclient-core.test.mjs
       - name: WebRTC browser contract
