@@ -20,8 +20,9 @@ resolve the conflict or restore the original files before retrying.
 
 Fresh installs enable the WebSocket gateway and administrator 2FA.
 The installer reports the admin URL and a command to retrieve the initial
-password. Sign in as `admin`. For standard HTTP, open `http://<host>:21114/admin/`;
-configure HTTPS before entering credentials remotely.
+password. For manual installs, use `docker compose logs | grep "Admin Password"`
+with the deployment's Compose file and project name. Sign in as `admin` at
+`http://<host>:21114/admin/` (standard HTTP); configure HTTPS before remote login.
 
 ### Manual setup
 
@@ -78,9 +79,9 @@ The installer creates directories with mode 770, Compose with 640, and
 
 For a fresh installation, use the [installer with `--domain`](../README.md#quick-start).
 Use a bare public DNS hostname pointing to the server; TCP 80/443 must be free
-and reachable, along with the native client ports. Retry an interrupted fresh
-installation with the same command; update an existing deployment without
-`--domain`.
+and reachable, along with the native client ports. If only the standalone Compose
+file was downloaded, retry the same command. Update existing deployments without
+`--domain`; the installer does not switch modes.
 
 For manual setup or a switch from standard HTTP, keep the existing `.env`,
 data and Compose project name (or [prepare a new .env](#manual-setup)).
@@ -99,7 +100,8 @@ HTTPS mode and domain are deployment settings, not GUI-editable.
 Use the same Compose project and file for subsequent operations. To return to
 standard HTTP, stop standalone, unset `DESKFORGE_DOMAIN`, restore the standard
 Compose file and client-reachable endpoints, then start with the same project.
-Previously saved connection overrides become active again.
+Previously saved connection overrides can take precedence again; verify effective
+endpoints after switching.
 
 ## Connect clients
 
