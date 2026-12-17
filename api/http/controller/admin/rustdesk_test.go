@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,12 +13,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
+	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -101,9 +100,7 @@ func setupServerCmdTest(t *testing.T, idPort, relayPort int) (*gorm.DB, *sql.DB)
 	t.Cleanup(func() { global.Config = previousConfig })
 
 	previousLogger := global.Logger
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	global.Logger = logger
+	global.Logger = apilogger.Discard()
 	t.Cleanup(func() { global.Logger = previousLogger })
 
 	return db, sqlDB

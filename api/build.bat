@@ -9,7 +9,7 @@ swag init -g cmd/apimain.go --output docs/api --instanceName api --exclude http/
 swag init -g cmd/apimain.go --output docs/admin --instanceName admin --exclude http/controller/api
 call npm --prefix swagger-ui ci || exit /b 1
 call npm --prefix swagger-ui run build || exit /b 1
-go build -o release/apimain.exe cmd/apimain.go
+go build -tags timberjack_nozstd -o release/apimain.exe cmd/apimain.go
 xcopy resources release\resources /E /I /Y
 xcopy docs release\docs /E /I /Y
 xcopy conf release\conf /E /I /Y

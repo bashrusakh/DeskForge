@@ -37,7 +37,7 @@ npm --prefix swagger-ui ci
 npm --prefix swagger-ui run build
 
 # Compile the Go code and output it to the release directory
-go build -o release/apimain cmd/apimain.go
+go build -tags timberjack_nozstd -o release/apimain cmd/apimain.go
 
 # Copy resource files to the release directory
 cp -ar resources release/

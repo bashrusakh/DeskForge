@@ -7,10 +7,10 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/http/router"
+	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/service"
 )
 
@@ -25,7 +25,7 @@ func ApiInit() {
 	if global.Config.Gin.Mode == gin.ReleaseMode {
 		//gin Recovery logger
 		if global.Logger != nil {
-			gin.DefaultErrorWriter = global.Logger.WriterLevel(logrus.ErrorLevel)
+			gin.DefaultErrorWriter = apilogger.ErrorWriter(global.Logger)
 		}
 	}
 	g.NoRoute(func(c *gin.Context) {
@@ -41,13 +41,15 @@ func ApiInit() {
 	}
 	if domain := os.Getenv("DESKFORGE_DOMAIN"); domain != "" {
 		if err := runACME(g, domain, restart); err != nil {
-			global.Logger.Fatalf("standalone HTTPS: %v", err)
+			global.Logger.Error(fmt.Sprintf("standalone HTTPS: %v", err))
+			os.Exit(1)
 		}
 		return
 	}
 	if restart != nil {
 		if err := runManagedHTTP(g, global.Config.Gin.ApiAddr, restart); err != nil {
-			global.Logger.Fatalf("managed API: %v", err)
+			global.Logger.Error(fmt.Sprintf("managed API: %v", err))
+			os.Exit(1)
 		}
 		return
 	}

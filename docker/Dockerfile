@@ -110,7 +110,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     if [ -n "${GO_CACHE_TOOLCHAIN:-}" ]; then test "$GO_CACHE_TOOLCHAIN" = "$cgo_key"; fi; \
     : "${GO_CACHE_SEED:-}"; \
     CGO_ENABLED=1 GOOS=linux GOCACHE="/root/.cache/go-build/$cgo_key" \
-      go build -mod=readonly -ldflags "-s -w" -o apimain ./cmd/apimain.go
+      go build -mod=readonly -tags timberjack_nozstd -ldflags "-s -w" -o apimain ./cmd/apimain.go
 
 # Export the populated mounts only when CI needs a new archive. This target is
 # not part of the production image; no compiler cache is shipped to users.

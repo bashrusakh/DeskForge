@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -263,7 +264,7 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 			return
 		}
 		if err := svc.PersistCmd(rc.Target, cmd, option); err != nil {
-			global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, cmd, err)
+			global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, cmd, err))
 			response.Fail(c, 101, "Policy persistence failed; command was not sent")
 			return
 		}
@@ -284,7 +285,7 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 			persistCmd, persistOption = cmd, option
 		}
 		if perr := svc.PersistCmd(rc.Target, persistCmd, persistOption); perr != nil {
-			global.Logger.Warnf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr)
+			global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, rc.Cmd, perr))
 			response.Fail(c, 101, "Command sent, but restart persistence failed; inspect current server state before retrying")
 			return
 		}
@@ -302,7 +303,7 @@ func ReplayServerCmds() {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				global.Logger.Errorf("ReplayServerCmds panic: %v", r)
+				global.Logger.Error(fmt.Sprintf("ReplayServerCmds panic: %v", r))
 			}
 		}()
 		time.Sleep(replayServerCmdsDelay)
@@ -323,7 +324,7 @@ func ReplayServerCmds() {
 				continue
 			}
 			if _, err := sendServerCommand(port, st.Cmd, st.Option); err != nil {
-				global.Logger.Warnf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err)
+				global.Logger.Warn(fmt.Sprintf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err))
 			}
 		}
 	}()

@@ -10,10 +10,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"rustdesk-server/api/lib/logger"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
@@ -47,7 +47,7 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	service.DB, service.Config = db, &config.Config{}
 	service.AllService = &service.Service{UserService: &service.UserService{}, LdapService: &service.LdapService{}}
 	global.Config = config.Config{Lang: "en"}
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	bundle := i18n.NewBundle(language.English)
 	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }
 	global.ApiInitValidator()
@@ -218,7 +218,11 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 		t.Fatal("explicitly cleared metadata was not saved")
 	}
 
-	for _, req := range []struct{ id uint; status int; current *model.User }{
+	for _, req := range []struct {
+		id      uint
+		status  int
+		current *model.User
+	}{
 		{actor.Id, 2, actor}, {sso.Id, 99, actor}, {sso.Id, 1, local}, {999999, 2, actor},
 	} {
 		if code := call(ct.UpdateStatus, body(req.id, req.status), req.current); code == 0 {

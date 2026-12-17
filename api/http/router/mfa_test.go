@@ -15,7 +15,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/pquerna/otp/totp"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -24,6 +23,7 @@ import (
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/lib/jwt"
+	"rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
@@ -54,7 +54,7 @@ func TestAccountMFALoginRoutes(t *testing.T) {
 	})
 	global.Config = config.Config{App: config.App{TokenExpire: time.Hour}}
 	global.Jwt = jwt.NewJwt("route-test-jwt", time.Hour)
-	global.Logger = logrus.New()
+	global.Logger = logger.Discard()
 	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{CaptchaThreshold: 10, BanThreshold: 20})
 	global.Validator.ValidStruct = func(*gin.Context, interface{}) []string { return nil }
 	bundle := i18n.NewBundle(language.English)
