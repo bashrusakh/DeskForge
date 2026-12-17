@@ -66,7 +66,9 @@ func TestProtocolCredentialUpgrade(t *testing.T) {
 		open func(string) gorm.Dialector
 	}{
 		{"sqlite", "", func(string) gorm.Dialector { return sqlite.Open(":memory:") }},
-		{"mysql", "DESKFORGE_TEST_MYSQL_DSN", mysql.Open},
+		{"mysql", "DESKFORGE_TEST_MYSQL_DSN", func(dsn string) gorm.Dialector {
+			return mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256})
+		}},
 		{"postgresql", "DESKFORGE_TEST_POSTGRES_DSN", postgres.Open},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,11 +116,9 @@ func verifyProtocolCredentialUpgrade(t *testing.T, db *gorm.DB, engine string) {
 	mustNoError(t, db.Create(&model.DataMigration{Name: "legacy-credentials-v1"}).Error)
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	stamp := model.TimeModel{CreatedAt: custom_types.AutoTime(created), UpdatedAt: custom_types.AutoTime(created.Add(time.Hour))}
-	password := strings.Repeat("x", 170) + "  "
-	hash := "enc:v1:" + strings.Repeat("h", 150)
+	password := strings.Repeat("x", 230) + "  "
+	hash := "enc:v1:" + strings.Repeat("h", 230)
 	ab := addressBook292{Id: "peer", UserId: 7, CollectionId: 0, Password: password, Hash: hash, Tags: custom_types.AutoJson([]byte("[]")), TimeModel: stamp}
-	// Personal collections use the sentinel 0; production GORM configuration
-	// disables foreign key creation for these legacy logical relationships.
 	mustNoError(t, db.Create(&ab).Error)
 	shares := []shareRecord292{
 		{UserId: 7, PeerId: ab.Id, ShareToken: "finite-token", PasswordType: "once", Password: password, Expire: 1800, TimeModel: stamp},
@@ -169,10 +169,10 @@ func verifyProtocolCredentialUpgrade(t *testing.T, db *gorm.DB, engine string) {
 		reject = "CREATE TRIGGER reject_protocol_share BEFORE UPDATE OF password ON share_records BEGIN SELECT RAISE(ABORT, 'fixture failure'); END"
 		restore = "DROP TRIGGER reject_protocol_share"
 	case "mysql":
-		reject = "ALTER TABLE share_records ADD CONSTRAINT reject_protocol_share CHECK (LENGTH(password) <= 191)"
+		reject = "ALTER TABLE share_records ADD CONSTRAINT reject_protocol_share CHECK (LENGTH(password) <= 256)"
 		restore = "ALTER TABLE share_records DROP CHECK reject_protocol_share"
 	default:
-		reject = "ALTER TABLE share_records ADD CONSTRAINT reject_protocol_share CHECK (LENGTH(password) <= 191)"
+		reject = "ALTER TABLE share_records ADD CONSTRAINT reject_protocol_share CHECK (LENGTH(password) <= 256)"
 		restore = "ALTER TABLE share_records DROP CONSTRAINT reject_protocol_share"
 	}
 	mustNoError(t, db.Exec(reject).Error)
@@ -186,7 +186,7 @@ func verifyProtocolCredentialUpgrade(t *testing.T, db *gorm.DB, engine string) {
 	check := func(stored, original string) {
 		t.Helper()
 		plain, err := utils.DecryptSecret(stored)
-		if err != nil || plain != original || stored == original || len(stored) <= 191 {
+		if err != nil || plain != original || stored == original || len(stored) <= 256 {
 			t.Fatal("credential was not losslessly encrypted into widened storage")
 		}
 	}
