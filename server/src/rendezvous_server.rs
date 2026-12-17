@@ -4133,6 +4133,66 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+
+    #[tokio::test]
+    async fn unencrypted_tcp_relay_answer_does_not_forward_webrtc_sdp() {
+        let path = temp_db_path("webrtc-unauthenticated-answer");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let (initiator_addr, mut initiator_receiver, _initiator_read) =
+            tcp_sink_pair(&server).await;
+        let (peer_addr, _peer_receiver, _peer_read) = tcp_sink_pair(&server).await;
+        let peer_sink = server
+            .tcp_punch
+            .lock()
+            .await
+            .get(&peer_addr)
+            .cloned()
+            .unwrap();
+        let mut peer_local_sink = Some(peer_sink);
+        let session_key = TEST_WEBRTC_OFFER_FINGERPRINT;
+        assert!(
+            server
+                .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
+                .await
+        );
+
+        let mut relay_response = RelayResponse {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            version: "test".to_owned(),
+            webrtc_sdp_answer: test_webrtc_answer_endpoint(),
+            ..Default::default()
+        };
+        relay_response.set_id("123456789".to_owned());
+        let mut message = RendezvousMessage::new();
+        message.set_relay_response(relay_response);
+        assert!(
+            !server
+                .handle_tcp(
+                    &message.write_to_bytes().unwrap(),
+                    &mut peer_local_sink,
+                    peer_addr,
+                    "",
+                    false
+                )
+                .await
+        );
+
+        let bytes = timeout(1000, initiator_receiver.next())
+            .await
+            .expect("timed out waiting for legacy RelayResponse")
+            .unwrap()
+            .unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        assert!(
+            response.relay_response().webrtc_sdp_answer.is_empty(),
+            "unencrypted TCP must not carry a WebRTC answer"
+        );
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
     fn relay_response_msg(addr_b: SocketAddr) -> Vec<u8> {
         let mut rr = RelayResponse::new();
         rr.socket_addr = AddrMangle::encode(addr_b).into();
