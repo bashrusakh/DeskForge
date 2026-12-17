@@ -31,19 +31,26 @@ fi
 exec dbus-run-session -- bash -c '
 set -eu
 printf "export DBUS_SESSION_BUS_ADDRESS=%q DISPLAY=%q XDG_RUNTIME_DIR=%q XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1\n" "$DBUS_SESSION_BUS_ADDRESS" "$DISPLAY" "$XDG_RUNTIME_DIR" > /tmp/session.env
-Xvfb :99 -screen 0 1024x768x24 -ac +extension RANDR +extension GLX -nolisten tcp >/tmp/xvfb.log 2>&1 &
+# Keep the display alive across short-lived readiness probes.
+Xvfb :99 -noreset -screen 0 1024x768x24 -ac +extension RANDR +extension GLX -nolisten tcp >/tmp/xvfb.log 2>&1 &
 for i in $(seq 1 50); do
   if xdpyinfo >/dev/null 2>&1; then break; fi
   sleep .1
 done
-xdpyinfo >/dev/null
+if ! xdpyinfo >/dev/null; then
+  cat /tmp/xvfb.log >&2
+  exit 1
+fi
 openbox >/tmp/openbox.log 2>&1 &
 # Wait for the EWMH window manager before starting either desktop.
 for i in $(seq 1 50); do
   if wmctrl -m >/dev/null 2>&1; then break; fi
   sleep .1
 done
-wmctrl -m >/dev/null
+if ! wmctrl -m >/dev/null; then
+  cat /tmp/xvfb.log /tmp/openbox.log >&2
+  exit 1
+fi
 if [ "$TEST_ROLE" = target ]; then
   rustdesk --server >/tmp/rustdesk.log 2>&1 &
   exec python3 /e2e/desktop.py
