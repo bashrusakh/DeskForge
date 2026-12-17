@@ -2923,7 +2923,9 @@ mod tests {
         let path = temp_db_path("webrtc-ice-routing");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
         let (mut server, mut rx) = test_server(db).await;
-        let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
+        let (initiator_addr, mut initiator_receiver, _initiator_read) =
+            tcp_sink_pair(&server).await;
+        let mut initiator_sink = server.tcp_punch.lock().await.get(&initiator_addr).cloned();
         let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
         let session_key = TEST_WEBRTC_OFFER_FINGERPRINT;
         assert!(
@@ -2950,7 +2952,7 @@ mod tests {
             server
                 .handle_tcp(
                     &offerer_message.write_to_bytes().unwrap(),
-                    &mut None,
+                    &mut initiator_sink,
                     initiator_addr,
                     "",
                     true
@@ -2994,16 +2996,16 @@ mod tests {
                 .await,
             "TLS answerer signaling connection should remain open"
         );
-        match rx.recv().await.unwrap() {
-            Data::Msg(message, addr) => {
-                assert_eq!(addr, initiator_addr);
-                assert!(matches!(
-                    message.union.as_ref(),
-                    Some(rendezvous_message::Union::IceCandidate(_))
-                ));
-            }
-            other => panic!("expected ICE candidate to be routed to the offerer, got {other:?}"),
-        }
+        let routed = timeout(1_000, initiator_receiver.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let routed = RendezvousMessage::parse_from_bytes(&routed).unwrap();
+        assert!(matches!(
+            routed.union.as_ref(),
+            Some(rendezvous_message::Union::IceCandidate(_))
+        ));
 
         assert!(
             !server
@@ -3018,7 +3020,7 @@ mod tests {
             "WSS answerer signaling must match the registered peer connection, not just its IP"
         );
         assert!(
-            timeout(100, rx.recv()).await.is_err(),
+            timeout(100, initiator_receiver.next()).await.is_err(),
             "a candidate from another WSS connection must not be forwarded"
         );
 
@@ -3035,7 +3037,7 @@ mod tests {
             "unencrypted TCP must not be accepted as an answerer ICE channel"
         );
         assert!(
-            timeout(100, rx.recv()).await.is_err(),
+            timeout(100, initiator_receiver.next()).await.is_err(),
             "a candidate from an unbound transport must not be forwarded"
         );
 
