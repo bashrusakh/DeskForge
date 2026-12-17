@@ -760,7 +760,13 @@ def verify_server_commands(browser):
         fail_pending("Save failed")
         expect(relay_save).to_be_enabled()
         expect(relay_save).to_be_focused()
-        expect(page.locator(".el-message--error").filter(has_text="Operation failed")).to_be_visible()
+        relay_toasts = page.locator(".el-message--error")
+        expect(relay_toasts.filter(has_text="Operation failed")).to_be_visible()
+        page.wait_for_timeout(50)
+        require(relay_toasts.count() == 1,
+                f"relay save failure showed {relay_toasts.count()} error toasts instead of one")
+        require(relay_toasts.locator(".el-message__content").all_inner_texts() == ["Operation failed"],
+                "relay save failure did not show only the localized error toast")
         require(relay_servers == ["relay2.example:21117"], "failed relay save changed configured list")
 
         always = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Always use relay"))
@@ -834,6 +840,10 @@ def verify_server_commands(browser):
         fail_pending("Write failed")
         expect(dialog).to_be_visible()
         expect(dialog.get_by_role("textbox", name="IP")).to_be_focused()
+        expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
+        page.wait_for_timeout(50)
+        require(page.locator(".el-message--error").filter(has_text="Write failed").count() == 0,
+                "blocklist write failure leaked the raw server message into a toast")
         page.keyboard.press("Tab")
         require(dialog.evaluate("el => el.contains(document.activeElement) && document.activeElement !== document.body"),
                 "Tab escaped a dialog after failure")
@@ -860,6 +870,10 @@ def verify_server_commands(browser):
         fail_pending("Remove failed")
         expect(delete_dialog).to_be_visible()
         expect(delete_dialog.get_by_role("textbox", name="IP")).to_be_focused()
+        expect(page.locator(".el-message--error").filter(has_text="Operation failed").last).to_be_visible()
+        page.wait_for_timeout(50)
+        require(page.locator(".el-message--error").filter(has_text="Remove failed").count() == 0,
+                "blocklist delete failure leaked the raw server message into a toast")
         delete_dialog.get_by_role("button", name="Cancel").click()
         expect(delete_dialog).not_to_be_visible()
         expect(row_delete).to_be_focused()
@@ -867,6 +881,8 @@ def verify_server_commands(browser):
         refresh.focus()
         page.keyboard.press("Enter")
         expect(blocked.get_by_role("alert")).to_contain_text("Refresh failed")
+        require(page.locator(".el-message--error").filter(has_text="Read failed").count() == 0,
+                "blocklist refresh failure duplicated its inline alert with an interceptor toast")
         expect(blocked.locator(".command-ip-list li")).to_have_count(3)
         expect(clear).to_be_disabled()
         expect(refresh).to_be_focused()
@@ -928,6 +944,8 @@ def verify_usage_states(browser):
         usage = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Usage"))
         expect(usage.get_by_role("alert")).to_contain_text("Failed to load")
         expect(usage.get_by_text("Failed to load", exact=True)).to_have_count(1)
+        require(page.locator(".el-message--error").filter(has_text="Usage failed").count() == 0,
+                "usage load failure duplicated its inline alert with an interceptor toast")
         expect(usage.locator(".data-table")).to_have_count(0)
         state["fail"] = False
         usage.get_by_role("button", name="Refresh").click()
@@ -940,6 +958,8 @@ def verify_usage_states(browser):
         state["fail"] = True
         usage.get_by_role("button", name="Refresh").click()
         expect(usage.get_by_role("alert")).to_contain_text("Refresh failed; showing the last loaded list.")
+        require(page.locator(".el-message--error").filter(has_text="Usage failed").count() == 0,
+                "stale usage refresh duplicated its inline alert with an interceptor toast")
         expect(usage.locator(".data-table")).to_be_visible()
         expect(usage.get_by_text("Failed to load", exact=True)).to_have_count(0)
         state["available"] = False
@@ -982,6 +1002,57 @@ def verify_public_key_fallback(browser):
         expect(editor).to_contain_text("public-key")
         require(not pageerrors, f"pageerror during public-key loading states: {pageerrors}")
     print("PASS settings public key fallback hidden during load and retained on failed load", flush=True)
+
+
+def verify_command_error_feedback(browser):
+    expected = {"en": "Operation failed", "ru": "Операция не выполнена", "zh-CN": "操作失败"}
+    for lang, message in expected.items():
+        with browser.new_context(locale=lang, viewport={"width": 1280, "height": 900}) as context:
+            context.set_default_timeout(20000)
+
+            def commands_api(route):
+                payload = route.request.post_data_json
+                cmd = payload["cmd"]
+                if cmd == "rs":
+                    route.fulfill(json={"code": 101, "message": "Save failed"})
+                    return
+                values = {
+                    "h": "must-login\nalways-use-relay",
+                    "rsc": json.dumps({"servers": ["relay.example:21117"], "locked": False}),
+                    "aur": "ALWAYS_USE_RELAY: false",
+                    "ml": "MUST_LOGIN: false",
+                    "u": "192.0.2.10 1 2 3 4 5",
+                    "blocklist": "",
+                    "blacklist": "",
+                }
+                route.fulfill(json={"code": 0, "data": values[cmd]})
+
+            context.route("**/api/admin/**", mock_sidebar_api)
+            context.route("**/api/admin/rustdesk/sendCmd", commands_api)
+            context.route(re.compile(r"/api/admin/rustdesk/cmdList(?:\?.*)?$"),
+                          lambda route: route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}}))
+            context.add_init_script(
+                "localStorage.setItem('access_token', 'sidebar-test-token');"
+                f"localStorage.setItem('lang', {json.dumps(lang)})")
+            page = context.new_page()
+            pageerrors = []
+            page.on("pageerror", lambda error: pageerrors.append(str(error)))
+            page.goto(BASE + "/admin/#/admin/server/cmd", wait_until="domcontentloaded")
+            panel = page.locator(".command-policies .command-panel").filter(has=page.locator(".el-input__inner"))
+            expect(panel).to_have_count(1)
+            relay_input = panel.locator("input.el-input__inner")
+            expect(relay_input).to_have_value("relay.example:21117")
+            relay_input.fill("relay2.example:21117")
+            panel.locator("button.el-button--primary").click()
+            toasts = page.locator(".el-message--error")
+            expect(toasts.filter(has_text=message)).to_be_visible()
+            page.wait_for_timeout(50)
+            require(toasts.count() == 1,
+                    f"{lang}: relay save failure showed {toasts.count()} error toasts instead of one")
+            require(toasts.locator(".el-message__content").all_inner_texts() == [message],
+                    f"{lang}: relay save failure didn't show only the localized error toast")
+            require(not pageerrors, f"pageerror during {lang} command error feedback: {pageerrors}")
+    print("PASS relay save failure shows one localized error toast without raw duplicate (en, ru, zh-CN)", flush=True)
 
 
 def verify_app_dialog_consumer(browser):
@@ -1119,6 +1190,12 @@ def verify_server_ui_contrast(browser):
                     route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
                 elif path == "rustdesk/sendCmd":
                     cmd = route.request.post_data_json["cmd"]
+                    if cmd == "rs":
+                        if theme == "dark":
+                            route.fulfill(status=500, json={"code": 500, "message": "Save failed"})
+                        else:
+                            route.fulfill(json={"code": 101, "message": "Save failed"})
+                        return
                     values = {
                         "h": "must-login\nalways-use-relay",
                         "rsc": '{"servers":["relay.example:21117"],"locked":false}',
@@ -1157,6 +1234,25 @@ def verify_server_ui_contrast(browser):
             row_danger = blocked.get_by_role("button", name="Delete: 192.0.2.10", exact=True)
             for label, locator in (("solid delete", solid), ("clear list", plain), ("row delete", row_danger)):
                 measured[label] = check_contrast_states(page, locator, f"{theme} {label}")
+            relay_panel = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Relay servers"))
+            relay_panel.get_by_role("textbox", name="Relay servers").fill("relay2.example:21117")
+            relay_panel.get_by_role("button", name="Save", exact=True).click()
+            error_toasts = page.locator(".el-message--error")
+            expect(error_toasts.filter(has_text="Operation failed")).to_be_visible()
+            page.wait_for_timeout(50)
+            require(error_toasts.count() == 1,
+                    f"{theme}: relay save failure showed duplicate or missing error toasts")
+            require(error_toasts.locator(".el-message__content").all_inner_texts() == ["Operation failed"],
+                    f"{theme}: relay save failure toast did not show the localized message")
+            measured["error toast"] = require_contrast(
+                contrast(error_toasts.locator(".el-message__content")), f"{theme} error toast")
+            error_icon = error_toasts.locator(".el-message-icon--error")
+            expect(error_icon).to_be_visible()
+            icon_measurement = contrast(error_icon)
+            require(icon_measurement["ratio"] >= 3.0,
+                    f"{theme} error toast icon contrast {icon_measurement['ratio']:.2f}:1 "
+                    f"({icon_measurement['fg']} on {icon_measurement['bg']})")
+            measured["error toast icon"] = icon_measurement["ratio"]
             page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
             tag = page.locator(".product-settings .el-tag--warning")
             expect(tag).to_be_visible()
@@ -1223,6 +1319,7 @@ def main():
         verify_public_key_fallback(browser)
         verify_server_commands(browser)
         verify_usage_states(browser)
+        verify_command_error_feedback(browser)
         verify_app_dialog_consumer(browser)
         verify_server_ui_contrast(browser)
 

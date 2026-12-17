@@ -185,7 +185,7 @@
   const capabilityType = status => status === 'CommandAvailable' ? 'success' :
     status === 'DashboardLoading' ? 'info' : 'warning'
   const probe = async (target, status) => {
-    const res = await sendCmd({ cmd: 'h', target }).catch(() => false)
+    const res = await sendCmd({ cmd: 'h', target }, { skipErrorMessage: true }).catch(() => false)
     const available = res?.code === 0 && typeof res.data === 'string' && res.data.trim().length > 0
     status.value = available ? 'CommandAvailable' :
       res?.code === 0 ? 'CommandHelpMissing' : 'CommandProbeFailed'
@@ -235,7 +235,7 @@
     listRes.loading = true
     listRes.error = false
     try {
-      const res = await list(listQuery).catch(() => false)
+      const res = await list(listQuery, { skipErrorMessage: true }).catch(() => false)
       if (!Array.isArray(res?.data?.list)) {
         listRes.error = true
         listRes.list = []
@@ -367,7 +367,7 @@
       customCmd.res = ''
       commandError.value = false
       commandCompleted.value = false
-      const res = await sendCmd(payload).catch(() => false)
+      const res = await sendCmd(payload, { skipErrorMessage: true }).catch(() => false)
       if (res?.code === 0) {
         customCmd.res = typeof res.data === 'string' ? res.data : ''
         commandCompleted.value = true

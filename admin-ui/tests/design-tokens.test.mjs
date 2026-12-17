@@ -103,6 +103,20 @@ test('light and dark tokens override Element Plus surfaces, inputs and tables', 
   assert.match(style, /el-table-fixed-column--right[^{]*\{[^}]*background-color:\s*var\(--color-table-header-bg\)/)
 })
 
+test('error message toasts use the theme danger and surface tokens', () => {
+  const style = src('styles/style.scss')
+  const toast = rule(style, '.el-message.el-message--error')
+  assert.match(toast, /--el-message-bg-color:\s*var\(--color-surface\)/)
+  assert.match(toast, /--el-message-border-color:\s*var\(--color-danger\)/)
+  assert.match(toast, /--el-message-text-color:\s*var\(--color-danger\)/)
+  const root = block(style, ':root')
+  const dark = block(style, 'html[data-theme="dark"],')
+  assert.match(root, /--color-danger:\s*#dc2626/)
+  assert.match(root, /--color-surface:\s*#ffffff/)
+  assert.match(dark, /--color-danger:\s*#f87171/)
+  assert.match(dark, /--color-surface:\s*#111a2c/)
+})
+
 test('prose labels use UI type while code, IDs and IPs keep mono', () => {
   for (const [path, selector] of [
     ['components/ui/PageHeader.vue', '.page-header__eyebrow'],

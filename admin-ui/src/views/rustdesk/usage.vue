@@ -70,7 +70,7 @@
     loading.value = true
     failed.value = false
     try {
-      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }).catch(_ => false)
+      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch(_ => false)
       if (current !== generation || !props.canSend) return
       if (res?.code === 0 && typeof res.data === 'string') {
         form.list = parseUsage(res.data)

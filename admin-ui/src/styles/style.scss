@@ -212,6 +212,12 @@ body {
   background-color: transparent;
 }
 
+.el-message.el-message--error {
+  --el-message-bg-color: var(--color-surface);
+  --el-message-border-color: var(--color-danger);
+  --el-message-text-color: var(--color-danger);
+}
+
 .el-table {
   color: var(--color-text);
   background: var(--color-surface);

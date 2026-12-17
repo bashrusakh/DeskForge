@@ -48,7 +48,7 @@
   const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null
   let generation = 0
   const readConfigured = async () => {
-    const res = await sendCmd({ cmd: 'rsc', target: ID_TARGET }).catch(() => false)
+    const res = await sendCmd({ cmd: 'rsc', target: ID_TARGET }, { skipErrorMessage: true }).catch(() => false)
     if (res?.code !== 0 || typeof res.data !== 'string') return null
     try {
       const cfg = JSON.parse(res.data)
@@ -95,7 +95,7 @@
     saving.value = true
     if (initiatedWithFocus) nextTick(() => { if (saving.value) keepFocusIn(panel()) })
     try {
-      const res = await sendCmd({ ...form, option }).catch(() => false)
+      const res = await sendCmd({ ...form, option }, { skipErrorMessage: true }).catch(() => false)
       if (res?.code !== 0) {
         ElMessage.error(T('OperationFailed'))
         return

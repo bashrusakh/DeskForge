@@ -195,6 +195,22 @@ test('async command and settings actions keep focus inside their scope', () => {
   assert.match(control, /const refreshList = async \(event\) =>/)
 })
 
+test('command views suppress the shared interceptor toast when they own error feedback', () => {
+  for (const [file, calls] of [['relay_servers', 2], ['blocklist', 2], ['blacklist', 2], ['usage', 1]]) {
+    const text = src('views/rustdesk/' + file + '.vue')
+    assert.equal(count(text, /skipErrorMessage: true/g), calls, file)
+  }
+  const toggle = src('views/rustdesk/RuntimeToggle.vue')
+  assert.match(toggle, /createRuntimeToggle\(state, payload => sendCmd\(payload, \{ skipErrorMessage: true \}\)/)
+  const control = src('views/rustdesk/control.vue')
+  assert.match(control, /sendCmd\(\{ cmd: 'h', target \}, \{ skipErrorMessage: true \}\)/)
+  assert.match(control, /sendCmd\(payload, \{ skipErrorMessage: true \}\)/)
+  assert.match(control, /list\(listQuery, \{ skipErrorMessage: true \}\)/)
+  const api = src('api/rustdesk.js')
+  assert.match(api, /export function sendCmd \(data, options = \{\}\) \{\s*return request\(\{\s*\.\.\.options,\s*url: '\/rustdesk\/sendCmd'/)
+  assert.match(api, /export function list \(params, options = \{\}\) \{\s*return request\(\{\s*\.\.\.options,\s*url: '\/rustdesk\/cmdList'/)
+})
+
 test('AppDialog keeps keyboard focus inside while busy or closing', () => {
   const dialog = src('components/ui/AppDialog.vue')
   assert.match(dialog, /@focusout="onDialogFocusOut"/)

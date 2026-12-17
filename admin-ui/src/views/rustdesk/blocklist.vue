@@ -82,7 +82,7 @@
     loading.value = true
     failed.value = false
     try {
-      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }).catch(_ => false)
+      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch(_ => false)
       if (current !== generation || !props.canSend) return
       if (res?.code === 0 && typeof res.data === 'string') {
         form.list = res.data.split(/\r?\n/).filter(i => i)
@@ -122,7 +122,7 @@
     busy.value = true
     const current = generation
     try {
-      const res = await sendCmd({ cmd, option, target: RELAY_TARGET }).catch(() => false)
+      const res = await sendCmd({ cmd, option, target: RELAY_TARGET }, { skipErrorMessage: true }).catch(() => false)
       if (res?.code === 0) {
         form.form_visible = false
         form.form_input = ''

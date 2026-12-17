@@ -43,7 +43,7 @@
     name: { type: String, required: true },
   })
   const state = reactive(runtimeToggleState())
-  const controller = createRuntimeToggle(state, sendCmd, props.command, props.name, ID_TARGET)
+  const controller = createRuntimeToggle(state, payload => sendCmd(payload, { skipErrorMessage: true }), props.command, props.name, ID_TARGET)
   const refreshButton = ref(null)
   const saveButton = ref(null)
   const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null

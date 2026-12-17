@@ -1,7 +1,8 @@
 import request from '@/utils/request'
 
-export function list (params) {
+export function list (params, options = {}) {
   return request({
+    ...options,
     url: '/rustdesk/cmdList',
     params,
   })
@@ -31,8 +32,9 @@ export function remove (data) {
   })
 }
 
-export function sendCmd (data) {
+export function sendCmd (data, options = {}) {
   return request({
+    ...options,
     url: '/rustdesk/sendCmd',
     method: 'post',
     data,
