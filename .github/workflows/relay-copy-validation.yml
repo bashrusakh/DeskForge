@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 env:
-  # Preliminary comparison: actual merge base, not newer unrelated main tree.
-  BASE: a84713228eaefa9d973b4610ab83d2a46954de5d
-  HEAD: b934d315785d73019a537e1c68aea1d2cc1dc002
+  # Both revisions include the merged normal-EOF fix (#492).
+  BASE: a10d7d07741a4e412539b9153091183c47ab65b4
+  HEAD: 78de533ffb7700b9db1b5eb7016d43d3fa4c3554
 jobs:
   compare:
     runs-on: ubuntu-26.04
