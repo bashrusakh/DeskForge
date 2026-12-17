@@ -618,7 +618,7 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
-                    self.handle_hole_sent(phs, addr, Some(socket)).await?;
+                    self.handle_hole_sent(phs, addr, Some(socket), false).await?;
                 }
                 Some(rendezvous_message::Union::IceCandidate(ice)) => {
                     if !ice.id.is_empty() {
@@ -749,7 +749,7 @@ impl RendezvousServer {
                         keep_webrtc_signaling = rr.refuse_reason.is_empty()
                             && (ws || Self::sink_is_encrypted(sink).await)
                             && self
-                                .note_webrtc_answer(&id, addr_b, addr.ip())
+                                .note_webrtc_answer(&id, addr_b, addr, ws)
                                 .await;
                         if !keep_webrtc_signaling {
                             rr.webrtc_sdp_answer.clear();
@@ -779,14 +779,14 @@ impl RendezvousServer {
                     if !ws && !Self::sink_is_encrypted(sink).await {
                         phs.webrtc_sdp_answer.clear();
                     }
-                    allow_err!(self.handle_hole_sent(phs, addr, None).await);
+                    allow_err!(self.handle_hole_sent(phs, addr, None, ws).await);
                 }
                 Some(rendezvous_message::Union::IceCandidate(ice)) => {
                     if !ws && !Self::sink_is_encrypted(sink).await {
                         return false;
                     }
                     return match if ice.id.is_empty() {
-                        self.handle_ice_candidate_from_answerer(ice, addr).await
+                        self.handle_ice_candidate_from_answerer(ice, addr, ws).await
                     } else {
                         self.handle_ice_candidate_from_offerer(ice, addr).await
                     } {
@@ -957,9 +957,11 @@ impl RendezvousServer {
         &self,
         peer_id: &str,
         initiator_addr: SocketAddr,
-        answerer_ip: IpAddr,
+        answerer_addr: SocketAddr,
+        ws: bool,
     ) -> bool {
         let initiator_addr = try_into_v4(initiator_addr);
+        let answerer_addr = try_into_v4(answerer_addr);
         let now = Instant::now();
         let mut routes = self.webrtc_routes.lock().await;
         let Some(route) = routes.values_mut().find(|route| {
@@ -969,7 +971,18 @@ impl RendezvousServer {
         }) else {
             return false;
         };
-        route.answerer_ip = Some(answerer_ip);
+        // A WSS answer must come from the exact registered peer connection.
+        // Native TCP/UDP answer paths use a separate socket, so bind those to
+        // the registered peer IP and retain the observed answerer IP for ICE.
+        let participant_matches = if ws {
+            answerer_addr == route.peer_addr
+        } else {
+            answerer_addr.ip() == route.peer_addr.ip()
+        };
+        if !participant_matches {
+            return false;
+        }
+        route.answerer_ip = Some(answerer_addr.ip());
         true
     }
 
@@ -978,6 +991,7 @@ impl RendezvousServer {
         ice: &IceCandidate,
         source_addr: SocketAddr,
         from_offerer: bool,
+        ws: bool,
     ) -> Option<WebRtcRoute> {
         if ice.session_key.is_empty()
             || ice.candidate.is_empty()
@@ -1007,8 +1021,12 @@ impl RendezvousServer {
             if !ice.id.is_empty()
                 || ice.socket_addr.is_empty()
                 || try_into_v4(AddrMangle::decode(&ice.socket_addr)) != route.initiator_addr
-                || (source_addr.ip() != route.peer_addr.ip()
-                    && route.answerer_ip != Some(source_addr.ip()))
+                || !(if ws {
+                    source_addr == route.peer_addr
+                } else {
+                    source_addr.ip() == route.peer_addr.ip()
+                        || route.answerer_ip == Some(source_addr.ip())
+                })
                 || route.answerer_candidates >= MAX_WEBRTC_CANDIDATES_PER_DIRECTION
             {
                 return None;
@@ -1024,7 +1042,7 @@ impl RendezvousServer {
         source_addr: SocketAddr,
     ) -> ResultType<bool> {
         let Some(route) = self
-            .authorize_webrtc_candidate(&ice, source_addr, true)
+            .authorize_webrtc_candidate(&ice, source_addr, true, false)
             .await
         else {
             return Ok(false);
@@ -1049,9 +1067,10 @@ impl RendezvousServer {
         &self,
         ice: IceCandidate,
         source_addr: SocketAddr,
+        ws: bool,
     ) -> ResultType<bool> {
         let Some(route) = self
-            .authorize_webrtc_candidate(&ice, source_addr, false)
+            .authorize_webrtc_candidate(&ice, source_addr, false, ws)
             .await
         else {
             return Ok(false);
@@ -1386,6 +1405,7 @@ impl RendezvousServer {
         phs: PunchHoleSent,
         addr: SocketAddr,
         socket: Option<&'a mut FramedSocket>,
+        ws: bool,
     ) -> ResultType<()> {
         // punch hole sent from B, tell A that B is ready to be connected
         let addr_a = AddrMangle::decode(&phs.socket_addr);
@@ -1406,7 +1426,7 @@ impl RendezvousServer {
                 p.pk = pk;
                 p.webrtc_sdp_answer = if webrtc_sdp_answer.is_empty()
                     || self
-                        .note_webrtc_answer(&peer_id, addr_a, addr.ip())
+                        .note_webrtc_answer(&peer_id, addr_a, addr, ws)
                         .await
                 {
                     webrtc_sdp_answer
@@ -2730,7 +2750,7 @@ mod tests {
 
         assert!(
             server
-                .note_webrtc_answer("123456789", initiator_addr, peer_addr.ip())
+                .note_webrtc_answer("123456789", initiator_addr, peer_addr, false)
                 .await
         );
         let answerer_ice = IceCandidate {
@@ -3670,7 +3690,7 @@ mod tests {
             webrtc_sdp_answer: answer.clone(),
             ..Default::default()
         };
-        server.handle_hole_sent(phs, peer_addr, None).await.unwrap();
+        server.handle_hole_sent(phs, peer_addr, None, false).await.unwrap();
 
         let bytes = timeout(1000, receiver.next())
             .await
@@ -3693,7 +3713,7 @@ mod tests {
         };
         assert!(
             server
-                .handle_ice_candidate_from_answerer(candidate, "203.0.113.20:40000".parse().unwrap())
+                .handle_ice_candidate_from_answerer(candidate, "203.0.113.20:40000".parse().unwrap(), false)
                 .await
                 .unwrap()
         );
@@ -3767,7 +3787,7 @@ mod tests {
         };
         assert!(
             server
-                .handle_ice_candidate_from_answerer(candidate, "203.0.113.20:40001".parse().unwrap())
+                .handle_ice_candidate_from_answerer(candidate, "203.0.113.20:40001".parse().unwrap(), false)
                 .await
                 .unwrap()
         );
