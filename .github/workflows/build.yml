@@ -369,10 +369,6 @@ jobs:
             web-client-ui/package-lock.json
             api/resources/web/js/package-lock.json
       - run: npm ci
-      - name: Inspect protobuf references after consolidation
-        working-directory: .
-        run: |
-          git grep -n -E 'utils/webclient/(message|rendezvous)|@bufbuild/protobuf|ts_proto[.]py|protobuf-compat[.]test[.]mjs|both (TypeScript|generated) (trees|copies)' -- ':!**/package-lock.json' ':!**/yarn.lock' ':!**/message.ts' ':!**/rendezvous.ts' || test "$?" -eq 1
       - name: Check protobuf generation drift
         working-directory: api/resources/web/js
         run: |
