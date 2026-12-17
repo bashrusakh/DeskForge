@@ -224,6 +224,8 @@ def check_contextual_help(page, editor, translate, label, revision, output, repo
     hint.hover()
     verify_open()
     popup.hover()
+    # Remain visible beyond the configured 150 ms leave delay.
+    page.wait_for_timeout(300)
     expect(popup).to_be_visible()
     capture(page, label + "-config-help", revision, output, report)
     # The tooltip must close on Escape without consuming the event globally.
