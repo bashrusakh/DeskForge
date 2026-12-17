@@ -3520,7 +3520,7 @@ mod tests {
         sender: SocketAddr,
     ) -> PunchHoleResponse {
         match request {
-            Request::Hole(phs) => server.handle_hole_sent(phs, sender, Some(socket)).await,
+            Request::Hole(phs) => server.handle_hole_sent(phs, sender, Some(socket), false).await,
             Request::Local(la) => server.handle_local_addr(la, sender, Some(socket)).await,
         }
         .unwrap();
