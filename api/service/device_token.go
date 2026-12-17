@@ -1,0 +1,268 @@
+package service
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"rustdesk-server/api/model"
+)
+
+// DeviceTokenService owns device API credentials: creation (the only time the
+// plaintext secret exists), hash-only authentication, revocation and the
+// administrator list. It never logs or returns a stored hash.
+type DeviceTokenService struct{}
+
+// Device token error classes. Their texts never contain a secret or hash.
+var (
+	// ErrDeviceTokenInvalid rejects an unknown or malformed secret.
+	ErrDeviceTokenInvalid = errors.New("device token: invalid")
+	// ErrDeviceTokenRevoked rejects a revoked token.
+	ErrDeviceTokenRevoked = errors.New("device token: revoked")
+	// ErrDeviceTokenExpired rejects a token whose expiry passed.
+	ErrDeviceTokenExpired = errors.New("device token: expired")
+	// ErrDeviceTokenNameInvalid rejects an empty or overlong name.
+	ErrDeviceTokenNameInvalid = errors.New("device token: invalid name")
+	// ErrDeviceTokenScopeInvalid rejects an empty or unknown scope set.
+	ErrDeviceTokenScopeInvalid = errors.New("device token: invalid scopes")
+	// ErrDeviceTokenExpiryInvalid rejects a negative expiry.
+	ErrDeviceTokenExpiryInvalid = errors.New("device token: invalid expiry")
+	// ErrDeviceTokenNotFound rejects a revocation of an unknown row.
+	ErrDeviceTokenNotFound = errors.New("device token: not found")
+)
+
+// DeviceTokenLastUsedThrottle bounds how often authentication writes
+// LastUsedAt: at most once per interval per token.
+const DeviceTokenLastUsedThrottle = 5 * time.Minute
+
+// deviceTokenNow is the clock seam for expiry and LastUsedAt tests.
+var deviceTokenNow = time.Now
+
+// DeviceTokenContextKey is the gin context key of the authenticated token.
+const DeviceTokenContextKey = "deviceToken"
+
+// CurDeviceToken returns the token set by the device-token middleware.
+func (ds *DeviceTokenService) CurDeviceToken(c *gin.Context) *model.DeviceApiToken {
+	value, _ := c.Get(DeviceTokenContextKey)
+	token, ok := value.(*model.DeviceApiToken)
+	if !ok {
+		return nil
+	}
+	return token
+}
+
+// HashDeviceTokenSecret returns the stored SHA-256 hex digest of a secret.
+func HashDeviceTokenSecret(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}
+
+// newDeviceTokenSecret generates a fresh secret and its stored hash. The
+// secret is 32 random bytes in unpadded base64url behind the public prefix.
+func newDeviceTokenSecret() (secret, hash string, err error) {
+	raw := make([]byte, model.DeviceTokenSecretBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	secret = model.DeviceTokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
+	return secret, HashDeviceTokenSecret(secret), nil
+}
+
+// Create stores one device API token and records a device_token_create audit
+// entry in the same transaction. The plaintext secret is returned exactly once
+// and is never stored; only its hash is persisted.
+func (ds *DeviceTokenService) Create(name string, scopes []string, expiresAt int64, operator *model.User) (*model.DeviceApiToken, string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > model.DeviceTokenNameMaxBytes {
+		return nil, "", ErrDeviceTokenNameInvalid
+	}
+	canonicalScopes, ok := model.CanonicalDeviceTokenScopes(scopes)
+	if !ok {
+		return nil, "", ErrDeviceTokenScopeInvalid
+	}
+	if expiresAt < 0 {
+		return nil, "", ErrDeviceTokenExpiryInvalid
+	}
+	secret, hash, err := newDeviceTokenSecret()
+	if err != nil {
+		return nil, "", err
+	}
+	token := &model.DeviceApiToken{
+		Name:      name,
+		TokenHash: hash,
+		Scopes:    canonicalScopes,
+		ExpiresAt: expiresAt,
+	}
+	if operator != nil {
+		token.CreatedByUserId = operator.Id
+	}
+	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		if err := tx.Create(token).Error; err != nil {
+			return err
+		}
+		entry := ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionDeviceTokenCreate,
+			ObjectId: strconv.FormatUint(uint64(token.Id), 10),
+			Result:   model.ServerAuditResultSuccess,
+		}
+		entry.Context.Count("scopes", int64(len(model.ParseDeviceTokenScopes(canonicalScopes))))
+		if expiresAt > 0 {
+			entry.Context.State("expiry", "set")
+		} else {
+			entry.Context.State("expiry", "none")
+		}
+		return recordServerAudit(tx, entry)
+	})
+	if outcome.txErr == nil {
+		return token, secret, nil
+	}
+	if outcome.closureRan && !outcome.commitUnconfirmed() && deviceTokenMutationRejected(outcome.closureErr) {
+		return nil, "", outcome.closureErr
+	}
+	recordServerAuditBestEffort(serverAuditFailedEntry(
+		ServerAuditEntry{Operator: operator, Action: model.ServerAuditActionDeviceTokenCreate},
+		outcome, serverAuditFailureReason(outcome.closureErr), false,
+	))
+	return nil, "", outcome.txErr
+}
+
+// Authenticate resolves a plaintext secret by its hash and returns the token
+// with its scope list. A missing, malformed, revoked or expired token is a
+// typed error; a database failure is returned as-is. User session tokens never
+// match because only the device token table is read.
+//
+// LastUsedAt is refreshed at most once per DeviceTokenLastUsedThrottle; the
+// conditional update makes that true across concurrent requests. A failed
+// bookkeeping update does not fail authentication.
+func (ds *DeviceTokenService) Authenticate(secret string) (*model.DeviceApiToken, []string, error) {
+	if secret == "" || !strings.HasPrefix(secret, model.DeviceTokenPrefix) {
+		return nil, nil, ErrDeviceTokenInvalid
+	}
+	token := &model.DeviceApiToken{}
+	// Find, not First: an unknown token is an expected answer, and First's
+	// ErrRecordNotFound would make the default GORM logger print the query
+	// with the presented hash. Find returns no error for an empty result.
+	if err := DB.Where("token_hash = ?", HashDeviceTokenSecret(secret)).Limit(1).Find(token).Error; err != nil {
+		return nil, nil, err
+	}
+	if token.Id == 0 {
+		return nil, nil, ErrDeviceTokenInvalid
+	}
+	now := deviceTokenNow()
+	if token.RevokedAt != 0 {
+		return nil, nil, ErrDeviceTokenRevoked
+	}
+	if token.ExpiresAt > 0 && token.ExpiresAt <= now.Unix() {
+		return nil, nil, ErrDeviceTokenExpired
+	}
+	ds.touchLastUsed(token, now)
+	return token, model.ParseDeviceTokenScopes(token.Scopes), nil
+}
+
+// touchLastUsed writes LastUsedAt only when the stored value is older than the
+// throttle. UpdateColumn skips the UpdatedAt timestamp: usage is bookkeeping,
+// not a token mutation.
+func (ds *DeviceTokenService) touchLastUsed(token *model.DeviceApiToken, now time.Time) {
+	threshold := now.Add(-DeviceTokenLastUsedThrottle).Unix()
+	res := DB.Model(&model.DeviceApiToken{}).
+		Where("id = ? AND (last_used_at = 0 OR last_used_at <= ?)", token.Id, threshold).
+		UpdateColumn("last_used_at", now.Unix())
+	if res.Error == nil && res.RowsAffected > 0 {
+		token.LastUsedAt = now.Unix()
+	}
+}
+
+// Revoke marks one token revoked and records a device_token_revoke audit entry
+// in the same transaction. Revoking an already revoked token is an idempotent
+// success without a second audit entry.
+func (ds *DeviceTokenService) Revoke(id uint, operator *model.User) error {
+	if id == 0 {
+		return ErrDeviceTokenNotFound
+	}
+	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		var token model.DeviceApiToken
+		if err := tx.Where("id = ?", id).First(&token).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrDeviceTokenNotFound
+			}
+			return err
+		}
+		if token.RevokedAt != 0 {
+			return nil
+		}
+		if err := tx.Model(&token).Update("revoked_at", deviceTokenNow().Unix()).Error; err != nil {
+			return err
+		}
+		entry := ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionDeviceTokenRevoke,
+			ObjectId: strconv.FormatUint(uint64(token.Id), 10),
+			Result:   model.ServerAuditResultSuccess,
+		}
+		return recordServerAudit(tx, entry)
+	})
+	if outcome.txErr == nil {
+		return nil
+	}
+	if outcome.closureRan && !outcome.commitUnconfirmed() && deviceTokenMutationRejected(outcome.closureErr) {
+		return outcome.closureErr
+	}
+	recordServerAuditBestEffort(serverAuditFailedEntry(
+		ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionDeviceTokenRevoke,
+			ObjectId: strconv.FormatUint(uint64(id), 10),
+		},
+		outcome, serverAuditFailureReason(outcome.closureErr), false,
+	))
+	return outcome.txErr
+}
+
+// deviceTokenListDefaultPageSize matches the shared pagination default.
+const deviceTokenListDefaultPageSize uint = 10
+
+// deviceTokenListMaxPageSize caps an administrator list request.
+const deviceTokenListMaxPageSize uint = 100
+
+// List returns one page of tokens, newest first. The page echoes the effective
+// values after the same default and cap the query applies.
+func (ds *DeviceTokenService) List(page, pageSize uint) (*model.DeviceApiTokenList, error) {
+	res := &model.DeviceApiTokenList{DeviceApiTokens: []model.DeviceApiToken{}}
+	if page == 0 {
+		page = 1
+	}
+	if pageSize == 0 {
+		pageSize = deviceTokenListDefaultPageSize
+	}
+	if pageSize > deviceTokenListMaxPageSize {
+		pageSize = deviceTokenListMaxPageSize
+	}
+	res.Page = int64(page)
+	res.PageSize = int64(pageSize)
+	tx := DB.Model(&model.DeviceApiToken{})
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Order("id desc").Scopes(Paginate(page, pageSize)).Find(&res.DeviceApiTokens).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// deviceTokenMutationRejected reports whether err is a request rejection
+// decided before any row was written. Such a request has no mutation to audit.
+func deviceTokenMutationRejected(err error) bool {
+	return errors.Is(err, ErrDeviceTokenNotFound) ||
+		errors.Is(err, ErrDeviceTokenNameInvalid) ||
+		errors.Is(err, ErrDeviceTokenScopeInvalid) ||
+		errors.Is(err, ErrDeviceTokenExpiryInvalid)
+}

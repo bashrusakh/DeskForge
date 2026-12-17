@@ -29,6 +29,10 @@ const (
 	ServerAuditActionUserGroupRuleDelete    = "user_group_rule_delete"
 	ServerAuditActionDeviceGroupGrantCreate = "device_group_grant_create"
 	ServerAuditActionDeviceGroupGrantDelete = "device_group_grant_delete"
+	// Device API token administration. The entry names the token row; the
+	// secret and its hash are never part of an audit row.
+	ServerAuditActionDeviceTokenCreate = "device_token_create"
+	ServerAuditActionDeviceTokenRevoke = "device_token_revoke"
 )
 
 // ServerAudit records what a trusted server process actually did: the real

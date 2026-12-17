@@ -31,6 +31,7 @@ func Init(g *gin.Engine) {
 	AddressBookCollectionBind(adg)
 	AddressBookCollectionRuleBind(adg)
 	UserTokenBind(adg)
+	DeviceTokenBind(adg)
 
 	ShareRecordBind(adg)
 	MyBind(adg)
@@ -280,6 +281,17 @@ func UserTokenBind(rg *gin.RouterGroup) {
 	aR.GET("/list", cont.List)
 	aR.POST("/delete", cont.Delete)
 	aR.POST("/batchDelete", cont.BatchDelete)
+}
+
+// DeviceTokenBind exposes device API token administration. The tokens are the
+// separate credential of the device management endpoints, so managing them is
+// administrator-only and separate from user sessions.
+func DeviceTokenBind(rg *gin.RouterGroup) {
+	aR := rg.Group("/device_token").Use(middleware.AdminPrivilege())
+	cont := &admin.DeviceToken{}
+	aR.GET("/list", cont.List)
+	aR.POST("/create", cont.Create)
+	aR.POST("/revoke", cont.Revoke)
 }
 func ConfigBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/config")

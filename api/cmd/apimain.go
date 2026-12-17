@@ -26,6 +26,12 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 304 adds DeviceApiToken, the separate credential for the stock device
+// deployment/assignment endpoints. It is a new table only with no data
+// transform: the row stores a SHA-256 hash and the scope list, never the
+// secret. Administration lives under /api/admin/device_token; the device
+// endpoints themselves are a later package. The 303 migration below is not
+// rerun by it.
 // 303 adds Peer.Note, the administrator-owned free-form device note. It is a
 // column addition only with no data transform: AutoMigrate adds it with its
 // empty default, so existing rows keep their data and the 295 projection gate
@@ -125,7 +131,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 303
+	DatabaseVersion                         = 304
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
@@ -878,6 +884,7 @@ func Migrate(version uint) error {
 			&model.DataMigration{},
 			&model.User{},
 			&model.UserToken{},
+			&model.DeviceApiToken{},
 			&model.MFAChallenge{},
 			&model.Tag{},
 			&model.AddressBook{},

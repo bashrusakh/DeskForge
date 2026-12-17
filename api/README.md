@@ -433,6 +433,29 @@ deletion itself is not audited. Treat the table as tamper-evident only where
 the database itself enforces that, not by policy of this API.
 
 
+## Device API tokens
+
+Device management endpoints use a device API token: a credential separate from
+a user session (`api-token`/JWT). Administration is under
+`/api/admin/device_token` and is administrator-only:
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /list` | page of token metadata (`name`, canonical `scopes`, creator, expiry, revocation and last use); never the secret or hash |
+| `POST /create` | `{name, scopes, expires_at?}`; returns the row plus the plaintext `secret` exactly once |
+| `POST /revoke` | `{id}`; marks the token revoked (an already revoked token is an idempotent success) |
+
+A secret is `dfd_` followed by 32 random bytes in unpadded base64url. Only its
+SHA-256 hex hash is stored: the plaintext is returned once and is never
+persisted, logged or listed. Scopes are canonical comma-separated sorted
+values: `devices:read` and `devices:write`. The device-token middleware accepts
+exactly `Authorization: Bearer <secret>`; it never accepts a user session
+token, and the user-session middlewares never accept a device token. Unknown,
+revoked or expired tokens are rejected, and a token without the required scope
+is denied. `last_used_at` is refreshed at most once per five minutes. Create
+and revoke write `device_token_create` / `device_token_revoke` server-observed
+audit entries; the secret and hash are never part of an audit row.
+
 ## Device presence and catalog
 
 Presence has one contract, derived from the HBBS registration snapshot and
@@ -700,6 +723,8 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 304 adds the `device_api_tokens` table for the separate device API credential (`devices:read`/`devices:write` scopes; only the SHA-256 hash of a `dfd_` secret is stored, never the secret); it is a table addition only with no data transform. The 303 migration below is not rerun by it.
 
 Schema 303 adds `peers.note`, the administrator-owned free-form device note; it is a column addition only with no data transform, and the 295 projection below is not rerun by it.
 

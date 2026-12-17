@@ -27,6 +27,7 @@ type Service struct {
 	*CustomBuildService
 	*CustomPresetService
 	*GithubBuildConfigService
+	*DeviceTokenService
 }
 
 var Config *config.Config
