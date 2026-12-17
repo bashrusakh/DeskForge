@@ -84,15 +84,15 @@ test('session events update the store but frames never do', () => {
   assert.equal(store.remoteWidth, 1280)
   assert.equal(store.cursorEmbedded, true)
 
-  sink.emit({ name: 'cursor_id', payload: { id: 7 } })
+  sink.emit({ name: 'cursor_id', payload: { id: '7' } })
   sink.emit({ name: 'cursor_position', payload: { x: 10, y: 20 } })
-  assert.deepEqual({ ...store.cursor }, { id: 7, x: 10, y: 20, version: 0 })
+  assert.deepEqual({ ...store.cursor }, { id: '7', x: 10, y: 20, version: 0 })
   assert.equal(store.cursorPositionKnown, true)
 
-  const cursorData = { id: 9, hotx: 1, hoty: 2, width: 2, height: 2, colors: new Uint8Array(16) }
+  const cursorData = { id: '18446744073709551615', hotx: 1, hoty: 2, width: 2, height: 2, colors: new Uint8Array(16) }
   sink.emit({ name: 'cursor_data', payload: cursorData })
   assert.equal(cursors.length, 1)
-  assert.equal(store.cursor.id, 9)
+  assert.equal(store.cursor.id, '18446744073709551615')
   assert.equal(store.cursor.version, 1)
   assert.equal(JSON.stringify(store.$state).includes('colors'), false)
 
@@ -177,18 +177,22 @@ test('cursor bitmaps are cleared on connect and close', () => {
       this.height = height
     }
   }
-  const bitmap = { id: 7, hotx: 0, hoty: 0, width: 1, height: 1, colors: new Uint8Array(4) }
+  const bitmap = { id: '18446744073709551615', hotx: 0, hoty: 0, width: 1, height: 1, colors: new Uint8Array(4) }
   try {
     clearCursors()
     putCursor(bitmap)
-    assert.ok(getCursor(7))
+    assert.ok(getCursor(bitmap.id))
+    const neighbor = { ...bitmap, id: '18446744073709551614' }
+    putCursor(neighbor)
+    assert.equal(getCursor(bitmap.id).id, bitmap.id)
+    assert.equal(getCursor(neighbor.id).id, neighbor.id)
     store.beginConnect('123456')
-    assert.equal(getCursor(7), undefined)
+    assert.equal(getCursor(bitmap.id), undefined)
 
     putCursor(bitmap)
-    assert.ok(getCursor(7))
+    assert.ok(getCursor(bitmap.id))
     store.closeSession()
-    assert.equal(getCursor(7), undefined)
+    assert.equal(getCursor(bitmap.id), undefined)
   } finally {
     clearCursors()
     if (previousDocument === undefined) delete globalThis.document

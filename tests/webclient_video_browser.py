@@ -87,9 +87,9 @@ SETUP = """async ({lang, software}) => {
   });
   store.showQualityMonitor = true;
   store.qualityStatus = {codec:'vp9', decodedFps:60, presentedFps:55, videoKbps:4200, delayMs:20, targetKbps:5000};
-  putCursor({id:1, hotx:0, hoty:0, width:8, height:8, colors:new Uint8Array(8*8*4).fill(255)});
+  putCursor({id:'18446744073709551615', hotx:0, hoty:0, width:8, height:8, colors:new Uint8Array(8*8*4).fill(255)});
   store.settings['show-remote-cursor'] = true;
-  store.cursor = {id:1, x:420, y:380, version:1};
+  store.cursor = {id:'18446744073709551615', x:420, y:380, version:1};
   store.cursorPositionKnown = true;
   store.cursorPositionLocal = false;
   const width = 1280, height = 720;

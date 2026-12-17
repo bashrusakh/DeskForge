@@ -2,7 +2,9 @@
 
 Browser client built with Vue, Pinia, Element Plus and Vite. It owns UI state,
 session controls and browser adapters; the RustDesk protocol lives in the shared
-`@core` source at `../api/resources/web/js/src`.
+`@core` source at `../api/resources/web/js/src`. See the
+[protocol baseline](../api/resources/web/js/protos/PROVENANCE.md) and
+[update policy](../docs/FORKS-AND-PINS.md#updating-the-browser-protocol).
 
 ## Development
 

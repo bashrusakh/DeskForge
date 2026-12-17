@@ -243,7 +243,7 @@ export default class Connection {
         pk = await verify(pk, (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK);
         if (!this.ownsAttempt(attempt, ws)) return;
         if (pk) {
-          const idpk = message.IdPk.decode(pk);
+          const idpk = rendezvous.IdPk.decode(pk);
           if (idpk.id == peerId) {
             pk = idpk.pk;
           }
@@ -288,7 +288,7 @@ export default class Connection {
       ws.sendMessage({ public_key });
       return;
     }
-    const idpk = message.IdPk.decode(signedId);
+    const idpk = rendezvous.IdPk.decode(signedId);
     const id = idpk.id;
     const theirPk = idpk.pk;
     if (id != peerId) {
