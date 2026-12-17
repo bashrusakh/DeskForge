@@ -26,7 +26,7 @@
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ]"
-          @selection-change="selectedRows = $event"
+          @selection-change="setSelection"
       >
         <template #rule="{ row }">
           {{ rules.find(r => r.value === row.rule)?.label }}
@@ -167,7 +167,7 @@
 
   const selectedRows = ref([])
 
-  const { bulkRemove: bulkDel } = useBulkRemove({
+  const { bulkRemove: bulkDel, setSelection } = useBulkRemove({
     removeApi,
     getList,
     label: T('Rule'),

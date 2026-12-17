@@ -44,7 +44,7 @@
             { prop: 'peer.version', label: T('Version'), type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
-          @selection-change="selectedRows = $event"
+          @selection-change="setSelection"
       >
         <template #id="{ row }">
           <div class="device-id-cell">
@@ -258,7 +258,7 @@
     { key: 'hostname', label: T('Hostname'), component: 'el-input', advanced: true },
   ])
 
-  const { bulkRemove: bulkDel } = useBulkRemove({
+  const { bulkRemove: bulkDel, setSelection } = useBulkRemove({
     removeApi: apiRemove,
     getList,
     label: T('AddressBook'),

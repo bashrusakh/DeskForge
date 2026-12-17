@@ -90,8 +90,13 @@ def exercise(page, route, expected_rows, protected_first, revision, translate, l
     states = {}
 
     def record(state, selected, disabled):
-        expect(live).to_have_text(translate("NoRowsSelected") if selected == 0 else
-                                  f"{selected} {translate('Selected')}")
+        expected = translate("NoRowsSelected") if selected == 0 else f"{selected} {translate('Selected')}"
+        try:
+            expect(live).to_have_text(expected)
+        except AssertionError as error:
+            checked = rows.locator("input[type=checkbox]:checked").count()
+            raise AssertionError(f"{label} {state}: {checked} checked rows, "
+                                 f"selection announcement {live.inner_text()!r}, expected {expected!r}") from error
         current = geometry(section)
         states[state] = current
         if revision == "head":
