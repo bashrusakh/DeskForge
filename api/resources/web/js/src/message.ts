@@ -800,6 +800,14 @@ export interface VideoFrame {
 export interface IdPk {
   id: string;
   pk: Uint8Array;
+  /**
+   * DTLS certificate fingerprint of the signer's WebRTC endpoint, signed together with id/pk so
+   * a WebRTC peer's DTLS channel can be bound to its verified identity (defeats a rendezvous/relay
+   * that swaps SDP fingerprints). Empty for non-WebRTC handshakes.
+   */
+  dtls_fingerprint: string;
+  /** Newest key exchange version the signer speaks; absent, i.e. 0, is the original scheme. */
+  kx_version: number;
 }
 
 export interface DisplayInfo {
@@ -2370,7 +2378,7 @@ export const VideoFrame: MessageFns<VideoFrame> = {
 };
 
 function createBaseIdPk(): IdPk {
-  return { id: "", pk: new Uint8Array(0) };
+  return { id: "", pk: new Uint8Array(0), dtls_fingerprint: "", kx_version: 0 };
 }
 
 export const IdPk: MessageFns<IdPk> = {
@@ -2380,6 +2388,12 @@ export const IdPk: MessageFns<IdPk> = {
     }
     if (message.pk.length !== 0) {
       writer.uint32(18).bytes(message.pk);
+    }
+    if (message.dtls_fingerprint !== "") {
+      writer.uint32(26).string(message.dtls_fingerprint);
+    }
+    if (message.kx_version !== 0) {
+      writer.uint32(32).uint32(message.kx_version);
     }
     return writer;
   },
@@ -2413,6 +2427,22 @@ export const IdPk: MessageFns<IdPk> = {
             message.pk = reader.bytes();
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.dtls_fingerprint = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.kx_version = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2429,6 +2459,8 @@ export const IdPk: MessageFns<IdPk> = {
     return {
       id: isSet(object.id) ? globalThis.String(object.id) : "",
       pk: isSet(object.pk) ? bytesFromBase64(object.pk) : new Uint8Array(0),
+      dtls_fingerprint: isSet(object.dtls_fingerprint) ? globalThis.String(object.dtls_fingerprint) : "",
+      kx_version: isSet(object.kx_version) ? globalThis.Number(object.kx_version) : 0,
     };
   },
 
@@ -2440,6 +2472,12 @@ export const IdPk: MessageFns<IdPk> = {
     if (message.pk.length !== 0) {
       obj.pk = base64FromBytes(message.pk);
     }
+    if (message.dtls_fingerprint !== "") {
+      obj.dtls_fingerprint = message.dtls_fingerprint;
+    }
+    if (message.kx_version !== 0) {
+      obj.kx_version = Math.round(message.kx_version);
+    }
     return obj;
   },
 
@@ -2450,6 +2488,8 @@ export const IdPk: MessageFns<IdPk> = {
     const message = createBaseIdPk();
     message.id = object.id ?? "";
     message.pk = object.pk ?? new Uint8Array(0);
+    message.dtls_fingerprint = object.dtls_fingerprint ?? "";
+    message.kx_version = object.kx_version ?? 0;
     return message;
   },
 };

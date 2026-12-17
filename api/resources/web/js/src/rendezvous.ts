@@ -16,6 +16,8 @@ export enum ConnType {
   FILE_TRANSFER = 1,
   PORT_FORWARD = 2,
   RDP = 3,
+  VIEW_CAMERA = 4,
+  TERMINAL = 5,
   UNRECOGNIZED = -1,
 }
 
@@ -33,6 +35,12 @@ export function connTypeFromJSON(object: any): ConnType {
     case 3:
     case "RDP":
       return ConnType.RDP;
+    case 4:
+    case "VIEW_CAMERA":
+      return ConnType.VIEW_CAMERA;
+    case 5:
+    case "TERMINAL":
+      return ConnType.TERMINAL;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -50,6 +58,10 @@ export function connTypeToJSON(object: ConnType): string {
       return "PORT_FORWARD";
     case ConnType.RDP:
       return "RDP";
+    case ConnType.VIEW_CAMERA:
+      return "VIEW_CAMERA";
+    case ConnType.TERMINAL:
+      return "TERMINAL";
     case ConnType.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -110,12 +122,144 @@ export interface PunchHoleRequest {
   licence_key: string;
   conn_type: ConnType;
   token: string;
+  version: string;
+  udp_port: number;
+  force_relay: boolean;
+  upnp_port: number;
+  socket_addr_v6: Uint8Array;
+  switch_code: string;
+  /**
+   * The offer's envelope declares its own ICE transport policy (`ice_policy` key inside
+   * the webrtc:// payload): under force_relay it tells the peer whether the relay is
+   * transport-forced (WebSocket — answer may use full ICE) or policy (Relay-only + TURN).
+   */
+  webrtc_sdp_offer: string;
+}
+
+export interface ControlPermissions {
+  permissions: number;
+}
+
+export enum ControlPermissions_Permission {
+  keyboard = 0,
+  remote_printer = 1,
+  clipboard = 2,
+  file = 3,
+  audio = 4,
+  camera = 5,
+  terminal = 6,
+  tunnel = 7,
+  restart = 8,
+  recording = 9,
+  block_input = 10,
+  remote_modify = 11,
+  privacy_mode = 12,
+  usb = 13,
+  UNRECOGNIZED = -1,
+}
+
+export function controlPermissions_PermissionFromJSON(object: any): ControlPermissions_Permission {
+  switch (object) {
+    case 0:
+    case "keyboard":
+      return ControlPermissions_Permission.keyboard;
+    case 1:
+    case "remote_printer":
+      return ControlPermissions_Permission.remote_printer;
+    case 2:
+    case "clipboard":
+      return ControlPermissions_Permission.clipboard;
+    case 3:
+    case "file":
+      return ControlPermissions_Permission.file;
+    case 4:
+    case "audio":
+      return ControlPermissions_Permission.audio;
+    case 5:
+    case "camera":
+      return ControlPermissions_Permission.camera;
+    case 6:
+    case "terminal":
+      return ControlPermissions_Permission.terminal;
+    case 7:
+    case "tunnel":
+      return ControlPermissions_Permission.tunnel;
+    case 8:
+    case "restart":
+      return ControlPermissions_Permission.restart;
+    case 9:
+    case "recording":
+      return ControlPermissions_Permission.recording;
+    case 10:
+    case "block_input":
+      return ControlPermissions_Permission.block_input;
+    case 11:
+    case "remote_modify":
+      return ControlPermissions_Permission.remote_modify;
+    case 12:
+    case "privacy_mode":
+      return ControlPermissions_Permission.privacy_mode;
+    case 13:
+    case "usb":
+      return ControlPermissions_Permission.usb;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return ControlPermissions_Permission.UNRECOGNIZED;
+  }
+}
+
+export function controlPermissions_PermissionToJSON(object: ControlPermissions_Permission): string {
+  switch (object) {
+    case ControlPermissions_Permission.keyboard:
+      return "keyboard";
+    case ControlPermissions_Permission.remote_printer:
+      return "remote_printer";
+    case ControlPermissions_Permission.clipboard:
+      return "clipboard";
+    case ControlPermissions_Permission.file:
+      return "file";
+    case ControlPermissions_Permission.audio:
+      return "audio";
+    case ControlPermissions_Permission.camera:
+      return "camera";
+    case ControlPermissions_Permission.terminal:
+      return "terminal";
+    case ControlPermissions_Permission.tunnel:
+      return "tunnel";
+    case ControlPermissions_Permission.restart:
+      return "restart";
+    case ControlPermissions_Permission.recording:
+      return "recording";
+    case ControlPermissions_Permission.block_input:
+      return "block_input";
+    case ControlPermissions_Permission.remote_modify:
+      return "remote_modify";
+    case ControlPermissions_Permission.privacy_mode:
+      return "privacy_mode";
+    case ControlPermissions_Permission.usb:
+      return "usb";
+    case ControlPermissions_Permission.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
+export interface ControlledContext {
+  conn_audit_ref: string;
 }
 
 export interface PunchHole {
   socket_addr: Uint8Array;
   relay_server: string;
   nat_type: NatType;
+  udp_port: number;
+  force_relay: boolean;
+  upnp_port: number;
+  socket_addr_v6: Uint8Array;
+  control_permissions: ControlPermissions | undefined;
+  controlled_context: ControlledContext | undefined;
+  webrtc_sdp_offer: string;
 }
 
 export interface TestNatRequest {
@@ -135,6 +279,9 @@ export interface PunchHoleSent {
   relay_server: string;
   nat_type: NatType;
   version: string;
+  upnp_port: number;
+  socket_addr_v6: Uint8Array;
+  webrtc_sdp_answer: string;
 }
 
 export interface RegisterPk {
@@ -142,10 +289,12 @@ export interface RegisterPk {
   uuid: Uint8Array;
   pk: Uint8Array;
   old_id: string;
+  no_register_device: boolean;
 }
 
 export interface RegisterPkResponse {
   result: RegisterPkResponse_Result;
+  keep_alive: number;
 }
 
 export enum RegisterPkResponse_Result {
@@ -156,6 +305,7 @@ export enum RegisterPkResponse_Result {
   INVALID_ID_FORMAT = 5,
   NOT_SUPPORT = 6,
   SERVER_ERROR = 7,
+  NOT_DEPLOYED = 8,
   UNRECOGNIZED = -1,
 }
 
@@ -182,6 +332,9 @@ export function registerPkResponse_ResultFromJSON(object: any): RegisterPkRespon
     case 7:
     case "SERVER_ERROR":
       return RegisterPkResponse_Result.SERVER_ERROR;
+    case 8:
+    case "NOT_DEPLOYED":
+      return RegisterPkResponse_Result.NOT_DEPLOYED;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -205,6 +358,8 @@ export function registerPkResponse_ResultToJSON(object: RegisterPkResponse_Resul
       return "NOT_SUPPORT";
     case RegisterPkResponse_Result.SERVER_ERROR:
       return "SERVER_ERROR";
+    case RegisterPkResponse_Result.NOT_DEPLOYED:
+      return "NOT_DEPLOYED";
     case RegisterPkResponse_Result.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -219,6 +374,11 @@ export interface PunchHoleResponse {
   nat_type?: NatType | undefined;
   is_local?: boolean | undefined;
   other_failure: string;
+  feedback: number;
+  is_udp: boolean;
+  upnp_port: number;
+  socket_addr_v6: Uint8Array;
+  webrtc_sdp_answer: string;
 }
 
 export enum PunchHoleResponse_Failure {
@@ -280,6 +440,9 @@ export interface RequestRelay {
   licence_key: string;
   conn_type: ConnType;
   token: string;
+  control_permissions: ControlPermissions | undefined;
+  controlled_context: ControlledContext | undefined;
+  switch_code: string;
 }
 
 export interface RelayResponse {
@@ -290,6 +453,10 @@ export interface RelayResponse {
   pk?: Uint8Array | undefined;
   refuse_reason: string;
   version: string;
+  feedback: number;
+  socket_addr_v6: Uint8Array;
+  upnp_port: number;
+  webrtc_sdp_answer: string;
 }
 
 export interface SoftwareUpdate {
@@ -305,6 +472,9 @@ export interface SoftwareUpdate {
 export interface FetchLocalAddr {
   socket_addr: Uint8Array;
   relay_server: string;
+  socket_addr_v6: Uint8Array;
+  control_permissions: ControlPermissions | undefined;
+  controlled_context: ControlledContext | undefined;
 }
 
 export interface LocalAddr {
@@ -313,6 +483,7 @@ export interface LocalAddr {
   relay_server: string;
   id: string;
   version: string;
+  socket_addr_v6: Uint8Array;
 }
 
 export interface PeerDiscovery {
@@ -323,6 +494,68 @@ export interface PeerDiscovery {
   hostname: string;
   platform: string;
   misc: string;
+}
+
+export interface OnlineRequest {
+  id: string;
+  peers: string[];
+}
+
+export interface OnlineResponse {
+  states: Uint8Array;
+}
+
+export interface KeyExchange {
+  keys: Uint8Array[];
+  /**
+   * From the server: the newest key exchange version it speaks. From the client: the version it
+   * picked, the highest both speak. Absent, i.e. 0, is the original scheme.
+   */
+  version: number;
+  /**
+   * Server signature of KxParams. Bit 255 of the signed X25519 public key requires this field;
+   * legacy keys leave it clear.
+   */
+  signed_params: Uint8Array;
+}
+
+/**
+ * Signed by the server beside its ephemeral public key: that key as it went out, so the signature
+ * belongs to this exchange alone, and the newest key exchange version the server speaks.
+ */
+export interface KxParams {
+  pk: Uint8Array;
+  version: number;
+}
+
+export interface HealthCheck {
+  token: string;
+}
+
+export interface HeaderEntry {
+  name: string;
+  value: string;
+}
+
+export interface HttpProxyRequest {
+  method: string;
+  path: string;
+  headers: HeaderEntry[];
+  body: Uint8Array;
+}
+
+export interface HttpProxyResponse {
+  status: number;
+  headers: HeaderEntry[];
+  body: Uint8Array;
+  error: string;
+}
+
+export interface IceCandidate {
+  id: string;
+  socket_addr: Uint8Array;
+  session_key: string;
+  candidate: string;
 }
 
 export interface RendezvousMessage {
@@ -343,6 +576,13 @@ export interface RendezvousMessage {
   test_nat_request?: TestNatRequest | undefined;
   test_nat_response?: TestNatResponse | undefined;
   peer_discovery?: PeerDiscovery | undefined;
+  online_request?: OnlineRequest | undefined;
+  online_response?: OnlineResponse | undefined;
+  key_exchange?: KeyExchange | undefined;
+  hc?: HealthCheck | undefined;
+  http_proxy_request?: HttpProxyRequest | undefined;
+  http_proxy_response?: HttpProxyResponse | undefined;
+  ice_candidate?: IceCandidate | undefined;
 }
 
 function createBaseRegisterPeer(): RegisterPeer {
@@ -498,7 +738,20 @@ export const RegisterPeerResponse: MessageFns<RegisterPeerResponse> = {
 };
 
 function createBasePunchHoleRequest(): PunchHoleRequest {
-  return { id: "", nat_type: 0, licence_key: "", conn_type: 0, token: "" };
+  return {
+    id: "",
+    nat_type: 0,
+    licence_key: "",
+    conn_type: 0,
+    token: "",
+    version: "",
+    udp_port: 0,
+    force_relay: false,
+    upnp_port: 0,
+    socket_addr_v6: new Uint8Array(0),
+    switch_code: "",
+    webrtc_sdp_offer: "",
+  };
 }
 
 export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
@@ -517,6 +770,27 @@ export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
     }
     if (message.token !== "") {
       writer.uint32(42).string(message.token);
+    }
+    if (message.version !== "") {
+      writer.uint32(50).string(message.version);
+    }
+    if (message.udp_port !== 0) {
+      writer.uint32(56).int32(message.udp_port);
+    }
+    if (message.force_relay !== false) {
+      writer.uint32(64).bool(message.force_relay);
+    }
+    if (message.upnp_port !== 0) {
+      writer.uint32(72).int32(message.upnp_port);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      writer.uint32(82).bytes(message.socket_addr_v6);
+    }
+    if (message.switch_code !== "") {
+      writer.uint32(90).string(message.switch_code);
+    }
+    if (message.webrtc_sdp_offer !== "") {
+      writer.uint32(98).string(message.webrtc_sdp_offer);
     }
     return writer;
   },
@@ -574,6 +848,62 @@ export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
             message.token = reader.string();
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.version = reader.string();
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.udp_port = reader.int32();
+            continue;
+          }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.force_relay = reader.bool();
+            continue;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.upnp_port = reader.int32();
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.socket_addr_v6 = reader.bytes();
+            continue;
+          }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.switch_code = reader.string();
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.webrtc_sdp_offer = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -593,6 +923,13 @@ export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
       licence_key: isSet(object.licence_key) ? globalThis.String(object.licence_key) : "",
       conn_type: isSet(object.conn_type) ? connTypeFromJSON(object.conn_type) : 0,
       token: isSet(object.token) ? globalThis.String(object.token) : "",
+      version: isSet(object.version) ? globalThis.String(object.version) : "",
+      udp_port: isSet(object.udp_port) ? globalThis.Number(object.udp_port) : 0,
+      force_relay: isSet(object.force_relay) ? globalThis.Boolean(object.force_relay) : false,
+      upnp_port: isSet(object.upnp_port) ? globalThis.Number(object.upnp_port) : 0,
+      socket_addr_v6: isSet(object.socket_addr_v6) ? bytesFromBase64(object.socket_addr_v6) : new Uint8Array(0),
+      switch_code: isSet(object.switch_code) ? globalThis.String(object.switch_code) : "",
+      webrtc_sdp_offer: isSet(object.webrtc_sdp_offer) ? globalThis.String(object.webrtc_sdp_offer) : "",
     };
   },
 
@@ -613,6 +950,27 @@ export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
     if (message.token !== "") {
       obj.token = message.token;
     }
+    if (message.version !== "") {
+      obj.version = message.version;
+    }
+    if (message.udp_port !== 0) {
+      obj.udp_port = Math.round(message.udp_port);
+    }
+    if (message.force_relay !== false) {
+      obj.force_relay = message.force_relay;
+    }
+    if (message.upnp_port !== 0) {
+      obj.upnp_port = Math.round(message.upnp_port);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      obj.socket_addr_v6 = base64FromBytes(message.socket_addr_v6);
+    }
+    if (message.switch_code !== "") {
+      obj.switch_code = message.switch_code;
+    }
+    if (message.webrtc_sdp_offer !== "") {
+      obj.webrtc_sdp_offer = message.webrtc_sdp_offer;
+    }
     return obj;
   },
 
@@ -626,12 +984,164 @@ export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
     message.licence_key = object.licence_key ?? "";
     message.conn_type = object.conn_type ?? 0;
     message.token = object.token ?? "";
+    message.version = object.version ?? "";
+    message.udp_port = object.udp_port ?? 0;
+    message.force_relay = object.force_relay ?? false;
+    message.upnp_port = object.upnp_port ?? 0;
+    message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
+    message.switch_code = object.switch_code ?? "";
+    message.webrtc_sdp_offer = object.webrtc_sdp_offer ?? "";
+    return message;
+  },
+};
+
+function createBaseControlPermissions(): ControlPermissions {
+  return { permissions: 0 };
+}
+
+export const ControlPermissions: MessageFns<ControlPermissions> = {
+  encode(message: ControlPermissions, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.permissions !== 0) {
+      writer.uint32(8).uint64(message.permissions);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ControlPermissions {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseControlPermissions();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.permissions = longToNumber(reader.uint64());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ControlPermissions {
+    return { permissions: isSet(object.permissions) ? globalThis.Number(object.permissions) : 0 };
+  },
+
+  toJSON(message: ControlPermissions): unknown {
+    const obj: any = {};
+    if (message.permissions !== 0) {
+      obj.permissions = Math.round(message.permissions);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ControlPermissions>, I>>(base?: I): ControlPermissions {
+    return ControlPermissions.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ControlPermissions>, I>>(object: I): ControlPermissions {
+    const message = createBaseControlPermissions();
+    message.permissions = object.permissions ?? 0;
+    return message;
+  },
+};
+
+function createBaseControlledContext(): ControlledContext {
+  return { conn_audit_ref: "" };
+}
+
+export const ControlledContext: MessageFns<ControlledContext> = {
+  encode(message: ControlledContext, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.conn_audit_ref !== "") {
+      writer.uint32(10).string(message.conn_audit_ref);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ControlledContext {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseControlledContext();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.conn_audit_ref = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ControlledContext {
+    return { conn_audit_ref: isSet(object.conn_audit_ref) ? globalThis.String(object.conn_audit_ref) : "" };
+  },
+
+  toJSON(message: ControlledContext): unknown {
+    const obj: any = {};
+    if (message.conn_audit_ref !== "") {
+      obj.conn_audit_ref = message.conn_audit_ref;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ControlledContext>, I>>(base?: I): ControlledContext {
+    return ControlledContext.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ControlledContext>, I>>(object: I): ControlledContext {
+    const message = createBaseControlledContext();
+    message.conn_audit_ref = object.conn_audit_ref ?? "";
     return message;
   },
 };
 
 function createBasePunchHole(): PunchHole {
-  return { socket_addr: new Uint8Array(0), relay_server: "", nat_type: 0 };
+  return {
+    socket_addr: new Uint8Array(0),
+    relay_server: "",
+    nat_type: 0,
+    udp_port: 0,
+    force_relay: false,
+    upnp_port: 0,
+    socket_addr_v6: new Uint8Array(0),
+    control_permissions: undefined,
+    controlled_context: undefined,
+    webrtc_sdp_offer: "",
+  };
 }
 
 export const PunchHole: MessageFns<PunchHole> = {
@@ -644,6 +1154,27 @@ export const PunchHole: MessageFns<PunchHole> = {
     }
     if (message.nat_type !== 0) {
       writer.uint32(24).int32(message.nat_type);
+    }
+    if (message.udp_port !== 0) {
+      writer.uint32(32).int32(message.udp_port);
+    }
+    if (message.force_relay !== false) {
+      writer.uint32(40).bool(message.force_relay);
+    }
+    if (message.upnp_port !== 0) {
+      writer.uint32(48).int32(message.upnp_port);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      writer.uint32(58).bytes(message.socket_addr_v6);
+    }
+    if (message.control_permissions !== undefined) {
+      ControlPermissions.encode(message.control_permissions, writer.uint32(66).fork()).join();
+    }
+    if (message.controlled_context !== undefined) {
+      ControlledContext.encode(message.controlled_context, writer.uint32(74).fork()).join();
+    }
+    if (message.webrtc_sdp_offer !== "") {
+      writer.uint32(82).string(message.webrtc_sdp_offer);
     }
     return writer;
   },
@@ -685,6 +1216,62 @@ export const PunchHole: MessageFns<PunchHole> = {
             message.nat_type = reader.int32() as any;
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.udp_port = reader.int32();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.force_relay = reader.bool();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.upnp_port = reader.int32();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.socket_addr_v6 = reader.bytes();
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.control_permissions = ControlPermissions.decode(reader, reader.uint32());
+            continue;
+          }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.controlled_context = ControlledContext.decode(reader, reader.uint32());
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.webrtc_sdp_offer = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -702,6 +1289,17 @@ export const PunchHole: MessageFns<PunchHole> = {
       socket_addr: isSet(object.socket_addr) ? bytesFromBase64(object.socket_addr) : new Uint8Array(0),
       relay_server: isSet(object.relay_server) ? globalThis.String(object.relay_server) : "",
       nat_type: isSet(object.nat_type) ? natTypeFromJSON(object.nat_type) : 0,
+      udp_port: isSet(object.udp_port) ? globalThis.Number(object.udp_port) : 0,
+      force_relay: isSet(object.force_relay) ? globalThis.Boolean(object.force_relay) : false,
+      upnp_port: isSet(object.upnp_port) ? globalThis.Number(object.upnp_port) : 0,
+      socket_addr_v6: isSet(object.socket_addr_v6) ? bytesFromBase64(object.socket_addr_v6) : new Uint8Array(0),
+      control_permissions: isSet(object.control_permissions)
+        ? ControlPermissions.fromJSON(object.control_permissions)
+        : undefined,
+      controlled_context: isSet(object.controlled_context)
+        ? ControlledContext.fromJSON(object.controlled_context)
+        : undefined,
+      webrtc_sdp_offer: isSet(object.webrtc_sdp_offer) ? globalThis.String(object.webrtc_sdp_offer) : "",
     };
   },
 
@@ -716,6 +1314,27 @@ export const PunchHole: MessageFns<PunchHole> = {
     if (message.nat_type !== 0) {
       obj.nat_type = natTypeToJSON(message.nat_type);
     }
+    if (message.udp_port !== 0) {
+      obj.udp_port = Math.round(message.udp_port);
+    }
+    if (message.force_relay !== false) {
+      obj.force_relay = message.force_relay;
+    }
+    if (message.upnp_port !== 0) {
+      obj.upnp_port = Math.round(message.upnp_port);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      obj.socket_addr_v6 = base64FromBytes(message.socket_addr_v6);
+    }
+    if (message.control_permissions !== undefined) {
+      obj.control_permissions = ControlPermissions.toJSON(message.control_permissions);
+    }
+    if (message.controlled_context !== undefined) {
+      obj.controlled_context = ControlledContext.toJSON(message.controlled_context);
+    }
+    if (message.webrtc_sdp_offer !== "") {
+      obj.webrtc_sdp_offer = message.webrtc_sdp_offer;
+    }
     return obj;
   },
 
@@ -727,6 +1346,17 @@ export const PunchHole: MessageFns<PunchHole> = {
     message.socket_addr = object.socket_addr ?? new Uint8Array(0);
     message.relay_server = object.relay_server ?? "";
     message.nat_type = object.nat_type ?? 0;
+    message.udp_port = object.udp_port ?? 0;
+    message.force_relay = object.force_relay ?? false;
+    message.upnp_port = object.upnp_port ?? 0;
+    message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
+    message.control_permissions = (object.control_permissions !== undefined && object.control_permissions !== null)
+      ? ControlPermissions.fromPartial(object.control_permissions)
+      : undefined;
+    message.controlled_context = (object.controlled_context !== undefined && object.controlled_context !== null)
+      ? ControlledContext.fromPartial(object.controlled_context)
+      : undefined;
+    message.webrtc_sdp_offer = object.webrtc_sdp_offer ?? "";
     return message;
   },
 };
@@ -884,7 +1514,16 @@ export const TestNatResponse: MessageFns<TestNatResponse> = {
 };
 
 function createBasePunchHoleSent(): PunchHoleSent {
-  return { socket_addr: new Uint8Array(0), id: "", relay_server: "", nat_type: 0, version: "" };
+  return {
+    socket_addr: new Uint8Array(0),
+    id: "",
+    relay_server: "",
+    nat_type: 0,
+    version: "",
+    upnp_port: 0,
+    socket_addr_v6: new Uint8Array(0),
+    webrtc_sdp_answer: "",
+  };
 }
 
 export const PunchHoleSent: MessageFns<PunchHoleSent> = {
@@ -903,6 +1542,15 @@ export const PunchHoleSent: MessageFns<PunchHoleSent> = {
     }
     if (message.version !== "") {
       writer.uint32(42).string(message.version);
+    }
+    if (message.upnp_port !== 0) {
+      writer.uint32(48).int32(message.upnp_port);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      writer.uint32(58).bytes(message.socket_addr_v6);
+    }
+    if (message.webrtc_sdp_answer !== "") {
+      writer.uint32(66).string(message.webrtc_sdp_answer);
     }
     return writer;
   },
@@ -960,6 +1608,30 @@ export const PunchHoleSent: MessageFns<PunchHoleSent> = {
             message.version = reader.string();
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.upnp_port = reader.int32();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.socket_addr_v6 = reader.bytes();
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.webrtc_sdp_answer = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -979,6 +1651,9 @@ export const PunchHoleSent: MessageFns<PunchHoleSent> = {
       relay_server: isSet(object.relay_server) ? globalThis.String(object.relay_server) : "",
       nat_type: isSet(object.nat_type) ? natTypeFromJSON(object.nat_type) : 0,
       version: isSet(object.version) ? globalThis.String(object.version) : "",
+      upnp_port: isSet(object.upnp_port) ? globalThis.Number(object.upnp_port) : 0,
+      socket_addr_v6: isSet(object.socket_addr_v6) ? bytesFromBase64(object.socket_addr_v6) : new Uint8Array(0),
+      webrtc_sdp_answer: isSet(object.webrtc_sdp_answer) ? globalThis.String(object.webrtc_sdp_answer) : "",
     };
   },
 
@@ -999,6 +1674,15 @@ export const PunchHoleSent: MessageFns<PunchHoleSent> = {
     if (message.version !== "") {
       obj.version = message.version;
     }
+    if (message.upnp_port !== 0) {
+      obj.upnp_port = Math.round(message.upnp_port);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      obj.socket_addr_v6 = base64FromBytes(message.socket_addr_v6);
+    }
+    if (message.webrtc_sdp_answer !== "") {
+      obj.webrtc_sdp_answer = message.webrtc_sdp_answer;
+    }
     return obj;
   },
 
@@ -1012,12 +1696,15 @@ export const PunchHoleSent: MessageFns<PunchHoleSent> = {
     message.relay_server = object.relay_server ?? "";
     message.nat_type = object.nat_type ?? 0;
     message.version = object.version ?? "";
+    message.upnp_port = object.upnp_port ?? 0;
+    message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
+    message.webrtc_sdp_answer = object.webrtc_sdp_answer ?? "";
     return message;
   },
 };
 
 function createBaseRegisterPk(): RegisterPk {
-  return { id: "", uuid: new Uint8Array(0), pk: new Uint8Array(0), old_id: "" };
+  return { id: "", uuid: new Uint8Array(0), pk: new Uint8Array(0), old_id: "", no_register_device: false };
 }
 
 export const RegisterPk: MessageFns<RegisterPk> = {
@@ -1033,6 +1720,9 @@ export const RegisterPk: MessageFns<RegisterPk> = {
     }
     if (message.old_id !== "") {
       writer.uint32(34).string(message.old_id);
+    }
+    if (message.no_register_device !== false) {
+      writer.uint32(40).bool(message.no_register_device);
     }
     return writer;
   },
@@ -1082,6 +1772,14 @@ export const RegisterPk: MessageFns<RegisterPk> = {
             message.old_id = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.no_register_device = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1100,6 +1798,7 @@ export const RegisterPk: MessageFns<RegisterPk> = {
       uuid: isSet(object.uuid) ? bytesFromBase64(object.uuid) : new Uint8Array(0),
       pk: isSet(object.pk) ? bytesFromBase64(object.pk) : new Uint8Array(0),
       old_id: isSet(object.old_id) ? globalThis.String(object.old_id) : "",
+      no_register_device: isSet(object.no_register_device) ? globalThis.Boolean(object.no_register_device) : false,
     };
   },
 
@@ -1117,6 +1816,9 @@ export const RegisterPk: MessageFns<RegisterPk> = {
     if (message.old_id !== "") {
       obj.old_id = message.old_id;
     }
+    if (message.no_register_device !== false) {
+      obj.no_register_device = message.no_register_device;
+    }
     return obj;
   },
 
@@ -1129,18 +1831,22 @@ export const RegisterPk: MessageFns<RegisterPk> = {
     message.uuid = object.uuid ?? new Uint8Array(0);
     message.pk = object.pk ?? new Uint8Array(0);
     message.old_id = object.old_id ?? "";
+    message.no_register_device = object.no_register_device ?? false;
     return message;
   },
 };
 
 function createBaseRegisterPkResponse(): RegisterPkResponse {
-  return { result: 0 };
+  return { result: 0, keep_alive: 0 };
 }
 
 export const RegisterPkResponse: MessageFns<RegisterPkResponse> = {
   encode(message: RegisterPkResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.result !== 0) {
       writer.uint32(8).int32(message.result);
+    }
+    if (message.keep_alive !== 0) {
+      writer.uint32(16).int32(message.keep_alive);
     }
     return writer;
   },
@@ -1166,6 +1872,14 @@ export const RegisterPkResponse: MessageFns<RegisterPkResponse> = {
             message.result = reader.int32() as any;
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.keep_alive = reader.int32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1179,13 +1893,19 @@ export const RegisterPkResponse: MessageFns<RegisterPkResponse> = {
   },
 
   fromJSON(object: any): RegisterPkResponse {
-    return { result: isSet(object.result) ? registerPkResponse_ResultFromJSON(object.result) : 0 };
+    return {
+      result: isSet(object.result) ? registerPkResponse_ResultFromJSON(object.result) : 0,
+      keep_alive: isSet(object.keep_alive) ? globalThis.Number(object.keep_alive) : 0,
+    };
   },
 
   toJSON(message: RegisterPkResponse): unknown {
     const obj: any = {};
     if (message.result !== 0) {
       obj.result = registerPkResponse_ResultToJSON(message.result);
+    }
+    if (message.keep_alive !== 0) {
+      obj.keep_alive = Math.round(message.keep_alive);
     }
     return obj;
   },
@@ -1196,6 +1916,7 @@ export const RegisterPkResponse: MessageFns<RegisterPkResponse> = {
   fromPartial<I extends Exact<DeepPartial<RegisterPkResponse>, I>>(object: I): RegisterPkResponse {
     const message = createBaseRegisterPkResponse();
     message.result = object.result ?? 0;
+    message.keep_alive = object.keep_alive ?? 0;
     return message;
   },
 };
@@ -1209,6 +1930,11 @@ function createBasePunchHoleResponse(): PunchHoleResponse {
     nat_type: undefined,
     is_local: undefined,
     other_failure: "",
+    feedback: 0,
+    is_udp: false,
+    upnp_port: 0,
+    socket_addr_v6: new Uint8Array(0),
+    webrtc_sdp_answer: "",
   };
 }
 
@@ -1234,6 +1960,21 @@ export const PunchHoleResponse: MessageFns<PunchHoleResponse> = {
     }
     if (message.other_failure !== "") {
       writer.uint32(58).string(message.other_failure);
+    }
+    if (message.feedback !== 0) {
+      writer.uint32(64).int32(message.feedback);
+    }
+    if (message.is_udp !== false) {
+      writer.uint32(72).bool(message.is_udp);
+    }
+    if (message.upnp_port !== 0) {
+      writer.uint32(80).int32(message.upnp_port);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      writer.uint32(90).bytes(message.socket_addr_v6);
+    }
+    if (message.webrtc_sdp_answer !== "") {
+      writer.uint32(98).string(message.webrtc_sdp_answer);
     }
     return writer;
   },
@@ -1307,6 +2048,46 @@ export const PunchHoleResponse: MessageFns<PunchHoleResponse> = {
             message.other_failure = reader.string();
             continue;
           }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.feedback = reader.int32();
+            continue;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.is_udp = reader.bool();
+            continue;
+          }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.upnp_port = reader.int32();
+            continue;
+          }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.socket_addr_v6 = reader.bytes();
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.webrtc_sdp_answer = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1328,6 +2109,11 @@ export const PunchHoleResponse: MessageFns<PunchHoleResponse> = {
       nat_type: isSet(object.nat_type) ? natTypeFromJSON(object.nat_type) : undefined,
       is_local: isSet(object.is_local) ? globalThis.Boolean(object.is_local) : undefined,
       other_failure: isSet(object.other_failure) ? globalThis.String(object.other_failure) : "",
+      feedback: isSet(object.feedback) ? globalThis.Number(object.feedback) : 0,
+      is_udp: isSet(object.is_udp) ? globalThis.Boolean(object.is_udp) : false,
+      upnp_port: isSet(object.upnp_port) ? globalThis.Number(object.upnp_port) : 0,
+      socket_addr_v6: isSet(object.socket_addr_v6) ? bytesFromBase64(object.socket_addr_v6) : new Uint8Array(0),
+      webrtc_sdp_answer: isSet(object.webrtc_sdp_answer) ? globalThis.String(object.webrtc_sdp_answer) : "",
     };
   },
 
@@ -1354,6 +2140,21 @@ export const PunchHoleResponse: MessageFns<PunchHoleResponse> = {
     if (message.other_failure !== "") {
       obj.other_failure = message.other_failure;
     }
+    if (message.feedback !== 0) {
+      obj.feedback = Math.round(message.feedback);
+    }
+    if (message.is_udp !== false) {
+      obj.is_udp = message.is_udp;
+    }
+    if (message.upnp_port !== 0) {
+      obj.upnp_port = Math.round(message.upnp_port);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      obj.socket_addr_v6 = base64FromBytes(message.socket_addr_v6);
+    }
+    if (message.webrtc_sdp_answer !== "") {
+      obj.webrtc_sdp_answer = message.webrtc_sdp_answer;
+    }
     return obj;
   },
 
@@ -1369,6 +2170,11 @@ export const PunchHoleResponse: MessageFns<PunchHoleResponse> = {
     message.nat_type = object.nat_type ?? undefined;
     message.is_local = object.is_local ?? undefined;
     message.other_failure = object.other_failure ?? "";
+    message.feedback = object.feedback ?? 0;
+    message.is_udp = object.is_udp ?? false;
+    message.upnp_port = object.upnp_port ?? 0;
+    message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
+    message.webrtc_sdp_answer = object.webrtc_sdp_answer ?? "";
     return message;
   },
 };
@@ -1470,6 +2276,9 @@ function createBaseRequestRelay(): RequestRelay {
     licence_key: "",
     conn_type: 0,
     token: "",
+    control_permissions: undefined,
+    controlled_context: undefined,
+    switch_code: "",
   };
 }
 
@@ -1498,6 +2307,15 @@ export const RequestRelay: MessageFns<RequestRelay> = {
     }
     if (message.token !== "") {
       writer.uint32(66).string(message.token);
+    }
+    if (message.control_permissions !== undefined) {
+      ControlPermissions.encode(message.control_permissions, writer.uint32(74).fork()).join();
+    }
+    if (message.controlled_context !== undefined) {
+      ControlledContext.encode(message.controlled_context, writer.uint32(82).fork()).join();
+    }
+    if (message.switch_code !== "") {
+      writer.uint32(90).string(message.switch_code);
     }
     return writer;
   },
@@ -1579,6 +2397,30 @@ export const RequestRelay: MessageFns<RequestRelay> = {
             message.token = reader.string();
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.control_permissions = ControlPermissions.decode(reader, reader.uint32());
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.controlled_context = ControlledContext.decode(reader, reader.uint32());
+            continue;
+          }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.switch_code = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1601,6 +2443,13 @@ export const RequestRelay: MessageFns<RequestRelay> = {
       licence_key: isSet(object.licence_key) ? globalThis.String(object.licence_key) : "",
       conn_type: isSet(object.conn_type) ? connTypeFromJSON(object.conn_type) : 0,
       token: isSet(object.token) ? globalThis.String(object.token) : "",
+      control_permissions: isSet(object.control_permissions)
+        ? ControlPermissions.fromJSON(object.control_permissions)
+        : undefined,
+      controlled_context: isSet(object.controlled_context)
+        ? ControlledContext.fromJSON(object.controlled_context)
+        : undefined,
+      switch_code: isSet(object.switch_code) ? globalThis.String(object.switch_code) : "",
     };
   },
 
@@ -1630,6 +2479,15 @@ export const RequestRelay: MessageFns<RequestRelay> = {
     if (message.token !== "") {
       obj.token = message.token;
     }
+    if (message.control_permissions !== undefined) {
+      obj.control_permissions = ControlPermissions.toJSON(message.control_permissions);
+    }
+    if (message.controlled_context !== undefined) {
+      obj.controlled_context = ControlledContext.toJSON(message.controlled_context);
+    }
+    if (message.switch_code !== "") {
+      obj.switch_code = message.switch_code;
+    }
     return obj;
   },
 
@@ -1646,6 +2504,13 @@ export const RequestRelay: MessageFns<RequestRelay> = {
     message.licence_key = object.licence_key ?? "";
     message.conn_type = object.conn_type ?? 0;
     message.token = object.token ?? "";
+    message.control_permissions = (object.control_permissions !== undefined && object.control_permissions !== null)
+      ? ControlPermissions.fromPartial(object.control_permissions)
+      : undefined;
+    message.controlled_context = (object.controlled_context !== undefined && object.controlled_context !== null)
+      ? ControlledContext.fromPartial(object.controlled_context)
+      : undefined;
+    message.switch_code = object.switch_code ?? "";
     return message;
   },
 };
@@ -1659,6 +2524,10 @@ function createBaseRelayResponse(): RelayResponse {
     pk: undefined,
     refuse_reason: "",
     version: "",
+    feedback: 0,
+    socket_addr_v6: new Uint8Array(0),
+    upnp_port: 0,
+    webrtc_sdp_answer: "",
   };
 }
 
@@ -1684,6 +2553,18 @@ export const RelayResponse: MessageFns<RelayResponse> = {
     }
     if (message.version !== "") {
       writer.uint32(58).string(message.version);
+    }
+    if (message.feedback !== 0) {
+      writer.uint32(72).int32(message.feedback);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      writer.uint32(82).bytes(message.socket_addr_v6);
+    }
+    if (message.upnp_port !== 0) {
+      writer.uint32(88).int32(message.upnp_port);
+    }
+    if (message.webrtc_sdp_answer !== "") {
+      writer.uint32(98).string(message.webrtc_sdp_answer);
     }
     return writer;
   },
@@ -1757,6 +2638,38 @@ export const RelayResponse: MessageFns<RelayResponse> = {
             message.version = reader.string();
             continue;
           }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.feedback = reader.int32();
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.socket_addr_v6 = reader.bytes();
+            continue;
+          }
+          case 11: {
+            if (tag !== 88) {
+              break;
+            }
+
+            message.upnp_port = reader.int32();
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.webrtc_sdp_answer = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1778,6 +2691,10 @@ export const RelayResponse: MessageFns<RelayResponse> = {
       pk: isSet(object.pk) ? bytesFromBase64(object.pk) : undefined,
       refuse_reason: isSet(object.refuse_reason) ? globalThis.String(object.refuse_reason) : "",
       version: isSet(object.version) ? globalThis.String(object.version) : "",
+      feedback: isSet(object.feedback) ? globalThis.Number(object.feedback) : 0,
+      socket_addr_v6: isSet(object.socket_addr_v6) ? bytesFromBase64(object.socket_addr_v6) : new Uint8Array(0),
+      upnp_port: isSet(object.upnp_port) ? globalThis.Number(object.upnp_port) : 0,
+      webrtc_sdp_answer: isSet(object.webrtc_sdp_answer) ? globalThis.String(object.webrtc_sdp_answer) : "",
     };
   },
 
@@ -1804,6 +2721,18 @@ export const RelayResponse: MessageFns<RelayResponse> = {
     if (message.version !== "") {
       obj.version = message.version;
     }
+    if (message.feedback !== 0) {
+      obj.feedback = Math.round(message.feedback);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      obj.socket_addr_v6 = base64FromBytes(message.socket_addr_v6);
+    }
+    if (message.upnp_port !== 0) {
+      obj.upnp_port = Math.round(message.upnp_port);
+    }
+    if (message.webrtc_sdp_answer !== "") {
+      obj.webrtc_sdp_answer = message.webrtc_sdp_answer;
+    }
     return obj;
   },
 
@@ -1819,6 +2748,10 @@ export const RelayResponse: MessageFns<RelayResponse> = {
     message.pk = object.pk ?? undefined;
     message.refuse_reason = object.refuse_reason ?? "";
     message.version = object.version ?? "";
+    message.feedback = object.feedback ?? 0;
+    message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
+    message.upnp_port = object.upnp_port ?? 0;
+    message.webrtc_sdp_answer = object.webrtc_sdp_answer ?? "";
     return message;
   },
 };
@@ -1891,7 +2824,13 @@ export const SoftwareUpdate: MessageFns<SoftwareUpdate> = {
 };
 
 function createBaseFetchLocalAddr(): FetchLocalAddr {
-  return { socket_addr: new Uint8Array(0), relay_server: "" };
+  return {
+    socket_addr: new Uint8Array(0),
+    relay_server: "",
+    socket_addr_v6: new Uint8Array(0),
+    control_permissions: undefined,
+    controlled_context: undefined,
+  };
 }
 
 export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
@@ -1901,6 +2840,15 @@ export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
     }
     if (message.relay_server !== "") {
       writer.uint32(18).string(message.relay_server);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      writer.uint32(26).bytes(message.socket_addr_v6);
+    }
+    if (message.control_permissions !== undefined) {
+      ControlPermissions.encode(message.control_permissions, writer.uint32(34).fork()).join();
+    }
+    if (message.controlled_context !== undefined) {
+      ControlledContext.encode(message.controlled_context, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -1934,6 +2882,30 @@ export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
             message.relay_server = reader.string();
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.socket_addr_v6 = reader.bytes();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.control_permissions = ControlPermissions.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.controlled_context = ControlledContext.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1950,6 +2922,13 @@ export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
     return {
       socket_addr: isSet(object.socket_addr) ? bytesFromBase64(object.socket_addr) : new Uint8Array(0),
       relay_server: isSet(object.relay_server) ? globalThis.String(object.relay_server) : "",
+      socket_addr_v6: isSet(object.socket_addr_v6) ? bytesFromBase64(object.socket_addr_v6) : new Uint8Array(0),
+      control_permissions: isSet(object.control_permissions)
+        ? ControlPermissions.fromJSON(object.control_permissions)
+        : undefined,
+      controlled_context: isSet(object.controlled_context)
+        ? ControlledContext.fromJSON(object.controlled_context)
+        : undefined,
     };
   },
 
@@ -1961,6 +2940,15 @@ export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
     if (message.relay_server !== "") {
       obj.relay_server = message.relay_server;
     }
+    if (message.socket_addr_v6.length !== 0) {
+      obj.socket_addr_v6 = base64FromBytes(message.socket_addr_v6);
+    }
+    if (message.control_permissions !== undefined) {
+      obj.control_permissions = ControlPermissions.toJSON(message.control_permissions);
+    }
+    if (message.controlled_context !== undefined) {
+      obj.controlled_context = ControlledContext.toJSON(message.controlled_context);
+    }
     return obj;
   },
 
@@ -1971,12 +2959,26 @@ export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
     const message = createBaseFetchLocalAddr();
     message.socket_addr = object.socket_addr ?? new Uint8Array(0);
     message.relay_server = object.relay_server ?? "";
+    message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
+    message.control_permissions = (object.control_permissions !== undefined && object.control_permissions !== null)
+      ? ControlPermissions.fromPartial(object.control_permissions)
+      : undefined;
+    message.controlled_context = (object.controlled_context !== undefined && object.controlled_context !== null)
+      ? ControlledContext.fromPartial(object.controlled_context)
+      : undefined;
     return message;
   },
 };
 
 function createBaseLocalAddr(): LocalAddr {
-  return { socket_addr: new Uint8Array(0), local_addr: new Uint8Array(0), relay_server: "", id: "", version: "" };
+  return {
+    socket_addr: new Uint8Array(0),
+    local_addr: new Uint8Array(0),
+    relay_server: "",
+    id: "",
+    version: "",
+    socket_addr_v6: new Uint8Array(0),
+  };
 }
 
 export const LocalAddr: MessageFns<LocalAddr> = {
@@ -1995,6 +2997,9 @@ export const LocalAddr: MessageFns<LocalAddr> = {
     }
     if (message.version !== "") {
       writer.uint32(42).string(message.version);
+    }
+    if (message.socket_addr_v6.length !== 0) {
+      writer.uint32(50).bytes(message.socket_addr_v6);
     }
     return writer;
   },
@@ -2052,6 +3057,14 @@ export const LocalAddr: MessageFns<LocalAddr> = {
             message.version = reader.string();
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.socket_addr_v6 = reader.bytes();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2071,6 +3084,7 @@ export const LocalAddr: MessageFns<LocalAddr> = {
       relay_server: isSet(object.relay_server) ? globalThis.String(object.relay_server) : "",
       id: isSet(object.id) ? globalThis.String(object.id) : "",
       version: isSet(object.version) ? globalThis.String(object.version) : "",
+      socket_addr_v6: isSet(object.socket_addr_v6) ? bytesFromBase64(object.socket_addr_v6) : new Uint8Array(0),
     };
   },
 
@@ -2091,6 +3105,9 @@ export const LocalAddr: MessageFns<LocalAddr> = {
     if (message.version !== "") {
       obj.version = message.version;
     }
+    if (message.socket_addr_v6.length !== 0) {
+      obj.socket_addr_v6 = base64FromBytes(message.socket_addr_v6);
+    }
     return obj;
   },
 
@@ -2104,6 +3121,7 @@ export const LocalAddr: MessageFns<LocalAddr> = {
     message.relay_server = object.relay_server ?? "";
     message.id = object.id ?? "";
     message.version = object.version ?? "";
+    message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
     return message;
   },
 };
@@ -2273,6 +3291,847 @@ export const PeerDiscovery: MessageFns<PeerDiscovery> = {
   },
 };
 
+function createBaseOnlineRequest(): OnlineRequest {
+  return { id: "", peers: [] };
+}
+
+export const OnlineRequest: MessageFns<OnlineRequest> = {
+  encode(message: OnlineRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    for (const v of message.peers) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OnlineRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOnlineRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.peers.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): OnlineRequest {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      peers: globalThis.Array.isArray(object?.peers) ? object.peers.map((e: any) => globalThis.String(e)) : [],
+    };
+  },
+
+  toJSON(message: OnlineRequest): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.peers?.length) {
+      obj.peers = message.peers;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<OnlineRequest>, I>>(base?: I): OnlineRequest {
+    return OnlineRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OnlineRequest>, I>>(object: I): OnlineRequest {
+    const message = createBaseOnlineRequest();
+    message.id = object.id ?? "";
+    message.peers = object.peers?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseOnlineResponse(): OnlineResponse {
+  return { states: new Uint8Array(0) };
+}
+
+export const OnlineResponse: MessageFns<OnlineResponse> = {
+  encode(message: OnlineResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.states.length !== 0) {
+      writer.uint32(10).bytes(message.states);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OnlineResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOnlineResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.states = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): OnlineResponse {
+    return { states: isSet(object.states) ? bytesFromBase64(object.states) : new Uint8Array(0) };
+  },
+
+  toJSON(message: OnlineResponse): unknown {
+    const obj: any = {};
+    if (message.states.length !== 0) {
+      obj.states = base64FromBytes(message.states);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<OnlineResponse>, I>>(base?: I): OnlineResponse {
+    return OnlineResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OnlineResponse>, I>>(object: I): OnlineResponse {
+    const message = createBaseOnlineResponse();
+    message.states = object.states ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseKeyExchange(): KeyExchange {
+  return { keys: [], version: 0, signed_params: new Uint8Array(0) };
+}
+
+export const KeyExchange: MessageFns<KeyExchange> = {
+  encode(message: KeyExchange, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.keys) {
+      writer.uint32(10).bytes(v!);
+    }
+    if (message.version !== 0) {
+      writer.uint32(16).uint32(message.version);
+    }
+    if (message.signed_params.length !== 0) {
+      writer.uint32(26).bytes(message.signed_params);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): KeyExchange {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseKeyExchange();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.keys.push(reader.bytes());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.version = reader.uint32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.signed_params = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): KeyExchange {
+    return {
+      keys: globalThis.Array.isArray(object?.keys) ? object.keys.map((e: any) => bytesFromBase64(e)) : [],
+      version: isSet(object.version) ? globalThis.Number(object.version) : 0,
+      signed_params: isSet(object.signed_params) ? bytesFromBase64(object.signed_params) : new Uint8Array(0),
+    };
+  },
+
+  toJSON(message: KeyExchange): unknown {
+    const obj: any = {};
+    if (message.keys?.length) {
+      obj.keys = message.keys.map((e) => base64FromBytes(e));
+    }
+    if (message.version !== 0) {
+      obj.version = Math.round(message.version);
+    }
+    if (message.signed_params.length !== 0) {
+      obj.signed_params = base64FromBytes(message.signed_params);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<KeyExchange>, I>>(base?: I): KeyExchange {
+    return KeyExchange.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<KeyExchange>, I>>(object: I): KeyExchange {
+    const message = createBaseKeyExchange();
+    message.keys = object.keys?.map((e) => e) || [];
+    message.version = object.version ?? 0;
+    message.signed_params = object.signed_params ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseKxParams(): KxParams {
+  return { pk: new Uint8Array(0), version: 0 };
+}
+
+export const KxParams: MessageFns<KxParams> = {
+  encode(message: KxParams, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.pk.length !== 0) {
+      writer.uint32(10).bytes(message.pk);
+    }
+    if (message.version !== 0) {
+      writer.uint32(16).uint32(message.version);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): KxParams {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseKxParams();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.pk = reader.bytes();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.version = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): KxParams {
+    return {
+      pk: isSet(object.pk) ? bytesFromBase64(object.pk) : new Uint8Array(0),
+      version: isSet(object.version) ? globalThis.Number(object.version) : 0,
+    };
+  },
+
+  toJSON(message: KxParams): unknown {
+    const obj: any = {};
+    if (message.pk.length !== 0) {
+      obj.pk = base64FromBytes(message.pk);
+    }
+    if (message.version !== 0) {
+      obj.version = Math.round(message.version);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<KxParams>, I>>(base?: I): KxParams {
+    return KxParams.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<KxParams>, I>>(object: I): KxParams {
+    const message = createBaseKxParams();
+    message.pk = object.pk ?? new Uint8Array(0);
+    message.version = object.version ?? 0;
+    return message;
+  },
+};
+
+function createBaseHealthCheck(): HealthCheck {
+  return { token: "" };
+}
+
+export const HealthCheck: MessageFns<HealthCheck> = {
+  encode(message: HealthCheck, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.token !== "") {
+      writer.uint32(10).string(message.token);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HealthCheck {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseHealthCheck();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.token = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): HealthCheck {
+    return { token: isSet(object.token) ? globalThis.String(object.token) : "" };
+  },
+
+  toJSON(message: HealthCheck): unknown {
+    const obj: any = {};
+    if (message.token !== "") {
+      obj.token = message.token;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HealthCheck>, I>>(base?: I): HealthCheck {
+    return HealthCheck.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HealthCheck>, I>>(object: I): HealthCheck {
+    const message = createBaseHealthCheck();
+    message.token = object.token ?? "";
+    return message;
+  },
+};
+
+function createBaseHeaderEntry(): HeaderEntry {
+  return { name: "", value: "" };
+}
+
+export const HeaderEntry: MessageFns<HeaderEntry> = {
+  encode(message: HeaderEntry, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.value !== "") {
+      writer.uint32(18).string(message.value);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HeaderEntry {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseHeaderEntry();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.value = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): HeaderEntry {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      value: isSet(object.value) ? globalThis.String(object.value) : "",
+    };
+  },
+
+  toJSON(message: HeaderEntry): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.value !== "") {
+      obj.value = message.value;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HeaderEntry>, I>>(base?: I): HeaderEntry {
+    return HeaderEntry.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HeaderEntry>, I>>(object: I): HeaderEntry {
+    const message = createBaseHeaderEntry();
+    message.name = object.name ?? "";
+    message.value = object.value ?? "";
+    return message;
+  },
+};
+
+function createBaseHttpProxyRequest(): HttpProxyRequest {
+  return { method: "", path: "", headers: [], body: new Uint8Array(0) };
+}
+
+export const HttpProxyRequest: MessageFns<HttpProxyRequest> = {
+  encode(message: HttpProxyRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.method !== "") {
+      writer.uint32(10).string(message.method);
+    }
+    if (message.path !== "") {
+      writer.uint32(18).string(message.path);
+    }
+    for (const v of message.headers) {
+      HeaderEntry.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.body.length !== 0) {
+      writer.uint32(34).bytes(message.body);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HttpProxyRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseHttpProxyRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.method = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.path = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.headers.push(HeaderEntry.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.body = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): HttpProxyRequest {
+    return {
+      method: isSet(object.method) ? globalThis.String(object.method) : "",
+      path: isSet(object.path) ? globalThis.String(object.path) : "",
+      headers: globalThis.Array.isArray(object?.headers) ? object.headers.map((e: any) => HeaderEntry.fromJSON(e)) : [],
+      body: isSet(object.body) ? bytesFromBase64(object.body) : new Uint8Array(0),
+    };
+  },
+
+  toJSON(message: HttpProxyRequest): unknown {
+    const obj: any = {};
+    if (message.method !== "") {
+      obj.method = message.method;
+    }
+    if (message.path !== "") {
+      obj.path = message.path;
+    }
+    if (message.headers?.length) {
+      obj.headers = message.headers.map((e) => HeaderEntry.toJSON(e));
+    }
+    if (message.body.length !== 0) {
+      obj.body = base64FromBytes(message.body);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HttpProxyRequest>, I>>(base?: I): HttpProxyRequest {
+    return HttpProxyRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HttpProxyRequest>, I>>(object: I): HttpProxyRequest {
+    const message = createBaseHttpProxyRequest();
+    message.method = object.method ?? "";
+    message.path = object.path ?? "";
+    message.headers = object.headers?.map((e) => HeaderEntry.fromPartial(e)) || [];
+    message.body = object.body ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseHttpProxyResponse(): HttpProxyResponse {
+  return { status: 0, headers: [], body: new Uint8Array(0), error: "" };
+}
+
+export const HttpProxyResponse: MessageFns<HttpProxyResponse> = {
+  encode(message: HttpProxyResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.status !== 0) {
+      writer.uint32(8).int32(message.status);
+    }
+    for (const v of message.headers) {
+      HeaderEntry.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.body.length !== 0) {
+      writer.uint32(26).bytes(message.body);
+    }
+    if (message.error !== "") {
+      writer.uint32(34).string(message.error);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HttpProxyResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseHttpProxyResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.status = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.headers.push(HeaderEntry.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.body = reader.bytes();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.error = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): HttpProxyResponse {
+    return {
+      status: isSet(object.status) ? globalThis.Number(object.status) : 0,
+      headers: globalThis.Array.isArray(object?.headers) ? object.headers.map((e: any) => HeaderEntry.fromJSON(e)) : [],
+      body: isSet(object.body) ? bytesFromBase64(object.body) : new Uint8Array(0),
+      error: isSet(object.error) ? globalThis.String(object.error) : "",
+    };
+  },
+
+  toJSON(message: HttpProxyResponse): unknown {
+    const obj: any = {};
+    if (message.status !== 0) {
+      obj.status = Math.round(message.status);
+    }
+    if (message.headers?.length) {
+      obj.headers = message.headers.map((e) => HeaderEntry.toJSON(e));
+    }
+    if (message.body.length !== 0) {
+      obj.body = base64FromBytes(message.body);
+    }
+    if (message.error !== "") {
+      obj.error = message.error;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HttpProxyResponse>, I>>(base?: I): HttpProxyResponse {
+    return HttpProxyResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HttpProxyResponse>, I>>(object: I): HttpProxyResponse {
+    const message = createBaseHttpProxyResponse();
+    message.status = object.status ?? 0;
+    message.headers = object.headers?.map((e) => HeaderEntry.fromPartial(e)) || [];
+    message.body = object.body ?? new Uint8Array(0);
+    message.error = object.error ?? "";
+    return message;
+  },
+};
+
+function createBaseIceCandidate(): IceCandidate {
+  return { id: "", socket_addr: new Uint8Array(0), session_key: "", candidate: "" };
+}
+
+export const IceCandidate: MessageFns<IceCandidate> = {
+  encode(message: IceCandidate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.socket_addr.length !== 0) {
+      writer.uint32(18).bytes(message.socket_addr);
+    }
+    if (message.session_key !== "") {
+      writer.uint32(26).string(message.session_key);
+    }
+    if (message.candidate !== "") {
+      writer.uint32(34).string(message.candidate);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): IceCandidate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseIceCandidate();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.socket_addr = reader.bytes();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.session_key = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.candidate = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): IceCandidate {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      socket_addr: isSet(object.socket_addr) ? bytesFromBase64(object.socket_addr) : new Uint8Array(0),
+      session_key: isSet(object.session_key) ? globalThis.String(object.session_key) : "",
+      candidate: isSet(object.candidate) ? globalThis.String(object.candidate) : "",
+    };
+  },
+
+  toJSON(message: IceCandidate): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.socket_addr.length !== 0) {
+      obj.socket_addr = base64FromBytes(message.socket_addr);
+    }
+    if (message.session_key !== "") {
+      obj.session_key = message.session_key;
+    }
+    if (message.candidate !== "") {
+      obj.candidate = message.candidate;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<IceCandidate>, I>>(base?: I): IceCandidate {
+    return IceCandidate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<IceCandidate>, I>>(object: I): IceCandidate {
+    const message = createBaseIceCandidate();
+    message.id = object.id ?? "";
+    message.socket_addr = object.socket_addr ?? new Uint8Array(0);
+    message.session_key = object.session_key ?? "";
+    message.candidate = object.candidate ?? "";
+    return message;
+  },
+};
+
 function createBaseRendezvousMessage(): RendezvousMessage {
   return {
     register_peer: undefined,
@@ -2292,6 +4151,13 @@ function createBaseRendezvousMessage(): RendezvousMessage {
     test_nat_request: undefined,
     test_nat_response: undefined,
     peer_discovery: undefined,
+    online_request: undefined,
+    online_response: undefined,
+    key_exchange: undefined,
+    hc: undefined,
+    http_proxy_request: undefined,
+    http_proxy_response: undefined,
+    ice_candidate: undefined,
   };
 }
 
@@ -2347,6 +4213,27 @@ export const RendezvousMessage: MessageFns<RendezvousMessage> = {
     }
     if (message.peer_discovery !== undefined) {
       PeerDiscovery.encode(message.peer_discovery, writer.uint32(178).fork()).join();
+    }
+    if (message.online_request !== undefined) {
+      OnlineRequest.encode(message.online_request, writer.uint32(186).fork()).join();
+    }
+    if (message.online_response !== undefined) {
+      OnlineResponse.encode(message.online_response, writer.uint32(194).fork()).join();
+    }
+    if (message.key_exchange !== undefined) {
+      KeyExchange.encode(message.key_exchange, writer.uint32(202).fork()).join();
+    }
+    if (message.hc !== undefined) {
+      HealthCheck.encode(message.hc, writer.uint32(210).fork()).join();
+    }
+    if (message.http_proxy_request !== undefined) {
+      HttpProxyRequest.encode(message.http_proxy_request, writer.uint32(218).fork()).join();
+    }
+    if (message.http_proxy_response !== undefined) {
+      HttpProxyResponse.encode(message.http_proxy_response, writer.uint32(226).fork()).join();
+    }
+    if (message.ice_candidate !== undefined) {
+      IceCandidate.encode(message.ice_candidate, writer.uint32(234).fork()).join();
     }
     return writer;
   },
@@ -2500,6 +4387,62 @@ export const RendezvousMessage: MessageFns<RendezvousMessage> = {
             message.peer_discovery = PeerDiscovery.decode(reader, reader.uint32());
             continue;
           }
+          case 23: {
+            if (tag !== 186) {
+              break;
+            }
+
+            message.online_request = OnlineRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 24: {
+            if (tag !== 194) {
+              break;
+            }
+
+            message.online_response = OnlineResponse.decode(reader, reader.uint32());
+            continue;
+          }
+          case 25: {
+            if (tag !== 202) {
+              break;
+            }
+
+            message.key_exchange = KeyExchange.decode(reader, reader.uint32());
+            continue;
+          }
+          case 26: {
+            if (tag !== 210) {
+              break;
+            }
+
+            message.hc = HealthCheck.decode(reader, reader.uint32());
+            continue;
+          }
+          case 27: {
+            if (tag !== 218) {
+              break;
+            }
+
+            message.http_proxy_request = HttpProxyRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 28: {
+            if (tag !== 226) {
+              break;
+            }
+
+            message.http_proxy_response = HttpProxyResponse.decode(reader, reader.uint32());
+            continue;
+          }
+          case 29: {
+            if (tag !== 234) {
+              break;
+            }
+
+            message.ice_candidate = IceCandidate.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2541,6 +4484,17 @@ export const RendezvousMessage: MessageFns<RendezvousMessage> = {
         ? TestNatResponse.fromJSON(object.test_nat_response)
         : undefined,
       peer_discovery: isSet(object.peer_discovery) ? PeerDiscovery.fromJSON(object.peer_discovery) : undefined,
+      online_request: isSet(object.online_request) ? OnlineRequest.fromJSON(object.online_request) : undefined,
+      online_response: isSet(object.online_response) ? OnlineResponse.fromJSON(object.online_response) : undefined,
+      key_exchange: isSet(object.key_exchange) ? KeyExchange.fromJSON(object.key_exchange) : undefined,
+      hc: isSet(object.hc) ? HealthCheck.fromJSON(object.hc) : undefined,
+      http_proxy_request: isSet(object.http_proxy_request)
+        ? HttpProxyRequest.fromJSON(object.http_proxy_request)
+        : undefined,
+      http_proxy_response: isSet(object.http_proxy_response)
+        ? HttpProxyResponse.fromJSON(object.http_proxy_response)
+        : undefined,
+      ice_candidate: isSet(object.ice_candidate) ? IceCandidate.fromJSON(object.ice_candidate) : undefined,
     };
   },
 
@@ -2596,6 +4550,27 @@ export const RendezvousMessage: MessageFns<RendezvousMessage> = {
     }
     if (message.peer_discovery !== undefined) {
       obj.peer_discovery = PeerDiscovery.toJSON(message.peer_discovery);
+    }
+    if (message.online_request !== undefined) {
+      obj.online_request = OnlineRequest.toJSON(message.online_request);
+    }
+    if (message.online_response !== undefined) {
+      obj.online_response = OnlineResponse.toJSON(message.online_response);
+    }
+    if (message.key_exchange !== undefined) {
+      obj.key_exchange = KeyExchange.toJSON(message.key_exchange);
+    }
+    if (message.hc !== undefined) {
+      obj.hc = HealthCheck.toJSON(message.hc);
+    }
+    if (message.http_proxy_request !== undefined) {
+      obj.http_proxy_request = HttpProxyRequest.toJSON(message.http_proxy_request);
+    }
+    if (message.http_proxy_response !== undefined) {
+      obj.http_proxy_response = HttpProxyResponse.toJSON(message.http_proxy_response);
+    }
+    if (message.ice_candidate !== undefined) {
+      obj.ice_candidate = IceCandidate.toJSON(message.ice_candidate);
     }
     return obj;
   },
@@ -2657,6 +4632,25 @@ export const RendezvousMessage: MessageFns<RendezvousMessage> = {
     message.peer_discovery = (object.peer_discovery !== undefined && object.peer_discovery !== null)
       ? PeerDiscovery.fromPartial(object.peer_discovery)
       : undefined;
+    message.online_request = (object.online_request !== undefined && object.online_request !== null)
+      ? OnlineRequest.fromPartial(object.online_request)
+      : undefined;
+    message.online_response = (object.online_response !== undefined && object.online_response !== null)
+      ? OnlineResponse.fromPartial(object.online_response)
+      : undefined;
+    message.key_exchange = (object.key_exchange !== undefined && object.key_exchange !== null)
+      ? KeyExchange.fromPartial(object.key_exchange)
+      : undefined;
+    message.hc = (object.hc !== undefined && object.hc !== null) ? HealthCheck.fromPartial(object.hc) : undefined;
+    message.http_proxy_request = (object.http_proxy_request !== undefined && object.http_proxy_request !== null)
+      ? HttpProxyRequest.fromPartial(object.http_proxy_request)
+      : undefined;
+    message.http_proxy_response = (object.http_proxy_response !== undefined && object.http_proxy_response !== null)
+      ? HttpProxyResponse.fromPartial(object.http_proxy_response)
+      : undefined;
+    message.ice_candidate = (object.ice_candidate !== undefined && object.ice_candidate !== null)
+      ? IceCandidate.fromPartial(object.ice_candidate)
+      : undefined;
     return message;
   },
 };
@@ -2700,6 +4694,17 @@ export type Exact<P, I> = P extends Builtin ? P
     & P
     & { [K in keyof P as Extract<K, keyof I>]: Exact<P[K], I[K & keyof I]> }
     & { [K in Exclude<keyof I, KeysOfUnion<P>>]: never };
+
+function longToNumber(int64: { toString(): string }): number {
+  const num = globalThis.Number(int64.toString());
+  if (num > globalThis.Number.MAX_SAFE_INTEGER) {
+    throw new globalThis.Error("Value is larger than Number.MAX_SAFE_INTEGER");
+  }
+  if (num < globalThis.Number.MIN_SAFE_INTEGER) {
+    throw new globalThis.Error("Value is smaller than Number.MIN_SAFE_INTEGER");
+  }
+  return num;
+}
 
 function isSet(value: any): boolean {
   return value !== null && value !== undefined;
