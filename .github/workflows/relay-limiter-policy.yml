@@ -1,0 +1,56 @@
+name: Limiter migration policy and saturation
+on:
+  push:
+    branches: [chore/501-limiter-policy-validation]
+permissions:
+  contents: read
+env:
+  BASE: a10d7d07741a4e412539b9153091183c47ab65b4
+  HEAD: cc193bec0adc430ddf2d8e711c73c002062c9402
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build exact release revisions
+        run: |
+          set -euxo pipefail
+          for rev in "$BASE" "$HEAD"; do
+            git worktree add --detach "/tmp/$rev" "$rev"
+            (cd "/tmp/$rev/server"; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+            cp /tmp/relay-target/release/hbbr "/tmp/hbbr-$rev"
+          done
+          sha256sum /tmp/hbbr-*
+      - name: Prepare isolated network
+        run: |
+          set -eux
+          python3 -m venv /tmp/relay-venv
+          /tmp/relay-venv/bin/pip install websockets==15.0.1
+          sudo ip netns add df501
+          sudo ip -n df501 link set lo up
+          sudo ip -n df501 addr add 192.0.2.1/32 dev lo
+      - name: Verify rate changes blacklist downgrade and repeated aborts
+        run: |
+          set -euo pipefail
+          sudo ip netns exec df501 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-limiter-policy.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" | tee /tmp/limiter-policy.jsonl
+      - name: Verify real socket saturation and per-session contention
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sudo ip netns exec df501 runuser -u "$(id -un)" -- env RELAY_TEST_HOST=192.0.2.1 /tmp/relay-venv/bin/python -u .github/scripts/relay-saturation-validation.py "/tmp/hbbr-$BASE" "/tmp/hbbr-$HEAD" | tee /tmp/limiter-saturation.jsonl
+      - name: Save raw samples
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: limiter-policy-and-saturation
+          path: |
+            /tmp/limiter-policy.jsonl
+            /tmp/limiter-saturation.jsonl
+          if-no-files-found: warn
+      - name: Remove isolated network
+        if: always()
+        run: sudo ip netns delete df501 || true
