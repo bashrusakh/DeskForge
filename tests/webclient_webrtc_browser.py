@@ -114,6 +114,12 @@ EXCHANGE = """async (mode) => {
       receiver.close();
       return result;
     }
+    const {checkBrowserHandshake} = await import('/webrtc-handshake-fixtures.mjs');
+    const fp = answerer.localDescription.sdp.split(/\\r?\\n/)
+      .find(line => line.startsWith('a=fingerprint:'))?.slice('a=fingerprint:'.length);
+    assert(fp, 'native SDP fingerprint missing');
+    await checkBrowserHandshake(peer, fp);
+    console.log('PASS: signed device identity bound to actual DTLS certificate');
     const a = received(remote);
     channel.send(Uint8Array.of(0,255,42));
     assert(JSON.stringify(await a) === '[0,255,42]', 'forward data');
@@ -234,6 +240,19 @@ if __name__ == "__main__":
             str(root / "api/resources/web/js/src/webrtc.ts"),
             str(root / "api/resources/web/js/src/webrtc-stream.ts"),
         ], check=True, cwd=root)
+        subprocess.run([
+            str(root / "web-client-ui/node_modules/.bin/tsc"),
+            "--strict", "--target", "ES2020", "--module", "ESNext",
+            "--moduleResolution", "bundler", "--skipLibCheck", "--noEmit",
+            str(root / "api/resources/web/js/src/webrtc-handshake.ts"),
+        ], check=True, cwd=root)
+        subprocess.run([
+            "node", "--input-type=module", "-e",
+            "import {rolldown} from 'rolldown'; "
+            "const build = await rolldown({input: 'tests/webrtc-handshake-fixtures.mjs', platform: 'browser'}); "
+            "try { await build.write({file: process.argv[1], format: 'esm'}); } finally { await build.close(); }",
+            str(Path(output, "webrtc-handshake-fixtures.mjs")),
+        ], check=True, cwd=root / "web-client-ui")
         Path(output, "index.html").write_text("<!doctype html><title>WebRTC test</title>")
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=output)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -247,6 +266,7 @@ if __name__ == "__main__":
                     print(f"WebRTC benchmark browser: {browser.version}", flush=True)
                     try:
                         page = browser.new_page()
+                        page.on("console", lambda message: print(message.text, flush=True))
                         page.goto(f"http://127.0.0.1:{server.server_port}/", timeout=15000)
                         print(page.evaluate(EXCHANGE), flush=True)
                         if "--benchmark" in sys.argv[1:]:
