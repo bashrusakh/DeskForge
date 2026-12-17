@@ -296,12 +296,21 @@ export const useSessionStore = defineStore('session', {
           const active = this.activeDisplay
           // Topology has no authoritative current_display. Do not select
           // display zero or reuse modes for a different monitor at this index.
-          if (!previous || !active || previous.name !== active.name) {
+          if (!active || (previous && previous.name !== active.name)) {
+            // The old capture target no longer identifies a monitor. Keep
+            // input disabled until a new SwitchDisplay confirms the target.
+            this.currentDisplay = -1
             this.resolutionModes = []
             this.resolutionRequest = null
             this.unconfirmedResolution = null
+            this.applyDisplay()
+          } else {
+            // Topology snapshots do not carry the capture service's cursor
+            // embedding state; preserve it until a SwitchDisplay says otherwise.
+            const embedded = this.cursorEmbedded
+            this.applyDisplay()
+            this.cursorEmbedded = embedded
           }
-          this.applyDisplay()
           this.cursorPositionKnown = false
           this.cursorPositionLocal = false
           this.confirmResolution()

@@ -307,3 +307,73 @@ test('resolution changes follow peer confirmation, permission and monitor lifecy
   assert.equal(store.resolutionRequest, null)
   assert.deepEqual(store.resolutionModes, [])
 })
+
+test('late confirmation clears timeout and a topology broadcast does not reset the session', () => {
+  const { store } = setup()
+  const target = { width: 1280, height: 720 }
+  const info = peerInfo()
+  const second = { ...info.displays[0], name: 'Secondary', x: -1920 }
+  store.beginConnect('1')
+  store.setPeerInfo({ ...info, current_display: 1, version: '1.5.5', displays: [...info.displays, second],
+    resolutions: { resolutions: [target] } })
+  store.handleEvent({ name: 'permission', payload: { keyboard: true } })
+  store.beginResolutionRequest(target)
+  store.expireResolutionRequest(store.resolutionRequest)
+  assert.equal(store.resolutionUnconfirmed, true)
+  store.handleEvent({ name: 'displays_changed', payload: [...info.displays, { ...second, ...target }] })
+  assert.equal(store.currentDisplay, 1)
+  assert.equal(store.peerInfo.version, '1.5.5')
+  assert.equal(store.permissionsSeen.keyboard, true)
+  assert.equal(store.remoteWidth, 1280)
+  assert.equal(store.resolutionUnconfirmed, false)
+  store.handleEvent({ name: 'displays_changed', payload: info.displays })
+  assert.equal(store.currentDisplay, -1)
+  assert.equal(store.canChangeResolution, false)
+  assert.equal(store.remoteWidth, 0)
+  assert.deepEqual(store.resolutionModes, [])
+  store.handleEvent({ name: 'switch_display', payload: { display: 0, width: 1920, height: 1080,
+    resolutions: { resolutions: [target] }, cursor_embedded: true } })
+  assert.equal(store.canChangeResolution, true)
+  store.handleEvent({ name: 'displays_changed', payload: info.displays })
+  assert.equal(store.cursorEmbedded, true)
+})
+
+test('macOS resolution confirmation uses the topology scale, not stale capture dimensions', () => {
+  const { store } = setup()
+  const target = { width: 1280, height: 720 }
+  const info = peerInfo()
+  store.beginConnect('1')
+  store.setPeerInfo({ ...info, platform: 'Mac OS', version: '1.5.5',
+    displays: [{ ...info.displays[0], width: 3840, height: 2160, scale: 2 }],
+    resolutions: { resolutions: [target] } })
+  assert.deepEqual(store.remoteResolution, { width: 1920, height: 1080 })
+  assert.equal(store.beginResolutionRequest(target), true)
+  store.handleEvent({ name: 'switch_display', payload: { display: 0, width: 2560, height: 1440 } })
+  assert.notEqual(store.resolutionRequest, null)
+  store.handleEvent({ name: 'displays_changed', payload: [{ ...info.displays[0], width: 2560, height: 1440, scale: 2 }] })
+  assert.deepEqual(store.remoteResolution, target)
+  assert.equal(store.resolutionRequest, null)
+})
+
+test('local display preference survives reconnect and store recreation without writing peer settings', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const map = new Map()
+  try {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: key => map.get(key) ?? null,
+      setItem: (key, value) => map.set(key, value),
+    } })
+    const { store } = setup()
+    assert.equal(store.displayMode, 'fit')
+    store.setDisplayMode('actual')
+    store.beginConnect('1')
+    assert.equal(store.displayMode, 'actual')
+    assert.deepEqual(store.settings, {})
+    assert.equal(setup().store.displayMode, 'actual')
+    store.setDisplayMode('fit')
+    assert.equal(setup().store.displayMode, 'fit')
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else delete globalThis.localStorage
+  }
+})

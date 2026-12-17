@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolveWebRoot, webAssetUrl } from '../api/resources/web/js/src/web-root.ts';
 import { toDecodePath } from '../api/resources/web/js/src/decode-path.ts';
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../api/resources/web/js/src/peer-options.ts';
+import { qualityProfile } from '../api/resources/web/js/src/quality-profile.ts';
 import { savePeers } from '../api/resources/web/js/src/peers-store.ts';
 
 // The class method body, brace-matched from its declaration: source-level
@@ -132,4 +133,23 @@ test('guest shares retain the rendezvous account authorization contract', () => 
   const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
   const request = methodBody(connection, 'async _start(id: string)');
   assert.match(request, /token: localStorage\.getItem\("access_token"\) \|\| undefined/);
+});
+
+test('native quality profiles use the same validated mapping for login and live changes', () => {
+  assert.deepEqual(qualityProfile('low'), { quality: 'low', fps: 15 });
+  assert.deepEqual(qualityProfile('balanced'), { quality: 'balanced', fps: 30 });
+  assert.deepEqual(qualityProfile('smooth'), { quality: 'low', fps: 30 });
+  assert.deepEqual(qualityProfile('best'), { quality: 'best', fps: 30 });
+  assert.equal(qualityProfile('constructor'), undefined);
+  assert.equal(qualityProfile(undefined), undefined);
+  const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
+  assert.match(methodBody(connection, 'getOptionMessage()'), /msg\.custom_fps = profile\.fps/);
+  const live = methodBody(connection, 'setImageQuality(');
+  assert.match(live, /if \(!profile\) return;[\s\S]*this\.setOption\("image-quality", value\)/);
+  assert.match(live, /custom_fps: profile\.fps/);
+});
+
+test('topology updates use a separate event rather than repeating login', () => {
+  const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
+  assert.match(methodBody(connection, 'async msgLoop()'), /msg\?\.peer_info[\s\S]*name: "displays_changed", payload: msg\.peer_info\.displays/);
 });

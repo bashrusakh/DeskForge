@@ -28,7 +28,14 @@ function selectResolution(key: string): void {
   if (mode) actions.selectResolution(mode)
 }
 
-const quality = computed(() => store.settings['image-quality'] || 'balanced')
+const qualityLabel = computed(() => {
+  switch (store.settings['image-quality']) {
+    case 'low': return t('QualityLow')
+    case 'smooth': return t('QualitySmooth')
+    case 'best': return t('QualityBest')
+    default: return t('QualityBalanced')
+  }
+})
 const codecPreference = computed(() => CODEC_PREFERENCE.includes(store.settings['codec-preference'])
   ? store.settings['codec-preference'] : 'auto')
 const webCodecsRequiresHttps = !globalThis.isSecureContext
@@ -122,18 +129,7 @@ function rendezvousHost(): string {
       <h3>{{ t('RemoteOptions') }}</h3>
       <div class="settings__row">
         <span>{{ t('ImageQuality') }}</span>
-        <el-select
-          class="settings__select"
-          :teleported="false"
-          :model-value="quality"
-          :aria-label="t('ImageQuality')"
-          @change="actions.selectQuality"
-        >
-          <el-option :label="t('QualityLow')" value="low" />
-          <el-option :label="t('QualityBalanced')" value="balanced" />
-          <el-option :label="t('QualitySmooth')" value="smooth" />
-          <el-option :label="t('QualityBest')" value="best" />
-        </el-select>
+        <span class="settings__value">{{ qualityLabel }}</span>
       </div>
       <p class="settings__help">{{ t('QualityProfileHelp') }}</p>
       <div class="settings__row">

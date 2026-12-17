@@ -184,3 +184,13 @@ test('clipboard copy failures are recorded for the toast host', async () => {
   assert.equal(await asyncSink.copyToClipboard('text'), false)
   assert.equal(store.clipboardFailures, 2)
 })
+
+test('resolution command forwards only the explicit requested mode', () => {
+  const { actions, calls, store } = setup()
+  store.beginConnect('1')
+  store.setPeerInfo(peerInfo())
+  const target = { width: 1280, height: 720 }
+  actions.selectResolution(target)
+  assert.deepEqual(calls, [['changeDisplayResolution', target]])
+  assert.equal(store.remoteWidth, 1920)
+})

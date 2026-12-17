@@ -36,15 +36,27 @@ remote sessions, but the connect screen renders without one.
 
 ## Session video and quality monitor
 
-Display settings distinguish local scaling (fit or actual size, one remote
-pixel per physical viewer pixel, with scrollbars) from remote resolution.
+Display settings distinguish local scaling (fit or actual size, one decoded
+pixel per physical viewer pixel) from remote resolution. Actual size provides
+native scrollbars and a toolbar toggle for local navigation with touch, wheel
+and keyboard input; local navigation does not forward these gestures.
 Local scaling is saved in browser storage and does not change the decoded
 canvas backing store. Remote resolution is an explicit per-session command,
 available on peers from 1.2.4 with advertised modes and keyboard permission.
 Match viewer selects the closest advertised mode to the physical viewer size
 once; resizing or reconnecting never sends a resolution request. The current
-resolution follows peer events; a missing confirmation is reported separately.
-Existing quality presets retain their RustDesk values and native adaptation.
+resolution follows peer events, including independent monitor topology updates;
+a missing confirmation is reported separately and cleared on a matching late
+report. macOS modes use the peer-reported capture size and display scale.
+
+The toolbar is the video profile editor; the settings drawer shows the active
+preference and explains the trade-offs. Profiles use the existing per-peer
+`image-quality` preference and RustDesk `OptionMessage` quality/FPS requests:
+Economy (existing `low`, Low/15 FPS), Balanced (`balanced`, Balanced/30 FPS),
+Smoothness (`smooth`, Low/30 FPS), and Clarity (`best`, Best/30 FPS). Balanced
+remains the default. These are requested targets, not guaranteed frame rates.
+Older peers may ignore the FPS field; RustDesk remains responsible for native
+adaptation. No browser-side QoS controller is introduced.
 
 Settings offer Auto or a preferred codec among the browser's advertised
 capabilities. RustDesk negotiates the actual stream; a preference is not a

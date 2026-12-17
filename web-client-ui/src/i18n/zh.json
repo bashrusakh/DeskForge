@@ -123,7 +123,8 @@
   "ResolutionUnavailable": { "One": "此显示器或当前权限不支持更改分辨率。" },
   "ResolutionPending": { "One": "正在等待远程显示器确认更改…" },
   "ResolutionUnconfirmed": { "One": "远端未确认请求的分辨率。上方显示当前分辨率。" },
-  "QualityProfileHelp": { "One": "省流量请求低画质和 15 FPS；流畅度请求低画质和 30 FPS。均衡和清晰度请求 30 FPS。RustDesk 自适应实际视频流；旧版远端可能忽略帧率请求。" },
+  "QualityProfileHelp": { "One": "在工具栏中更改配置。省流量请求低画质和 15 FPS；流畅度请求低画质和 30 FPS。均衡和清晰度请求 30 FPS。RustDesk 自适应实际视频流；旧版远端可能忽略帧率请求。" },
   "QualitySmooth": { "One": "流畅度" },
-  "PanViewport": { "One": "本地导航" }
+  "PanViewport": { "One": "本地导航" },
+  "PanActive": { "One": "本地导航 — 使用工具栏控件返回远程操作。" }
 }

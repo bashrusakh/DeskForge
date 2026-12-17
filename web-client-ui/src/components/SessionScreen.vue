@@ -257,8 +257,9 @@ onBeforeUnmount(() => {
     >
       <RemoteCanvas ref="canvasView" :pan-mode="panMode" />
     </div>
+    <p v-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
     <button
-      v-if="!panMode && !focused && !store.msgbox"
+      v-else-if="!focused && !store.msgbox"
       type="button"
       class="session-shell__hint"
       @click="captureKeyboard"

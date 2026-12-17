@@ -125,7 +125,8 @@
   "ResolutionUnavailable": { "One": "Resolution changes are unavailable for this display or permission." },
   "ResolutionPending": { "One": "Waiting for the remote display to confirm the change…" },
   "ResolutionUnconfirmed": { "One": "The remote display did not confirm the requested resolution. Current resolution is shown above." },
-  "QualityProfileHelp": { "One": "Economy requests low quality and 15 FPS; Smoothness requests low quality and 30 FPS. Balanced and Clarity request 30 FPS. RustDesk adapts the actual stream; older peers may ignore FPS requests." },
+  "QualityProfileHelp": { "One": "Change the profile in the toolbar. Economy requests low quality and 15 FPS; Smoothness requests low quality and 30 FPS. Balanced and Clarity request 30 FPS. RustDesk adapts the actual stream; older peers may ignore FPS requests." },
   "QualitySmooth": { "One": "Smoothness" },
-  "PanViewport": { "One": "Navigate locally" }
+  "PanViewport": { "One": "Navigate locally" },
+  "PanActive": { "One": "Local navigation — use the toolbar control to return to remote input." }
 }

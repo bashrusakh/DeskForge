@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { advertisedResolutions, matchViewerResolution, supportsDisplayResolution } from '../src/session/display-resolution.ts'
+import { advertisedResolutions, matchViewerResolution, reportedResolution, supportsDisplayResolution } from '../src/session/display-resolution.ts'
 
 test('only display-scoped peers and valid advertised modes are eligible', () => {
   assert.equal(supportsDisplayResolution('1.2.3'), false)
@@ -13,4 +13,10 @@ test('only display-scoped peers and valid advertised modes are eligible', () => 
   assert.deepEqual(modes, [full, small])
   assert.deepEqual(matchViewerResolution(modes, { width: 1300, height: 750 }), small)
   assert.equal(matchViewerResolution(modes, { width: 0, height: 750 }), undefined)
+})
+
+test('logical macOS mode uses reported scale and does not guess it', () => {
+  assert.deepEqual(reportedResolution({ width: 3840, height: 2160 }, 'Mac OS', 2), { width: 1920, height: 1080 })
+  assert.equal(reportedResolution({ width: 3840, height: 2160 }, 'Mac OS', 0), undefined)
+  assert.deepEqual(reportedResolution({ width: 1920, height: 1080 }, 'Windows', 1), { width: 1920, height: 1080 })
 })
