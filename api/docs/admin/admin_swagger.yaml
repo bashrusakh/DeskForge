@@ -540,6 +540,10 @@ definitions:
   admin.PeerUpdateForm:
     properties:
       alias:
+        description: |-
+          Alias is bounded by its 255-byte identifier column and Note by the
+          512-byte note column: an overlong value is rejected, never truncated.
+        maxLength: 255
         type: string
       cpu:
         type: string
@@ -551,6 +555,7 @@ definitions:
         description: |-
           Note is administrator-owned metadata. The pointer distinguishes an
           omitted field (keep) from an explicit empty string (clear).
+        maxLength: 512
         type: string
       os:
         type: string

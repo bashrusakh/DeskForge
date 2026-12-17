@@ -9502,7 +9502,9 @@ const docTemplateadmin = `{
             "type": "object",
             "properties": {
                 "alias": {
-                    "type": "string"
+                    "description": "Alias is bounded by its 255-byte identifier column and Note by the\n512-byte note column: an overlong value is rejected, never truncated.",
+                    "type": "string",
+                    "maxLength": 255
                 },
                 "cpu": {
                     "type": "string"
@@ -9515,7 +9517,8 @@ const docTemplateadmin = `{
                 },
                 "note": {
                     "description": "Note is administrator-owned metadata. The pointer distinguishes an\nomitted field (keep) from an explicit empty string (clear).",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 512
                 },
                 "os": {
                     "type": "string"
