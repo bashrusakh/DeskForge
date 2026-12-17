@@ -1071,23 +1071,30 @@ def verify_server_commands(browser):
             panel = panels.filter(has=page.get_by_role("heading", name=title, exact=True))
             expect(panel.locator("h2.card-title")).to_have_count(1)
             expect(panel.locator("h3")).to_have_count(0)
-            panel_details = panel.locator("details.command-details")
-            expect(panel_details).to_have_count(1)
-            summary = panel_details.locator("> summary")
-            expect(summary).to_have_accessible_name(title + ": Details")
-            expect(panel.locator(".card-tech")).not_to_be_visible()
+            hint = panel.get_by_role("button", name=title + ": Details", exact=True)
+            popup = page.locator(".info-hint-popper:visible")
+            expect(hint).to_have_count(1)
+            expect(hint).to_be_visible()
+            expect(popup).to_have_count(0)
             if help_text:
-                help_locator = panel.get_by_text(help_text, exact=True)
-                expect(help_locator).to_be_visible()
-                expect(panel_details).not_to_contain_text(help_text)
-            summary.focus()
-            page.keyboard.press("Enter")
-            require(panel_details.evaluate("el => el.open"), f"{title}: Enter did not open disclosure")
-            expect(panel.locator(".card-tech")).to_have_text(alias)
-            expect(panel.locator(".card-tech")).to_be_visible()
-            if help_text:
-                expect(help_locator).to_be_visible()
-                expect(panel_details).not_to_contain_text(help_text)
+                expect(panel.get_by_text(help_text, exact=True)).to_be_visible()
+            hint.hover()
+            expect(popup).to_be_visible()
+            expect(popup).to_contain_text(alias)
+            page.keyboard.press("Escape")
+            expect(popup).to_have_count(0)
+            page.mouse.move(0, 0)
+            hint.focus()
+            expect(popup).to_be_visible()
+            expect(popup).to_contain_text(alias)
+            expect(hint).to_have_attribute("aria-describedby", re.compile(r"^el-id-"))
+            require(hint.evaluate("""el => {
+                const popup = document.getElementById(el.getAttribute('aria-describedby'))
+                return !!popup && popup.classList.contains('info-hint-popper') && popup.getClientRects().length > 0
+            }"""), f"{title}: accessible description does not reference its visible tooltip")
+            page.keyboard.press("Escape")
+            expect(popup).to_have_count(0)
+            expect(hint).to_be_focused()
         usage = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Usage"))
         require(usage.evaluate(
             "el => !el.closest('.command-list-grid') && !el.closest('.command-policies') && "
@@ -2252,7 +2259,7 @@ def verify_catalog(browser):
                 f"desktop dialog body max-height/overflow changed: {desktop_send}")
         require(desktop_send["bodyScrollHeight"] > desktop_send["bodyClientHeight"],
                 "send dialog body did not scroll within max-height")
-        require(desktop_send["headerPadding"] == [20, 64, 16, 24],
+        require(desktop_send["headerPadding"] == [24, 64, 16, 24],
                 f"dialog header padding changed: {desktop_send}")
         require(desktop_send["documentOverflow"] <= 1 and desktop_send["overlayOverflow"] <= 1,
                 f"desktop dialog overflowed: {desktop_send}")
@@ -2267,7 +2274,7 @@ def verify_catalog(browser):
         desktop_create = dialog_metrics(dialog)
         require(abs(desktop_create["box"]["width"] - 600) <= 2 and abs((desktop_create["box"]["x"] + desktop_create["box"]["right"]) / 2 - 640) <= 2,
                 f"desktop create dialog geometry changed: {desktop_create}")
-        require(desktop_create["headerPadding"] == [20, 64, 16, 24], f"create dialog header padding changed: {desktop_create}")
+        require(desktop_create["headerPadding"] == [24, 64, 16, 24], f"create dialog header padding changed: {desktop_create}")
         require(desktop_create["footerPadding"] == "0px" and desktop_create["appFooterPadding"] == [16, 24, 16, 24],
                 f"create dialog footer padding changed: {desktop_create}")
         require(abs(desktop_create["bodyMaxHeight"] - 540) <= 1 and desktop_create["bodyOverflowY"] == "auto",
@@ -2296,7 +2303,7 @@ def verify_catalog(browser):
                     f"mobile create dialog left the viewport: {mobile_create}")
             require(mobile_create["maxWidth"] != "none" and abs(box["width"] - 342) <= 2,
                     f"mobile dialog max-width was not applied: {mobile_create}")
-            require(mobile_create["headerPadding"] == [20, 64, 16, 24] and
+            require(mobile_create["headerPadding"] == [24, 64, 16, 24] and
                     mobile_create["footerPadding"] == "0px" and mobile_create["appFooterPadding"] == [16, 24, 16, 24],
                     f"mobile dialog padding changed: {mobile_create}")
             require(abs(mobile_create["bodyMaxHeight"] - 506.4) <= 1 and mobile_create["bodyOverflowY"] == "auto",
