@@ -11,7 +11,7 @@ import (
 	"rustdesk-server/api/model"
 )
 
-// legacyAuditFile is the pre-288 audit_files schema with the real MySQL-ish
+// legacyAuditFile is the pre-295 (originally 288) audit_files schema with the real MySQL-ish
 // shape: untagged strings map to varchar(256) through the ORM's
 // DefaultStringSize, so the fixture declares that width explicitly. SQLite
 // keeps the declared type verbatim, so the widening to text is observable on
@@ -49,7 +49,7 @@ func auditColumnTypes(t *testing.T, db *gorm.DB, dest any) map[string]string {
 }
 
 // TestAuditFileColumnsMigrateAndPreserveRows runs the real startup migration
-// gate over a pre-288 SQLite install: the audit file columns become text,
+// gate over a pre-295 (originally 288) SQLite install: the audit file columns become text,
 // existing rows survive the SQLite table rebuild, and a row at the request-side
 // bounds (Path 1024, Info 4096 bytes) round-trips.
 func TestAuditFileColumnsMigrateAndPreserveRows(t *testing.T) {
@@ -69,7 +69,7 @@ func TestAuditFileColumnsMigrateAndPreserveRows(t *testing.T) {
 	if err := db.Create(legacy).Error; err != nil {
 		t.Fatalf("seed legacy audit row: %v", err)
 	}
-	// The fixture must really be the narrow pre-288 shape, or the text
+	// The fixture must really be the narrow pre-295 (originally 288) shape, or the text
 	// assertion after migration would pass even without a migration.
 	for _, name := range []string{"info", "path"} {
 		if got := auditColumnTypes(t, db, &legacyAuditFile{})[name]; got == "text" {

@@ -1889,7 +1889,7 @@
     "One": "Device status, ownership and connection actions."
   },
   "DeviceSnapshotAt": {
-    "One": "Heartbeat snapshot (UTC): {time}"
+    "One": "Presence snapshot (UTC): {time}"
   },
   "DeviceSnapshotStale": {
     "One": "Out of date or unavailable; refresh for current status."
@@ -1941,6 +1941,18 @@
   },
   "MyDevicesHelp": {
     "One": "Review and connect to your devices."
+  },
+  "RevokeSessions": {
+    "One": "Revoke sessions"
+  },
+  "RevokeSelectedSessions": {
+    "One": "Revoke selected sessions"
+  },
+  "RevokeDeviceSessionsConfirm": {
+    "One": "Revoke your sessions for this device? The device itself is not removed."
+  },
+  "RevokeDeviceSessionsBatchConfirm": {
+    "One": "Revoke your sessions for the selected devices? The devices themselves are not removed."
   },
   "MySharedSessionsHelp": {
     "One": "Review and revoke your web-client sharing links."
@@ -2577,5 +2589,179 @@
   },
   "LicenseResetClockDone": {
     "One": "Clock watermark reset."
+  },
+  "DashboardPresence": {
+    "One": "Device presence"
+  },
+  "DashboardPresenceHelp": {
+    "One": "From the last HBBS registration snapshot. Online, offline and unknown are separate states."
+  },
+  "DashboardTotalDevices": {
+    "One": "Total devices"
+  },
+  "DashboardPresenceSnapshotAt": {
+    "One": "Presence snapshot (UTC): {time}"
+  },
+  "DashboardPresenceSnapshotUnavailable": {
+    "One": "Presence snapshot unavailable"
+  },
+  "DeviceHbbsSeen": {
+    "One": "Last HBBS seen"
+  },
+  "DeviceHttpActivity": {
+    "One": "HTTP activity"
+  },
+  "DeviceInventoryUpdated": {
+    "One": "Inventory update"
+  },
+  "DeviceRegistrationState": {
+    "One": "Registration state"
+  },
+  "DeviceGuid": {
+    "One": "GUID"
+  },
+  "DeviceQuarantineReason": {
+    "One": "Quarantine reason"
+  },
+  "DeviceIdentityReadOnly": {
+    "One": "Device ID and UUID are registered by the client and cannot be edited here."
+  },
+  "PeerMatchStateUnreconciled": {
+    "One": "Unreconciled"
+  },
+  "PeerMatchStateMatched": {
+    "One": "Matched"
+  },
+  "PeerMatchStateQuarantined": {
+    "One": "Quarantined"
+  },
+  "PeerMatchStateRegistrationGone": {
+    "One": "Registration gone"
+  },
+  "DeviceStatus": {
+    "One": "Device status"
+  },
+  "PeerStatusEnabled": {
+    "One": "Enabled"
+  },
+  "PeerStatusDisabled": {
+    "One": "Disabled"
+  },
+  "PeerStatusUnknownHint": {
+    "One": "HBBS has not confirmed this device's status."
+  },
+  "PeerStatusConfirmedAt": {
+    "One": "Confirmed at {time}"
+  },
+  "EnableDevice": {
+    "One": "Enable device"
+  },
+  "DisableDevice": {
+    "One": "Disable device"
+  },
+  "PeerEnableConfirm": {
+    "One": "Enable device {id}? Current status: {current}."
+  },
+  "PeerDisableConfirm": {
+    "One": "Disable device {id}? Current status: {current}."
+  },
+  "PeerEnabled": {
+    "One": "Device enabled."
+  },
+  "PeerDisabled": {
+    "One": "Device disabled."
+  },
+  "Assign": {
+    "One": "Assign"
+  },
+  "PeerAssignTitle": {
+    "One": "Assign device"
+  },
+  "PeerAssignState": {
+    "One": "Assignment state"
+  },
+  "PeerAssignmentNone": {
+    "One": "None"
+  },
+  "PeerAssignmentUnverified": {
+    "One": "Unverified"
+  },
+  "PeerAssignmentVerified": {
+    "One": "Verified"
+  },
+  "PeerAssignmentStateHint": {
+    "One": "Unverified is a legacy owner, not a permission. Naming an owner verifies the assignment; clearing it removes it."
+  },
+  "PeerAssignUser": {
+    "One": "Owner"
+  },
+  "PeerAssignUnassignUser": {
+    "One": "Unassign (clear owner)"
+  },
+  "PeerAssignGroup": {
+    "One": "Device group"
+  },
+  "PeerAssignClearGroup": {
+    "One": "Clear group"
+  },
+  "PeerAssignNoChanges": {
+    "One": "Change the owner or device group before saving."
+  },
+  "PeerDeleteConfirm": {
+    "One": "Delete the registration of device {id}? Its HBBS registration ends and its user/group assignment is cleared. History and metadata are kept; connected sessions are not forcibly closed."
+  },
+  "PeerDeleteDone": {
+    "One": "Device registration deleted. The row is kept as history."
+  },
+  "PeerDeleteAlreadyGone": {
+    "One": "The registration was already gone; the row was already reconciled."
+  },
+  "PeerDeleteAlreadyAbsent": {
+    "One": "HBBS no longer had the registration; the row was reconciled."
+  },
+  "PeerDeleteUnknown": {
+    "One": "The deletion could not be confirmed; the row was kept unchanged."
+  },
+  "PeerDeleteNotFound": {
+    "One": "The device row was not found."
+  },
+  "PeerBatchDeleteConfirm": {
+    "One": "Delete the registrations of {count} selected devices? For each: the HBBS registration ends and its user/group assignment is cleared. History and metadata are kept; connected sessions are not forcibly closed."
+  },
+  "PeerBatchDeleteResult": {
+    "One": "Batch delete result"
+  },
+  "PeerBatchDeleteSummary": {
+    "One": "Deleted: {deleted}; unknown: {unknown}; not found: {notFound}."
+  },
+  "PeerBatchDeletePartial": {
+    "One": "Some registrations were not deleted. Review each row before retrying."
+  },
+  "PeerBatchDeleteAllDeleted": {
+    "One": "Deleted {count} device registrations. Their rows are kept as history."
+  },
+  "PeerBatchDeleteUnknownResult": {
+    "One": "The server did not report per-row delete results. Refresh the list before retrying."
+  },
+  "PeerImportGroupIgnored": {
+    "One": "The group_id column is accepted for legacy exports but ignored; change device groups with Assign."
+  },
+  "PeerImportResultTitle": {
+    "One": "CSV import result"
+  },
+  "PeerImportResultSummary": {
+    "One": "Rows: {total}; updated: {updated}; not found: {notFound}; invalid: {invalid}; error: {error}."
+  },
+  "PeerImportErrorsHelp": {
+    "One": "Rows that were not imported:"
+  },
+  "PeerImportRequestFailed": {
+    "One": "The import request failed; no per-row result was reported. Check the device list before retrying."
+  },
+  "Index": {
+    "One": "Index"
+  },
+  "Reason": {
+    "One": "Reason"
   }
 }

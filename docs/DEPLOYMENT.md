@@ -30,8 +30,10 @@ sudo sh -c 'cd /opt/stacks/deskforge && docker compose up -d'
 ```
 
 Set remote `RUSTDESK_API_RUSTDESK_*` addresses in `.env` to values clients can reach;
-`RELAY` may remain blank or name the externally reachable relay. Use `https://`/`wss://`
-only when TLS is configured. Keep the existing JWT on subsequent deployments.
+`RELAY` may remain blank or name the externally reachable address of the same HBBR
+that runs with HBBS (a relay on another node cannot be correlated for admission,
+see below). Use `https://`/`wss://` only when TLS is configured. Keep the existing JWT
+on subsequent deployments.
 Persistent directories are `data/server` (`/data`),
 `data/api` (`/app/data`), and `data/uploads` (`/app/resources/public/upload`). Admin panel:
 `http://<host>:21114/admin/`, login `admin`. The generated password is printed once in
@@ -49,6 +51,20 @@ defined in the root [`compose.yaml`](../compose.yaml); allow the required TCP/UD
 through the host firewall and any upstream firewall. The default publishes TCP 21114,
 21115–21119 and UDP 21116. TCP 21118/21119 are the ID/relay WebSocket ports;
 existing Compose files must be updated manually if direct WebSocket access is needed.
+
+Relay authorization is delivered locally: HBBS pushes a short-lived grant to
+the local HBBR command port over loopback before a relay can pair. The
+advertised relay address is only what clients are told; the grant always goes
+to `127.0.0.1` on the chosen relay entry's port (or `HBBR_PORT`, default 21117
+when the entry has no port). Grants are create-once and expire after 30
+seconds; a parked relay leg is bounded by the same lifetime.
+
+The supported topology for relay admission is HBBS and HBBR sharing a host and
+loopback namespace, as in the shipped single-image deployment. With HBBR on
+another node the grant reaches only the local command port, so the remote HBBR
+denies the pair (or HBBS refuses the attempt when no local command port is
+reachable). A split relay deployment is a proven boundary, not a silently
+broken configuration, and correlating it would need a wire/contract change.
 
 Keep the deployment directory and `.env` accessible only to trusted administrators.
 Docker access is root-equivalent for a standard rootful daemon. New deployment and data
@@ -677,7 +693,7 @@ The stored columns hold those bounds: `audit_file.info` and `audit_file.path`
 are `text`. MySQL maps untagged strings to `varchar(256)` (the ORM's
 `DefaultStringSize`), which strict mode would reject for a legitimate bounded
 row. PostgreSQL already stored these as `text`, and SQLite does not enforce
-widths, so the database-version 288 migration only widens MySQL storage; it
+widths, so the database-version 295 migration (originally 288) only widens MySQL storage; it
 preserves existing rows. The startup migration and the bounded audit queries
 are exercised on SQLite by default and on real MySQL/PostgreSQL servers when
 `DESKFORGE_TEST_MYSQL_DSN`/`DESKFORGE_TEST_POSTGRES_DSN` point at disposable
@@ -1001,10 +1017,12 @@ truncation: batches are rejected as a whole.
 
 Anonymous HBBS registrations are not managed licensed devices: they never
 appear in the API device table and never count. The managed-device count is a
-single documented seam (`service.ManagedDeviceCount`) that the parallel Device
-Management v1.4 refactor replaces with its match/assignment policy. Login and
-device registration never fail on a quota: the account signs in and the device
-assignment is skipped with a warning. Session duration and P2P are never
+single documented seam (`service.ManagedDeviceCount`) over peer rows with an
+account owner or a device group; the Device Management assignment state stays
+the permission model and does not change what the quota counts. Login and
+device registration never fail on a quota. An explicit assignment that would
+exceed a quota is rejected with an entitlement error (`managed_devices` or
+`assignments`) and writes nothing. Session duration and P2P are never
 commercially limited. Audit retention stays a separate setting (0 by default).
 
 ### Free tier
@@ -1181,6 +1199,11 @@ Wall-clock metadata is limited to local debug builds with
   values. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` also supplies the public HTTP(S)
   origin used by the build runner to fetch branding assets; it must be reachable by that
   runner and has no operational-address fallback.
+- `RUSTDESK_API_ADMIN_INTERNAL_PORT` (default `21120`): loopback-only internal
+  command channel between hbbs and the API in the same container/host, used for
+  registration-continuity policy. It binds `127.0.0.1` only; never publish or
+  port-map it. If the port cannot be bound, the API keeps running and HBBS
+  policy queries fail closed.
 
 ### GHCR publication (maintainers)
 

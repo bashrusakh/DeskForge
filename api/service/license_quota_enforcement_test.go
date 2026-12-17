@@ -35,78 +35,117 @@ func TestUnknownProfileAppliesFreeQuotas(t *testing.T) {
 	}
 }
 
-// A peer already managed through its device group consumes no second
-// managed-devices slot when it is bound to its account.
-func TestPeerAssignmentChargesOnlyNewSlots(t *testing.T) {
+// quotaAssignmentEnv prepares a quota test database with the tables the
+// audited assignment path writes: device groups and server audit rows.
+func quotaAssignmentEnv(t *testing.T) *quotaTestEnv {
+	t.Helper()
 	env := newQuotaTestEnv(t)
+	if err := env.db.AutoMigrate(&model.DeviceGroup{}, &model.ServerAudit{}); err != nil {
+		t.Fatalf("migrate assignment tables: %v", err)
+	}
+	return env
+}
+
+// A device already managed through its device group consumes no second
+// managed-devices slot when it is assigned to its account, while a genuinely
+// new managed device is still rejected once the slot is taken.
+func TestPeerAssignmentChargesOnlyNewSlots(t *testing.T) {
+	env := quotaAssignmentEnv(t)
 	env.proLicense(t, nil, map[string]uint64{
 		model.LicenseQuotaManagedDevices: 1,
 		model.LicenseQuotaAssignments:    5,
 	})
-	if err := env.db.Create(&model.Peer{Id: "grouped", Uuid: "uuid-grouped", GroupId: 3}).Error; err != nil {
+	owner := &model.User{Username: "owner"}
+	if err := env.db.Create(owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	group := &model.DeviceGroup{Name: "group"}
+	if err := env.db.Create(group).Error; err != nil {
+		t.Fatal(err)
+	}
+	operator := &model.User{Username: "admin"}
 
-	AllService.PeerService.UuidBindUserId("device", "uuid-grouped", 1)
-	var bound model.Peer
-	if err := env.db.Where("uuid = ?", "uuid-grouped").First(&bound).Error; err != nil {
+	guid := "guid-grouped"
+	grouped := &model.Peer{Id: "grouped", Uuid: "uuid-grouped", GroupId: group.Id, Guid: &guid, MatchState: model.PeerMatchStateMatched}
+	if err := env.db.Create(grouped).Error; err != nil {
 		t.Fatal(err)
 	}
-	if bound.UserId != 1 {
-		t.Fatalf("group-managed peer binding was rejected: %+v", bound)
+	if _, err := AllService.PeerService.AssignDevice(grouped.RowId, assignUint(owner.Id), nil, operator); err != nil {
+		t.Fatalf("group-managed peer assignment was rejected: %v", err)
+	}
+	var bound model.Peer
+	if err := env.db.Where("row_id = ?", grouped.RowId).First(&bound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if bound.UserId != owner.Id {
+		t.Fatalf("group-managed peer assignment was not stored: %+v", bound)
 	}
 
 	// A genuinely new managed device is still rejected once the one slot is
 	// taken; the delta rule never weakens the quota.
-	if err := env.db.Create(&model.Peer{Id: "fresh", Uuid: "uuid-fresh"}).Error; err != nil {
+	guid = "guid-fresh"
+	fresh := &model.Peer{Id: "fresh", Uuid: "uuid-fresh", Guid: &guid, MatchState: model.PeerMatchStateMatched}
+	if err := env.db.Create(fresh).Error; err != nil {
 		t.Fatal(err)
 	}
-	AllService.PeerService.UuidBindUserId("device", "uuid-fresh", 1)
-	var fresh model.Peer
-	if err := env.db.Where("uuid = ?", "uuid-fresh").First(&fresh).Error; err != nil {
+	if _, err := AllService.PeerService.AssignDevice(fresh.RowId, assignUint(owner.Id), nil, operator); !IsEntitlementError(err) {
+		t.Fatalf("over-quota assignment error = %v, want a quota rejection", err)
+	}
+	var rejected model.Peer
+	if err := env.db.Where("row_id = ?", fresh.RowId).First(&rejected).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fresh.UserId != 0 {
-		t.Fatalf("over-quota peer was bound: %+v", fresh)
+	if rejected.UserId != 0 {
+		t.Fatalf("over-quota peer was assigned: %+v", rejected)
 	}
 }
 
 // Concurrent first assignments cannot both pass the managed-devices check.
 func TestPeerAssignmentQuotaSerialized(t *testing.T) {
-	env := newQuotaTestEnv(t)
+	env := quotaAssignmentEnv(t)
 	env.proLicense(t, nil, map[string]uint64{
 		model.LicenseQuotaManagedDevices: 2,
 		model.LicenseQuotaAssignments:    10,
 	})
-	if err := env.db.Create(&model.Peer{Id: "already", GroupId: 1}).Error; err != nil {
+	owner := &model.User{Username: "owner"}
+	if err := env.db.Create(owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	group := &model.DeviceGroup{Name: "group"}
+	if err := env.db.Create(group).Error; err != nil {
+		t.Fatal(err)
+	}
+	operator := &model.User{Username: "admin"}
+	// One slot is already taken by a group-managed device.
+	guid := "guid-already"
+	if err := env.db.Create(&model.Peer{Id: "already", Uuid: "uuid-already", GroupId: group.Id, Guid: &guid, MatchState: model.PeerMatchStateMatched}).Error; err != nil {
+		t.Fatal(err)
+	}
+	peers := make([]*model.Peer, 0, 2)
 	for i := 0; i < 2; i++ {
-		if err := env.db.Create(&model.Peer{Id: fmt.Sprintf("free-%d", i), Uuid: fmt.Sprintf("uuid-%d", i)}).Error; err != nil {
+		g := fmt.Sprintf("guid-%d", i)
+		peer := &model.Peer{Id: fmt.Sprintf("free-%d", i), Uuid: fmt.Sprintf("uuid-%d", i), Guid: &g, MatchState: model.PeerMatchStateMatched}
+		if err := env.db.Create(peer).Error; err != nil {
 			t.Fatal(err)
 		}
+		peers = append(peers, peer)
 	}
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	assigned := 0
-	for i := 0; i < 2; i++ {
+	for _, peer := range peers {
 		wg.Add(1)
-		go func(i int) {
+		go func(rowId uint) {
 			defer wg.Done()
-			peer := &model.Peer{}
-			if err := DB.Where("uuid = ?", fmt.Sprintf("uuid-%d", i)).First(peer).Error; err != nil {
-				t.Errorf("load peer: %v", err)
-				return
-			}
-			if err := AllService.PeerService.AssignUser(peer, 1); err == nil {
+			if _, err := AllService.PeerService.AssignDevice(rowId, assignUint(owner.Id), nil, operator); err == nil {
 				mu.Lock()
 				assigned++
 				mu.Unlock()
 			} else if !IsEntitlementError(err) {
 				t.Errorf("assign peer: %v", err)
 			}
-		}(i)
+		}(peer.RowId)
 	}
 	wg.Wait()
 	if assigned != 1 {

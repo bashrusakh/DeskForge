@@ -474,6 +474,17 @@ async fn admin_cmd(port: u16, command: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Park a relay leg: HBBR pairs only with a live HBBS-issued grant, and the
+/// harness plays HBBS by pushing one over the loopback command port.
+async fn push_relay_grant(port: u16, uuid: &str) {
+    let response = admin_cmd(
+        port,
+        &format!("relay-grant {uuid} 00000000000000000000000000000000 1"),
+    )
+    .await;
+    assert_eq!(response.trim(), "OK", "relay-grant {uuid}: {response:?}");
+}
+
 async fn metrics(port: u16) -> Value {
     let raw = admin_cmd(port, "metrics").await;
     let line = raw.trim().lines().next().unwrap_or("");
@@ -863,6 +874,7 @@ async fn scenario_pending_cap(cfg: Config, root: PathBuf) -> (Row, Vec<String>) 
         for index in 0..cap + PENDING_EXCESS {
             let mut ws = ws_connect(server.ws_port()).await;
             let uuid = format!("load-pending-{}-{}-{}", run_tag(), cycle, index);
+            push_relay_grant(admin, &uuid).await;
             ws_send(&mut ws, request_relay_bytes(&uuid)).await;
             halves.push(ws);
         }
@@ -993,6 +1005,7 @@ async fn scenario_active_pairs(cfg: Config, root: PathBuf) -> (Row, Vec<String>)
         let mut pairs = Vec::new();
         for index in 0..cap {
             let uuid = format!("load-active-{}-{}-{}", run_tag(), cycle, index);
+            push_relay_grant(admin, &uuid).await;
             let mut a = ws_connect(server.ws_port()).await;
             ws_send(&mut a, request_relay_bytes(&uuid)).await;
             let mut b = ws_connect(server.ws_port()).await;
@@ -1525,6 +1538,7 @@ async fn scenario_latency_under_load(cfg: Config, root: PathBuf) -> (Row, Vec<St
     let mut idle_pairs = Vec::new();
     for index in 0..cfg.active_cap {
         let uuid = format!("load-latency-{}-{}", run_tag(), index);
+        push_relay_grant(hbbr_admin, &uuid).await;
         let mut a = ws_connect(hbbr.ws_port()).await;
         ws_send(&mut a, request_relay_bytes(&uuid)).await;
         let mut b = ws_connect(hbbr.ws_port()).await;

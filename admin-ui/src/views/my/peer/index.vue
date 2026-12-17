@@ -42,16 +42,19 @@
     </page-section>
     <page-section class="list-body" :title="T('MyDevices')" :subtitle="T('RecordCount', { count: listRes.total })">
       <div v-if="!listRes.loading && !listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotLabel">
+          {{ T('DeviceSnapshotAt', { time: snapshotLabel }) }}
+          <span v-if="snapshotStale"> · {{ T('DeviceSnapshotStale') }}</span>
+        </template>
+        <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
       <actions-toolbar :selected="multipleSelection">
         <template #default="{ disabled, selected }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }} ({{ selected.length }})
           </el-button>
-          <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+          <el-button type="danger" :disabled="disabled" @click="toBatchRevoke">
+            {{ T('RevokeSelectedSessions') }} ({{ selected.length }})
           </el-button>
         </template>
       </actions-toolbar>
@@ -103,7 +106,7 @@
             { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toAddressBook', label: T('AddToAddressBook'), run: () => toAddressBook(row) },
             { id: 'toView', label: T('View'), run: () => toView(row) },
-            { id: 'del', label: T('Delete'), run: () => del(row), danger: true }
+            { id: 'revoke', label: T('RevokeSessions'), run: () => revoke(row), danger: true }
           ]" />
         </template>
       </data-table>
@@ -308,8 +311,8 @@
       getList()
     }
   }*/
-  const del = async (row) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
+  const revoke = async (row) => {
+    const cf = await ElMessageBox.confirm(T('RevokeDeviceSessionsConfirm'), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
       type: 'warning',
@@ -423,13 +426,14 @@
       getList()
     }
   }*/
-  const { confirmAndRemove: batchRemovePeers } = useBatchRemove({
+  const { confirmAndRemove: batchRevokePeers } = useBatchRemove({
     batchApi: batchRemove,
     buildPayload: (rows) => ({ row_ids: rows.map(i => i.row_id) }),
     getList,
+    message: () => T('RevokeDeviceSessionsBatchConfirm'),
     selectionRef: multipleSelection,
   })
-  const toBatchDelete = () => batchRemovePeers(multipleSelection.value)
+  const toBatchRevoke = () => batchRevokePeers(multipleSelection.value)
 
   const batchABFormVisible = ref(false)
   const toBatchAddToAB = () => {

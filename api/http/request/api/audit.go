@@ -75,14 +75,16 @@ func boundedAuditInfo(info string, max int) string {
 }
 
 type AuditConnForm struct {
-	Action    string   `json:"action"`
-	ConnId    int64    `json:"conn_id"`
-	Id        string   `json:"id"`
-	Peer      []string `json:"peer"`
-	Ip        string   `json:"ip"`
-	SessionId float64  `json:"session_id"`
-	Type      int      `json:"type"`
-	Uuid      string   `json:"uuid"`
+	Action       string   `json:"action"`
+	ConnId       int64    `json:"conn_id"`
+	Id           string   `json:"id"`
+	Peer         []string `json:"peer"`
+	Ip           string   `json:"ip"`
+	SessionId    float64  `json:"session_id"`
+	Type         int      `json:"type"`
+	Uuid         string   `json:"uuid"`
+	Nonce        string   `json:"nonce"`
+	ConnAuditRef string   `json:"conn_audit_ref"`
 }
 
 func (a *AuditConnForm) ToAuditConn() *model.AuditConn {
@@ -94,28 +96,38 @@ func (a *AuditConnForm) ToAuditConn() *model.AuditConn {
 			fn = a.Peer[1]
 		}
 	}
-	ssid := strconv.FormatFloat(a.SessionId, 'f', -1, 64)
+	// A zero session id means the client sent none. Encoding it as "0" would
+	// make an update overwrite a stored session id with a meaningless value.
+	ssid := ""
+	if a.SessionId != 0 {
+		ssid = strconv.FormatFloat(a.SessionId, 'f', -1, 64)
+	}
 	return &model.AuditConn{
-		Action:    truncateAuditField(a.Action, AuditActionMaxLen),
-		ConnId:    a.ConnId,
-		PeerId:    truncateAuditField(a.Id, AuditPeerIDMaxLen),
-		FromPeer:  truncateAuditField(fp, AuditPeerIDMaxLen),
-		FromName:  truncateAuditField(fn, AuditNameMaxLen),
-		Ip:        truncateAuditField(a.Ip, AuditIPMaxLen),
-		SessionId: truncateAuditField(ssid, AuditSessionIDMaxLen),
-		Type:      a.Type,
-		Uuid:      truncateAuditField(a.Uuid, AuditUUIDMaxLen),
+		Action:       truncateAuditField(a.Action, AuditActionMaxLen),
+		ConnId:       a.ConnId,
+		PeerId:       truncateAuditField(a.Id, AuditPeerIDMaxLen),
+		FromPeer:     truncateAuditField(fp, AuditPeerIDMaxLen),
+		FromName:     truncateAuditField(fn, AuditNameMaxLen),
+		Ip:           truncateAuditField(a.Ip, AuditIPMaxLen),
+		SessionId:    truncateAuditField(ssid, AuditSessionIDMaxLen),
+		Type:         a.Type,
+		Uuid:         truncateAuditField(a.Uuid, AuditUUIDMaxLen),
+		Nonce:        a.Nonce,
+		ConnAuditRef: a.ConnAuditRef,
 	}
 }
 
 type AuditFileForm struct {
-	Id     string `json:"id"`
-	Info   string `json:"info"`
-	IsFile bool   `json:"is_file"`
-	Path   string `json:"path"`
-	PeerId string `json:"peer_id"`
-	Type   int    `json:"type"`
-	Uuid   string `json:"uuid"`
+	Id           string `json:"id"`
+	Info         string `json:"info"`
+	IsFile       bool   `json:"is_file"`
+	Path         string `json:"path"`
+	PeerId       string `json:"peer_id"`
+	Type         int    `json:"type"`
+	Uuid         string `json:"uuid"`
+	ConnId       int64  `json:"conn_id"`
+	Nonce        string `json:"nonce"`
+	ConnAuditRef string `json:"conn_audit_ref"`
 }
 type AuditFileInfo struct {
 	Ip   string `json:"ip"`
@@ -131,15 +143,18 @@ func (a *AuditFileForm) ToAuditFile() *model.AuditFile {
 	}
 
 	return &model.AuditFile{
-		PeerId:   truncateAuditField(a.Id, AuditPeerIDMaxLen),
-		Info:     boundedAuditInfo(a.Info, AuditInfoMaxLen),
-		IsFile:   a.IsFile,
-		FromPeer: truncateAuditField(a.PeerId, AuditPeerIDMaxLen),
-		Path:     truncateAuditField(a.Path, AuditPathMaxLen),
-		Type:     a.Type,
-		Uuid:     truncateAuditField(a.Uuid, AuditUUIDMaxLen),
-		FromName: truncateAuditField(fi.Name, AuditNameMaxLen),
-		Ip:       truncateAuditField(fi.Ip, AuditIPMaxLen),
-		Num:      fi.Num,
+		PeerId:       truncateAuditField(a.Id, AuditPeerIDMaxLen),
+		Info:         boundedAuditInfo(a.Info, AuditInfoMaxLen),
+		IsFile:       a.IsFile,
+		FromPeer:     truncateAuditField(a.PeerId, AuditPeerIDMaxLen),
+		Path:         truncateAuditField(a.Path, AuditPathMaxLen),
+		Type:         a.Type,
+		Uuid:         truncateAuditField(a.Uuid, AuditUUIDMaxLen),
+		ConnId:       a.ConnId,
+		FromName:     truncateAuditField(fi.Name, AuditNameMaxLen),
+		Ip:           truncateAuditField(fi.Ip, AuditIPMaxLen),
+		Num:          fi.Num,
+		Nonce:        a.Nonce,
+		ConnAuditRef: a.ConnAuditRef,
 	}
 }

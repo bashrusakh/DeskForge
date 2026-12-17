@@ -818,11 +818,13 @@ func startMetricsCommandServer(t *testing.T, response string) int {
 		}
 		defer conn.Close()
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-		command := make([]byte, len("metrics "))
+		// The validated wire command carries no trailing space for an
+		// argument-less command; the daemons trim the optional newline.
+		command := make([]byte, len("metrics"))
 		if _, err := io.ReadFull(conn, command); err != nil {
 			return
 		}
-		if string(command) != "metrics " {
+		if string(command) != "metrics" {
 			return
 		}
 		_, _ = io.WriteString(conn, response)

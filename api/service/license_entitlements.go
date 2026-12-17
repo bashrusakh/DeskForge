@@ -245,8 +245,9 @@ func ManagedDeviceCount(db *gorm.DB) (int64, error) {
 }
 
 // AssignedDeviceCount counts devices assigned to an account. It is the
-// current-model meaning of the assignments quota; Device Management v1.4
-// replaces it with its verified assignment state.
+// conservative meaning of the assignments quota: any stored owner counts,
+// while the Device Management assignment_state remains the permission model
+// (an unverified legacy owner is not a permission but still occupies a slot).
 func AssignedDeviceCount(db *gorm.DB) (int64, error) {
 	if db == nil {
 		return 0, nil

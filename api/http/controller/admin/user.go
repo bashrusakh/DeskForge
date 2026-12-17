@@ -223,7 +223,7 @@ func (ct *User) Delete(c *gin.Context) {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+": cannot delete your own account")
 			return
 		}
-		err := service.AllService.UserService.Delete(u)
+		err := service.AllService.UserService.Delete(u, curUser)
 		if err == nil {
 			response.Success(c, nil)
 			return

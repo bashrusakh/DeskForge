@@ -996,6 +996,30 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Exact registration GUID filter for audit connections",
+                        "name": "guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact reporter source filter (client) for audit connections",
+                        "name": "source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: created_at, close_time",
                         "name": "sort_by",
                         "in": "query"
@@ -1019,7 +1043,7 @@ const docTemplateadmin = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.AuditConnList"
+                                            "$ref": "#/definitions/model.AuditConnHistoryList"
                                         }
                                     }
                                 }
@@ -1160,6 +1184,30 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Source peer ID filter for audit file records",
                         "name": "from_peer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact registration GUID filter for audit file records",
+                        "name": "guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact reporter source filter (client) for audit file records",
+                        "name": "source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
                         "in": "query"
                     },
                     {
@@ -2411,6 +2459,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Group name filter",
+                        "name": "name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: name",
                         "name": "sort_by",
                         "in": "query"
@@ -3214,6 +3268,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Group name filter",
+                        "name": "name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: name",
                         "name": "sort_by",
                         "in": "query"
@@ -3551,6 +3611,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "ID",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
                         "in": "query"
                     },
                     {
@@ -4537,7 +4609,7 @@ const docTemplateadmin = `{
                 ],
                 "parameters": [
                     {
-                        "description": "Personal peer ID batch deletion payload",
+                        "description": "Personal device session revocation payload",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -4580,7 +4652,7 @@ const docTemplateadmin = `{
                 ],
                 "parameters": [
                     {
-                        "description": "Personal peer deletion form payload",
+                        "description": "Personal device session revocation payload",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -4638,6 +4710,12 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Last-online time offset filter",
                         "name": "time_ago",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "HBBS presence state: online, offline, unknown",
+                        "name": "presence",
                         "in": "query"
                     },
                     {
@@ -5681,6 +5759,61 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "/admin/peer/assign": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer assignment form payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerAssignForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.PeerAssignResult"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/peer/batchDelete": {
             "post": {
                 "security": [
@@ -5731,6 +5864,7 @@ const docTemplateadmin = `{
                         "token": []
                     }
                 ],
+                "description": "Deprecated: update-only alias of /admin/peer/import for one existing HBBS registration. Never creates an HBBS registration or device identity (the derived projection of a known registration may be created); row_id, uuid and group_id are ignored and empty form fields clear their column.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5763,7 +5897,7 @@ const docTemplateadmin = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.Peer"
+                                            "$ref": "#/definitions/service.PeerImportResult"
                                         }
                                     }
                                 }
@@ -5875,6 +6009,70 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "/admin/peer/import": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer import payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerImportForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/service.PeerImportResult"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "HBBS registration lookup is unavailable or the read deadline expired",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/peer/list": {
             "get": {
                 "security": [
@@ -5912,6 +6110,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "HBBS presence state: online, offline, unknown",
+                        "name": "presence",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "ID",
                         "name": "id",
                         "in": "query"
@@ -5920,6 +6124,30 @@ const docTemplateadmin = `{
                         "type": "string",
                         "description": "Hostname filter",
                         "name": "hostname",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Alias filter",
+                        "name": "alias",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Device group ID; 0 means ungrouped",
+                        "name": "group_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone (HBBS no longer has the registration)",
+                        "name": "match_state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Assignment state: 0 none, 1 unverified legacy assignment (not a permission), 2 verified",
+                        "name": "assignment_state",
                         "in": "query"
                     },
                     {
@@ -6026,6 +6254,49 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "/admin/peer/status": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer status form payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerStatusForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/peer/update": {
             "post": {
                 "security": [
@@ -6049,7 +6320,7 @@ const docTemplateadmin = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/admin.PeerForm"
+                            "$ref": "#/definitions/admin.PeerUpdateForm"
                         }
                     }
                 ],
@@ -6372,6 +6643,204 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "/admin/server_audit/batchDelete": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "Delete server-observed audit events",
+                "parameters": [
+                    {
+                        "description": "Server audit row ids to delete",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.ServerAuditLogIds"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/server_audit/delete": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "Delete one server-observed audit event",
+                "parameters": [
+                    {
+                        "description": "Server audit row to delete",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.ServerAuditId"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/server_audit/list": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "List server-observed audit events",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows per page",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Exact operator account id; 0 selects system actions",
+                        "name": "operator_user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact action, for example peer_delete",
+                        "name": "action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact object registration GUID",
+                        "name": "object_guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Object id substring",
+                        "name": "object_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact result: success, failure, unknown, partial",
+                        "name": "result",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "created_at sort direction: asc, desc (default desc)",
+                        "name": "sort_order",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.ServerAuditList"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/share_record/batchDelete": {
             "post": {
                 "security": [
@@ -6491,6 +6960,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of share records per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
                         "in": "query"
                     },
                     {
@@ -7351,9 +7832,15 @@ const docTemplateadmin = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
+                        "type": "string",
                         "description": "Username filter",
                         "name": "username",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Email filter",
+                        "name": "email",
                         "in": "query"
                     },
                     {
@@ -7477,6 +7964,43 @@ const docTemplateadmin = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/user/status": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Account status update",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.UserStatusForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }
@@ -7907,7 +8431,6 @@ const docTemplateadmin = `{
                     "minLength": 4
                 },
                 "old_password": {
-                    "description": "Required when the current account has a local password.",
                     "type": "string",
                     "minLength": 4
                 }
@@ -7941,7 +8464,6 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "password": {
-                    "description": "Local password; omit for SSO provisioning. Maximum 72 UTF-8 bytes.",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 4
@@ -8314,6 +8836,20 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "admin.PeerAssignForm": {
+            "type": "object",
+            "properties": {
+                "group_id": {
+                    "type": "integer"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "admin.PeerBatchDeleteForm": {
             "type": "object",
             "required": [
@@ -8366,6 +8902,54 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "admin.PeerImportForm": {
+            "type": "object",
+            "properties": {
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/admin.PeerImportRow"
+                    }
+                }
+            }
+        },
+        "admin.PeerImportRow": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "type": "string"
+                },
+                "cpu": {
+                    "type": "string"
+                },
+                "group_id": {
+                    "description": "GroupId is accepted for legacy CSV payloads and ignored: device-group\nassignment goes through the audited /peer/assign endpoint.",
+                    "type": "integer"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "memory": {
+                    "type": "string"
+                },
+                "os": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                },
+                "uuid": {
+                    "description": "Uuid is accepted for legacy CSV payloads and ignored: the HBBS\nregistration identity is authoritative.",
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
         "admin.PeerShareRecordBatchDeleteForm": {
             "type": "object",
             "required": [
@@ -8377,6 +8961,46 @@ const docTemplateadmin = `{
                     "items": {
                         "type": "integer"
                     }
+                }
+            }
+        },
+        "admin.PeerStatusForm": {
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "integer"
+                }
+            }
+        },
+        "admin.PeerUpdateForm": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "type": "string"
+                },
+                "cpu": {
+                    "type": "string"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "memory": {
+                    "type": "string"
+                },
+                "os": {
+                    "type": "string"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "username": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
                 }
             }
         },
@@ -8420,6 +9044,28 @@ const docTemplateadmin = `{
                 },
                 "target": {
                     "type": "string"
+                }
+            }
+        },
+        "admin.ServerAuditId": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "admin.ServerAuditLogIds": {
+            "type": "object",
+            "required": [
+                "ids"
+            ],
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -8590,6 +9236,17 @@ const docTemplateadmin = `{
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 4
+                }
+            }
+        },
+        "admin.UserStatusForm": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "status": {
+                    "$ref": "#/definitions/model.StatusCode"
                 }
             }
         },
@@ -8838,6 +9495,10 @@ const docTemplateadmin = `{
                 "close_time": {
                     "type": "integer"
                 },
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying a file event to a connection\nevent, empty when absent.",
+                    "type": "string"
+                },
                 "conn_id": {
                     "type": "integer"
                 },
@@ -8850,16 +9511,28 @@ const docTemplateadmin = `{
                 "from_peer": {
                     "type": "string"
                 },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled;\nclose/update matching ignores NULL rows so no GUID is attributed\nretroactively. size:32 keeps the index bound explicit for MySQL.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
                 "ip": {
                     "type": "string"
                 },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
                 "peer_id": {
                     "type": "string"
                 },
                 "session_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
                     "type": "string"
                 },
                 "type": {
@@ -8873,13 +9546,13 @@ const docTemplateadmin = `{
                 }
             }
         },
-        "model.AuditConnList": {
+        "model.AuditConnHistoryList": {
             "type": "object",
             "properties": {
                 "list": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.AuditConn"
+                        "$ref": "#/definitions/model.AuditConnHistoryRow"
                     }
                 },
                 "page": {
@@ -8893,9 +9566,80 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "model.AuditConnHistoryRow": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "close_time": {
+                    "type": "integer"
+                },
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying a file event to a connection\nevent, empty when absent.",
+                    "type": "string"
+                },
+                "conn_id": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_at_unix": {
+                    "type": "integer"
+                },
+                "from_name": {
+                    "type": "string"
+                },
+                "from_peer": {
+                    "type": "string"
+                },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled;\nclose/update matching ignores NULL rows so no GUID is attributed\nretroactively. size:32 keeps the index bound explicit for MySQL.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "ip": {
+                    "type": "string"
+                },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
+                "peer_id": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
+                    "type": "string"
+                },
+                "type": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "uuid": {
+                    "type": "string"
+                }
+            }
+        },
         "model.AuditFile": {
             "type": "object",
             "properties": {
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying this file event to a\nconnection event, empty when absent.",
+                    "type": "string"
+                },
+                "conn_id": {
+                    "description": "ConnId is the client connection id the stock client also sends with a\nfile event, 0 when the client sent none. It only disambiguates the\ndedup key; it is not a foreign key to an audit_conns row.",
+                    "type": "integer"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -8903,6 +9647,10 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "from_peer": {
+                    "type": "string"
+                },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled.",
                     "type": "string"
                 },
                 "id": {
@@ -8917,6 +9665,10 @@ const docTemplateadmin = `{
                 "is_file": {
                     "type": "boolean"
                 },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
                 "num": {
                     "type": "integer"
                 },
@@ -8924,6 +9676,10 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "peer_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
                     "type": "string"
                 },
                 "type": {
@@ -9362,6 +10118,10 @@ const docTemplateadmin = `{
                 "alias": {
                     "type": "string"
                 },
+                "assignment_state": {
+                    "description": "AssignmentState is the assignment classification: none (no assigned\nuser), unverified (legacy login-derived owner, not a permission), or\nverified (administrable; set only by an explicit authoritative\naction). See the PeerAssignmentState values.",
+                    "type": "integer"
+                },
                 "cpu": {
                     "type": "string"
                 },
@@ -9371,11 +10131,31 @@ const docTemplateadmin = `{
                 "group_id": {
                     "type": "integer"
                 },
+                "guid": {
+                    "description": "Guid is the derived HBBS registration GUID in canonical 32-character\nlower-case hex. It stays NULL until the projection reconciles the row.\nA pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL\nand MySQL all allow multiple NULLs under a unique index but not multiple\nempty strings.",
+                    "type": "string"
+                },
+                "hbbs_online": {
+                    "description": "HbbsOnline is the registration's online state in the last complete\nHBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it\nis the device presence (see PeerPresenceAt), never API HTTP activity.",
+                    "type": "boolean"
+                },
+                "hbbs_status": {
+                    "description": "HbbsStatus is the registration's enabled/disabled status from the last\nconfirmed HBBS answer: 0 enabled, 1 disabled, NULL unknown. It is the\nHBBS status marker (never API HTTP activity) and uses the same 0/1\nvalues as the loopback peer command boundary. It is not a permission by\nitself. A client must treat the status as unknown when this value is\nNULL or HbbsStatusAt is 0 (see HbbsStatusKnown).",
+                    "type": "integer"
+                },
+                "hbbs_status_at": {
+                    "description": "HbbsStatusAt is the unix second when HbbsStatus was last confirmed: the\nsnapshot instant when the sync confirmed the registration status, or\nthe read-back instant of the admin status endpoint. 0 means never\nconfirmed; HbbsStatus is then NULL as well.",
+                    "type": "integer"
+                },
                 "hostname": {
                     "type": "string"
                 },
                 "id": {
                     "type": "string"
+                },
+                "last_hbbs_seen": {
+                    "description": "LastHbbsSeen is the HBBS registration last_seen (unix seconds): when\nHBBS last accepted a registration from the device, 0 when unknown or\ngone. It is a derived diagnostic, not the freshness source.",
+                    "type": "integer"
                 },
                 "last_online_ip": {
                     "type": "string"
@@ -9383,10 +10163,29 @@ const docTemplateadmin = `{
                 "last_online_time": {
                     "type": "integer"
                 },
+                "last_sysinfo_at": {
+                    "type": "integer"
+                },
+                "match_state": {
+                    "description": "MatchState records the projection's reconciliation result for this row:\nunreconciled, matched, quarantined, or registration_gone. See the\nPeerMatchState values.",
+                    "type": "integer"
+                },
                 "memory": {
                     "type": "string"
                 },
                 "os": {
+                    "type": "string"
+                },
+                "presence": {
+                    "description": "Presence is the computed presence state of this row at the list\nsnapshot. It is not persisted; see the PeerPresence* values.",
+                    "type": "string"
+                },
+                "presence_snapshot_at": {
+                    "description": "PresenceSnapshotAt is the singleton HBBS snapshot time used to compute\nPresence. It is not persisted and is set by single-row responses (the\nadmin detail endpoint); list responses report the snapshot once at the\nlist level instead.",
+                    "type": "integer"
+                },
+                "quarantine_reason": {
+                    "description": "QuarantineReason is a short machine-readable reason when MatchState is\nPeerMatchStateQuarantined, and empty otherwise.",
                     "type": "string"
                 },
                 "row_id": {
@@ -9419,6 +10218,75 @@ const docTemplateadmin = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/model.Peer"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "presence_window_seconds": {
+                    "type": "integer"
+                },
+                "snapshot_at": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.ServerAudit": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is the server operation, for example peer_delete.",
+                    "type": "string"
+                },
+                "context": {
+                    "description": "Context is a bounded key=value summary built only from typed values.",
+                    "type": "string"
+                },
+                "created_at": {
+                    "description": "CreatedAt and UpdatedAt are declared here instead of embedding\nTimeModel so created_at carries an index: the default list order and\nthe time-range filters use it.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "object_guid": {
+                    "description": "ObjectGuid is the device registration GUID when the object is a device,\ncanonical 32-character lower-case hex. NULL when the object is not a\ndevice or its GUID was unknown at event time.",
+                    "type": "string"
+                },
+                "object_id": {
+                    "description": "ObjectId identifies the object at event time: a device id, account id\nor requested row number.",
+                    "type": "string"
+                },
+                "operator_name": {
+                    "description": "OperatorName is the acting account's username snapshot at event time.",
+                    "type": "string"
+                },
+                "operator_user_id": {
+                    "description": "OperatorUserId is the acting account id, 0 for a system action.",
+                    "type": "integer"
+                },
+                "result": {
+                    "description": "Result is one of the ServerAuditResult values.",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ServerAuditList": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ServerAudit"
                     }
                 },
                 "page": {
@@ -10021,6 +10889,40 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "secret": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.PeerAssignResult": {
+            "type": "object",
+            "properties": {
+                "assignment_state": {
+                    "type": "integer"
+                },
+                "group_id": {
+                    "type": "integer"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.PeerImportResult": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "index": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "result": {
                     "type": "string"
                 }
             }

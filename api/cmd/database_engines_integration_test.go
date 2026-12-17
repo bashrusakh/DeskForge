@@ -42,7 +42,7 @@ func engineTests() []engineTest {
 			env:  mysqlTestDSNEnv,
 			dialector: func(dsn string) gorm.Dialector {
 				// DefaultStringSize mirrors orm.NewMysql: untagged strings
-				// become varchar(256), the shape migration 288 widens.
+				// become varchar(256), the shape migration 295 (originally 288) widens.
 				return mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256})
 			},
 		},
@@ -138,7 +138,7 @@ func timeModelAt(at time.Time) model.TimeModel {
 }
 
 // TestDatabaseEnginesMigration runs the real startup migration gate against a
-// fresh MySQL and PostgreSQL schema. It covers the pre-288 audit table with
+// fresh MySQL and PostgreSQL schema. It covers the pre-295 (originally 288) audit table with
 // the MySQL-ish varchar(256) shape and an existing row (the case that only
 // matters on MySQL), the widening to text, the recorded DatabaseVersion and a
 // bounded audit row round-trip.
@@ -147,7 +147,7 @@ func TestDatabaseEnginesMigration(t *testing.T) {
 		t.Run(engine.name, func(t *testing.T) {
 			db := openEngineTestDB(t, engine)
 
-			// A pre-288 install: the audit table has the narrow shape and
+			// A pre-295 (originally 288) install: the audit table has the narrow shape and
 			// already holds a row the migration must preserve.
 			if err := db.AutoMigrate(&legacyAuditFile{}); err != nil {
 				t.Fatalf("create legacy audit table: %v", err)

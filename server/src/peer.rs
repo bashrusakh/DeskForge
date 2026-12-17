@@ -1,15 +1,17 @@
+use crate::api_policy::{registration_allowed, RegistrationPolicy};
 use crate::common::*;
 use crate::database;
 use hbb_common::{
     bytes::Bytes,
     log,
     rendezvous_proto::*,
-    tokio::sync::{Mutex, OwnedMutexGuard, RwLock},
+    tokio::sync::{Mutex, RwLock},
     ResultType,
 };
 use serde_derive::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
+    collections::HashSet,
     net::SocketAddr,
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -18,9 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) type IpBlockMap = HashMap<String, ((u32, Instant), (HashSet<String>, Instant))>;
+type IpBlockMap = HashMap<String, ((u32, Instant), (HashSet<String>, Instant))>;
 type UserStatusMap = HashMap<Vec<u8>, Arc<(Option<Vec<u8>>, bool)>>;
-pub(crate) type IpChangesMap = HashMap<String, (Instant, HashMap<String, i32>)>;
+type IpChangesMap = HashMap<String, (Instant, HashMap<String, i32>)>;
 lazy_static::lazy_static! {
     pub(crate) static ref IP_BLOCKER: Mutex<IpBlockMap> = Default::default();
     pub(crate) static ref USER_STATUS: RwLock<UserStatusMap> = Default::default();
@@ -48,9 +50,13 @@ pub(crate) const MIN_ID_BYTES: usize = 6;
 /// accepted while still bounding the value. The id must remain printable
 /// ASCII; a longer or binary id is refused.
 pub(crate) const MAX_ID_BYTES: usize = 255;
-/// Machine UIDs are 32-40 bytes on the platforms hbb_common supports
-/// (machine-id, MachineGuid, IOPlatformUUID); 128 tolerates platform variants.
-pub(crate) const MAX_UUID_BYTES: usize = 128;
+/// Machine UIDs are at most ~36 bytes on the platforms hbb_common supports
+/// (32-hex machine-id, 36-char MachineGuid/IOPlatformUUID, 32-byte key-pair
+/// fallback). 64 leaves headroom and is the one bound shared with the loopback
+/// policy channel (`api_policy::MAX_UUID_BYTES`, raw bytes) and the Go
+/// projection (`maxPeerUuidHexBytes = 128`, the hex form): a UUID accepted at
+/// registration is always queryable and representable downstream.
+pub(crate) const MAX_UUID_BYTES: usize = 64;
 /// A RustDesk pk is a 32-byte curve25519 public key; 64 leaves room for an
 /// alternate key encoding while refusing unbounded blobs.
 pub(crate) const MAX_PK_BYTES: usize = 64;
@@ -109,10 +115,18 @@ pub(crate) struct Peer {
     pub(crate) guid: Vec<u8>,
     pub(crate) uuid: Bytes,
     pub(crate) pk: Bytes,
-    // pub(crate) user: Option<Vec<u8>>,
+    /// Raw `peer.status` marker: NULL or zero is enabled, anything else is
+    /// disabled.
+    pub(crate) status: Option<i64>,
+    /// When `status` was last read from the persisted row. Bounds how long a
+    /// cached marker may be reused by the admission paths.
+    pub(crate) status_checked: Instant,
     pub(crate) info: PeerInfo,
-    // pub(crate) disabled: bool,
     pub(crate) reg_pk: (u32, Instant), // how often register_pk
+    /// When the persisted `last_seen` was last written. The database
+    /// conditional update enforces the actual bound; this only keeps a
+    /// registration packet from running that statement every time.
+    pub(crate) last_seen_written: Instant,
 }
 
 impl Default for Peer {
@@ -123,11 +137,30 @@ impl Default for Peer {
             guid: Vec::new(),
             uuid: Bytes::new(),
             pk: Bytes::new(),
+            status: None,
+            status_checked: get_expired_time(),
             info: Default::default(),
-            // user: None,
-            // disabled: false,
             reg_pk: (0, get_expired_time()),
+            last_seen_written: get_expired_time(),
         }
+    }
+}
+
+/// How long a cached `status` marker may be reused before it is re-read from
+/// the database. Registration and admission paths refresh within this bound,
+/// so a persisted Disable or Enable is observed shortly after the change
+/// without one query per packet.
+pub(crate) const STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// `peer.status` mapping shared with the registration projections: NULL or
+/// zero means enabled, any other marker means disabled.
+pub(crate) fn is_status_disabled(status: Option<i64>) -> bool {
+    !matches!(status, None | Some(0))
+}
+
+impl Peer {
+    pub(crate) fn is_disabled(&self) -> bool {
+        is_status_disabled(self.status)
     }
 }
 
@@ -166,43 +199,12 @@ impl Drop for RegistrationPin {
     }
 }
 
-/// Serializes the identity check and durable write of one id's registration.
-/// Released (and its id forgotten when nobody else waits) on drop.
-pub(crate) struct RegistrationLock {
-    locks: Arc<StdMutex<HashMap<String, Arc<Mutex<()>>>>>,
-    id: String,
-    guard: Option<OwnedMutexGuard<()>>,
-}
-
-impl Drop for RegistrationLock {
-    fn drop(&mut self) {
-        // Release the id first, then forget it if no other registration is
-        // waiting or running: the lock state stays bounded by in-flight
-        // registrations instead of growing with every id ever seen.
-        self.guard.take();
-        let mut locks = self
-            .locks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if locks
-            .get(&self.id)
-            .map(|lock| Arc::strong_count(lock) == 1)
-            .unwrap_or(false)
-        {
-            locks.remove(&self.id);
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct PeerMap {
     map: Arc<RwLock<HashMap<String, LockPeer>>>,
     /// Ids with a registration in flight. Such an entry is never evicted:
     /// dropping it would make a successful registration unreachable.
     pinned: Arc<StdMutex<HashMap<String, usize>>>,
-    /// One async mutex per id with a registration in flight, so the identity
-    /// check and the durable write cannot interleave for the same id.
-    registration_locks: Arc<StdMutex<HashMap<String, Arc<Mutex<()>>>>>,
     max_peers: usize,
     /// 0 means unlimited. An operator policy, not a commercial quota.
     max_registered_peers: usize,
@@ -247,7 +249,6 @@ impl PeerMap {
         let pm = Self {
             map: Default::default(),
             pinned: Default::default(),
-            registration_locks: Default::default(),
             max_peers,
             max_registered_peers,
             last_sweep: Default::default(),
@@ -255,6 +256,12 @@ impl PeerMap {
             db: database::Database::new(&db).await?,
         };
         Ok(pm)
+    }
+
+    /// Build a map around an already opened database. Test-only.
+    #[cfg(test)]
+    pub(crate) fn with_database(db: database::Database) -> Self {
+        Self::for_test(db, DEFAULT_MAX_PEERS_IN_MEMORY, 0)
     }
 
     /// Construct a map around an existing database with explicit caps.
@@ -267,35 +274,12 @@ impl PeerMap {
         Self {
             map: Default::default(),
             pinned: Default::default(),
-            registration_locks: Default::default(),
             max_peers,
             max_registered_peers,
             last_sweep: Default::default(),
             // Tests must not depend on wall-clock time between operations.
             sweep_interval: Duration::ZERO,
             db,
-        }
-    }
-
-    /// Serialize registrations of `id`. The guard is held across the identity
-    /// check and the durable write, so two overlapping registrations of the
-    /// same id cannot both decide it is new and then overwrite each other.
-    pub(crate) async fn lock_registration(&self, id: &str) -> RegistrationLock {
-        let lock = {
-            let mut locks = self
-                .registration_locks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            locks
-                .entry(id.to_owned())
-                .or_insert_with(|| Arc::new(Mutex::new(())))
-                .clone()
-        };
-        let guard = lock.lock_owned().await;
-        RegistrationLock {
-            locks: self.registration_locks.clone(),
-            id: id.to_owned(),
-            guard: Some(guard),
         }
     }
 
@@ -395,47 +379,248 @@ impl PeerMap {
         true
     }
 
+    /// Re-read one cached registration's `status` marker when the bounded
+    /// interval elapsed. The caller holds the peer write lock.
+    pub(crate) async fn refresh_status_locked(&self, id: &str, peer: &mut Peer) {
+        if peer.status_checked.elapsed() < STATUS_REFRESH_INTERVAL {
+            return;
+        }
+        // Advance before reading so a failing database is retried at the same
+        // bounded rate instead of on every packet.
+        peer.status_checked = Instant::now();
+        match self.db.get_peer(id).await {
+            Ok(Some(row)) => peer.status = row.status,
+            Ok(None) => {}
+            Err(err) => log::error!("db.get_peer({}) failed: {}", id, err),
+        }
+    }
+
+    /// Refresh one cached peer's `status` within its bound.
+    pub(crate) async fn refresh_status(&self, id: &str, peer: &LockPeer) {
+        let mut p = peer.write().await;
+        self.refresh_status_locked(id, &mut p).await;
+    }
+
+    /// Apply a confirmed persisted `status` marker to every cached
+    /// registration carrying `guid` and refresh its stamp, so admission uses
+    /// the new marker immediately instead of after the bounded interval.
+    pub(crate) async fn apply_cached_status(&self, guid: &[u8], status: Option<i64>) {
+        let peers: Vec<LockPeer> = self.map.read().await.values().cloned().collect();
+        for peer in peers {
+            let mut p = peer.write().await;
+            if p.guid == guid {
+                p.status = status;
+                p.status_checked = Instant::now();
+            }
+        }
+    }
+
+    /// Drop every cached registration carrying `guid` after its persisted row
+    /// was deleted. A later registration for the same id starts from a fresh
+    /// placeholder instead of inheriting the deleted identity.
+    pub(crate) async fn remove_cached_by_guid(&self, guid: &[u8]) {
+        let mut map = self.map.write().await;
+        let mut stale = Vec::new();
+        for (id, peer) in map.iter() {
+            if peer.read().await.guid == guid {
+                stale.push(id.clone());
+            }
+        }
+        for id in stale {
+            map.remove(&id);
+        }
+    }
+
+    /// Record `last_seen` for a persisted registration at the current time.
+    /// The caller holds the peer write lock.
+    pub(crate) async fn touch_last_seen(&self, id: &str, peer: &mut Peer) -> bool {
+        self.touch_last_seen_at(id, peer, hbb_common::get_time() / 1000)
+            .await
+    }
+
+    /// Record `last_seen` for a persisted registration at `now` (unix
+    /// seconds). The database statement is conditional, so this writes at most
+    /// once per [`database::LAST_SEEN_WRITE_INTERVAL_SECONDS`] per device; the
+    /// cached instant only avoids running it per packet. Returns whether the
+    /// row was written.
+    pub(crate) async fn touch_last_seen_at(&self, id: &str, peer: &mut Peer, now: i64) -> bool {
+        if peer.guid.is_empty()
+            || peer.last_seen_written.elapsed()
+                < Duration::from_secs(database::LAST_SEEN_WRITE_INTERVAL_SECONDS as u64)
+        {
+            return false;
+        }
+        // Advance before the write so a failing database is retried at the
+        // same bounded rate instead of on every packet.
+        peer.last_seen_written = Instant::now();
+        match self.db.touch_peer_last_seen(id, now).await {
+            Ok(written) => written,
+            Err(err) => {
+                log::error!("db.touch_peer_last_seen({}) failed: {}", id, err);
+                false
+            }
+        }
+    }
+
+    /// Insert a new registration for `id` and publish it in memory. The
+    /// caller holds the peer write lock and has cleared any inherited
+    /// identity, so a deleted registration is not resurrected with its old
+    /// GUID or assignments.
+    async fn insert_registration(
+        &self,
+        id: &str,
+        w: &mut Peer,
+        addr: SocketAddr,
+        uuid: Bytes,
+        pk: Bytes,
+        info: PeerInfo,
+        info_str: String,
+        policy: &dyn RegistrationPolicy,
+    ) -> register_pk_response::Result {
+        use register_pk_response::Result::{
+            ID_EXISTS, NOT_SUPPORT, OK, SERVER_ERROR, TOO_FREQUENT, UUID_MISMATCH,
+        };
+
+        match self
+            .db
+            .insert_peer_bounded(id, &uuid, &pk, &info_str, self.max_registered_peers)
+            .await
+        {
+            Ok(database::InsertPeerOutcome::Inserted(guid)) => {
+                w.guid = guid;
+                w.uuid = uuid;
+                w.pk = pk;
+                w.status = None;
+                w.status_checked = Instant::now();
+                w.info = info;
+                w.socket_addr = addr;
+                w.last_reg_time = Instant::now();
+                self.touch_last_seen(id, w).await;
+                OK
+            }
+            Ok(database::InsertPeerOutcome::IdExists) => {
+                // Another request won the insert: adopt its persisted row
+                // only when it carries the same identity.
+                let persisted = match self.db.get_peer(id).await {
+                    Ok(Some(row)) => row,
+                    Ok(None) => {
+                        log::error!("id {} is taken but has no persisted row", id);
+                        return SERVER_ERROR;
+                    }
+                    Err(err) => {
+                        log::error!("db.get_peer failed: {}", err);
+                        return SERVER_ERROR;
+                    }
+                };
+                if persisted.uuid.as_slice() != uuid.as_ref() {
+                    // The id genuinely belongs to another identity.
+                    return ID_EXISTS;
+                }
+                // The id already carries this identity with another key, so
+                // adopting it replaces the key like a normal registration.
+                // HBBS-local registration mutations are serialized by the
+                // peer write lock the caller holds, but API-side assignment
+                // changes are not distributed-locked with HBBS: the policy
+                // answer is a snapshot. The residual window is bounded by the
+                // check before and the revalidation after the write, and
+                // fail-closed: no OK while the last observed policy is
+                // managed or unavailable.
+                let persisted_uuid = Bytes::from(persisted.uuid.clone());
+                let key_change = persisted.pk.as_slice() != pk.as_ref();
+                if key_change
+                    && !registration_allowed(policy, &persisted.guid, &persisted_uuid).await
+                {
+                    return NOT_SUPPORT;
+                }
+                let persisted_info =
+                    serde_json::from_str::<PeerInfo>(&persisted.info).unwrap_or_default();
+                if persisted_info.ip != info.ip && key_change {
+                    return UUID_MISMATCH;
+                }
+                match self.db.update_pk(&persisted.guid, id, &pk, &info_str).await {
+                    Ok(database::UpdatePkOutcome::Updated(status)) => {
+                        if key_change {
+                            let old_pk = Bytes::from(persisted.pk.clone());
+                            let res = self
+                                .revalidate_key_write(
+                                    w,
+                                    id,
+                                    &persisted.guid,
+                                    &persisted_uuid,
+                                    &old_pk,
+                                    &persisted_info,
+                                    &pk,
+                                    &info,
+                                    policy,
+                                )
+                                .await;
+                            if res != OK {
+                                return res;
+                            }
+                        }
+                        w.guid = persisted.guid;
+                        w.uuid = uuid;
+                        w.pk = pk;
+                        w.status = status;
+                        w.status_checked = Instant::now();
+                        w.info = info;
+                        w.socket_addr = addr;
+                        w.last_reg_time = Instant::now();
+                        OK
+                    }
+                    Ok(database::UpdatePkOutcome::NotFound) => SERVER_ERROR,
+                    Err(err) if database::is_unique_violation_err(&err) => ID_EXISTS,
+                    Err(err) => {
+                        log::error!("db.update_pk failed: {}", err);
+                        SERVER_ERROR
+                    }
+                }
+            }
+            Ok(database::InsertPeerOutcome::Full) => {
+                REGISTERED_PEER_REJECTIONS.record_with(|total| {
+                    format!(
+                        "registered peer cap {} reached, rejecting new registration of {}, {} so far",
+                        self.max_registered_peers, id, total
+                    )
+                });
+                TOO_FREQUENT
+            }
+            Err(err) => {
+                log::error!("db.insert_peer failed: {}", err);
+                SERVER_ERROR
+            }
+        }
+    }
+
+    /// Persist a RegisterPk registration before publishing it in memory.
+    ///
+    /// The peer lock is held across the database write, so concurrent requests
+    /// for one id commit in order and only a confirmed persisted row is
+    /// published. A unique-id conflict re-reads that row and re-applies the
+    /// stock identity checks instead of creating a second identity.
+    ///
+    /// A changed public key is revalidated after the write: the answer taken
+    /// before it is only a snapshot. See [`PeerMap::revalidate_key_write`].
     #[inline]
     pub(crate) async fn update_pk(
-        &mut self,
+        &self,
         id: String,
         peer: LockPeer,
         addr: SocketAddr,
         uuid: Bytes,
         pk: Bytes,
         ip: String,
+        policy: &dyn RegistrationPolicy,
     ) -> register_pk_response::Result {
-        log::info!("update_pk {} {:?} {:?} {:?}", id, addr, uuid, pk);
-        // Serialize the identity decision and the write for this id. The
-        // caller's check can race with another registration of the same id
-        // (both may still see an empty uuid); re-reading it under this lock
-        // makes the later one see the uuid the earlier one persisted and
-        // reject it like any known identity, instead of overwriting it.
-        let _registration = self.lock_registration(&id).await;
-        let current_uuid = peer.read().await.uuid.clone();
-        if !current_uuid.is_empty() && current_uuid != uuid {
-            log::warn!(
-                "Peer {} uuid mismatch on write: {:?} vs {:?}",
-                id,
-                uuid,
-                current_uuid
-            );
-            return register_pk_response::Result::UUID_MISMATCH;
-        }
-        #[cfg(test)]
-        registration_race_yield().await;
-        let (info_str, guid) = {
-            let mut w = peer.write().await;
-            w.socket_addr = addr;
-            w.uuid = uuid.clone();
-            w.pk = pk.clone();
-            w.last_reg_time = Instant::now();
-            w.info.ip = ip;
-            (
-                serde_json::to_string(&w.info).unwrap_or_default(),
-                w.guid.clone(),
-            )
+        use register_pk_response::Result::{
+            ID_EXISTS, NOT_SUPPORT, OK, SERVER_ERROR, UUID_MISMATCH,
         };
+
+        log::info!("update_pk {} {:?} {:?} {:?}", id, addr, uuid, pk);
+        let mut w = peer.write().await;
+        let mut info = w.info.clone();
+        info.ip = ip.clone();
+        let info_str = serde_json::to_string(&info).unwrap_or_default();
         if info_str.len() > MAX_PEER_INFO_BYTES {
             log::warn!(
                 "Peer {} registration info is too large ({} bytes)",
@@ -444,84 +629,459 @@ impl PeerMap {
             );
             return register_pk_response::Result::INVALID_ID_FORMAT;
         }
-        if guid.is_empty() {
-            // Write the registration: insert it, or update the row that
-            // already owns this id (a concurrent registration of the same id
-            // may have won the insert). The capped write checks and writes in
-            // one statement; an already-registered id is updated instead of
-            // being rejected by the cap, because it does not increase the
-            // count. Only a new id at the cap is rejected.
-            match self
-                .db
-                .register_peer(&id, &uuid, &pk, &info_str, self.max_registered_peers)
-                .await
-            {
-                Ok(Some(guid)) => peer.write().await.guid = guid,
-                Ok(None) => {
-                    REGISTERED_PEER_REJECTIONS.record_with(|total| {
-                        format!(
-                            "registered peer cap {} reached, rejecting new registration of {}, {} so far",
-                            self.max_registered_peers, id, total
-                        )
-                    });
-                    return register_pk_response::Result::TOO_FREQUENT;
-                }
-                Err(err) => {
-                    log::error!("db.register_peer failed: {}", err);
-                    return register_pk_response::Result::SERVER_ERROR;
-                }
-            }
-        } else {
-            if let Err(err) = self.db.update_pk(&guid, &id, &pk, &info_str).await {
-                log::error!("db.update_pk failed: {}", err);
-                return register_pk_response::Result::SERVER_ERROR;
-            }
-            log::info!("pk updated instead of insert");
+        if w.guid.is_empty() {
+            return self
+                .insert_registration(&id, &mut w, addr, uuid, pk, info, info_str, policy)
+                .await;
         }
-        register_pk_response::Result::OK
+        // A changed key for an existing identity is a continuity decision
+        // first. HBBS-local registration mutations are serialized by this
+        // lock, but API-side assignment changes are not distributed-locked
+        // with HBBS: the answer is a snapshot. The residual window is bounded
+        // by this check and the revalidation after the write, and
+        // fail-closed: no OK while the last observed policy is managed or
+        // unavailable. A managed (or undetermined) registration gets the
+        // stable NOT_SUPPORT refusal, which the client does not treat as an
+        // identity rotation; an administrator clears the assignment or
+        // disable through the management plane and the device then registers
+        // normally.
+        let key_change = w.pk != pk;
+        if w.uuid == uuid && key_change && !registration_allowed(policy, &w.guid, &w.uuid).await {
+            return NOT_SUPPORT;
+        }
+        // Re-apply the stock identity checks under the lock: a concurrent
+        // request may have registered this id since the caller checked.
+        if !w.uuid.is_empty() && (w.uuid != uuid || (w.info.ip != ip && key_change)) {
+            return UUID_MISMATCH;
+        }
+        let guid = w.guid.clone();
+        let old_pk = w.pk.clone();
+        let old_info = w.info.clone();
+        let persisted_uuid = w.uuid.clone();
+        match self.db.update_pk(&guid, &id, &pk, &info_str).await {
+            Ok(database::UpdatePkOutcome::Updated(status)) => {
+                if key_change {
+                    match self
+                        .revalidate_key_write(
+                            &mut w,
+                            &id,
+                            &guid,
+                            &persisted_uuid,
+                            &old_pk,
+                            &old_info,
+                            &pk,
+                            &info,
+                            policy,
+                        )
+                        .await
+                    {
+                        OK => {}
+                        res => return res,
+                    }
+                }
+                w.uuid = uuid;
+                w.pk = pk;
+                w.status = status;
+                w.status_checked = Instant::now();
+                w.info = info;
+                w.socket_addr = addr;
+                w.last_reg_time = Instant::now();
+                self.touch_last_seen(&id, &mut w).await;
+                OK
+            }
+            Ok(database::UpdatePkOutcome::NotFound) => {
+                // The row no longer matches the id this request was built
+                // for. Re-read it by GUID instead of inserting a second
+                // registration for the same identity.
+                match self.db.get_peer_record_by_guid(&guid).await {
+                    Ok(Some(row)) if row.id != id => {
+                        log::warn!("update_pk {}: guid now carries id {}, refusing", id, row.id);
+                        SERVER_ERROR
+                    }
+                    Ok(Some(_)) => {
+                        log::error!("update_pk {}: row exists but update matched nothing", id);
+                        SERVER_ERROR
+                    }
+                    Ok(None) => {
+                        // The registration was deleted: follow the
+                        // new-registration path with a new GUID and no
+                        // inherited assignments.
+                        log::warn!("update_pk {}: registration deleted, re-inserting", id);
+                        w.guid.clear();
+                        w.uuid.clear();
+                        w.pk.clear();
+                        w.status = None;
+                        w.status_checked = get_expired_time();
+                        self.insert_registration(
+                            &id, &mut w, addr, uuid, pk, info, info_str, policy,
+                        )
+                        .await
+                    }
+                    Err(err) => {
+                        log::error!(
+                            "update_pk {}: db.get_peer_record_by_guid failed: {}",
+                            id,
+                            err
+                        );
+                        SERVER_ERROR
+                    }
+                }
+            }
+            Err(err) if database::is_unique_violation_err(&err) => ID_EXISTS,
+            Err(err) => {
+                log::error!("db.update_pk failed: {}", err);
+                SERVER_ERROR
+            }
+        }
     }
 
-    /// Read the persisted registration of `id`, if any, without touching the
-    /// in-memory map. The caller decides whether to cache or serve it.
+    /// Re-ask the registration policy after a public-key write and undo the
+    /// write when the answer is not a confirmed `unmanaged` one.
     ///
-    /// "No row" and "the read failed" stay distinct: a failed read must never
-    /// be turned into an unregistered placeholder.
-    async fn load_peer(&self, id: &str) -> ResultType<Option<LockPeer>> {
+    /// The answer taken before the write is only a snapshot: the API can
+    /// assign the device while the write is in flight. Asking again after it
+    /// bounds that window to one query. It cannot close the window: the API
+    /// database and HBBS are not one transaction, and API-side assignment
+    /// changes are not distributed-locked with HBBS.
+    ///
+    /// A write that fails revalidation is reverted in the database (guarded by
+    /// GUID and current id) and never published in memory. If the revert
+    /// itself fails, the new key is already persisted: the in-memory peer is
+    /// made to match what the database keeps, and the caller reports
+    /// SERVER_ERROR so the map never keeps serving the old key as if it were
+    /// persisted.
+    async fn revalidate_key_write(
+        &self,
+        w: &mut Peer,
+        id: &str,
+        guid: &[u8],
+        uuid: &Bytes,
+        old_pk: &Bytes,
+        old_info: &PeerInfo,
+        new_pk: &Bytes,
+        new_info: &PeerInfo,
+        policy: &dyn RegistrationPolicy,
+    ) -> register_pk_response::Result {
+        use register_pk_response::Result::{NOT_SUPPORT, OK, SERVER_ERROR};
+
+        if registration_allowed(policy, guid, uuid).await {
+            return OK;
+        }
+        let old_info_str = serde_json::to_string(old_info).unwrap_or_default();
+        match self.db.update_pk(guid, id, old_pk, &old_info_str).await {
+            Ok(database::UpdatePkOutcome::Updated(status)) => {
+                w.pk = old_pk.clone();
+                w.info = old_info.clone();
+                w.status = status;
+                w.status_checked = Instant::now();
+                NOT_SUPPORT
+            }
+            Ok(database::UpdatePkOutcome::NotFound) => {
+                // The row no longer matches this GUID and id. Re-read the
+                // persisted row so the map reflects the database instead of
+                // guessing.
+                log::error!("revalidate {}: revert matched no row", id);
+                if let Ok(Some(row)) = self.db.get_peer(id).await {
+                    w.uuid = row.uuid.into();
+                    w.pk = row.pk.into();
+                    w.status = row.status;
+                    w.info = serde_json::from_str(&row.info).unwrap_or_default();
+                } else {
+                    w.pk = new_pk.clone();
+                    w.info = new_info.clone();
+                }
+                SERVER_ERROR
+            }
+            Err(err) => {
+                // The new key stays persisted because the revert failed.
+                // Mirror it in memory so the map and the database agree, and
+                // let the caller report the failure.
+                log::error!("revalidate {}: revert failed: {}", id, err);
+                w.pk = new_pk.clone();
+                w.info = new_info.clone();
+                SERVER_ERROR
+            }
+        }
+    }
+
+    /// Rename the persisted registration `old_id` to `new_id`, keeping its
+    /// GUID and the in-memory peer.
+    ///
+    /// The old peer's write lock serializes renames (and stale registrations)
+    /// for one GUID; the persisted row is re-read inside it so a request that
+    /// lost the race cannot move a registration twice or create a second
+    /// identity. The map is updated only after the database committed.
+    ///
+    /// HBBS-local registration mutations are serialized by that lock, but
+    /// API-side assignment changes are not distributed-locked with HBBS: the
+    /// policy answer is a snapshot. The residual window is bounded by the
+    /// check immediately before the rename and the one after it, and
+    /// fail-closed: no OK while the last observed policy is managed or
+    /// unavailable.
+    pub(crate) async fn rename(
+        &self,
+        old_id: &str,
+        new_id: &str,
+        uuid: &Bytes,
+        policy: &dyn RegistrationPolicy,
+    ) -> register_pk_response::Result {
+        use register_pk_response::Result::{ID_EXISTS, NOT_SUPPORT, OK, SERVER_ERROR};
+
+        // Resolve the old registration (cached or persisted); a missing one is
+        // a server error, never a client identity rotation.
+        let Some(old_peer) = self.get(old_id).await else {
+            log::warn!("rename {} -> {}: unknown old id", old_id, new_id);
+            return SERVER_ERROR;
+        };
+        let mut w = old_peer.write().await;
+        if w.guid.is_empty() || w.uuid.as_ref() != uuid.as_ref() {
+            log::warn!("rename {} -> {}: identity mismatch", old_id, new_id);
+            return SERVER_ERROR;
+        }
+        let guid = w.guid.clone();
+        let persisted = match self.db.get_peer_record_by_guid(&guid).await {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                log::warn!("rename {} -> {}: guid has no row", old_id, new_id);
+                return SERVER_ERROR;
+            }
+            Err(err) => {
+                log::error!("rename {} -> {}: db read failed: {}", old_id, new_id, err);
+                return SERVER_ERROR;
+            }
+        };
+        if persisted.id != old_id || persisted.uuid.as_slice() != uuid.as_ref() {
+            log::warn!(
+                "rename {} -> {}: persisted row is {} with a different identity",
+                old_id,
+                new_id,
+                persisted.id
+            );
+            return SERVER_ERROR;
+        }
+        // Check the new id owner through the database; locking another peer
+        // here could deadlock against a concurrent reverse rename.
+        match self.db.get_peer_record(new_id).await {
+            Ok(Some(row)) if row.guid != guid => return ID_EXISTS,
+            Ok(_) => {}
+            Err(err) => {
+                log::error!("rename {} -> {}: db read failed: {}", old_id, new_id, err);
+                return SERVER_ERROR;
+            }
+        }
+        // An assigned registration keeps its identity: refuse the rename
+        // under the same lock that guards the database rename below, and fail
+        // closed when the policy is undetermined. An administrator clears the
+        // assignment or disable through the management plane to authorize
+        // the rename again.
+        if !registration_allowed(policy, &guid, uuid).await {
+            log::warn!("rename {} -> {}: managed registration", old_id, new_id);
+            return NOT_SUPPORT;
+        }
+        match self.db.rename_peer(&guid, old_id, new_id).await {
+            Ok(database::RenamePeerOutcome::Renamed) => {}
+            Ok(database::RenamePeerOutcome::NotFound) => {
+                log::warn!("rename {} -> {}: row moved concurrently", old_id, new_id);
+                return SERVER_ERROR;
+            }
+            Ok(database::RenamePeerOutcome::IdExists) => return ID_EXISTS,
+            Err(err) => {
+                log::error!(
+                    "rename {} -> {}: db.rename_peer failed: {}",
+                    old_id,
+                    new_id,
+                    err
+                );
+                return SERVER_ERROR;
+            }
+        }
+        w.status = persisted.status;
+        w.status_checked = Instant::now();
+        // Post-rename revalidation: the device may have been assigned while
+        // the rename was in flight. Undo the id move under the same lock.
+        if !registration_allowed(policy, &guid, uuid).await {
+            match self.db.rename_peer(&guid, new_id, old_id).await {
+                Ok(database::RenamePeerOutcome::Renamed) => {
+                    log::warn!(
+                        "rename {} -> {}: managed after rename, reverted",
+                        old_id,
+                        new_id
+                    );
+                    drop(w);
+                    // The policy query ran without the map lock: a concurrent
+                    // `get(new_id)` may have published a second entry for this
+                    // GUID. The row is old_id again, so restore one canonical
+                    // key.
+                    self.reconcile_rename_map(old_id, new_id, &guid, &old_peer)
+                        .await;
+                    return NOT_SUPPORT;
+                }
+                Ok(database::RenamePeerOutcome::IdExists) => {
+                    log::error!(
+                        "rename {} -> {}: managed after rename and {} was taken again",
+                        old_id,
+                        new_id,
+                        old_id
+                    );
+                }
+                Ok(database::RenamePeerOutcome::NotFound) => {
+                    log::error!(
+                        "rename {} -> {}: managed after rename, revert matched no row",
+                        old_id,
+                        new_id
+                    );
+                }
+                Err(err) => {
+                    log::error!(
+                        "rename {} -> {}: managed after rename, revert failed: {}",
+                        old_id,
+                        new_id,
+                        err
+                    );
+                }
+            }
+            // The revert did not restore the old id. Publish the entry under
+            // the id the database actually keeps so the map matches it.
+            let persisted_id = match self.db.get_peer_record_by_guid(&guid).await {
+                Ok(Some(row)) => row.id,
+                Ok(None) | Err(_) => new_id.to_owned(),
+            };
+            drop(w);
+            self.reconcile_rename_map(&persisted_id, old_id, &guid, &old_peer)
+                .await;
+            return SERVER_ERROR;
+        }
+        drop(w);
+        // Defensive reconciliation of the success path as well: the same
+        // concurrent `get` can have published the old id's row under a second
+        // key while the post-check was in flight.
+        self.reconcile_rename_map(new_id, old_id, &guid, &old_peer)
+            .await;
+        OK
+    }
+
+    /// Reconcile the in-memory map with the persisted owner after a rename.
+    ///
+    /// The policy queries of [`PeerMap::rename`] run under the peer write
+    /// lock but not under the map write lock, so a concurrent `get` can
+    /// publish the other id for the same GUID meanwhile. Under the map write
+    /// lock this installs the canonical entry under `canonical_id` and drops
+    /// `stale_id` only when it is a placeholder (empty GUID) or carries the
+    /// renamed GUID; a key that belongs to another persisted registration is
+    /// kept.
+    async fn reconcile_rename_map(
+        &self,
+        canonical_id: &str,
+        stale_id: &str,
+        guid: &[u8],
+        canonical: &LockPeer,
+    ) {
+        let mut map = self.map.write().await;
+        if stale_id != canonical_id {
+            let stale = match map.get(stale_id) {
+                Some(entry) => {
+                    let entry_guid = entry.read().await.guid.clone();
+                    entry_guid.is_empty() || entry_guid == guid
+                }
+                None => false,
+            };
+            if stale {
+                map.remove(stale_id);
+            }
+        }
+        map.insert(canonical_id.to_owned(), canonical.clone());
+    }
+
+    #[inline]
+    pub(crate) async fn get(&self, id: &str) -> Option<LockPeer> {
+        if let Some(p) = self.map.read().await.get(id).cloned() {
+            return Some(p);
+        }
+        let peer = self.load(id).await?;
+        self.publish(id, peer).await
+    }
+
+    /// Read one registration from the database into a fresh in-memory peer
+    /// without publishing it.
+    async fn load(&self, id: &str) -> Option<LockPeer> {
+        match self.load_checked(id).await {
+            Ok(peer) => peer,
+            Err(err) => {
+                // Best-effort read: cache nothing, so the next access retries
+                // instead of remembering a false absence.
+                log::error!("db.get_peer({}) failed: {}", id, err);
+                None
+            }
+        }
+    }
+
+    /// Like [`PeerMap::load`] but keeps a read failure distinct from "no row":
+    /// a failed read never proves the id is unregistered.
+    async fn load_checked(&self, id: &str) -> ResultType<Option<LockPeer>> {
         Ok(self.db.get_peer(id).await?.map(|v| {
             Arc::new(RwLock::new(Peer {
                 guid: v.guid,
                 uuid: v.uuid.into(),
                 pk: v.pk.into(),
-                // user: v.user,
+                status: v.status,
+                status_checked: Instant::now(),
                 info: parse_peer_info(&v.info),
-                // disabled: v.status == Some(0),
                 ..Default::default()
             }))
         }))
     }
 
-    #[inline]
-    pub(crate) async fn get(&self, id: &str) -> Option<LockPeer> {
-        if let Some(peer) = self.map.read().await.get(id).cloned() {
-            return Some(peer);
-        }
-        let peer = match self.load_peer(id).await {
-            Ok(Some(peer)) => peer,
-            Ok(None) => return None,
-            Err(err) => {
-                // Best-effort read: cache nothing, so the next access retries
-                // instead of remembering a false absence.
-                log::error!("db.get_peer({}) failed: {}", id, err);
-                return None;
+    /// Publish one database-loaded peer.
+    ///
+    /// The map write lock serializes this with [`PeerMap::rename`], which
+    /// moves an entry to another id. Re-checking the id alone is not enough:
+    /// the read in [`PeerMap::load`] may predate a rename that already
+    /// published the same GUID under its new id, and inserting then would
+    /// cache two keys for one GUID. The persisted row for the GUID names the
+    /// id that currently owns it, so a stale load is discarded (or the
+    /// existing entry reused) instead of inserted.
+    ///
+    /// No database I/O runs under the map write lock: the persisted owner is
+    /// read first, then re-checked under the lock. A rename publishes its map
+    /// move just after its database rename, so a stale observation retries a
+    /// bounded number of times instead of inserting a second key. A database
+    /// error returns the loaded peer as a cache miss (usable, not cached)
+    /// rather than discarding it.
+    async fn publish(&self, id: &str, peer: LockPeer) -> Option<LockPeer> {
+        /// A rename's database write may be visible before its map move.
+        const ATTEMPTS: usize = 3;
+        let guid = peer.read().await.guid.clone();
+        for _ in 0..ATTEMPTS {
+            let owner = self.db.get_peer_record_by_guid(&guid).await;
+            let mut map = self.map.write().await;
+            if let Some(existing) = map.get(id) {
+                return Some(existing.clone());
             }
-        };
-        let mut map = self.map.write().await;
-        if let Some(existing) = map.get(id) {
-            return Some(existing.clone());
+            match owner {
+                Ok(Some(row)) if row.id != id => {
+                    if let Some(existing) = map.get(&row.id) {
+                        return Some(existing.clone());
+                    }
+                    // The rename has committed its row but not its map move.
+                    drop(map);
+                    hbb_common::tokio::task::yield_now().await;
+                }
+                Ok(Some(_)) => {
+                    if !self.insert_locked(&mut map, id, peer.clone()) {
+                        log::debug!("peer map at capacity, {} not cached", id);
+                    }
+                    return Some(peer);
+                }
+                Ok(None) => return None,
+                Err(err) => {
+                    log::error!("db.get_peer_record_by_guid failed: {}", err);
+                    return Some(peer);
+                }
+            }
         }
-        if !self.insert_locked(&mut map, id, peer.clone()) {
-            log::debug!("peer map at capacity, {} not cached", id);
-        }
+        log::warn!("publish {}: persisted owner kept moving, not cached", id);
+        // Cache miss: the caller still gets the loaded peer, and `get_or`
+        // does not create a placeholder for an id whose row exists elsewhere.
         Some(peer)
     }
 
@@ -533,15 +1093,15 @@ impl PeerMap {
     /// the entry is used for a registration.
     #[inline]
     pub(crate) async fn get_or(&self, id: &str) -> Result<LockPeer, GetOrError> {
-        if let Some(peer) = self.map.read().await.get(id).cloned() {
-            return Ok(peer);
+        if let Some(p) = self.map.read().await.get(id).cloned() {
+            return Ok(p);
         }
         // Resolve an existing registration before taking the map lock. A peer
         // that exists in the database must never be replaced by a default
         // placeholder: the placeholder has no guid, so its registration would
         // have to reconcile against the durable row instead of trusting its
         // own identity.
-        let loaded = match self.load_peer(id).await {
+        let loaded = match self.load_checked(id).await {
             Ok(loaded) => loaded,
             Err(err) => {
                 log::error!("db.get_peer({}) failed: {}", id, err);
@@ -587,6 +1147,17 @@ impl PeerMap {
         count
     }
 
+    /// Whether the in-memory registration for `id` satisfies the same
+    /// freshness predicate used for admission. Cached offline peers and
+    /// unregistered placeholders are not online.
+    pub(crate) async fn is_peer_online(&self, id: &str, timeout_ms: u128) -> bool {
+        let peer = self.map.read().await.get(id).cloned();
+        match peer {
+            Some(peer) => is_online(&*peer.read().await, timeout_ms),
+            None => false,
+        }
+    }
+
     #[inline]
     pub(crate) async fn get_in_memory(&self, id: &str) -> Option<LockPeer> {
         self.map.read().await.get(id).cloned()
@@ -608,11 +1179,13 @@ impl PeerMap {
     }
 }
 
-/// Yield point for tests that need two registrations to interleave between
-/// the identity check and the write. Compiled out of production builds.
-#[cfg(test)]
-async fn registration_race_yield() {
-    hbb_common::tokio::task::yield_now().await;
+/// The single admission/reachability predicate: a persisted, fresh, enabled
+/// registration with key material.
+pub(crate) fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
+    !peer.is_disabled()
+        && !peer.guid.is_empty()
+        && !peer.pk.is_empty()
+        && peer.last_reg_time.elapsed().as_millis() < timeout_ms
 }
 
 fn parse_peer_info(info: &str) -> PeerInfo {
@@ -621,12 +1194,6 @@ fn parse_peer_info(info: &str) -> PeerInfo {
         return Default::default();
     }
     serde_json::from_str::<PeerInfo>(info).unwrap_or_default()
-}
-
-fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
-    !peer.guid.is_empty()
-        && !peer.pk.is_empty()
-        && peer.last_reg_time.elapsed().as_millis() < timeout_ms
 }
 
 fn secs_since(now: Instant, time: Instant) -> u64 {
@@ -771,45 +1338,26 @@ pub(crate) async fn record_ip_change(id: &str, ip: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_policy::test_support::FakePolicy;
+    use async_trait::async_trait;
     use hbb_common::tokio;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
-
-    fn temp_db_path(tag: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "deskforge-peer-{}-{}.sqlite3",
-            tag,
-            uuid::Uuid::new_v4()
-        ))
-    }
-
-    async fn test_peer_map(
-        max_peers: usize,
-        max_registered: usize,
-    ) -> (PeerMap, std::path::PathBuf) {
-        let path = temp_db_path("map");
-        let db = database::Database::new(path.to_str().unwrap())
-            .await
-            .unwrap();
-        (PeerMap::for_test(db, max_peers, max_registered), path)
-    }
-
-    async fn make_online(peer: &LockPeer) {
-        let mut peer = peer.write().await;
-        peer.guid = vec![1];
-        peer.pk = Bytes::from_static(b"pk");
-        peer.last_reg_time = Instant::now();
-    }
-
-    fn ids(values: &[&str]) -> HashSet<String> {
-        values.iter().map(|value| value.to_string()).collect()
-    }
 
     #[tokio::test]
     async fn counts_include_registered_key_only_peers() {
-        let (mut pm, path) = test_peer_map(DEFAULT_MAX_PEERS_IN_MEMORY, 0).await;
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-counts-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let pm = PeerMap::with_database(db);
         let peer = pm.get_or("123456789").await.unwrap();
         assert_eq!(pm.db.count_peers().await.unwrap(), 0);
         assert_eq!(pm.online_count(30_000).await, 0);
+        assert!(!pm.is_peer_online("123456789", 30_000).await);
         assert_eq!(
             pm.update_pk(
                 "123456789".to_owned(),
@@ -818,15 +1366,19 @@ mod tests {
                 Bytes::from_static(b"uuid"),
                 Bytes::from_static(b"pk"),
                 "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
             )
             .await,
             register_pk_response::Result::OK
         );
         assert_eq!(pm.db.count_peers().await.unwrap(), 1);
         assert_eq!(pm.online_count(30_000).await, 1);
+        assert!(pm.is_peer_online("123456789", 30_000).await);
+        assert!(!pm.is_peer_online("unknown", 30_000).await);
         peer.write().await.last_reg_time = Instant::now() - Duration::from_secs(31);
         assert_eq!(pm.db.count_peers().await.unwrap(), 1);
         assert_eq!(pm.online_count(30_000).await, 0);
+        assert!(!pm.is_peer_online("123456789", 30_000).await);
         drop(pm);
         let _ = std::fs::remove_file(path);
     }
@@ -841,13 +1393,1413 @@ mod tests {
         peer.guid = vec![1];
         peer.pk = Bytes::from_static(b"pk");
         assert!(is_online(&peer, 30_000));
+        peer.status = Some(1);
+        assert!(!is_online(&peer, 30_000));
+        peer.status = Some(0);
+        assert!(is_online(&peer, 30_000));
         peer.last_reg_time = Instant::now() - Duration::from_secs(31);
         assert!(!is_online(&peer, 30_000));
     }
 
+    async fn test_peer_map() -> (PeerMap, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-registration-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        (PeerMap::with_database(db), path)
+    }
+
+    async fn register(
+        pm: &PeerMap,
+        id: &str,
+        uuid: &Bytes,
+        pk: &Bytes,
+        addr: &str,
+        ip: &str,
+    ) -> register_pk_response::Result {
+        register_with(pm, &FakePolicy::unmanaged(), id, uuid, pk, addr, ip).await
+    }
+
+    async fn register_with(
+        pm: &PeerMap,
+        policy: &dyn RegistrationPolicy,
+        id: &str,
+        uuid: &Bytes,
+        pk: &Bytes,
+        addr: &str,
+        ip: &str,
+    ) -> register_pk_response::Result {
+        let peer = pm.get_or(id).await.unwrap();
+        pm.update_pk(
+            id.to_owned(),
+            peer,
+            addr.parse().unwrap(),
+            uuid.clone(),
+            pk.clone(),
+            ip.to_owned(),
+            policy,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn rename_moves_the_id_and_keeps_the_guid() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-rename");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            register_pk_response::Result::OK
+        );
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        let guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &FakePolicy::unmanaged())
+                .await,
+            register_pk_response::Result::OK
+        );
+        assert!(pm.db.get_peer("123456789").await.unwrap().is_none());
+        let renamed = pm.db.get_peer("987654321").await.unwrap().unwrap();
+        assert_eq!(renamed.guid, guid);
+        assert_eq!(renamed.uuid, uuid.to_vec());
+        assert!(pm.get_in_memory("123456789").await.is_none());
+        assert!(pm
+            .get_in_memory("987654321")
+            .await
+            .is_some_and(|p| Arc::ptr_eq(&p, &peer)));
+        assert!(pm.get("123456789").await.is_none());
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn rename_to_a_taken_id_is_rejected() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let other = Bytes::from_static(b"uuid-b");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "111111111", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        register(&pm, "222222222", &other, &pk, "127.0.0.1:1001", "127.0.0.1").await;
+        let first = pm.db.get_peer("111111111").await.unwrap().unwrap();
+        let second = pm.db.get_peer("222222222").await.unwrap().unwrap();
+        assert_eq!(
+            pm.rename("111111111", "222222222", &uuid, &FakePolicy::unmanaged())
+                .await,
+            register_pk_response::Result::ID_EXISTS
+        );
+        assert_eq!(
+            pm.db.get_peer("111111111").await.unwrap().unwrap().guid,
+            first.guid
+        );
+        assert_eq!(
+            pm.db.get_peer("222222222").await.unwrap().unwrap().guid,
+            second.guid
+        );
+        assert!(pm.get_in_memory("111111111").await.is_some());
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn rename_checks_the_old_registration_identity() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+        // A rename carries no failure field the stock client would rotate an
+        // identity on: every identity/row problem is a logged server error.
+        assert_eq!(
+            pm.rename(
+                "123456789",
+                "987654321",
+                &Bytes::from_static(b"wrong"),
+                &FakePolicy::unmanaged()
+            )
+            .await,
+            register_pk_response::Result::SERVER_ERROR
+        );
+        assert_eq!(
+            pm.rename("unknown-id", "987654321", &uuid, &FakePolicy::unmanaged())
+                .await,
+            register_pk_response::Result::SERVER_ERROR
+        );
+        assert!(pm.db.get_peer("987654321").await.unwrap().is_none());
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().guid,
+            guid
+        );
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn rename_database_failure_keeps_the_old_id() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        pm.db.close_for_test();
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &FakePolicy::unmanaged())
+                .await,
+            register_pk_response::Result::SERVER_ERROR
+        );
+        assert!(pm.get_in_memory("123456789").await.is_some());
+        assert!(pm.get_in_memory("987654321").await.is_none());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn insert_conflict_adopts_the_persisted_row() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        // Placeholders cached before the rows exist, so the insert conflicts.
+        let matching = pm.get_or("111111111").await.unwrap();
+        let mismatching = pm.get_or("222222222").await.unwrap();
+        let database::InsertPeerOutcome::Inserted(guid) = pm
+            .db
+            .insert_peer("111111111", &uuid, &pk, "{}")
+            .await
+            .unwrap()
+        else {
+            panic!("unexpected insert outcome");
+        };
+        pm.db
+            .insert_peer("222222222", &uuid, &pk, "{}")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            pm.update_pk(
+                "111111111".to_owned(),
+                matching.clone(),
+                "127.0.0.1:1000".parse().unwrap(),
+                uuid.clone(),
+                pk.clone(),
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(matching.read().await.guid, guid);
+        assert!(is_online(&*matching.read().await, 30_000));
+        assert_eq!(pm.db.count_peers().await.unwrap(), 2);
+
+        assert_eq!(
+            pm.update_pk(
+                "222222222".to_owned(),
+                mismatching.clone(),
+                "127.0.0.1:1000".parse().unwrap(),
+                Bytes::from_static(b"other"),
+                pk,
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+            )
+            .await,
+            // The id genuinely belongs to another identity.
+            register_pk_response::Result::ID_EXISTS
+        );
+        assert!(mismatching.read().await.guid.is_empty());
+        assert!(!is_online(&*mismatching.read().await, 30_000));
+        assert_eq!(pm.db.count_peers().await.unwrap(), 2);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn concurrent_registration_keeps_one_row() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"same-uuid");
+        let pk = Bytes::from_static(b"pk");
+        let mut tasks = Vec::new();
+        for i in 0..8 {
+            let pm = pm.clone();
+            let uuid = uuid.clone();
+            let pk = pk.clone();
+            tasks.push(tokio::spawn(async move {
+                register(
+                    &pm,
+                    "123456789",
+                    &uuid,
+                    &pk,
+                    &format!("127.0.0.{i}:1000"),
+                    &format!("127.0.0.{i}"),
+                )
+                .await
+            }));
+        }
+        let mut results = Vec::new();
+        for task in tasks {
+            results.push(task.await.unwrap());
+        }
+        assert!(
+            results
+                .iter()
+                .all(|r| *r == register_pk_response::Result::OK),
+            "{results:?}"
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert!(pm.is_peer_online("123456789", 30_000).await);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn concurrent_registration_with_different_uuids_has_one_winner() {
+        let (pm, path) = test_peer_map().await;
+        let pk = Bytes::from_static(b"pk");
+        let mut tasks = Vec::new();
+        for i in 0..4u8 {
+            let pm = pm.clone();
+            let pk = pk.clone();
+            tasks.push(tokio::spawn(async move {
+                let uuid = Bytes::from(vec![i; 4]);
+                register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await
+            }));
+        }
+        let mut results = Vec::new();
+        for task in tasks {
+            results.push(task.await.unwrap());
+        }
+        use register_pk_response::Result::{OK, UUID_MISMATCH};
+        assert_eq!(
+            results.iter().filter(|r| **r == OK).count(),
+            1,
+            "{results:?}"
+        );
+        assert!(
+            results.iter().all(|r| matches!(*r, OK | UUID_MISMATCH)),
+            "{results:?}"
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn database_failure_does_not_publish_a_registration() {
+        let (pm, path) = test_peer_map().await;
+        pm.db.close_for_test();
+        // A failed read never proves the id is unregistered, so no
+        // placeholder is created that could shadow a durable row.
+        assert!(matches!(
+            pm.get_or("123456789").await,
+            Err(GetOrError::Database)
+        ));
+        assert!(!pm.is_in_memory("123456789").await);
+        assert_eq!(pm.online_count(30_000).await, 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn matching_identity_registration_succeeds() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid");
+        let pk = Bytes::from_static(b"pk");
+        use register_pk_response::Result::{OK, UUID_MISMATCH};
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            OK
+        );
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1001", "127.0.0.1").await,
+            OK
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        // same uuid, new key, same address is an allowed key update
+        assert_eq!(
+            register(
+                &pm,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            b"pk2".to_vec()
+        );
+        // a different uuid is rejected without a write
+        assert_eq!(
+            register(
+                &pm,
+                "123456789",
+                &Bytes::from_static(b"other"),
+                &pk,
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            UUID_MISMATCH
+        );
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            b"pk2".to_vec()
+        );
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn status_is_loaded_from_the_database() {
+        let (pm, path) = test_peer_map().await;
+        pm.db
+            .insert_peer("111111111", b"uuid", b"pk", "{}")
+            .await
+            .unwrap();
+        pm.db
+            .set_peer_status_for_test("111111111", Some(1))
+            .await
+            .unwrap();
+        pm.db
+            .insert_peer("222222222", b"uuid", b"pk", "{}")
+            .await
+            .unwrap();
+        pm.db
+            .set_peer_status_for_test("222222222", Some(0))
+            .await
+            .unwrap();
+
+        let disabled = pm.get("111111111").await.unwrap();
+        {
+            let mut p = disabled.write().await;
+            p.last_reg_time = Instant::now();
+            assert!(p.is_disabled());
+            assert!(!is_online(&p, 30_000));
+        }
+        let enabled = pm.get("222222222").await.unwrap();
+        {
+            let mut p = enabled.write().await;
+            p.last_reg_time = Instant::now();
+            assert!(!p.is_disabled());
+            assert!(is_online(&p, 30_000));
+        }
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Every cached registration must be keyed by its persisted id and one
+    /// GUID may appear at most once.
+    async fn assert_map_matches_db(pm: &PeerMap) {
+        let entries: Vec<(String, LockPeer)> = pm
+            .map
+            .read()
+            .await
+            .iter()
+            .map(|(id, peer)| (id.clone(), peer.clone()))
+            .collect();
+        let mut guids = HashSet::new();
+        for (id, peer) in entries {
+            let (guid, uuid) = {
+                let p = peer.read().await;
+                (p.guid.clone(), p.uuid.clone())
+            };
+            if guid.is_empty() {
+                continue;
+            }
+            assert!(guids.insert(guid.clone()), "guid cached twice ({id})");
+            let row = pm
+                .db
+                .get_peer(&id)
+                .await
+                .unwrap()
+                .unwrap_or_else(|| panic!("no persisted row for map key {id}"));
+            assert_eq!(row.guid, guid, "map key {id} does not match the row");
+            assert_eq!(row.uuid, uuid.to_vec());
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_renames_of_one_guid_keep_one_identity() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+
+        let mut tasks = Vec::new();
+        for new_id in ["987654321", "987654322"] {
+            let pm = pm.clone();
+            let uuid = uuid.clone();
+            tasks.push(tokio::spawn(async move {
+                pm.rename("123456789", new_id, &uuid, &FakePolicy::unmanaged())
+                    .await
+            }));
+        }
+        let mut results = Vec::new();
+        for task in tasks {
+            results.push(task.await.unwrap());
+        }
+        use register_pk_response::Result::{OK, SERVER_ERROR};
+        assert_eq!(
+            results.iter().filter(|r| **r == OK).count(),
+            1,
+            "{results:?}"
+        );
+        assert!(
+            results.iter().all(|r| matches!(*r, OK | SERVER_ERROR)),
+            "{results:?}"
+        );
+
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert!(pm.get_in_memory("123456789").await.is_none());
+        let rows = [
+            pm.db.get_peer("987654321").await.unwrap(),
+            pm.db.get_peer("987654322").await.unwrap(),
+        ];
+        let existing: Vec<_> = rows.into_iter().flatten().collect();
+        assert_eq!(existing.len(), 1);
+        assert_eq!(existing[0].guid, guid);
+        assert_eq!(pm.map.read().await.len(), 1);
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn stale_in_flight_registration_after_rename_creates_no_second_row() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        // The Arc a request captured before the rename.
+        let in_flight = pm.get_or("123456789").await.unwrap();
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &FakePolicy::unmanaged())
+                .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                in_flight,
+                "127.0.0.1:1000".parse().unwrap(),
+                uuid.clone(),
+                pk.clone(),
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+            )
+            .await,
+            register_pk_response::Result::SERVER_ERROR
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert!(pm.db.get_peer("123456789").await.unwrap().is_none());
+        assert_eq!(
+            pm.db.get_peer("987654321").await.unwrap().unwrap().guid,
+            guid
+        );
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn registration_after_deletion_gets_a_new_guid() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        let old_guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+        pm.db.delete_peer_for_test("123456789").await.unwrap();
+
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                peer.clone(),
+                "127.0.0.1:1001".parse().unwrap(),
+                uuid.clone(),
+                pk.clone(),
+                "127.0.0.2".to_owned(),
+                &FakePolicy::unmanaged(),
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_ne!(row.guid, old_guid);
+        assert_eq!(row.uuid, uuid.to_vec());
+        assert_eq!(peer.read().await.guid, row.guid);
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn last_seen_is_written_on_registration_paths_and_bounded() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let stored = stored_last_seen(&pm).await;
+        assert!(stored > 0);
+
+        // The cached instant keeps a second registration from running the
+        // statement at all.
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        {
+            let mut p = peer.write().await;
+            assert!(
+                !pm.touch_last_seen_at("123456789", &mut p, stored + 31)
+                    .await
+            );
+        }
+        assert_eq!(stored_last_seen(&pm).await, stored);
+
+        // The database condition bounds the write even when the cached
+        // instant is old: inside the interval nothing is written ...
+        {
+            let mut p = peer.write().await;
+            p.last_seen_written = get_expired_time();
+            assert!(
+                !pm.touch_last_seen_at("123456789", &mut p, stored + 10)
+                    .await
+            );
+        }
+        assert_eq!(stored_last_seen(&pm).await, stored);
+        // ... and past it the row is written once.
+        {
+            let mut p = peer.write().await;
+            p.last_seen_written = get_expired_time();
+            assert!(
+                pm.touch_last_seen_at("123456789", &mut p, stored + 31)
+                    .await
+            );
+        }
+        assert_eq!(stored_last_seen(&pm).await, stored + 31);
+
+        // A placeholder has no persisted registration to touch.
+        let placeholder = pm.get_or("987654321").await.unwrap();
+        {
+            let mut p = placeholder.write().await;
+            assert!(
+                !pm.touch_last_seen_at("987654321", &mut p, stored + 100)
+                    .await
+            );
+        }
+
+        // The RegisterPk update path touches as well.
+        pm.db
+            .set_peer_last_seen_for_test("123456789", 0)
+            .await
+            .unwrap();
+        {
+            let mut p = peer.write().await;
+            p.last_seen_written = get_expired_time();
+        }
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                peer.clone(),
+                "127.0.0.1:1001".parse().unwrap(),
+                uuid,
+                pk,
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert!(stored_last_seen(&pm).await > 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    async fn stored_last_seen(pm: &PeerMap) -> i64 {
+        pm.db
+            .get_peer_record("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .last_seen
+    }
+
+    #[tokio::test]
+    async fn status_refresh_is_bounded_and_update_pk_always_rereads() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        assert!(!peer.read().await.is_disabled());
+
+        pm.db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        // Inside the bound the cached marker is reused.
+        pm.refresh_status("123456789", &peer).await;
+        assert!(!peer.read().await.is_disabled());
+        // After the bound the admission path sees the persisted marker.
+        peer.write().await.status_checked = get_expired_time();
+        pm.refresh_status("123456789", &peer).await;
+        assert!(peer.read().await.is_disabled());
+        assert!(!is_online(&*peer.read().await, 30_000));
+
+        // A registration always re-reads the persisted row.
+        pm.db
+            .set_peer_status_for_test("123456789", Some(0))
+            .await
+            .unwrap();
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                peer.clone(),
+                "127.0.0.1:1001".parse().unwrap(),
+                uuid.clone(),
+                pk.clone(),
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert!(!peer.read().await.is_disabled());
+        assert!(is_online(&*peer.read().await, 30_000));
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn lifecycle_helpers_touch_only_the_matching_guid() {
+        let (pm, path) = test_peer_map().await;
+        let pk = Bytes::from_static(b"pk");
+        register(
+            &pm,
+            "111111111",
+            &Bytes::from_static(b"uuid-a"),
+            &pk,
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        register(
+            &pm,
+            "222222222",
+            &Bytes::from_static(b"uuid-b"),
+            &pk,
+            "127.0.0.1:1001",
+            "127.0.0.1",
+        )
+        .await;
+        let first_guid = pm.db.get_peer("111111111").await.unwrap().unwrap().guid;
+        let second_guid = pm.db.get_peer("222222222").await.unwrap().unwrap().guid;
+
+        pm.apply_cached_status(&first_guid, Some(1)).await;
+        let first = pm.get_in_memory("111111111").await.unwrap();
+        let second = pm.get_in_memory("222222222").await.unwrap();
+        assert!(first.read().await.is_disabled());
+        assert!(!second.read().await.is_disabled());
+        assert!(first.read().await.status_checked.elapsed() < STATUS_REFRESH_INTERVAL);
+
+        pm.remove_cached_by_guid(&first_guid).await;
+        assert!(pm.get_in_memory("111111111").await.is_none());
+        assert!(pm.get_in_memory("222222222").await.is_some());
+        // The persisted rows are untouched by the cache helpers.
+        assert!(pm.db.get_peer("111111111").await.unwrap().is_some());
+        assert_eq!(
+            pm.db.get_peer("222222222").await.unwrap().unwrap().guid,
+            second_guid
+        );
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn managed_key_change_is_refused_without_rotating_the_registration() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let policy = FakePolicy::managed();
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            register_pk_response::Result::NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 1);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            pk.to_vec()
+        );
+        assert_eq!(
+            pm.get_in_memory("123456789")
+                .await
+                .unwrap()
+                .read()
+                .await
+                .pk
+                .to_vec(),
+            pk.to_vec()
+        );
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn unmanaged_key_change_on_the_same_ip_is_allowed() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let policy = FakePolicy::unmanaged();
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        // One answer before the write and one revalidation after it.
+        assert_eq!(policy.calls(), 2);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            b"pk2".to_vec()
+        );
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn unmanaged_key_change_on_another_ip_is_a_uuid_mismatch() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let policy = FakePolicy::unmanaged();
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.2:1001",
+                "127.0.0.2"
+            )
+            .await,
+            register_pk_response::Result::UUID_MISMATCH
+        );
+        assert_eq!(policy.calls(), 1);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            pk.to_vec()
+        );
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn unavailable_policy_refuses_a_key_change() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let policy = FakePolicy::unavailable();
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            register_pk_response::Result::NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 1);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            pk.to_vec()
+        );
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn identical_key_refresh_does_not_consult_the_policy() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let policy = FakePolicy::managed();
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(policy.calls(), 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn managed_adoption_conflict_is_refused() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        // A placeholder cached before the row exists makes the insert conflict.
+        let placeholder = pm.get_or("123456789").await.unwrap();
+        pm.db
+            .insert_peer("123456789", &uuid, &pk, "{}")
+            .await
+            .unwrap();
+        let policy = FakePolicy::managed();
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1000",
+                "127.0.0.1"
+            )
+            .await,
+            register_pk_response::Result::NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 1);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            pk.to_vec()
+        );
+        assert!(placeholder.read().await.guid.is_empty());
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn get_during_rename_leaves_a_single_map_key_per_guid() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        pm.db
+            .insert_peer("123456789", &uuid, &pk, "{}")
+            .await
+            .unwrap();
+        // A `get` reads the persisted row ...
+        let loaded = pm.load("123456789").await.unwrap();
+        // ... a concurrent rename moves the published entry ...
+        let published = pm.get("123456789").await.unwrap();
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &FakePolicy::unmanaged())
+                .await,
+            register_pk_response::Result::OK
+        );
+        // ... and the stale load publishes afterwards. It must reuse the
+        // renamed entry instead of caching a second key for the GUID.
+        let reused = pm.publish("123456789", loaded).await.unwrap();
+        let renamed = pm.get_in_memory("987654321").await.unwrap();
+        assert!(Arc::ptr_eq(&published, &renamed));
+        assert!(Arc::ptr_eq(&reused, &renamed));
+        assert_eq!(pm.map.read().await.len(), 1);
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn publish_database_error_returns_the_loaded_peer_without_caching() {
+        let (pm, path) = test_peer_map().await;
+        pm.db
+            .insert_peer("123456789", b"uuid", b"pk", "{}")
+            .await
+            .unwrap();
+        let loaded = pm.load("123456789").await.unwrap();
+        pm.db.close_for_test();
+        // A cache miss still serves the loaded peer, but publishes nothing.
+        let returned = pm.publish("123456789", loaded.clone()).await.unwrap();
+        assert!(Arc::ptr_eq(&returned, &loaded));
+        assert!(pm.get_in_memory("123456789").await.is_none());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn publish_gives_up_when_the_owner_row_moved_without_a_map_entry() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let database::InsertPeerOutcome::Inserted(guid) = pm
+            .db
+            .insert_peer("123456789", &uuid, &pk, "{}")
+            .await
+            .unwrap()
+        else {
+            panic!("unexpected insert outcome");
+        };
+        let loaded = pm.load("123456789").await.unwrap();
+        // The row moved without a corresponding map entry (as another
+        // process on the same database could do).
+        assert!(matches!(
+            pm.db
+                .rename_peer(&guid, "123456789", "987654321")
+                .await
+                .unwrap(),
+            database::RenamePeerOutcome::Renamed
+        ));
+        // The bounded retries never see the new key, so nothing is cached,
+        // but the loaded peer is still returned as a cache miss.
+        let returned = pm.publish("123456789", loaded.clone()).await.unwrap();
+        assert!(Arc::ptr_eq(&returned, &loaded));
+        assert!(pm.get_in_memory("123456789").await.is_none());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn post_write_managed_answer_reverts_the_key() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            OK
+        );
+        // The answer flips to managed after the write.
+        let policy = FakePolicy::unmanaged();
+        policy.script(&[Some(false), Some(true)]);
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 2);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            pk.to_vec()
+        );
+        assert_eq!(
+            pm.get_in_memory("123456789").await.unwrap().read().await.pk,
+            pk
+        );
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn post_write_unavailable_answer_reverts_the_key() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            OK
+        );
+        // The revalidation cannot reach the policy: fail closed and revert.
+        let policy = FakePolicy::unmanaged();
+        policy.script(&[Some(false), None]);
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 2);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().pk,
+            pk.to_vec()
+        );
+        assert_eq!(
+            pm.get_in_memory("123456789").await.unwrap().read().await.pk,
+            pk
+        );
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Answers `unmanaged` once, then makes the revert unreachable.
+    struct CloseOnSecondQuery {
+        db: database::Database,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl RegistrationPolicy for CloseOnSecondQuery {
+        async fn is_managed(&self, _guid: &[u8], _uuid: &Bytes) -> Option<bool> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Some(false)
+            } else {
+                self.db.close_for_test();
+                None
+            }
+        }
+
+        async fn admission(
+            &self,
+            _guid: &[u8],
+            _operator_id: u32,
+            _route: crate::api_policy::AdmissionRoute,
+            _token: Option<&str>,
+        ) -> Option<bool> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_revert_keeps_the_map_equal_to_the_persisted_key() {
+        use register_pk_response::Result::{OK, SERVER_ERROR};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            OK
+        );
+        let policy = CloseOnSecondQuery {
+            db: pm.db.clone(),
+            calls: AtomicUsize::new(0),
+        };
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            SERVER_ERROR
+        );
+        // The revert failed, so the persisted new key is mirrored in memory.
+        assert_eq!(
+            pm.get_in_memory("123456789").await.unwrap().read().await.pk,
+            Bytes::from_static(b"pk2")
+        );
+        let check = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            check.get_peer("123456789").await.unwrap().unwrap().pk,
+            b"pk2".to_vec()
+        );
+        drop(check);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn rename_post_write_managed_answer_reverts_the_id() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            OK
+        );
+        let guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+        // The answer flips to managed after the rename.
+        let policy = FakePolicy::unmanaged();
+        policy.script(&[Some(false), Some(true)]);
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &policy).await,
+            NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 2);
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().guid,
+            guid
+        );
+        assert!(pm.db.get_peer("987654321").await.unwrap().is_none());
+        assert!(pm.get_in_memory("123456789").await.is_some());
+        assert!(pm.get_in_memory("987654321").await.is_none());
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Answers `unmanaged` once, then publishes `new_id` (as a concurrent
+    /// `get` would) and answers `managed`.
+    struct PublishNewIdOnSecondQuery {
+        pm: PeerMap,
+        new_id: String,
+        calls: AtomicUsize,
+    }
+
+    impl PublishNewIdOnSecondQuery {
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl RegistrationPolicy for PublishNewIdOnSecondQuery {
+        async fn is_managed(&self, _guid: &[u8], _uuid: &Bytes) -> Option<bool> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Some(false)
+            } else {
+                // The rename holds the peer write lock, not the map lock, so
+                // this publishes a second Arc for the same GUID.
+                assert!(self.pm.get(&self.new_id).await.is_some());
+                Some(true)
+            }
+        }
+
+        async fn admission(
+            &self,
+            _guid: &[u8],
+            _operator_id: u32,
+            _route: crate::api_policy::AdmissionRoute,
+            _token: Option<&str>,
+        ) -> Option<bool> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn rename_revert_reconciles_a_concurrently_published_new_id() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            OK
+        );
+        let guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+        let canonical = pm.get_in_memory("123456789").await.unwrap();
+        let policy = PublishNewIdOnSecondQuery {
+            pm: pm.clone(),
+            new_id: "987654321".to_owned(),
+            calls: AtomicUsize::new(0),
+        };
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &policy).await,
+            NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 2);
+        // The id was reverted ...
+        assert_eq!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().guid,
+            guid
+        );
+        assert!(pm.db.get_peer("987654321").await.unwrap().is_none());
+        // ... and exactly one map key resolves the GUID, with the canonical
+        // Arc restored under old_id.
+        let entries: Vec<LockPeer> = pm.map.read().await.values().cloned().collect();
+        let mut matching = 0;
+        for entry in entries {
+            if entry.read().await.guid == guid {
+                matching += 1;
+            }
+        }
+        assert_eq!(matching, 1);
+        assert!(pm.get_in_memory("987654321").await.is_none());
+        assert!(Arc::ptr_eq(
+            &pm.get_in_memory("123456789").await.unwrap(),
+            &canonical
+        ));
+        // new_id is not poisoned for later registrations: a normal key update
+        // on old_id still succeeds.
+        assert_eq!(
+            register_with(
+                &pm,
+                &FakePolicy::unmanaged(),
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1"
+            )
+            .await,
+            OK
+        );
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Answers `unmanaged` once, then takes the old id so the rename revert
+    /// conflicts.
+    struct TakeOldIdOnSecondQuery {
+        db: database::Database,
+        old_id: String,
+        calls: AtomicUsize,
+    }
+
+    impl TakeOldIdOnSecondQuery {
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl RegistrationPolicy for TakeOldIdOnSecondQuery {
+        async fn is_managed(&self, _guid: &[u8], _uuid: &Bytes) -> Option<bool> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Some(false)
+            } else {
+                self.db
+                    .insert_peer(&self.old_id, b"other-uuid", b"other-pk", "{}")
+                    .await
+                    .unwrap();
+                Some(true)
+            }
+        }
+
+        async fn admission(
+            &self,
+            _guid: &[u8],
+            _operator_id: u32,
+            _route: crate::api_policy::AdmissionRoute,
+            _token: Option<&str>,
+        ) -> Option<bool> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn rename_revert_conflict_publishes_the_persisted_id() {
+        use register_pk_response::Result::{OK, SERVER_ERROR};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await,
+            OK
+        );
+        let guid = pm.db.get_peer("123456789").await.unwrap().unwrap().guid;
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        let policy = TakeOldIdOnSecondQuery {
+            db: pm.db.clone(),
+            old_id: "123456789".to_owned(),
+            calls: AtomicUsize::new(0),
+        };
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &policy).await,
+            SERVER_ERROR
+        );
+        assert_eq!(policy.calls(), 2);
+        // The old id now belongs to another registration; ours stayed at the
+        // new id and the map agrees with the persisted id.
+        assert_ne!(
+            pm.db.get_peer("123456789").await.unwrap().unwrap().guid,
+            guid
+        );
+        assert_eq!(
+            pm.db.get_peer("987654321").await.unwrap().unwrap().guid,
+            guid
+        );
+        assert!(pm.get_in_memory("123456789").await.is_none());
+        assert!(pm
+            .get_in_memory("987654321")
+            .await
+            .is_some_and(|p| Arc::ptr_eq(&p, &peer)));
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    // ---- Capacity limits (L1) ----
+
+    async fn capped_peer_map(
+        max_peers: usize,
+        max_registered: usize,
+    ) -> (PeerMap, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-cap-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        (PeerMap::for_test(db, max_peers, max_registered), path)
+    }
+
+    async fn make_online(peer: &LockPeer) {
+        let mut peer = peer.write().await;
+        peer.guid = vec![1];
+        peer.pk = Bytes::from_static(b"pk");
+        peer.last_reg_time = Instant::now();
+    }
+
+    async fn insert_peer_row(
+        pm: &PeerMap,
+        id: &str,
+        uuid: &[u8],
+        pk: &[u8],
+        info: &str,
+    ) -> Vec<u8> {
+        match pm.db.insert_peer(id, uuid, pk, info).await.unwrap() {
+            database::InsertPeerOutcome::Inserted(guid) => guid,
+            _ => panic!("insert_peer did not insert"),
+        }
+    }
+
+    fn ids(values: &[&str]) -> HashSet<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
     #[tokio::test]
     async fn peer_map_evicts_a_stale_placeholder_to_make_room() {
-        let (pm, path) = test_peer_map(2, 0).await;
+        let (pm, path) = capped_peer_map(2, 0).await;
         let _first = pm.get_or("111111").await.unwrap();
         let second = pm.get_or("222222").await.unwrap();
         make_online(&second).await;
@@ -862,7 +2814,7 @@ mod tests {
 
     #[tokio::test]
     async fn peer_map_rejects_when_every_entry_is_online() {
-        let (pm, path) = test_peer_map(1, 0).await;
+        let (pm, path) = capped_peer_map(1, 0).await;
         let online = pm.get_or("111111").await.unwrap();
         make_online(&online).await;
 
@@ -876,15 +2828,12 @@ mod tests {
 
     #[tokio::test]
     async fn peer_map_cap_serves_an_existing_registration_instead_of_rejecting() {
-        let (mut pm, path) = test_peer_map(1, 0).await;
+        let (pm, path) = capped_peer_map(1, 0).await;
         // A live entry occupies the only slot, so nothing is evictable.
         let live = pm.get_or("111111").await.unwrap();
         make_online(&live).await;
         // The peer is already registered in the database.
-        pm.db
-            .insert_peer("222222", b"uuid", b"pk", "{}")
-            .await
-            .unwrap();
+        insert_peer_row(&pm, "222222", b"uuid", b"pk", "{\"ip\":\"127.0.0.1\"}").await;
         let peer = pm
             .get_or("222222")
             .await
@@ -908,6 +2857,7 @@ mod tests {
                 Bytes::from_static(b"uuid"),
                 Bytes::from_static(b"pk2"),
                 "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
             )
             .await,
             register_pk_response::Result::OK
@@ -919,11 +2869,8 @@ mod tests {
 
     #[tokio::test]
     async fn get_or_caches_a_database_peer_when_there_is_room() {
-        let (pm, path) = test_peer_map(2, 0).await;
-        pm.db
-            .insert_peer("111111", b"uuid", b"pk", "{}")
-            .await
-            .unwrap();
+        let (pm, path) = capped_peer_map(2, 0).await;
+        insert_peer_row(&pm, "111111", b"uuid", b"pk", "{\"ip\":\"127.0.0.1\"}").await;
         let peer = pm.get_or("111111").await.unwrap();
         assert!(!peer.read().await.guid.is_empty());
         // The loaded peer itself is cached, not a fresh placeholder.
@@ -937,45 +2884,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sweep_does_not_remove_an_entry_that_is_concurrently_locked() {
-        let (pm, path) = test_peer_map(1, 0).await;
-        let first = pm.get_or("111111").await.unwrap();
-        // An unregistered placeholder is evictable once its attempt is stale.
-        first.write().await.reg_pk.1 = Instant::now() - Duration::from_secs(31);
-        // A concurrent reader holds the entry while the sweep runs.
-        let guard = first.read().await;
-        assert!(pm.get_or("222222").await.is_err());
-        assert!(pm.is_in_memory("111111").await);
-        drop(guard);
-        // Released, it is evictable again.
-        assert!(pm.get_or("222222").await.is_ok());
-        assert!(!pm.is_in_memory("111111").await);
-        drop(pm);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn peer_map_evicts_an_offline_cached_peer_and_reloads_it() {
-        let (pm, path) = test_peer_map(1, 0).await;
-        pm.db
-            .insert_peer("111111", b"uuid", b"pk", "{}")
-            .await
-            .unwrap();
-        let cached = pm.get("111111").await.unwrap();
-        assert!(pm.is_in_memory("111111").await);
-
-        assert!(pm.get_or("222222").await.is_ok());
-        assert!(!pm.is_in_memory("111111").await);
-        // The peer is still persisted and is re-read on demand.
-        assert!(cached.read().await.guid.len() > 0);
-        assert!(pm.get("111111").await.is_some());
-        drop(pm);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
     async fn pinned_registration_is_never_evicted() {
-        let (pm, path) = test_peer_map(1, 0).await;
+        let (pm, path) = capped_peer_map(1, 0).await;
         let _peer = pm.get_or("111111").await.unwrap();
         let pin = pm.pin_registration("111111");
         assert!(pm.get_or("222222").await.is_err());
@@ -988,7 +2898,7 @@ mod tests {
 
     #[tokio::test]
     async fn registered_peer_cap_rejects_new_ids_but_updates_existing_ones() {
-        let (mut pm, path) = test_peer_map(100, 1).await;
+        let (pm, path) = capped_peer_map(100, 1).await;
         let peer = pm.get_or("111111").await.unwrap();
         let addr = "127.0.0.1:12345".parse().unwrap();
         assert_eq!(
@@ -999,6 +2909,7 @@ mod tests {
                 Bytes::from_static(b"uuid"),
                 Bytes::from_static(b"pk"),
                 "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
             )
             .await,
             register_pk_response::Result::OK
@@ -1012,6 +2923,7 @@ mod tests {
                 Bytes::from_static(b"uuid2"),
                 Bytes::from_static(b"pk2"),
                 "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
             )
             .await,
             register_pk_response::Result::TOO_FREQUENT
@@ -1026,6 +2938,7 @@ mod tests {
                 Bytes::from_static(b"uuid"),
                 Bytes::from_static(b"pk2"),
                 "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
             )
             .await,
             register_pk_response::Result::OK
@@ -1037,13 +2950,10 @@ mod tests {
 
     #[tokio::test]
     async fn failed_registration_read_is_not_treated_as_unregistered() {
-        let (pm, path) = test_peer_map(10, 0).await;
+        let (pm, path) = capped_peer_map(10, 0).await;
         // The id is durably registered, then the database becomes unreadable.
-        pm.db
-            .insert_peer("111111", b"uuid", b"pk", "{}")
-            .await
-            .unwrap();
-        pm.db.close_pool();
+        insert_peer_row(&pm, "111111", b"uuid", b"pk", "{}").await;
+        pm.db.close_for_test();
         assert!(matches!(
             pm.get_or("111111").await,
             Err(GetOrError::Database)
@@ -1062,47 +2972,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn duplicate_insert_reconciles_with_the_existing_row() {
-        let (mut pm, path) = test_peer_map(10, 0).await;
-        let peer = pm.get_or("111111").await.unwrap();
-        // Another registration persists the id after the placeholder exists,
-        // so the placeholder's insert would hit the id UNIQUE index.
-        let guid = pm
-            .db
-            .insert_peer("111111", b"uuid", b"old-pk", "{}")
-            .await
-            .unwrap();
-        assert_eq!(
-            pm.update_pk(
-                "111111".to_owned(),
-                peer.clone(),
-                "127.0.0.1:12345".parse().unwrap(),
-                Bytes::from_static(b"uuid"),
-                Bytes::from_static(b"new-pk"),
-                "127.0.0.1".to_owned(),
-            )
-            .await,
-            register_pk_response::Result::OK
-        );
-        // One row, updated in place, and the in-memory entry adopts its guid.
-        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
-        let row = pm.db.get_peer("111111").await.unwrap().unwrap();
-        assert_eq!(row.guid, guid);
-        assert_eq!(row.pk, b"new-pk".to_vec());
-        assert_eq!(peer.read().await.guid, guid);
-        drop(pm);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
     async fn registered_peer_cap_updates_an_existing_id_instead_of_rejecting_it() {
-        let (mut pm, path) = test_peer_map(10, 1).await;
+        let (pm, path) = capped_peer_map(10, 1).await;
         let peer = pm.get_or("111111").await.unwrap();
         // The row appears after the placeholder was made and fills the cap.
-        pm.db
-            .insert_peer("111111", b"uuid", b"pk", "{}")
-            .await
-            .unwrap();
+        insert_peer_row(&pm, "111111", b"uuid", b"pk", "{\"ip\":\"127.0.0.1\"}").await;
         assert_eq!(
             pm.update_pk(
                 "111111".to_owned(),
@@ -1111,6 +2985,7 @@ mod tests {
                 Bytes::from_static(b"uuid"),
                 Bytes::from_static(b"pk2"),
                 "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
             )
             .await,
             register_pk_response::Result::OK
@@ -1126,151 +3001,12 @@ mod tests {
                 Bytes::from_static(b"uuid2"),
                 Bytes::from_static(b"pk2"),
                 "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
             )
             .await,
             register_pk_response::Result::TOO_FREQUENT
         );
         assert_eq!(pm.db.count_peers().await.unwrap(), 1);
-        drop(pm);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn concurrent_registrations_of_one_id_leave_one_row_and_no_error() {
-        let (pm, path) = test_peer_map(10, 0).await;
-        let addr = "127.0.0.1:12345".parse().unwrap();
-        // Both sides start from an empty placeholder, as two overlapping
-        // registrations of a brand-new id can: neither has a guid yet.
-        for round in 0..10 {
-            let id = format!("concurrent{}", round);
-            let mut first_map = pm.clone();
-            let mut second_map = pm.clone();
-            let first = LockPeer::default();
-            let second = LockPeer::default();
-            let (first_result, second_result) = tokio::join!(
-                first_map.update_pk(
-                    id.clone(),
-                    first.clone(),
-                    addr,
-                    Bytes::from_static(b"uuid"),
-                    Bytes::from_static(b"pk"),
-                    "127.0.0.1".to_owned(),
-                ),
-                second_map.update_pk(
-                    id.clone(),
-                    second.clone(),
-                    addr,
-                    Bytes::from_static(b"uuid"),
-                    Bytes::from_static(b"pk"),
-                    "127.0.0.1".to_owned(),
-                ),
-            );
-            assert_eq!(
-                first_result,
-                register_pk_response::Result::OK,
-                "round {round}"
-            );
-            assert_eq!(
-                second_result,
-                register_pk_response::Result::OK,
-                "round {round}"
-            );
-            assert_eq!(pm.db.count_peers().await.unwrap(), round + 1);
-            let guid = pm.db.get_peer(&id).await.unwrap().unwrap().guid;
-            assert_eq!(first.read().await.guid, guid);
-            assert_eq!(second.read().await.guid, guid);
-        }
-        drop(pm);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn concurrent_first_registrations_with_different_uuids_keep_one_identity() {
-        let (pm, path) = test_peer_map(10, 0).await;
-        let peer = pm.get_or("111111").await.unwrap();
-        let mut first_map = pm.clone();
-        let mut second_map = pm.clone();
-        let addr = "127.0.0.1:12345".parse().unwrap();
-        // Both registrations share the empty-guid placeholder, as two
-        // overlapping RegisterPk messages do, and carry different uuids.
-        let (first, second) = tokio::join!(
-            first_map.update_pk(
-                "111111".to_owned(),
-                peer.clone(),
-                addr,
-                Bytes::from_static(b"uuid-a"),
-                Bytes::from_static(b"pk-a"),
-                "127.0.0.1".to_owned(),
-            ),
-            second_map.update_pk(
-                "111111".to_owned(),
-                peer.clone(),
-                addr,
-                Bytes::from_static(b"uuid-b"),
-                Bytes::from_static(b"pk-b"),
-                "127.0.0.1".to_owned(),
-            ),
-        );
-        let (winner_uuid, winner_pk) = match (&first, &second) {
-            (register_pk_response::Result::OK, register_pk_response::Result::UUID_MISMATCH) => {
-                (&b"uuid-a"[..], &b"pk-a"[..])
-            }
-            (register_pk_response::Result::UUID_MISMATCH, register_pk_response::Result::OK) => {
-                (&b"uuid-b"[..], &b"pk-b"[..])
-            }
-            other => panic!("expected one OK and one UUID_MISMATCH, got {:?}", other),
-        };
-        // One durable identity, not overwritten by the rejected client.
-        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
-        let row = pm.db.get_peer("111111").await.unwrap().unwrap();
-        assert_eq!(row.uuid.as_slice(), winner_uuid);
-        assert_eq!(row.pk.as_slice(), winner_pk);
-        // In-memory identity agrees with the durable row.
-        let memory = peer.read().await;
-        assert_eq!(memory.guid, row.guid);
-        assert_eq!(&memory.uuid[..], winner_uuid);
-        assert_eq!(&memory.pk[..], winner_pk);
-        drop(memory);
-        drop(pm);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn registration_lock_state_is_bounded() {
-        let (pm, path) = test_peer_map(10, 0).await;
-        let holder = pm.clone();
-        let waiter = pm.clone();
-        let first = async move {
-            let guard = holder.lock_registration("111111").await;
-            // Let the other registration queue on the same id.
-            tokio::task::yield_now().await;
-            drop(guard);
-        };
-        let second = async move {
-            let guard = waiter.lock_registration("111111").await;
-            drop(guard);
-        };
-        tokio::join!(first, second);
-        // The last registration to finish forgets the id.
-        assert!(pm.registration_locks.lock().unwrap().is_empty());
-        drop(pm);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn oversized_stored_peer_info_is_ignored_on_load() {
-        let (pm, path) = test_peer_map(10, 0).await;
-        pm.db
-            .insert_peer(
-                "111111",
-                b"uuid",
-                b"pk",
-                &"x".repeat(MAX_PEER_INFO_BYTES + 1),
-            )
-            .await
-            .unwrap();
-        let peer = pm.get("111111").await.unwrap();
-        assert!(peer.read().await.info.ip.is_empty());
         drop(pm);
         let _ = std::fs::remove_file(path);
     }

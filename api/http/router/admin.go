@@ -43,6 +43,7 @@ func Init(g *gin.Engine) {
 	OauthBind(adg)
 	LoginLogBind(adg)
 	AuditBind(adg)
+	ServerAuditBind(adg)
 	AddressBookCollectionBind(adg)
 	AddressBookCollectionRuleBind(adg)
 	UserTokenBind(adg)
@@ -228,6 +229,9 @@ func PeerBind(rg *gin.RouterGroup) {
 		aR.GET("/detail/:id", cont.Detail)
 		aR.POST("/create", cont.Create)
 		aR.POST("/update", cont.Update)
+		aR.POST("/assign", cont.Assign)
+		aR.POST("/import", cont.Import)
+		aR.POST("/status", cont.Status)
 		aR.POST("/delete", cont.Delete)
 		aR.POST("/batchDelete", cont.BatchDelete)
 	}
@@ -278,6 +282,16 @@ func AuditBind(rg *gin.RouterGroup) {
 	afR.GET("/list", cont.FileList)
 	afR.POST("/delete", cont.FileDelete)
 	afR.POST("/batchDelete", cont.BatchFileDelete)
+}
+
+// ServerAuditBind exposes the server-observed audit history to administrators
+// only. There is no personal route: deleting rows is the retention mechanism.
+func ServerAuditBind(rg *gin.RouterGroup) {
+	cont := &admin.ServerAudit{}
+	aR := rg.Group("/server_audit").Use(middleware.AdminPrivilege())
+	aR.GET("/list", cont.List)
+	aR.POST("/delete", cont.Delete)
+	aR.POST("/batchDelete", cont.BatchDelete)
 }
 func AddressBookCollectionBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/address_book_collection").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAddressBook))

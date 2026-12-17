@@ -70,12 +70,18 @@ type RateLimitGlobal struct {
 	Admin     int `mapstructure:"admin"`
 	Sensitive int `mapstructure:"sensitive"`
 }
+
+// DefaultInternalPort is the loopback-only port on which HBBS asks the API
+// for registration-continuity policy. It is never published.
+const DefaultInternalPort = 21120
+
 type Admin struct {
 	Title           string `mapstructure:"title"`
 	Hello           string `mapstructure:"hello"`
 	HelloFile       string `mapstructure:"hello-file"`
 	IdServerPort    int    `mapstructure:"id-server-port"`
 	RelayServerPort int    `mapstructure:"relay-server-port"`
+	InternalPort    int    `mapstructure:"internal-port"`
 }
 
 // Audit bounds stored audit/login history. Retention is opt-in: zero keeps
@@ -121,6 +127,9 @@ func (a *Admin) Init() {
 	}
 	if a.RelayServerPort == 0 {
 		a.RelayServerPort = DefaultRelayServerPort
+	}
+	if a.InternalPort == 0 {
+		a.InternalPort = DefaultInternalPort
 	}
 }
 

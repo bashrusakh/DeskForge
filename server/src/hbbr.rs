@@ -1,4 +1,5 @@
 use clap::{Arg, Command};
+pub mod command_line;
 mod common;
 mod relay_server;
 use flexi_logger::*;

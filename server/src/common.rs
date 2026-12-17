@@ -1,8 +1,7 @@
 use clap::{parser::ValueSource, Arg, Command};
 use hbb_common::{
-    allow_err,
     anyhow::{Context, Result},
-    get_version_number, log, tokio, ResultType,
+    log, ResultType,
 };
 use ini::Ini;
 use ipnetwork::IpNetwork;

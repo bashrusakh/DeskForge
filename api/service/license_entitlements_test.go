@@ -230,18 +230,6 @@ func TestQuotaBoundaryAssignments(t *testing.T) {
 	if err := AllService.PeerService.Create(&model.Peer{Id: "grouped-1", GroupId: 3}); err != nil {
 		t.Fatalf("group-managed device rejected by assignments: %v", err)
 	}
-	// A login binding over quota is skipped, never a login failure.
-	if err := env.db.Create(&model.Peer{Id: "login-device", Uuid: "uuid-over"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	AllService.PeerService.UuidBindUserId("device", "uuid-over", 1)
-	var bound model.Peer
-	if err := env.db.Where("uuid = ?", "uuid-over").First(&bound).Error; err != nil {
-		t.Fatal(err)
-	}
-	if bound.UserId != 0 {
-		t.Fatalf("over-quota login binding was applied: %+v", bound)
-	}
 }
 
 func TestDowngradeKeepsExistingRows(t *testing.T) {

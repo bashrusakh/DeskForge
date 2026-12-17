@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 )
 
@@ -132,7 +133,11 @@ func sendMetricsCommand(port int) (string, error) {
 	if AllService == nil {
 		return "", errors.New("server command service unavailable")
 	}
-	return AllService.ServerCmdService.SendCmd(port, "metrics", "")
+	command, err := ParseServerCommand(model.ServerCmdTargetIdServer, "metrics", "")
+	if err != nil {
+		return "", err
+	}
+	return AllService.ServerCmdService.SendCmd(port, command)
 }
 
 func collectAPIMetrics(bannedSources *int) APIMetrics {

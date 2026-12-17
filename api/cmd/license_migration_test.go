@@ -26,7 +26,7 @@ func TestLicenseTablesMigrateThroughStartupGate(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
 
-	// A pre-289 installation: the version table records an older migration and
+	// A pre-296 (originally 289) installation: the version table records an older migration and
 	// the license tables do not exist yet.
 	if err := db.AutoMigrate(&model.Version{}, &model.User{}); err != nil {
 		t.Fatalf("create legacy schema: %v", err)

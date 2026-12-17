@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -16,6 +17,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http"
 	"rustdesk-server/api/http/controller/admin"
+	"rustdesk-server/api/internalcmd"
 	"rustdesk-server/api/lib/cache"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
@@ -27,8 +29,68 @@ import (
 	"rustdesk-server/api/utils"
 )
 
-// 288 widens the stored audit file columns (path, info) to hold the bounded
-// request-side values on MySQL.
+// DatabaseVersion 296 adds the offline license and activation-profile tables
+// for the L2 entitlement package (commercial mode stays off by default). It was
+// 289 before the Device Management integration and is renumbered here.
+//
+// DatabaseVersion 295 widens the stored audit file columns (path, info) to hold
+// the bounded request-side values on MySQL. It was 288 before the Device
+// Management integration and is renumbered here.
+//
+// DatabaseVersion 294 adds the access policy schema for the ACL matrix: the
+// AccessPolicy singleton (row 1), the directional UserGroupRule and the
+// DeviceGroupGrant. It is a table addition only with no data transform, and it
+// does not create the policy row: the row is initialized later from the actual
+// MUST_LOGIN value, and an absent or empty AccessPolicy.Unassigned means
+// uninitialized, which the evaluator treats as fail-closed for unassigned
+// devices.
+//
+// DatabaseVersion 293 adds the HBBS registration status projection to Peer
+// (HbbsStatus, HbbsStatusAt): the status marker the device lifecycle reads
+// back and the instant it was confirmed. It is a column addition only with no
+// data transform: AutoMigrate adds a NULL marker and a zero instant, so old
+// rows stay unknown until the next sync.
+//
+// DatabaseVersion 292 adds the derived HBBS presence fields to Peer
+// (HbbsOnline, LastHbbsSeen) and the PresenceSnapshot singleton table. They
+// are written only by the projection sync from one registration snapshot
+// instant; 0 means unknown. It is a column/table addition only with no data
+// transform: AutoMigrate adds them with their zero default and old rows stay
+// unknown until the next sync.
+//
+// DatabaseVersion 291 adds the server-observed audit table (ServerAudit):
+// what a trusted server process actually did, with the operator snapshot, the
+// object identity at event time, the observed result and a bounded context.
+// It is a new table only with no data transform; the client-reported audit
+// tables are unchanged. The 290 audit correlation columns below stay as
+// described.
+//
+// DatabaseVersion 290 adds audit correlation and deduplication columns to
+// AuditConn and AuditFile: RegistrationGuid (the HBBS registration GUID the
+// client report was correlated with at write time; NULL on rows created before
+// this change and never backfilled), Source, Nonce, ConnAuditRef, ConnId (the
+// client connection id carried by file events) and a unique
+// DedupKey. It is a column addition only with no data transform: AutoMigrate
+// adds the columns with their defaults and old rows are not rewritten. The 288
+// peer projection below stays gated on crossing 288, so an install already at
+// 288 is never rerun by this bump.
+//
+// 289 added Peer.LastSysinfoAt, the unix seconds of the last
+// accepted /api/sysinfo inventory report. It is a column addition only with no
+// data transform; AutoMigrate adds the column with its zero default. The 288
+// peer projection below stays gated on crossing 288, so an install already at
+// 288 is never rerun by this bump.
+//
+// peerProjectionMigrationVersion 288 derives the peer GUID projection from HBBS
+// registrations and records each row's match/assignment state. It is not PR
+// #346's rejected 288: that change was withdrawn, and this number is reused
+// here only because no accepted schema ever recorded it. The projection
+// preflight runs after AutoMigrate and before the version row is written, only
+// on the upgrade that crosses 288, so an unreachable or malformed HBBS answer
+// leaves the install below 288 and the migration is retried on the next start
+// while a later schema bump never reruns it. A fresh install with an empty
+// peer table skips the projection entirely.
+//
 // 287 enforces unique OAuth identities and records the source session of delegated MFA challenges.
 // 286 adds account MFA state, login challenges and an absolute login timestamp.
 // DatabaseVersion bumped to 285 so the branding preflight below actually runs
@@ -72,19 +134,24 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	// 289 adds the offline license and activation-profile tables for the L2
-	// entitlement package (commercial mode stays off by default).
-	// NOTE: renumbering is required when this branch integrates with the
-	// parallel Device Management v1.4 refactor, which takes its own next free
-	// version.
-	DatabaseVersion                         = 289
+	// 296 adds the offline license and activation-profile tables for the L2
+	// entitlement package (commercial mode stays off by default). It was 289
+	// before the Device Management integration and is renumbered here.
+	DatabaseVersion                         = 296
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
+	peerProjectionMigrationVersion          = 288
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
 
 var errInvalidCustomBrandingFields = errors.New("non-string custom branding field values")
+
+// peerProjectionSource returns the HBBS registration source used by the
+// one-shot GUID projection. Tests replace it with a fake.
+var peerProjectionSource = func() service.RegistrationSource {
+	return service.ServerCmdRegistrationSource{Cmd: &service.ServerCmdService{}}
+}
 
 // @title API
 // @version 1.0
@@ -110,6 +177,8 @@ var rootCmd = &cobra.Command{
 		// Переприменяем сохранённые server-команды (relay/aur/ml/blocklist),
 		// иначе они откатываются к env/файлам при рестарте.
 		admin.ReplayServerCmds()
+		startPeerProjectionSync()
+		startInternalCmdListener()
 		// Rebuild the license state from stored fields (never from memory):
 		// raise the clock watermark, recompute the state snapshot and prime
 		// the entitlement cache. A failure must not stop the server; the
@@ -557,6 +626,116 @@ func preflightCustomBuildBrandingFieldRows(db *gorm.DB, tableName string, tableM
 	return nil
 }
 
+// preflightPeerProjection derives the peer GUID projection exactly once, on
+// the upgrade that crosses version 288. It compares the last recorded Version
+// row with the target so a later schema bump (for example 288 -> 289) never
+// clears and rewrites GUIDs, recomputes assignment state, or re-acquires the
+// HBBS dependency. It skips a fresh install whose peer table is empty, and
+// fails closed (so the version is not recorded and the migration is retried)
+// when HBBS is unreachable or a page is malformed. It never blocks on rows
+// alone: an unreadable HBBS answer is an operational retry, not a data verdict.
+func preflightPeerProjection(db *gorm.DB, version uint) error {
+	if version < peerProjectionMigrationVersion {
+		return nil
+	}
+	if db.Migrator().HasTable(&model.Version{}) {
+		var recorded model.Version
+		err := db.Last(&recorded).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("peer GUID projection: read recorded version: %w", err)
+		}
+		if err == nil && recorded.Version >= peerProjectionMigrationVersion {
+			return nil
+		}
+	}
+	if !db.Migrator().HasTable(&model.Peer{}) {
+		return nil
+	}
+	var count int64
+	if err := db.Model(&model.Peer{}).Count(&count).Error; err != nil {
+		return fmt.Errorf("peer GUID projection: count peers: %w", err)
+	}
+	if count == 0 {
+		return nil
+	}
+	report, err := service.MigratePeerProjection(db, peerProjectionSource())
+	if err != nil {
+		return fmt.Errorf(
+			"peer GUID projection: %w (database version %d not recorded; retry after HBBS is reachable)",
+			err, version,
+		)
+	}
+	global.Logger.Info("peer GUID projection: ", report.Log)
+	return nil
+}
+
+// peerProjectionSyncInterval is how often the HBBS registration projection is
+// reconciled after startup. The catalog projection may lag HBBS by up to one
+// interval.
+const peerProjectionSyncInterval = 10 * time.Second
+
+// peerProjectionSyncLock keeps a slow HBBS read from overlapping the next
+// tick; a run that cannot take it is skipped, not queued.
+var peerProjectionSyncLock sync.Mutex
+
+// startPeerProjectionSync reconciles the peer projection once and then on
+// every tick. It is started only by rootCmd.Run, never by a CLI maintenance
+// command. A failure (for example HBBS not reachable yet) is logged and
+// retried on the next tick; it never stops the API process.
+func startPeerProjectionSync() {
+	go func() {
+		syncPeerProjectionOnce()
+		ticker := time.NewTicker(peerProjectionSyncInterval)
+		defer ticker.Stop()
+		for range ticker.C {
+			syncPeerProjectionOnce()
+		}
+	}()
+}
+
+// syncPeerProjectionOnce runs at most one synchronization at a time.
+func syncPeerProjectionOnce() {
+	if !peerProjectionSyncLock.TryLock() {
+		return
+	}
+	defer peerProjectionSyncLock.Unlock()
+	report, err := service.SyncPeerProjection(global.DB, peerProjectionSource())
+	if err != nil {
+		global.Logger.Error("peer projection sync: ", err)
+		return
+	}
+	// A steady state tick performs one presence-snapshot update and no
+	// peer-row writes; keep it out of the info log.
+	if report.Created+report.Updated+report.Gone > 0 {
+		global.Logger.Info("peer projection sync: ", report.Log)
+		return
+	}
+	global.Logger.Debug("peer projection sync: ", report.Log)
+}
+
+// startInternalCmdListener serves the loopback-only policy channel HBBS uses
+// for registration-continuity decisions. It is started only by rootCmd.Run,
+// never by a CLI maintenance command. A bind failure is logged and the API
+// keeps running: the management plane stays usable and HBBS fails closed when
+// the policy answer is unavailable.
+func startInternalCmdListener() {
+	port := global.Config.Admin.InternalPort
+	listener, err := internalcmd.Listen(port)
+	if err != nil {
+		global.Logger.Errorf(
+			"INTERNAL POLICY LISTENER UNAVAILABLE on %s:%d: %v; HBBS registration-continuity queries will fail closed",
+			internalcmd.LoopbackHost, port, err,
+		)
+		return
+	}
+	server := internalcmd.NewServer(&service.PolicyHandler{}, global.Logger)
+	go func() {
+		if err := server.Serve(listener); err != nil {
+			global.Logger.Error("internal policy listener stopped: ", err)
+		}
+	}()
+}
+
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	if version < customPresetUniqueIndexMigrationVersion ||
 		!db.Migrator().HasTable(&model.CustomPreset{}) ||
@@ -602,15 +781,20 @@ func allModels() []any {
 		&model.ShareRecord{},
 		&model.AuditConn{},
 		&model.AuditFile{},
+		&model.ServerAudit{},
 		&model.AddressBookCollection{},
 		&model.AddressBookCollectionRule{},
 		&model.ServerCmd{},
 		&model.DeviceGroup{},
+		&model.AccessPolicy{},
+		&model.UserGroupRule{},
+		&model.DeviceGroupGrant{},
 		&model.CustomBuild{},
 		&model.CustomPreset{},
 		&model.GithubBuildConfig{},
 		&model.ServerCmdAudit{},
 		&model.ServerCmdState{},
+		&model.PresenceSnapshot{},
 		&model.License{},
 		&model.LicenseActivation{},
 	}
@@ -623,7 +807,12 @@ func migrateAllModels(db *gorm.DB) error {
 
 func Migrate(version uint) error {
 	global.Logger.Info("Migrating....", version)
-	err := migrateSchemaAndRecordVersion(global.DB, version, migrateAllModels)
+	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
+		if err := migrateAllModels(db); err != nil {
+			return err
+		}
+		return preflightPeerProjection(db, version)
+	})
 	if err != nil {
 		global.Logger.Error("migrate err :=>", err)
 		return err
