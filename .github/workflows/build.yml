@@ -320,6 +320,15 @@ jobs:
           echo "DESKFORGE_VISUAL_BASE_DIST=$base/admin-ui/dist" >> "$GITHUB_ENV"
           echo "DESKFORGE_VISUAL_OUTPUT=$RUNNER_TEMP/admin-ui-visual" >> "$GITHUB_ENV"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - name: Ensure Chinese glyph coverage for Admin UI browser tests
+        working-directory: .
+        run: |
+          if [[ -z "$(fc-list :lang=zh-cn family)" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
+          test -n "$(fc-list :lang=zh-cn family)"
+          fc-match 'sans-serif:lang=zh-cn'
       - name: Admin UI browser smoke test
         working-directory: .
         # Includes behavioral checks and both base/head visual matrices.
