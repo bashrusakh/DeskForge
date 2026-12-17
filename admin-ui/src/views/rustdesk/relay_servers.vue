@@ -2,7 +2,7 @@
   <section class="command-panel">
     <div class="card-header">
       <h2 class="card-title">{{ T('CommandRelayServers') }}</h2>
-      <details class="command-details"><summary :aria-label="T('CommandRelayServers') + ': ' + T('ProductFieldDetails')">{{ T('ProductFieldDetails') }}</summary><span class="card-tech">RELAY</span></details>
+      <info-hint :label="T('CommandRelayServers') + ': ' + T('ProductFieldDetails')"><code>RELAY</code></info-hint>
     </div>
     <p>{{ T('CommandRelayServersHelp') }}</p>
     <p v-if="!canSend" role="status">{{ T('DashboardUnknown') }}</p>
@@ -22,6 +22,7 @@
 <script setup>
 
   import { T } from '@/utils/i18n'
+  import InfoHint from '@/components/ui/InfoHint.vue'
   import { nextTick, reactive, ref, watch } from 'vue'
   import { sendCmd } from '@/api/rustdesk'
   import { ElMessage } from 'element-plus'
