@@ -2746,6 +2746,30 @@ mod tests {
         }
         assert!(server.webrtc_routes.lock().await.is_empty());
 
+        // The client-side force-relay flag must also bypass the same-LAN local
+        // address shortcut when no usable WebRTC offer is available.
+        let request = PunchHoleRequest {
+            id: "123456789".to_owned(),
+            force_relay: true,
+            ..Default::default()
+        };
+        let (message, target) = server
+            .handle_punch_hole_request(
+                "10.0.0.10:30000".parse().unwrap(),
+                request,
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(target, Some(peer_addr));
+        match message.union {
+            Some(rendezvous_message::Union::PunchHole(punch)) => {
+                assert_eq!(punch.nat_type.enum_value().unwrap(), NatType::SYMMETRIC);
+            }
+            other => panic!("forced relay must bypass FetchLocalAddr, got {other:?}"),
+        }
+
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
