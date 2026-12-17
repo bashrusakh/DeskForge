@@ -1,4 +1,4 @@
-name: Package manager experiment (509)
+name: Package manager Docker experiment (509)
 
 on:
   push:
@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        manager: [npm, pnpm, bun, yarn]
-        runner: [ubuntu-26.04, ubuntu-24.04-arm]
+        manager: [npm, pnpm, bun]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     env:
       MANAGER: ${{ matrix.manager }}
     steps:
@@ -102,96 +102,120 @@ jobs:
               rm -rf node_modules
             )
           done
-      - name: Measure clean cold and warm installs
+      - name: Prepare disposable Docker frontend stages
         shell: bash
         run: |
           set -euo pipefail
-          packages=(admin-ui web-client-ui api/resources/web/js api/swagger-ui)
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          manager = os.environ["MANAGER"]
+          original = Path("docker/Dockerfile").read_text()
+          start = original.index("# Stage 3: Web Admin")
+          end = original.index("# Stage 4: Install s6-overlay", start)
+          stages = original[start:end]
+          if manager != "npm":
+              base = re.search(r"^FROM (node:\S+) AS admin-ui-builder$", stages, re.M).group(1)
+              version = {"pnpm": "pnpm@12.29.0", "bun": "bun@1.4.5"}[manager]
+              toolchain = (
+                  f"FROM {base} AS pm-toolchain\n"
+                  f"RUN npm install --prefix /opt/pm --no-audit --no-fund {version}\n"
+                  "ENV PATH=/opt/pm/node_modules/.bin:$PATH\n"
+              )
+              stages = stages.replace(f"FROM {base} AS ", "FROM pm-toolchain AS ")
+              stages = toolchain + stages
+              lock = {"pnpm": "pnpm-lock.yaml", "bun": "bun.lock"}[manager]
+              config = " pnpm-workspace.yaml" if manager == "pnpm" else ""
+              for package in ("admin-ui", "web-client-ui"):
+                  files = " ".join(f"{package}/{x}" for x in ("package.json " + lock + config).split())
+                  stages = stages.replace(f"COPY {package}/package*.json ./", f"COPY {files} ./")
+              core = "api/resources/web/js"
+              files = " ".join(f"{core}/{x}" for x in ("package.json " + lock + config).split())
+              stages = stages.replace(
+                  f"COPY {core}/package.json {core}/package-lock.json ",
+                  f"COPY {files} "
+              )
+              install = f"{manager} install --frozen-lockfile"
+              stages = stages.replace(
+                  "RUN cd /build/api/swagger-ui && npm ci && npm run build",
+                  f"RUN cd /build/api/swagger-ui && {install} --ignore-scripts && npm run build"
+              )
+              stages = stages.replace("npm ci", install)
+          result = stages + """
+          FROM scratch AS pm-benchmark-output
+          COPY --from=admin-ui-builder /build/admin-ui/dist /admin/
+          COPY --from=admin-ui-builder /build/api/resources/swagger /swagger/
+          COPY --from=web-client-ui-builder /build/api/resources/web/ui /webclient/
+          """
+          Path(os.environ["RUNNER_TEMP"], "Dockerfile.pm").write_text(result)
+          PY
+          cat "$RUNNER_TEMP/Dockerfile.pm"
+      - name: Measure native Docker builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx create --driver docker-container --name pm-benchmark --use
+          docker buildx inspect --bootstrap
+          # Fetch the same pinned Node base before timing; the benchmark measures
+          # build execution, not the initial image pull or builder creation.
+          base=$(awk '/^FROM node:/{print $2; exit}' docker/Dockerfile)
+          printf 'FROM %s\nRUN node --version\n' "$base" | docker buildx build --output type=cacheonly -f - .
+          dockerfile="$RUNNER_TEMP/Dockerfile.pm"
+          out="$RUNNER_TEMP/pm-output"
+          metrics="$RUNNER_TEMP/docker-metrics.tsv"
+          printf 'round\tcase\tseconds\n' > "$metrics"
+          build() {
+            local round="$1" mode="$2" start end
+            shift 2
+            rm -rf "$out"
+            start=$(date +%s%N)
+            docker buildx build --progress=plain --target pm-benchmark-output \
+              --output "type=local,dest=$out" -f "$dockerfile" "$@" .
+            end=$(date +%s%N)
+            test -s "$out/admin/index.html"
+            test -s "$out/swagger/swagger-ui-bundle.js"
+            test -s "$out/webclient/index.html"
+            grep -rq deskforgeWsProxy "$out/webclient/assets"
+            printf '%s\t%s\t%s\n' "$round" "$mode" "$(awk -v start="$start" -v end="$end" 'BEGIN {printf "%.3f", (end-start)/1000000000}')" | tee -a "$metrics"
+            if [[ "$mode" == cold ]]; then
+              (cd "$out" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
+            fi
+          }
           lock=package-lock.json
           case "$MANAGER" in
             pnpm) lock=pnpm-lock.yaml ;;
             bun) lock=bun.lock ;;
-            yarn) lock=yarn.lock ;;
           esac
-          metrics="$RUNNER_TEMP/pm-metrics.tsv"
-          printf 'round\tcache\tpackage\tseconds\n' > "$metrics"
+          packages=(admin-ui web-client-ui api/resources/web/js api/swagger-ui)
           for round in 1 2 3; do
-            cache="$RUNNER_TEMP/pm-cache-$round"
-            mkdir -p "$cache"
-            export npm_config_cache="$cache/npm"
-            export BUN_INSTALL_CACHE_DIR="$cache/bun"
-            export YARN_GLOBAL_FOLDER="$cache/yarn"
-            for mode in cold warm; do
-              for package in "${packages[@]}"; do
-                (
-                  cd "$package"
-                  rm -rf node_modules .yarn/install-state.gz
-                  before=$(sha256sum "$lock")
-                  start=$(date +%s%N)
-                  case "$MANAGER" in
-                    npm) npm ci --no-audit --no-fund ;;
-                    pnpm)
-                      if [[ "$package" == api/swagger-ui ]]; then
-                        pnpm install --frozen-lockfile --store-dir "$cache/pnpm" --ignore-scripts
-                      else
-                        pnpm install --frozen-lockfile --store-dir "$cache/pnpm"
-                      fi
-                      ;;
-                    bun)
-                      if [[ "$package" == api/swagger-ui ]]; then
-                        bun install --frozen-lockfile --ignore-scripts
-                      else
-                        bun install --frozen-lockfile
-                      fi
-                      ;;
-                    yarn) yarn install --immutable ;;
-                  esac
-                  end=$(date +%s%N)
-                  test "$before" = "$(sha256sum "$lock")"
-                  printf '%s\t%s\t%s\t%s\n' "$round" "$mode" "$package" "$(awk -v start="$start" -v end="$end" 'BEGIN {printf "%.3f", (end-start)/1000000000}')" | tee -a "$metrics"
-                )
-              done
-              du -sh "$cache"
+            build "$round" cold --no-cache
+            build "$round" unchanged
+            # A source-only change affects both UI stages, not their manifests.
+            for ui in admin-ui web-client-ui; do
+              cp "$ui/index.html" "$RUNNER_TEMP/$ui-index.html"
+              printf '\n<!-- benchmark source change %s -->\n' "$round" >> "$ui/index.html"
+            done
+            build "$round" source-change
+            for ui in admin-ui web-client-ui; do
+              cp "$RUNNER_TEMP/$ui-index.html" "$ui/index.html"
+            done
+            # Change lockfile bytes without changing the dependency graph.
+            # This tests layer invalidation, not a dependency-upgrade workload.
+            for i in "${!packages[@]}"; do
+              p="${packages[$i]}/$lock"
+              cp "$p" "$RUNNER_TEMP/pm-lock-$i"
+              printf '\n' >> "$p"
+            done
+            build "$round" lock-change
+            for i in "${!packages[@]}"; do
+              cp "$RUNNER_TEMP/pm-lock-$i" "${packages[$i]}/$lock"
             done
           done
           {
-            echo '### Install measurements (seconds)'
-            echo 'Shared package cache per round; warm means clean node_modules with populated cache. npm audit/fund disabled for timing.'
+            echo '### Docker frontend builder targets (seconds)'
+            echo 'Existing layer order; local BuildKit cache; combined frontend output export; no Rust/Go, publishing or remote cache transfer.'
             echo '~~~'
             cat "$metrics"
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           cat "$metrics"
-          du -sh admin-ui/node_modules web-client-ui/node_modules api/resources/web/js/node_modules api/swagger-ui/node_modules
-      - name: Report installed package versions
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          for root in ("admin-ui", "web-client-ui", "api/resources/web/js", "api/swagger-ui"):
-              versions = set()
-              for directory, _, files in os.walk(Path(root) / "node_modules"):
-                  p = Path(directory)
-                  if "package.json" not in files:
-                      continue
-                  if p.parent.name != "node_modules" and not (p.parent.name.startswith("@") and p.parent.parent.name == "node_modules"):
-                      continue
-                  data = json.loads((p / "package.json").read_text())
-                  if data.get("name") and data.get("version"):
-                      versions.add(f"{data['name']}@{data['version']}")
-              print(f"--- {root}: {len(versions)} unique name/version pairs ---")
-              print("\n".join(sorted(versions)))
-          PY
-      - name: Check existing Node builds and protocol generation
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Keep Node as runtime and use existing script entry points.
-          (cd admin-ui && npm run build)
-          (cd api/swagger-ui && npm run build)
-          (cd api/resources/web/js && python3 ts_proto.py)
-          git diff --exit-code -- api/resources/web/js/src
-          (cd web-client-ui && npm run typecheck && npm run build && npm test)
-          grep -rq 'deskforgeWsProxy' api/resources/web/ui/assets
-          node --test tests/webcodecs.test.mjs tests/yuv-worker.test.mjs tests/webclient-core.test.mjs
