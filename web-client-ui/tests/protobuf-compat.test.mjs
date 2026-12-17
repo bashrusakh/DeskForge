@@ -1,39 +1,35 @@
-// Run with: node --test tests/protobuf-compat.test.mjs   (from admin-ui/, after npm ci)
+// Run with: npm test (from web-client-ui/, after installing both packages)
 //
 // Golden-wire regression tests for the pinned RustDesk schema. Retain
 // unchanged wire fixtures from earlier generator migrations, and assert
 // current schema semantics, including explicit JS_STRING cursor ids.
 //
-// The generated TypeScript is bundled for Node into a temp directory with
-// esbuild when available, otherwise with rolldown (both come from the Vite
-// toolchain already in the tree); nothing is written to src.
+// Test the production browser codecs directly, using the existing Vite toolchain.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { rolldown } from 'rolldown'
 
 const outDir = mkdtempSync(join(tmpdir(), 'protobuf-compat-'))
+test.after(() => rmSync(outDir, { recursive: true, force: true }))
 const bundle = async (entry, outfile) => {
-  const src = new URL(entry, import.meta.url).pathname
+  const src = fileURLToPath(new URL(entry, import.meta.url))
   const outfilePath = join(outDir, outfile)
+  const build = await rolldown({ input: src })
   try {
-    const esbuild = await import('esbuild')
-    await esbuild.build({ entryPoints: [src], bundle: true, format: 'esm', outfile: outfilePath, logLevel: 'silent' })
-  } catch {
-    // Vite 8 (rolldown) no longer ships esbuild.
-    const { rolldown } = await import('rolldown')
-    const build = await rolldown({ input: src })
     await build.write({ file: outfilePath, format: 'esm' })
+  } finally {
     await build.close()
   }
   return import(pathToFileURL(outfilePath).href)
 }
 
-const message = await bundle('../src/utils/webclient/message.ts', 'message.mjs')
-const rendezvous = await bundle('../src/utils/webclient/rendezvous.ts', 'rendezvous.mjs')
+const message = await bundle('../../api/resources/web/js/src/message.ts', 'message.mjs')
+const rendezvous = await bundle('../../api/resources/web/js/src/rendezvous.ts', 'rendezvous.mjs')
 const { BackNotification_BlockInputState: BIS, BackNotification_PrivacyModeState: PMS, OptionMessage_BoolOption: BoolOpt, ControlKey } = message
 const { ConnType, NatType } = rendezvous
 

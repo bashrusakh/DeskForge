@@ -67,7 +67,7 @@ the exact release, source revisions and source identities for both schemas.
 - Verify wire changes against the native client and DeskForge's independently
   pinned server schema. Re-pin the server library only when the server
   actually requires it.
-- Regenerate both TypeScript copies through the existing pipeline and run the
+- Regenerate the browser TypeScript codecs through the existing pipeline and run the
   protobuf, web client and affected integration checks. Generation drift
   checks verify reproducibility, not whether the upstream release is current.
 

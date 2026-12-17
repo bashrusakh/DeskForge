@@ -36,16 +36,16 @@ python3 ts_proto.py
 ```
 
 Buf and ts-proto 2.25.0 are locked in the existing package lockfiles.
-The generator writes both identical copies:
-
-- `api/resources/web/js/src/{message,rendezvous}.ts`
-- `admin-ui/src/utils/webclient/{message,rendezvous}.ts`
+The generator writes one canonical pair:
+`api/resources/web/js/src/{message,rendezvous}.ts`. The web client and
+its golden-wire tests consume these files directly. Admin UI does not
+implement the browser transport.
 
 Options in `buf.gen.yaml`: flat oneof properties, snake_case fields and JSON
 keys, safe numeric long handling with upstream JS type overrides. Do not edit
 generated files by hand. CI checks generation drift and golden wire fixtures.
 
 When advancing the pin, update both sources together, verify source blob
-identity and protocol deltas, adapt affected consumers, regenerate both
-copies, and run regression tests. Historical pins and the earlier generator
+identity and protocol deltas, adapt affected consumers, regenerate the
+browser codecs, and run regression tests. Historical pins and the earlier generator
 migration are recorded in [the previous provenance](https://github.com/bashrusakh/DeskForge/blob/be77eea707a7b29b43b93ee8ec7c8952060ea434/api/resources/web/js/protos/PROVENANCE.md).
