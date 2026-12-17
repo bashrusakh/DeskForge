@@ -308,7 +308,7 @@ WebSocket relay traffic and are independent of any commercial license:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RELAY_MAX_CONNECTIONS` | 2048 | Concurrent accepted relay connections (TCP and WebSocket) |
+| `RELAY_MAX_CONNECTIONS` | 4096 | Concurrent accepted relay connections (TCP and WebSocket) |
 | `RELAY_MAX_PENDING_PAIRS` | 512 | Half-open pairings waiting for their peer |
 | `RELAY_MAX_ACTIVE_PAIRS` | 1024 | Concurrently relaying pairs |
 | `RELAY_MAX_CONNECTIONS_PER_IP` | 128 | Concurrent relay connections per source IP |
@@ -318,7 +318,10 @@ WebSocket relay traffic and are independent of any commercial license:
 
 Positive integers only; a zero or invalid value for a numeric limit logs a
 warning and falls back to its default (for `RELAY_PRO_RESERVED_SHARE`: a
-number outside 0..0.99 or a non-number). This does not apply to
+number outside 0..0.99 or a non-number). The relay connection budget is the
+exception: `RELAY_MAX_CONNECTIONS` and `MAX_RELAY_CONNECTIONS` must be an
+integer within the supported range (at least 2), and an invalid value aborts
+HBBR startup with a diagnostic instead of falling back. This does not apply to
 `RELAY_TRUSTED_PROXIES`: invalid proxy entries are ignored with a warning, and
 an explicitly empty value trusts no proxy. Excess connections are closed
 immediately and the relay log names the rejected limit (for example
@@ -1060,15 +1063,20 @@ CLI/`RELAY` argument from the bundled launcher > hyphenated Rust environment
 names (for example `RELAY-SERVERS`) > portable underscore aliases (for example
 `RELAY_SERVERS`) when supported.
 
-`MAX_RELAY_CONNECTIONS` from earlier releases is accepted as a legacy alias
-for `RELAY_MAX_CONNECTIONS` (see the table above), which now bounds concurrent
+`MAX_RELAY_CONNECTIONS` from earlier releases is the released name of the
+same connection budget as `RELAY_MAX_CONNECTIONS` (see the table above).
+`RELAY_MAX_CONNECTIONS` is canonical and wins when both are set; otherwise
+`MAX_RELAY_CONNECTIONS` is used. The default is 4,096 when neither is set.
+Both names accept an integer in the supported range (at least 2); an invalid
+value aborts HBBR startup instead of falling back, and the effective value is
+logged as `MAX_RELAY_CONNECTIONS=<value>`. The budget bounds concurrent
 relay connections together with the pending-pair, active-pair and per-IP
 limits. Excess new requests are closed rather than queued. Established
 sessions and loopback management are not displaced. Size the budget against
 memory, file descriptors and peak concurrency; this is a connection-count
 bound, not a byte-accurate memory quota. At the default 1,024 Mibit/s
-aggregate bandwidth limit, 2,048 simultaneously busy pairs average just
-0.5 Mibit/s each; this default is a connection ceiling for largely idle or
+aggregate bandwidth limit, 4,096 simultaneously busy pairs average just
+0.25 Mibit/s each; this default is a connection ceiling for largely idle or
 intermittently active sessions, not a throughput capacity guarantee. Large
 framed messages and kernel socket buffers can dominate memory; lower the
 limit on small hosts and validate with the actual transport mix and

@@ -86,9 +86,8 @@ const FD_SLACK: isize = 8;
 const RSS_PEAK_SLACK_KIB: u64 = 64 * 1024;
 
 /// Additional peak allowance per held connection: read/write buffers, codec
-/// state and task stack. At the shipped caps (2048 relay connections) the
-/// relay measured about 45 MiB above baseline (~22 KiB per connection); 64 KiB
-/// is headroom, not a target.
+/// state and task stack. A 2048-connection relay run measured about 45 MiB
+/// above baseline (~22 KiB per connection); 64 KiB is headroom, not a target.
 const RSS_PEAK_PER_CONNECTION_KIB: u64 = 64;
 
 /// After the load is closed, RSS may stay this much above baseline. glibc

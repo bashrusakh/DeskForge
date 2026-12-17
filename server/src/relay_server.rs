@@ -18,7 +18,7 @@ use hbb_common::{
         self,
         io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
         net::{TcpListener, TcpStream},
-        sync::{Mutex, Notify, RwLock},
+        sync::{Mutex, Notify, RwLock, Semaphore},
         time::{interval, Duration},
     },
     ResultType,
@@ -222,7 +222,8 @@ const BLOCKLIST_FILE: &str = "blocklist.txt";
 
 // Admission defaults. These are protective infrastructure bounds, not
 // licensing quotas; they are independent of any commercial entitlement.
-const DEFAULT_MAX_CONNECTIONS: usize = 2048;
+// 4096 is the released HBBR connection default.
+const DEFAULT_MAX_CONNECTIONS: usize = 4096;
 const DEFAULT_MAX_PENDING_PAIRS: usize = 512;
 const DEFAULT_MAX_ACTIVE_PAIRS: usize = 1024;
 const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 128;
@@ -247,6 +248,26 @@ fn with_write_stall_timeout<S: AsyncWrite>(
     let mut stream = TimeoutWriter::new(stream);
     stream.set_timeout(Some(duration));
     Box::pin(stream)
+}
+
+fn parse_max_relay_connections(name: &str, value: &str) -> ResultType<usize> {
+    match value.parse::<usize>() {
+        Ok(n) if (2..=Semaphore::MAX_PERMITS).contains(&n) => Ok(n),
+        _ => bail!("{name} must be an integer in 2..={}", Semaphore::MAX_PERMITS),
+    }
+}
+
+/// Resolve the shared relay connection budget. `RELAY_MAX_CONNECTIONS` is the
+/// canonical name and takes precedence when both names are set;
+/// `MAX_RELAY_CONNECTIONS` is the released name kept for existing deployments.
+fn relay_max_connections(canonical: Option<String>, released: Option<String>) -> ResultType<usize> {
+    if let Some(value) = canonical {
+        return parse_max_relay_connections("RELAY_MAX_CONNECTIONS", &value);
+    }
+    match released {
+        Some(value) => parse_max_relay_connections("MAX_RELAY_CONNECTIONS", &value),
+        None => Ok(DEFAULT_MAX_CONNECTIONS),
+    }
 }
 
 static ADMISSION_REJECTIONS: crate::common::DropCounter =
@@ -1035,6 +1056,9 @@ async fn set_remove(file: &str, set: &RwLock<HashSet<String>>, ips: &str) {
 #[tokio::main(flavor = "multi_thread")]
 pub async fn start(port: &str, key: &str) -> ResultType<()> {
     crate::common::init_start_time();
+    // Validate limits before opening listeners or touching key state: an
+    // invalid value must abort startup with its own diagnostic.
+    check_params()?;
     let key = get_server_sk(key)?;
     if let Ok(mut file) = std::fs::File::open(BLACKLIST_FILE) {
         let mut contents = String::new();
@@ -1083,7 +1107,7 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     )
 }
 
-fn check_params() {
+fn check_params() -> ResultType<()> {
     let tmp = std::env::var("DOWNGRADE_THRESHOLD")
         .map(|x| x.parse::<f64>().unwrap_or(0.))
         .unwrap_or(0.);
@@ -1139,16 +1163,13 @@ fn check_params() {
         crate::common::env_positive_usize("RELAY_ANON_FREE_CHANNELS", DEFAULT_ANON_FREE_CHANNELS);
     ANON_FREE_CHANNELS.store(anon_channels, Ordering::SeqCst);
     log::info!("RELAY_ANON_FREE_CHANNELS: {}", anon_channels);
+    let max_connections = relay_max_connections(
+        crate::common::env_with_dash_alias("RELAY_MAX_CONNECTIONS"),
+        crate::common::env_with_dash_alias("MAX_RELAY_CONNECTIONS"),
+    )?;
+    log::info!("MAX_RELAY_CONNECTIONS={max_connections}");
     let limits = AdmissionLimits {
-        max_connections: crate::common::positive_usize_or_default(
-            "RELAY_MAX_CONNECTIONS",
-            // MAX_RELAY_CONNECTIONS was the released name of this budget;
-            // accept it as a legacy alias so an existing deployment keeps
-            // its configured capacity.
-            crate::common::env_with_dash_alias("RELAY_MAX_CONNECTIONS")
-                .or_else(|| crate::common::env_with_dash_alias("MAX_RELAY_CONNECTIONS")),
-            DEFAULT_MAX_CONNECTIONS,
-        ),
+        max_connections,
         max_pending_pairs: crate::common::env_positive_usize(
             "RELAY_MAX_PENDING_PAIRS",
             DEFAULT_MAX_PENDING_PAIRS,
@@ -1210,6 +1231,7 @@ fn check_params() {
     *TRUSTED_PROXIES
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = trusted_proxies;
+    Ok(())
 }
 
 async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
@@ -1599,7 +1621,6 @@ fn is_relay_grant_command(cmd: &[u8]) -> bool {
 }
 
 async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str) {
-    check_params();
     let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
     loop {
         tokio::select! {
@@ -3541,6 +3562,56 @@ mod tests {
         assert_eq!(admission.snapshot().connections, 2);
         drop((second, third));
         assert_eq!(admission.snapshot().connections, 0);
+    }
+
+    #[test]
+    fn relay_connection_limit_restores_the_released_contract() {
+        // Released default and range for MAX_RELAY_CONNECTIONS.
+        assert_eq!(relay_max_connections(None, None).unwrap(), 4096);
+        assert_eq!(
+            parse_max_relay_connections("MAX_RELAY_CONNECTIONS", "2").unwrap(),
+            2
+        );
+        assert_eq!(
+            parse_max_relay_connections(
+                "MAX_RELAY_CONNECTIONS",
+                &Semaphore::MAX_PERMITS.to_string()
+            )
+            .unwrap(),
+            Semaphore::MAX_PERMITS
+        );
+        let over = (Semaphore::MAX_PERMITS + 1).to_string();
+        for value in ["0", "1", "-1", "abc", "", "999999999999999999999999", &over] {
+            assert_eq!(
+                parse_max_relay_connections("MAX_RELAY_CONNECTIONS", value)
+                    .unwrap_err()
+                    .to_string(),
+                format!(
+                    "MAX_RELAY_CONNECTIONS must be an integer in 2..={}",
+                    Semaphore::MAX_PERMITS
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_relay_connection_name_wins_over_the_released_alias() {
+        assert_eq!(relay_max_connections(Some("32".into()), None).unwrap(), 32);
+        assert_eq!(relay_max_connections(None, Some("16".into())).unwrap(), 16);
+        assert_eq!(
+            relay_max_connections(Some("32".into()), Some("16".into())).unwrap(),
+            32
+        );
+        // The selected name keeps its own diagnostic.
+        assert_eq!(
+            relay_max_connections(Some("1".into()), Some("16".into()))
+                .unwrap_err()
+                .to_string(),
+            format!(
+                "RELAY_MAX_CONNECTIONS must be an integer in 2..={}",
+                Semaphore::MAX_PERMITS
+            )
+        );
     }
 
     #[test]
