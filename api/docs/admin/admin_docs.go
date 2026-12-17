@@ -9475,6 +9475,10 @@ const docTemplateadmin = `{
                 "memory": {
                     "type": "string"
                 },
+                "note": {
+                    "description": "Note is administrator-owned metadata. The pointer distinguishes an\nomitted field (keep) from an explicit empty string (clear).",
+                    "type": "string"
+                },
                 "os": {
                     "type": "string"
                 },
@@ -10682,6 +10686,7 @@ const docTemplateadmin = `{
             "type": "object",
             "properties": {
                 "alias": {
+                    "description": "Alias is the administrator display name. It is administrator-owned\nmetadata and is never written by client telemetry (sysinfo, heartbeat,\naudit) or by the HBBS projection.",
                     "type": "string"
                 },
                 "assignment_state": {
@@ -10737,6 +10742,10 @@ const docTemplateadmin = `{
                     "type": "integer"
                 },
                 "memory": {
+                    "type": "string"
+                },
+                "note": {
+                    "description": "Note is free-form administrator metadata about the device, owned by the\nadministrator update contract only. Client telemetry and CSV import\nnever write it.",
                     "type": "string"
                 },
                 "os": {

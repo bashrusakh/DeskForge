@@ -521,6 +521,11 @@ definitions:
         type: string
       memory:
         type: string
+      note:
+        description: |-
+          Note is administrator-owned metadata. The pointer distinguishes an
+          omitted field (keep) from an explicit empty string (clear).
+        type: string
       os:
         type: string
       row_id:
@@ -1359,6 +1364,10 @@ definitions:
   model.Peer:
     properties:
       alias:
+        description: |-
+          Alias is the administrator display name. It is administrator-owned
+          metadata and is never written by client telemetry (sysinfo, heartbeat,
+          audit) or by the HBBS projection.
         type: string
       assignment_state:
         description: |-
@@ -1426,6 +1435,12 @@ definitions:
           PeerMatchState values.
         type: integer
       memory:
+        type: string
+      note:
+        description: |-
+          Note is free-form administrator metadata about the device, owned by the
+          administrator update contract only. Client telemetry and CSV import
+          never write it.
         type: string
       os:
         type: string
