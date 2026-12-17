@@ -12,27 +12,14 @@ import (
 	"rustdesk-server/api/http/router"
 	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/service"
-
 )
 
 func ApiInit() {
 	gin.SetMode(global.Config.Gin.Mode)
 	g := gin.New()
 
-<<<<<<< HEAD
 	if err := configureTrustedProxies(g, os.Getenv("DESKFORGE_DOMAIN"), global.Config.Gin.TrustProxy); err != nil {
 		panic(err)
-# Pre-login report budgets per client IP, in requests per minute (token bucket
-# refilled each minute). Heartbeat, sysinfo/audit and switch-grant are
-# independent classes so one flood cannot starve the others. Defaults: 1200
-# heartbeat, 300 sysinfo/audit, 60 switch-grant. Raise for very large shared NATs.
-#RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE=1200
-#RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE=300
-#RUSTDESK_API_APP_SWITCH_GRANT_RATE_PER_MINUTE=60
-
-# Language for API responses (en, es, fr, ko, ru, zh_CN, zh_TW)
-#RUSTDESK_API_LANG=en
-
 	}
 
 	if global.Config.Gin.Mode == gin.ReleaseMode {
@@ -69,30 +56,37 @@ func ApiInit() {
 	Run(g, global.Config.Gin.ApiAddr)
 }
 
-<<<<<<< HEAD
 // configureTrustedProxies disables forwarded-header trust unless the operator
 // explicitly configures proxies. Standalone TLS always uses the peer address.
 func configureTrustedProxies(g *gin.Engine, domain, configured string) error {
-	if domain != "" || strings.TrimSpace(configured) == "" {
-		return g.SetTrustedProxies(nil)
+	proxies, err := parseTrustedProxies(configured, domain != "")
+	if err != nil {
+		return fmt.Errorf("invalid RUSTDESK_API_GIN_TRUST_PROXY: %w", err)
 	}
-	proxies := strings.Split(configured, ",")
-	for i := range proxies {
-		proxies[i] = strings.TrimSpace(proxies[i])
+	if len(proxies) == 0 {
+		return g.SetTrustedProxies(nil)
 	}
 	if err := g.SetTrustedProxies(proxies); err != nil {
 		return fmt.Errorf("invalid RUSTDESK_API_GIN_TRUST_PROXY: %w", err)
 	}
 	return nil
-# Pre-login report budgets per client IP, in requests per minute (token bucket
-# refilled each minute). Heartbeat, sysinfo/audit and switch-grant are
-# independent classes so one flood cannot starve the others. Defaults: 1200
-# heartbeat, 300 sysinfo/audit, 60 switch-grant. Raise for very large shared NATs.
-#RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE=1200
-#RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE=300
-#RUSTDESK_API_APP_SWITCH_GRANT_RATE_PER_MINUTE=60
+}
 
-# Language for API responses (en, es, fr, ko, ru, zh_CN, zh_TW)
-#RUSTDESK_API_LANG=en
-
+// parseTrustedProxies applies the ClientIP proxy policy: an empty list trusts
+// no proxy, otherwise entries are comma-separated IPs or CIDRs. Standalone TLS
+// terminates in this process, so forwarding headers are never trusted there.
+func parseTrustedProxies(configured string, standaloneTLS bool) ([]string, error) {
+	if standaloneTLS || strings.TrimSpace(configured) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(configured, ",")
+	proxies := make([]string, 0, len(parts))
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, fmt.Errorf("empty entry at position %d in trusted proxy list", i+1)
+		}
+		proxies = append(proxies, part)
+	}
+	return proxies, nil
 }

@@ -375,7 +375,7 @@ func TestUpdateSysinfoInventoryWritesOnlyInventoryColumns(t *testing.T) {
 	peer := model.Peer{
 		Id: "100", Uuid: projectionBase64Uuid(21),
 		Hostname: "old", Cpu: "old", Memory: "old", Os: "old", Username: "old", Version: "old",
-		UserId: 7, GroupId: 3, Alias: "office", Guid: &guid,
+		UserId: 7, GroupId: 3, Alias: "office", Note: "kept note", Guid: &guid,
 		MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified,
 		LastOnlineTime: 111, LastOnlineIp: "192.0.2.1",
 	}
@@ -395,7 +395,7 @@ func TestUpdateSysinfoInventoryWritesOnlyInventoryColumns(t *testing.T) {
 		t.Fatalf("inventory not applied: %+v", saved)
 	}
 	if saved.Id != peer.Id || saved.Uuid != peer.Uuid || saved.UserId != peer.UserId ||
-		saved.GroupId != peer.GroupId || saved.Alias != peer.Alias ||
+		saved.GroupId != peer.GroupId || saved.Alias != peer.Alias || saved.Note != peer.Note ||
 		saved.Guid == nil || *saved.Guid != guid ||
 		saved.MatchState != peer.MatchState || saved.AssignmentState != peer.AssignmentState ||
 		saved.LastOnlineTime != peer.LastOnlineTime || saved.LastOnlineIp != peer.LastOnlineIp {
@@ -426,7 +426,7 @@ func TestHeartbeatPeerThrottlesAndNeverCreates(t *testing.T) {
 		Id: "100", Uuid: projectionBase64Uuid(23), Guid: &guid,
 		MatchState:      model.PeerMatchStateMatched,
 		AssignmentState: model.PeerAssignmentStateVerified,
-		Alias:           "office", GroupId: 4, UserId: 8,
+		Alias:           "office", Note: "kept note", GroupId: 4, UserId: 8,
 		LastOnlineTime: 1000, LastOnlineIp: "192.0.2.1",
 	}
 	mustCreatePeer(t, db, &peer)
@@ -481,7 +481,7 @@ func TestHeartbeatPeerThrottlesAndNeverCreates(t *testing.T) {
 	}
 	// Admin-owned columns survive the presence writes.
 	saved = loadPeer(t, db, peer.RowId)
-	if saved.Alias != "office" || saved.GroupId != 4 || saved.UserId != 8 ||
+	if saved.Alias != "office" || saved.Note != "kept note" || saved.GroupId != 4 || saved.UserId != 8 ||
 		saved.AssignmentState != model.PeerAssignmentStateVerified ||
 		saved.Guid == nil || *saved.Guid != guid {
 		t.Fatalf("heartbeat wrote an admin-owned column: %+v", saved)

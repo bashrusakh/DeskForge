@@ -356,12 +356,12 @@ func TestUpdateAdminKeepsRegistrationIdentity(t *testing.T) {
 	}
 	mustCreatePeer(t, db, peer)
 
-	hostname, username, alias := "new-host", "new-user", "new-alias"
+	hostname, username, alias, note := "new-host", "new-user", "new-alias", "rack 4"
 	form := &model.Peer{
 		RowId: peer.RowId, Id: "987654321", Uuid: "forged-uuid",
 		Cpu: "cpu2", Memory: "mem2", Os: "os2", Version: "v2", GroupId: 3,
 	}
-	if err := AllService.PeerService.UpdateAdmin(form, &hostname, &username, &alias); err != nil {
+	if err := AllService.PeerService.UpdateAdmin(form, &hostname, &username, &alias, &note); err != nil {
 		t.Fatalf("update admin: %v", err)
 	}
 	saved := loadPeer(t, db, peer.RowId)
@@ -375,12 +375,72 @@ func TestUpdateAdminKeepsRegistrationIdentity(t *testing.T) {
 		t.Fatalf("admin update changed projection fields: %+v", saved)
 	}
 	if saved.Hostname != hostname || saved.Username != username || saved.Alias != alias ||
+		saved.Note != note ||
 		saved.Cpu != "cpu2" || saved.Memory != "mem2" || saved.Os != "os2" ||
 		saved.Version != "v2" {
 		t.Fatalf("admin-editable metadata not saved: %+v", saved)
 	}
 	if saved.GroupId != peer.GroupId {
 		t.Fatalf("admin update changed the device group: %+v", saved)
+	}
+}
+
+// UpdateAdmin is the only writer of administrator-owned metadata: a note
+// pointer sets it, an explicit empty string clears it, and an omitted (nil)
+// pointer keeps the stored value.
+func TestUpdateAdminNoteSetClearAndOmit(t *testing.T) {
+	db := newPeerSessionTestDB(t)
+	peer := &model.Peer{
+		Id: "200", Uuid: projectionBase64Uuid(62),
+		Alias: "office", Note: "initial",
+	}
+	mustCreatePeer(t, db, peer)
+
+	set := "rack 4, spare PSU"
+	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, &set); err != nil {
+		t.Fatalf("set note: %v", err)
+	}
+	if saved := loadPeer(t, db, peer.RowId); saved.Note != set || saved.Alias != "office" {
+		t.Fatalf("set note = %+v", saved)
+	}
+
+	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, nil); err != nil {
+		t.Fatalf("omit note: %v", err)
+	}
+	if saved := loadPeer(t, db, peer.RowId); saved.Note != set {
+		t.Fatalf("omitted note changed it: %+v", saved)
+	}
+
+	clear := ""
+	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, nil, nil, nil, &clear); err != nil {
+		t.Fatalf("clear note: %v", err)
+	}
+	if saved := loadPeer(t, db, peer.RowId); saved.Note != "" || saved.Alias != "office" {
+		t.Fatalf("cleared note = %+v", saved)
+	}
+}
+
+// The generic full-row Update never carries administrator-owned metadata, even
+// when its caller passes a bound model with alias and note set.
+func TestGenericPeerUpdateNeverWritesAdministratorMetadata(t *testing.T) {
+	db := newPeerSessionTestDB(t)
+	peer := &model.Peer{
+		Id: "201", Uuid: projectionBase64Uuid(63),
+		Hostname: "old", Alias: "office", Note: "kept",
+	}
+	mustCreatePeer(t, db, peer)
+
+	if err := AllService.PeerService.Update(&model.Peer{
+		RowId: peer.RowId, Hostname: "new", Alias: "forged", Note: "forged",
+	}); err != nil {
+		t.Fatalf("generic update: %v", err)
+	}
+	saved := loadPeer(t, db, peer.RowId)
+	if saved.Hostname != "new" {
+		t.Fatalf("generic update did not apply the editable field: %+v", saved)
+	}
+	if saved.Alias != "office" || saved.Note != "kept" {
+		t.Fatalf("generic update wrote administrator metadata: %+v", saved)
 	}
 }
 

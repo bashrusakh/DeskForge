@@ -320,6 +320,59 @@ func TestMigration296AddsLastSysinfoAtOnUpgradeFrom295(t *testing.T) {
 	}
 }
 
+// Migration 296 is a column addition only: an install recorded at 295 gains
+// peers.note with the empty default, keeps its rows, and does not rerun the 288
+// projection.
+func TestMigration296AddsPeerNoteOnUpgradeFrom295(t *testing.T) {
+	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
+	usePeerProjectionSource(t, source)
+
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-296.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
+		t.Fatalf("create install tables: %v", err)
+	}
+	peer := model.Peer{
+		Id: "100", Uuid: base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4}),
+		Hostname: "kept", Alias: "office",
+	}
+	if err := db.Create(&peer).Error; err != nil {
+		t.Fatalf("seed peer: %v", err)
+	}
+	if err := db.Create(&model.Version{Version: 295}).Error; err != nil {
+		t.Fatalf("seed version: %v", err)
+	}
+	// A recorded 295 install predates the column.
+	if err := db.Migrator().DropColumn(&model.Peer{}, "note"); err != nil {
+		t.Fatalf("simulate the 295 schema: %v", err)
+	}
+	if db.Migrator().HasColumn(&model.Peer{}, "note") {
+		t.Fatal("note still present after drop; the test would not prove the migration")
+	}
+
+	if err := runMigrateOn(t, db, DatabaseVersion); err != nil {
+		t.Fatalf("Migrate(%d) error = %v", DatabaseVersion, err)
+	}
+	if !db.Migrator().HasColumn(&model.Peer{}, "note") {
+		t.Fatal("migration 296 did not add peers.note")
+	}
+	var saved model.Peer
+	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
+		t.Fatalf("load peer: %v", err)
+	}
+	if saved.Hostname != "kept" || saved.Alias != "office" || saved.Note != "" {
+		t.Fatalf("peer after migration = %+v, want the existing row with an empty note", saved)
+	}
+	if source.calls != 0 {
+		t.Fatalf("registration source called %d times on 295 -> 296", source.calls)
+	}
+	if got := latestVersion(t, db); got != DatabaseVersion {
+		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
+	}
+}
+
 // Migration 292 is an addition only: an install recorded at 291 gains the
 // derived HBBS presence fields with the zero default and the presence snapshot
 // singleton table, keeps its rows, and does not rerun the 288 projection.

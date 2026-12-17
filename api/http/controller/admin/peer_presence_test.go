@@ -82,6 +82,8 @@ type presenceItem struct {
 	LastSysinfoAt  int64  `json:"last_sysinfo_at"`
 	HbbsOnline     bool   `json:"hbbs_online"`
 	LastHbbsSeen   int64  `json:"last_hbbs_seen"`
+	Alias          string `json:"alias"`
+	Note           string `json:"note"`
 }
 
 type presenceList struct {
@@ -176,9 +178,12 @@ func TestPeerCatalogPresenceListAndDashboardAgree(t *testing.T) {
 			row.LastOnlineTime = presenceTestNow
 		}
 		if i == 0 {
-			// An online registration without any API activity.
+			// An online registration without any API activity, carrying the
+			// administrator-owned metadata the list JSON exposes.
 			row.LastOnlineTime = 0
 			row.LastSysinfoAt = 0
+			row.Alias = "office"
+			row.Note = "rack 4"
 		}
 		createPeer(t, db, row)
 	}
@@ -216,6 +221,9 @@ func TestPeerCatalogPresenceListAndDashboardAgree(t *testing.T) {
 		case "device-00":
 			if item.Presence != model.PeerPresenceOnline || item.LastOnlineTime != 0 {
 				t.Fatalf("online row without API activity = %+v", item)
+			}
+			if item.Alias != "office" || item.Note != "rack 4" {
+				t.Fatalf("list JSON lost administrator metadata: %+v", item)
 			}
 		}
 	}

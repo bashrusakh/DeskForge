@@ -33,7 +33,7 @@ func TestImportPeerRegistrationsUpdatesMetadataOnly(t *testing.T) {
 		MatchState: model.PeerMatchStateMatched, UserId: 5, GroupId: group.Id,
 		AssignmentState: model.PeerAssignmentStateUnverified,
 		HbbsOnline:      true, LastHbbsSeen: 9, HbbsStatus: statusPtr(1), HbbsStatusAt: 8,
-		Hostname: "old-host", Alias: "old-alias", Cpu: "old-cpu",
+		Hostname: "old-host", Alias: "old-alias", Note: "kept note", Cpu: "old-cpu",
 	}
 	mustCreatePeer(t, db, peer)
 
@@ -57,6 +57,9 @@ func TestImportPeerRegistrationsUpdatesMetadataOnly(t *testing.T) {
 		saved.Username != "new-user" || saved.Cpu != "new-cpu" || saved.Memory != "new-mem" ||
 		saved.Os != "new-os" || saved.Version != "new-version" {
 		t.Fatalf("metadata not saved: %+v", saved)
+	}
+	if saved.Note != "kept note" {
+		t.Fatalf("import changed the administrator note: %+v", saved)
 	}
 	if saved.GroupId != group.Id || saved.UserId != peer.UserId ||
 		saved.AssignmentState != model.PeerAssignmentStateUnverified {
@@ -122,7 +125,7 @@ func TestImportPeerRegistrationsCreatesMinimalProjection(t *testing.T) {
 		created.MatchState != model.PeerMatchStateMatched ||
 		created.AssignmentState != model.PeerAssignmentStateNone ||
 		created.HbbsStatus == nil || *created.HbbsStatus != 1 || created.HbbsStatusAt == 0 ||
-		created.Alias != "imported" {
+		created.Alias != "imported" || created.Note != "" {
 		t.Fatalf("created projection = %+v", created)
 	}
 }

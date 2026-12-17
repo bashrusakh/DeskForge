@@ -52,7 +52,8 @@ func TestPeerAdminUpdateOptionalMetadata(t *testing.T) {
 	global.ApiInitValidator()
 
 	peer := model.Peer{Id: "123", Uuid: "device-uuid", Hostname: "host", Username: "owner", Alias: "office",
-		Cpu: "cpu", GroupId: 7, UserId: 9, LastOnlineTime: 12345, LastOnlineIp: "192.0.2.1"}
+		Note: "initial note",
+		Cpu:  "cpu", GroupId: 7, UserId: 9, LastOnlineTime: 12345, LastOnlineIp: "192.0.2.1"}
 	if err := db.Create(&peer).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -83,17 +84,24 @@ func TestPeerAdminUpdateOptionalMetadata(t *testing.T) {
 	// The payload carries group_id on every call: the metadata update must
 	// neither change nor clear it, and it must never write an assignment
 	// audit entry (device-group assignment is the audited /peer/assign path).
-	got := update(`"alias":"new alias","hostname":"new host","username":"new owner","group_id":9`)
-	if got.Alias != "new alias" || got.Hostname != "new host" || got.Username != "new owner" {
+	got := update(`"alias":"new alias","hostname":"new host","username":"new owner","note":"new note","group_id":9`)
+	if got.Alias != "new alias" || got.Hostname != "new host" || got.Username != "new owner" ||
+		got.Note != "new note" {
 		t.Fatalf("non-empty metadata not saved: %+v", got)
 	}
-	got = update(`"cpu":"new cpu","alias":null,"group_id":0`)
+	got = update(`"cpu":"new cpu","alias":null,"note":null,"group_id":0`)
 	if got.Alias != "new alias" || got.Hostname != "new host" || got.Username != "new owner" || got.Cpu != "new cpu" {
 		t.Fatalf("omitted/null metadata should be preserved: %+v", got)
 	}
-	got = update(`"alias":"","hostname":"","username":"","group_id":9`)
+	if got.Note != "new note" {
+		t.Fatalf("omitted note should be preserved: %+v", got)
+	}
+	got = update(`"alias":"","hostname":"","username":"","note":"","group_id":9`)
 	if got.Alias != "" || got.Hostname != "" || got.Username != "" || got.Cpu != "new cpu" {
 		t.Fatalf("explicit empty metadata not saved: %+v", got)
+	}
+	if got.Note != "" {
+		t.Fatalf("explicit empty note not cleared: %+v", got)
 	}
 	var assignmentAudits int64
 	if err := db.Model(&model.ServerAudit{}).

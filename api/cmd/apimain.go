@@ -26,6 +26,11 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// 303 adds Peer.Note, the administrator-owned free-form device note. It is a
+// column addition only with no data transform: AutoMigrate adds it with its
+// empty default, so existing rows keep their data and the 295 projection gate
+// below stays gated on crossing 295.
+//
 // 302 adds AccessPolicy.SwitchBypass, the opt-in that lets a live switch
 // grant convert pure permission denials into an allow. It is a column addition
 // only with no data transform: AutoMigrate adds it with its false default, so
@@ -120,7 +125,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 302
+	DatabaseVersion                         = 303
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	buildCapabilityMigrationVersion         = 289
@@ -429,19 +434,10 @@ func InitGlobal(serve bool) error {
 	//service
 	service.New(&global.Config, global.DB, global.Logger, global.Jwt, global.Lock)
 
-
-	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{
-		CaptchaThreshold: global.Config.App.CaptchaThreshold,
-		BanThreshold:     global.Config.App.BanThreshold,
-		AttemptsWindow:   10 * time.Minute,
-		BanDuration:      30 * time.Minute,
-	})
-	global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
 	global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
 		HeartbeatRatePerMinute: global.Config.App.HeartbeatRatePerMinute,
 		ReportRatePerMinute:    global.Config.App.ReportRatePerMinute,
 	})
-
 	if err := DatabaseAutoUpdate(); err != nil {
 		return err
 	}

@@ -107,6 +107,34 @@ func TestAuditConnStoresCorrelatedEvent(t *testing.T) {
 	}
 }
 
+// Audit correlation may read or create the device projection, but it never
+// writes the administrator-owned display name or note.
+func TestAuditConnNeverChangesAdministratorMetadata(t *testing.T) {
+	db, lookup := setupAuditController(t)
+	registration := service.PeerRegistration{Guid: claimGuid(0x32), Id: "100", Uuid: claimHexUuid(2)}
+	lookup.registrations["100"] = registration
+	guid := registration.Guid
+	peer := model.Peer{
+		Id: "100", Uuid: claimBase64Uuid(2), Guid: &guid,
+		MatchState: model.PeerMatchStateMatched, Alias: "office", Note: "kept note",
+	}
+	if err := db.Create(&peer).Error; err != nil {
+		t.Fatalf("seed peer: %v", err)
+	}
+	body := auditJSON(t, auditConnPayload("100", claimBase64Uuid(2), "nonce-2", ""))
+
+	recorder := callPeerClaimHandler(t, (&Audit{}).AuditConn, body)
+	assertAuditEmptyBody(t, recorder)
+
+	var saved model.Peer
+	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
+		t.Fatalf("load peer: %v", err)
+	}
+	if saved.Alias != "office" || saved.Note != "kept note" {
+		t.Fatalf("audit wrote administrator metadata: %+v", saved)
+	}
+}
+
 func TestAuditConnUnknownRegistrationIsRetryable(t *testing.T) {
 	db, _ := setupAuditController(t)
 	body := auditJSON(t, auditConnPayload("404", claimBase64Uuid(1), "nonce-1", ""))

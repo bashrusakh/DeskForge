@@ -42,9 +42,16 @@ type Peer struct {
 	// Presence. It is not persisted and is set by single-row responses (the
 	// admin detail endpoint); list responses report the snapshot once at the
 	// list level instead.
-	PresenceSnapshotAt int64  `json:"presence_snapshot_at,omitempty" gorm:"-"`
-	GroupId            uint   `json:"group_id"  gorm:"default:0;not null;index"`
-	Alias              string `json:"alias" gorm:"default:'';not null;index"`
+	PresenceSnapshotAt int64 `json:"presence_snapshot_at,omitempty" gorm:"-"`
+	GroupId            uint  `json:"group_id"  gorm:"default:0;not null;index"`
+	// Alias is the administrator display name. It is administrator-owned
+	// metadata and is never written by client telemetry (sysinfo, heartbeat,
+	// audit) or by the HBBS projection.
+	Alias string `json:"alias" gorm:"default:'';not null;index"`
+	// Note is free-form administrator metadata about the device, owned by the
+	// administrator update contract only. Client telemetry and CSV import
+	// never write it.
+	Note string `json:"note" gorm:"size:512;default:'';not null"`
 
 	// Guid is the derived HBBS registration GUID in canonical 32-character
 	// lower-case hex. It stays NULL until the projection reconciles the row.

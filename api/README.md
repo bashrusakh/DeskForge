@@ -701,6 +701,8 @@ non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
+Schema 303 adds `peers.note`, the administrator-owned free-form device note; it is a column addition only with no data transform, and the 295 projection below is not rerun by it.
+
 Schema 302 adds `access_policies.switch_bypass` (false by default; the admin API keeps it read-only); the 301 migration below is not rerun by it.
 
 Schema 301 adds the access-policy tables `access_policies` (singleton row id 1; `unassigned` is `any`, `logged_in` or `admin_only`), `user_group_rules` (directional `from_group_id` -> `to_group_id` grant, unique per pair; the row's existence grants and there is no allow/deny flag) and `device_group_grants` (a `user` or `group` grantee of one device group, unique per group/type/id). It is a table addition only with no data transform, and it does not create the singleton row: an absent or empty `unassigned` value means uninitialized and fails closed (unassigned devices are denied) until a later package initializes it from the actual MUST_LOGIN value. Deleting a user group, device group or user does not cascade to its rules or grants; grant cleanup is owned by the later grant-management package. The 300 and 299 migrations below are not rerun by it.
@@ -775,7 +777,11 @@ equivalent MySQL/PostgreSQL migration and read/write coverage is not established
 The unauthenticated `/api/sysinfo` and `/api/heartbeat` bodies are limited to
 64 KiB. `/api/sysinfo` inventory is rejected, never truncated, when `hostname`,
 `username` or `os` exceeds 255 bytes, `cpu` or `memory` 128, or `version` 64, or
-when a value contains a NUL/control character.
+when a value contains a NUL/control character. `alias` (the administrative
+display name) and `note` (administrator-owned metadata) are not client
+inventory: sysinfo, heartbeat and audit correlation never write them. `note` is
+written only by the administrator peer update (`POST /api/admin/peer/update`);
+CSV import has no note field.
 
 User setup: [Client Builder](../github-build/README.md).
 

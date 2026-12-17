@@ -260,19 +260,23 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 	return 0, outcome.txErr
 }
 
-// Update
+// Update applies a full-row struct update. Alias and Note are administrator-owned
+// metadata written only through UpdateAdmin, so this generic path never carries
+// them even when a caller passes a bound model.
 func (ps *PeerService) Update(u *model.Peer) error {
-	return DB.Model(u).Updates(u).Error
+	return DB.Model(u).Omit("alias", "note").Updates(u).Error
 }
 
 // UpdateAdmin applies administrator-editable metadata. Pointer fields allow
 // explicit clearing without changing the existing behavior for omitted fields.
-// The registration identity (Id, Uuid), the device group (GroupId, changed
-// only through the audited assignment path) and every server-managed
-// projection field (Guid, MatchState, QuarantineReason, AssignmentState, Hbbs*)
-// are not written here: HBBS owns the identity and the projection owns its own
-// state.
-func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias *string) error {
+// Alias (the administrator display name) and Note are administrator-owned
+// metadata: this is their only writer, and client telemetry (sysinfo,
+// heartbeat, audit) and CSV import never change them. The registration identity
+// (Id, Uuid), the device group (GroupId, changed only through the audited
+// assignment path) and every server-managed projection field (Guid,
+// MatchState, QuarantineReason, AssignmentState, Hbbs*) are not written here:
+// HBBS owns the identity and the projection owns its own state.
+func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, note *string) error {
 	if u == nil || u.RowId == 0 {
 		return errors.New("invalid peer")
 	}
@@ -284,9 +288,10 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias *str
 		Username *string
 		Version  string
 		Alias    *string
+		Note     *string
 	}{
 		Cpu: u.Cpu, Hostname: hostname, Memory: u.Memory,
-		Os: u.Os, Username: username, Version: u.Version, Alias: alias,
+		Os: u.Os, Username: username, Version: u.Version, Alias: alias, Note: note,
 	}
 	return DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error
 }

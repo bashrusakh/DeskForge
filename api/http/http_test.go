@@ -42,10 +42,10 @@ func TestParseTrustedProxies(t *testing.T) {
 }
 
 func TestConfigureTrustedProxiesRejectsMalformedEntry(t *testing.T) {
-	if err := configureTrustedProxies(gin.New(), "not-an-ip", false); err == nil {
+	if err := configureTrustedProxies(gin.New(), "", "not-an-ip"); err == nil {
 		t.Fatal("malformed trusted proxy accepted")
 	}
-	if err := configureTrustedProxies(gin.New(), "127.0.0.1, 10.0.0.0/8", false); err != nil {
+	if err := configureTrustedProxies(gin.New(), "", "127.0.0.1, 10.0.0.0/8"); err != nil {
 		t.Fatalf("valid trusted proxy list rejected: %v", err)
 	}
 }

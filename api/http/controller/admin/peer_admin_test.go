@@ -116,6 +116,7 @@ func TestPeerDetailIncludesComputedPresence(t *testing.T) {
 	guid := adminGuid(1)
 	createPeer(t, db, model.Peer{
 		Id: "device", Guid: &guid, MatchState: model.PeerMatchStateMatched, HbbsOnline: true,
+		Alias: "office", Note: "rack 4",
 	})
 	var peer model.Peer
 	if err := db.Where("id = ?", "device").First(&peer).Error; err != nil {
@@ -135,9 +136,14 @@ func TestPeerDetailIncludesComputedPresence(t *testing.T) {
 		var data struct {
 			Presence           string `json:"presence"`
 			PresenceSnapshotAt int64  `json:"presence_snapshot_at"`
+			Alias              string `json:"alias"`
+			Note               string `json:"note"`
 		}
 		if err := json.Unmarshal(payload.Data, &data); err != nil {
 			t.Fatalf("decode detail data: %v", err)
+		}
+		if data.Alias != "office" || data.Note != "rack 4" {
+			t.Fatalf("detail metadata = %q/%q, want office/rack 4", data.Alias, data.Note)
 		}
 		return data.Presence, data.PresenceSnapshotAt
 	}

@@ -33,10 +33,13 @@ type PeerUpdateForm struct {
 	Hostname *string `json:"hostname"`
 	Username *string `json:"username"`
 	Alias    *string `json:"alias"`
+	// Note is administrator-owned metadata. The pointer distinguishes an
+	// omitted field (keep) from an explicit empty string (clear).
+	Note *string `json:"note"`
 }
 
 // ToPeer projects the editable metadata for UpdateAdmin. The row id selects the
-// row; hostname, username and alias are passed separately because their
+// row; hostname, username, alias and note are passed separately because their
 // pointers distinguish an omitted field from an explicit clear.
 func (f *PeerUpdateForm) ToPeer() *model.Peer {
 	return &model.Peer{
