@@ -15,7 +15,7 @@ use hbb_common::{
         self,
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
-        sync::{Mutex, RwLock},
+        sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore},
         time::{interval, Duration},
     },
     ResultType,
@@ -26,16 +26,36 @@ use std::{
     io::prelude::*,
     io::Error,
     net::SocketAddr,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
 };
 use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
+type WaitingPeer = (Box<dyn StreamTrait>, OwnedSemaphorePermit);
+
+// Match the upstream pre-pair TCP request limit. Active sessions retain the
+// original framing and payload limits, including mixed TCP/WS sessions.
+const MAX_RELAY_REQUEST_LEN: usize = 128 << 10;
+const RELAY_WRITE_TIMEOUT_MS: u64 = 30_000;
+const DEFAULT_MAX_RELAY_CONNECTIONS: usize = 4096;
+
+fn parse_max_relay_connections(value: &str) -> ResultType<usize> {
+    match value.parse::<usize>() {
+        Ok(n) if (2..=Semaphore::MAX_PERMITS).contains(&n) => Ok(n),
+        _ => bail!(
+            "MAX_RELAY_CONNECTIONS must be an integer in 2..={}",
+            Semaphore::MAX_PERMITS
+        ),
+    }
+}
 
 lazy_static::lazy_static! {
     // Waiting relay streams keyed by uuid: the stream plus the token of the
     // registration that inserted it.
-    static ref PEERS: Mutex<HashMap<String, (usize, Box<dyn StreamTrait>)>> = Default::default();
+    static ref PEERS: Mutex<HashMap<String, (usize, WaitingPeer)>> = Default::default();
     static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
@@ -189,6 +209,13 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
         Some(commands) => Some(crate::startup::validate_relay_commands(commands)?),
         None => None,
     };
+    let max_connections = match std::env::var("MAX_RELAY_CONNECTIONS") {
+        Ok(value) => parse_max_relay_connections(&value)?,
+        Err(std::env::VarError::NotPresent) => DEFAULT_MAX_RELAY_CONNECTIONS,
+        Err(err) => return Err(err.into()),
+    };
+    let connections = Arc::new(Semaphore::new(max_connections));
+    log::info!("MAX_RELAY_CONNECTIONS={max_connections}");
     let key = get_server_sk(key)?;
     check_params();
     let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
@@ -241,6 +268,7 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
                 listen_any(port2).await?,
                 &key,
                 limiter.clone(),
+                &connections,
             )
             .await;
         }
@@ -464,14 +492,20 @@ async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
     res
 }
 
-async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str, limiter: Limiter) {
+async fn io_loop(
+    listener: TcpListener,
+    listener2: TcpListener,
+    key: &str,
+    limiter: Limiter,
+    connections: &Arc<Semaphore>,
+) {
     loop {
         tokio::select! {
             res = listener.accept() => {
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, &limiter, key, false).await;
+                        handle_connection(stream, addr, &limiter, key, false, connections).await;
                     }
                     Err(err) => {
                        log::error!("listener.accept failed: {}", err);
@@ -483,7 +517,7 @@ async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str, limit
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, &limiter, key, true).await;
+                        handle_connection(stream, addr, &limiter, key, true, connections).await;
                     }
                     Err(err) => {
                        log::error!("listener2.accept failed: {}", err);
@@ -501,6 +535,7 @@ async fn handle_connection(
     limiter: &Limiter,
     key: &str,
     ws: bool,
+    connections: &Arc<Semaphore>,
 ) {
     let ip = hbb_common::try_into_v4(addr).ip();
     if !ws && ip.is_loopback() {
@@ -524,10 +559,15 @@ async fn handle_connection(
         log::info!("{} blocked", ip);
         return;
     }
+    // Reject overload before spawning or allocating WebSocket buffers. Keep
+    // loopback management available independently of the relay traffic budget.
+    let Ok(permit) = connections.clone().try_acquire_owned() else {
+        return;
+    };
     let key = key.to_owned();
     let limiter = limiter.clone();
     tokio::spawn(async move {
-        allow_err!(make_pair(stream, addr, &key, limiter, ws).await);
+        allow_err!(make_pair(stream, addr, &key, limiter, ws, permit).await);
     });
 }
 
@@ -575,6 +615,7 @@ async fn make_pair(
     key: &str,
     limiter: Limiter,
     ws: bool,
+    permit: OwnedSemaphorePermit,
 ) -> ResultType<()> {
     if ws {
         use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -602,16 +643,28 @@ async fn make_pair(
             log::info!("{} blocked", ip);
             return Ok(());
         }
-        make_pair_(ws_stream, addr, key, limiter).await;
+        make_pair_(ws_stream, addr, key, limiter, permit).await;
     } else {
-        make_pair_(FramedStream::from(stream, addr), addr, key, limiter).await;
+        make_pair_(FramedStream::from(stream, addr), addr, key, limiter, permit).await;
     }
     Ok(())
 }
 
-async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limiter: Limiter) {
+async fn make_pair_(
+    stream: impl StreamTrait,
+    addr: SocketAddr,
+    key: &str,
+    limiter: Limiter,
+    permit: OwnedSemaphorePermit,
+) {
     let mut stream = stream;
+    stream.set_max_packet_length(MAX_RELAY_REQUEST_LEN);
     if let Ok(Some(Ok(bytes))) = timeout(30_000, stream.recv()).await {
+        // The published WebSocket adapter cannot lower its decoder limit by
+        // phase. This is only a pre-parse guard for WS, not an allocation cap.
+        if bytes.len() > MAX_RELAY_REQUEST_LEN {
+            return;
+        }
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
             if let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union {
                 if !key.is_empty() && rf.licence_key != key {
@@ -627,12 +680,17 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                     let registration = register_peer(
                         &mut *PEERS.lock().await,
                         &rf.uuid,
-                        stream,
+                        (stream, permit),
                         token,
-                        |stream| Box::new(stream),
+                        |(stream, permit)| (Box::new(stream) as Box<dyn StreamTrait>, permit),
                     );
                     match registration {
-                        PeerRegistration::Paired(mut peer, mut stream) => {
+                        PeerRegistration::Paired(
+                            (mut peer, _peer_permit),
+                            (mut stream, _permit),
+                        ) => {
+                            peer.set_max_packet_length(usize::MAX);
+                            stream.set_max_packet_length(usize::MAX);
                             log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                             let id = format!("{}:{}", addr.ip(), addr.port());
                             USAGE.write().await.insert(id.clone(), Default::default());
@@ -699,7 +757,7 @@ async fn relay(
                     total += nb;
                     total_s += nb;
                     if !bytes.is_empty() {
-                        stream.send_raw(bytes.into()).await?;
+                        timeout(RELAY_WRITE_TIMEOUT_MS, stream.send_raw(bytes.into())).await??;
                     }
                 } else {
                     break;
@@ -718,7 +776,7 @@ async fn relay(
                     total += nb;
                     total_s += nb;
                     if !bytes.is_empty() {
-                        peer.send_raw(bytes.into()).await?;
+                        timeout(RELAY_WRITE_TIMEOUT_MS, peer.send_raw(bytes.into())).await??;
                     }
                 } else {
                     break;
@@ -803,6 +861,7 @@ trait StreamTrait: Send + Sync + 'static {
     async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()>;
     fn is_ws(&self) -> bool;
     fn set_raw(&mut self);
+    fn set_max_packet_length(&mut self, n: usize);
 }
 
 #[async_trait]
@@ -821,6 +880,10 @@ impl StreamTrait for FramedStream {
 
     fn set_raw(&mut self) {
         self.set_raw();
+    }
+
+    fn set_max_packet_length(&mut self, n: usize) {
+        self.codec_mut().set_max_packet_length(n);
     }
 }
 
@@ -853,6 +916,10 @@ impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
     }
 
     fn set_raw(&mut self) {}
+
+    fn set_max_packet_length(&mut self, _: usize) {
+        // Stable Tungstenite keeps its original session-sized config.
+    }
 }
 
 #[cfg(test)]
@@ -1006,6 +1073,75 @@ mod tests {
         }
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn relay_connection_limit_validation() {
+        assert_eq!(parse_max_relay_connections("4096").unwrap(), 4096);
+        for value in ["", "0", "1", "-1", "abc", "999999999999999999999999"] {
+            assert!(parse_max_relay_connections(value).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_permits_follow_waiters_and_pairs() {
+        let slots = Arc::new(Semaphore::new(2));
+        let mut peers = HashMap::new();
+        let first = slots.clone().try_acquire_owned().unwrap();
+        assert!(matches!(
+            register_peer(&mut peers, "uuid", first, 1, |permit| permit),
+            PeerRegistration::Waiting(1)
+        ));
+        assert_eq!(slots.available_permits(), 1);
+        let second = slots.clone().try_acquire_owned().unwrap();
+        match register_peer(&mut peers, "uuid", second, 2, |permit| permit) {
+            PeerRegistration::Paired(first, second) => {
+                assert!(slots.clone().try_acquire_owned().is_err());
+                unregister_peer(&mut peers, "uuid", 1);
+                assert_eq!(slots.available_permits(), 0);
+                drop((first, second));
+            }
+            PeerRegistration::Waiting(_) => panic!("second connection must pair"),
+        }
+        assert_eq!(slots.available_permits(), 2);
+        let waiter = slots.clone().try_acquire_owned().unwrap();
+        assert!(matches!(
+            register_peer(&mut peers, "uuid", waiter, 3, |permit| permit),
+            PeerRegistration::Waiting(3)
+        ));
+        unregister_peer(&mut peers, "uuid", 3);
+        assert_eq!(slots.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn relay_tcp_registration_limit_is_lifted_for_session() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, addr) = listener.accept().await.unwrap();
+        let mut stream = FramedStream::from(server, addr);
+        stream.set_max_packet_length(MAX_RELAY_REQUEST_LEN);
+        let mut frame = BytesMut::new();
+        BytesCodec::new()
+            .encode(Bytes::from(vec![0; MAX_RELAY_REQUEST_LEN]), &mut frame)
+            .unwrap();
+        // Drain concurrently with writing: the socket buffer can be smaller
+        // than the message on some CI hosts.
+        let (sent, received) = tokio::join!(client.write_all(&frame), stream.recv());
+        sent.unwrap();
+        assert_eq!(received.unwrap().unwrap().len(), MAX_RELAY_REQUEST_LEN);
+
+        stream.set_max_packet_length(usize::MAX);
+        frame.clear();
+        BytesCodec::new()
+            .encode(Bytes::from(vec![0; MAX_RELAY_REQUEST_LEN + 1]), &mut frame)
+            .unwrap();
+        let (sent, received) = tokio::join!(client.write_all(&frame), stream.recv());
+        sent.unwrap();
+        assert_eq!(received.unwrap().unwrap().len(), MAX_RELAY_REQUEST_LEN + 1);
     }
 
     #[test]

@@ -309,6 +309,20 @@ CLI/`RELAY` argument from the bundled launcher > hyphenated Rust environment
 names (for example `RELAY-SERVERS`) > portable underscore aliases (for example
 `RELAY_SERVERS`) when supported.
 
+HBBR bounds concurrent relay TCP and WebSocket connections (including handshake,
+waiting and active sockets) with `MAX_RELAY_CONNECTIONS` (default 4096, minimum
+2). Each paired session uses two slots. Excess connections are closed without
+waiting; established sessions and loopback management are not displaced. Size
+this budget against memory, file descriptors and measured peak concurrency.
+The setting is a startup deployment limit, not a licensing quota; restart HBBR
+to apply. Existing installs inherit the default. The first TCP relay request
+is limited to 128 KiB before decoding; WebSocket requests have the same
+pre-protobuf limit but retain session-sized transport limits (64 MiB message,
+16 MiB frame). Established relay traffic keeps its original framing and size
+limits. A single relay send has a 30-second deadline, excluding bandwidth
+limiter waits; a timed-out send closes the pair rather than retrying a partial
+write. This is a per-send deadline, not a measured no-progress timer.
+
 Relay block lists (blocklist/blacklist): admin removals and clears are persisted
 in the database. The bundled launcher restores the database snapshot as the
 complete list state on every native start (including after an unavailable
