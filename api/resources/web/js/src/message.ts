@@ -2327,16 +2327,7 @@ export const YUV: MessageFns<YUV> = {
 };
 
 function createBaseVideoFrame(): VideoFrame {
-  return {
-    vp9s: undefined,
-    rgb: undefined,
-    yuv: undefined,
-    h264s: undefined,
-    h265s: undefined,
-    vp8s: undefined,
-    av1s: undefined,
-    display: 0,
-  };
+  return { display: 0 };
 }
 
 export const VideoFrame: MessageFns<VideoFrame> = {
@@ -3067,10 +3058,6 @@ function createBaseLoginRequest(): LoginRequest {
     my_id: "",
     my_name: "",
     option: undefined,
-    file_transfer: undefined,
-    port_forward: undefined,
-    view_camera: undefined,
-    terminal: undefined,
     video_ack_required: false,
     session_id: 0,
     version: "",
@@ -4395,8 +4382,6 @@ export const WindowsSession: MessageFns<WindowsSession> = {
 
 function createBaseLoginResponse(): LoginResponse {
   return {
-    error: undefined,
-    peer_info: undefined,
     enable_trusted_devices: false,
     trusted_device_v2_supported: false,
     trusted_device_v2_token: new Uint8Array(0),
@@ -4863,7 +4848,7 @@ export const TouchPanEnd: MessageFns<TouchPanEnd> = {
 };
 
 function createBaseTouchEvent(): TouchEvent {
-  return { scale_update: undefined, pan_start: undefined, pan_update: undefined, pan_end: undefined };
+  return {};
 }
 
 export const TouchEvent: MessageFns<TouchEvent> = {
@@ -4988,7 +4973,7 @@ export const TouchEvent: MessageFns<TouchEvent> = {
 };
 
 function createBasePointerDeviceEvent(): PointerDeviceEvent {
-  return { touch_event: undefined, modifiers: [] };
+  return { modifiers: [] };
 }
 
 export const PointerDeviceEvent: MessageFns<PointerDeviceEvent> = {
@@ -5224,17 +5209,7 @@ export const MouseEvent: MessageFns<MouseEvent> = {
 };
 
 function createBaseKeyEvent(): KeyEvent {
-  return {
-    down: false,
-    press: false,
-    control_key: undefined,
-    chr: undefined,
-    unicode: undefined,
-    seq: undefined,
-    win2win_hotkey: undefined,
-    modifiers: [],
-    mode: 0,
-  };
+  return { down: false, press: false, modifiers: [], mode: 0 };
 }
 
 export const KeyEvent: MessageFns<KeyEvent> = {
@@ -6679,19 +6654,7 @@ export const FileRename: MessageFns<FileRename> = {
 };
 
 function createBaseFileAction(): FileAction {
-  return {
-    read_dir: undefined,
-    send: undefined,
-    receive: undefined,
-    create: undefined,
-    remove_dir: undefined,
-    remove_file: undefined,
-    all_files: undefined,
-    cancel: undefined,
-    send_confirm: undefined,
-    rename: undefined,
-    read_empty_dirs: undefined,
-  };
+  return {};
 }
 
 export const FileAction: MessageFns<FileAction> = {
@@ -7011,14 +6974,7 @@ export const FileTransferCancel: MessageFns<FileTransferCancel> = {
 };
 
 function createBaseFileResponse(): FileResponse {
-  return {
-    dir: undefined,
-    block: undefined,
-    error: undefined,
-    done: undefined,
-    digest: undefined,
-    empty_dirs: undefined,
-  };
+  return {};
 }
 
 export const FileResponse: MessageFns<FileResponse> = {
@@ -7734,7 +7690,7 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
 };
 
 function createBaseFileTransferSendConfirmRequest(): FileTransferSendConfirmRequest {
-  return { id: 0, file_num: 0, skip: undefined, offset_blk: undefined };
+  return { id: 0, file_num: 0 };
 }
 
 export const FileTransferSendConfirmRequest: MessageFns<FileTransferSendConfirmRequest> = {
@@ -9290,17 +9246,7 @@ export const CliprdrFiles: MessageFns<CliprdrFiles> = {
 };
 
 function createBaseCliprdr(): Cliprdr {
-  return {
-    ready: undefined,
-    format_list: undefined,
-    format_list_response: undefined,
-    format_data_request: undefined,
-    format_data_response: undefined,
-    file_contents_request: undefined,
-    file_contents_response: undefined,
-    try_empty: undefined,
-    files: undefined,
-  };
+  return {};
 }
 
 export const Cliprdr: MessageFns<Cliprdr> = {
@@ -11471,7 +11417,7 @@ export const MessageBox: MessageFns<MessageBox> = {
 };
 
 function createBaseBackNotification(): BackNotification {
-  return { privacy_mode_state: undefined, block_input_state: undefined, details: "", impl_key: "" };
+  return { details: "", impl_key: "" };
 }
 
 export const BackNotification: MessageFns<BackNotification> = {
@@ -11677,7 +11623,7 @@ export const ElevationRequestWithLogon: MessageFns<ElevationRequestWithLogon> = 
 };
 
 function createBaseElevationRequest(): ElevationRequest {
-  return { direct: undefined, logon: undefined };
+  return {};
 }
 
 export const ElevationRequest: MessageFns<ElevationRequest> = {
@@ -12308,42 +12254,7 @@ export const MessageQuery: MessageFns<MessageQuery> = {
 };
 
 function createBaseMisc(): Misc {
-  return {
-    chat_message: undefined,
-    switch_display: undefined,
-    permission_info: undefined,
-    option: undefined,
-    audio_format: undefined,
-    close_reason: undefined,
-    refresh_video: undefined,
-    video_received: undefined,
-    back_notification: undefined,
-    restart_remote_device: undefined,
-    uac: undefined,
-    foreground_window_elevated: undefined,
-    stop_service: undefined,
-    elevation_request: undefined,
-    elevation_response: undefined,
-    portable_service_running: undefined,
-    switch_sides_request: undefined,
-    switch_back: undefined,
-    change_resolution: undefined,
-    plugin_request: undefined,
-    plugin_failure: undefined,
-    full_speed_fps: undefined,
-    auto_adjust_fps: undefined,
-    client_record_status: undefined,
-    capture_displays: undefined,
-    refresh_video_display: undefined,
-    toggle_virtual_display: undefined,
-    toggle_privacy_mode: undefined,
-    supported_encoding: undefined,
-    selected_sid: undefined,
-    change_display_resolution: undefined,
-    message_query: undefined,
-    follow_current_display: undefined,
-    request_cursor_data: undefined,
-  };
+  return {};
 }
 
 export const Misc: MessageFns<Misc> = {
@@ -13748,7 +13659,7 @@ export const CloseTerminal: MessageFns<CloseTerminal> = {
 };
 
 function createBaseTerminalAction(): TerminalAction {
-  return { open: undefined, data: undefined, resize: undefined, close: undefined };
+  return {};
 }
 
 export const TerminalAction: MessageFns<TerminalAction> = {
@@ -14234,7 +14145,7 @@ export const TerminalError: MessageFns<TerminalError> = {
 };
 
 function createBaseTerminalResponse(): TerminalResponse {
-  return { opened: undefined, data: undefined, closed: undefined, error: undefined };
+  return {};
 }
 
 export const TerminalResponse: MessageFns<TerminalResponse> = {
@@ -14830,7 +14741,7 @@ export const PortForwardWindowUpdate: MessageFns<PortForwardWindowUpdate> = {
 };
 
 function createBasePortForwardChannel(): PortForwardChannel {
-  return { open: undefined, opened: undefined, data: undefined, close: undefined, window_update: undefined };
+  return {};
 }
 
 export const PortForwardChannel: MessageFns<PortForwardChannel> = {
@@ -14973,40 +14884,7 @@ export const PortForwardChannel: MessageFns<PortForwardChannel> = {
 };
 
 function createBaseMessage(): Message {
-  return {
-    signed_id: undefined,
-    public_key: undefined,
-    test_delay: undefined,
-    video_frame: undefined,
-    login_request: undefined,
-    login_response: undefined,
-    hash: undefined,
-    mouse_event: undefined,
-    audio_frame: undefined,
-    cursor_data: undefined,
-    cursor_position: undefined,
-    cursor_id: undefined,
-    key_event: undefined,
-    clipboard: undefined,
-    file_action: undefined,
-    file_response: undefined,
-    misc: undefined,
-    cliprdr: undefined,
-    message_box: undefined,
-    switch_sides_response: undefined,
-    voice_call_request: undefined,
-    voice_call_response: undefined,
-    peer_info: undefined,
-    pointer_device_event: undefined,
-    auth_2fa: undefined,
-    multi_clipboards: undefined,
-    screenshot_request: undefined,
-    screenshot_response: undefined,
-    terminal_action: undefined,
-    terminal_response: undefined,
-    port_forward_channel: undefined,
-    os_login: undefined,
-  };
+  return {};
 }
 
 export const Message: MessageFns<Message> = {
