@@ -50,7 +50,7 @@ def run(relay, label):
                 docker("run","-d","--name","relay-e2e-"+role,"--network","relay-e2e","--ip",ip,"--shm-size=256m",
                        "-e","TEST_ROLE="+role,"-e","TEST_ID="+id_,"-e","TEST_HOST=172.31.97.1",
                        "-e","TEST_KEY="+key,"-e","TEST_PASSWORD="+password,"stock-rustdesk-e2e")
-            until(lambda:exec_ui("relay-e2e-target", "xdotool search --onlyvisible --name \"Relay E2E target\" windowactivate --sync").returncode==0,60,"target application window")
+            until(lambda:exec_ui("relay-e2e-target", "xdotool search --onlyvisible --name \"987654321\" windowactivate --sync").returncode==0,60,"target application window")
             until(lambda:screen("relay-e2e-target","green"),60,"target X11 desktop")
             until(lambda:exec_ui("relay-e2e-controller","xdotool search --onlyvisible --name RustDesk").returncode==0,60,"controller application window")
             # Wait for the target to be registered in the real HBBS database.
