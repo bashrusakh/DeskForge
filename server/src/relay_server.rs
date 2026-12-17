@@ -751,9 +751,7 @@ async fn make_pair_(
                                 stream.set_raw();
                                 log::info!("Both are raw");
                             }
-                            if let Err(err) =
-                                relay(addr, stream, peer, limiter, id.clone()).await
-                            {
+                            if let Err(err) = relay(addr, stream, peer, limiter, id.clone()).await {
                                 log::info!("Relay of {} closed: {}", addr, err);
                             } else {
                                 log::info!("Relay of {} closed", addr);
@@ -915,7 +913,9 @@ async fn relay(
                     elapsed
                 );
             }
-            activity.restricted.store(blacked || downgrade, Ordering::Relaxed);
+            activity
+                .restricted
+                .store(blacked || downgrade, Ordering::Relaxed);
         }
     }
     Ok(())
@@ -1020,9 +1020,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> StreamTrait
             Err(err) => Err(Error::new(std::io::ErrorKind::Other, err.to_string())),
         });
         let sink = sink
-            .with(|bytes: Bytes| future::ready(Ok::<_, tungstenite::Error>(
-                tungstenite::Message::Binary(bytes),
-            )))
+            .with(|bytes: Bytes| {
+                future::ready(Ok::<_, tungstenite::Error>(tungstenite::Message::Binary(
+                    bytes,
+                )))
+            })
             .sink_map_err(hbb_common::anyhow::Error::from);
         (Box::pin(stream), Box::pin(sink))
     }
@@ -1594,15 +1596,145 @@ mod tests {
         ));
         let x = Bytes::from_static(b"left");
         let y = Bytes::from_static(b"right");
-        let (sent_a, sent_b) =
-            tokio::join!(a.send_bytes(x.clone()), b.send_bytes(y.clone()));
+        let (sent_a, sent_b) = tokio::join!(a.send_bytes(x.clone()), b.send_bytes(y.clone()));
         sent_a.unwrap();
         sent_b.unwrap();
-        assert_eq!(a.next_timeout(1000).await.unwrap().unwrap().as_ref(), y.as_ref());
-        assert_eq!(b.next_timeout(1000).await.unwrap().unwrap().as_ref(), x.as_ref());
+        assert_eq!(
+            a.next_timeout(1000).await.unwrap().unwrap().as_ref(),
+            y.as_ref()
+        );
+        assert_eq!(
+            b.next_timeout(1000).await.unwrap().unwrap().as_ref(),
+            x.as_ref()
+        );
         assert_eq!(limiter.total_bytes_consumed(), (x.len() + y.len()) * 8);
         drop(a);
         drop(b);
+        timeout(5000, task).await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn relay_native_raw_preserves_encrypted_client_frames() {
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        let (left_client, left_server) = tokio::io::duplex(8192);
+        let (right_client, right_server) = tokio::io::duplex(8192);
+        let mut left = FramedStream::from(left_server, addr);
+        let mut right = FramedStream::from(right_server, addr);
+        left.set_raw();
+        right.set_raw();
+        let task = tokio::spawn(relay(
+            addr,
+            left,
+            Box::new(right),
+            Limiter::new(1024. * 1024. * 1024.),
+            uuid::Uuid::new_v4().to_string(),
+        ));
+        // Native clients retain peer framing and end-to-end encryption while
+        // HBBR forwards the opaque raw byte stream.
+        let mut a = FramedStream::from(left_client, addr);
+        let mut b = FramedStream::from(right_client, addr);
+        let key = libsodium_rs::crypto_secretbox::Key::generate();
+        a.set_key(key.clone());
+        b.set_key(key);
+        for index in 0..8u8 {
+            let x = vec![index; 1024];
+            let y = vec![index + 10; 2048];
+            let (sent_a, sent_b) = tokio::join!(a.send_raw(x.clone()), b.send_raw(y.clone()));
+            sent_a.unwrap();
+            sent_b.unwrap();
+            assert_eq!(
+                a.next_timeout(1000).await.unwrap().unwrap().as_ref(),
+                y.as_slice()
+            );
+            assert_eq!(
+                b.next_timeout(1000).await.unwrap().unwrap().as_ref(),
+                x.as_slice()
+            );
+        }
+        drop(a);
+        drop(b);
+        timeout(5000, task).await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn relay_websocket_halves_preserve_fragments_and_control_frames() {
+        use tungstenite::protocol::{
+            frame::{
+                coding::{Data, OpCode},
+                Frame,
+            },
+            Role,
+        };
+
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        let (left_client, left_server) = tokio::io::duplex(8192);
+        let (right_client, right_server) = tokio::io::duplex(8192);
+        let left =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(left_server, Role::Server, None)
+                .await;
+        let right =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(right_server, Role::Server, None)
+                .await;
+        let mut a =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(left_client, Role::Client, None)
+                .await;
+        let mut b =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(right_client, Role::Client, None)
+                .await;
+        let task = tokio::spawn(relay(
+            addr,
+            left,
+            Box::new(right),
+            Limiter::new(1024. * 1024. * 1024.),
+            uuid::Uuid::new_v4().to_string(),
+        ));
+        let x = Bytes::from_static(b"first");
+        let y = Bytes::from_static(b"second");
+        a.send(tungstenite::Message::Frame(Frame::message(
+            x.clone(),
+            OpCode::Data(Data::Binary),
+            false,
+        )))
+        .await
+        .unwrap();
+        let ping = Bytes::from_static(b"ping");
+        a.send(tungstenite::Message::Ping(ping.clone()))
+            .await
+            .unwrap();
+        b.send(tungstenite::Message::Binary(y.clone()))
+            .await
+            .unwrap();
+        // Reverse data and local automatic Pong are not forwarded as
+        // application messages; both may arrive before the first fragment ends.
+        let mut got_pong = false;
+        let mut got_binary = false;
+        for _ in 0..2 {
+            match timeout(1000, a.next()).await.unwrap().unwrap().unwrap() {
+                tungstenite::Message::Pong(bytes) => {
+                    assert_eq!(bytes, ping);
+                    got_pong = true;
+                }
+                tungstenite::Message::Binary(bytes) => {
+                    assert_eq!(bytes, y);
+                    got_binary = true;
+                }
+                other => panic!("unexpected message {other:?}"),
+            }
+        }
+        assert!(got_pong && got_binary);
+        a.send(tungstenite::Message::Frame(Frame::message(
+            y.clone(),
+            OpCode::Data(Data::Continue),
+            true,
+        )))
+        .await
+        .unwrap();
+        let received = timeout(1000, b.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(received.into_data().as_ref(), b"firstsecond");
+
+        a.send(tungstenite::Message::Close(None)).await.unwrap();
+        // Poll the client's close handshake; the relay then tears down both legs.
+        let _ = timeout(1000, a.next()).await.unwrap();
         timeout(5000, task).await.unwrap().unwrap().unwrap();
     }
 
