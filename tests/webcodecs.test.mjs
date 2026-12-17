@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { acceptsDisplayFrame } from '../api/resources/web/js/src/display-protocol.ts';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
@@ -411,6 +412,7 @@ function loadConnection() {
   }
   const Connection = vm.runInNewContext(stripTypeScriptTypes(body) + '\nConnection;', {
     CODEC_PREFERENCE: mod.CODEC_PREFERENCE, CODEC_STRINGS: mod.CODEC_STRINGS,
+    acceptsDisplayFrame,
     buildSupportedDecoding: mod.buildSupportedDecoding,
     probeDecoding: display => new Promise(resolve => pending.push({ display, resolve })),
     WebCodecsPipeline: FakePipeline,
@@ -674,6 +676,7 @@ function loadCanvasSink(withWebGL = false) {
   class FakeWorker {
     constructor() { workers.push(this); this.sent = []; }
     postMessage(frame) { this.sent.push(frame); }
+    reply(pixels) { this.onmessage({data: { generation: this.sent.at(-1).presentationGeneration, pixels }}); }
     terminate() { this.terminated = true; }
   }
   class FakeImageData {
@@ -696,14 +699,14 @@ function loadCanvasSink(withWebGL = false) {
         return { drawFrame: frame => yuvDraws.push(frame) };
       },
     } : undefined,
-    webAssetUrl: value => value,
+    webAssetUrl: value => new URL(value, 'https://desk.example/'),
     document: { createElement: () => ({
       width: 0, height: 0, getContext: () => ({ putImageData() {} }),
     }) },
   };
   const Sink = vm.runInNewContext(stripTypeScriptTypes(body) + '\nCanvasFrameSink;', ctx);
-  const sink = new Sink((w, h, surface) => {
-    sizes.push([w, h]);
+  const sink = new Sink(({ width, height, surface }) => {
+    sizes.push([width, height]);
     surfaces.push(surface);
   });
   sink.attach(canvas, legacyCanvas);
@@ -734,12 +737,12 @@ test('canvas sink bounds WASM conversion, owns queued planes and uses result dim
   const worker = workers[0];
   assert.equal(worker.sent.length, 1);
   assert.equal(sink.takePresentedFrames(), 0);
-  worker.onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  worker.reply(new Uint8Array(4 * 2 * 4));
   assert.equal(canvas.width, 4);
   assert.equal(canvas.height, 2);
   assert.equal(worker.sent.length, 2);
   assert.equal(worker.sent[1].y.bytes[0], 3);
-  worker.onmessage({ data: new Uint8Array(8 * 4 * 4) });
+  worker.reply(new Uint8Array(8 * 4 * 4));
   assert.equal(canvas.width, 6);
   assert.equal(canvas.height, 4);
   assert.deepEqual(drawn[1].slice(1), [2, 0, 4, 4, 0, 0, 6, 4]);
@@ -755,14 +758,14 @@ test('native draw cancels older conversion and detach rejects late results', () 
   const native = { displayWidth: 10, displayHeight: 6 };
   assert.equal(sink.drawNativeFrame(native), true);
   assert.equal(worker.terminated, true);
-  worker.onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  worker.reply(new Uint8Array(4 * 2 * 4));
   assert.equal(drawn.length, 1);
   assert.equal(drawn[0][0], native);
   assert.equal(canvas.width, 10);
   sink.draw(yuv(3));
   const next = workers[1];
   sink.detach();
-  next.onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  next.reply(new Uint8Array(4 * 2 * 4));
   assert.equal(next.terminated, true);
   assert.equal(drawn.length, 1);
 });
@@ -772,10 +775,10 @@ test('canvas sink accepts an explicit dropped completion without wedging the que
   sink.draw(yuv(1));
   sink.draw(yuv(2));
   const worker = workers[0];
-  worker.onmessage({ data: null });
+  worker.reply(null);
   assert.equal(worker.sent.length, 2);
   assert.equal(drawn.length, 0);
-  worker.onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  worker.reply(new Uint8Array(4 * 2 * 4));
   assert.equal(sink.takePresentedFrames(), 1);
 });
 
@@ -797,7 +800,7 @@ test('native and legacy WebGL draw directly to their own visible surfaces', () =
   loseGL();
   sink.draw(frame);
   assert.equal(workers.length, 1);
-  workers[0].onmessage({ data: new Uint8Array(4 * 2 * 4) });
+  workers[0].reply(new Uint8Array(4 * 2 * 4));
   assert.deepEqual(surfaces, ['webgl', '2d', 'webgl', '2d']);
   assert.equal(glReleased(), true);
   sink.detach();
@@ -864,4 +867,15 @@ test('returning to a codec after another presentation source discards old decode
   assert.equal(outputs[0].generation, 1);
   assert.equal(outputs[1].generation, 3);
   assert.equal(outputs[1].frame, current);
+});
+test('connection discards queued video from a previously confirmed display before decoding', () => {
+  const { conn } = loadConnection();
+  conn._peerInfo = { version: '1.2.4', current_display: 0 };
+  conn._setDecoderDisplay(1, 1920, 1080);
+  let acknowledged = 0;
+  conn.sendVideoReceived = () => { acknowledged++; };
+  // No decoder, quality monitor or first-frame callback may be touched.
+  conn.handleVideoFrame({ display: 0 });
+  assert.equal(acknowledged, 1);
+  assert.notEqual(conn._firstFrame, true);
 });

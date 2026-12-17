@@ -36,6 +36,43 @@ remote sessions, but the connect screen renders without one.
 
 ## Session video and quality monitor
 
+Display settings distinguish local scaling (fit or actual size, one decoded
+pixel per physical viewer pixel) from remote resolution. Actual size provides
+native scrollbars and a toolbar toggle for local navigation with touch, wheel
+and keyboard input; local navigation does not forward these gestures.
+Local scaling is saved in browser storage and does not change the decoded
+canvas backing store. Remote resolution is an explicit per-session command,
+available on peers from 1.2.4 with advertised modes and keyboard permission.
+Match viewer selects the closest advertised mode to the physical viewer size
+once; resizing or reconnecting never sends a resolution request. The current
+resolution follows peer events, including independent monitor topology updates;
+a missing confirmation is reported separately and cleared on a matching late
+report. macOS modes use the peer-reported capture size and display scale;
+Match viewer estimates the closest logical mode using the current scale,
+which may change when the requested mode is applied.
+
+Input is paused when the active capture changes, and resumes only after a
+frame of the confirmed capture generation is presented with its new layout.
+A topology update is not a video-stream confirmation. Playback continues
+while desktop input is suspended. If the peer does not confirm the new target,
+select a display or reconnect. Previously forwarded
+buttons and keys are released on capture invalidation, cancellation and
+focus loss. The software YUV worker tags its actual coalesced output with
+the generation and frame size; late conversions cannot reopen input or
+overwrite a newer capture. Peers from 1.2.4 identify the video source in
+each frame, so queued frames for the previous monitor are acknowledged and
+discarded before decoding. Older peers retain their legacy single-display
+stream behavior; their frames cannot be disambiguated by source index.
+
+The toolbar is the video profile editor; the settings drawer shows the active
+preference and explains the trade-offs. Profiles use the existing per-peer
+`image-quality` preference and RustDesk `OptionMessage` quality/FPS requests:
+Economy (existing `low`, Low/15 FPS), Balanced (`balanced`, Balanced/30 FPS),
+Smoothness (`smooth`, Low/30 FPS), and Clarity (`best`, Best/30 FPS). Balanced
+remains the default. These are requested targets, not guaranteed frame rates.
+Older peers may ignore the FPS field; RustDesk remains responsible for native
+adaptation. No browser-side QoS controller is introduced.
+
 Settings offer Auto or a preferred codec among the browser's advertised
 capabilities. Auto ranks WebCodecs-supported codec configurations using
 browser-reported smoothness and power efficiency when available, rechecking

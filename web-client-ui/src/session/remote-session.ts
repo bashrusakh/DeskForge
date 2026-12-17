@@ -12,7 +12,7 @@ import { createVueSink } from './vue-sink'
 import { putCursor } from './cursor-cache'
 import { sessionFrameSink } from './frame-bus'
 import { reconnectSession } from './reconnect'
-import type { MouseModifiers } from './pointer'
+import type { MouseModifiers, Size } from './pointer'
 
 // Stored peer options for the settings mirror; password/tmppwd are filtered
 // by the store's setSettings.
@@ -110,6 +110,20 @@ export class RemoteSession {
 
   switchDisplay(display: number): void {
     this.conn?.switchDisplay(display)
+  }
+
+  changeDisplayResolution(size: Size): void {
+    const store = useSessionStore()
+    if (!this.conn || !store.beginResolutionRequest(size)) return
+    const request = store.resolutionRequest!
+    try {
+      this.conn.changeDisplayResolution(request.display, request.width, request.height)
+    } catch {
+      store.expireResolutionRequest(request)
+      return
+    }
+    // There is no success ACK. A matching peer event establishes the state.
+    setTimeout(() => store.expireResolutionRequest(request), 10000)
   }
 
   inputKey(

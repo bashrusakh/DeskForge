@@ -151,7 +151,11 @@ def exercise(browser, url, root, output, revision, lang, viewport, software):
         assert pixel["height"] == 720 and pixel["right"][0] - pixel["left"][0] > 100, pixel
         expect(page.locator(".remote-canvas__cursor")).to_be_visible()
         expect(page.locator(".quality-monitor")).to_be_visible()
-        assert canvas.bounding_box() == page.locator(".remote-canvas").bounding_box()
+        box, host = canvas.bounding_box(), page.locator(".remote-canvas").bounding_box()
+        assert abs(box["width"] / box["height"] - 16/9) < 0.01
+        assert abs(box["x"] + box["width"]/2 - host["x"] - host["width"]/2) < 1
+        assert abs(box["y"] + box["height"]/2 - host["y"] - host["height"]/2) < 1
+        assert page.evaluate("() => videoFixture.store.canSendDesktopInput")
         assert canvas.evaluate("c => !!c.getContext('webgl')") == (not software)
         label = f"{lang}-{viewport['width']}x{viewport['height']}-{'wasm' if software else 'webgl'}"
         page.screenshot(path=str(output / (label + ".png")))

@@ -215,6 +215,16 @@ jobs:
       - run: go test -count=1 ./...
         id: go-tests
         if: ${{ needs.changes.outputs.go == 'true' }}
+      - name: Regenerate and verify MFA Swagger contract
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        run: |
+          set -euo pipefail
+          generated=$(mktemp -d)
+          trap 'rm -rf "$generated"' EXIT
+          version=$(go list -m -f '{{.Version}}' github.com/swaggo/swag)
+          go run github.com/swaggo/swag/cmd/swag@"$version" init -g cmd/apimain.go --output "$generated/api" --instanceName api --exclude http/controller/admin --outputTypes json
+          go run github.com/swaggo/swag/cmd/swag@"$version" init -g cmd/apimain.go --output "$generated/admin" --instanceName admin --exclude http/controller/api --outputTypes json
+          DESKFORGE_SWAGGER_GENERATED="$generated" go test -count=1 ./docs/api ./docs/admin -run 'Test(Native)?MFASwaggerContract$'
       - name: Protocol credential upgrade and MFA on supported database engines
         if: ${{ needs.changes.outputs.go == 'true' }}
         run: bash ../tests/protocol-credential-upgrade.sh
@@ -395,6 +405,9 @@ jobs:
 
   docker:
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
     needs: [changes, go, installer, admin-ui, web-client-ui, rust]
     # Run both native image jobs only after all applicable source checks pass.
     # Explicitly accept skipped checks only for unselected components.
@@ -447,6 +460,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Registry cache access is read-only here; a missing registry must not block validation.
+      - name: Log in to GHCR for cache reads
+        if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
+        continue-on-error: true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Build and test native image
         if: ${{ needs.changes.outputs[matrix.platform] == 'true' }}
         uses: ./.github/actions/native-image

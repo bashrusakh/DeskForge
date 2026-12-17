@@ -30,6 +30,7 @@ export interface YuvFrame {
 
 export type CanvasSurface = "2d" | "webgl";
 export type NativeFrame = VideoFrame | ImageBitmap;
+export type Presentation = { generation: number; width: number; height: number; surface: CanvasSurface };
 
 export interface FrameSink {
   attach(canvas: HTMLCanvasElement, legacyCanvas?: HTMLCanvasElement): void;
@@ -54,12 +55,13 @@ export class CanvasFrameSink implements FrameSink {
   private conversionCanvas?: HTMLCanvasElement;
   private worker?: Worker;
   private inFlight?: YuvFormat;
+  private generation = 0;
   private pending?: YuvFrame;
   private presented = 0;
 
-  private readonly onPresented?: (width: number, height: number, surface: CanvasSurface) => void;
+  private readonly onPresented?: (presentation: Presentation) => void;
 
-  constructor(onPresented?: (width: number, height: number, surface: CanvasSurface) => void) {
+  constructor(onPresented?: (presentation: Presentation) => void) {
     this.onPresented = onPresented;
   }
 
@@ -70,6 +72,12 @@ export class CanvasFrameSink implements FrameSink {
     this.ctx = canvas.getContext("2d", { alpha: false });
   }
 
+  setGeneration(generation: number): void {
+    if (generation === this.generation) return;
+    this.reset();
+    this.generation = generation;
+  }
+
   private size(width: number, height: number): void {
     if (!this.canvas) return;
     if (this.canvas.width !== width) this.canvas.width = width;
@@ -78,7 +86,7 @@ export class CanvasFrameSink implements FrameSink {
 
   private didPresent(width: number, height: number, surface: CanvasSurface): void {
     this.presented++;
-    this.onPresented?.(width, height, surface);
+    this.onPresented?.({ generation: this.generation, width, height, surface });
   }
 
   drawNativeFrame(frame: NativeFrame): boolean {
@@ -147,14 +155,18 @@ export class CanvasFrameSink implements FrameSink {
   }
 
   private startYuvWorker(): void {
-    const worker = new Worker(webAssetUrl("yuv.js"));
+    const url = webAssetUrl("yuv.js");
+    url.searchParams.set("presentation", "2");
+    const worker = new Worker(url);
     this.worker = worker;
     worker.onmessage = (e: MessageEvent) => {
       if (this.worker !== worker) return;
       const format = this.inFlight;
       this.inFlight = undefined;
       try {
-        if (format && e.data) this.drawRgba(e.data as Uint8Array, format);
+        if (format && e.data?.generation === this.generation && e.data.pixels) {
+          this.drawRgba(e.data.pixels as Uint8Array, format);
+        }
       } finally {
         const next = this.pending;
         this.pending = undefined;
@@ -170,7 +182,7 @@ export class CanvasFrameSink implements FrameSink {
     if (!this.worker) return;
     this.inFlight = { ...frame.format };
     try {
-      this.worker.postMessage(frame);
+      this.worker.postMessage({ ...frame, presentationGeneration: this.generation, presentationVersion: 2 });
     } catch (e) {
       this.inFlight = undefined;
       throw e;
@@ -181,7 +193,7 @@ export class CanvasFrameSink implements FrameSink {
     if (!this.ctx) return;
     const { width, height, cropLeft, cropTop, cropWidth, cropHeight, displayWidth, displayHeight } = format;
     const size = width * height * 4;
-    if (data.length < size) return;
+    if (data.length !== size) return;
     const pixels = new Uint8ClampedArray(data.buffer as ArrayBuffer, data.byteOffset, size);
     const image = new ImageData(pixels, width, height);
     this.size(displayWidth, displayHeight);

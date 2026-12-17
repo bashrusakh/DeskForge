@@ -25,6 +25,8 @@ function loadYuv(overrides = {}) {
     readFileSync(new URL('../api/resources/web/yuv.js', import.meta.url), 'utf8'),
     context
   );
+  const receive = listeners.message;
+  listeners.message = ({data}) => receive({data: {...data, presentationGeneration: 1, presentationVersion: 2}});
   return { posted, warnings, listeners };
 }
 
@@ -33,13 +35,14 @@ test('the yuv worker drops frames instead of posting undefined before wasm init'
   const frame = { y: {}, u: {}, v: {}, format: {} };
 
   listeners.message({ data: frame });
-  assert.deepEqual(posted, [null]);
+  assert.deepEqual(posted.map(x => x.pixels), [null]);
+  assert.equal(posted[0].generation, 1);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /dropped frame before wasm init/);
 
   // A second early frame is dropped without repeating the notice.
   listeners.message({ data: frame });
-  assert.deepEqual(posted, [null, null]);
+  assert.deepEqual(posted.map(x => x.pixels), [null, null]);
   assert.equal(warnings.length, 1);
 });
 
@@ -67,7 +70,7 @@ test('the yuv worker still posts converted frames once wasm is ready', async () 
   });
   assert.equal(posted.length, 1);
   // Cross-realm Uint8Array: check the shape, not instanceof.
-  assert.equal(posted[0].byteLength, 2 * 2 * 4);
+  assert.equal(posted[0].pixels.byteLength, 2 * 2 * 4);
 });
 
 test('the yuv worker recreates its heap view after malloc grows memory', async () => {
@@ -101,8 +104,8 @@ test('the yuv worker recreates its heap view after malloc grows memory', async (
     v: { bytes: new Uint8Array([30]), stride: 1 },
     format: { width: 2, height: 2 },
   } });
-  assert.equal(posted[0][0], 123);
-  assert.equal(posted[0][3], 255);
+  assert.equal(posted[0].pixels[0], 123);
+  assert.equal(posted[0].pixels[3], 255);
   const pages = memory.buffer.byteLength;
   listeners.message({ data: {
     y: { bytes: new Uint8Array([10, 11, 12, 13]), stride: 2 },
@@ -111,6 +114,6 @@ test('the yuv worker recreates its heap view after malloc grows memory', async (
     format: { width: 2, height: 2 },
   } });
   assert.equal(memory.buffer.byteLength, pages); // same-size frames reuse buffers
-  assert.equal(posted[1][0], 123);
-  assert.equal(posted[1][3], 255);
+  assert.equal(posted[1].pixels[0], 123);
+  assert.equal(posted[1].pixels[3], 255);
 });

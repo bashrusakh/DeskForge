@@ -60,12 +60,40 @@ function I420ToARGB(yb) {
 }
 
 var droppedBeforeReady = false;
-self.addEventListener('message', (e) => {
-  var out = I420ToARGB(e.data);
-  // Exactly one completion per submission, including a not-yet-ready drop.
-  self.postMessage(out || null, out ? [out.buffer] : []);
+var legacyFrame;
+var legacyScheduled = false;
+
+function convert(frame) {
+  var out = I420ToARGB(frame);
   if (!out && !droppedBeforeReady) {
     droppedBeforeReady = true;
     console.warn('yuv: dropped frame before wasm init');
   }
+  // Version 2 uses one completion per request, including early drops.
+  // Keep the older tagged and raw protocols for already-loaded clients.
+  if (frame.presentationVersion === 2) {
+    self.postMessage({ generation: frame.presentationGeneration, pixels: out || null }, out ? [out.buffer] : []);
+  } else if (out) {
+    if (typeof frame.presentationGeneration === 'number') {
+      self.postMessage({ generation: frame.presentationGeneration, width: frame.format.displayWidth,
+        height: frame.format.displayHeight, pixels: out }, [out.buffer]);
+    } else self.postMessage(out, [out.buffer]);
+  }
+}
+
+self.addEventListener('message', (e) => {
+  if (e.data.presentationVersion === 2) {
+    convert(e.data);
+    return;
+  }
+  // Coalesce legacy clients' submissions without an idle polling loop.
+  legacyFrame = e.data;
+  if (legacyScheduled) return;
+  legacyScheduled = true;
+  setTimeout(() => {
+    legacyScheduled = false;
+    var frame = legacyFrame;
+    legacyFrame = undefined;
+    convert(frame);
+  }, 1);
 });
