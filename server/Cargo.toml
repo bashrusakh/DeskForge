@@ -27,7 +27,7 @@ rust-ini = "0.21"
 base64 = "0.23"
 sqlx = { version = "0.9", default-features = false, features = [ "runtime-tokio", "sqlite", "chrono", "json" ] }
 async-trait = "0.1"
-async-speed-limit = { git = "https://github.com/open-trade/async-speed-limit" }
+async-speed-limit = "0.4.2"
 uuid = { version = "1.0", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }
