@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 env:
-  # Final comparison after #492 and #495; isolate only the #496 change.
-  BASE: 87c82020d0b54b720c172de3424ed44858c3fef5
-  HEAD: b2df43bf364607b079e8e88a37aff5dea0775a83
+  # Final comparison on current main after #492, #495 and #507; isolate only the #496 change.
+  BASE: 84a421b7860f2677a8a8bfdc157934b2f2eaa1e4
+  HEAD: d2df49b1a887fde2ec82a5c930f6175da0dd89e3
 jobs:
   compare:
     runs-on: ubuntu-26.04
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 50
     env:
-      BROWSER: 87c82020d0b54b720c172de3424ed44858c3fef5
+      BROWSER: 84a421b7860f2677a8a8bfdc157934b2f2eaa1e4
       VERSION: "1.5.5"
       SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
     steps:

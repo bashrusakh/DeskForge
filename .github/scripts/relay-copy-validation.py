@@ -308,14 +308,14 @@ async def measure(binary, kind, mode, round_no):
             await close_pairs(ps)
 
 
-async def trace_writes(binary, label):
-    # A separate, non-timed trace isolates the actual native TCP egress socket.
+async def trace_writes(binary, label, kind="wt"):
+    # Separate traces isolate the native TCP egress socket for framed and raw sessions.
     # Run as root only inside the disposable runner network namespace.
-    path = Path(f"/tmp/framed-{label}.strace")
+    path = Path(f"/tmp/framed-{kind}-{label}.strace")
     count = 32
     size = 65536
     async with server(binary) as pid:
-        a, b = await pair("wt")
+        a, b = await pair(kind)
         native_port = b.writer.get_extra_info("sockname")[1]
         proc = subprocess.Popen(
             ["strace", "-f", "-yy", "-v", "-s", "1", "-e", "trace=write,writev,sendto,sendmsg",
@@ -343,16 +343,20 @@ async def trace_writes(binary, label):
     lines = [line for line in path.read_text().splitlines()
              if f":{PORT}->" in line and f":{native_port}" in line
              and re.search(r"\b(?:writev|sendmsg|write|sendto)\(", line)]
-    assert lines, (label, native_port, "no traced native socket writes")
-    gathers = [line for line in lines if re.search(r"\b(?:writev|sendmsg)\(", line)
-               and "iov_len=3" in line and f"iov_len={size}" in line]
-    if label == "candidate":
+    assert lines, (label, kind, native_port, "no traced native socket writes")
+    vector_writes = [line for line in lines if re.search(r"\b(?:writev|sendmsg)\(", line)]
+    gathers = [line for line in vector_writes
+               if "iov_len=3" in line and f"iov_len={size}" in line]
+    if kind == "tt":
+        assert not vector_writes, (label, "raw TCP must retain scalar writes", vector_writes)
+    elif label == "candidate":
         assert gathers, "candidate did not write header and payload in one vector"
     else:
         assert not gathers, "baseline unexpectedly gathers separate header and payload"
-    emit({"test":"native_tcp_syscalls", "binary":binary, "label":label,
+    emit({"test":"native_tcp_syscalls", "binary":binary, "label":label, "transport":kind,
           "payload_bytes":count*size,"native_socket_write_calls":len(lines),
-          "header_payload_gathers":len(gathers),"trace_path":str(path)})
+          "vectored_socket_writes":len(vector_writes),"header_payload_gathers":len(gathers),
+          "trace_path":str(path)})
 
 
 async def main():
@@ -404,8 +408,10 @@ async def main():
                         for binary in ((base,head) if i%2==0 else (head,base)):
                             await measure(binary,kind,mode,i)
     elif phase == "syscalls":
-        await trace_writes(base, "baseline")
-        await trace_writes(head, "candidate")
+        await trace_writes(base, "baseline", "wt")
+        await trace_writes(head, "candidate", "wt")
+        await trace_writes(base, "baseline", "tt")
+        await trace_writes(head, "candidate", "tt")
     else:
         raise ValueError(phase)
 
