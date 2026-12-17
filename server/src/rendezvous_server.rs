@@ -2918,6 +2918,125 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+
+    #[tokio::test]
+    async fn webrtc_route_limits_bound_peer_and_source_fanout() {
+        let path = temp_db_path("webrtc-route-limits");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        let peer_id = "123456789";
+
+        for index in 0..MAX_WEBRTC_ROUTES_PER_PEER {
+            let initiator_addr: SocketAddr =
+                format!("198.51.100.10:{}", 30000 + index).parse().unwrap();
+            assert!(
+                server
+                    .register_webrtc_route(
+                        &format!("peer-cap-{index}"),
+                        peer_id,
+                        initiator_addr,
+                        peer_addr
+                    )
+                    .await
+            );
+        }
+        assert!(
+            !server
+                .register_webrtc_route(
+                    "peer-cap-overflow",
+                    peer_id,
+                    "198.51.100.10:40000".parse().unwrap(),
+                    peer_addr
+                )
+                .await,
+            "one peer must not exceed its concurrent signaling route cap"
+        );
+
+        for index in 0..MAX_WEBRTC_ROUTES_PER_IP {
+            let initiator_addr: SocketAddr =
+                format!("192.0.2.10:{}", 30000 + index).parse().unwrap();
+            assert!(
+                server
+                    .register_webrtc_route(
+                        &format!("ip-cap-{index}"),
+                        &format!("peer-{index}"),
+                        initiator_addr,
+                        peer_addr
+                    )
+                    .await
+            );
+        }
+        assert!(
+            !server
+                .register_webrtc_route(
+                    "ip-cap-overflow",
+                    "peer-overflow",
+                    "192.0.2.10:40000".parse().unwrap(),
+                    peer_addr
+                )
+                .await,
+            "one source IP must not exceed its concurrent signaling route cap"
+        );
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn webrtc_candidate_limits_reject_oversized_and_excessive_candidates() {
+        let path = temp_db_path("webrtc-candidate-limits");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        let session_key = TEST_WEBRTC_OFFER_FINGERPRINT;
+        assert!(
+            server
+                .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
+                .await
+        );
+
+        let oversized = IceCandidate {
+            id: "123456789".to_owned(),
+            session_key: session_key.to_owned(),
+            candidate: "x".repeat(MAX_WEBRTC_CANDIDATE_BYTES + 1),
+            ..Default::default()
+        };
+        assert!(
+            server
+                .authorize_webrtc_candidate(&oversized, initiator_addr, true, false)
+                .await
+                .is_none(),
+            "oversized ICE candidates must be rejected"
+        );
+
+        let candidate = IceCandidate {
+            id: "123456789".to_owned(),
+            session_key: session_key.to_owned(),
+            candidate: "candidate:1 1 UDP 1 192.0.2.1 5000 typ host".to_owned(),
+            ..Default::default()
+        };
+        for _ in 0..MAX_WEBRTC_CANDIDATES_PER_DIRECTION {
+            assert!(
+                server
+                    .authorize_webrtc_candidate(&candidate, initiator_addr, true, false)
+                    .await
+                    .is_some()
+            );
+        }
+        assert!(
+            server
+                .authorize_webrtc_candidate(&candidate, initiator_addr, true, false)
+                .await
+                .is_none(),
+            "candidate forwarding must stop at the per-direction limit"
+        );
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
     fn register_pk(id: &str, pk: &'static [u8]) -> RegisterPk {
         register_pk_with(id, b"uuid", pk)
     }
