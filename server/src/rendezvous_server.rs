@@ -152,7 +152,9 @@ const DEFAULT_MAX_CONCURRENT_REGISTRATIONS: usize = 64;
 const WEBRTC_ROUTE_TTL: Duration = Duration::from_secs(30);
 const MAX_WEBRTC_ROUTES: usize = 1024;
 const MAX_WEBRTC_ROUTES_PER_IP: usize = 32;
-const MAX_WEBRTC_ROUTES_PER_PEER: usize = 32;
+// Match the native answerer's 16 concurrent WebRTC setup slots.
+const MAX_WEBRTC_ROUTES_PER_PEER: usize = 16;
+// Allow retries and the native ICE dedup window without unbounded forwarding.
 const MAX_WEBRTC_CANDIDATES_PER_DIRECTION: usize = 256;
 const MAX_WEBRTC_SESSION_KEY_BYTES: usize = 256;
 const MAX_WEBRTC_ENDPOINT_BYTES: usize = 64 * 1024;
@@ -2567,6 +2569,18 @@ mod tests {
         )
     }
 
+
+    fn test_webrtc_answer_endpoint() -> String {
+        let payload = serde_json::json!({
+            "type": "answer",
+            "sdp": "v=0\r\na=fingerprint:sha-256 11:22:33:44\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        });
+        format!(
+            "webrtc://{}",
+            STANDARD.encode(payload.to_string().as_bytes())
+        )
+    }
+
     #[test]
     fn webrtc_offer_session_key_matches_the_upstream_envelope() {
         let key = "sha-256 AA:BB:CC:DD";
@@ -3744,7 +3758,7 @@ mod tests {
                 .await
         );
 
-        let answer = "webrtc://answer".to_owned();
+        let answer = test_webrtc_answer_endpoint();
         let phs = PunchHoleSent {
             socket_addr: AddrMangle::encode(initiator_addr).into(),
             id: "123456789".to_owned(),
@@ -3810,7 +3824,7 @@ mod tests {
         let mut relay_response = RelayResponse {
             socket_addr: AddrMangle::encode(initiator_addr).into(),
             version: "test".to_owned(),
-            webrtc_sdp_answer: "webrtc://answer".to_owned(),
+            webrtc_sdp_answer: test_webrtc_answer_endpoint(),
             ..Default::default()
         };
         relay_response.set_id("123456789".to_owned());
@@ -3834,7 +3848,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(response.relay_response().webrtc_sdp_answer, "webrtc://answer");
+        assert_eq!(response.relay_response().webrtc_sdp_answer, test_webrtc_answer_endpoint());
         assert!(server
             .tcp_punch
             .lock()
@@ -3885,7 +3899,7 @@ mod tests {
         let mut relay_response = RelayResponse {
             socket_addr: AddrMangle::encode(initiator_addr).into(),
             version: "test".to_owned(),
-            webrtc_sdp_answer: "webrtc://answer".to_owned(),
+            webrtc_sdp_answer: test_webrtc_answer_endpoint(),
             ..Default::default()
         };
         relay_response.set_id("123456789".to_owned());
@@ -3909,7 +3923,7 @@ mod tests {
                 assert!(matches!(
                     message.union.as_ref(),
                     Some(rendezvous_message::Union::RelayResponse(response))
-                        if response.webrtc_sdp_answer == "webrtc://answer"
+                        if response.webrtc_sdp_answer == test_webrtc_answer_endpoint()
                 ));
             }
             other => panic!("expected UDP RelayResponse for native initiator, got {other:?}"),
