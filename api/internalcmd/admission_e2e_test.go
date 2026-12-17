@@ -39,16 +39,16 @@ type captureLogger struct {
 	messages []string
 }
 
-func (l *captureLogger) Debug(args ...interface{}) {
+func (l *captureLogger) Debug(msg string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.messages = append(l.messages, fmt.Sprint(args...))
+	l.messages = append(l.messages, fmt.Sprint(append([]any{msg}, args...)...))
 }
 
-func (l *captureLogger) Warn(args ...interface{}) {
+func (l *captureLogger) Warn(msg string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.messages = append(l.messages, fmt.Sprint(args...))
+	l.messages = append(l.messages, fmt.Sprint(append([]any{msg}, args...)...))
 }
 
 func (l *captureLogger) all() []string {

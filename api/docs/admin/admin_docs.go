@@ -15,6 +15,509 @@ const docTemplateadmin = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/admin/access/device_group_grant/create": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Creates a grant of one device group to a user or a group after checking both objects exist and the triple is unique.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "Create a device group grant",
+                "parameters": [
+                    {
+                        "description": "Grant payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.DeviceGroupGrantForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.DeviceGroupGrant"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/access/device_group_grant/delete": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Deletes one grant and records an audit entry.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "Delete a device group grant",
+                "parameters": [
+                    {
+                        "description": "Grant id",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.AccessIdForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/access/device_group_grant/list": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "One page of grants, optionally filtered by device_group_id, grantee_type or grantee_id.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "List device group grants",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows per page (max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Device group ID",
+                        "name": "device_group_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Grantee type: user or group",
+                        "name": "grantee_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Grantee user or group ID",
+                        "name": "grantee_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.DeviceGroupGrantList"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/access/policy": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Returns the singleton unassigned-device mode, the read-only switch bypass flag and whether the stored mode is valid.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "Get the access policy",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.AccessPolicyView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Updates only AccessPolicy.Unassigned after validating any, logged_in or admin_only. switch_bypass stays read-only.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "Update the unassigned-device mode",
+                "parameters": [
+                    {
+                        "description": "Access policy payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.AccessPolicyForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/access/report": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Reports the actual HBBS MUST_LOGIN value, the current or would-be unassigned mode, matched-device counts and a bounded list of assigned-unverified devices with their before/after access consequence. HBBS unreachable is 503.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "Pre-activation access report",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Unverified list page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Unverified list page size (max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.AccessReport"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "503": {
+                        "description": "HBBS MUST_LOGIN is unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/access/user_group_rule/create": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Creates a directional group-to-group rule after checking both groups exist and the pair is unique. A self pair is the intra-group rule.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "Create a user group rule",
+                "parameters": [
+                    {
+                        "description": "Rule payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.UserGroupRuleForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.UserGroupRule"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/access/user_group_rule/delete": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Deletes one directional rule and records an audit entry.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "Delete a user group rule",
+                "parameters": [
+                    {
+                        "description": "Rule id",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.AccessIdForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/access/user_group_rule/list": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "One page of directional rules, optionally filtered by from_group_id or to_group_id.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "List user group rules",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows per page (max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Source group ID",
+                        "name": "from_group_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Target group ID",
+                        "name": "to_group_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.UserGroupRuleList"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/address_book/batchCreate": {
             "post": {
                 "security": [
@@ -8204,6 +8707,33 @@ const docTemplateadmin = `{
         }
     },
     "definitions": {
+        "admin.AccessIdForm": {
+            "type": "object",
+            "required": [
+                "id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "admin.AccessPolicyForm": {
+            "type": "object",
+            "required": [
+                "unassigned"
+            ],
+            "properties": {
+                "unassigned": {
+                    "type": "string",
+                    "enum": [
+                        "any",
+                        "logged_in",
+                        "admin_only"
+                    ]
+                }
+            }
+        },
         "admin.AddressBookForm": {
             "type": "object",
             "required": [
@@ -8489,6 +9019,29 @@ const docTemplateadmin = `{
                 },
                 "name": {
                     "type": "string"
+                }
+            }
+        },
+        "admin.DeviceGroupGrantForm": {
+            "type": "object",
+            "required": [
+                "device_group_id",
+                "grantee_id",
+                "grantee_type"
+            ],
+            "properties": {
+                "device_group_id": {
+                    "type": "integer"
+                },
+                "grantee_id": {
+                    "type": "integer"
+                },
+                "grantee_type": {
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "group"
+                    ]
                 }
             }
         },
@@ -9149,6 +9702,21 @@ const docTemplateadmin = `{
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 2
+                }
+            }
+        },
+        "admin.UserGroupRuleForm": {
+            "type": "object",
+            "required": [
+                "from_group_id",
+                "to_group_id"
+            ],
+            "properties": {
+                "from_group_id": {
+                    "type": "integer"
+                },
+                "to_group_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -9858,6 +10426,49 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "model.DeviceGroupGrant": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "device_group_id": {
+                    "type": "integer"
+                },
+                "grantee_id": {
+                    "type": "integer"
+                },
+                "grantee_type": {
+                    "$ref": "#/definitions/model.GranteeType"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.DeviceGroupGrantList": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.DeviceGroupGrant"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "model.GithubBuildConfigSafe": {
             "type": "object",
             "properties": {
@@ -9892,6 +10503,17 @@ const docTemplateadmin = `{
                     "type": "string"
                 }
             }
+        },
+        "model.GranteeType": {
+            "type": "string",
+            "enum": [
+                "user",
+                "group"
+            ],
+            "x-enum-varnames": [
+                "GranteeTypeUser",
+                "GranteeTypeGroup"
+            ]
         },
         "model.Group": {
             "type": "object",
@@ -10494,6 +11116,46 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "model.UserGroupRule": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "from_group_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "to_group_id": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.UserGroupRuleList": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.UserGroupRule"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "model.UserList": {
             "type": "object",
             "properties": {
@@ -10630,6 +11292,112 @@ const docTemplateadmin = `{
                 },
                 "username": {
                     "type": "string"
+                }
+            }
+        },
+        "service.AccessPolicyView": {
+            "type": "object",
+            "properties": {
+                "configured": {
+                    "description": "Configured is false while Unassigned is empty or unknown, which the\nevaluator treats as fail-closed.",
+                    "type": "boolean"
+                },
+                "switch_bypass": {
+                    "description": "SwitchBypass is read-only here: it stays disabled by decision.",
+                    "type": "boolean"
+                },
+                "unassigned": {
+                    "description": "Unassigned is the stored mode, empty when the row is absent.",
+                    "type": "string"
+                }
+            }
+        },
+        "service.AccessReport": {
+            "type": "object",
+            "properties": {
+                "configured": {
+                    "description": "Configured is whether Unassigned is the stored valid mode.",
+                    "type": "boolean"
+                },
+                "counts": {
+                    "$ref": "#/definitions/service.AccessReportCounts"
+                },
+                "must_login": {
+                    "description": "MustLogin is the actual HBBS MUST_LOGIN switch: true is Y.",
+                    "type": "boolean"
+                },
+                "unassigned": {
+                    "description": "Unassigned is the stored mode, or the mode initialization would write\nwhen no valid mode is stored.",
+                    "type": "string"
+                },
+                "unverified": {
+                    "$ref": "#/definitions/service.AccessUnverifiedDeviceList"
+                }
+            }
+        },
+        "service.AccessReportCounts": {
+            "type": "object",
+            "properties": {
+                "assigned_unverified": {
+                    "type": "integer"
+                },
+                "assigned_verified": {
+                    "type": "integer"
+                },
+                "group_assigned": {
+                    "type": "integer"
+                },
+                "hbbs_disabled": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                },
+                "unassigned": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.AccessUnverifiedDevice": {
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "string"
+                },
+                "before": {
+                    "type": "string"
+                },
+                "guid": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.AccessUnverifiedDeviceList": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.AccessUnverifiedDevice"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },

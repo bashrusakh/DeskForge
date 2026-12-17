@@ -1,5 +1,23 @@
 basePath: /api
 definitions:
+  admin.AccessIdForm:
+    properties:
+      id:
+        type: integer
+    required:
+    - id
+    type: object
+  admin.AccessPolicyForm:
+    properties:
+      unassigned:
+        enum:
+        - any
+        - logged_in
+        - admin_only
+        type: string
+    required:
+    - unassigned
+    type: object
   admin.AddressBookForm:
     properties:
       alias:
@@ -195,6 +213,22 @@ definitions:
         type: string
     required:
     - name
+    type: object
+  admin.DeviceGroupGrantForm:
+    properties:
+      device_group_id:
+        type: integer
+      grantee_id:
+        type: integer
+      grantee_type:
+        enum:
+        - user
+        - group
+        type: string
+    required:
+    - device_group_id
+    - grantee_id
+    - grantee_type
     type: object
   admin.GithubBuildConfigForm:
     properties:
@@ -642,6 +676,16 @@ definitions:
     - group_id
     - status
     - username
+    type: object
+  admin.UserGroupRuleForm:
+    properties:
+      from_group_id:
+        type: integer
+      to_group_id:
+        type: integer
+    required:
+    - from_group_id
+    - to_group_id
     type: object
   admin.UserOauthItem:
     properties:
@@ -1145,6 +1189,34 @@ definitions:
       updated_at:
         type: string
     type: object
+  model.DeviceGroupGrant:
+    properties:
+      created_at:
+        type: string
+      device_group_id:
+        type: integer
+      grantee_id:
+        type: integer
+      grantee_type:
+        $ref: '#/definitions/model.GranteeType'
+      id:
+        type: integer
+      updated_at:
+        type: string
+    type: object
+  model.DeviceGroupGrantList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.DeviceGroupGrant'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+    type: object
   model.GithubBuildConfigSafe:
     properties:
       created_at:
@@ -1168,6 +1240,14 @@ definitions:
       workflow_ref_trust_status:
         type: string
     type: object
+  model.GranteeType:
+    enum:
+    - user
+    - group
+    type: string
+    x-enum-varnames:
+    - GranteeTypeUser
+    - GranteeTypeGroup
   model.Group:
     properties:
       created_at:
@@ -1617,6 +1697,32 @@ definitions:
       username:
         type: string
     type: object
+  model.UserGroupRule:
+    properties:
+      created_at:
+        type: string
+      from_group_id:
+        type: integer
+      id:
+        type: integer
+      to_group_id:
+        type: integer
+      updated_at:
+        type: string
+    type: object
+  model.UserGroupRuleList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.UserGroupRule'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+    type: object
   model.UserList:
     properties:
       list:
@@ -1707,6 +1813,81 @@ definitions:
     required:
     - password
     - username
+    type: object
+  service.AccessPolicyView:
+    properties:
+      configured:
+        description: |-
+          Configured is false while Unassigned is empty or unknown, which the
+          evaluator treats as fail-closed.
+        type: boolean
+      switch_bypass:
+        description: 'SwitchBypass is read-only here: it stays disabled by decision.'
+        type: boolean
+      unassigned:
+        description: Unassigned is the stored mode, empty when the row is absent.
+        type: string
+    type: object
+  service.AccessReport:
+    properties:
+      configured:
+        description: Configured is whether Unassigned is the stored valid mode.
+        type: boolean
+      counts:
+        $ref: '#/definitions/service.AccessReportCounts'
+      must_login:
+        description: 'MustLogin is the actual HBBS MUST_LOGIN switch: true is Y.'
+        type: boolean
+      unassigned:
+        description: |-
+          Unassigned is the stored mode, or the mode initialization would write
+          when no valid mode is stored.
+        type: string
+      unverified:
+        $ref: '#/definitions/service.AccessUnverifiedDeviceList'
+    type: object
+  service.AccessReportCounts:
+    properties:
+      assigned_unverified:
+        type: integer
+      assigned_verified:
+        type: integer
+      group_assigned:
+        type: integer
+      hbbs_disabled:
+        type: integer
+      total:
+        type: integer
+      unassigned:
+        type: integer
+    type: object
+  service.AccessUnverifiedDevice:
+    properties:
+      after:
+        type: string
+      before:
+        type: string
+      guid:
+        type: string
+      id:
+        type: string
+      row_id:
+        type: integer
+      user_id:
+        type: integer
+    type: object
+  service.AccessUnverifiedDeviceList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/service.AccessUnverifiedDevice'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
     type: object
   service.BuildHandoffAsset:
     properties:
@@ -1876,6 +2057,314 @@ info:
   title: API
   version: "1.0"
 paths:
+  /admin/access/device_group_grant/create:
+    post:
+      consumes:
+      - application/json
+      description: Creates a grant of one device group to a user or a group after
+        checking both objects exist and the triple is unique.
+      parameters:
+      - description: Grant payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.DeviceGroupGrantForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.DeviceGroupGrant'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Create a device group grant
+      tags:
+      - Access
+  /admin/access/device_group_grant/delete:
+    post:
+      consumes:
+      - application/json
+      description: Deletes one grant and records an audit entry.
+      parameters:
+      - description: Grant id
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.AccessIdForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Delete a device group grant
+      tags:
+      - Access
+  /admin/access/device_group_grant/list:
+    get:
+      consumes:
+      - application/json
+      description: One page of grants, optionally filtered by device_group_id, grantee_type
+        or grantee_id.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page (max 100)
+        in: query
+        name: page_size
+        type: integer
+      - description: Device group ID
+        in: query
+        name: device_group_id
+        type: integer
+      - description: 'Grantee type: user or group'
+        in: query
+        name: grantee_type
+        type: string
+      - description: Grantee user or group ID
+        in: query
+        name: grantee_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.DeviceGroupGrantList'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List device group grants
+      tags:
+      - Access
+  /admin/access/policy:
+    get:
+      consumes:
+      - application/json
+      description: Returns the singleton unassigned-device mode, the read-only switch
+        bypass flag and whether the stored mode is valid.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.AccessPolicyView'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Get the access policy
+      tags:
+      - Access
+    post:
+      consumes:
+      - application/json
+      description: Updates only AccessPolicy.Unassigned after validating any, logged_in
+        or admin_only. switch_bypass stays read-only.
+      parameters:
+      - description: Access policy payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.AccessPolicyForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Update the unassigned-device mode
+      tags:
+      - Access
+  /admin/access/report:
+    get:
+      consumes:
+      - application/json
+      description: Reports the actual HBBS MUST_LOGIN value, the current or would-be
+        unassigned mode, matched-device counts and a bounded list of assigned-unverified
+        devices with their before/after access consequence. HBBS unreachable is 503.
+      parameters:
+      - description: Unverified list page
+        in: query
+        name: page
+        type: integer
+      - description: Unverified list page size (max 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.AccessReport'
+              type: object
+        "503":
+          description: HBBS MUST_LOGIN is unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Pre-activation access report
+      tags:
+      - Access
+  /admin/access/user_group_rule/create:
+    post:
+      consumes:
+      - application/json
+      description: Creates a directional group-to-group rule after checking both groups
+        exist and the pair is unique. A self pair is the intra-group rule.
+      parameters:
+      - description: Rule payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.UserGroupRuleForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.UserGroupRule'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Create a user group rule
+      tags:
+      - Access
+  /admin/access/user_group_rule/delete:
+    post:
+      consumes:
+      - application/json
+      description: Deletes one directional rule and records an audit entry.
+      parameters:
+      - description: Rule id
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.AccessIdForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Delete a user group rule
+      tags:
+      - Access
+  /admin/access/user_group_rule/list:
+    get:
+      consumes:
+      - application/json
+      description: One page of directional rules, optionally filtered by from_group_id
+        or to_group_id.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page (max 100)
+        in: query
+        name: page_size
+        type: integer
+      - description: Source group ID
+        in: query
+        name: from_group_id
+        type: integer
+      - description: Target group ID
+        in: query
+        name: to_group_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.UserGroupRuleList'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List user group rules
+      tags:
+      - Access
   /admin/address_book/batchCreate:
     post:
       consumes:

@@ -11,13 +11,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
+	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
@@ -53,7 +53,7 @@ func TestAccessRoutesRequireServerAdmin(t *testing.T) {
 		service.DB, service.AllService, service.Config, service.Logger = oldDB, oldServices, oldConfig, oldLogger
 		global.DB, global.Config, global.Localizer, global.Logger = oldGlobalDB, oldGlobalConfig, oldGlobalLocalizer, oldGlobalLogger
 	})
-	logger := logrus.New()
+	logger := apilogger.Discard()
 	service.DB = db
 	service.Config = &config.Config{App: config.App{TokenExpire: time.Hour}}
 	service.Logger = logger

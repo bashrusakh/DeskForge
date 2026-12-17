@@ -752,7 +752,7 @@ func initializeAccessPolicy() {
 		if errors.Is(err, service.ErrMustLoginUnavailable) {
 			global.Logger.Error(service.AccessPolicyInitUnavailableMessage)
 		} else {
-			global.Logger.Error("access policy initialization: ", err)
+			global.Logger.Error("access policy initialization", "error", err)
 		}
 		return
 	}

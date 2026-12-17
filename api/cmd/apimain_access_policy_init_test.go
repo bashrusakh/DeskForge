@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
+	"log/slog"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -67,9 +67,15 @@ func newAccessPolicyInitDB(t *testing.T) (*gorm.DB, *bytes.Buffer) {
 		t.Fatalf("migrate access policy: %v", err)
 	}
 	var output bytes.Buffer
-	logger := logrus.New()
-	logger.SetOutput(&output)
-	logger.SetFormatter(&logrus.TextFormatter{DisableTimestamp: true, DisableColors: true})
+	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
 	previousDB, previousLogger := global.DB, global.Logger
 	global.DB, global.Logger = db, logger
 	t.Cleanup(func() { global.DB, global.Logger = previousDB, previousLogger })
