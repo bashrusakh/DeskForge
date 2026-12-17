@@ -65,7 +65,8 @@ test('default seven device columns exactly fill the 1280px table budget and comp
   assert.equal(sum, 926)
 
   // 1280 viewport - sidebar - main padding - card border - card padding.
-  const mainPadding = 2 * Number(src('styles/style.scss').match(/--spacing-page:\s*(\d+)px/)[1])
+  const style = src('styles/style.scss')
+  const mainPadding = 2 * Number(style.match(/--spacing-page:\s*(\d+)px/)[1])
   const cardBorder = 2 * 1 // .el-card border: 1px
   const cardPadding = 2 * 20 // Element Plus default --el-card-padding
   const budget = sidebar => 1280 - sidebar - mainPadding - cardBorder - cardPadding
@@ -84,7 +85,8 @@ test('default seven device columns exactly fill the 1280px table budget and comp
 
   const copyable = src('components/ui/CopyableText.vue')
   assert.match(copyable, /padding:\s*5px\s+6px/)
-  assert.match(copyable, /gap:\s*4px/)
+  assert.match(copyable, /gap:\s*var\(--space-1\)/)
+  assert.match(style, /--space-1:\s*4px\s*;/)
 })
 
 test('narrow mobile tables opt out of fixed actions through the shared table policy', () => {
