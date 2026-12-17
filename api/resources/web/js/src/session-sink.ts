@@ -42,6 +42,9 @@ export interface SessionSink {
   // Separate channel from the event union: frame data is hot and carries
   // transferable buffers.
   drawFrame(frame: YuvFrame): void;
+  drawNativeFrame?(frame: VideoFrame): boolean;
+  resetFrames?(): void;
+  takePresentedFrames?(): number;
   copyToClipboard(text: string): void | boolean | Promise<void | boolean>;
   initAudio(channels: number, sampleRate: number): void;
   playAudio(packet: Uint8Array): void;

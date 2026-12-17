@@ -94,6 +94,7 @@
   "QualityMonitor": { "One": "Монитор качества" },
   "IncomingCodec": { "One": "Входящий кодек" },
   "DecodedFps": { "One": "FPS декодирования" },
+  "PresentedFps": { "One": "FPS отрисовки" },
   "VideoBitrate": { "One": "Видеобитрейт" },
   "NetworkDelay": { "One": "Сетевая задержка" },
   "TargetBitrate": { "One": "Целевой битрейт" },

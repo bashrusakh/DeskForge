@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSessionStore } from '../store/session'
-import { sessionFrameSink } from '../session/frame-bus'
+import { sessionFrameSink, onFrameFormat } from '../session/frame-bus'
 import { getCursor } from '../session/cursor-cache'
 import { localCursor, remoteCursorRect } from '../session/cursor-presentation'
 import { fitDisplayRect } from '../session/pointer'
@@ -65,11 +65,8 @@ function measure(): void {
 
 onMounted(() => {
   if (remoteCanvas.value) sessionFrameSink.attach(remoteCanvas.value)
-  detachFormat = sessionFrameSink.onFormat((frame) => {
-    frameSize.value = {
-      width: frame.format.displayWidth,
-      height: frame.format.displayHeight,
-    }
+  detachFormat = onFrameFormat((width, height) => {
+    frameSize.value = { width, height }
   })
   resizeObserver = new ResizeObserver(measure)
   if (container.value) resizeObserver.observe(container.value)

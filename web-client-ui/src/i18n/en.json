@@ -94,6 +94,7 @@
   "QualityMonitor": { "One": "Quality monitor" },
   "IncomingCodec": { "One": "Incoming codec" },
   "DecodedFps": { "One": "Decoded FPS" },
+  "PresentedFps": { "One": "Presented FPS" },
   "VideoBitrate": { "One": "Video bitrate" },
   "NetworkDelay": { "One": "Network delay" },
   "TargetBitrate": { "One": "Target bitrate" },

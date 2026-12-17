@@ -7,7 +7,7 @@ const mod = await import(modUrl.href);
 const CODECS = {vp9: 'vp09.00.10.08', av1: 'av01.0.08M.08', h264: 'avc1.640033', vp8: 'vp8'};
 
 // Run the shipped worker source against stub WebCodecs objects.
-function loadWorker() {
+function loadWorker(native = false, rejectTransfer = false) {
   const posted = [];
   const chunks = [];
   const instances = [];
@@ -32,13 +32,16 @@ function loadWorker() {
     EncodedVideoChunk: FakeChunk,
     self: {
       addEventListener: (ev, cb) => { handler = cb; },
-      postMessage: (m) => posted.push(m),
+      postMessage: (m) => {
+        if (rejectTransfer && m.t === 'native') throw new Error('transfer unsupported');
+        posted.push(m);
+      },
     },
   };
   vm.runInNewContext(mod.WEBCODEC_WORKER_SOURCE, sandbox);
   assert.equal(typeof handler, 'function');
   const send = (data) => handler({data});
-  send({t: 'init', codecs: CODECS});
+  send({t: 'init', codecs: CODECS, native});
   const frame = (codec, key, pts) => send({t: 'frame', codec, data: new ArrayBuffer(2), key, pts});
   return {posted, chunks, instances, send, frame};
 }
@@ -291,4 +294,63 @@ test('manual codec preference never advertises an unsupported or dead codec', ()
   assert.equal(mod.buildSupportedDecoding({av1: true}, [], 'vp9').prefer, 1);
   assert.equal(mod.buildSupportedDecoding(null, [], 'av1').prefer, 1);
   assert.equal(mod.buildSupportedDecoding(all, [], 'unknown').prefer, 5);
+});
+
+test('native transfer keeps only the latest pending decoded frame until consumed', () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const a = fakeFrame(), b = fakeFrame(), c = fakeFrame();
+  a.copyTo = () => { throw new Error('unexpected extraction'); };
+  for (const f of [a, b, c]) w.instances[0].callbacks.output(f);
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].frame, a);
+  assert.equal(b.closed, true);
+  assert.equal(c.closed, false);
+  w.send({t: 'consumed'});
+  assert.equal(w.posted.length, 2);
+  assert.equal(w.posted[1].frame, c);
+  assert.equal(w.posted[1].decoded, 2);
+});
+
+test('unsupported native transfer falls back to bounded I420 extraction', async () => {
+  const w = loadWorker(true, true);
+  w.frame('vp9', true, 0);
+  const frames = Array.from({length: 10}, fakeFrame);
+  for (const f of frames) w.instances[0].callbacks.output(f);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].t, 'yuv');
+  assert.equal(w.posted[0].decoded, 10);
+  assert.ok(frames.slice(0, -1).every(f => f.closed));
+  assert.equal(frames.at(-1).closed, false);
+  w.send({t: 'consumed'});
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(w.posted.length, 2);
+  assert.equal(frames.at(-1).closed, true);
+});
+
+test('display path failure switches subsequent output to I420', async () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const a = fakeFrame(), b = fakeFrame();
+  w.instances[0].callbacks.output(a);
+  w.instances[0].callbacks.output(b);
+  w.send({t: 'consumed', fallback: true});
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(w.posted[1].t, 'yuv');
+  assert.equal(b.closed, true);
+});
+
+test('obsolete codec output and pending frames are closed on a codec switch', () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const a = fakeFrame(), b = fakeFrame(), late = fakeFrame();
+  w.instances[0].callbacks.output(a);
+  w.instances[0].callbacks.output(b);
+  w.frame('av1', true, 1);
+  assert.equal(b.closed, true);
+  w.instances[0].callbacks.output(late);
+  assert.equal(late.closed, true);
+  w.send({t: 'consumed'});
+  assert.equal(w.posted.length, 1);
 });

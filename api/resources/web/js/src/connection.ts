@@ -296,7 +296,8 @@ export default class Connection {
         if (!test_delay.from_client) {
           this._ws?.sendMessage({ test_delay });
           this._sink.emit({ name: "quality_status", payload: this._quality.sample(
-            performance.now(), test_delay.last_delay, test_delay.target_bitrate
+            performance.now(), test_delay.last_delay, test_delay.target_bitrate,
+            this._sink.takePresentedFrames?.()
           ) });
         }
       } else if (msg?.login_response) {
@@ -380,12 +381,13 @@ export default class Connection {
 
   draw(frame: YuvFrame) {
     this._sink.drawFrame(frame);
-    this._quality.decoded();
   }
 
   close() {
     this._closed = true;
     this._quality = new QualityMonitor();
+    this._sink.resetFrames?.();
+    this._sink.takePresentedFrames?.();
     this._attempt++;
     this._ws?.close();
     this._videoDecoder?.close();
@@ -529,7 +531,8 @@ export default class Connection {
           if (attempt !== this._attempt) return;
           i++;
           if (i == n) this.sendVideoReceived();
-          if (generation === this._decoderGeneration && ok && dec.frameBuffer && n == i) {
+          if (generation === this._decoderGeneration && ok && dec.frameBuffer) this._quality.decoded();
+          if (generation === this._decoderGeneration && !this._webCodecsActiveFor("vp9") && ok && dec.frameBuffer && n == i) {
             this.draw(dec.frameBuffer);
             const now = new Date().getTime();
             var elapsed = now - tm;
@@ -883,6 +886,7 @@ export default class Connection {
   }
 
   loadVideoDecoder() {
+    this._sink.resetFrames?.();
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
     this._stopWebCodecs();
@@ -924,8 +928,13 @@ export default class Connection {
       }
       try {
         const pipeline = new WebCodecsPipeline({
-          onYuvFrame: (frame: any) => {
+          onYuvFrame: (frame: YuvFrame) => {
             if (generation === this._decoderGeneration) this.draw(frame);
+          },
+          onNativeFrame: (frame: VideoFrame) =>
+            generation !== this._decoderGeneration || (this._sink.drawNativeFrame?.(frame) ?? false),
+          onDecoded: (count: number) => {
+            if (generation === this._decoderGeneration) this._quality.decoded(count);
           },
           onNeedKey: (_codec: string) => {
             if (generation === this._decoderGeneration) this._requestRefresh();

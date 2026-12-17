@@ -32,90 +32,177 @@ export interface YuvFrame {
 export interface FrameSink {
   attach(canvas: HTMLCanvasElement): void;
   draw(frame: YuvFrame): void;
+  drawNativeFrame?(frame: VideoFrame): boolean;
+  reset?(): void;
+  takePresentedFrames?(): number;
   detach(): void;
 }
 
-type Mode = "webgl" | "worker";
-
+// Keep one visible canvas (including for capture), with a lazily created
+// YUV conversion surface only when the legacy path is actually needed.
 export class CanvasFrameSink implements FrameSink {
-  _mode: Mode | undefined;
-  _canvas: HTMLCanvasElement | undefined;
-  _yuvCanvas: any;
-  _worker: Worker | undefined;
-  _ctx: CanvasRenderingContext2D | null = null;
-  _width = 0;
-  _height = 0;
+  private canvas?: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D | null = null;
+  private yuvCanvas: any;
+  private conversionCanvas?: HTMLCanvasElement;
+  private worker?: Worker;
+  private inFlight?: YuvFormat;
+  private pending?: YuvFrame;
+  private presented = 0;
+
+  constructor(private readonly onPresented?: (width: number, height: number) => void) {}
 
   attach(canvas: HTMLCanvasElement): void {
     this.detach();
-    this._canvas = canvas;
-    // Prefer YUVCanvas' WebGL frame sink: it draws YUV directly on the
-    // visible canvas, no readback.
-    if (typeof YUVCanvas !== "undefined" && YUVCanvas.WebGLFrameSink.isAvailable()) {
-      try {
-        this._yuvCanvas = YUVCanvas.attach(canvas, { webGL: true });
-        this._mode = "webgl";
-        return;
-      } catch (e) {
-        console.warn("[DeskForge] YUVCanvas WebGL attach failed; falling back to yuv.js", e);
-        this._yuvCanvas = undefined;
-      }
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d", { alpha: false });
+  }
+
+  private size(width: number, height: number): void {
+    if (!this.canvas) return;
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+  }
+
+  private didPresent(width: number, height: number): void {
+    this.presented++;
+    this.onPresented?.(width, height);
+  }
+
+  drawNativeFrame(frame: VideoFrame): boolean {
+    // The pipeline owns the VideoFrame and closes it after this call.
+    if (!this.canvas) return true; // no attached consumer
+    if (!this.ctx) return false;
+    const { displayWidth: width, displayHeight: height } = frame;
+    try {
+      this.size(width, height);
+      // Canvas uses the VideoFrame's visible rectangle and color space.
+      this.ctx.drawImage(frame, 0, 0, width, height);
+    } catch {
+      return false;
     }
-    // Fallback: the shipped yuv.js worker converts YUV -> RGBA and posts the
-    // pixels back; it has no canvas protocol, so the canvas stays on this
-    // thread and the result is blitted with putImageData at the tracked
-    // display dimensions. (transferControlToOffscreen would hand the canvas
-    // to the worker, which cannot draw it.)
-    this._ctx = canvas.getContext("2d");
-    // yuv.js fetches yuv.wasm relative to its own script URL.
-    this._worker = new Worker(webAssetUrl("yuv.js"));
-    this._worker.onmessage = (e: MessageEvent) => this._drawRgba(e.data as Uint8Array);
-    this._mode = "worker";
+    // A previous OGV/I420 conversion must not overwrite this newer output.
+    if (this.worker || this.yuvCanvas) this.reset();
+    this.didPresent(width, height);
+    return true;
   }
 
   draw(frame: YuvFrame): void {
-    const width = frame.format.displayWidth;
-    const height = frame.format.displayHeight;
-    if (width !== this._width || height !== this._height) {
-      this._width = width;
-      this._height = height;
-      // Worker/2d mode owns the backing store; YUVCanvas sizes its own
-      // canvas from the frame in WebGL mode.
-      if (this._mode === "worker" && this._canvas) {
-        this._canvas.width = width;
-        this._canvas.height = height;
+    if (!this.canvas || !this.ctx) return;
+    if (!this.yuvCanvas && !this.worker) this.startYuv();
+    const { displayWidth: width, displayHeight: height } = frame.format;
+    if (this.yuvCanvas && this.conversionCanvas) {
+      this.yuvCanvas.drawFrame(frame);
+      this.size(width, height);
+      this.ctx.drawImage(this.conversionCanvas, 0, 0, width, height);
+      this.didPresent(width, height);
+    } else if (this.worker) {
+      if (this.inFlight) {
+        // OGV owns and may reuse its plane storage; retain an independent
+        // snapshot only for the newest frame waiting for conversion.
+        this.pending = {
+          format: { ...frame.format },
+          y: { ...frame.y, bytes: frame.y.bytes.slice() },
+          u: { ...frame.u, bytes: frame.u.bytes.slice() },
+          v: { ...frame.v, bytes: frame.v.bytes.slice() },
+        };
+      } else this.submit(frame);
+    }
+  }
+
+  private startYuv(): void {
+    if (typeof YUVCanvas !== "undefined" && YUVCanvas.WebGLFrameSink.isAvailable()) {
+      try {
+        this.conversionCanvas = document.createElement("canvas");
+        this.yuvCanvas = YUVCanvas.attach(this.conversionCanvas, { webGL: true });
+        return;
+      } catch (e) {
+        console.warn("[DeskForge] YUVCanvas WebGL attach failed; falling back to yuv.js", e);
+        this.releaseConversionCanvas();
       }
     }
-    if (this._mode === "webgl") {
-      this._yuvCanvas.drawFrame(frame);
-      return;
+    const worker = new Worker(webAssetUrl("yuv.js"));
+    this.worker = worker;
+    worker.onmessage = (e: MessageEvent) => {
+      if (this.worker !== worker) return;
+      const format = this.inFlight;
+      this.inFlight = undefined;
+      try {
+        if (format && e.data) this.drawRgba(e.data as Uint8Array, format);
+      } finally {
+        const next = this.pending;
+        this.pending = undefined;
+        if (next) this.submit(next);
+      }
+    };
+    worker.onerror = () => {
+      if (this.worker === worker) this.reset();
+    };
+  }
+
+  private submit(frame: YuvFrame): void {
+    if (!this.worker) return;
+    this.inFlight = { ...frame.format };
+    try {
+      this.worker.postMessage(frame);
+    } catch (e) {
+      this.inFlight = undefined;
+      throw e;
     }
-    if (this._mode === "worker" && this._worker) {
-      // yuv.js detaches y/u/v buffers while converting in the worker, so the
-      // sink choice above must happen before the frame is posted.
-      this._worker.postMessage(frame);
+  }
+
+  private drawRgba(data: Uint8Array, format: YuvFormat): void {
+    if (!this.ctx) return;
+    const { width, height, cropLeft, cropTop, cropWidth, cropHeight, displayWidth, displayHeight } = format;
+    const size = width * height * 4;
+    if (data.length < size) return;
+    const pixels = new Uint8ClampedArray(data.buffer as ArrayBuffer, data.byteOffset, size);
+    const image = new ImageData(pixels, width, height);
+    this.size(displayWidth, displayHeight);
+    if (!cropLeft && !cropTop && cropWidth === width && cropHeight === height &&
+        displayWidth === width && displayHeight === height) {
+      this.ctx.putImageData(image, 0, 0);
+    } else {
+      const canvas = this.conversionCanvas ??= document.createElement("canvas");
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.putImageData(image, 0, 0);
+      this.ctx.drawImage(canvas, cropLeft, cropTop, cropWidth, cropHeight, 0, 0, displayWidth, displayHeight);
     }
+    this.didPresent(displayWidth, displayHeight);
+  }
+
+  private releaseConversionCanvas(): void {
+    if (this.yuvCanvas && this.conversionCanvas) {
+      const gl = this.conversionCanvas.getContext("webgl") ||
+        this.conversionCanvas.getContext("experimental-webgl") as WebGLRenderingContext | null;
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+    this.yuvCanvas = undefined;
+    this.conversionCanvas = undefined;
+  }
+
+  reset(): void {
+    this.worker?.terminate();
+    this.worker = undefined;
+    this.inFlight = undefined;
+    this.pending = undefined;
+    this.releaseConversionCanvas();
+  }
+
+  takePresentedFrames(): number {
+    const count = this.presented;
+    this.presented = 0;
+    return count;
   }
 
   detach(): void {
-    if (this._worker) {
-      this._worker.terminate();
-      this._worker = undefined;
-    }
-    this._yuvCanvas = undefined;
-    this._ctx = null;
-    this._canvas = undefined;
-    this._mode = undefined;
-    this._width = 0;
-    this._height = 0;
-  }
-
-  _drawRgba(data: Uint8Array): void {
-    if (!this._ctx || !this._width || !this._height) return;
-    const size = this._width * this._height * 4;
-    if (data.length < size) return;
-    const pixels = new Uint8ClampedArray(data.buffer as ArrayBuffer, data.byteOffset, size);
-    this._ctx.putImageData(new ImageData(pixels, this._width, this._height), 0, 0);
+    this.reset();
+    this.ctx = null;
+    this.canvas = undefined;
+    this.presented = 0;
   }
 }
 

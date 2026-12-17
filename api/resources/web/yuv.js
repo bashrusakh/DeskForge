@@ -35,8 +35,8 @@ function I420ToARGB(yb) {
     vPtr = malloc(n);
   }
   HEAPU8.set(yb.v.bytes, vPtr);
-  var w = yb.format.displayWidth;
-  var h = yb.format.displayHeight;
+  var w = yb.format.width;
+  var h = yb.format.height;
   n = w * h * 4;
   if (outPtrLen != n) {
     if (outPtr) free(outPtr);
@@ -67,11 +67,12 @@ function run() {
   if (currentFrame) {
     var out = I420ToARGB(currentFrame);
     currentFrame = undefined;
-    if (out) {
-      self.postMessage(out);
-    } else if (!droppedBeforeReady) {
+    // Always return one completion (null for a dropped frame) so the
+    // sink never queues another conversion until this one finishes.
+    self.postMessage(out || null, out ? [out.buffer] : []);
+    if (!out && !droppedBeforeReady) {
       // WASM is not initialized yet: I420ToARGB returned nothing. Drop the
-      // frame instead of posting undefined, which the canvas sink cannot draw.
+      // frame and report completion without pixel data.
       droppedBeforeReady = true;
       console.warn('yuv: dropped frame before wasm init');
     }

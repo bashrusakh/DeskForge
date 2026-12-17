@@ -6,13 +6,10 @@
 // decode-queue backpressure policy. The session, worker plumbing and
 // canvas sink of that project are NOT copied: its VideoPipeline draws
 // VideoFrames on an OffscreenCanvas inside a worker-resident session,
-// whereas DeskForge's sink (YUVCanvas WebGL, or the yuv.js worker's RGBA
-// output) consumes YUV420 plane objects on the main thread.
-// This module therefore runs decoders (one per codec, lazily created)
-// in a Blob-URL inline worker (Vite-emitted worker assets would land
-// under dist/assets/ with root-absolute paths that break under the
-// /webclient/ subpath), extracts I420 planes there, and hands
-// main-thread code the same YUV frame shape the OGV decoder produces.
+// whereas DeskForge retains its own main-thread canvas and OGV fallback.
+// The worker transfers native VideoFrames when possible, with bounded I420
+// extraction as a fallback. Only one result may await main-thread consumption;
+// the newest decoded frame replaces any pending frame.
 // See NOTICE-webcodecs.txt in this directory.
 //
 // Codec strings are cortendesk's (same RustDesk-protocol host family):
@@ -136,7 +133,8 @@ export function yuvFrameFromPlanes(p) {
 // of that codec; await-key and queue-drop state are per decoder.
 // Protocol in: {t:'init', codecs:{av1:'...',...}} /
 // {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
-// Out: {t:'yuv', codec, ...planes} (buffers transferred),
+// Out: {t:'native', frame, codec, decoded} or {t:'yuv', codec, decoded, ...planes};
+// main returns {t:'consumed', fallback?} after handling each result.
 // {t:'need-key', codec}, {t:'error', codec, message}.
 export const WEBCODEC_WORKER_SOURCE = `
 // noinspection
@@ -144,10 +142,20 @@ var CODECS = {};
 var MAX_QUEUE = ${MAX_DECODE_QUEUE};
 var decoders = {};
 var failed = {};
-var extractChain = Promise.resolve();
+var native = false;
+var outstanding = false;
+var extracting = false;
+var pending = null;
+var decoded = 0;
+var activeCodec = null;
+function dropPending() {
+  if (pending) pending.frame.close();
+  pending = null;
+}
 function teardown(codec) {
   var st = decoders[codec];
   delete decoders[codec];
+  if (pending && pending.codec === codec) dropPending();
   if (st && st.dec && st.dec.state !== 'closed') {
     try { st.dec.close(); } catch (e) {}
   }
@@ -166,7 +174,7 @@ function getState(codec) {
   try {
     if (typeof VideoDecoder === 'undefined') throw new Error('VideoDecoder unavailable in worker');
     var dec = new VideoDecoder({
-      output: function (frame) { onOutput(frame); },
+      output: function (frame) { onOutput(codec, frame); },
       error: function (e) { postError(codec, e); }
     });
     dec.configure({ codec: str, optimizeForLatency: true });
@@ -178,11 +186,38 @@ function getState(codec) {
     return null;
   }
 }
-function onOutput(frame) {
-  // Serialise plane extraction so outputs reach the sink in decode order.
-  extractChain = extractChain.then(function () { return extract(frame); }).catch(function (e) { postError('unknown', e); });
+function onOutput(codec, frame) {
+  if (failed[codec] || codec !== activeCodec) { frame.close(); return; }
+  decoded++;
+  dropPending();
+  pending = { codec: codec, frame: frame };
+  pump();
 }
-function extract(frame) {
+function pump() {
+  if (outstanding || extracting || !pending) return;
+  var item = pending;
+  pending = null;
+  var frame = item.frame;
+  if (native) {
+    try {
+      self.postMessage({ t: 'native', codec: item.codec, frame: frame, decoded: decoded }, [frame]);
+      outstanding = true;
+      decoded = 0;
+      return; // ownership moved to the receiving thread
+    } catch (e) {
+      // Transfer may be unsupported even when decoding is supported.
+      native = false;
+    }
+  }
+  extracting = true;
+  extract(frame, item.codec).catch(function (e) {
+    postError(item.codec, e);
+  }).finally(function () {
+    extracting = false;
+    pump();
+  });
+}
+function extract(frame, codec) {
   var buf = null;
   var copied = Promise.resolve().then(function () {
     var opts = { format: 'I420' };
@@ -204,8 +239,9 @@ function extract(frame) {
       return buf.slice(lay.offset, lay.offset + size);
     }
     var y = plane(0), u = plane(1), v = plane(2);
+    if (failed[codec] || codec !== activeCodec) return;
     var msg = {
-      t: 'yuv', y: y, u: u, v: v,
+      t: 'yuv', codec: codec, decoded: decoded, y: y, u: u, v: v,
       yStride: layout[0].stride, uStride: layout[1].stride, vStride: layout[2].stride,
       // The extracted planes are the visible region: describe it as the
       // whole frame (no crop offset) so YUVCanvas' stride*height check on
@@ -217,6 +253,8 @@ function extract(frame) {
       displayWidth: frame.displayWidth, displayHeight: frame.displayHeight
     };
     self.postMessage(msg, [y, u, v]);
+    outstanding = true;
+    decoded = 0;
   }).then(function () {
     try { frame.close(); } catch (e) {}
   }, function (e) {
@@ -227,9 +265,19 @@ function extract(frame) {
 self.addEventListener('message', function (e) {
   var m = e.data;
   if (!m) return;
-  if (m.t === 'init') { CODECS = m.codecs || {}; return; }
+  if (m.t === 'init') { CODECS = m.codecs || {}; native = !!m.native; return; }
+  if (m.t === 'consumed') {
+    if (m.fallback) native = false;
+    outstanding = false;
+    pump();
+    return;
+  }
   if (m.t === 'frame') {
     if (failed[m.codec]) return;
+    if (activeCodec !== m.codec) {
+      activeCodec = m.codec;
+      dropPending();
+    }
     var st = getState(m.codec);
     if (!st) return;
     if (st.awaitingKey && !m.key) { self.postMessage({ t: 'need-key', codec: m.codec }); return; }
@@ -256,6 +304,8 @@ self.addEventListener('message', function (e) {
 export class WebCodecsPipeline {
   constructor(callbacks) {
     this._onYuvFrame = callbacks.onYuvFrame;
+    this._onNativeFrame = callbacks.onNativeFrame;
+    this._onDecoded = callbacks.onDecoded;
     this._onNeedKey = callbacks.onNeedKey;
     this._onError = callbacks.onError;
     this._worker = null;
@@ -269,17 +319,38 @@ export class WebCodecsPipeline {
     const worker = new Worker(this._objectUrl);
     this._worker = worker;
     worker.onmessage = (e) => {
-      if (this._disposed) return;
       const m = e.data;
       if (!m) return;
-      if (m.t === 'yuv') this._onYuvFrame(yuvFrameFromPlanes(m));
-      else if (m.t === 'need-key') this._onNeedKey(m.codec);
+      if (this._disposed) {
+        if (m.t === 'native') m.frame.close();
+        return;
+      }
+      if (m.t === 'native' || m.t === 'yuv') {
+        let fallback = false;
+        try {
+          this._onDecoded?.(m.decoded);
+          if (m.t === 'native') {
+            fallback = !this._onNativeFrame?.(m.frame);
+            if (fallback) this._onNeedKey(m.codec);
+          } else {
+            this._onYuvFrame(yuvFrameFromPlanes(m));
+          }
+        } catch (err) {
+          if (m.t === 'native') {
+            fallback = true;
+            this._onNeedKey(m.codec);
+          } else this._onError(m.codec, err);
+        } finally {
+          if (m.t === 'native') m.frame.close();
+          if (!this._disposed) worker.postMessage({ t: 'consumed', fallback });
+        }
+      } else if (m.t === 'need-key') this._onNeedKey(m.codec);
       else if (m.t === 'error') this._onError(m.codec, new Error(m.message || 'webcodecs worker error'));
     };
     worker.onerror = (e) => {
       if (!this._disposed) this._onError('unknown', e);
     };
-    worker.postMessage({ t: 'init', codecs: codecs || {} });
+    worker.postMessage({ t: 'init', codecs: codecs || {}, native: !!this._onNativeFrame });
   }
 
   pushFrames(codec, frames) {

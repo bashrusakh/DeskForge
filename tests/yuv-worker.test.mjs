@@ -39,14 +39,14 @@ test('the yuv worker drops frames instead of posting undefined before wasm init'
 
   listeners.message({ data: frame });
   tick();
-  assert.deepEqual(posted, []);
+  assert.deepEqual(posted, [null]);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /dropped frame before wasm init/);
 
   // A second early frame is dropped without repeating the notice.
   listeners.message({ data: frame });
   tick();
-  assert.deepEqual(posted, []);
+  assert.deepEqual(posted, [null, null]);
   assert.equal(warnings.length, 1);
 });
 
@@ -69,7 +69,7 @@ test('the yuv worker still posts converted frames once wasm is ready', async () 
       y: { bytes: new Uint8Array(4), stride: 2 },
       u: { bytes: new Uint8Array(1), stride: 1 },
       v: { bytes: new Uint8Array(1), stride: 1 },
-      format: { displayWidth: 2, displayHeight: 2 },
+      format: { width: 2, height: 2, displayWidth: 2, displayHeight: 2 },
     },
   });
   tick();

@@ -53,6 +53,18 @@ export class VueSink implements SessionSink {
     this.options.frameSink.draw(frame)
   }
 
+  drawNativeFrame(frame: VideoFrame): boolean {
+    return this.options.frameSink.drawNativeFrame?.(frame) ?? false
+  }
+
+  resetFrames(): void {
+    this.options.frameSink.reset?.()
+  }
+
+  takePresentedFrames(): number {
+    return this.options.frameSink.takePresentedFrames?.() ?? 0
+  }
+
   copyToClipboard(text: string): void | boolean | Promise<void | boolean> {
     const copy = this.options.copyText
     // No injected copy: use the full browser chain (async clipboard, then the

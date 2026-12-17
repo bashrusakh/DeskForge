@@ -1,43 +1,21 @@
-// Shared frame sink between the session facade (VueSink.drawFrame) and the
-// RemoteCanvas component. Wraps the core CanvasFrameSink and reports format
-// changes so the canvas overlay can resize without frames entering Pinia.
+// Shared canvas sink; only dimensions of frames actually drawn reach Vue.
 import { CanvasFrameSink } from '@core/frame-sink'
-import type { FrameSink, YuvFrame } from '@core/frame-sink'
 
-type FormatListener = (frame: YuvFrame) => void
+const listeners = new Set<(width: number, height: number) => void>()
+let width = 0
+let height = 0
+export const sessionFrameSink = new CanvasFrameSink((w, h) => {
+  if (w === width && h === height) return
+  width = w
+  height = h
+  for (const listener of listeners) listener(w, h)
+})
 
-export class SessionFrameSink implements FrameSink {
-  private sink = new CanvasFrameSink()
-  private listeners = new Set<FormatListener>()
-  private width = 0
-  private height = 0
-
-  attach(canvas: HTMLCanvasElement): void {
-    this.sink.attach(canvas)
-  }
-
-  draw(frame: YuvFrame): void {
-    this.sink.draw(frame)
-    const { displayWidth, displayHeight } = frame.format
-    if (displayWidth !== this.width || displayHeight !== this.height) {
-      this.width = displayWidth
-      this.height = displayHeight
-      for (const listener of this.listeners) listener(frame)
-    }
-  }
-
-  detach(): void {
-    this.sink.detach()
-    this.width = 0
-    this.height = 0
-  }
-
-  onFormat(listener: FormatListener): () => void {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
+export function onFrameFormat(listener: (width: number, height: number) => void): () => void {
+  listeners.add(listener)
+  if (width && height) listener(width, height)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) width = height = 0
   }
 }
-
-export const sessionFrameSink = new SessionFrameSink()
