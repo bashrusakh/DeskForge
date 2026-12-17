@@ -64,14 +64,21 @@ def geometry(section):
     }""")
 
 
-def exercise(page, route, expected_rows, protected_first, revision, translate, label, output, report):
+def exercise(page, route, title, expected_rows, protected_first, fixture_text, revision, translate, label, output, report):
     prefix = BASE + ("/base/admin/" if revision == "base" else "/admin/")
     page.goto(prefix + "#/" + route, wait_until="domcontentloaded")
+    # Each exercise starts in a fresh document. A generic three-row locator
+    # must never match the outgoing page during the router's out-in transition.
+    heading = page.locator(".page-header h1")
+    expect(heading).to_have_text(translate(title))
+    expect(heading).to_be_visible()
     section = page.locator(".page-section").filter(has=page.locator(".actions-toolbar__live"))
     table = section.locator(".data-table")
     rows = table.locator(".el-table__body-wrapper tbody tr")
     expect(rows).to_have_count(expected_rows)
+    expect(table).to_contain_text(fixture_text)
     page.wait_for_load_state("networkidle")
+    expect(heading).to_have_text(translate(title))
     # Row count alone does not establish readiness: My Collections inserts its
     # built-in row before the async list finishes. Wait for the real table.
     expect(table.locator(".el-table")).to_have_attribute("aria-busy", "false")
@@ -97,6 +104,7 @@ def exercise(page, route, expected_rows, protected_first, revision, translate, l
             checked = rows.locator("input[type=checkbox]:checked").count()
             raise AssertionError(f"{label} {state}: {checked} checked rows, "
                                  f"selection announcement {live.inner_text()!r}, expected {expected!r}") from error
+        expect(rows.locator("input[type=checkbox]:checked")).to_have_count(selected)
         current = geometry(section)
         states[state] = current
         if revision == "head":
@@ -157,21 +165,28 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
             "localStorage.setItem('access_token', 'sidebar-test-token');"
             f"localStorage.setItem('lang', {json.dumps(lang)});"
             f"localStorage.setItem('theme-mode', {json.dumps(theme)});")
-        page = context.new_page()
-        pageerrors = []
-        page.on("pageerror", lambda error: pageerrors.append(str(error)))
-        exercise(page, "my/address-books", len(CONTACTS), False, revision,
-                 translate, suffix + "-contacts", output, report)
+        cases = [
+            ("my/address-books", "MyContacts", len(CONTACTS), False, CONTACTS[0]["id"], "contacts"),
+        ]
         # One representative per other toolbar shape, at all three standard
         # widths and narrow widths, plus each locale and theme in the matrix.
         if (lang, theme) in (("en", "light"), ("ru", "dark"), ("zh-CN", "light")) or width < 1280:
-            exercise(page, "admin/devices", 3, False, revision,
-                     translate, suffix + "-devices", output, report)
-            exercise(page, "my/address-book-collections", 3, True, revision,
-                     translate, suffix + "-collections", output, report)
-            exercise(page, "admin/users", len(USERS), True, revision,
-                     translate, suffix + "-users", output, report)
-        require(not pageerrors, f"{revision} {suffix}: {pageerrors}")
+            cases.extend([
+                ("admin/devices", "AllDevices", 3, False, peer_fixture()["list"][0]["id"], "devices"),
+                ("my/address-book-collections", "MyCollections", 3, True, COLLECTIONS[0]["name"], "collections"),
+                ("admin/users", "Users", len(USERS), True, USERS[0]["username"], "users"),
+            ])
+        for route, title, count, protected, fixture_text, name in cases:
+            page = context.new_page()
+            pageerrors = []
+            page.on("pageerror", lambda error: pageerrors.append(str(error)))
+            try:
+                exercise(page, route, title, count, protected, fixture_text, revision,
+                         translate, suffix + "-" + name, output, report)
+                require(not pageerrors, f"{revision} {suffix} {name}: {pageerrors}")
+                print(f"PASS list selection {revision} {suffix} {name}", flush=True)
+            finally:
+                page.close()
 
 
 def main():

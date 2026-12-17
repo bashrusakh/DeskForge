@@ -35,7 +35,7 @@
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
-          @selection-change="setSelection"
+          @selection-change="selectedRows = $event"
       >
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -113,7 +113,7 @@
 
   const selectedRows = ref([])
 
-  const { bulkRemove, setSelection } = useBulkRemove({
+  const { bulkRemove } = useBulkRemove({
     removeApi: apiRemove,
     getList,
     label: T('Collections'),

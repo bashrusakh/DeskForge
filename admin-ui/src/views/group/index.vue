@@ -38,7 +38,7 @@
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
-          @selection-change="setSelection"
+          @selection-change="selectedRows = $event"
       >
         <template #type="{ row }">
           <span v-if="row.type === 1">{{ T('CommonGroup') }}</span>
@@ -125,7 +125,7 @@
     }
   }
 
-  const { selectedRows, bulkRemove: bulkDel, removing, setSelection } = useBulkRemove({
+  const { selectedRows, bulkRemove: bulkDel, removing } = useBulkRemove({
     removeApi: remove,
     getList,
     label: T('Group'),

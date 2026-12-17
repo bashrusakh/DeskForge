@@ -35,7 +35,7 @@
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ]"
-          @selection-change="setSelection"
+          @selection-change="selectedRows = $event"
       >
         <template #registration="{ row }">
           <el-tag :type="row.auto_register ? 'success' : 'info'">{{ T(row.auto_register ? 'Available' : 'NotAvailable') }}</el-tag>
@@ -177,7 +177,7 @@
 
   const selectedRows = ref([])
 
-  const { bulkRemove: bulkDel, setSelection } = useBulkRemove({
+  const { bulkRemove: bulkDel } = useBulkRemove({
     removeApi: remove,
     getList,
     label: T('Oauth'),

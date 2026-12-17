@@ -38,7 +38,7 @@
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
-          @selection-change="setSelection"
+          @selection-change="selectedRows = $event"
       >
         <template #collection="{ row }">
           <span v-if="row.collection_id === 0">{{ T('MyAddressBook') }}</span>
@@ -146,7 +146,7 @@
     },
   ])
 
-  const { bulkRemove: bulkDel, setSelection } = useBulkRemove({
+  const { bulkRemove: bulkDel } = useBulkRemove({
     removeApi: apiRemove,
     getList,
     label: T('Tag'),

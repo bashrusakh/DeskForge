@@ -39,7 +39,7 @@
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
-          @selection-change="setSelection"
+          @selection-change="selectedRows = $event"
       >
         <template #owner="{ row }">
           <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
@@ -172,7 +172,7 @@
     },
   ])
 
-  const { bulkRemove: bulkDel, setSelection } = useBulkRemove({
+  const { bulkRemove: bulkDel } = useBulkRemove({
     removeApi: apiRemove,
     getList,
     label: T('Tag'),

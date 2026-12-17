@@ -51,7 +51,7 @@
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
-          @selection-change="setSelection"
+          @selection-change="selectedRows = $event"
       >
         <template #group="{ row }">
           <span v-if="row.group_id"> <el-tag>{{ listRes.groups.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
@@ -147,7 +147,7 @@
 
   const { del } = useDel()
 
-  const { selectedRows, bulkRemove, setSelection } = useBulkRemove({
+  const { selectedRows, bulkRemove } = useBulkRemove({
     removeApi: apiRemove,
     getList: () => getList(listQuery),
     label: T('User'),

@@ -49,8 +49,7 @@ export function useBulkRemove ({ removeApi, getList, label, onAfterRemove, selec
     }
   }
 
-  const setSelection = rows => { selectedRows.value = rows }
   const bulkRemove = () => confirmAndRemove(selectedRows.value)
 
-  return { selectedRows, setSelection, bulkRemove, removing }
+  return { selectedRows, bulkRemove, removing }
 }
