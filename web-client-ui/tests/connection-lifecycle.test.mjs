@@ -49,7 +49,7 @@ test('a late read from an old attempt cannot update or send into a new session',
   assert.deepEqual(fresh.sent, [])
 })
 
-test('old handshake cannot continue on the replacement socket after a pending read', async () => {
+test('stale handshake is ignored before any socket I/O', async () => {
   const { c } = setup()
   const old = socket()
   const attempt = c._attempt
@@ -105,4 +105,38 @@ test('old start completion does not close the new attempt; current failure does'
   assert.equal(c._ws, undefined)
   assert.equal(events.length, 1)
   assert.match(events[0][2], /network failure/)
+})
+
+test('relay socket is owned before open and a cancelled open cannot send or replace the active socket', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  class FakeWebSocket {
+    static CONNECTING = 0
+    static OPEN = 1
+    static CLOSED = 3
+    readyState = FakeWebSocket.CONNECTING
+    sent = []
+    close() { this.readyState = FakeWebSocket.CLOSED }
+    send(data) { this.sent.push(data) }
+  }
+  globalThis.WebSocket = FakeWebSocket
+  const { c, events } = setup()
+  const pending = c.connectRelay({ uuid: 'relay', pk: new Uint8Array() }, c._attempt)
+  const relay = c._ws
+  assert.ok(relay)
+  const raw = relay._websocket
+  assert.equal(raw.readyState, FakeWebSocket.CONNECTING)
+  c.close()
+  assert.equal(raw.readyState, FakeWebSocket.CLOSED)
+  const fresh = socket()
+  c._closed = false
+  c._ws = fresh
+  // Simulate an already queued open callback delivered after local close.
+  raw.onopen?.({})
+  // Old Websock resolves on the queued callback; #485 rejects immediately
+  // on close. The lifecycle guard must work with either implementation.
+  await pending.catch(reason => { assert.equal(reason, '') })
+  assert.equal(c._ws, fresh)
+  assert.deepEqual(raw.sent, [])
+  assert.deepEqual(fresh.sent, [])
+  assert.deepEqual(events, [])
 })

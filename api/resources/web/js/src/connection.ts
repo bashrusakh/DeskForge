@@ -95,6 +95,7 @@ export default class Connection {
     if (this._ws) this.close();
     const attempt = ++this._attempt;
     this._closed = false;
+    this._hash = undefined;
     try {
       await this._start(id, attempt);
     } catch (e: any) {
@@ -113,6 +114,7 @@ export default class Connection {
       if (this.ownsAttempt(attempt)) {
         this._ws?.close();
         this._ws = undefined;
+        this._hash = undefined;
       }
     }
   }
