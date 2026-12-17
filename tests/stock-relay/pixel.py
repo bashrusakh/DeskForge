@@ -2,7 +2,7 @@
 import io,subprocess,sys
 from PIL import Image
 image=Image.open(io.BytesIO(subprocess.check_output(["import","-window","root","png:-"]))).convert("RGB")
-target=(32,192,80) if sys.argv[1]=="green" else (160,32,208)
+target={"green":(32,192,80),"purple":(160,32,208),"blue":(32,96,208)}[sys.argv[1]]
 matches=[]
 for y in range(0,image.height,8):
     for x in range(0,image.width,8):

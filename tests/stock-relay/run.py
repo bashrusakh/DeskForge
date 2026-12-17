@@ -31,7 +31,8 @@ def relay_established():
     return all(relay_legs())
 def cleanup():
     docker("rm","-f","relay-e2e-target","relay-e2e-controller",check=False)
-def run(relay):
+def run(relay,renderer):
+    print(json.dumps({"relay":relay,"renderer":renderer,"stage":"start"}),flush=True)
     cleanup()
     with tempfile.TemporaryDirectory() as tmp,open(tmp+"/hbbs.log","w+") as hbbslog,open(tmp+"/hbbr.log","w+") as hbbrlog:
         env=dict(os.environ,RUST_LOG="debug",ALWAYS_USE_RELAY="Y")
@@ -47,7 +48,7 @@ def run(relay):
             until(lambda:"LISTEN" in sh("ss","-ltn","( sport = :21117 )").stdout,30,"HBBR listener")
             for role,ip,id_ in [("target","172.31.97.10","987654321"),("controller","172.31.97.11","987654322")]:
                 docker("run","-d","--name","relay-e2e-"+role,"--network","relay-e2e","--ip",ip,"--shm-size=256m",
-                       "-e","TEST_ROLE="+role,"-e","TEST_ID="+id_,"-e","TEST_HOST=172.31.97.1",
+                       "-e","TEST_ROLE="+role,"-e","TEST_RENDERER="+renderer,"-e","TEST_ID="+id_,"-e","TEST_HOST=172.31.97.1",
                        "-e","TEST_KEY="+key,"-e","TEST_PASSWORD="+password,"stock-rustdesk-e2e")
             until(lambda:exec_ui("relay-e2e-target", "xdotool search --onlyvisible --name \"Relay E2E target\" windowactivate --sync").returncode==0,30,"target application window")
             until(lambda:screen("relay-e2e-target","green"),45,"target X11 desktop")
@@ -67,6 +68,11 @@ def run(relay):
             docker("exec","-d","relay-e2e-controller","bash","-c",
                    'source /tmp/session.env; exec rustdesk --connect 987654321 --password "$TEST_PASSWORD" --relay')
             xy=until(lambda:screen("relay-e2e-controller","green"),90,"remote desktop pixels at controller")
+            def renderer_sessions():
+                result=exec_ui("relay-e2e-controller","find ~/.local/share/logs -type f -name '*.log' -exec grep -h -F 'use texture render:' {} +")
+                expected="true" if renderer=="texture" else "false"
+                return result.stdout.count("use texture render: "+expected)
+            first_sessions=until(renderer_sessions,10,"requested stock renderer active")
             assert relay_established(),"desktop was not relayed through HBBR"
             x,y,_=xy.split()
             p=exec_ui("relay-e2e-controller",f"xdotool mousemove {x} {y} click 1 key a")
@@ -117,13 +123,27 @@ def run(relay):
             assert result.returncode==0,result.stdout
             until(lambda:exec_ui("relay-e2e-controller","xdotool getactivewindow").stdout.strip()==str(int(window,16)),10,"reopened remote window active")
             assert screen("relay-e2e-target","purple"),"controlled desktop no longer purple"
-            xy=until(lambda:screen("relay-e2e-controller","purple") if relay_established() else None,90,"reconnected desktop")
+            until(lambda:renderer_sessions()>first_sessions,15,"new session using requested renderer")
+            try:
+                xy=until(lambda:screen("relay-e2e-controller","purple") if relay_established() else None,90,"reconnected desktop")
+            except RuntimeError:
+                # A fresh local target update is a diagnostic only; it cannot
+                # turn a failed original reconnect-image assertion into PASS.
+                try:
+                    local=exec_ui("relay-e2e-target",'xdotool search --onlyvisible --name "Relay E2E target" windowactivate --sync key c')
+                    assert local.returncode==0,local.stdout
+                    until(lambda:screen("relay-e2e-target","blue"),10,"fresh local target image")
+                    until(lambda:screen("relay-e2e-controller","blue") if relay_established() else None,15,"fresh remote image")
+                    print(json.dumps({"renderer":renderer,"relay":relay,"diagnostic":"new target pixels received despite failed initial reconnect image"}))
+                except Exception as diagnostic:
+                    print(json.dumps({"renderer":renderer,"relay":relay,"diagnostic":"new target pixels not confirmed","error":repr(diagnostic)}))
+                raise
             x,y,_=xy.split()
             assert exec_ui("relay-e2e-controller",f"xdotool mousemove {x} {y} click 1 key b").returncode==0
             until(lambda:docker("exec","relay-e2e-target","cat","/tmp/remote-input-received",check=False).stdout=="b",20,"input after reconnect")
             until(lambda:screen("relay-e2e-controller","green"),30,"fresh desktop pixels after reconnect")
             assert relay_established()
-            print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"desktop":"pass","remote_keyboard":"pass","updated_pixels":"pass","relay_tcp_both_legs":"pass","close_reason":"pass","reconnect_and_new_input":"pass"}))
+            print(json.dumps({"stock_client":os.environ["VERSION"],"relay":relay,"renderer":renderer,"desktop":"pass","remote_keyboard":"pass","updated_pixels":"pass","relay_tcp_both_legs":"pass","close_reason":"pass","reconnect_and_new_input":"pass"}))
         finally:
             print("screen diagnostics",SCREEN_ERRORS)
             print("controller windows:",exec_ui("relay-e2e-controller","wmctrl -lG; xdotool getactivewindow getwindowname").stdout)
@@ -146,14 +166,17 @@ def run(relay):
 docker("network","create","--internal","--subnet","172.31.97.0/24","--gateway","172.31.97.1","relay-e2e")
 try:
     failures=[]
-    # Repeat in opposite order to separate order/runner effects.
-    for relay in ("/tmp/hbbr-head","/tmp/hbbr-base","/tmp/hbbr-base","/tmp/hbbr-head"):
-        try:
-            run(relay)
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            failures.append((relay,repr(e)))
+    # Same official binary, protocol and acceptance checks, two supported
+    # local renderer settings. Keep failures visible for either setting.
+    for renderer in ("software","texture"):
+        order=("/tmp/hbbr-base","/tmp/hbbr-head") if renderer=="software" else ("/tmp/hbbr-head","/tmp/hbbr-base")
+        for relay in order:
+            try:
+                run(relay,renderer)
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                failures.append((renderer,relay,repr(e)))
     print(json.dumps({"failures":failures}))
     assert not failures,failures
 finally:

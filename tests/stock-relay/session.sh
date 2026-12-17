@@ -22,6 +22,12 @@ verification-method = 'use-permanent-password'
 allow-hide-cm = 'Y'
 enable-keyboard = 'Y'
 EOF
+if [ "$TEST_ROLE" = controller ] && [ "$TEST_RENDERER" = software ]; then
+  cat > ~/.config/rustdesk/RustDesk_local.toml <<EOF
+[options]
+use-texture-render = 'N'
+EOF
+fi
 exec dbus-run-session -- bash -c '
 set -eu
 printf "export DBUS_SESSION_BUS_ADDRESS=%q DISPLAY=%q XDG_RUNTIME_DIR=%q XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1\n" "$DBUS_SESSION_BUS_ADDRESS" "$DISPLAY" "$XDG_RUNTIME_DIR" > /tmp/session.env
