@@ -2853,6 +2853,66 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+
+    #[tokio::test]
+    async fn tcp_signaling_sink_lifetime_tracks_webrtc_route() {
+        let path = temp_db_path("webrtc-tcp-sink-lifetime");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", "{\"ip\":\"203.0.113.20\"}")
+            .await
+            .unwrap();
+        let peer = server.pm.get_or("123456789").await.unwrap();
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        {
+            let mut peer = peer.write().await;
+            peer.socket_addr = peer_addr;
+            peer.last_reg_time = Instant::now();
+        }
+
+        let (webrtc_addr, _webrtc_receiver, _webrtc_read) = tcp_sink_pair(&server).await;
+        let mut webrtc_sink = server.tcp_punch.lock().await.get(&webrtc_addr).cloned();
+        let mut offer = RendezvousMessage::new();
+        offer.set_punch_hole_request(PunchHoleRequest {
+            id: "123456789".to_owned(),
+            webrtc_sdp_offer: test_webrtc_offer_endpoint(TEST_WEBRTC_OFFER_FINGERPRINT),
+            ..Default::default()
+        });
+        assert!(server
+            .handle_tcp(&offer.write_to_bytes().unwrap(), &mut webrtc_sink, webrtc_addr, "", true)
+            .await);
+        assert!(webrtc_sink.is_some(), "a live WebRTC offer needs its TCP sink");
+
+        let mut relay = RendezvousMessage::new();
+        relay.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            ..Default::default()
+        });
+        assert!(server
+            .handle_tcp(&relay.write_to_bytes().unwrap(), &mut webrtc_sink, webrtc_addr, "", true)
+            .await);
+        assert!(webrtc_sink.is_some(), "RequestRelay must retain an active WebRTC signaling sink");
+
+        let (legacy_addr, _legacy_receiver, _legacy_read) = tcp_sink_pair(&server).await;
+        let mut legacy_sink = server.tcp_punch.lock().await.get(&legacy_addr).cloned();
+        let mut legacy = RendezvousMessage::new();
+        legacy.set_punch_hole_request(PunchHoleRequest {
+            id: "123456789".to_owned(),
+            ..Default::default()
+        });
+        assert!(server
+            .handle_tcp(&legacy.write_to_bytes().unwrap(), &mut legacy_sink, legacy_addr, "", true)
+            .await);
+        assert!(legacy_sink.is_none(), "legacy one-shot requests must release the local sink");
+        assert_eq!(server.webrtc_routes.lock().await.len(), 1);
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
     #[tokio::test]
     async fn webrtc_ice_candidates_are_bound_to_the_offer_and_both_participants() {
         let path = temp_db_path("webrtc-ice-routing");
