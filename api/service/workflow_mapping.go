@@ -1965,14 +1965,12 @@ func (e *ProductionCapabilityUnavailableError) Error() string {
 // RequireProductionBuildCapability is the single backend capability gate for
 // production build execution and completion. Windows x64 and Linux x64 are
 // enabled after live GitHub Actions evidence (runs 34932397075 / 35031534442).
-// Android remains a valid enum value for typed settings/preset data, but
-// cannot enter this provider path until it is validated and explicitly
-// re-enabled.
+// Android is enabled in this gate alongside Windows and Linux.
 func RequireProductionBuildCapability(platform string) error {
 	if err := ValidateCustomPlatform(platform); err != nil {
 		return err
 	}
-	if platform != string(PlatformWindows) && platform != string(PlatformLinux) {
+	if platform != string(PlatformWindows) && platform != string(PlatformLinux) && platform != string(PlatformAndroid) {
 		return &ProductionCapabilityUnavailableError{
 			Platform:   platform,
 			Capability: "production build execution and completion",

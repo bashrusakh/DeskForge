@@ -71,7 +71,7 @@ client version changes.
   [Existing asset releases](https://github.com/bashrusakh/rustdesk/releases) show the
   expected layout. Copy only trusted, version-matched assets into your own repository.
   Releases are repository-specific: copying a Git tag alone does not copy its assets.
-- Validate a Windows and Linux build through DeskForge and test their outputs before
+- Validate Windows, Linux and Android builds through DeskForge and test their outputs before
   distributing them.
 
 ### Import existing refs and assets

@@ -1541,24 +1541,14 @@ func TestGithubBuildConfigGetNormalizesKnownLegacyBranchAtConfigBoundary(t *test
 	}
 }
 
-func TestRequireProductionBuildCapabilityEnablesWindowsAndLinuxOnly(t *testing.T) {
-	for _, platform := range []string{string(PlatformWindows), string(PlatformLinux)} {
+func TestRequireProductionBuildCapabilityEnablesWindowsLinuxAndAndroid(t *testing.T) {
+	for _, platform := range []string{string(PlatformWindows), string(PlatformLinux), string(PlatformAndroid)} {
 		t.Run(platform, func(t *testing.T) {
 			if err := RequireProductionBuildCapability(platform); err != nil {
 				t.Fatalf("RequireProductionBuildCapability(%q) = %v, want available", platform, err)
 			}
 		})
 	}
-	t.Run(string(PlatformAndroid), func(t *testing.T) {
-		err := RequireProductionBuildCapability(string(PlatformAndroid))
-		var unavailable *ProductionCapabilityUnavailableError
-		if !errors.As(err, &unavailable) {
-			t.Fatalf("RequireProductionBuildCapability(%q) = %T %v, want explicit capability-unavailable error", string(PlatformAndroid), err, err)
-		}
-		if unavailable.Platform != string(PlatformAndroid) || unavailable.Capability == "" {
-			t.Fatalf("capability error = %#v, want platform and capability", unavailable)
-		}
-	})
 	for _, platform := range []string{"macos", "plan9", ""} {
 		t.Run("invalid-"+platform, func(t *testing.T) {
 			if err := RequireProductionBuildCapability(platform); err == nil {
@@ -1601,7 +1591,7 @@ func TestRequireDispatchPublicKeyRejectsMalformedMaterial(t *testing.T) {
 	}
 }
 
-func TestPrepareBuildRejectsUnvalidatedAndroidBeforeProviderOrBuildRow(t *testing.T) {
+func TestPrepareBuildAdmitsAndroidPastCapabilityGate(t *testing.T) {
 	db, sqlDB := newGithubConfigTestDB(t)
 	previousDB := DB
 	DB = db
@@ -1610,21 +1600,31 @@ func TestPrepareBuildRejectsUnvalidatedAndroidBeforeProviderOrBuildRow(t *testin
 		_ = sqlDB.Close()
 	})
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		t.Fatalf("unexpected provider request for unavailable platform: %s %s", req.Method, req.URL.Path)
+		t.Fatalf("unexpected provider request before provider configuration validation: %s %s", req.Method, req.URL.Path)
 		return nil, nil
 	}))
 
+	// Android passes the capability gate and proceeds to the provider
+	// configuration stage, where the empty test configuration is rejected
+	// before any provider request or build row.
 	_, err := (&GithubBuildConfigService{}).PrepareBuild(context.Background(), string(PlatformAndroid), "1.2.3")
+	if err == nil {
+		t.Fatal("PrepareBuild() error = nil, want provider configuration rejection for the empty test configuration")
+	}
 	var unavailable *ProductionCapabilityUnavailableError
-	if !errors.As(err, &unavailable) {
-		t.Fatalf("PrepareBuild() error = %T %v, want explicit capability-unavailable error", err, err)
+	if errors.As(err, &unavailable) {
+		t.Fatalf("PrepareBuild() error = %T %v, want provider-stage rejection, not capability-unavailable", err, err)
+	}
+	var providerErr *GithubProviderConfigurationError
+	if !errors.As(err, &providerErr) {
+		t.Fatalf("PrepareBuild() error = %T %v, want typed provider configuration error", err, err)
 	}
 	var count int64
 	if err := db.Model(&model.CustomBuild{}).Count(&count).Error; err != nil {
 		t.Fatalf("count builds: %v", err)
 	}
 	if count != 0 {
-		t.Fatalf("unavailable platform left %d build row(s)", count)
+		t.Fatalf("android prepare left %d build row(s)", count)
 	}
 }
 

@@ -720,7 +720,6 @@ test('a non-password approve mode without hide_cm still submits and the wipe cle
 test('unknown or non-displayable server fields are ignored', async () => {
   const ctx = fixture('windows')
   const applied = await ctx.api.applyServerFieldErrors([
-    { field: 'android_app_id', code: 'invalid_format' },
     { field: '__internal', code: 'required' },
   ])
   assert.equal(applied, false)
@@ -923,6 +922,7 @@ test('required policy matches the server contract per platform', () => {
     assert.ok(ctx.api.isRequiredField('version'), `${platform} version required`)
     assert.ok(ctx.api.isRequiredField('app_name'), `${platform} app_name required`)
     assert.ok(ctx.api.isRequiredField('key'), `${platform} key required`)
+    assert.equal(ctx.api.isRequiredField('android_app_id'), platform === 'android')
   }
   // Windows-only endpoint fields.
   const windows = fixture('windows')
@@ -1658,4 +1658,14 @@ test('preset deletion prevents concurrent selection or save and releases the loc
   assert.equal(ctx.api.selectedPresetId.value, null)
   assert.equal(ctx.api.presetChoice.value, null)
   assert.equal(ctx.api.switchingPreset.value, false)
+})
+
+test('Android application ID uses required rules and server-owned format errors', async () => {
+  const ctx = fixture('android')
+  assert.ok(ctx.api.rules.value.android_app_id.some(rule => rule.required))
+  assert.equal(ctx.api.rules.value.android_app_id.some(rule => rule.validator), false)
+  assert.equal(await ctx.api.applyServerFieldErrors([{ field: 'android_app_id', code: 'invalid_format' }]), true)
+  assert.equal(ctx.api.serverFieldError('android_app_id'), 'CustomClientFieldInvalidFormat')
+  ctx.form.platform = 'linux'
+  assert.equal(ctx.api.isRequiredField('android_app_id'), false)
 })

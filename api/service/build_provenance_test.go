@@ -97,7 +97,7 @@ func TestCompletedBuildProvenanceRequiresDoneAndPublicationMarker(t *testing.T) 
 	}
 }
 
-func TestValidateCompletedPublishedOutputKeepsAndroidCapabilityGated(t *testing.T) {
+func TestValidateCompletedPublishedOutputDoesNotCapabilityGateAndroid(t *testing.T) {
 	provenance := testBuildProvenance(202, "owner/repo", "workflow.yml", "refs/heads/ref", "artifact")
 	provenance.GithubArtifactID = 42
 	buildForPlatform := func(platform string) *model.CustomBuild {
@@ -132,11 +132,8 @@ func TestValidateCompletedPublishedOutputKeepsAndroidCapabilityGated(t *testing.
 		build := buildForPlatform(string(PlatformAndroid))
 		_, _, err := ValidateCompletedPublishedOutput(build)
 		var unavailable *ProductionCapabilityUnavailableError
-		if !errors.As(err, &unavailable) {
-			t.Fatalf("ValidateCompletedPublishedOutput() error = %T %v, want capability-unavailable error", err, err)
-		}
-		if unavailable.Platform != string(PlatformAndroid) {
-			t.Fatalf("capability error platform = %q, want %q", unavailable.Platform, string(PlatformAndroid))
+		if errors.As(err, &unavailable) {
+			t.Fatalf("ValidateCompletedPublishedOutput() rejected Android as capability-unavailable: %v", err)
 		}
 	})
 }

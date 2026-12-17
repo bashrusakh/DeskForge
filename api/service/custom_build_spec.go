@@ -1072,7 +1072,7 @@ func validateBuildSpec(spec BuildSpec) error {
 		}
 		if spec.Platform == PlatformAndroid && !spec.allowMissingAndroidAppID {
 			if spec.AndroidAppID == "" {
-				return fmt.Errorf("android_app_id is required for Android builds")
+				return NewFieldError("android_app_id", FieldCodeRequired, fmt.Errorf("android_app_id is required for Android builds"))
 			}
 			if err := ValidateAndroidAppID(spec.AndroidAppID); err != nil {
 				return err
@@ -1508,7 +1508,7 @@ func ValidateAndroidAppID(value string) error {
 		return err
 	}
 	if len(value) == 0 || len(value) > 255 || !androidAppIDPattern.MatchString(value) {
-		return fmt.Errorf("android_app_id must be a lowercase Java package identifier")
+		return NewFieldError("android_app_id", FieldCodeInvalidFormat, fmt.Errorf("android_app_id must be a lowercase Java package identifier"))
 	}
 	return nil
 }

@@ -191,8 +191,11 @@
   "PlatformLinux": {
     "One": "Linux x64"
   },
-  "PlatformAndroidUnavailable": {
-    "One": "Android arm64 — experimental / unavailable (PR11)"
+  "CustomClientAndroidAppIdRequired": {
+    "One": "Android application ID is required"
+  },
+  "PlatformAndroid": {
+    "One": "Android arm64"
   },
   "ProductionPlatformUnavailable": {
     "One": "This platform is experimental and unavailable for production builds until PR11 evidence is complete."

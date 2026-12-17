@@ -8,15 +8,15 @@ result to your server.
 | --- | --- |
 | Windows x64 | Enabled |
 | Linux x64 | Enabled |
-| Android | Not enabled |
+| Android arm64 | Enabled (requires a persistent signing key in the client workflow) |
 
 ## 1. Prepare GitHub (once)
 
 Use a fork of [the DeskForge-compatible RustDesk client](https://github.com/bashrusakh/rustdesk),
 not an unmodified upstream RustDesk repository. Enable Actions in your fork.
 
-The fork needs compatible build workflows (`rustqs-windows.yml`, `rustqs-linux.yml`
-and their reusable workflows) under `.github/workflows/`, a protected signed workflow
+The fork needs compatible build workflows (`rustqs-windows.yml`, `rustqs-linux.yml`,
+`rustqs-android.yml` and their reusable workflows) under `.github/workflows/`, a protected signed workflow
 tag, and a client source tag with a matching `offline-assets-<version>` release.
 If these refs or release assets are missing, prepare them as described in
 [Maintaining the build repository](#maintaining-the-build-repository).
@@ -53,7 +53,7 @@ use **Test connection** for a read-only check.
 
 Open **Custom Client**, then:
 
-1. Select Windows x64 or Linux x64 and a version from the available list.
+1. Select Windows x64, Linux x64 or Android arm64 and a version from the available list. For Android, enter the application ID and configure a persistent release signing key in the client fork before building.
 2. Enter the application name, ID server, relay server, API URL and server public key.
    Use addresses that your clients can actually reach, not container-local addresses.
 3. Set branding, connection options and permissions as needed. Save a preset if

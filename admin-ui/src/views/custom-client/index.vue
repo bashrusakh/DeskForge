@@ -36,7 +36,7 @@
             <el-form-item :label="T('Platform')" prop="platform" :error="serverFieldError('platform') || undefined">
               <!--
                 Windows x64 and Linux x64 are validated end-to-end (GitHub Actions run
-                evidence). Android remains unavailable pending validation. 32-bit Windows
+                evidence). Android arm64 is enabled for production builds. 32-bit Windows
                 and macOS are not supported.
               -->
               <el-tooltip :content="requiredMessage('platform')" :disabled="!isFieldInvalid('platform')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
@@ -52,7 +52,7 @@
                 >
                   <el-option :label="T('PlatformWindows')" value="windows" />
                   <el-option :label="T('PlatformLinux')" value="linux" />
-                  <el-option :label="T('PlatformAndroidUnavailable')" value="android" disabled />
+                  <el-option :label="T('PlatformAndroid')" value="android" />
                 </el-select>
               </el-tooltip>
               <template #error="{ error }">
@@ -609,13 +609,25 @@
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item>
+            <el-form-item prop="android_app_id" :error="serverFieldError('android_app_id') || undefined">
               <template #label>
                 <el-tooltip :content="T('BuilderAndroidAppIdHint')" placement="top">
                   <span>{{ T('AndroidAppId') }}</span>
                 </el-tooltip>
               </template>
-              <el-input v-model="form.android_app_id" placeholder="com.carriez.flutter_hbb" />
+              <el-input
+                v-model="form.android_app_id"
+                placeholder="com.carriez.flutter_hbb"
+                :id="fieldInputId('android_app_id')"
+                :aria-required="isRequiredField('android_app_id')"
+                :aria-invalid="isFieldInvalid('android_app_id')"
+                :aria-describedby="isFieldInvalid('android_app_id') ? fieldErrorId('android_app_id') : undefined"
+                :validate-event="false"
+                @input="clearFieldError('android_app_id')"
+              />
+              <template #error="{ error }">
+                <span :id="fieldErrorId('android_app_id')" aria-live="polite">{{ error }}</span>
+              </template>
             </el-form-item>
           </el-col>
         </el-row>
@@ -826,7 +838,7 @@ export default defineComponent({
     })
     const presetPasswordClearIntent = ref(false)
 
-    const requiredFieldNames = ['platform', 'version', 'app_name', 'server_ip', 'key', 'api_server', 'relay_server', 'permanent_password']
+    const requiredFieldNames = ['platform', 'version', 'app_name', 'server_ip', 'key', 'api_server', 'relay_server', 'permanent_password', 'android_app_id']
     const requiredMessageKeys = {
       platform: 'CustomClientPlatformRequired',
       version: 'CustomClientVersionRequired',
@@ -836,6 +848,7 @@ export default defineComponent({
       api_server: 'CustomClientApiServerRequired',
       relay_server: 'CustomClientRelayServerRequired',
       permanent_password: 'CustomClientPermanentPasswordRequired',
+      android_app_id: 'CustomClientAndroidAppIdRequired',
     }
     const invalidFields = ref({})
     // Per-field validation messages owned by the server. Populated only from the
@@ -858,6 +871,7 @@ export default defineComponent({
           fields.add(field)
         }
       }
+      if (form.platform === 'android') fields.add('android_app_id')
       if (form.hide_cm) fields.add('permanent_password')
       return fields
     })
@@ -1407,9 +1421,9 @@ export default defineComponent({
     //   - submitBuild и StartBuild были заблокированы для ВСЕХ не-ready состояний.
     const versionsState = ref('loading')
     const versionsReady = computed(() => versionsState.value === 'ready')
-    // Android remains a valid persisted enum value for legacy presets, but the
-    // backend production capability gate keeps it unavailable until validated.
-    const productionPlatformReady = computed(() => form.platform === 'windows' || form.platform === 'linux')
+    // Android is a valid persisted enum value (including legacy presets) and is
+    // enabled for production builds alongside Windows and Linux.
+    const productionPlatformReady = computed(() => form.platform === 'windows' || form.platform === 'linux' || form.platform === 'android')
     const page = ref(1)
     const pageSize = ref(10)
     const buildSortOrder = ref('desc')

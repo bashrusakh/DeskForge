@@ -406,17 +406,25 @@ func TestPublishDownloadedArtifactRejectsUnprovenExistingOutputAndPreservesSibli
 	_ = root
 }
 
-func TestPublishDownloadedArtifactCapabilityGateRejectsAndroidOnly(t *testing.T) {
+func TestPublishDownloadedArtifactCapabilityGateAdmitsAndroidAndLinux(t *testing.T) {
 	t.Run("android", func(t *testing.T) {
 		root := withTestOutputRoot(t)
-		build := &model.CustomBuild{IdModel: model.IdModel{Id: 100}, Platform: "android", AppName: "rustqs"}
-		archive := makeArtifactZip(t, map[string]string{"nested/binary": "binary", "custom_.txt": "settings"})
-		if _, err := publishDownloadedArtifact(build, archive); err == nil || !strings.Contains(err.Error(), "production capability") {
-			t.Fatalf("publishDownloadedArtifact() error = %v, want explicit capability-unavailable error", err)
+		build := activeWindowsBuild(100)
+		build.Platform = "android"
+		missing := makeArtifactZip(t, map[string]string{"rustqs.apk": "apk"})
+		if _, err := publishDownloadedArtifact(build, missing); err == nil {
+			t.Fatal("active Android artifact without manifest was accepted")
+		}
+		manifest := singleOutputProducerManifestBytes(t, build, "rustqs.apk", "apk")
+		archive := makeArtifactZip(t, map[string]string{"rustqs.apk": "apk", "manifest.txt": manifest})
+		if _, err := publishDownloadedArtifact(build, archive); err != nil {
+			t.Fatalf("publishDownloadedArtifact() android error = %v, want published output", err)
 		}
 		outDir := filepath.Join(root, "output", "100")
-		if _, err := os.Stat(outDir); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("unvalidated platform output stat = %v, want absent", err)
+		for _, name := range []string{"rustqs.apk"} {
+			if _, err := os.Stat(filepath.Join(outDir, name)); err != nil {
+				t.Fatalf("published android output %s stat = %v", name, err)
+			}
 		}
 	})
 	t.Run("linux", func(t *testing.T) {
@@ -1617,18 +1625,23 @@ func mustWindowsProducerArtifactZip(t *testing.T, contents string) []byte {
 
 func producerManifestBytes(t *testing.T, contents string) string {
 	t.Helper()
+	return singleOutputProducerManifestBytes(t, activeWindowsBuild(0), "rustqs.exe", contents)
+}
+
+func singleOutputProducerManifestBytes(t *testing.T, build *model.CustomBuild, filename, contents string) string {
+	t.Helper()
 	digest := sha256.Sum256([]byte(contents))
 	manifest := service.ProducerManifest{
 		Schema:               service.ProducerManifestSchema,
 		ManifestSchema:       service.ProducerManifestSchema,
 		SchemaVersion:        service.ProducerManifestVersion,
-		Platform:             "windows",
-		AppName:              "rustqs",
-		OutputFilenames:      []string{"rustqs.exe"},
-		SourceSHA:            strings.Repeat("a", 40),
-		WorkflowSHA:          strings.Repeat("a", 40),
-		WorkflowRef:          "rustqs/workflows",
-		Version:              "1.2.3",
+		Platform:             build.Platform,
+		AppName:              build.AppName,
+		OutputFilenames:      []string{filename},
+		SourceSHA:            build.BuildRef,
+		WorkflowSHA:          build.GithubRef,
+		WorkflowRef:          build.WorkflowSelector,
+		Version:              build.Version,
 		SourceTreeSHA:        strings.Repeat("c", 40),
 		Submodules:           []service.ProducerManifestSubmodule{},
 		DigestScope:          service.ProducerManifestDigestScope,
@@ -1636,7 +1649,7 @@ func producerManifestBytes(t *testing.T, contents string) string {
 		VerificationResult:   service.ProducerManifestVerificationResult,
 		PublicationTimestamp: 1700000000,
 		HandoffContract:      service.ProducerManifestHandoffContract,
-		Files:                []service.ProducerManifestFile{{Name: "rustqs.exe", Size: int64(len(contents)), SHA256: hex.EncodeToString(digest[:])}},
+		Files:                []service.ProducerManifestFile{{Name: filename, Size: int64(len(contents)), SHA256: hex.EncodeToString(digest[:])}},
 	}
 	manifestBytes, err := json.Marshal(manifest)
 	if err != nil {
