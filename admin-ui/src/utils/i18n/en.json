@@ -1592,8 +1592,10 @@
     "One": "Device password hash"
   },
   "AddressBookHashHelp": {
-    "One": "Optional precomputed device credential; not a plaintext password. Leave blank when editing to keep the stored value."
+    "One": "Optional precomputed device credential; not a plaintext password. Leave blank to keep it for the same device, owner and book."
   },
+  "AddressBookSharedPasswordHelp": { "One": "Optional device password. Leave blank to keep it for the same device, owner and book." },
+  "AddressBookCredentialScopeChanged": { "One": "Changing the device, owner or book clears saved credentials unless you enter a replacement." },
   "RevokeSession": {
     "One": "Revoke session"
   },

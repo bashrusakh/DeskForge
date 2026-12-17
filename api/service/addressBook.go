@@ -148,7 +148,7 @@ func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]i
 			return gorm.ErrInvalidData
 		}
 	}
-	if err := DB.Model(u).Updates(updates).Error; err != nil {
+	if err := DB.Model(u).Where("id = ? AND user_id = ? AND collection_id = ?", u.Id, u.UserId, u.CollectionId).Updates(updates).Error; err != nil {
 		return errors.New("failed to update address book entry")
 	}
 	return nil
@@ -156,6 +156,18 @@ func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]i
 
 // UpdateAll
 func (s *AddressBookService) UpdateAll(u *model.AddressBook) error {
+	return s.updateAll(u, 0)
+}
+
+// UpdateOwned preserves the owner check at the locked write boundary.
+func (s *AddressBookService) UpdateOwned(u *model.AddressBook, owner uint) error {
+	if owner == 0 || u == nil || u.UserId != owner {
+		return gorm.ErrInvalidData
+	}
+	return s.updateAll(u, owner)
+}
+
+func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 	if u == nil || u.RowId == 0 {
 		return gorm.ErrInvalidData
 	}
@@ -163,23 +175,31 @@ func (s *AddressBookService) UpdateAll(u *model.AddressBook) error {
 	if err != nil {
 		return err
 	}
-	var existing model.AddressBook
-	if err := DB.Select("row_id").First(&existing, "row_id = ?", u.RowId).Error; err != nil {
-		return errors.New("failed to find address book entry")
-	}
-	// Redacted administrative forms leave empty credentials unchanged.
-	// Omit the columns instead of reading and rewriting stale secrets.
-	omit := []string{"created_at"}
-	if u.Password == "" {
-		omit = append(omit, "password")
-	}
-	if u.Hash == "" {
-		omit = append(omit, "hash")
-	}
-	if err := DB.Model(stored).Select("*").Omit(omit...).Updates(stored).Error; err != nil {
-		return errors.New("failed to update address book entry")
-	}
-	return nil
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var existing model.AddressBook
+		query := tx.Select("row_id", "id", "user_id", "collection_id").Clauses(clause.Locking{Strength: "UPDATE"})
+		if owner != 0 {
+			query = query.Where("user_id = ?", owner)
+		}
+		if err := query.First(&existing, "row_id = ?", u.RowId).Error; err != nil {
+			return errors.New("failed to find address book entry")
+		}
+		// Blank fields preserve credentials only within the original identity.
+		// Moving a contact or changing its device ID must not transfer a secret.
+		omit := []string{"created_at"}
+		if existing.Id == u.Id && existing.UserId == u.UserId && existing.CollectionId == u.CollectionId {
+			if u.Password == "" {
+				omit = append(omit, "password")
+			}
+			if u.Hash == "" {
+				omit = append(omit, "hash")
+			}
+		}
+		if err := tx.Model(stored).Select("*").Omit(omit...).Updates(stored).Error; err != nil {
+			return errors.New("failed to update address book entry")
+		}
+		return nil
+	})
 }
 
 // ShareByWebClient

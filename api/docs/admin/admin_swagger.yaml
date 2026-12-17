@@ -459,6 +459,13 @@ definitions:
     type: object
   admin.ShareByWebClientForm:
     properties:
+      credential_format:
+        default: hash
+        description: hash (legacy base64) or password (exact device password)
+        enum:
+        - hash
+        - password
+        type: string
       expire:
         type: integer
       id:
