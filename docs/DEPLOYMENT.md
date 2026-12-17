@@ -77,17 +77,19 @@ The installer creates directories with mode 770, Compose with 640, and
 
 ### Logging
 
-The Go API writes its text logs (`time="[2006-01-02 15:04:05]" level=... msg=...`,
-plus structured attributes and, when `report-caller` is enabled, the source
-location) to stdout and, when a log path is configured, also to that file. The
+The Go API writes standard slog text records with a timestamp including
+microseconds and UTC offset, level, message, `component=api`, and structured
+attributes. When `report-caller` is enabled, the source is the filename and line
+number. Logs go to stdout and, when a log path is configured, also to that file. The
 shipped Compose files set `RUSTDESK_API_LOGGER_PATH=/app/data/log/api.log`, so
 the file appears on the host as `./data/api/log/api.log` through the
 `./data/api:/app/data` volume. With no configured path the API logs to stdout
 only.
 
-The startup 2FA security banner is a single log record: its line breaks are
-escaped as `\n` in the text output, so the record metadata stays outside the
-banner and the whole warning is one log entry.
+The startup 2FA policy warning uses separate, single-line WARN records for the
+policy status, its impact, and the required action. HBBS/HBBR retain their
+native log format; the timestamps include microseconds and UTC offset in both
+the API and native logs.
 
 The file writer rotates at 10 MB, keeps at most 10 gzip-compressed backups, and
 does not delete backups by age. Docker additionally caps the container's stdout
