@@ -88,7 +88,7 @@ fn control_websocket_config(max_message: usize) -> tungstenite::protocol::WebSoc
 // The wire-level ICE session key is the offerer's DTLS fingerprint. Parse the
 // same upstream webrtc:// JSON envelope used by RustDesk, then read the
 // session-level fingerprint or the application m-line fingerprint.
-fn web_rtc_offer_session_key(endpoint: &str) -> Option<String> {
+fn webrtc_offer_session_key(endpoint: &str) -> Option<String> {
     const PREFIX: &str = "webrtc://";
     if endpoint.len() > MAX_WEBRTC_ENDPOINT_BYTES {
         return None;
@@ -727,9 +727,9 @@ impl RendezvousServer {
                 Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
                     let addr_b = AddrMangle::decode(&rr.socket_addr);
                     rr.socket_addr = Default::default();
-                    let id = rr.id();
+                    let id = rr.id().to_owned();
                     if !id.is_empty() {
-                        match self.get_pk(&rr.version, id.to_owned()).await {
+                        match self.get_pk(&rr.version, id.clone()).await {
                             Ok(pk) => rr.set_pk(pk),
                             Err(err) => {
                                 // Answer the initiator instead of closing the
@@ -745,7 +745,8 @@ impl RendezvousServer {
                     }
                     let mut keep_webrtc_signaling = false;
                     if !rr.webrtc_sdp_answer.is_empty() {
-                        keep_webrtc_signaling = (ws || Self::sink_is_encrypted(sink).await)
+                        keep_webrtc_signaling = rr.refuse_reason.is_empty()
+                            && (ws || Self::sink_is_encrypted(sink).await)
                             && self
                                 .note_webrtc_answer(&id, addr_b, addr.ip())
                                 .await;
@@ -890,21 +891,16 @@ impl RendezvousServer {
         initiator_addr: SocketAddr,
         peer_addr: SocketAddr,
     ) -> bool {
+        self.cleanup_expired_webrtc_routes().await;
         let now = Instant::now();
         let initiator_addr = try_into_v4(initiator_addr);
         let peer_addr = try_into_v4(peer_addr);
         let mut routes = self.webrtc_routes.lock().await;
-        routes.retain(|_, route| route.expires_at > now);
 
-        if let Some(route) = routes.get_mut(session_key) {
-            if route.peer_id == peer_id
+        if let Some(route) = routes.get(session_key) {
+            return route.peer_id == peer_id
                 && route.initiator_addr == initiator_addr
-                && route.peer_addr == peer_addr
-            {
-                route.expires_at = now + WEBRTC_ROUTE_TTL;
-                return true;
-            }
-            return false;
+                && route.peer_addr == peer_addr;
         }
 
         // PunchHoleSent and RelayResponse carry no session key. Keep one
@@ -1401,12 +1397,7 @@ impl RendezvousServer {
         // punch hole sent from B, tell A that B is ready to be connected
         let addr_a = AddrMangle::decode(&phs.socket_addr);
         let peer_id = phs.id.clone();
-        let mut webrtc_sdp_answer = phs.webrtc_sdp_answer.clone();
-        if !webrtc_sdp_answer.is_empty()
-            && !self.note_webrtc_answer(&peer_id, addr_a, addr.ip()).await
-        {
-            webrtc_sdp_answer.clear();
-        }
+        let webrtc_sdp_answer = phs.webrtc_sdp_answer.clone();
         log::debug!(
             "{} punch hole response to {:?} from {:?}",
             if socket.is_none() { "TCP" } else { "UDP" },
@@ -1420,7 +1411,15 @@ impl RendezvousServer {
                 p.socket_addr = AddrMangle::encode(addr).into();
                 p.relay_server = phs.relay_server.clone();
                 p.pk = pk;
-                p.webrtc_sdp_answer = webrtc_sdp_answer;
+                p.webrtc_sdp_answer = if webrtc_sdp_answer.is_empty()
+                    || self
+                        .note_webrtc_answer(&peer_id, addr_a, addr.ip())
+                        .await
+                {
+                    webrtc_sdp_answer
+                } else {
+                    String::new()
+                };
                 if let Ok(t) = phs.nat_type.enum_value() {
                     p.set_nat_type(t);
                 }
@@ -1555,7 +1554,7 @@ impl RendezvousServer {
                 return Ok((msg_out, None));
             }
             if !ph.webrtc_sdp_offer.is_empty() {
-                let session_key = web_rtc_offer_session_key(&ph.webrtc_sdp_offer);
+                let session_key = webrtc_offer_session_key(&ph.webrtc_sdp_offer);
                 let registered = if let Some(session_key) = session_key {
                     self.register_webrtc_route(&session_key, &id, addr, peer_addr)
                         .await
@@ -1677,7 +1676,8 @@ impl RendezvousServer {
         msg: RendezvousMessage,
         addr: SocketAddr,
     ) -> ResultType<()> {
-        if let Some(sink) = self.tcp_punch.lock().await.remove(&try_into_v4(addr)) {
+        let sink = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
+        if let Some(sink) = sink {
             Self::send_to_shared_sink(sink, msg).await;
         }
         Ok(())
@@ -2519,6 +2519,210 @@ mod tests {
             max_message: DEFAULT_MAX_MESSAGE_KB << 10,
         };
         (server, rx)
+    }
+
+
+    fn test_webrtc_offer_endpoint(session_key: &str) -> String {
+        let payload = serde_json::json!({
+            "type": "offer",
+            "sdp": format!(
+                "v=0\r\na=fingerprint:{session_key}\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+            )
+        });
+        format!(
+            "webrtc://{}",
+            STANDARD.encode(payload.to_string().as_bytes())
+        )
+    }
+
+    #[test]
+    fn webrtc_offer_session_key_matches_the_upstream_envelope() {
+        let key = "sha-256 AA:BB:CC:DD";
+        assert_eq!(
+            webrtc_offer_session_key(&test_webrtc_offer_endpoint(key)),
+            Some(key.to_owned())
+        );
+
+        let answer = serde_json::json!({
+            "type": "answer",
+            "sdp": format!("v=0\r\na=fingerprint:{key}\r\n")
+        });
+        let answer = format!("webrtc://{}", STANDARD.encode(answer.to_string().as_bytes()));
+        assert_eq!(webrtc_offer_session_key(&answer), None);
+
+        let video_only = serde_json::json!({
+            "type": "offer",
+            "sdp": format!("v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=fingerprint:{key}\r\n")
+        });
+        let video_only = format!(
+            "webrtc://{}",
+            STANDARD.encode(video_only.to_string().as_bytes())
+        );
+        assert_eq!(webrtc_offer_session_key(&video_only), None);
+        assert_eq!(webrtc_offer_session_key("webrtc://%%%"), None);
+    }
+
+    #[tokio::test]
+    async fn webrtc_offer_is_forwarded_and_bypasses_legacy_local_address_lookup() {
+        let path = temp_db_path("webrtc-offer-forwarding");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", "{\"ip\":\"198.51.100.10\"}")
+            .await
+            .unwrap();
+        let peer = server.pm.get_or("123456789").await.unwrap();
+        let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
+        let peer_addr: SocketAddr = "198.51.100.10:21116".parse().unwrap();
+        {
+            let mut peer = peer.write().await;
+            peer.socket_addr = peer_addr;
+            peer.last_reg_time = Instant::now();
+        }
+
+        let session_key = "sha-256 AA:BB:CC:DD";
+        let offer = test_webrtc_offer_endpoint(session_key);
+        let request = PunchHoleRequest {
+            id: "123456789".to_owned(),
+            webrtc_sdp_offer: offer.clone(),
+            ..Default::default()
+        };
+        let (message, target) = server
+            .handle_punch_hole_request(initiator_addr, request, "", false)
+            .await
+            .unwrap();
+
+        assert_eq!(target, Some(peer_addr));
+        match message.union {
+            Some(rendezvous_message::Union::PunchHole(punch)) => {
+                assert_eq!(punch.webrtc_sdp_offer, offer);
+            }
+            other => panic!("expected PunchHole with SDP offer, got {other:?}"),
+        }
+        assert!(server.webrtc_routes.lock().await.contains_key(session_key));
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn webrtc_ice_candidates_are_bound_to_the_offer_and_both_participants() {
+        let path = temp_db_path("webrtc-ice-routing");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, mut rx) = test_server(db).await;
+        let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        let session_key = "sha-256 AA:BB:CC:DD";
+        assert!(
+            server
+                .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
+                .await
+        );
+        assert!(
+            !server
+                .register_webrtc_route("sha-256 EE:FF", "123456789", initiator_addr, peer_addr)
+                .await,
+            "a second answer-ambiguous session for the same initiator/peer must be declined"
+        );
+
+        let offerer_ice = IceCandidate {
+            id: "123456789".to_owned(),
+            session_key: session_key.to_owned(),
+            candidate: "{\"candidate\":\"candidate:1 1 UDP 1 192.0.2.1 5000 typ host\"}".to_owned(),
+            ..Default::default()
+        };
+        let mut offerer_message = RendezvousMessage::new();
+        offerer_message.set_ice_candidate(offerer_ice);
+        assert!(
+            server
+                .handle_tcp(
+                    &offerer_message.write_to_bytes().unwrap(),
+                    &mut None,
+                    initiator_addr,
+                    "",
+                    true
+                )
+                .await,
+            "WSS offerer signaling connection should remain open"
+        );
+        match rx.recv().await.unwrap() {
+            Data::Msg(message, addr) => {
+                assert_eq!(addr, peer_addr);
+                assert!(matches!(
+                    message.union,
+                    Some(rendezvous_message::Union::IceCandidate(_))
+                ));
+            }
+            other => panic!("expected ICE candidate to be routed to the answerer, got {other:?}"),
+        }
+
+        assert!(
+            server
+                .note_webrtc_answer("123456789", initiator_addr, peer_addr.ip())
+                .await
+        );
+        let answerer_ice = IceCandidate {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            session_key: session_key.to_owned(),
+            candidate: "{\"candidate\":\"candidate:2 1 UDP 1 192.0.2.2 5001 typ host\"}".to_owned(),
+            ..Default::default()
+        };
+        let mut answerer_message = RendezvousMessage::new();
+        answerer_message.set_ice_candidate(answerer_ice);
+        assert!(
+            server
+                .handle_tcp(
+                    &answerer_message.write_to_bytes().unwrap(),
+                    &mut None,
+                    peer_addr,
+                    "",
+                    true
+                )
+                .await,
+            "TLS answerer signaling connection should remain open"
+        );
+        match rx.recv().await.unwrap() {
+            Data::Msg(message, addr) => {
+                assert_eq!(addr, initiator_addr);
+                assert!(matches!(
+                    message.union,
+                    Some(rendezvous_message::Union::IceCandidate(_))
+                ));
+            }
+            other => panic!("expected ICE candidate to be routed to the offerer, got {other:?}"),
+        }
+
+        assert!(
+            !server
+                .handle_tcp(
+                    &answerer_message.write_to_bytes().unwrap(),
+                    &mut None,
+                    "192.0.2.99:50000".parse().unwrap(),
+                    "",
+                    false
+                )
+                .await,
+            "unencrypted TCP must not be accepted as an answerer ICE channel"
+        );
+        assert!(
+            timeout(Duration::from_millis(20), rx.recv()).await.is_err(),
+            "a candidate from an unbound transport must not be forwarded"
+        );
+
+        server
+            .webrtc_routes
+            .lock()
+            .await
+            .get_mut(session_key)
+            .unwrap()
+            .expires_at = Instant::now() - Duration::from_secs(1);
+        server.cleanup_expired_webrtc_routes().await;
+        assert!(server.webrtc_routes.lock().await.is_empty());
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
     }
 
     fn register_pk(id: &str, pk: &'static [u8]) -> RegisterPk {
