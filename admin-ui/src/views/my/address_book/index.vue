@@ -15,12 +15,12 @@
         </template>
       </filter-bar>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
-        <template #default="{ disabled, selected }">
+        <template #default="{ disabled }">
           <el-button :disabled="disabled" @click="showBatchEditTags">
-            {{ T('BatchEditTags') }} ({{ selected.length }})
+            {{ T('BatchEditTags') }}
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="bulkDel">
-            {{ T('DeleteSelected') }} ({{ selected.length }})
+            {{ T('DeleteSelected') }}
           </el-button>
         </template>
       </actions-toolbar>

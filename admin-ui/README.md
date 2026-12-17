@@ -46,6 +46,13 @@ and both Swagger specifications, including authenticated request construction.
 - `src/api/` — REST client wrappers
 - `src/utils/i18n/` — locale JSON (English, Russian, Chinese)
 
+Selectable lists use the shared `ActionsToolbar` above `DataTable`. Keep
+bulk actions visible in the same position, disabled with no selection or while
+unavailable. The toolbar owns the selection count and its accessible live
+announcement; action labels remain constant. Do not mount/unmount the toolbar
+or insert selection-dependent content that shifts the table. Preserve each
+consumer's authorization, confirmation and selection scope.
+
 The authenticated shell (`src/layout/index.vue`, `.app-main`) owns the available
 workspace and page gutters. Operational and configuration pages use that
 workspace; constrain readable form rows, controls and diagnostic groups within
