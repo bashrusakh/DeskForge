@@ -119,7 +119,7 @@ func SyncPeerProjection(db *gorm.DB, source RegistrationSource) (PeerSyncReport,
 //     LastHbbsSeen (the registration last_seen) and HbbsStatus/HbbsStatusAt (the
 //     registration status marker and the snapshot instant that confirmed it); a
 //     row is written only when one of those values needs confirmation. A status
-//     already confirmed at or after the snapshot instant is never overwritten by
+//     already confirmed at the snapshot instant or later is never overwritten by
 //     an older observation;
 //   - the singleton records the instant after the whole snapshot (including
 //     the absence pass) is applied. A failed run leaves the previous instant,
@@ -298,15 +298,15 @@ func applyPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, r
 // peer row, and a row that only changes them is counted in Presence, not
 // Updated, because its identity did not change.
 //
-// Status rule: a status confirmed at or after the snapshot instant is newer
-// than this snapshot and is never overwritten. Otherwise the registration
+// Status rule: a status confirmed at the snapshot instant or later is at least
+// as new as this snapshot and is never overwritten. Otherwise the registration
 // confirms the value and both hbbs_status and hbbs_status_at are written when
 // the marker differs, is still NULL (unknown), or has no confirmation instant
 // yet. That includes a numeric value equal to the previous default, so a
 // migrated row stops being unknown on its first confirmation. Once both fields
 // are confirmed, an unchanged status writes nothing. The write repeats the
-// instant guard in SQL so a concurrent admin confirmation cannot be clobbered
-// between the row read and the update.
+// instant guard in SQL (strictly older only) so a concurrent admin confirmation
+// cannot be clobbered between the row read and the update.
 func syncPeerRegistrationRow(tx *gorm.DB, row model.Peer, registration preparedPeerRegistration, report *PeerSyncReport) error {
 	updates := map[string]any{}
 	identityChanged := false
@@ -336,7 +336,7 @@ func syncPeerRegistrationRow(tx *gorm.DB, row model.Peer, registration preparedP
 		presenceChanged = true
 	}
 	var statusUpdates map[string]any
-	if row.HbbsStatusAt <= registration.StatusAt &&
+	if row.HbbsStatusAt < registration.StatusAt &&
 		(row.HbbsStatus == nil || *row.HbbsStatus != registration.Status || row.HbbsStatusAt == 0) {
 		statusUpdates = map[string]any{
 			"hbbs_status":    registration.Status,
@@ -355,7 +355,7 @@ func syncPeerRegistrationRow(tx *gorm.DB, row model.Peer, registration preparedP
 	}
 	if statusUpdates != nil {
 		res := tx.Model(&model.Peer{}).
-			Where("row_id = ? AND hbbs_status_at <= ?", row.RowId, registration.StatusAt).
+			Where("row_id = ? AND hbbs_status_at < ?", row.RowId, registration.StatusAt).
 			UpdateColumns(statusUpdates)
 		if res.Error != nil {
 			return res.Error

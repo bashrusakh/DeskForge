@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -17,14 +18,29 @@ const deviceTokenAuthScheme = "Bearer "
 
 // DeviceTokenAuth authenticates a device API token for the device management
 // group. It accepts exactly `Authorization: Bearer <token>` where the token is
-// a device API token (`dfd_...`) and requires requiredScope when non-empty.
+// a device API token (`dfd_...`) and requires requiredScope.
+//
+// requiredScope must be one known device API scope. An empty or unknown value
+// would make authorization unenforceable (an empty scope skips the check, and an
+// unknown scope matches a stored scope list containing the same unknown value),
+// so such a route denies every request instead.
 //
 // It never accepts a user session token or a JWT: the service looks the
 // presented secret up only in the device token table by its SHA-256 hash, and
 // the user-token middlewares never read that table. The authenticated token is
 // stored in the gin context under service.DeviceTokenContextKey.
 func DeviceTokenAuth(requiredScope string) gin.HandlerFunc {
+	scopeKnown := model.DeviceTokenScopeValid(requiredScope)
 	return func(c *gin.Context) {
+		if !scopeKnown {
+			// Fixed message: the configured scope is not echoed.
+			if global.Logger != nil {
+				global.Logger.Warn("device token auth: route requires an empty or unknown scope; denying")
+			}
+			c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden"})
+			c.Abort()
+			return
+		}
 		secret, ok := parseDeviceBearer(c.GetHeader("Authorization"))
 		if !ok {
 			deviceTokenUnauthorized(c)
@@ -43,7 +59,7 @@ func DeviceTokenAuth(requiredScope string) gin.HandlerFunc {
 			}
 			return
 		}
-		if requiredScope != "" && !model.DeviceTokenHasScope(scopes, requiredScope) {
+		if !model.DeviceTokenHasScope(scopes, requiredScope) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden"})
 			c.Abort()
 			return

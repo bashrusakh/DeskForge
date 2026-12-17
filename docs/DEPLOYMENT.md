@@ -618,18 +618,29 @@ during upgrades.
   `ClientIP`. Unset or empty trusts no proxy, so `X-Forwarded-For` is ignored and
   the client IP is the direct connection address. A deployment behind a reverse
   proxy must set it to that proxy's address; otherwise every client shares one
-  address for rate limiting and audit. Invalid entries stop the API at startup.
-  Standalone HTTPS terminates TLS in the API and ignores the setting.
+  address for rate limiting and audit. That also merges the login limiter's
+  per-IP state: with a ban threshold configured (for example 5), five failed
+  logins from anyone can ban the shared proxy address for the 30-minute ban
+  window and lock out every user behind it (the default `ban-threshold` is 0,
+  which disables banning, but captcha still applies to all of them at 3
+  attempts). Invalid entries stop the API at startup. Standalone HTTPS
+  terminates TLS in the API and ignores the setting.
 - `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` (default `1200`) and
   `RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE` (default `300`): per-client-IP
   token-bucket budgets for the unauthenticated report endpoints
   (`/api/heartbeat`; `/api/sysinfo`, `/api/audit/conn`, `/api/audit/file`).
   Exceeding a budget answers HTTP 429 with `Retry-After` before any HBBS lookup
   or database write. The classes are independent, so heartbeat traffic cannot
-  exhaust the sysinfo/audit budget. Each class tracks at most 10000 IPs; while
-  full, new IPs are denied until idle entries are reclaimed. Values are defaults
-  derived from documented client intervals, not measured throughput; tune them
-  for large shared NATs.
+  exhaust the sysinfo/audit budget. A configured `0` or negative value selects
+  the default; it does not disable the limiter. At the defaults, 1200
+  heartbeat/min covers about 300 idle or 60 active devices per IP (roughly 4 or
+  20 heartbeats/min each), and 300 report/min covers the far rarer
+  sysinfo/audit reports; raise both for larger shared NATs. Each class tracks at
+  most 10000 IPs. While full, active entries are kept and new IPs are denied
+  until idle entries are reclaimed, so a sustained flood can answer 429 to
+  legitimate new IPs: that is an availability limit, not an authentication
+  bypass. Values are defaults derived from documented client intervals, not
+  measured throughput.
 
 ### Credential migration
 

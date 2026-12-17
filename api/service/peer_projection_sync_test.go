@@ -942,6 +942,71 @@ func TestSyncPeerProjectionStatusContract(t *testing.T) {
 			t.Fatalf("newer confirmation overwritten: %+v", saved)
 		}
 	})
+	t.Run("equal instant is not overwritten", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		peer := &model.Peer{
+			Id: "100", Uuid: projectionBase64Uuid(83),
+			Guid: guidPtr(projectionGuid(0x83)), MatchState: model.PeerMatchStateMatched,
+			HbbsStatus: statusPtr(1), HbbsStatusAt: testPeerSnapshot,
+		}
+		mustCreatePeer(t, db, peer)
+		writes := countPeerWrites(t, db)
+		// The confirmation is exactly as old as the snapshot: it cannot be
+		// ordered before it, so the snapshot must not overwrite it.
+		report := runPeerSyncAt(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+			{Guid: projectionGuid(0x83), Id: "100", Uuid: projectionHexUuid(83), Status: 0},
+		}}, testPeerSnapshot)
+		if creates, updates := writes(); creates != 0 || updates != 0 {
+			t.Fatalf("equal-instant snapshot wrote %d peer inserts and %d peer updates", creates, updates)
+		}
+		if report.Presence != 0 {
+			t.Fatalf("report = %+v, want no presence write", report)
+		}
+		saved := loadPeer(t, db, peer.RowId)
+		if saved.HbbsStatus == nil || *saved.HbbsStatus != 1 || saved.HbbsStatusAt != testPeerSnapshot {
+			t.Fatalf("equal-instant confirmation overwritten: %+v", saved)
+		}
+	})
+
+	t.Run("sql guard keeps an equal instant confirmed after the read", func(t *testing.T) {
+		db := newPeerProjectionDB(t)
+		peer := &model.Peer{
+			Id: "100", Uuid: projectionBase64Uuid(84),
+			Guid: guidPtr(projectionGuid(0x84)), MatchState: model.PeerMatchStateMatched,
+			HbbsStatus: statusPtr(1), HbbsStatusAt: testPeerSnapshot - 100,
+		}
+		mustCreatePeer(t, db, peer)
+		// Simulate an admin confirmation landing between the row read and the
+		// sync's guarded update: the row now carries the snapshot instant, so
+		// the SQL predicate alone decides whether it is overwritten.
+		fired := false
+		if err := db.Callback().Query().After("gorm:query").Register("test:simulate_concurrent_status_confirmation", func(tx *gorm.DB) {
+			if fired || !strings.Contains(tx.Statement.SQL.String(), "WHERE guid = ") {
+				return
+			}
+			fired = true
+			if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context,
+				"UPDATE peers SET hbbs_status = ?, hbbs_status_at = ? WHERE row_id = ?",
+				1, testPeerSnapshot, peer.RowId); err != nil {
+				t.Errorf("simulate concurrent status confirmation: %v", err)
+			}
+		}); err != nil {
+			t.Fatalf("register callback: %v", err)
+		}
+		report := runPeerSyncAt(t, db, fakeRegistrationSource{registrations: []PeerRegistration{
+			{Guid: projectionGuid(0x84), Id: "100", Uuid: projectionHexUuid(84), Status: 0},
+		}}, testPeerSnapshot)
+		if !fired {
+			t.Fatal("the simulated concurrent confirmation did not run")
+		}
+		if report.Presence != 0 {
+			t.Fatalf("report = %+v, want the SQL guard to reject the equal instant", report)
+		}
+		saved := loadPeer(t, db, peer.RowId)
+		if saved.HbbsStatus == nil || *saved.HbbsStatus != 1 || saved.HbbsStatusAt != testPeerSnapshot {
+			t.Fatalf("SQL guard overwrote an equal-instant confirmation: %+v", saved)
+		}
+	})
 }
 
 func TestSyncPeerProjectionReport(t *testing.T) {

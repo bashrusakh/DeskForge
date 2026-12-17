@@ -193,6 +193,116 @@ func TestDeviceTokenAuthRequiresScope(t *testing.T) {
 	}
 }
 
+// TestDeviceTokenAuthFailsClosedWithoutKnownScope pins that a route wired
+// with an empty or unknown required scope denies every request instead of
+// skipping authorization. A token whose stored scope list contains the same
+// unknown value must not pass either.
+func TestDeviceTokenAuthFailsClosedWithoutKnownScope(t *testing.T) {
+	db := newDeviceTokenMiddlewareDB(t)
+	_, readSecret, err := service.AllService.DeviceTokenService.Create(
+		"reader", []string{model.DeviceTokenScopeDevicesRead}, 0, nil,
+	)
+	if err != nil {
+		t.Fatalf("create read token: %v", err)
+	}
+	stored, secret, err := service.AllService.DeviceTokenService.Create(
+		"device", []string{model.DeviceTokenScopeDevicesRead}, 0, nil,
+	)
+	if err != nil {
+		t.Fatalf("create device token: %v", err)
+	}
+	// Simulate a stored non-canonical scope list: without the fail-closed
+	// check, a required scope equal to it would be "found".
+	if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", stored.Id).
+		Update("scopes", "devices:admin").Error; err != nil {
+		t.Fatalf("store unknown scope: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	ok := func(c *gin.Context) { c.Status(http.StatusOK) }
+	engine.GET("/empty", DeviceTokenAuth(""), ok)
+	engine.GET("/unknown", DeviceTokenAuth("devices:admin"), ok)
+	engine.GET("/known", DeviceTokenAuth(model.DeviceTokenScopeDevicesRead), ok)
+
+	cases := []struct {
+		name   string
+		path   string
+		secret string
+		want   int
+	}{
+		{"empty required scope", "/empty", secret, http.StatusForbidden},
+		{"unknown required scope matching stored", "/unknown", secret, http.StatusForbidden},
+		{"known required scope", "/known", readSecret, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := serveAuthRequest(engine, tc.path, "Authorization", "Bearer "+tc.secret).Code; got != tc.want {
+				t.Fatalf("status = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDeviceTokenAuthRejectsRevokedAndExpiredTokens maps the remaining token
+// state classes to the same 401 as an invalid token, so the response never
+// distinguishes why a credential is unusable.
+func TestDeviceTokenAuthRejectsRevokedAndExpiredTokens(t *testing.T) {
+	db := newDeviceTokenMiddlewareDB(t)
+	revoked, revokedSecret, err := service.AllService.DeviceTokenService.Create(
+		"revoked", []string{model.DeviceTokenScopeDevicesRead}, 0, nil,
+	)
+	if err != nil {
+		t.Fatalf("create revoked token: %v", err)
+	}
+	expired, expiredSecret, err := service.AllService.DeviceTokenService.Create(
+		"expired", []string{model.DeviceTokenScopeDevicesRead}, 0, nil,
+	)
+	if err != nil {
+		t.Fatalf("create expired token: %v", err)
+	}
+	_, validSecret, err := service.AllService.DeviceTokenService.Create(
+		"valid", []string{model.DeviceTokenScopeDevicesRead}, 0, nil,
+	)
+	if err != nil {
+		t.Fatalf("create valid token: %v", err)
+	}
+	if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", revoked.Id).
+		Update("revoked_at", time.Now().Unix()).Error; err != nil {
+		t.Fatalf("revoke token: %v", err)
+	}
+	if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", expired.Id).
+		Update("expires_at", time.Now().Add(-time.Minute).Unix()).Error; err != nil {
+		t.Fatalf("expire token: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.GET("/device", DeviceTokenAuth(model.DeviceTokenScopeDevicesRead), func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	cases := []struct {
+		name   string
+		secret string
+		want   int
+	}{
+		{"revoked", revokedSecret, http.StatusUnauthorized},
+		{"expired", expiredSecret, http.StatusUnauthorized},
+		{"unknown", model.DeviceTokenPrefix + "unknown", http.StatusUnauthorized},
+		{"valid", validSecret, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := serveAuthRequest(engine, "/device", "Authorization", "Bearer "+tc.secret)
+			if recorder.Code != tc.want {
+				t.Fatalf("status = %d, want %d", recorder.Code, tc.want)
+			}
+			if tc.want == http.StatusUnauthorized && recorder.Body.String() != `{"error":"Unauthorized"}` {
+				t.Fatalf("body = %q, want the fixed Unauthorized answer", recorder.Body.String())
+			}
+		})
+	}
+}
+
 // TestUserSessionMiddlewaresRejectDeviceToken proves the reverse direction:
 // RustAuth, BackendUserAuth and AdminPrivilege never accept a device token,
 // while the same routes still accept an actual user session.

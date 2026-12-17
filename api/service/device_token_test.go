@@ -357,6 +357,58 @@ func TestDeviceTokenRevokeIsAuditedAndIdempotent(t *testing.T) {
 	}
 }
 
+// TestDeviceTokenRevokeConcurrentAuditsOnce simulates a competing revoke that
+// commits between this call's row read and its conditional update: only the
+// revoke that actually changes the row may audit success.
+func TestDeviceTokenRevokeConcurrentAuditsOnce(t *testing.T) {
+	db := newDeviceTokenTestDB(t)
+	base := time.Unix(1_700_000_000, 0)
+	deviceTokenNow = func() time.Time { return base }
+	token, _ := mustCreateDeviceToken(t, "deploy", []string{model.DeviceTokenScopeDevicesRead}, 0)
+
+	// The competing revoke lands in the read/update window, the exact race two
+	// simultaneous requests can hit.
+	competingAt := base.Unix() + 10
+	fired := false
+	if err := db.Callback().Update().Before("gorm:update").Register("test:simulate_concurrent_revoke", func(tx *gorm.DB) {
+		table := tx.Statement.Table
+		if tx.Statement.Schema != nil {
+			table = tx.Statement.Schema.Table
+		}
+		if fired || table != "device_api_tokens" {
+			return
+		}
+		fired = true
+		if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context,
+			"UPDATE device_api_tokens SET revoked_at = ? WHERE id = ?", competingAt, token.Id); err != nil {
+			t.Errorf("simulate concurrent revoke: %v", err)
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	if err := AllService.DeviceTokenService.Revoke(token.Id, deviceTokenOperator()); err != nil {
+		t.Fatalf("revoke during a concurrent revoke: %v", err)
+	}
+	if !fired {
+		t.Fatal("the simulated competing revoke did not run")
+	}
+	var stored model.DeviceApiToken
+	if err := db.First(&stored, token.Id).Error; err != nil {
+		t.Fatalf("load token: %v", err)
+	}
+	if stored.RevokedAt != competingAt {
+		t.Fatalf("revoked_at = %d, want the competing %d kept", stored.RevokedAt, competingAt)
+	}
+	audits := loadDeviceTokenAudits(t, db)
+	if len(audits) != 1 {
+		t.Fatalf("audit rows = %d, want only the create: a revoke that changed no row must not audit success", len(audits))
+	}
+	if audits[0].Action != model.ServerAuditActionDeviceTokenCreate {
+		t.Fatalf("unexpected audit row: %+v", audits[0])
+	}
+}
+
 func TestDeviceTokenCreateValidation(t *testing.T) {
 	db := newDeviceTokenTestDB(t)
 	cases := []struct {
