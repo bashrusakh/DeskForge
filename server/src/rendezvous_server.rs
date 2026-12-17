@@ -4139,6 +4139,12 @@ mod tests {
         let path = temp_db_path("webrtc-unauthenticated-answer");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
         let (mut server, _rx) = test_server(db).await;
+        server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", "{\"ip\":\"127.0.0.1\"}")
+            .await
+            .unwrap();
         let (initiator_addr, mut initiator_receiver, _initiator_read) =
             tcp_sink_pair(&server).await;
         let (peer_addr, _peer_receiver, _peer_read) = tcp_sink_pair(&server).await;
