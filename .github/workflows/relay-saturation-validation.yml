@@ -1,0 +1,31 @@
+name: Relay saturated socket validation
+on:
+  push:
+    branches: [chore/491-relay-saturation-validation]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build exact release revisions
+        run: |
+          set -eux
+          lscpu
+          ulimit -n
+          for rev in a84713228eaefa9d973b4610ab83d2a46954de5d ad7d4c272ef6449fe22bd91d8f9087084aeaefa9; do
+            git worktree add --detach "/tmp/$rev" "$rev"
+            (cd "/tmp/$rev/server"; CARGO_TARGET_DIR=/tmp/relay-target cargo build --release --locked --bin hbbr)
+            cp /tmp/relay-target/release/hbbr "/tmp/hbbr-$rev"
+          done
+      - name: Install test-only WebSocket client
+        run: |
+          python3 -m venv /tmp/relay-venv
+          /tmp/relay-venv/bin/pip install websockets==15.0.1
+      - name: Exercise concurrent saturation, recovery, control frames and socket failure
+        run: /tmp/relay-venv/bin/python -u .github/scripts/relay-saturation-validation.py /tmp/hbbr-a84713228eaefa9d973b4610ab83d2a46954de5d /tmp/hbbr-ad7d4c272ef6449fe22bd91d8f9087084aeaefa9
