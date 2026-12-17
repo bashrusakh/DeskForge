@@ -30,9 +30,13 @@ export function reportedResolution(size: Size, platform: string | undefined, sca
   return { width: Math.round(size.width / scale), height: Math.round(size.height / scale) }
 }
 
-// One-shot match: minimize proportional width/height error.
-export function matchViewerResolution(modes: readonly Size[], viewer: Size): Size | undefined {
-  if (!(viewer.width > 0 && viewer.height > 0)) return undefined
-  const score = (mode: Size) => Math.log(mode.width / viewer.width) ** 2 + Math.log(mode.height / viewer.height) ** 2
+// Match physical viewer pixels to advertised mode units. On macOS the
+// current peer-reported scale is an estimate; the selected mode may change it.
+export function matchViewerResolution(
+  modes: readonly Size[], viewer: Size, platform?: string, scale?: number
+): Size | undefined {
+  const target = reportedResolution(viewer, platform, scale)
+  if (!target || !(target.width > 0 && target.height > 0)) return undefined
+  const score = (mode: Size) => Math.log(mode.width / target.width) ** 2 + Math.log(mode.height / target.height) ** 2
   return [...modes].sort((a, b) => score(a) - score(b))[0]
 }

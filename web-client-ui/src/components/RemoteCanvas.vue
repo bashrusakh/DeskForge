@@ -119,7 +119,8 @@ onBeforeUnmount(() => {
 <template>
   <div ref="container" class="remote-canvas"
     :class="{ 'remote-canvas--actual': store.displayMode === 'actual', 'remote-canvas--pan': panMode }"
-    :tabindex="panMode ? 0 : -1" :aria-label="panMode ? t('PanViewport') : undefined">
+    :tabindex="panMode ? 0 : -1" :role="panMode ? 'region' : undefined"
+    :aria-label="panMode ? t('PanViewport') : undefined">
     <div ref="stage" class="remote-canvas__stage" :style="stageStyle">
       <canvas ref="remoteCanvas" class="remote-canvas__video"
         :style="{ cursor: pointerStyle, left: geometry.left + 'px', top: geometry.top + 'px', width: geometry.width + 'px', height: geometry.height + 'px' }"

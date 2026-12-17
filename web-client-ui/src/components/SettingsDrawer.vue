@@ -22,7 +22,9 @@ const { t } = useI18n()
 const actions = createChromeActions(remoteSession, store)
 
 const currentResolution = computed(() => store.remoteResolution ? resolutionKey(store.remoteResolution) : '')
-const matchResolution = computed(() => matchViewerResolution(store.resolutionModes, store.viewerSize))
+const matchResolution = computed(() => matchViewerResolution(
+  store.resolutionModes, store.viewerSize, store.peerInfo?.platform, store.activeDisplay?.scale
+))
 function selectResolution(key: string): void {
   const mode = store.resolutionModes.find(size => resolutionKey(size) === key)
   if (mode) actions.selectResolution(mode)
@@ -103,6 +105,7 @@ function rendezvousHost(): string {
         <span class="settings__value">{{ currentResolution || t('Unknown') }}</span>
       </div>
       <template v-if="store.canChangeResolution && currentResolution">
+        <p class="settings__help">{{ t('RemoteResolutionHelp') }}</p>
         <div class="settings__row">
           <span>{{ t('ChangeResolution') }}</span>
           <el-select class="settings__select" :teleported="false" :model-value="currentResolution"
@@ -118,11 +121,10 @@ function rendezvousHost(): string {
           <el-button :disabled="!matchResolution || !!store.resolutionRequest || resolutionKey(matchResolution) === currentResolution"
             @click="matchResolution && actions.selectResolution(matchResolution)">{{ t('MatchViewer') }}</el-button>
         </div>
-        <p class="settings__help">{{ t('RemoteResolutionHelp') }}</p>
       </template>
       <p v-else class="settings__help">{{ t('ResolutionUnavailable') }}</p>
-      <p v-if="store.resolutionRequest" role="status" class="settings__help">{{ t('ResolutionPending') }}</p>
-      <p v-else-if="store.resolutionUnconfirmed" role="status" class="settings__help">{{ t('ResolutionUnconfirmed') }}</p>
+      <p v-if="store.resolutionRequest" role="status" class="settings__help">{{ t('ResolutionPending', { size: resolutionKey(store.resolutionRequest) }) }}</p>
+      <p v-else-if="store.unconfirmedResolution" role="status" class="settings__help">{{ t('ResolutionUnconfirmed', { size: resolutionKey(store.unconfirmedResolution) }) }}</p>
     </section>
 
     <section class="settings__section">

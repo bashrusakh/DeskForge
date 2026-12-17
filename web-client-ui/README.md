@@ -47,7 +47,9 @@ Match viewer selects the closest advertised mode to the physical viewer size
 once; resizing or reconnecting never sends a resolution request. The current
 resolution follows peer events, including independent monitor topology updates;
 a missing confirmation is reported separately and cleared on a matching late
-report. macOS modes use the peer-reported capture size and display scale.
+report. macOS modes use the peer-reported capture size and display scale;
+Match viewer estimates the closest logical mode using the current scale,
+which may change when the requested mode is applied.
 
 The toolbar is the video profile editor; the settings drawer shows the active
 preference and explains the trade-offs. Profiles use the existing per-peer
