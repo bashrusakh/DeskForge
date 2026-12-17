@@ -350,6 +350,20 @@ jobs:
       - run: npm test
       - run: node --test ../tests/webcodecs.test.mjs ../tests/yuv-worker.test.mjs
       - run: node --test ../tests/webclient-core.test.mjs
+      - name: Web client video browser acceptance
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        timeout-minutes: 10
+        env:
+          VIDEO_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash tests/webclient_video_browser.sh
+      - name: Upload web client video acceptance screenshots
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-client-video-acceptance
+          path: ${{ runner.temp }}/deskforge-video-acceptance/
+          if-no-files-found: ignore
 
   rust:
     timeout-minutes: 45
