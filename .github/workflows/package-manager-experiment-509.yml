@@ -67,6 +67,11 @@ jobs:
                     api/swagger-ui)
                       printf 'allowBuilds:\n  "@scarf/scarf@1.4.0": false\n' > pnpm-workspace.yaml ;;
                   esac
+                  # Tests directly import rolldown; npm's flat tree hides the
+                  # missing direct devDependency. Preserve the locked version.
+                  if [[ "$package" == web-client-ui ]]; then
+                    node --input-type=module -e 'import fs from "node:fs"; const p=JSON.parse(fs.readFileSync("package.json")); const l=JSON.parse(fs.readFileSync("package-lock.json")); const version=l.packages["node_modules/rolldown"].version; p.devDependencies.rolldown=version; l.packages[""].devDependencies.rolldown=version; fs.writeFileSync("package.json", JSON.stringify(p,null,2)+"\n"); fs.writeFileSync("package-lock.json", JSON.stringify(l,null,2)+"\n")'
+                  fi
                   pnpm import
                   test -s pnpm-lock.yaml
                   rm package-lock.json
