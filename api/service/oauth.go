@@ -279,8 +279,14 @@ func (os *OauthService) LinuxdoProvider() *oidc.Provider {
 // GetOauthConfig retrieves the OAuth2 configuration based on the provider name
 func (os *OauthService) GetOauthConfig(op string) (err error, oauthInfo *model.Oauth, oauthConfig *oauth2.Config, provider *oidc.Provider) {
 	//err, oauthInfo, oauthConfig = os.getOauthConfigGeneral(op)
-	oauthInfo = os.InfoByOp(op)
-	if oauthInfo.Id == 0 || oauthInfo.ClientId == "" || oauthInfo.ClientSecret == "" {
+	oauthInfo, err = os.InfoByOp(op)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errors.New("ConfigNotFound"), nil, nil, nil
+	}
+	if err != nil {
+		return errors.New("failed to load OAuth provider"), nil, nil, nil
+	}
+	if oauthInfo.ClientId == "" || oauthInfo.ClientSecret == "" {
 		return errors.New("ConfigNotFound"), nil, nil, nil
 	}
 	oauthConfig = &oauth2.Config{
@@ -502,17 +508,21 @@ func (os *OauthService) UnbindOauthUserFromSession(userID uint, token, op string
 }
 
 // InfoById idOauth
-func (os *OauthService) InfoById(id uint) *model.Oauth {
+func (os *OauthService) InfoById(id uint) (*model.Oauth, error) {
 	oauthInfo := &model.Oauth{}
-	DB.Where("id = ?", id).First(oauthInfo)
-	return oauthInfo
+	if err := DB.Where("id = ?", id).First(oauthInfo).Error; err != nil {
+		return nil, err
+	}
+	return oauthInfo, nil
 }
 
 // InfoByOp opOauth
-func (os *OauthService) InfoByOp(op string) *model.Oauth {
+func (os *OauthService) InfoByOp(op string) (*model.Oauth, error) {
 	oauthInfo := &model.Oauth{}
-	DB.Where("op = ?", op).First(oauthInfo)
-	return oauthInfo
+	if err := DB.Where("op = ?", op).First(oauthInfo).Error; err != nil {
+		return nil, err
+	}
+	return oauthInfo, nil
 }
 
 // CountBoundUsers — сколько аккаунтов привязано к OAuth-провайдеру (по op).
@@ -555,9 +565,12 @@ func (os *OauthService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)
 
 // GetTypeByOp opOauthType
 func (os *OauthService) GetTypeByOp(op string) (error, string) {
-	oauthInfo := &model.Oauth{}
-	if DB.Where("op = ?", op).First(oauthInfo).Error != nil {
+	oauthInfo, err := os.InfoByOp(op)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("OAuth provider with op '%s' not found", op), ""
+	}
+	if err != nil {
+		return errors.New("failed to load OAuth provider"), ""
 	}
 	return nil, oauthInfo.OauthType
 }
