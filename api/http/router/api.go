@@ -6,6 +6,7 @@ import (
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
 	"net/http"
+	"rustdesk-server/api/utils"
 )
 
 func ApiInit(g *gin.Engine) {
@@ -20,7 +21,7 @@ func ApiInit(g *gin.Engine) {
 		frg.GET("/", i.Index)
 		frg.GET("/version", i.Version)
 
-		frg.POST("/heartbeat", i.Heartbeat)
+		frg.POST("/heartbeat", middleware.PreLoginReportLimiter(utils.LimiterClassHeartbeat), i.Heartbeat)
 	}
 
 	{
@@ -43,7 +44,7 @@ func ApiInit(g *gin.Engine) {
 	{
 		pe := &api.Peer{}
 
-		frg.POST("/sysinfo", pe.SysInfo)
+		frg.POST("/sysinfo", middleware.PreLoginReportLimiter(utils.LimiterClassReport), pe.SysInfo)
 		frg.POST("/sysinfo_ver", pe.SysInfoVer)
 	}
 
@@ -60,9 +61,9 @@ func ApiInit(g *gin.Engine) {
 	{
 		au := &api.Audit{}
 		//[method:POST] [uri:/api/audit/conn]
-		frg.POST("/audit/conn", au.AuditConn)
+		frg.POST("/audit/conn", middleware.PreLoginReportLimiter(utils.LimiterClassReport), au.AuditConn)
 		//[method:POST] [uri:/api/audit/file]
-		frg.POST("/audit/file", au.AuditFile)
+		frg.POST("/audit/file", middleware.PreLoginReportLimiter(utils.LimiterClassReport), au.AuditFile)
 	}
 
 	frg.Use(middleware.RustAuth())

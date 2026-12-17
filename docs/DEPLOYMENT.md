@@ -614,6 +614,22 @@ during upgrades.
   registration-continuity policy. It binds `127.0.0.1` only; never publish or
   port-map it. If the port cannot be bound, the API keeps running and HBBS
   policy queries fail closed.
+- `RUSTDESK_API_GIN_TRUST_PROXY`: comma-separated proxy IPs/CIDRs Gin trusts for
+  `ClientIP`. Unset or empty trusts no proxy, so `X-Forwarded-For` is ignored and
+  the client IP is the direct connection address. A deployment behind a reverse
+  proxy must set it to that proxy's address; otherwise every client shares one
+  address for rate limiting and audit. Invalid entries stop the API at startup.
+  Standalone HTTPS terminates TLS in the API and ignores the setting.
+- `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` (default `1200`) and
+  `RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE` (default `300`): per-client-IP
+  token-bucket budgets for the unauthenticated report endpoints
+  (`/api/heartbeat`; `/api/sysinfo`, `/api/audit/conn`, `/api/audit/file`).
+  Exceeding a budget answers HTTP 429 with `Retry-After` before any HBBS lookup
+  or database write. The classes are independent, so heartbeat traffic cannot
+  exhaust the sysinfo/audit budget. Each class tracks at most 10000 IPs; while
+  full, new IPs are denied until idle entries are reclaimed. Values are defaults
+  derived from documented client intervals, not measured throughput; tune them
+  for large shared NATs.
 
 ### Credential migration
 

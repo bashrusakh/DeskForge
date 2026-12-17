@@ -429,6 +429,19 @@ func InitGlobal(serve bool) error {
 	//service
 	service.New(&global.Config, global.DB, global.Logger, global.Jwt, global.Lock)
 
+
+	global.LoginLimiter = utils.NewLoginLimiter(utils.SecurityPolicy{
+		CaptchaThreshold: global.Config.App.CaptchaThreshold,
+		BanThreshold:     global.Config.App.BanThreshold,
+		AttemptsWindow:   10 * time.Minute,
+		BanDuration:      30 * time.Minute,
+	})
+	global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
+	global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
+		HeartbeatRatePerMinute: global.Config.App.HeartbeatRatePerMinute,
+		ReportRatePerMinute:    global.Config.App.ReportRatePerMinute,
+	})
+
 	if err := DatabaseAutoUpdate(); err != nil {
 		return err
 	}

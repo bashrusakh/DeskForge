@@ -26,6 +26,14 @@ type App struct {
 	RequireAdminMFA  bool          `mapstructure:"require-admin-mfa"`
 	CaptchaThreshold int           `mapstructure:"captcha-threshold"`
 	BanThreshold     int           `mapstructure:"ban-threshold"`
+
+	ApiBase          string        `mapstructure:"api-base"`
+	// Pre-login report budgets per client IP, in requests per minute. Each
+	// class has its own token bucket; non-positive values select the
+	// documented defaults in utils (heartbeat 1200, sysinfo/audit 300).
+	HeartbeatRatePerMinute int `mapstructure:"heartbeat-rate-per-minute"`
+	ReportRatePerMinute    int `mapstructure:"report-rate-per-minute"`
+
 	// DownloadKeyTTL — время жизни capability-ссылки на скачивание билда
 	// <=0 => дефолт 7 дней (см. CustomBuild.Create).
 	DownloadKeyTTL time.Duration `mapstructure:"download-key-ttl"`
@@ -73,6 +81,7 @@ func (a *Admin) Init() {
 // readConfig keeps YAML and environment precedence identical for both API
 // startup and the native key-generation preflight.
 func readConfig(v *viper.Viper, path string) error {
+
 	if path == "" {
 		path = DefaultConfig
 	}
@@ -109,3 +118,15 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	rowVal.Admin.Init()
 	return v
 }
+
+
+// ReadEnv
+func ReadEnv(rowVal interface{}) *viper.Viper {
+	v := viper.New()
+	v.AutomaticEnv()
+	if err := v.Unmarshal(rowVal); err != nil {
+		fmt.Println(err)
+	}
+	return v
+}
+
