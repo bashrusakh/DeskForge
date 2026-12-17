@@ -5315,4 +5315,486 @@ mod tests {
         );
         assert!(ts.policy.admission_calls().is_empty());
     }
+
+    // ---- Restored admission, metrics and registration-bound coverage ----
+
+    fn ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    fn admission_limits(connections: usize, per_ip: usize) -> AdmissionLimits {
+        AdmissionLimits {
+            max_connections: connections,
+            max_connections_per_ip: per_ip,
+        }
+    }
+
+    #[test]
+    fn connection_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(admission_limits(2, 100)));
+        let first = admission.try_connection().unwrap();
+        let second = admission.try_connection().unwrap();
+        assert_eq!(admission.try_connection().err(), Some("connection cap"));
+        drop(first);
+        let third = admission.try_connection().unwrap();
+        assert_eq!(admission.snapshot().connections, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().connections, 0);
+    }
+
+    #[test]
+    fn per_ip_cap_enforced_and_released() {
+        let admission = Arc::new(Admission::new(admission_limits(100, 2)));
+        let a = ip("198.51.100.1");
+        let b = ip("198.51.100.2");
+        let a1 = admission.try_ip(a).unwrap();
+        let a2 = admission.try_ip(a).unwrap();
+        assert_eq!(admission.try_ip(a).err(), Some("per-ip connection cap"));
+        let b1 = admission.try_ip(b).unwrap();
+        assert_eq!(admission.snapshot().per_ip, vec![(a, 2), (b, 1)]);
+        drop(a1);
+        drop(a2);
+        // The other source is unaffected by A's disconnect.
+        assert_eq!(admission.snapshot().per_ip, vec![(b, 1)]);
+        let a3 = admission.try_ip(a).unwrap();
+        drop((a3, b1));
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[test]
+    fn ip_reservation_transfer_never_double_counts() {
+        let admission = Arc::new(Admission::new(admission_limits(100, 1)));
+        let socket_ip = ip("127.0.0.1");
+        let client_ip = ip("203.0.113.30");
+        let guard = admission.try_ip(socket_ip).unwrap();
+        let guard = transfer_ip_reservation(&admission, guard, client_ip).unwrap();
+        // The socket-IP reservation is gone, not merely added to.
+        assert_eq!(admission.snapshot().per_ip, vec![(client_ip, 1)]);
+
+        // A failed transfer has already released the old reservation, so the
+        // caller rejects the connection instead of leaving it mischarged.
+        let other_ip = ip("198.51.100.30");
+        let blocker = admission.try_ip(other_ip).unwrap();
+        assert_eq!(
+            transfer_ip_reservation(&admission, guard, other_ip).err(),
+            Some("per-ip connection cap")
+        );
+        assert_eq!(admission.snapshot().per_ip, vec![(other_ip, 1)]);
+        drop(blocker);
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[tokio::test]
+    async fn reservations_release_when_a_connection_task_ends() {
+        let admission = Arc::new(Admission::new(admission_limits(1, 1)));
+        let task_admission = admission.clone();
+        let task = tokio::spawn(async move {
+            let _connection = task_admission.try_connection().unwrap();
+            let _ip = task_admission.try_ip(ip("198.51.100.4")).unwrap();
+            std::future::pending::<()>().await;
+        });
+        for _ in 0..1000 {
+            if admission.snapshot().connections == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(admission.snapshot().connections, 1);
+        assert_eq!(admission.snapshot().per_ip.len(), 1);
+        task.abort();
+        assert!(task.await.is_err());
+        let snapshot = admission.snapshot();
+        assert_eq!(snapshot.connections, 0);
+        assert!(snapshot.per_ip.is_empty());
+        // Capacity is usable again.
+        assert!(admission.try_connection().is_ok());
+    }
+
+    #[test]
+    fn punch_gate_caps_concurrent_tasks() {
+        let gate = PunchGate::new(2);
+        let first = gate.try_enter().unwrap();
+        let second = gate.try_enter().unwrap();
+        assert!(gate.try_enter().is_none());
+        drop(first);
+        let third = gate.try_enter().unwrap();
+        assert_eq!(gate.available(), 0);
+        drop((second, third));
+        assert_eq!(gate.available(), 2);
+    }
+
+    #[tokio::test]
+    async fn punch_permit_is_released_when_the_task_ends() {
+        let gate = Arc::new(PunchGate::new(1));
+        let task_gate = gate.clone();
+        let task = tokio::spawn(async move {
+            let _permit = task_gate.try_enter().unwrap();
+            std::future::pending::<()>().await;
+        });
+        for _ in 0..1000 {
+            if gate.available() == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(gate.available(), 0);
+        task.abort();
+        task.await.ok();
+        assert_eq!(gate.available(), 1);
+    }
+
+    #[test]
+    fn drop_counter_counts_and_rate_limits_its_log() {
+        let counter = DropCounter::new("test item");
+        assert_eq!(counter.total(), 0);
+        counter.record();
+        assert_eq!(counter.total(), 1);
+        for _ in 1..DROP_LOG_EVERY {
+            counter.record();
+        }
+        assert_eq!(counter.total(), DROP_LOG_EVERY);
+        assert!(should_log_drop(1));
+        assert!(!should_log_drop(2));
+        assert!(should_log_drop(DROP_LOG_EVERY));
+        assert!(!should_log_drop(DROP_LOG_EVERY + 1));
+        assert!(should_log_drop(DROP_LOG_EVERY * 2));
+    }
+
+    #[tokio::test]
+    async fn bounded_data_channel_drops_instead_of_growing() {
+        let (tx, mut rx) = mpsc::channel::<Data>(1);
+        let msg = || Data::RelayServers0("relay".to_owned());
+        tx.try_send(msg()).unwrap();
+        assert!(matches!(
+            tx.try_send(msg()),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
+        // Draining one slot admits exactly one more; the queue never exceeds its bound.
+        assert!(rx.recv().await.is_some());
+        tx.try_send(msg()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn ws_map_entry_is_removed_only_by_a_ws_connection() {
+        let map: Mutex<HashMap<SocketAddr, u32>> = Mutex::new(HashMap::new());
+        let addr: SocketAddr = "198.51.100.9:4000".parse().unwrap();
+        let other: SocketAddr = "198.51.100.10:4000".parse().unwrap();
+        {
+            let mut map = map.lock().await;
+            map.insert(addr, 1);
+            map.insert(other, 2);
+        }
+        // A TCP connection ending at the same address must not remove the WS
+        // connection's parked entry.
+        assert!(!remove_ws_entry(&map, addr, false).await);
+        assert!(map.lock().await.contains_key(&addr));
+        assert!(remove_ws_entry(&map, addr, true).await);
+        // Removing twice is a no-op, and the other connection's entry survives.
+        assert!(!remove_ws_entry(&map, addr, true).await);
+        let map = map.lock().await;
+        assert_eq!(map.len(), 1);
+        assert!(map.contains_key(&other));
+    }
+
+    const METRICS_FIELDS: &[&str] = &[
+        "version",
+        "uptime_secs",
+        "connections",
+        "connections_limit",
+        "per_ip_entries",
+        "per_ip_limit",
+        "peers_in_memory",
+        "peers_in_memory_limit",
+        "registered_peers",
+        "online_peers",
+        "ip_blocker_entries",
+        "ip_changes_entries",
+        "ip_tracked_limit",
+        "data_queue_capacity",
+        "data_queue_drops",
+        "punch_tasks_limit",
+        "punch_tasks_available",
+        "punch_drops",
+        "admission_rejections",
+        "peer_map_rejections",
+        "registered_peer_rejections",
+        "must_login",
+        "always_use_relay",
+    ];
+
+    async fn metrics(server: &RendezvousServer) -> serde_json::Value {
+        let raw = server.check_cmd(b"metrics").await;
+        assert_eq!(
+            raw.trim_end().lines().count(),
+            1,
+            "metrics must be exactly one line: {raw:?}"
+        );
+        serde_json::from_str(raw.trim()).expect("metrics must be valid JSON")
+    }
+
+    #[tokio::test]
+    async fn metrics_is_one_json_line_with_the_documented_aggregate_fields() {
+        init_start_time();
+        let ts = test_server().await;
+        let value = metrics(&ts.server).await;
+        let object = value.as_object().expect("metrics must be a JSON object");
+        for field in METRICS_FIELDS {
+            assert!(
+                object.contains_key(*field),
+                "missing metrics field {field}: {value}"
+            );
+        }
+        // Exactly the documented fields: no per-peer, per-IP or per-UUID
+        // label can ever be added unnoticed.
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let mut expected = METRICS_FIELDS.to_vec();
+        expected.sort_unstable();
+        assert_eq!(keys, expected, "unexpected metrics schema: {value}");
+        assert!(
+            object
+                .values()
+                .all(|v| v.is_string() || v.is_number() || v.is_boolean()),
+            "metrics values must be scalars: {value}"
+        );
+        assert_eq!(value["version"], crate::version::VERSION);
+        assert_eq!(
+            value["data_queue_capacity"],
+            ts.server.tx.max_capacity() as u64
+        );
+        assert_eq!(
+            value["punch_tasks_limit"],
+            MAX_CONCURRENT_PUNCH_TASKS as u64
+        );
+    }
+
+    #[tokio::test]
+    async fn metrics_counters_track_admission_state() {
+        init_start_time();
+        let ts = test_server().await;
+        let admission = admission();
+        let before = metrics(&ts.server).await["connections"].as_u64().unwrap();
+        let connection = admission.try_connection().unwrap();
+        let ip_guard = admission.try_ip(ip("203.0.113.77")).unwrap();
+        let value = metrics(&ts.server).await;
+        assert_eq!(value["connections"].as_u64().unwrap(), before + 1);
+        assert_eq!(value["per_ip_entries"].as_u64(), Some(1));
+        drop((connection, ip_guard));
+        let value = metrics(&ts.server).await;
+        assert_eq!(value["connections"].as_u64().unwrap(), before);
+        assert_eq!(value["per_ip_entries"].as_u64(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn metrics_omits_unavailable_fields_instead_of_zeroing_them() {
+        init_start_time();
+        let ts = test_server().await;
+        assert!(metrics(&ts.server).await.get("registered_peers").is_some());
+        // An unreadable database means the persisted peer count is unknown:
+        // the field is omitted, never reported as zero.
+        ts.server.pm.db.close_for_test();
+        let value = metrics(&ts.server).await;
+        assert!(
+            value.get("registered_peers").is_none(),
+            "registered_peers must be omitted when the database cannot be read: {value}"
+        );
+        // The rest of the document is still served.
+        assert!(value.get("online_peers").is_some());
+        assert!(value.get("peers_in_memory").is_some());
+    }
+
+    #[tokio::test]
+    async fn metrics_command_parses_through_the_admin_cli() {
+        init_start_time();
+        let ts = test_server().await;
+        assert!(
+            ts.server.check_cmd(b"h").await.contains("metrics"),
+            "help must list metrics"
+        );
+        // The Go API sends the command and its (empty) argument
+        // space-separated; the first token selects the command.
+        let raw = ts.server.check_cmd(b"metrics ").await;
+        assert!(raw.trim_start().starts_with('{'));
+        metrics(&ts.server).await;
+    }
+
+    #[tokio::test]
+    async fn invalid_registration_is_rejected_without_a_db_write() {
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "198.51.100.70:21116".parse().unwrap();
+        let cases = vec![
+            register_pk_msg(
+                "12345",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                &"1".repeat(MAX_ID_BYTES + 1),
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                "12345\n",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                "12345 id",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg("123456", "", &Bytes::new(), &Bytes::from_static(b"pk")),
+            register_pk_msg(
+                "123456",
+                "",
+                &Bytes::from(vec![1; MAX_UUID_BYTES + 1]),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg("123456", "", &Bytes::from_static(b"uuid"), &Bytes::new()),
+            register_pk_msg(
+                "123456",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from(vec![1; MAX_PK_BYTES + 1]),
+            ),
+        ];
+        for case in cases {
+            assert_eq!(
+                register(&mut ts.server, addr, case).await,
+                register_pk_response::Result::INVALID_ID_FORMAT
+            );
+        }
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 0);
+        assert!(!ts.server.pm.is_in_memory("123456").await);
+    }
+
+    #[tokio::test]
+    async fn hostname_length_id_is_accepted() {
+        let mut ts = test_server().await;
+        // hbb_common can derive the id from the hostname; 255 bytes is the
+        // DNS hostname limit on macOS and Windows, so a smaller bound would
+        // refuse real clients.
+        let id = "a".repeat(255);
+        let addr: SocketAddr = "198.51.100.71:21116".parse().unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    &id,
+                    "",
+                    &Bytes::from_static(b"uuid"),
+                    &Bytes::from_static(b"pk")
+                )
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 1);
+    }
+
+    async fn ws_tcp_pair() -> (TcpStream, TcpStream, SocketAddr) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connect = TcpStream::connect(addr);
+        let accept = listener.accept();
+        let (accepted, client) = tokio::join!(accept, connect);
+        (accepted.unwrap().0, client.unwrap(), addr)
+    }
+
+    #[tokio::test]
+    async fn upgrade_times_out_when_the_peer_stalls() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let (server, _client, addr) = ws_tcp_pair().await;
+        // The client sends nothing: no HTTP upgrade request ever arrives.
+        let started = Instant::now();
+        let upgraded = accept_ws_upgrade(
+            server,
+            |_req: &Request, response: Response| Ok(response),
+            50,
+            addr,
+            1024,
+        )
+        .await
+        .unwrap();
+        assert!(upgraded.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn upgrade_succeeds_within_the_bound() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let (server, mut client, addr) = ws_tcp_pair().await;
+        client
+            .write_all(
+                b"GET / HTTP/1.1\r\n\
+                  Host: localhost\r\n\
+                  Upgrade: websocket\r\n\
+                  Connection: Upgrade\r\n\
+                  Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                  Sec-WebSocket-Version: 13\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let upgraded = accept_ws_upgrade(
+            server,
+            |_req: &Request, response: Response| Ok(response),
+            1_000,
+            addr,
+            1024,
+        )
+        .await
+        .unwrap();
+        assert!(upgraded.is_some());
+    }
+
+    #[tokio::test]
+    async fn oversized_ws_message_is_refused_under_the_configured_cap() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cap = 64;
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            accept_ws_upgrade(
+                stream,
+                |_req: &Request, response: Response| Ok(response),
+                1_000,
+                addr,
+                cap,
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{}", addr))
+            .await
+            .unwrap();
+        let mut server = server.await.unwrap();
+        // A message at the cap arrives.
+        client
+            .send(tungstenite::Message::Binary(vec![7u8; cap]))
+            .await
+            .unwrap();
+        match server.next().await.unwrap().unwrap() {
+            tungstenite::Message::Binary(bytes) => assert_eq!(bytes.len(), cap),
+            other => panic!("unexpected message: {:?}", other),
+        }
+        // One byte over is refused instead of being buffered.
+        let _ = client
+            .send(tungstenite::Message::Binary(vec![7u8; cap + 1]))
+            .await;
+        let err = server.next().await.unwrap().unwrap_err();
+        assert!(
+            matches!(err, tungstenite::Error::Capacity(_)),
+            "unexpected error: {err}"
+        );
+    }
 }

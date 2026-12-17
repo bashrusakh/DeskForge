@@ -1558,6 +1558,7 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "sqlx",
+ "tokio",
  "tokio-tungstenite 0.17.2",
  "tower-http",
  "tungstenite 0.17.3",

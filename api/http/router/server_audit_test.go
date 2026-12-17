@@ -21,6 +21,7 @@ import (
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
+	"rustdesk-server/api/utils"
 )
 
 // TestServerAuditRoutesRequireServerAdmin proves the server-observed audit
@@ -156,5 +157,32 @@ func TestServerAuditRoutesRequireServerAdmin(t *testing.T) {
 	}
 	if got := rowCount(); got != 0 {
 		t.Fatalf("rows after admin deletions = %d, want 0", got)
+	}
+
+	// The admin rate class applies to this surface too: with an admin budget
+	// of one request, a second admin call is refused. A bind guarded only by
+	// AdminPrivilege would inherit the (much larger) user class instead.
+	previous := global.RateLimiter
+	limiter := utils.NewRateLimiter(utils.RateLimitConfig{
+		Window: time.Minute, MaxEntries: 100,
+		Public: 100, User: 100, Admin: 1, Sensitive: 100,
+	})
+	global.RateLimiter = limiter
+	t.Cleanup(func() {
+		global.RateLimiter = previous
+		limiter.Stop()
+	})
+	probe := func() int {
+		request := httptest.NewRequest(http.MethodGet, "/api/admin/server_audit/list", nil)
+		request.Header.Set("api-token", "admin")
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+	if code := probe(); code != http.StatusOK {
+		t.Fatalf("first admin-class request: status = %d, want 200", code)
+	}
+	if code := probe(); code != http.StatusTooManyRequests {
+		t.Fatalf("second admin-class request: status = %d, want 429", code)
 	}
 }

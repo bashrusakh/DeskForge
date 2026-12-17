@@ -3161,4 +3161,70 @@ mod tests {
         assert!(map.contains_key("id3"));
         assert!(map.contains_key("id4"));
     }
+
+    async fn test_capped_peer_map(max_peers: usize) -> (PeerMap, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-capped-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        (PeerMap::for_test(db, max_peers, 0), path)
+    }
+
+    #[tokio::test]
+    async fn sweep_does_not_remove_an_entry_that_is_concurrently_locked() {
+        let (pm, path) = test_capped_peer_map(1).await;
+        let first = pm.get_or("111111").await.unwrap();
+        // An unregistered placeholder is evictable once its attempt is stale.
+        first.write().await.reg_pk.1 = Instant::now() - Duration::from_secs(31);
+        // A concurrent reader holds the entry while the sweep runs.
+        let guard = first.read().await;
+        assert!(pm.get_or("222222").await.is_err());
+        assert!(pm.is_in_memory("111111").await);
+        drop(guard);
+        // Released, it is evictable again.
+        assert!(pm.get_or("222222").await.is_ok());
+        assert!(!pm.is_in_memory("111111").await);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn peer_map_evicts_an_offline_cached_peer_and_reloads_it() {
+        let (pm, path) = test_capped_peer_map(1).await;
+        pm.db
+            .insert_peer("111111", b"uuid", b"pk", "{}")
+            .await
+            .unwrap();
+        let cached = pm.get("111111").await.unwrap();
+        assert!(pm.is_in_memory("111111").await);
+
+        assert!(pm.get_or("222222").await.is_ok());
+        assert!(!pm.is_in_memory("111111").await);
+        // The peer is still persisted and is re-read on demand.
+        assert!(!cached.read().await.guid.is_empty());
+        assert!(pm.get("111111").await.is_some());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn oversized_stored_peer_info_is_ignored_on_load() {
+        let (pm, path) = test_capped_peer_map(10).await;
+        pm.db
+            .insert_peer(
+                "111111",
+                b"uuid",
+                b"pk",
+                &"x".repeat(MAX_PEER_INFO_BYTES + 1),
+            )
+            .await
+            .unwrap();
+        let peer = pm.get("111111").await.unwrap();
+        assert!(peer.read().await.info.ip.is_empty());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
 }

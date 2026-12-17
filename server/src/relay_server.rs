@@ -413,6 +413,37 @@ struct ConnectionAdmission {
     _ip: AdmissionGuard,
 }
 
+/// Reserve the connection and per-IP slots for one accepted socket before its
+/// handshake or first message is read, so a peer that stalls either is still
+/// bounded by the caps.
+fn reserve_connection(
+    admission: &Arc<Admission>,
+    addr: SocketAddr,
+) -> Result<ConnectionAdmission, &'static str> {
+    let connection = admission.try_connection()?;
+    let ip = admission.try_ip(hbb_common::try_into_v4(addr).ip())?;
+    Ok(ConnectionAdmission {
+        _connection: connection,
+        _ip: ip,
+    })
+}
+
+/// Move a per-IP reservation to the client identity resolved by a trusted
+/// proxy. The socket-IP reservation is released before the resolved one is
+/// acquired, so a transfer never transiently counts the connection twice. A
+/// failed acquire drops the old reservation and the caller must reject.
+fn transfer_ip_reservation(
+    admission: &Arc<Admission>,
+    guard: AdmissionGuard,
+    ip: IpAddr,
+) -> Result<AdmissionGuard, &'static str> {
+    if guard.ip() == Some(ip) {
+        return Ok(guard);
+    }
+    drop(guard);
+    admission.try_ip(ip)
+}
+
 /// Resolve a forwarded client IP only when the TCP peer is a configured
 /// trusted proxy. Remote peers always keep their real socket address.
 fn forwarded_client_ip(peer_ip: IpAddr, headers: &tungstenite::http::HeaderMap) -> Option<IpAddr> {
@@ -1012,10 +1043,29 @@ async fn handle_connection(
         log::info!("{} blocked", ip);
         return;
     }
+    let admission = admission();
+    let connection_admission = match reserve_connection(&admission, addr) {
+        Ok(admission) => admission,
+        Err(reason) => {
+            log_admission_rejection(reason, addr);
+            return;
+        }
+    };
     let key = key.to_owned();
     let limiter = limiter.clone();
     tokio::spawn(async move {
-        allow_err!(make_pair(stream, addr, &key, limiter, ws).await);
+        allow_err!(
+            make_pair(
+                stream,
+                addr,
+                &key,
+                limiter,
+                ws,
+                admission,
+                connection_admission
+            )
+            .await
+        );
     });
 }
 
@@ -1025,6 +1075,8 @@ async fn make_pair(
     key: &str,
     limiter: Limiter,
     ws: bool,
+    admission: Arc<Admission>,
+    connection_admission: ConnectionAdmission,
 ) -> ResultType<()> {
     if ws {
         use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -1058,33 +1110,56 @@ async fn make_pair(
             log::info!("{} blocked", ip);
             return Ok(());
         }
-        make_pair_(ws_stream, addr, key, limiter).await;
+        // Hand the socket reservation to the identity the proxy resolved,
+        // releasing the socket reservation first so the connection is never
+        // counted twice. A failed transfer rejects the connection.
+        let ConnectionAdmission {
+            _connection: connection,
+            _ip: ip_guard,
+        } = connection_admission;
+        let ip_guard =
+            match transfer_ip_reservation(&admission, ip_guard, hbb_common::try_into_v4(addr).ip())
+            {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    log_admission_rejection(reason, addr);
+                    return Ok(());
+                }
+            };
+        make_pair_(
+            ws_stream,
+            addr,
+            key,
+            limiter,
+            admission,
+            ConnectionAdmission {
+                _connection: connection,
+                _ip: ip_guard,
+            },
+        )
+        .await;
     } else {
-        make_pair_(FramedStream::from(stream, addr), addr, key, limiter).await;
+        make_pair_(
+            FramedStream::from(stream, addr),
+            addr,
+            key,
+            limiter,
+            admission,
+            connection_admission,
+        )
+        .await;
     }
     Ok(())
 }
 
-async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limiter: Limiter) {
-    let admission = admission();
-    let connection = match admission.try_connection() {
-        Ok(guard) => guard,
-        Err(reason) => {
-            log_admission_rejection(reason, addr);
-            return;
-        }
-    };
-    let ip_guard = match admission.try_ip(addr.ip()) {
-        Ok(guard) => guard,
-        Err(reason) => {
-            log_admission_rejection(reason, addr);
-            return;
-        }
-    };
-    let connection_admission = ConnectionAdmission {
-        _connection: connection,
-        _ip: ip_guard,
-    };
+async fn make_pair_(
+    stream: impl StreamTrait,
+    addr: SocketAddr,
+    key: &str,
+    limiter: Limiter,
+    admission: Arc<Admission>,
+    connection_admission: ConnectionAdmission,
+) {
     let mut stream = stream;
     stream.set_max_packet_length(FIRST_MESSAGE_MAX_BYTES);
     if let Ok(Some(Ok(bytes))) = timeout(FIRST_MESSAGE_TIMEOUT_MS, stream.recv()).await {
@@ -1101,7 +1176,22 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                     // legs cannot pair on one grant.
                     let mut grants = GRANTS.lock().await;
                     let now = Instant::now();
-                    let (mut peer, parked_guards) = match PEERS.lock().await.remove(&rf.uuid) {
+                    // A second leg takes a parked socket and its reservations,
+                    // so the active permit is checked first: a rejection must
+                    // leave the parked leg (and its unconsumed grant) usable.
+                    let mut peers = PEERS.lock().await;
+                    let active = if peers.contains_key(&rf.uuid) {
+                        match admission.try_active() {
+                            Ok(guard) => Some(guard),
+                            Err(reason) => {
+                                log_admission_rejection(reason, addr);
+                                return;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let (mut peer, parked_guards) = match peers.remove(&rf.uuid) {
                         Some(ParkedLeg {
                             stream,
                             pending,
@@ -1110,7 +1200,12 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                         }) => (Some(stream), Some((pending, admission))),
                         None => (None, None),
                     };
+                    drop(peers);
                     if let Some(peer) = peer.as_mut() {
+                        let active = match active {
+                            Some(guard) => guard,
+                            None => return,
+                        };
                         if grants.consume(&rf.uuid, now).is_none() {
                             // The grant expired between the legs: close both
                             // instead of relaying unauthorized.
@@ -1130,13 +1225,6 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                             stream.set_raw();
                             log::info!("Both are raw");
                         }
-                        let active = match admission.try_active() {
-                            Ok(guard) => guard,
-                            Err(reason) => {
-                                log_admission_rejection(reason, addr);
-                                return;
-                            }
-                        };
                         // Hold the half-pair's reservations for the whole relay,
                         // exactly as long as its socket is in use.
                         // Waiting ends when the leg pairs; its socket
@@ -1489,6 +1577,80 @@ mod tests {
         <Limiter>::new(1_000_000_000 as _)
     }
 
+    /// Admission limits wide enough that ordinary relay tests never hit a cap.
+    fn test_limits(per_ip: usize) -> AdmissionLimits {
+        AdmissionLimits {
+            max_connections: 100,
+            max_pending_pairs: 100,
+            max_active_pairs: 100,
+            max_connections_per_ip: per_ip,
+        }
+    }
+
+    /// Reserve one connection and its per-IP slot, as the accept path does.
+    fn reserve(admission: &Arc<Admission>, source: IpAddr) -> ConnectionAdmission {
+        ConnectionAdmission {
+            _connection: admission.try_connection().unwrap(),
+            _ip: admission.try_ip(source).unwrap(),
+        }
+    }
+
+    /// Run one relay leg against its own admission instance. Tests that inspect
+    /// admission share one explicitly with `make_pair_` instead.
+    fn pair(
+        stream: impl StreamTrait,
+        addr: SocketAddr,
+        key: &str,
+        limiter: Limiter,
+    ) -> impl std::future::Future<Output = ()> {
+        let admission = Arc::new(Admission::new(test_limits(100)));
+        let connection = reserve(&admission, addr.ip());
+        let key = key.to_owned();
+        async move { make_pair_(stream, addr, &key, limiter, admission, connection).await }
+    }
+
+    fn assert_idle(admission: &Admission) {
+        let snapshot = admission.snapshot();
+        assert_eq!(
+            (snapshot.connections, snapshot.pending, snapshot.active),
+            (0, 0, 0),
+            "admission counters must return to zero"
+        );
+        assert!(
+            snapshot.per_ip.is_empty(),
+            "per-ip counters must return to zero: {:?}",
+            snapshot.per_ip
+        );
+    }
+
+    /// Restores the process-global admission limits when dropped, so a
+    /// mid-test panic cannot leave lowered caps for the other tests.
+    struct RestoreLimits {
+        admission: Arc<Admission>,
+        limits: AdmissionLimits,
+    }
+
+    impl Drop for RestoreLimits {
+        fn drop(&mut self) {
+            self.admission.set_limits(self.limits);
+        }
+    }
+
+    async fn wait_until(
+        admission: &Admission,
+        what: &str,
+        predicate: impl Fn(&AdmissionSnapshot) -> bool,
+    ) -> AdmissionSnapshot {
+        for _ in 0..5000 {
+            let snapshot = admission.snapshot();
+            if predicate(&snapshot) {
+                return snapshot;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        panic!("timed out waiting for {what}: {:?}", admission.snapshot());
+    }
+
     async fn wait_parked(uuid: &str) {
         for _ in 0..1000 {
             if PEERS.lock().await.contains_key(uuid) {
@@ -1544,15 +1706,16 @@ mod tests {
         let second = new_leg();
         first.request.send(request_relay(uuid, "")).unwrap();
         second.request.send(request_relay(uuid, "")).unwrap();
-        tokio::spawn(make_pair_(first.stream, addr(1), "", limiter()));
+        tokio::spawn(pair(first.stream, addr(1), "", limiter()));
         wait_parked(uuid).await;
-        tokio::spawn(make_pair_(second.stream, addr(2), "", limiter()));
+        tokio::spawn(pair(second.stream, addr(2), "", limiter()));
         wait_paired(uuid).await;
         (first.request, second.request, second.relayed)
     }
 
     #[tokio::test]
     async fn a_granted_pair_relays_and_consumes_the_grant() {
+        let _serial = RELAY_SERIAL.lock().await;
         let uuid = "test-pair-uuid";
         let (first_request, _second_request, mut second_relayed) = paired(uuid).await;
 
@@ -1568,7 +1731,7 @@ mod tests {
         // Consumed: a new pair with the same uuid is closed on its first leg.
         let third = new_leg();
         third.request.send(request_relay(uuid, "")).unwrap();
-        timeout(1000, make_pair_(third.stream, addr(3), "", limiter()))
+        timeout(1000, pair(third.stream, addr(3), "", limiter()))
             .await
             .unwrap();
         assert!(third.closed.load(Ordering::SeqCst));
@@ -1577,10 +1740,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_ungranted_first_leg_is_closed_and_never_parked() {
+        let _serial = RELAY_SERIAL.lock().await;
         let uuid = "test-no-grant";
         let leg = new_leg();
         leg.request.send(request_relay(uuid, "")).unwrap();
-        timeout(1000, make_pair_(leg.stream, addr(4), "", limiter()))
+        timeout(1000, pair(leg.stream, addr(4), "", limiter()))
             .await
             .unwrap();
         assert!(leg.closed.load(Ordering::SeqCst));
@@ -1589,13 +1753,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_wrong_or_expired_grant_is_closed() {
+        let _serial = RELAY_SERIAL.lock().await;
         let wrong = "test-wrong-uuid";
         assert_eq!(grant(wrong, GUID, 1).await, "OK");
         let leg = new_leg();
         leg.request
             .send(request_relay("test-other-uuid", ""))
             .unwrap();
-        timeout(1000, make_pair_(leg.stream, addr(5), "", limiter()))
+        timeout(1000, pair(leg.stream, addr(5), "", limiter()))
             .await
             .unwrap();
         assert!(leg.closed.load(Ordering::SeqCst));
@@ -1613,7 +1778,7 @@ mod tests {
             .expires = Instant::now() - Duration::from_secs(1);
         let leg = new_leg();
         leg.request.send(request_relay(expired, "")).unwrap();
-        timeout(1000, make_pair_(leg.stream, addr(6), "", limiter()))
+        timeout(1000, pair(leg.stream, addr(6), "", limiter()))
             .await
             .unwrap();
         assert!(leg.closed.load(Ordering::SeqCst));
@@ -1622,11 +1787,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_grant_expiring_between_the_legs_closes_both() {
+        let _serial = RELAY_SERIAL.lock().await;
         let uuid = "test-expire-between";
         assert_eq!(grant(uuid, GUID, 1).await, "OK");
         let first = new_leg();
         first.request.send(request_relay(uuid, "")).unwrap();
-        tokio::spawn(make_pair_(first.stream, addr(7), "", limiter()));
+        tokio::spawn(pair(first.stream, addr(7), "", limiter()));
         wait_parked(uuid).await;
 
         // Expire the parked grant, then arrive as the second leg.
@@ -1634,7 +1800,7 @@ mod tests {
             Instant::now() - Duration::from_secs(1);
         let second = new_leg();
         second.request.send(request_relay(uuid, "")).unwrap();
-        timeout(1000, make_pair_(second.stream, addr(8), "", limiter()))
+        timeout(1000, pair(second.stream, addr(8), "", limiter()))
             .await
             .unwrap();
         assert!(second.closed.load(Ordering::SeqCst));
@@ -1647,6 +1813,7 @@ mod tests {
     /// sleeper waking later leaves that leg parked and pairable.
     #[tokio::test]
     async fn a_stale_park_sleeper_does_not_remove_a_newer_leg() {
+        let _serial = RELAY_SERIAL.lock().await;
         let uuid = "test-stale-park";
         assert_eq!(grant(uuid, GUID, 1).await, "OK");
         // Shorten the grant so the real sleeper wakes during the test (the
@@ -1657,21 +1824,21 @@ mod tests {
 
         let first = new_leg();
         first.request.send(request_relay(uuid, "")).unwrap();
-        let first_task = tokio::spawn(make_pair_(first.stream, addr(30), "", limiter()));
+        let first_task = tokio::spawn(pair(first.stream, addr(30), "", limiter()));
         let first_generation = parked_generation(uuid).await;
 
         // The first leg pairs with its peer and leaves the map, but its
         // sleeper keeps waiting for the original grant lifetime.
         let peer = new_leg();
         peer.request.send(request_relay(uuid, "")).unwrap();
-        tokio::spawn(make_pair_(peer.stream, addr(31), "", limiter()));
+        tokio::spawn(pair(peer.stream, addr(31), "", limiter()));
         wait_paired(uuid).await;
 
         // A retry takes the same uuid: new grant, new parked leg, new sleeper.
         assert_eq!(grant(uuid, GUID, 2).await, "OK");
         let mut retry = new_leg();
         retry.request.send(request_relay(uuid, "")).unwrap();
-        tokio::spawn(make_pair_(retry.stream, addr(32), "", limiter()));
+        tokio::spawn(pair(retry.stream, addr(32), "", limiter()));
         let retry_generation = parked_generation(uuid).await;
         assert_ne!(retry_generation, first_generation);
 
@@ -1685,7 +1852,7 @@ mod tests {
         assert!(PEERS.lock().await.contains_key(uuid));
         let mut second = new_leg();
         second.request.send(request_relay(uuid, "")).unwrap();
-        tokio::spawn(make_pair_(second.stream, addr(33), "", limiter()));
+        tokio::spawn(pair(second.stream, addr(33), "", limiter()));
         wait_paired(uuid).await;
         retry.request.send(BytesMut::from(&b"payload"[..])).unwrap();
         let got = timeout(1000, second.relayed.recv()).await.unwrap().unwrap();
@@ -1694,9 +1861,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_direct_entry_is_closed() {
+        let _serial = RELAY_SERIAL.lock().await;
         let leg = new_leg();
         leg.request.send(request_relay("", "")).unwrap();
-        timeout(1000, make_pair_(leg.stream, addr(9), "", limiter()))
+        timeout(1000, pair(leg.stream, addr(9), "", limiter()))
             .await
             .unwrap();
         assert!(leg.closed.load(Ordering::SeqCst));
@@ -1705,11 +1873,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_licence_key_check_still_precedes_the_grant() {
+        let _serial = RELAY_SERIAL.lock().await;
         let uuid = "test-licence-uuid";
         assert_eq!(grant(uuid, GUID, 1).await, "OK");
         let leg = new_leg();
         leg.request.send(request_relay(uuid, "wrong")).unwrap();
-        timeout(1000, make_pair_(leg.stream, addr(10), "right", limiter()))
+        timeout(1000, pair(leg.stream, addr(10), "right", limiter()))
             .await
             .unwrap();
         assert!(leg.closed.load(Ordering::SeqCst));
@@ -1721,11 +1890,12 @@ mod tests {
     /// consume the grant.
     #[tokio::test]
     async fn two_concurrent_second_legs_cannot_both_pair() {
+        let _serial = RELAY_SERIAL.lock().await;
         let uuid = "test-concurrent-pair";
         assert_eq!(grant(uuid, GUID, 1).await, "OK");
         let first = new_leg();
         first.request.send(request_relay(uuid, "")).unwrap();
-        tokio::spawn(make_pair_(first.stream, addr(20), "", limiter()));
+        tokio::spawn(pair(first.stream, addr(20), "", limiter()));
         wait_parked(uuid).await;
 
         // Hold the grants lock so both second legs are queued on it, then
@@ -1736,8 +1906,8 @@ mod tests {
         let mut third = new_leg();
         second.request.send(request_relay(uuid, "")).unwrap();
         third.request.send(request_relay(uuid, "")).unwrap();
-        let second_task = tokio::spawn(make_pair_(second.stream, addr(21), "", limiter()));
-        let third_task = tokio::spawn(make_pair_(third.stream, addr(22), "", limiter()));
+        let second_task = tokio::spawn(pair(second.stream, addr(21), "", limiter()));
+        let third_task = tokio::spawn(pair(third.stream, addr(22), "", limiter()));
         drop(guard);
 
         for _ in 0..1000 {
@@ -1892,5 +2062,635 @@ mod tests {
         let grants = GRANTS.lock().await;
         assert_eq!(grants.entries.get(uuid).unwrap().target_guid, GUID);
         assert_eq!(grants.entries.get(uuid).unwrap().expires, expires);
+    }
+
+    // ---- Admission and metrics coverage ----
+
+    /// Serializes tests that inspect process-wide relay counters or park legs.
+    static RELAY_SERIAL: Mutex<()> = Mutex::const_new(());
+
+    fn ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    async fn tcp_pair() -> (TcpStream, TcpStream, SocketAddr) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connect = TcpStream::connect(addr);
+        let accept = listener.accept();
+        let (accepted, client) = tokio::join!(accept, connect);
+        (accepted.unwrap().0, client.unwrap(), addr)
+    }
+
+    #[test]
+    fn connection_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_connections: 2,
+            ..test_limits(100)
+        }));
+        let first = admission.try_connection().unwrap();
+        let second = admission.try_connection().unwrap();
+        assert_eq!(admission.try_connection().err(), Some("connection cap"));
+        drop(first);
+        let third = admission.try_connection().unwrap();
+        assert_eq!(admission.snapshot().connections, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().connections, 0);
+    }
+
+    #[test]
+    fn pending_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_pending_pairs: 2,
+            ..test_limits(100)
+        }));
+        let first = admission.try_pending().unwrap();
+        let second = admission.try_pending().unwrap();
+        assert_eq!(admission.try_pending().err(), Some("pending cap"));
+        drop(first);
+        let third = admission.try_pending().unwrap();
+        assert_eq!(admission.snapshot().pending, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().pending, 0);
+    }
+
+    #[test]
+    fn active_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_active_pairs: 2,
+            ..test_limits(100)
+        }));
+        let first = admission.try_active().unwrap();
+        let second = admission.try_active().unwrap();
+        assert_eq!(admission.try_active().err(), Some("active cap"));
+        drop(first);
+        let third = admission.try_active().unwrap();
+        assert_eq!(admission.snapshot().active, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().active, 0);
+    }
+
+    #[test]
+    fn per_ip_cap_enforced_and_released_on_disconnect() {
+        let admission = Arc::new(Admission::new(test_limits(2)));
+        let ip_a = ip("198.51.100.1");
+        let ip_b = ip("198.51.100.2");
+        let a1 = admission.try_ip(ip_a).unwrap();
+        let a2 = admission.try_ip(ip_a).unwrap();
+        assert_eq!(admission.try_ip(ip_a).err(), Some("per-ip connection cap"));
+        let b1 = admission.try_ip(ip_b).unwrap();
+        assert_eq!(admission.snapshot().per_ip, vec![(ip_a, 2), (ip_b, 1)]);
+        drop(a1);
+        drop(a2);
+        // The other source is unaffected by A's disconnect.
+        assert_eq!(admission.snapshot().per_ip, vec![(ip_b, 1)]);
+        let a3 = admission.try_ip(ip_a).unwrap();
+        drop((a3, b1));
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[test]
+    fn release_is_idempotent() {
+        let admission = Arc::new(Admission::new(test_limits(100)));
+        let source = ip("203.0.113.5");
+        let mut guard = admission.try_ip(source).unwrap();
+        guard.release();
+        guard.release();
+        drop(guard);
+        assert!(admission.snapshot().per_ip.is_empty());
+
+        let mut pending = admission.try_pending().unwrap();
+        pending.release();
+        pending.release();
+        drop(pending);
+        assert_eq!(admission.snapshot().pending, 0);
+    }
+
+    #[test]
+    fn counters_return_to_zero() {
+        let admission = Arc::new(Admission::new(test_limits(100)));
+        let source = ip("192.0.2.1");
+        let conn = admission.try_connection().unwrap();
+        let ip_guard = admission.try_ip(source).unwrap();
+        let pending = admission.try_pending().unwrap();
+        let active = admission.try_active().unwrap();
+        let snapshot = admission.snapshot();
+        assert_eq!(
+            (snapshot.connections, snapshot.pending, snapshot.active),
+            (1, 1, 1)
+        );
+        assert_eq!(snapshot.per_ip, vec![(source, 1)]);
+        drop((conn, ip_guard, pending, active));
+        assert_idle(&admission);
+    }
+
+    #[test]
+    fn ip_reservation_transfer_never_double_counts() {
+        let admission = Arc::new(Admission::new(test_limits(1)));
+        let socket_ip = ip("127.0.0.1");
+        let client_ip = ip("203.0.113.30");
+        let guard = admission.try_ip(socket_ip).unwrap();
+        let guard = transfer_ip_reservation(&admission, guard, client_ip).unwrap();
+        // The socket-IP reservation is gone, not merely added to.
+        assert_eq!(admission.snapshot().per_ip, vec![(client_ip, 1)]);
+
+        // A failed transfer has already released the socket reservation, so
+        // the caller rejects the connection instead of leaving it mischarged.
+        let other_ip = ip("198.51.100.30");
+        let blocker = admission.try_ip(other_ip).unwrap();
+        assert_eq!(
+            transfer_ip_reservation(&admission, guard, other_ip).err(),
+            Some("per-ip connection cap")
+        );
+        assert_eq!(admission.snapshot().per_ip, vec![(other_ip, 1)]);
+        drop(blocker);
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[test]
+    fn forwarded_header_honored_only_for_trusted_proxies() {
+        let mut headers = tungstenite::http::HeaderMap::new();
+        headers.insert(
+            "X-Real-IP",
+            tungstenite::http::HeaderValue::from_static("203.0.113.9"),
+        );
+        // The default trusted set is loopback, where the reverse proxy runs.
+        assert_eq!(
+            forwarded_client_ip(ip("127.0.0.1"), &headers),
+            Some(ip("203.0.113.9"))
+        );
+        assert_eq!(
+            forwarded_client_ip(ip("192.0.2.10"), &headers),
+            None,
+            "a remote peer must not be able to spoof its source"
+        );
+    }
+
+    /// A stalled WebSocket upgrade still holds its connection and per-IP
+    /// reservations, so the caps bound how many can be open at once.
+    #[tokio::test]
+    async fn ws_upgrade_is_bounded_by_admission_before_the_handshake() {
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_connections: 1,
+            max_pending_pairs: 1,
+            max_active_pairs: 1,
+            max_connections_per_ip: 1,
+        }));
+        let (server, client, addr) = tcp_pair().await;
+        let connection = reserve(&admission, addr.ip());
+        let task = tokio::spawn(make_pair(
+            server,
+            addr,
+            "",
+            limiter(),
+            true,
+            admission.clone(),
+            connection,
+        ));
+        // The client sends nothing: the upgrade is stalled, not complete.
+        assert_eq!(admission.snapshot().connections, 1);
+        assert_eq!(admission.snapshot().per_ip, vec![(addr.ip(), 1)]);
+        assert_eq!(admission.try_connection().err(), Some("connection cap"));
+        assert_eq!(
+            admission.try_ip(addr.ip()).err(),
+            Some("per-ip connection cap")
+        );
+
+        // Closing the peer ends the upgrade and returns the reservations.
+        drop(client);
+        let _ = task.await.unwrap();
+        assert_idle(&admission);
+    }
+
+    /// The accept path itself reserves before spawning the handshake task: a
+    /// stalled upgrade holds the only slot, and the next accepted socket is
+    /// refused instead of starting another handshake.
+    #[tokio::test]
+    async fn stalled_ws_handshake_is_bounded_on_the_accept_path() {
+        let _serial = RELAY_SERIAL.lock().await;
+        let admission = admission();
+        let _restore = RestoreLimits {
+            admission: admission.clone(),
+            limits: admission.snapshot().limits,
+        };
+        admission.set_limits(AdmissionLimits {
+            max_connections: 1,
+            max_pending_pairs: 1,
+            max_active_pairs: 1,
+            max_connections_per_ip: 1,
+        });
+        let (server, client, addr) = tcp_pair().await;
+        handle_connection(server, addr, &limiter(), "", true).await;
+        wait_until(&admission, "the accept-path reservation", |snapshot| {
+            snapshot.connections == 1 && snapshot.per_ip == vec![(addr.ip(), 1)]
+        })
+        .await;
+
+        let (server2, mut client2, addr2) = tcp_pair().await;
+        handle_connection(server2, addr2, &limiter(), "", true).await;
+        // Refused before any upgrade: the peer sees its socket closed.
+        let mut buf = [0u8; 1];
+        assert_eq!(
+            timeout(1000, client2.read(&mut buf))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+
+        // Closing the stalled peer ends the upgrade and returns the slot.
+        drop(client);
+        wait_until(&admission, "release after the upgrade ends", |snapshot| {
+            snapshot.connections == 0 && snapshot.per_ip.is_empty()
+        })
+        .await;
+    }
+
+    /// A trusted proxy's forwarded client IP takes over the per-IP reservation
+    /// of the socket it arrived on: released first, acquired second.
+    #[tokio::test]
+    async fn trusted_forwarded_ip_moves_the_ws_reservation() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+        let admission = Arc::new(Admission::new(test_limits(10)));
+        let (server, client, addr) = tcp_pair().await;
+        let socket_ip = addr.ip();
+        let client_ip = ip("203.0.113.30");
+        let connection = reserve(&admission, socket_ip);
+        let task = tokio::spawn(make_pair(
+            server,
+            addr,
+            "",
+            limiter(),
+            true,
+            admission.clone(),
+            connection,
+        ));
+
+        let mut request = format!("ws://{addr}").into_client_request().unwrap();
+        request.headers_mut().insert(
+            "X-Real-IP",
+            tungstenite::http::HeaderValue::from_static("203.0.113.30"),
+        );
+        let (mut ws, _) = tokio_tungstenite::client_async(request, client)
+            .await
+            .unwrap();
+
+        wait_until(&admission, "the forwarded identity", |snapshot| {
+            snapshot.per_ip == vec![(client_ip, 1)]
+        })
+        .await;
+        // Never both: the socket-IP slot was released before the client one.
+        assert!(!admission
+            .snapshot()
+            .per_ip
+            .iter()
+            .any(|(entry, _)| *entry == socket_ip));
+
+        // A first message with no uuid ends the leg; every guard returns.
+        ws.send(tungstenite::Message::Binary(request_relay("", "").to_vec()))
+            .await
+            .unwrap();
+        task.await.unwrap().unwrap();
+        assert_idle(&admission);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_message_timeout_releases_admission() {
+        let admission = Arc::new(Admission::new(test_limits(10)));
+        let leg = new_leg();
+        let connection = reserve(&admission, addr(42_011).ip());
+        // No message arrives; paused time reaches the first-message bound.
+        make_pair_(
+            leg.stream,
+            addr(42_011),
+            "",
+            limiter(),
+            admission.clone(),
+            connection,
+        )
+        .await;
+        assert_idle(&admission);
+    }
+
+    #[tokio::test]
+    async fn malformed_first_message_releases_admission() {
+        let admission = Arc::new(Admission::new(test_limits(10)));
+        let leg = new_leg();
+        leg.request
+            .send(BytesMut::from(&b"not-a-rendezvous-message"[..]))
+            .unwrap();
+        let connection = reserve(&admission, addr(42_012).ip());
+        make_pair_(
+            leg.stream,
+            addr(42_012),
+            "",
+            limiter(),
+            admission.clone(),
+            connection,
+        )
+        .await;
+        assert_idle(&admission);
+    }
+
+    #[tokio::test]
+    async fn licence_key_mismatch_releases_admission() {
+        let admission = Arc::new(Admission::new(test_limits(10)));
+        let leg = new_leg();
+        leg.request
+            .send(request_relay("test-admission-licence", "wrong-key"))
+            .unwrap();
+        let connection = reserve(&admission, addr(42_013).ip());
+        make_pair_(
+            leg.stream,
+            addr(42_013),
+            "expected-key",
+            limiter(),
+            admission.clone(),
+            connection,
+        )
+        .await;
+        assert_idle(&admission);
+    }
+
+    /// Both sockets of a relay hold one connection and one per-IP unit each,
+    /// plus one active pair, until the relay closes.
+    #[tokio::test]
+    async fn paired_relay_holds_both_sockets_admission_until_close() {
+        let _serial = RELAY_SERIAL.lock().await;
+        let admission = Arc::new(Admission::new(test_limits(10)));
+        let uuid = "test-admission-paired";
+        assert_eq!(grant(uuid, GUID, 1).await, "OK");
+        let source = ip("127.0.0.1");
+
+        let first = new_leg();
+        let second = new_leg();
+        first.request.send(request_relay(uuid, "")).unwrap();
+        second.request.send(request_relay(uuid, "")).unwrap();
+        let first_task = tokio::spawn(make_pair_(
+            first.stream,
+            addr(42_021),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "parked leg", |snapshot| {
+            snapshot.pending == 1 && snapshot.connections == 1
+        })
+        .await;
+        let second_task = tokio::spawn(make_pair_(
+            second.stream,
+            addr(42_022),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "active pair", |snapshot| {
+            snapshot.active == 1 && snapshot.pending == 0
+        })
+        .await;
+
+        let snapshot = admission.snapshot();
+        assert_eq!(
+            (snapshot.connections, snapshot.pending, snapshot.active),
+            (2, 0, 1)
+        );
+        assert_eq!(snapshot.per_ip, vec![(source, 2)]);
+
+        drop(first.request);
+        drop(second.request);
+        second_task.await.unwrap();
+        assert_idle(&admission);
+
+        first_task.abort();
+        let _ = first_task.await;
+    }
+
+    /// A rejected second leg must leave the parked first leg (and its grant)
+    /// usable: the active cap is checked before the park is taken.
+    #[tokio::test]
+    async fn active_cap_rejection_preserves_the_parked_leg() {
+        let _serial = RELAY_SERIAL.lock().await;
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_active_pairs: 0,
+            ..test_limits(10)
+        }));
+        let uuid = "test-admission-active-cap";
+        assert_eq!(grant(uuid, GUID, 1).await, "OK");
+        let source = ip("127.0.0.1");
+
+        let first = new_leg();
+        first.request.send(request_relay(uuid, "")).unwrap();
+        let first_task = tokio::spawn(make_pair_(
+            first.stream,
+            addr(42_031),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "parked leg", |snapshot| snapshot.pending == 1).await;
+
+        let second = new_leg();
+        second.request.send(request_relay(uuid, "")).unwrap();
+        make_pair_(
+            second.stream,
+            addr(42_032),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        )
+        .await;
+
+        let snapshot = admission.snapshot();
+        assert_eq!(
+            (snapshot.connections, snapshot.pending, snapshot.active),
+            (1, 1, 0)
+        );
+        assert_eq!(snapshot.per_ip, vec![(source, 1)]);
+        assert!(
+            PEERS.lock().await.contains_key(uuid),
+            "the rejected pair must leave the parked leg in place"
+        );
+        // The grant was not consumed either: the leg is still pairable.
+        assert!(GRANTS
+            .lock()
+            .await
+            .remaining(uuid, Instant::now())
+            .is_some());
+
+        PEERS.lock().await.remove(uuid);
+        first_task.abort();
+        let _ = first_task.await;
+        assert_idle(&admission);
+    }
+
+    const METRICS_FIELDS: &[&str] = &[
+        "version",
+        "uptime_secs",
+        "connections",
+        "connections_limit",
+        "pending",
+        "pending_limit",
+        "active",
+        "active_limit",
+        "per_ip_entries",
+        "per_ip_limit",
+        "usage_entries",
+        "relay_sessions_total",
+        "relay_bytes_total",
+        "downgraded_sessions_total",
+        "admission_rejections",
+        "blacklist_entries",
+        "blocklist_entries",
+        "total_bandwidth_limit",
+        "single_bandwidth_limit",
+        "limit_speed",
+        "downgrade_threshold",
+        "downgrade_start_check_secs",
+    ];
+
+    fn metrics_json(raw: &str) -> serde_json::Value {
+        assert_eq!(
+            raw.trim_end().lines().count(),
+            1,
+            "metrics must be exactly one line: {raw:?}"
+        );
+        serde_json::from_str(raw.trim()).expect("metrics must be valid JSON")
+    }
+
+    async fn metrics() -> serde_json::Value {
+        metrics_json(&check_cmd(b"metrics", limiter()).await)
+    }
+
+    #[tokio::test]
+    async fn metrics_is_one_json_line_with_the_documented_aggregate_fields() {
+        crate::common::init_start_time();
+        let value = metrics().await;
+        let object = value.as_object().expect("metrics must be a JSON object");
+        for field in METRICS_FIELDS {
+            assert!(
+                object.contains_key(*field),
+                "missing metrics field {field}: {value}"
+            );
+        }
+        // Exactly the documented fields: no per-session, per-peer or per-IP
+        // label can ever be added unnoticed.
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let mut expected = METRICS_FIELDS.to_vec();
+        expected.sort_unstable();
+        assert_eq!(keys, expected, "unexpected metrics schema: {value}");
+        assert!(
+            object
+                .values()
+                .all(|v| v.is_string() || v.is_number() || v.is_boolean()),
+            "metrics values must be scalars: {value}"
+        );
+        assert_eq!(value["version"], crate::version::VERSION);
+        assert!(value["connections"].is_u64());
+        assert!(value["relay_bytes_total"].is_u64());
+    }
+
+    #[tokio::test]
+    async fn metrics_counters_track_admission_state() {
+        let _serial = RELAY_SERIAL.lock().await;
+        crate::common::init_start_time();
+        let admission = admission();
+        let before = metrics().await["connections"].as_u64().unwrap();
+        let connection = admission.try_connection().unwrap();
+        let per_ip = admission.try_ip(ip("203.0.113.77")).unwrap();
+        let pending = admission.try_pending().unwrap();
+        let active = admission.try_active().unwrap();
+        let value = metrics().await;
+        assert_eq!(value["connections"].as_u64().unwrap(), before + 1);
+        assert_eq!(value["pending"].as_u64(), Some(1));
+        assert_eq!(value["active"].as_u64(), Some(1));
+        assert_eq!(value["per_ip_entries"].as_u64(), Some(1));
+        drop((connection, per_ip, pending, active));
+        let value = metrics().await;
+        assert_eq!(value["connections"].as_u64().unwrap(), before);
+        assert_eq!(value["pending"].as_u64(), Some(0));
+        assert_eq!(value["active"].as_u64(), Some(0));
+        assert_eq!(value["per_ip_entries"].as_u64(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn metrics_relay_counters_track_a_paired_session() {
+        // Serialized with the other relay tests so the counter reset below
+        // cannot race a concurrent session.
+        let _serial = RELAY_SERIAL.lock().await;
+        crate::common::init_start_time();
+        RELAY_SESSIONS_TOTAL.store(0, Ordering::Relaxed);
+        RELAY_BYTES_TOTAL.store(0, Ordering::Relaxed);
+        DOWNGRADED_SESSIONS_TOTAL.store(0, Ordering::Relaxed);
+        let admission = Arc::new(Admission::new(test_limits(10)));
+        let uuid = "test-admission-metrics";
+        let payload = b"metrics-relay-payload";
+        assert_eq!(grant(uuid, GUID, 1).await, "OK");
+        let source = ip("127.0.0.1");
+
+        let first = new_leg();
+        let mut second = new_leg();
+        first.request.send(request_relay(uuid, "")).unwrap();
+        second.request.send(request_relay(uuid, "")).unwrap();
+        let first_task = tokio::spawn(make_pair_(
+            first.stream,
+            addr(42_101),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "parked leg", |snapshot| snapshot.pending == 1).await;
+        let second_task = tokio::spawn(make_pair_(
+            second.stream,
+            addr(42_102),
+            "",
+            limiter(),
+            admission.clone(),
+            reserve(&admission, source),
+        ));
+        wait_until(&admission, "active pair", |snapshot| {
+            snapshot.active == 1 && snapshot.pending == 0
+        })
+        .await;
+
+        first.request.send(BytesMut::from(&payload[..])).unwrap();
+        let relayed = timeout(1000, second.relayed.recv())
+            .await
+            .expect("relayed bytes must arrive")
+            .expect("relay stream must stay open");
+        assert_eq!(&relayed[..], &payload[..]);
+
+        let value = metrics().await;
+        assert_eq!(value["relay_sessions_total"].as_u64(), Some(1));
+        assert_eq!(
+            value["relay_bytes_total"].as_u64(),
+            Some(payload.len() as u64)
+        );
+        assert_eq!(value["downgraded_sessions_total"].as_u64(), Some(0));
+
+        drop(first.request);
+        drop(second.request);
+        second_task.await.unwrap();
+        assert_idle(&admission);
+        first_task.abort();
+        let _ = first_task.await;
+    }
+
+    #[tokio::test]
+    async fn metrics_command_parses_through_the_admin_cli() {
+        crate::common::init_start_time();
+        let help = check_cmd(b"h", limiter()).await;
+        assert!(help.contains("metrics"), "help must list metrics: {help}");
+        // The Go API sends the command and its (empty) argument
+        // space-separated; the first token selects the command.
+        let raw = check_cmd(b"metrics ", limiter()).await;
+        assert!(raw.trim_start().starts_with('{'));
+        metrics_json(&raw);
     }
 }

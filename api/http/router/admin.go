@@ -288,7 +288,7 @@ func AuditBind(rg *gin.RouterGroup) {
 // only. There is no personal route: deleting rows is the retention mechanism.
 func ServerAuditBind(rg *gin.RouterGroup) {
 	cont := &admin.ServerAudit{}
-	aR := rg.Group("/server_audit").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/server_audit").Use(adminGuard()...)
 	aR.GET("/list", cont.List)
 	aR.POST("/delete", cont.Delete)
 	aR.POST("/batchDelete", cont.BatchDelete)
