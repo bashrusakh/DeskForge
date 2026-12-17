@@ -1225,7 +1225,11 @@ mod tests {
         let blocklist_set = blocklist.read().await;
         assert!(blacklist_set.contains("192.0.2.1"));
         assert!(blacklist_set.contains("192.0.2.9"));
-        assert_eq!(blacklist_set.len(), 2, "mapped and IPv4 entries must deduplicate");
+        assert_eq!(
+            blacklist_set.len(),
+            2,
+            "mapped and IPv4 entries must deduplicate"
+        );
         assert!(blocklist_set.contains("192.0.2.2"));
         assert_eq!(
             fs::read_to_string(blacklist_file).unwrap(),
@@ -2213,11 +2217,13 @@ mod tests {
         ] {
             let addr: SocketAddr = input.parse().unwrap();
             assert_eq!(relay_ip_key(addr), expected, "{input}");
-            assert_eq!(normalize_relay_ip(&addr.ip().to_string()), expected, "{input}");
+            assert_eq!(
+                normalize_relay_ip(&addr.ip().to_string()),
+                expected,
+                "{input}"
+            );
         }
         assert_eq!(normalize_relay_ip("::"), "0.0.0.0");
         assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
     }
-
-
 }
