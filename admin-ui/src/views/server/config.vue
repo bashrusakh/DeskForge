@@ -5,28 +5,32 @@
         :subtitle="T('ProductSettingsHelp')"
     >
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading || refreshing" :disabled="loading || refreshing" @click="refreshAll">{{ T('Refresh') }}</el-button>
+        <el-button ref="refreshButton" :icon="Refresh" :loading="loading || refreshing" :disabled="loading || refreshing" @click="refreshAll">{{ T('Refresh') }}</el-button>
       </template>
     </page-header>
-    <product-settings-editor ref="editor" />
-    <page-section :title="T('ConfigPublicKey')" :subtitle="T('ProductPublicKeyHelp')">
-      <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
-      <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
-      <div v-else-if="cfg.key" class="public-key">
-        <code>{{ cfg.key }}</code>
-        <el-button size="small" :disabled="loading" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
-      </div>
-      <span v-else>—</span>
-    </page-section>
+    <product-settings-editor ref="editor">
+      <template #public-key>
+        <page-section :title="T('ConfigPublicKey')" :subtitle="T('ProductPublicKeyHelp')">
+          <div v-if="loading" role="status" class="visually-hidden">{{ T('DashboardLoading') }}</div>
+          <el-alert v-if="error" :title="T('FailedToLoad')" type="error" :closable="false" show-icon />
+          <div v-else-if="cfg.key" class="public-key">
+            <code>{{ cfg.key }}</code>
+            <el-button size="small" :disabled="loading" @click="copyPublicKey">{{ T('ConfigCopyKey') }}</el-button>
+          </div>
+          <span v-else>—</span>
+        </page-section>
+      </template>
+    </product-settings-editor>
   </div>
 </template>
 
 <script>
-import { defineComponent, ref, onMounted } from 'vue'
+import { defineComponent, nextTick, ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { all as fetchAllConfig } from '@/api/config'
 import { T } from '@/utils/i18n'
 import { handleClipboard } from '@/utils/clipboard'
+import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 import ProductSettingsEditor from './ProductSettingsEditor.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
@@ -64,18 +68,30 @@ export default defineComponent({
     onMounted(loadData)
 
     const editor = ref(null)
+    const refreshButton = ref(null)
     const refreshing = ref(false)
-    const refreshAll = async () => {
+    const refreshAll = async event => {
       if (refreshing.value) return
-      refreshing.value = true
-      try {
-        await Promise.all([loadData(), editor.value?.refresh()])
-      } finally {
-        refreshing.value = false
-      }
+      const initiatedWithFocus = triggeredWithFocus(event)
+      const focused = document.activeElement
+      const scope = refreshButton.value?.$el?.closest('.server-config') || null
+      const run = (async () => {
+        refreshing.value = true
+        try {
+          await Promise.all([loadData(), editor.value?.refresh()])
+        } finally {
+          refreshing.value = false
+        }
+      })()
+      if (!initiatedWithFocus) return run
+      await nextTick()
+      if (refreshing.value) keepFocusIn(scope)
+      await run
+      await nextTick()
+      restoreFocusWhenLost(scope, [focused, refreshButton.value])
     }
 
-    return { cfg, loading, error, loadData, refreshAll, refreshing, editor, copyPublicKey, Refresh, T }
+    return { cfg, loading, error, loadData, refreshAll, refreshing, refreshButton, editor, copyPublicKey, Refresh, T }
   },
 })
 </script>
@@ -83,6 +99,7 @@ export default defineComponent({
 <style scoped lang="scss">
 .server-config {
   display: flex; flex-direction: column; gap: 16px;
+  min-width: 0;
   .public-key { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
   code { overflow-wrap: anywhere; white-space: normal;
     padding: 3px 6px;

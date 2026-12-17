@@ -11,53 +11,63 @@ const rule = (text, selector) => {
 }
 const count = (text, needle) => (text.match(needle) || []).length
 
-test('simple tab command cards use a responsive equal-height grid', () => {
+test('simple tab groups independent controls and gives usage full width', () => {
   const control = src('views/rustdesk/control.vue')
   const usage = src('views/rustdesk/usage.vue')
-  const styles = src('styles/style.scss')
-  const gridMarkup = control.match(/<div class="command-card-grid"[\s\S]*?<\/div>/)?.[0] || ''
-  for (const tag of ['<RelayServers', '<alwaysUseRelay', '<mustLogin', '<usage', '<blocklist', '<blacklist']) {
-    assert.match(gridMarkup, new RegExp(tag), tag)
+  assert.match(control, /class="command-policies"[\s\S]*?<RelayServers[\s\S]*?<alwaysUseRelay[\s\S]*?<mustLogin/)
+  assert.match(control, /class="command-list-grid"[\s\S]*?<blocklist[\s\S]*?<blacklist/)
+  assert.match(control, /<page-section>\s*<usage/)
+  assert.doesNotMatch(control, /grid-auto-rows:\s*1fr/)
+  assert.match(rule(control, '.command-groups'), /grid-template-columns:\s*1fr/)
+  assert.match(rule(control, '.command-groups'), /align-items:\s*start/)
+  assert.doesNotMatch(usage, /width:\s*500px/)
+})
+test('simple command panels disclose technical names and render readable IP lists', () => {
+  for (const file of ['relay_servers', 'RuntimeToggle', 'usage', 'blocklist', 'blacklist']) {
+    const markup = src('views/rustdesk/' + file + '.vue')
+    assert.match(markup, /<section class="command-panel">/)
+    assert.match(markup, /<h2 class="card-title">/)
+    assert.doesNotMatch(markup, /<h3\b/)
+    assert.match(markup, /<details class="command-details"><summary\b/)
   }
-  assert.doesNotMatch(control, /<el-space wrap :aria-busy="checkingCapabilities">/)
-  const grid = rule(control.slice(control.indexOf('<style')), '.command-card-grid')
-  assert.match(grid, /display:\s*grid/)
-  assert.match(grid, /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(320px,\s*1fr\)\)/)
-  assert.match(grid, /gap:\s*16px/)
-  assert.match(grid, /align-items:\s*stretch/)
-  assert.match(grid, /grid-auto-rows:\s*1fr/)
-
-  assert.doesNotMatch(usage, /width:\s*500px|\.simple-card\s*\{/)
-  assert.doesNotMatch(control.slice(control.indexOf('<style')), /\.simple-card\s*\{/)
-  const card = rule(styles, '.simple-card')
-  assert.match(card, /display:\s*flex/)
-  assert.match(card, /flex-direction:\s*column/)
-  assert.match(card, /height:\s*100%/)
-  assert.match(card, /min-width:\s*0/)
-  assert.match(card, /width:\s*auto/)
-  assert.match(card, /margin:\s*0/)
-  assert.match(rule(styles, '.simple-card .el-card__body'), /flex:\s*1 1 auto/)
-  assert.match(rule(styles, '.simple-card .el-form'), /flex:\s*1 1 auto/)
+  const toggle = src('views/rustdesk/RuntimeToggle.vue')
+  assert.match(toggle, /<\/details>\s*<\/div>\s*<p>\{\{ T\(name === 'MUST_LOGIN' \? 'CommandMustLoginHelp' : 'CommandAlwaysRelayHelp'\) \}\}<\/p>/)
+  assert.doesNotMatch(toggle, /<details class="command-details">[^\n]*Help[^\n]*<\/details>/)
+  assert.match(src('views/rustdesk/relay_servers.vue'), /<el-input v-model="form\.option"[^>]*:aria-label="T\('CommandRelayServers'\)"/)
+  for (const file of ['blocklist', 'blacklist']) {
+    const markup = src('views/rustdesk/' + file + '.vue')
+    assert.match(markup, /<li v-for="\(ip, index\) in form.list"/)
+    assert.match(markup, /CommandEmptyList/)
+    assert.match(markup, /FailedToLoad/)
+    assert.doesNotMatch(markup, /form.list.join\('\|'\)/)
+  }
+})
+test('configuration tabs keep a single settings owner and nest LDAP mapping', () => {
+  const editor = src('views/server/ProductSettingsEditor.vue')
+  assert.match(editor, /<el-tabs v-model="activeGroup"/)
+  assert.match(editor, /settingGroups.filter\(group => group.title !== 'ProductLDAPMapping'\)/)
+  assert.match(editor, /<slot v-if="!snapshot && !loading && attempted" name="public-key" \/>/)
+  assert.match(editor, /<slot name="public-key" \/>/)
+  assert.match(editor, /const attempted = ref\(false\)/)
+  assert.match(editor, /attempted\.value = true/)
+  assert.match(editor, /const drafts = reactive\(\{\}\)/)
+  assert.match(editor, /group.sections.flatMap/)
+  assert.match(editor, /<details class="setting-details">/)
+  assert.match(editor, /visibleField\(item, rows\[item.name\], drafts\)/)
 })
 
-test('command card headers pair localized titles with muted technical identifiers', () => {
-  const cards = [
-    ['views/rustdesk/relay_servers.vue', /T\('CommandRelayServers'\)/, /class="card-tech">RELAY</],
-    ['views/rustdesk/RuntimeToggle.vue', /T\(name === 'MUST_LOGIN' \? 'CommandMustLogin' : 'CommandAlwaysRelay'\)/, /\{\{\s*name\s*\}\}/],
-    ['views/rustdesk/usage.vue', /T\('CommandUsage'\)/, /USAGE/],
-    ['views/rustdesk/blocklist.vue', /T\('CommandBlocklist'\)/, /BLOCK_LIST/],
-    ['views/rustdesk/blacklist.vue', /T\('CommandBlacklist'\)/, /BLACK_LIST/],
-  ]
-  for (const [path, title, tech] of cards) {
-    const text = src(path)
-    assert.match(text, /class="card-header"/, path)
-    assert.match(text, /class="card-title"[^>]*>[\s\S]*?class="card-tech"/, path)
-    assert.match(text, title, path)
-    assert.match(text, tech, path)
+test('server pages inherit workspace width and constrain controls inside sections', () => {
+  const config = src('views/server/config.vue')
+  const control = src('views/rustdesk/control.vue')
+  const editor = src('views/server/ProductSettingsEditor.vue')
+  for (const [text, selector] of [[config, '.server-config'], [control, '.server-control-page']]) {
+    const declarations = rule(text, selector)
+    assert.doesNotMatch(declarations, /max-width\s*:|margin-inline\s*:\s*auto/)
+    assert.match(declarations, /min-width:\s*0/)
   }
-  const tech = rule(src('styles/style.scss'), '.simple-card .card-tech')
-  assert.match(tech, /color:\s*var\(--color-muted\)/)
-  assert.match(tech, /font-size:\s*11px/)
+  for (const [text, selector] of [[editor, '.setting-row'], [editor, '.setting-value'], [control, '.command-policies'], [control, '.command-list-grid :deep(.command-panel)']]) {
+    assert.match(rule(text, selector), /max-width\s*:/, selector)
+  }
 })
 
 test('localized command titles omit parenthesized aliases and define usage in all locales', () => {
@@ -86,8 +96,34 @@ test('usage table keeps the DataTable header no-break contract and internal scro
   assert.match(header, /word-break:\s*normal/)
   assert.match(header, /max-height:\s*32px/)
   assert.doesNotMatch(table, /\.data-table__table \.el-table th\.el-table__cell/)
-  assert.match(usage, /\{\s*prop:\s*'3',\s*label:\s*'HIGHEST',\s*type:\s*'number'\s*\}/)
+  assert.match(usage, /\{\s*prop:\s*'3',\s*label:\s*T\('CommandUsageHighest'\),\s*type:\s*'number'\s*\}/)
   assert.match(usage, /<data-table/)
+})
+
+test('usage table localizes column headers and keeps text, date and number types', () => {
+  const usage = src('views/rustdesk/usage.vue')
+  const columns = [
+    ['CommandUsageIp', 'text'], ['CommandUsageTime', 'date'], ['CommandUsageTotal', 'number'],
+    ['CommandUsageHighest', 'number'], ['CommandUsageAvg', 'number'], ['CommandUsageSpeed', 'number'],
+  ]
+  columns.forEach(([key, type], index) => {
+    assert.match(usage, new RegExp(`\\{\\s*prop:\\s*'${index}',\\s*label:\\s*T\\('${key}'\\),\\s*type:\\s*'${type}'\\s*\\}`))
+  })
+  for (const lang of ['en', 'ru', 'zh_CN']) {
+    const catalog = JSON.parse(src('utils/i18n/' + lang + '.json'))
+    for (const [key] of columns) {
+      assert.ok(typeof catalog[key]?.One === 'string' && catalog[key].One.trim(), `${lang} missing ${key}`)
+    }
+  }
+})
+
+test('usage states keep one role-specific message without duplicated empty copy', () => {
+  const usage = src('views/rustdesk/usage.vue')
+  assert.match(usage, /<p v-if="!canSend" role="status">\{\{ T\('DashboardUnknown'\) \}\}<\/p>/)
+  assert.match(usage, /<p v-else-if="failed" role="alert">\{\{ T\(loaded \? 'CommandStaleList' : 'FailedToLoad'\) \}\}<\/p>/)
+  assert.match(usage, /v-if="canSend && \(loaded \|\| !failed\)"/)
+  assert.match(usage, /:empty-title="T\('TableNoRecords'\)"/)
+  assert.doesNotMatch(usage, /:empty-title="[^"]*(?:DashboardUnknown|FailedToLoad)/)
 })
 
 test('command capability gates and destructive confirmations remain wired', () => {
@@ -110,7 +146,96 @@ test('command capability gates and destructive confirmations remain wired', () =
     const text = src(path)
     assert.match(text, /CommandClearListConfirm/, path)
     assert.match(text, /CommandClearList'/, path)
+    assert.match(text, /title:\s*T\('CommandClearList'\)/, path)
     assert.match(text, /mutate\(form\.remove_cmd, 'all'\)/, path)
   }
   assert.equal(count(src('views/rustdesk/blocklist.vue'), /form\.remove_cmd, 'all'/g), 1)
+})
+
+test('IP-list mutation controls share the loading and busy gate and restore focus', () => {
+  for (const path of ['views/rustdesk/blocklist.vue', 'views/rustdesk/blacklist.vue']) {
+    const text = src(path)
+    assert.match(text, /const actionsDisabled = computed\(\(\) => !props\.canSend \|\| loading\.value \|\| busy\.value \|\| !loaded\.value \|\| failed\.value\)/, path)
+    assert.equal(count(text, /:disabled="actionsDisabled"/g), 2, path)
+    assert.equal(count(text, /:disabled="actionsDisabled \|\| !form\.list\.length"/g), 2, path)
+    assert.match(text, /if \(actionsDisabled\.value \|\| !option\) return/, path)
+    assert.match(text, /ref="refreshButton"[^>]*@click="refresh"/, path)
+    assert.match(text, /const initiatedWithFocus = event\?\.currentTarget === document\.activeElement/, path)
+    assert.match(text, /if \(!form\.form_visible\) await focusRemainingControl\(\)/, path)
+  }
+  const usage = src('views/rustdesk/usage.vue')
+  assert.match(usage, /<el-button ref="refreshButton" :loading="loading" :disabled="!canSend \|\| loading" @click="refresh">/)
+  assert.match(usage, /const initiatedWithFocus = event\?\.currentTarget === document\.activeElement/)
+  assert.match(usage, /if \(document\.activeElement === document\.body && el && !el\.disabled\) el\.focus\(\)/)
+})
+
+test('async command and settings actions keep focus inside their scope', () => {
+  for (const path of ['views/rustdesk/relay_servers.vue', 'views/rustdesk/RuntimeToggle.vue']) {
+    const text = src(path)
+    assert.match(text, /import \{ keepFocusIn, restoreFocusWhenLost, triggeredWithFocus \} from '@\/utils\/focus\.mjs'/, path)
+    assert.match(text, /const initiatedWithFocus = triggeredWithFocus\(event\)/, path)
+    assert.match(text, /keepFocusIn\(panel\(\)\)/, path)
+    assert.match(text, /restoreFocusWhenLost\(panel\(\), \[/, path)
+    assert.match(text, /@click="refresh"/, path)
+    assert.match(text, /const save = async \(event\)/, path)
+  }
+  assert.match(src('views/rustdesk/RuntimeToggle.vue'), /const switchInput = \(\) => panel\(\)\?\.querySelector\('\.el-switch__input'\)/)
+  assert.match(src('views/rustdesk/relay_servers.vue'), /ref="refreshButton"[^>]*@click="refresh"/)
+  assert.match(src('views/rustdesk/relay_servers.vue'), /if \(res\?\.code !== 0\) \{\s*ElMessage\.error\(T\('OperationFailed'\)\)\s*return\s*\}/)
+  const editor = src('views/server/ProductSettingsEditor.vue')
+  assert.match(editor, /@focusout="keepBusyFocus"/)
+  assert.match(editor, /@click="discardDrafts"/)
+  assert.match(editor, /@click="reset\(field, \$event\)"/)
+  assert.match(editor, /const apply = event => runFocused\(event, applyChanges, origin => \[origin, activeTab\(\)\]\)/)
+  assert.match(editor, /const save = \(field, event\) =>/)
+  assert.match(editor, /const clearSecret = \(field, event\) => runFocused/)
+  const config = src('views/server/config.vue')
+  assert.match(config, /import \{ keepFocusIn, restoreFocusWhenLost, triggeredWithFocus \} from '@\/utils\/focus\.mjs'/)
+  assert.match(config, /const refreshAll = async event =>/)
+  const control = src('views/rustdesk/control.vue')
+  assert.match(control, /const refreshCapabilities = async \(event\) =>/)
+  assert.match(control, /const refreshList = async \(event\) =>/)
+})
+
+test('command views suppress the shared interceptor toast when they own error feedback', () => {
+  for (const [file, calls] of [['relay_servers', 2], ['blocklist', 2], ['blacklist', 2], ['usage', 1]]) {
+    const text = src('views/rustdesk/' + file + '.vue')
+    assert.equal(count(text, /skipErrorMessage: true/g), calls, file)
+  }
+  const toggle = src('views/rustdesk/RuntimeToggle.vue')
+  assert.match(toggle, /createRuntimeToggle\(state, payload => sendCmd\(payload, \{ skipErrorMessage: true \}\)/)
+  const control = src('views/rustdesk/control.vue')
+  assert.match(control, /sendCmd\(\{ cmd: 'h', target \}, \{ skipErrorMessage: true \}\)/)
+  assert.match(control, /sendCmd\(payload, \{ skipErrorMessage: true \}\)/)
+  assert.match(control, /list\(listQuery, \{ skipErrorMessage: true \}\)/)
+  const api = src('api/rustdesk.js')
+  assert.match(api, /export function sendCmd \(data, options = \{\}\) \{\s*return request\(\{\s*\.\.\.options,\s*url: '\/rustdesk\/sendCmd'/)
+  assert.match(api, /export function list \(params, options = \{\}\) \{\s*return request\(\{\s*\.\.\.options,\s*url: '\/rustdesk\/cmdList'/)
+})
+
+test('AppDialog keeps keyboard focus inside while busy or closing', () => {
+  const dialog = src('components/ui/AppDialog.vue')
+  assert.match(dialog, /@focusout="onDialogFocusOut"/)
+  assert.match(dialog, /@keydown="onDialogKeydown"/)
+  assert.match(dialog, /const dialogOpen = ref\(props\.modelValue\)/)
+  assert.match(dialog, /watch\(\(\) => props\.loading, loading => \{/)
+  assert.match(dialog, /watch\(dialogOpen, open => \{/)
+  assert.match(dialog, /anotherLayerFocused\(container, active\)/)
+  assert.match(dialog, /if \(!items\.length\) \{\s*event\.preventDefault\(\)\s*focusElement\(container\)/)
+  assert.match(dialog, /const firstDialogControl = container =>/)
+})
+
+test('changed command and settings surfaces override failing Element Plus tokens', () => {
+  const control = src('views/rustdesk/control.vue')
+  assert.match(control, /<el-alert type="warning"[^>]*class="mb-15 command-runtime-alert"/)
+  assert.match(rule(control, '.command-runtime-alert.el-alert--warning'), /--el-alert-bg-color:\s*var\(--color-warning-soft\)/)
+  assert.match(rule(control, '.command-runtime-alert.el-alert--warning'), /color:\s*var\(--color-text\)/)
+  assert.match(rule(control, '.el-button--danger:not(.is-plain):not(.is-text)'), /--el-button-text-color:\s*var\(--color-surface\)/)
+  assert.match(rule(control, '.el-button--danger:not(.is-plain):not(.is-text)'), /--el-button-bg-color:\s*var\(--color-danger\)/)
+  assert.match(rule(control, '.el-button--danger.is-plain'), /--el-button-text-color:\s*var\(--color-danger\)/)
+  assert.match(rule(control, '.el-button--danger.is-plain'), /--el-button-bg-color:\s*var\(--color-surface\)/)
+  assert.match(rule(control, '.el-button--danger.is-text'), /--el-button-text-color:\s*var\(--color-danger\)/)
+  const editor = src('views/server/ProductSettingsEditor.vue')
+  assert.match(rule(editor, '.product-settings :deep(.el-tag--warning)'), /--el-tag-text-color:\s*var\(--color-text\)/)
+  assert.match(rule(editor, '.product-settings :deep(.el-tag--warning)'), /--el-tag-bg-color:\s*var\(--color-warning-soft\)/)
 })

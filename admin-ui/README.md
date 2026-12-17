@@ -46,6 +46,11 @@ and both Swagger specifications, including authenticated request construction.
 - `src/api/` — REST client wrappers
 - `src/utils/i18n/` — locale JSON (English, Russian, Chinese)
 
+The authenticated shell (`src/layout/index.vue`, `.app-main`) owns the available
+workspace and page gutters. Operational and configuration pages use that
+workspace; constrain readable form rows, controls and diagnostic groups within
+their sections rather than centering or capping the entire page.
+
 ## Theming
 
 Light / Dark / Auto modes via CSS variables in `src/styles/style.scss`. Dark mode is toggled with `html[data-theme="dark"]`; never hardcode colors — use the tokens.

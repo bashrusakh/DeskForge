@@ -1,4 +1,37 @@
 {
+  "ProductSavedValue": {
+    "One": "Сохранённое значение: {value}"
+  },
+  "ProductDesiredSource": {
+    "One": "Источник сохранённого значения: {value}"
+  },
+  "ProductActiveSource": {
+    "One": "Источник действующего значения: {value}"
+  },
+  "CommandStaleList": {
+    "One": "Не удалось обновить список; показаны последние полученные данные."
+  },
+  "CommandListUnconfirmed": {
+    "One": "Команда отправлена, но обновить список не удалось. Проверьте список перед повтором."
+  },
+  "ProductFieldDetails": {
+    "One": "Подробнее"
+  },
+  "ProductDraftField": {
+    "One": "Не сохранено"
+  },
+  "CommandConnectionPolicies": {
+    "One": "Политики подключения"
+  },
+  "CommandIPPolicies": {
+    "One": "Доступ и ограничения скорости по IP"
+  },
+  "CommandEmptyList": {
+    "One": "Нет записей"
+  },
+  "CommandRuntimeHelp": {
+    "One": "Изменения отправляются работающему серверу. Сохранение после перезапуска зависит от команды и развёртывания; перед повтором неподтверждённой операции проверьте текущее состояние."
+  },
   "ProductSwaggerHelp": {
     "One": "При включении интерактивная документация API доступна без входа. Авторизация запросов к API не меняется."
   },
@@ -334,9 +367,6 @@
   },
   "OperationSuccess": {
     "One": "Операция выполнена успешно"
-  },
-  "RuntimeSettingsWarning": {
-    "One": "Эти настройки применяются только во время выполнения и сбрасываются к значениям по умолчанию при перезапуске сервера — на диск они не сохраняются."
   },
   "PeerImportSummary": {
     "One": "Записей CSV: {total}; импортировано: {ok}; пропущено: {skipped}; не подтверждено: {failed}."
@@ -1332,12 +1362,6 @@
   "CommandPageHelp": {
     "One": "Управление ID- и Relay-серверами."
   },
-  "CommandSimpleTitle": {
-    "One": "Основные операции"
-  },
-  "CommandSimpleHelp": {
-    "One": "Доступные настройки работающих серверов."
-  },
   "CommandAdvancedTitle": {
     "One": "Расширенные команды"
   },
@@ -2108,6 +2132,24 @@
   },
   "CommandUsage": {
     "One": "Использование"
+  },
+  "CommandUsageIp": {
+    "One": "IP"
+  },
+  "CommandUsageTime": {
+    "One": "Время"
+  },
+  "CommandUsageTotal": {
+    "One": "Всего"
+  },
+  "CommandUsageHighest": {
+    "One": "Максимум"
+  },
+  "CommandUsageAvg": {
+    "One": "Среднее"
+  },
+  "CommandUsageSpeed": {
+    "One": "Скорость"
   },
   "CommandBlocklistHelp": {
     "One": "Запрещает подключения через relay с этих IP."

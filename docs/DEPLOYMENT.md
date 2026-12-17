@@ -6,41 +6,23 @@ Variable defaults are in [`.env.example`](../.env.example).
 
 Run the [installer](../README.md#quick-start) with Docker access. It creates
 missing files in `/opt/stacks/deskforge` (override with `DESKFORGE_INSTALL_DIR`),
-generates independent JWT and secret-encryption keys, and starts the published image.
-Existing configuration values and permissions are preserved. The installer selects the
-Compose configuration in this order:
+generates independent JWT and secret-encryption keys and starts the published
+image. Existing configuration and permissions are preserved; new template options
+are appended as comments after a successful update, with a private `.env` backup.
 
-1. Labels of existing `rustdesk` containers (including stopped containers) take
-   precedence over `COMPOSE_FILE`. The installer reuses the recorded project
-   name, ordered Compose files (`com.docker.compose.project.config_files`) and
-   project directory (`com.docker.compose.project.working_dir`). Matching is by
-   directory identity, so symlinks and alternate paths to the install directory
-   reuse the same deployment.
-2. Without a matching container, an explicit `COMPOSE_FILE` set in the shell
-   environment or assigned in `.env` is handled by Compose. The shell environment
-   takes precedence over `.env`, and Compose's own path-list syntax applies.
-3. Without `COMPOSE_FILE`, the installer uses Compose's normal discovery,
-   including `compose.override.yaml`, or selects `compose.standalone.yaml` when
-   it is the only base file.
-4. The installer refuses to start when auto-discovery finds both a standard base
-   file (`compose.yaml`, `compose.yml`, `docker-compose.yaml` or
-   `docker-compose.yml`) and `compose.standalone.yaml` (set `COMPOSE_FILE` to
-   select), when existing deployment configuration (`.env` with `data/` or a
-   `DESKFORGE_DOMAIN` assignment) has no Compose files, or when existing
-   containers record multiple or incomplete deployments (update manually). With
-   no `COMPOSE_FILE` and no Compose files, a fresh install downloads the standard
-   `compose.yaml`.
+Updates reuse the existing containers' Compose project, directory and files.
+Without an existing container, explicit `COMPOSE_FILE` (shell before `.env`)
+takes precedence over Compose auto-discovery, including overrides. A lone
+`compose.standalone.yaml` is selected automatically; a fresh installation
+without a domain uses `compose.yaml`. For ambiguous file selection, set
+`COMPOSE_FILE`; for conflicting deployments or missing existing configuration,
+resolve the conflict or restore the original files before retrying.
 
 Fresh installs enable the WebSocket gateway and administrator 2FA.
-
-The default admin panel is `http://<host>:21114/admin/`. Sign in as `admin`
-using the generated password from the container log:
-
-```bash
-sudo docker compose --project-directory /opt/stacks/deskforge logs | grep "Admin Password"
-```
-
-Configure HTTPS before entering credentials remotely.
+The installer reports the admin URL and a command to retrieve the initial
+password. For manual installs, use `docker compose logs | grep "Admin Password"`
+with the deployment's Compose file and project name. Sign in as `admin` at
+`http://<host>:21114/admin/` (standard HTTP); configure HTTPS before remote login.
 
 ### Manual setup
 
@@ -129,40 +111,31 @@ container to restore the intended level.
 
 ## Standalone HTTPS
 
-For a fresh installation with automatic Let's Encrypt certificates:
+For a fresh installation, use the [installer with `--domain`](../README.md#quick-start).
+Use a bare public DNS hostname pointing to the server; TCP 80/443 must be free
+and reachable, along with the native client ports. If only the standalone Compose
+file was downloaded, retry the same command. Update existing deployments without
+`--domain`; the installer does not switch modes.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh -s -- --domain desk.example.org
-```
-
-Use a bare DNS hostname, not a URL, IP address or port. The installer downloads
-`compose.standalone.yaml` and stores the hostname in the new `.env`. Public DNS
-must point to the host and TCP 80/443 must be reachable for certificate issuance.
-The installer does not claim that ACME has already succeeded. Run the installer
-without arguments to update an existing deployment; `--domain` never switches
-an existing configuration. If only the standalone Compose download completed
-during an interrupted fresh installation, retry the same command.
-
-For manual setup, use [`compose.standalone.yaml`](../compose.standalone.yaml).
-
-1. Prepare `.env` as in [Manual setup](#manual-setup) or keep the existing one.
-2. Set `DESKFORGE_DOMAIN=desk.example.org` and point public DNS to the server.
-   Allow inbound TCP 80/443 and the native client ports. Ports 80/443 must be free.
-3. Download `compose.standalone.yaml` beside `.env`. If switching from the
-   default Compose, stop that deployment first and keep the same project name.
-4. Start:
+For manual setup or a switch from standard HTTP, keep the existing `.env`,
+data and Compose project name (or [prepare a new .env](#manual-setup)).
+Download [`compose.standalone.yaml`](../compose.standalone.yaml), set
+`DESKFORGE_DOMAIN=desk.example.org`, stop the old deployment if present, then run:
 
 ```bash
 docker compose -f compose.standalone.yaml up -d
 ```
 
 Open `https://desk.example.org/admin/`. The first TLS connection obtains the
-certificate automatically; renewal and storage use `data/api/acme/`.
-Port 80 handles ACME challenges and HTTP redirects; HTTP 21114 is not served.
-The Compose file advertises the domain for ID, relay and API endpoints; adjust
-for nonstandard native ports or separate nodes as needed.
-Browser WSS shares the HTTPS listener. Use the same Compose file and project
-name for subsequent operations.
+Let's Encrypt certificate; renewal is automatic and certificates persist in
+`data/api/acme/`. Port 80 handles challenges and redirects; port 21114 is not served.
+Standalone Compose advertises domain-based ID, relay and API endpoints.
+HTTPS mode and domain are deployment settings, not GUI-editable.
+Use the same Compose project and file for subsequent operations. To return to
+standard HTTP, stop standalone, unset `DESKFORGE_DOMAIN`, restore the standard
+Compose file and client-reachable endpoints, then start with the same project.
+Previously saved connection overrides can take precedence again; verify effective
+endpoints after switching.
 
 ## Connect clients
 
@@ -174,9 +147,9 @@ Existing installations may still contain the obsolete `rustdesk.personal` YAML o
 ## Web client
 
 Open `/webclient/` on the public API origin. The web client is enabled by default.
-Set `RUSTDESK_API_APP_WEB_CLIENT=0` to disable browser sessions and gateway routes;
-set it to `1` to restore them. Apply as described under
-[Configuration and network](#configuration-and-network). Native clients remain available.
+Enable or disable it in Server settings → General; save and apply pending
+changes. The deployment fallback is `RUSTDESK_API_APP_WEB_CLIENT` (1 or 0).
+Disabling it removes browser sessions and gateway routes; native clients remain available.
 
 ## Interactive API documentation
 
@@ -214,53 +187,40 @@ For local builds and the API contract, see [API README](../api/README.md#interac
 
 ## WebSocket gateway
 
-Fresh installs use `DESKFORGE_WS_PROXY=1`: the web client connects to
-`/ws/id` (local HBBS 21118) and `/ws/relay` (local HBBR 21119) on its own origin.
-HTTP uses WS; HTTPS uses WSS. Native TCP/UDP ports are unchanged.
-The Rust listeners bound the WebSocket handshake separately; see the
-[transport contract](ARCHITECTURE.md#rust-websocket-transport).
+Fresh installs enable the same-origin gateway to local HBBS/HBBR (`/ws/id`,
+`/ws/relay`); HTTP uses WS, HTTPS uses WSS. Native client ports are unchanged.
+In standard mode, use Server settings → Connection to select the WebSocket mode,
+direct endpoint or trusted proxies; save and apply pending changes (API-only
+restart in the bundled deployment). Reset restores the deployment fallback.
+Saved settings override the environment. Standalone HTTPS forces the gateway
+and locks these settings. Server settings also shows the HTTPS mode and offers
+local TLS/DNS and gateway checks where applicable; verify public reachability
+separately. See [API contract](../api/README.md#product-configuration-storage).
 
 ### External reverse proxy
 
-Leave `DESKFORGE_DOMAIN` unset. Terminate TLS at the proxy and forward the
-entire host to HTTP 21114, including WebSocket upgrades. Preserve the original
-`Host` header; a mismatching `Origin` host is rejected with HTTP 403.
-Set `RUSTDESK_API_GIN_TRUST_PROXY` to the actual trusted proxy IP/CIDR
-(comma-separated for multiple proxies). An invalid value aborts API startup;
-standalone HTTPS ignores this setting. When unset, forwarded IP headers are
-ignored; the backend uses the transport peer IP for rate limits, auditing and
-login captcha/ban thresholds (`api/utils/login_limiter.go`). Existing
-reverse-proxy deployments relying on implicit trust must configure this
-setting explicitly before upgrading. Clients sharing one client IP, such as
-the proxy peer IP when forwarded trust is ignored or a shared proxy egress
-IP, share those thresholds.
-Restrict backend access and keep interactive web-login middleware off the
-protocol WebSocket routes.
+Leave `DESKFORGE_DOMAIN` unset. Terminate TLS at the proxy and forward the entire
+host to HTTP 21114, preserving Host and WebSocket upgrades. Configure only
+the actual trusted proxy IPs/CIDRs (fallback `RUSTDESK_API_GIN_TRUST_PROXY`);
+without trust, clients behind the proxy share its IP for security limits.
+Configure trust before upgrading older deployments that relied on implicit trust.
+Restrict backend access and keep interactive web-login middleware off protocol
+WebSocket routes.
 
 ### Direct WebSocket endpoints
 
-For distributed HBBS/HBBR or dedicated WSS endpoints, set
-`DESKFORGE_WS_PROXY=0` and leave `DESKFORGE_DOMAIN` unset. The gateway supports
-only local HBBS/HBBR. If direct access to local WS is required, add to the
-service's existing `ports`:
-
-```yaml
-      - 21118:21118
-      - 21119:21119
-```
-
-The browser derives direct endpoints from the configured server host and ports
-(default 21118/21119). HTTPS requires TLS termination on both WS endpoints;
-plaintext WS cannot accept WSS directly.
+For distributed HBBS/HBBR or dedicated endpoints, select Direct in the GUI
+(fallback `DESKFORGE_WS_PROXY=0` or unset). Publish TCP 21118/21119 if clients
+connect directly to local listeners. HTTPS requires TLS on both WS endpoints;
+configure a client-reachable direct WebSocket endpoint (fallback
+`RUSTDESK_API_RUSTDESK_WS_HOST`) before switching.
 
 ### Existing deployments
 
-An unset gateway variable retains direct mode outside standalone HTTPS.
-To switch an existing single-node deployment, set `DESKFORGE_WS_PROXY=1`,
-configure the proxy if applicable and recreate the container. Verify browser
-connectivity before removing unused WS port mappings. Keep required mappings
-when updating a direct-mode Compose file. Standalone HTTPS always enables the
-gateway, including when the variable is `0`.
+To migrate to the gateway, configure the proxy first, select Gateway in the
+GUI (or set `DESKFORGE_WS_PROXY=1` before upgrading a legacy deployment without
+saved overrides), and verify browser connectivity before removing WS port
+mappings. Keep required mappings when updating direct-mode deployments.
 
 ## Two-factor authentication
 
