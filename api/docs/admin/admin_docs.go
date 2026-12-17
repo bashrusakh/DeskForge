@@ -202,7 +202,7 @@ const docTemplateadmin = `{
                         "token": []
                     }
                 ],
-                "description": "Returns the singleton unassigned-device mode, the read-only switch bypass flag and whether the stored mode is valid.",
+                "description": "Returns the singleton unassigned-device mode, the read-only switch bypass flag, the new-registration deployment gate and whether the stored mode is valid.",
                 "consumes": [
                     "application/json"
                 ],
@@ -246,7 +246,7 @@ const docTemplateadmin = `{
                         "token": []
                     }
                 ],
-                "description": "Updates only AccessPolicy.Unassigned after validating any, logged_in or admin_only. switch_bypass stays read-only.",
+                "description": "Updates AccessPolicy.Unassigned after validating any, logged_in or admin_only, and RequireDeployment when the optional boolean is present. RequireDeployment gates only new registrations; enabling it does not cancel existing ones. switch_bypass stays read-only.",
                 "consumes": [
                     "application/json"
                 ],
@@ -256,7 +256,7 @@ const docTemplateadmin = `{
                 "tags": [
                     "Access"
                 ],
-                "summary": "Update the unassigned-device mode",
+                "summary": "Update the access policy",
                 "parameters": [
                     {
                         "description": "Access policy payload",
@@ -8724,6 +8724,9 @@ const docTemplateadmin = `{
                 "unassigned"
             ],
             "properties": {
+                "require_deployment": {
+                    "type": "boolean"
+                },
                 "unassigned": {
                     "type": "string",
                     "enum": [
@@ -11407,6 +11410,10 @@ const docTemplateadmin = `{
             "properties": {
                 "configured": {
                     "description": "Configured is false while Unassigned is empty or unknown, which the\nevaluator treats as fail-closed.",
+                    "type": "boolean"
+                },
+                "require_deployment": {
+                    "description": "RequireDeployment gates only new registrations on a consumed device\ndeployment; enabling it does not cancel existing registrations.",
                     "type": "boolean"
                 },
                 "switch_bypass": {

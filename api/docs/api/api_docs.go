@@ -760,6 +760,57 @@ const docTemplateapi = `{
                 }
             }
         },
+        "/devices/deploy": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Announces the UUID and public key a stock client is about to register, authenticated by a device API token with devices:write. Answers exactly {\"result\":\"\u003cCODE\u003e\"} with OK (matching registration or stored deployment), NOT_ENABLED (RequireDeployment off), INVALID_INPUT, ID_TAKEN (the id is bound to another identity) or SERVER_ERROR. It never creates an HBBS registration.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Device"
+                ],
+                "summary": "Deploy a device identity",
+                "parameters": [
+                    {
+                        "description": "Device identity",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.DeviceDeployForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.DeviceDeployAnswer"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unusable device API token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "403": {
+                        "description": "Token lacks devices:write",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/heartbeat": {
             "post": {
                 "description": "The request body is limited to 64 KiB.",
@@ -1441,6 +1492,20 @@ const docTemplateapi = `{
                 }
             }
         },
+        "api.DeviceDeployForm": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "pk": {
+                    "type": "string"
+                },
+                "uuid": {
+                    "type": "string"
+                }
+            }
+        },
         "api.DeviceInfoInLogin": {
             "type": "object",
             "properties": {
@@ -1612,6 +1677,14 @@ const docTemplateapi = `{
                 },
                 "user_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "model.DeviceDeployAnswer": {
+            "type": "object",
+            "properties": {
+                "result": {
+                    "type": "string"
                 }
             }
         },

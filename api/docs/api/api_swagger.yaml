@@ -48,6 +48,15 @@ definitions:
       uuid:
         type: string
     type: object
+  api.DeviceDeployForm:
+    properties:
+      id:
+        type: string
+      pk:
+        type: string
+      uuid:
+        type: string
+    type: object
   api.DeviceInfoInLogin:
     properties:
       name:
@@ -162,6 +171,11 @@ definitions:
         type: integer
     required:
     - name
+    type: object
+  model.DeviceDeployAnswer:
+    properties:
+      result:
+        type: string
     type: object
   model.Tag:
     properties:
@@ -693,6 +707,42 @@ paths:
       - BearerAuth: []
       tags:
       - ""
+  /devices/deploy:
+    post:
+      consumes:
+      - application/json
+      description: Announces the UUID and public key a stock client is about to register,
+        authenticated by a device API token with devices:write. Answers exactly {"result":"<CODE>"}
+        with OK (matching registration or stored deployment), NOT_ENABLED (RequireDeployment
+        off), INVALID_INPUT, ID_TAKEN (the id is bound to another identity) or SERVER_ERROR.
+        It never creates an HBBS registration.
+      parameters:
+      - description: Device identity
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.DeviceDeployForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DeviceDeployAnswer'
+        "401":
+          description: Missing or unusable device API token
+          schema:
+            type: string
+        "403":
+          description: Token lacks devices:write
+          schema:
+            type: string
+      security:
+      - BearerAuth: []
+      summary: Deploy a device identity
+      tags:
+      - Device
   /heartbeat:
     post:
       consumes:

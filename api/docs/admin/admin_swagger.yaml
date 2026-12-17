@@ -9,6 +9,8 @@ definitions:
     type: object
   admin.AccessPolicyForm:
     properties:
+      require_deployment:
+        type: boolean
       unassigned:
         enum:
         - any
@@ -1901,6 +1903,11 @@ definitions:
           Configured is false while Unassigned is empty or unknown, which the
           evaluator treats as fail-closed.
         type: boolean
+      require_deployment:
+        description: |-
+          RequireDeployment gates only new registrations on a consumed device
+          deployment; enabling it does not cancel existing registrations.
+        type: boolean
       switch_bypass:
         description: 'SwitchBypass is read-only here: it stays disabled by decision.'
         type: boolean
@@ -2252,7 +2259,8 @@ paths:
       consumes:
       - application/json
       description: Returns the singleton unassigned-device mode, the read-only switch
-        bypass flag and whether the stored mode is valid.
+        bypass flag, the new-registration deployment gate and whether the stored mode
+        is valid.
       produces:
       - application/json
       responses:
@@ -2277,8 +2285,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Updates only AccessPolicy.Unassigned after validating any, logged_in
-        or admin_only. switch_bypass stays read-only.
+      description: Updates AccessPolicy.Unassigned after validating any, logged_in
+        or admin_only, and RequireDeployment when the optional boolean is present.
+        RequireDeployment gates only new registrations; enabling it does not cancel
+        existing ones. switch_bypass stays read-only.
       parameters:
       - description: Access policy payload
         in: body
@@ -2299,7 +2309,7 @@ paths:
             $ref: '#/definitions/response.Response'
       security:
       - token: []
-      summary: Update the unassigned-device mode
+      summary: Update the access policy
       tags:
       - Access
   /admin/access/report:
