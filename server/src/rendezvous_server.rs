@@ -621,7 +621,7 @@ impl RendezvousServer {
                 }
                 Some(rendezvous_message::Union::IceCandidate(ice)) => {
                     if !ice.id.is_empty() {
-                        self.handle_ice_candidate_from_offerer(ice, addr).await?;
+                        let _ = self.handle_ice_candidate_from_offerer(ice, addr).await?;
                     }
                 }
                 Some(rendezvous_message::Union::LocalAddr(la)) => {
@@ -782,12 +782,17 @@ impl RendezvousServer {
                     if !ws && !Self::sink_is_encrypted(sink).await {
                         return false;
                     }
-                    if ice.id.is_empty() {
-                        allow_err!(self.handle_ice_candidate_from_answerer(ice, addr).await);
+                    return match if ice.id.is_empty() {
+                        self.handle_ice_candidate_from_answerer(ice, addr).await
                     } else {
-                        allow_err!(self.handle_ice_candidate_from_offerer(ice, addr).await);
-                    }
-                    return true;
+                        self.handle_ice_candidate_from_offerer(ice, addr).await
+                    } {
+                        Ok(routed) => routed,
+                        Err(err) => {
+                            log::warn!("failed to route WebRTC ICE candidate from {}: {}", addr, err);
+                            false
+                        }
+                    };
                 }
                 Some(rendezvous_message::Union::LocalAddr(la)) => {
                     allow_err!(self.handle_local_addr(la, addr, None).await);
@@ -998,7 +1003,8 @@ impl RendezvousServer {
             if !ice.id.is_empty()
                 || ice.socket_addr.is_empty()
                 || try_into_v4(AddrMangle::decode(&ice.socket_addr)) != route.initiator_addr
-                || source_addr.ip() != route.answerer_ip.unwrap_or(route.peer_addr.ip())
+                || (source_addr.ip() != route.peer_addr.ip()
+                    && route.answerer_ip != Some(source_addr.ip()))
                 || route.answerer_candidates >= MAX_WEBRTC_CANDIDATES_PER_DIRECTION
             {
                 return None;
@@ -1012,12 +1018,12 @@ impl RendezvousServer {
         &self,
         ice: IceCandidate,
         source_addr: SocketAddr,
-    ) -> ResultType<()> {
+    ) -> ResultType<bool> {
         let Some(route) = self
             .authorize_webrtc_candidate(&ice, source_addr, true)
             .await
         else {
-            return Ok(());
+            return Ok(false);
         };
         let mut msg = RendezvousMessage::new();
         msg.set_ice_candidate(ice);
@@ -1032,19 +1038,19 @@ impl RendezvousServer {
         } else {
             self.tx.send(Data::Msg(msg.into(), route.peer_addr))?;
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn handle_ice_candidate_from_answerer(
         &self,
         ice: IceCandidate,
         source_addr: SocketAddr,
-    ) -> ResultType<()> {
+    ) -> ResultType<bool> {
         let Some(route) = self
             .authorize_webrtc_candidate(&ice, source_addr, false)
             .await
         else {
-            return Ok(());
+            return Ok(false);
         };
         let mut msg = RendezvousMessage::new();
         msg.set_ice_candidate(ice);
@@ -1059,32 +1065,15 @@ impl RendezvousServer {
         } else {
             self.tx.send(Data::Msg(msg.into(), route.initiator_addr))?;
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn cleanup_expired_webrtc_routes(&self) {
         let now = Instant::now();
-        let mut routes = self.webrtc_routes.lock().await;
-        let mut expired_addrs = Vec::new();
-        routes.retain(|_, route| {
-            if route.expires_at > now {
-                true
-            } else {
-                expired_addrs.push(route.initiator_addr);
-                false
-            }
-        });
-        let unused_addrs: Vec<_> = expired_addrs
-            .into_iter()
-            .filter(|addr| !routes.values().any(|route| route.initiator_addr == *addr))
-            .collect();
-        drop(routes);
-        if !unused_addrs.is_empty() {
-            let mut sinks = self.tcp_punch.lock().await;
-            for addr in unused_addrs {
-                sinks.remove(&addr);
-            }
-        }
+        self.webrtc_routes
+            .lock()
+            .await
+            .retain(|_, route| route.expires_at > now);
     }
 
     async fn remove_webrtc_routes_for_initiator(&self, initiator_addr: SocketAddr) {
@@ -2611,7 +2600,7 @@ mod tests {
     async fn webrtc_ice_candidates_are_bound_to_the_offer_and_both_participants() {
         let path = temp_db_path("webrtc-ice-routing");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (server, mut rx) = test_server(db).await;
+        let (mut server, mut rx) = test_server(db).await;
         let initiator_addr: SocketAddr = "198.51.100.10:30000".parse().unwrap();
         let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
         let session_key = "sha-256 AA:BB:CC:DD";
@@ -2651,7 +2640,7 @@ mod tests {
             Data::Msg(message, addr) => {
                 assert_eq!(addr, peer_addr);
                 assert!(matches!(
-                    message.union,
+                    message.union.as_ref(),
                     Some(rendezvous_message::Union::IceCandidate(_))
                 ));
             }
@@ -2687,7 +2676,7 @@ mod tests {
             Data::Msg(message, addr) => {
                 assert_eq!(addr, initiator_addr);
                 assert!(matches!(
-                    message.union,
+                    message.union.as_ref(),
                     Some(rendezvous_message::Union::IceCandidate(_))
                 ));
             }
@@ -2707,7 +2696,7 @@ mod tests {
             "unencrypted TCP must not be accepted as an answerer ICE channel"
         );
         assert!(
-            timeout(Duration::from_millis(20), rx.recv()).await.is_err(),
+            timeout(20, rx.recv()).await.is_err(),
             "a candidate from an unbound transport must not be forwarded"
         );
 
@@ -3574,6 +3563,145 @@ mod tests {
             }))),
         );
         (addr, Framed::new(client, BytesCodec::new()), read_half)
+    }
+
+
+
+    #[tokio::test]
+    async fn webrtc_punch_hole_answer_keeps_the_tcp_signaling_sink_for_ice() {
+        let path = temp_db_path("webrtc-punch-answer");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let (initiator_addr, mut receiver, _read_half) = tcp_sink_pair(&server).await;
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        let session_key = "sha-256 11:22:33:44";
+        assert!(
+            server
+                .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
+                .await
+        );
+
+        let answer = "webrtc://answer".to_owned();
+        let phs = PunchHoleSent {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            id: "123456789".to_owned(),
+            version: "test".to_owned(),
+            webrtc_sdp_answer: answer.clone(),
+            ..Default::default()
+        };
+        server.handle_hole_sent(phs, peer_addr, None).await.unwrap();
+
+        let bytes = timeout(1000, receiver.next())
+            .await
+            .expect("timed out waiting for PunchHoleResponse")
+            .unwrap()
+            .unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        assert_eq!(response.punch_hole_response().webrtc_sdp_answer, answer);
+        assert!(server
+            .tcp_punch
+            .lock()
+            .await
+            .contains_key(&try_into_v4(initiator_addr)));
+
+        let candidate = IceCandidate {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            session_key: session_key.to_owned(),
+            candidate: "candidate:1 1 UDP 1 192.0.2.1 5000 typ host".to_owned(),
+            ..Default::default()
+        };
+        assert!(
+            server
+                .handle_ice_candidate_from_answerer(candidate, "203.0.113.20:40000".parse().unwrap())
+                .await
+                .unwrap()
+        );
+        let bytes = timeout(1000, receiver.next())
+            .await
+            .expect("timed out waiting for the trickled ICE candidate")
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            RendezvousMessage::parse_from_bytes(&bytes).unwrap().union,
+            Some(rendezvous_message::Union::IceCandidate(_))
+        ));
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn webrtc_relay_response_keeps_the_tcp_signaling_sink_for_ice() {
+        let path = temp_db_path("webrtc-relay-answer");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let (initiator_addr, mut receiver, _read_half) = tcp_sink_pair(&server).await;
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        let session_key = "sha-256 55:66:77:88";
+        assert!(
+            server
+                .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
+                .await
+        );
+
+        let mut relay_response = RelayResponse {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            version: "test".to_owned(),
+            webrtc_sdp_answer: "webrtc://answer".to_owned(),
+            ..Default::default()
+        };
+        relay_response.set_id("123456789".to_owned());
+        let mut message = RendezvousMessage::new();
+        message.set_relay_response(relay_response);
+        assert!(
+            !server
+                .handle_tcp(
+                    &message.write_to_bytes().unwrap(),
+                    &mut None,
+                    peer_addr,
+                    "",
+                    true
+                )
+                .await
+        );
+
+        let bytes = timeout(1000, receiver.next())
+            .await
+            .expect("timed out waiting for RelayResponse")
+            .unwrap()
+            .unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        assert_eq!(response.relay_response().webrtc_sdp_answer, "webrtc://answer");
+        assert!(server
+            .tcp_punch
+            .lock()
+            .await
+            .contains_key(&try_into_v4(initiator_addr)));
+
+        let candidate = IceCandidate {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            session_key: session_key.to_owned(),
+            candidate: "candidate:2 1 UDP 1 192.0.2.2 5001 typ host".to_owned(),
+            ..Default::default()
+        };
+        assert!(
+            server
+                .handle_ice_candidate_from_answerer(candidate, "203.0.113.20:40001".parse().unwrap())
+                .await
+                .unwrap()
+        );
+        let bytes = timeout(1000, receiver.next())
+            .await
+            .expect("timed out waiting for the trickled ICE candidate")
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            RendezvousMessage::parse_from_bytes(&bytes).unwrap().union,
+            Some(rendezvous_message::Union::IceCandidate(_))
+        ));
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
     }
 
     fn relay_response_msg(addr_b: SocketAddr) -> Vec<u8> {
