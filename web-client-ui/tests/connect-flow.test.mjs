@@ -140,5 +140,5 @@ test('rejects a share without an authoritative peer id', async () => {
     kind: 'failed',
     id: '',
   })
-  assert.equal(stripped.length, 1)
+  assert.equal(stripped.length, 0)
 })

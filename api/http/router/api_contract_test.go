@@ -152,7 +152,8 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 	t.Cleanup(func() { global.Validator = previousValidator })
 	r := gin.New()
 	ApiInit(r)
-	group := r.Group("/api/admin").Use(middleware.BackendUserAuth())
+	group := r.Group("/api/admin")
+	group.Use(middleware.BackendUserAuth())
 	AddressBookBind(group)
 	post := func(path, body, bearer string) *httptest.ResponseRecorder {
 		t.Helper()
