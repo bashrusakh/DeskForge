@@ -29,7 +29,7 @@ function setup() {
   return { c, events }
 }
 function socket(next = async () => { throw Error('unexpected read') }) {
-  return { sent: [], closed: false, next, sendMessage(msg) { this.sent.push(msg) }, close() { this.closed = true } }
+  return { sent: [], closed: false, next, sendMessage(msg) { this.sent.push(msg) }, setSecretKey(key) { this.key = key }, close() { this.closed = true } }
 }
 
 test('a late read from an old attempt cannot update or send into a new session', async () => {
@@ -139,4 +139,46 @@ test('relay socket is owned before open and a cancelled open cannot send or repl
   assert.deepEqual(raw.sent, [])
   assert.deepEqual(fresh.sent, [])
   assert.deepEqual(events, [])
+})
+
+// Deterministic test-only Ed25519 signatures over the legacy IdPk wire
+// payloads, generated independently of the TypeScript crypto helpers.
+const rootKey = 'iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w='
+const rootSigned = Uint8Array.from(Buffer.from('7070e866f8ca145d702d690a5a8dbe7ceb2e2fe998d951ff8ae2e437982f3f300dd59b8cf9ff317a908bead410db31e1673f47403fc1017a55b51abd072000060a047065657212208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394', 'hex'))
+const peerSigned = Uint8Array.from(Buffer.from('6728341b38c5052347d4b16d6b4c330bbe6c2475d1d4712f69d8b01d86f34708b66275229293f98d624871090802fb466b84f7b68c1b61f5d19d75eb4d66fb050a047065657212205dfedd3b6bd47f6fa28ee15d969d5bb0ea53774d488bdaf9df1c6e0124b3ef22', 'hex'))
+
+test('current WSS handshake still verifies the peer and installs the legacy stream key', async (t) => {
+  t.mock.method(globalThis.localStorage, 'getItem', name => name === 'key' ? rootKey : null)
+  const { c } = setup()
+  c._id = 'peer'
+  const ws = socket(async () => ({ signed_id: { id: peerSigned } }))
+  c._ws = ws
+  assert.equal(await c.secure(rootSigned, ws, c._attempt), true)
+  assert.equal(ws.sent.length, 1)
+  assert.equal(ws.sent[0].public_key.asymmetric_value.length, 32)
+  assert.equal(ws.sent[0].public_key.symmetric_value.length, 48)
+  assert.equal(ws.key.length, 32)
+  c.close()
+})
+
+test('verified handshake awaiting the old peer cannot install keys or send after reconnect', async (t) => {
+  t.mock.method(globalThis.localStorage, 'getItem', name => name === 'key' ? rootKey : null)
+  const { c } = setup()
+  c._id = 'peer'
+  const entered = deferred()
+  const read = deferred()
+  const old = socket(() => { entered.resolve(); return read.promise })
+  c._ws = old
+  const handshake = c.secure(rootSigned, old, c._attempt)
+  await Promise.race([entered.promise, handshake.then(() => assert.fail('handshake stopped before peer read'))])
+  c.close()
+  const fresh = socket()
+  c._closed = false
+  c._ws = fresh
+  read.resolve({ signed_id: { id: peerSigned } })
+  await handshake
+  assert.deepEqual(old.sent, [])
+  assert.deepEqual(fresh.sent, [])
+  assert.equal(old.key, undefined)
+  assert.equal(fresh.key, undefined)
 })
