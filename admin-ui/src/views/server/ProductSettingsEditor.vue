@@ -433,12 +433,12 @@ async function probeGateway (event) {
 .product-settings { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .product-actions, .setting-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .product-actions { justify-content: flex-start; }
-.product-change-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--color-border); padding: 8px 0 16px; }
+.product-change-bar { max-width: 1120px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--color-border); padding: 8px 0 16px; }
 .product-change-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--color-muted); font-size: var(--font-size-secondary); }
 .product-change-copy h2 { font-size: var(--font-size-section); line-height: var(--line-height-section); color: var(--color-text); margin: 0; }
 .product-settings-tabs { min-width: 0; }
 .product-settings-tabs :deep(.el-tab-pane) { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; padding: 12px 0; border-top: 1px solid var(--color-border); }
+.setting-row { max-width: 1080px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; padding: 12px 0; border-top: 1px solid var(--color-border); }
 .setting-row:first-child { border-top: 0; padding-top: 0; }
 .setting-copy, .setting-value, .diagnostic-grid > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .setting-control { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -463,7 +463,7 @@ async function probeGateway (event) {
 .settings-mapping { border-top: 1px solid var(--color-border); padding-top: 12px; }
 .settings-mapping > summary { font-weight: 600; }
 .settings-mapping[open] > summary { margin-bottom: 12px; }
-.diagnostic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 16px; }
+.diagnostic-grid { max-width: 1080px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 16px; }
 .diagnostic-grid strong { overflow-wrap: anywhere; }
 @media (max-width: 1000px) {
   .setting-row { grid-template-columns: 1fr; gap: 8px; }

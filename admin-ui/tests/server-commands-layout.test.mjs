@@ -56,15 +56,17 @@ test('configuration tabs keep a single settings owner and nest LDAP mapping', ()
   assert.match(editor, /visibleField\(item, rows\[item.name\], drafts\)/)
 })
 
-test('server settings and commands bound their wide-screen content column', () => {
+test('server pages inherit workspace width and constrain controls inside sections', () => {
   const config = src('views/server/config.vue')
   const control = src('views/rustdesk/control.vue')
+  const editor = src('views/server/ProductSettingsEditor.vue')
   for (const [text, selector] of [[config, '.server-config'], [control, '.server-control-page']]) {
     const declarations = rule(text, selector)
-    assert.match(declarations, /width:\s*100%/)
-    assert.match(declarations, /max-width:\s*1120px/)
-    assert.match(declarations, /margin-inline:\s*auto/)
+    assert.doesNotMatch(declarations, /max-width\s*:|margin-inline\s*:\s*auto/)
     assert.match(declarations, /min-width:\s*0/)
+  }
+  for (const [text, selector] of [[editor, '.setting-row'], [editor, '.setting-value'], [control, '.command-policies'], [control, '.command-list-grid :deep(.command-panel)']]) {
+    assert.match(rule(text, selector), /max-width\s*:/, selector)
   }
 })
 
