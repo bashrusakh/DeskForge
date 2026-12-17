@@ -1,17 +1,20 @@
 """Exercise the browser WebRTC wire contract with two real local peers."""
 import functools
 import http.server
+import json
 import os
 from pathlib import Path
 import shutil
+import statistics
 import subprocess
+import sys
 import tempfile
 import threading
 
 from playwright.sync_api import sync_playwright
 
 
-EXCHANGE = """async () => {
+EXCHANGE = """async (mode) => {
   const {createWebRtcOfferer, encodeWebRtcEndpoint, decodeWebRtcEndpoint} = await import('/webrtc.js');
   const {peer, channel} = createWebRtcOfferer({iceServers: []});
   const answerer = new RTCPeerConnection({iceServers: []});
@@ -46,6 +49,70 @@ EXCHANGE = """async () => {
       assert(dc.label === 'bootstrap' && dc.ordered && !dc.negotiated &&
         dc.maxRetransmits === null && dc.maxPacketLifeTime === null &&
         dc.binaryType === 'arraybuffer', 'channel contract');
+    }
+    if (mode) {
+      // The base has no framing implementation. Compare identical wire messages
+      // against an explicitly unpaced DataChannel reference, not historical code.
+      const {WebRtcStream} = await import('/webrtc-stream.js');
+      const count = 8, size = 480001, total = count * size;
+      const inputs = Array.from({length: count}, (_, n) =>
+        Uint8Array.from({length: size}, (_, i) => (i+n)%251));
+      let delivered = 0, peakBuffered = 0, resolveDelivery, rejectDelivery;
+      const delivery = new Promise((resolve,reject) => {
+        resolveDelivery = resolve; rejectDelivery = reject;
+      });
+      const receiver = new WebRtcStream(answerer, remote, total, bytes => {
+        const input = inputs[delivered++];
+        assert(input && bytes.length === input.length &&
+          bytes.every((byte,i) => byte === input[i]), 'benchmark payload/order');
+        if (delivered === count) resolveDelivery();
+      }, rejectDelivery);
+      const send = channel.send.bind(channel);
+      channel.send = bytes => {send(bytes); peakBuffered = Math.max(peakBuffered, channel.bufferedAmount)};
+      const stats = async () => {
+        const report = await peer.getStats();
+        const dc = [...report.values()].find(s => s.type === 'data-channel' && s.dataChannelIdentifier === channel.id);
+        const transport = [...report.values()].find(s => s.type === 'transport' && s.selectedCandidatePairId);
+        const pair = transport && report.get(transport.selectedCandidatePairId);
+        return {channelBytes:dc?.bytesSent ?? null, messages:dc?.messagesSent ?? null,
+          pairId:pair?.id, iceBytes:pair?.bytesSent ?? null, icePackets:pair?.packetsSent ?? null};
+      };
+      const before = await stats();
+      const sender = mode === 'bounded' ?
+        new WebRtcStream(peer, channel, total, () => {}, rejectDelivery) : null;
+      const start = performance.now();
+      if (sender) {
+        await Promise.all([delivery, ...inputs.map(bytes => sender.send(bytes))]);
+      } else {
+        const limit = Math.min(60000, Math.floor(peer.sctp.maxMessageSize)-1);
+        for (const bytes of inputs) for (let offset=0; offset<bytes.length;) {
+          const end = Math.min(bytes.length, offset+limit);
+          const fragment = new Uint8Array(end-offset+1);
+          fragment[0] = end === bytes.length ? 0 : 1;
+          fragment.set(bytes.subarray(offset,end),1);
+          channel.send(fragment);
+          offset = end;
+        }
+        await delivery;
+      }
+      const elapsedMs = performance.now()-start;
+      // Stats may be cached; read after transfer, outside elapsed time.
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const after = await stats();
+      const delta = key => before[key] === null || after[key] === null ? null : after[key]-before[key];
+      const frames = count * Math.ceil(size/Math.min(60000, Math.floor(peer.sctp.maxMessageSize)-1));
+      assert(delivered === count, 'complete benchmark workload');
+      assert(!sender || peakBuffered <= 256*1024, 'bounded native send queue');
+      const channelBytes = delta('channelBytes'), messages = delta('messages');
+      assert(channelBytes === null || channelBytes === total+frames, 'benchmark channel byte count');
+      assert(messages === null || messages === frames, 'benchmark channel frame count');
+      const result = {mode, payloadBytes:total, elapsedMs, mibPerSecond:total/1048576/(elapsedMs/1000),
+        peakBuffered, channelBytes, messages,
+        iceBytes:before.pairId === after.pairId ? delta('iceBytes') : null,
+        icePackets:before.pairId === after.pairId ? delta('icePackets') : null};
+      sender?.close();
+      receiver.close();
+      return result;
     }
     const a = received(remote);
     channel.send(Uint8Array.of(0,255,42));
@@ -101,6 +168,63 @@ EXCHANGE = """async () => {
 }"""
 
 
+
+def benchmark(browser, page):
+    """Measure paired runs with browser-native counters and Linux RSS samples."""
+    print(f"WebRTC benchmark runner: {os.uname().machine}, CPUs: {os.cpu_count()}", flush=True)
+    cdp = browser.new_browser_cdp_session()
+
+    def cpu():
+        return {p["id"]: p["cpuTime"] for p in cdp.send("SystemInfo.getProcessInfo")["processInfo"]}
+
+    def rss(pids):
+        try:
+            return sum(int(next(line for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                                if line.startswith("VmRSS:")).split()[1]) for pid in pids)
+        except (OSError, StopIteration):
+            return None
+
+    results = []
+    for trial in range(10):
+        modes = ("unpaced", "bounded") if trial % 2 == 0 else ("bounded", "unpaced")
+        for mode in modes:
+            initial = cpu()
+            samples = [rss(initial)]
+            stop = threading.Event()
+
+            def sample():
+                while not stop.wait(.01):
+                    samples.append(rss(initial))
+
+            sampler = threading.Thread(target=sample)
+            sampler.start()
+            try:
+                result = page.evaluate(EXCHANGE, mode)
+            finally:
+                stop.set()
+                sampler.join()
+            final = cpu()
+            samples.append(rss(initial))
+            result["trial"] = trial + 1
+            same_processes = initial.keys() == final.keys()
+            result["browserCpuMs"] = (sum(final[pid] - initial[pid] for pid in initial) * 1000
+                                       if same_processes else None)
+            result["peakBrowserRssKiB"] = (max(samples) if same_processes and None not in samples else None)
+            result["peakRssGrowthKiB"] = (max(samples)-samples[0] if result["peakBrowserRssKiB"] is not None else None)
+            results.append(result)
+            print("WEBRTC_METRIC " + json.dumps(result, sort_keys=True), flush=True)
+    for mode in ("unpaced", "bounded"):
+        group = [r for r in results if r["mode"] == mode]
+        metrics = {}
+        for key in ("elapsedMs", "mibPerSecond", "peakBuffered", "channelBytes", "messages",
+                    "iceBytes", "icePackets", "browserCpuMs", "peakBrowserRssKiB", "peakRssGrowthKiB"):
+            values = [r[key] for r in group if r[key] is not None]
+            metrics[key] = {"n": len(values), "median": statistics.median(values),
+                            "min": min(values), "max": max(values)} if values else None
+        print("WEBRTC_METRIC_SUMMARY " + json.dumps({"mode": mode, "metrics": metrics}, sort_keys=True), flush=True)
+    cdp.detach()
+
+
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as output:
@@ -120,10 +244,13 @@ if __name__ == "__main__":
                         "chrome" if shutil.which("google-chrome") else None
                     )
                     browser = p.chromium.launch(channel=channel)
+                    print(f"WebRTC benchmark browser: {browser.version}", flush=True)
                     try:
                         page = browser.new_page()
                         page.goto(f"http://127.0.0.1:{server.server_port}/", timeout=15000)
                         print(page.evaluate(EXCHANGE), flush=True)
+                        if "--benchmark" in sys.argv[1:]:
+                            benchmark(browser, page)
                     finally:
                         browser.close()
             finally:
