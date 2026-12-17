@@ -128,19 +128,29 @@ GOTOOLCHAIN=go1.27.5 GOWORK=off go test ./... -count=1
 # 18 packages ok, 0 failed
 ```
 
-The Go suite has no switch for MySQL or PostgreSQL: every test opens its own
-in-memory SQLite database (`gorm.Open(sqlite.Open(":memory:"))` or a temp file).
-Consequently the automated test results for MySQL/PostgreSQL are **not verified**, not failed.
+Most Go tests use isolated SQLite databases. The protocol credential upgrade
+test additionally supports disposable MySQL and PostgreSQL databases; from the
+repository root run:
+
+```bash
+bash tests/protocol-credential-upgrade.sh
+```
+
+This runs in the Go CI job and exercises the affected schema-292 tables,
+the current schema and startup data migration, rollback, key rejection, exact
+credential round-trip, share expiry and restart. It does not replace the full
+runtime matrix or general CRUD tests on external engines.
 
 ## Untested cells / limitations
 
 - The runtime matrix above records schema 287, not validation of subsequent
   migrations. Live MySQL/PostgreSQL upgrades past schema 287 remain unverified;
-  schema 292's Builder column drop and schema 293's protocol credential
-  migration have SQLite regression tests; live MySQL/PostgreSQL validation remains outstanding.
+  schema 292's Builder column drop has SQLite regression tests. Schema 293's
+  targeted upgrade test is configured for SQLite, MySQL and PostgreSQL;
+  consult CI results for the tested revision.
 - MySQL `CREATE DATABASE IF NOT EXISTS` fallback (database pre-created in the test).
 - PostgreSQL database/role provisioning (manual by design; not automated).
-- Automated tests on MySQL/PostgreSQL (no DB-selection support in the suite).
+- General automated tests on MySQL/PostgreSQL beyond the targeted credential upgrade.
 - Other server versions (only PostgreSQL 16.16 and MySQL 8.4.13 were used),
   other architectures/OSes, TLS (`sslmode=require/verify-*`, `mysql.tls=true`),
   replication, failover, backups/restores, concurrency and load/performance.
@@ -155,6 +165,6 @@ Consequently the automated test results for MySQL/PostgreSQL are **not verified*
   deployments. Basic operation is verified; scale/performance was not
   benchmarked, so "for scale" rests on PostgreSQL's operational model, not on
   measurements from this task.
-- **MySQL** works and is verified at the same level, but has no automated test
-  coverage and no scale evidence; keep it as a supported secondary option
+- **MySQL** works and is verified at the same level, but general automated CRUD
+  coverage and scale evidence remain limited; keep it as a supported secondary option
   (undecided for the primary recommendation).

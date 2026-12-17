@@ -215,6 +215,9 @@ jobs:
       - run: go test -count=1 ./...
         id: go-tests
         if: ${{ needs.changes.outputs.go == 'true' }}
+      - name: Protocol credential upgrade on supported database engines
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        run: bash ../tests/protocol-credential-upgrade.sh
       - run: go vet ./...
         id: go-vet
         if: ${{ needs.changes.outputs.go == 'true' }}

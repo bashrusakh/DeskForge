@@ -110,10 +110,7 @@ var rootCmd = &cobra.Command{
 		// any request-serving goroutine; completion is recorded atomically with
 		// the data. Keep local recovery commands available: they run through
 		// PersistentPreRunE, not this server-only RunE.
-		if err := service.MigrateLegacyCredentials(global.DB); err != nil {
-			return err
-		}
-		if err := service.MigrateProtocolCredentials(global.DB); err != nil {
+		if err := migrateStartupCredentials(global.DB); err != nil {
 			return err
 		}
 		// Load product overrides before starting any request-serving goroutines.
@@ -380,6 +377,14 @@ func InitGlobal(serve bool) error {
 	}
 
 	return nil
+}
+
+// migrateStartupCredentials is the serving-only data migration gate.
+func migrateStartupCredentials(db *gorm.DB) error {
+	if err := service.MigrateLegacyCredentials(db); err != nil {
+		return err
+	}
+	return service.MigrateProtocolCredentials(db)
 }
 
 func DatabaseAutoUpdate() error {
