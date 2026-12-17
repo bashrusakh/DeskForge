@@ -3775,6 +3775,12 @@ mod tests {
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
         let (mut server, _rx) = test_server(db).await;
         let (initiator_addr, mut receiver, _read_half) = tcp_sink_pair(&server).await;
+        // The native offerer keeps its TCP signaling socket, while the answerer
+        // may return PunchHoleSent through UDP when the UDP NAT probe succeeded.
+        // Bind UDP to the same local port to prove HBBS prefers the retained TCP sink.
+        let mut udp_socket = FramedSocket::new(format!("127.0.0.1:{}", initiator_addr.port()))
+            .await
+            .unwrap();
         let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
         let session_key = "sha-256 60:61:62:63:64:65:66:67:68:69:6A:6B:6C:6D:6E:6F:70:71:72:73:74:75:76:77:78:79:7A:7B:7C:7D:7E:7F";
         assert!(
@@ -3791,7 +3797,10 @@ mod tests {
             webrtc_sdp_answer: answer.clone(),
             ..Default::default()
         };
-        server.handle_hole_sent(phs, peer_addr, None, false).await.unwrap();
+        server
+            .handle_hole_sent(phs, peer_addr, Some(&mut udp_socket), false)
+            .await
+            .unwrap();
 
         let bytes = timeout(1000, receiver.next())
             .await
@@ -3800,6 +3809,10 @@ mod tests {
             .unwrap();
         let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
         assert_eq!(response.punch_hole_response().webrtc_sdp_answer, answer);
+        assert!(
+            udp_socket.next_timeout(20).await.is_none(),
+            "a retained TCP signaling sink must receive the answer instead of UDP"
+        );
         assert!(server
             .tcp_punch
             .lock()
