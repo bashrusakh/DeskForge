@@ -24,7 +24,7 @@ use std::{
     collections::{hash_map::Entry, HashMap, HashSet},
     io::prelude::*,
     io::Error,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -90,6 +90,19 @@ static SINGLE_BANDWIDTH: AtomicUsize = AtomicUsize::new(32 * 1024 * 1024); // in
 const BLACKLIST_FILE: &str = "blacklist.txt";
 const BLOCKLIST_FILE: &str = "blocklist.txt";
 
+// Use the same address conversion for peers and configured list entries.
+// This mirrors the existing listener-side try_into_v4 behavior.
+fn relay_ip_key(addr: SocketAddr) -> String {
+    hbb_common::try_into_v4(addr).ip().to_string()
+}
+
+fn normalize_relay_ip(value: &str) -> String {
+    value
+        .parse::<IpAddr>()
+        .map(|ip| relay_ip_key(SocketAddr::new(ip, 0)))
+        .unwrap_or_else(|_| value.to_owned())
+}
+
 // Serializes blacklist/blocklist disk writes so a slow write cannot be overwritten
 // by a newer concurrent snapshot. Cheap: only held across the brief spawn_blocking
 // rename call, and admin commands are rare.
@@ -126,7 +139,7 @@ async fn write_set_to_file(file: &str, lock: &RwLock<HashSet<String>>) {
 async fn insert_ips(set: &RwLock<HashSet<String>>, ips: &str) {
     let mut w = set.write().await;
     for ip in ips.split('|') {
-        w.insert(ip.to_owned());
+        w.insert(normalize_relay_ip(ip));
     }
 }
 
@@ -136,7 +149,7 @@ async fn remove_ips(set: &RwLock<HashSet<String>>, ips: &str) {
         w.clear();
     } else {
         for ip in ips.split('|') {
-            w.remove(ip);
+            w.remove(&normalize_relay_ip(ip));
         }
     }
 }
@@ -166,7 +179,7 @@ fn load_list_file(file: &str) -> HashSet<String> {
         if handle.read_to_string(&mut contents).is_ok() {
             for x in contents.split('\n') {
                 if let Some(ip) = x.trim().split(' ').next() {
-                    set.insert(ip.to_owned());
+                    set.insert(normalize_relay_ip(ip));
                 }
             }
         }
@@ -388,7 +401,8 @@ async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
         }
         Some("blacklist" | "b") => {
             if let Some(ip) = fds.next() {
-                res = format!("{}\n", BLACKLIST.read().await.get(ip).is_some());
+                let ip = normalize_relay_ip(ip);
+                res = format!("{}\n", BLACKLIST.read().await.contains(&ip));
             } else {
                 for ip in BLACKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
@@ -407,7 +421,8 @@ async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
         }
         Some("blocklist" | "B") => {
             if let Some(ip) = fds.next() {
-                res = format!("{}\n", BLOCKLIST.read().await.get(ip).is_some());
+                let ip = normalize_relay_ip(ip);
+                res = format!("{}\n", BLOCKLIST.read().await.contains(&ip));
             } else {
                 for ip in BLOCKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
@@ -558,8 +573,8 @@ async fn handle_connection(
     handshakes: &Arc<Semaphore>,
     sessions: &Arc<Semaphore>,
 ) {
-    let ip = hbb_common::try_into_v4(addr).ip();
-    if !ws && ip.is_loopback() {
+    let peer_ip = hbb_common::try_into_v4(addr).ip();
+    if !ws && peer_ip.is_loopback() {
         let limiter = limiter.clone();
         tokio::spawn(async move {
             let mut stream = stream;
@@ -575,8 +590,8 @@ async fn handle_connection(
         });
         return;
     }
-    let ip = ip.to_string();
-    if BLOCKLIST.read().await.get(&ip).is_some() {
+    let ip = relay_ip_key(addr);
+    if BLOCKLIST.read().await.contains(&ip) {
         log::info!("{} blocked", ip);
         return;
     }
@@ -671,7 +686,7 @@ async fn make_pair(
         )
         .await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
-        let ip = hbb_common::try_into_v4(addr).ip().to_string();
+        let ip = relay_ip_key(addr);
         if BLOCKLIST.read().await.contains(&ip) {
             log::info!("{} blocked", ip);
             return Ok(());
@@ -839,7 +854,7 @@ async fn relay(
     total_limiter: Limiter,
     id: String,
 ) -> ResultType<()> {
-    let ip = addr.ip().to_string();
+    let ip = relay_ip_key(addr);
     let mut tm = std::time::Instant::now();
     let mut elapsed = 0;
     let mut last_total = 0;
@@ -1170,7 +1185,7 @@ mod tests {
         fs::write(blocklist_file, "192.0.2.2\n").unwrap();
         blacklist.write().await.insert("192.0.2.1".to_owned());
         blocklist.write().await.insert("192.0.2.2".to_owned());
-        let commands = vec!["blocklist-add 192.0.2.3".to_owned()];
+        let commands = vec!["blocklist-add ::ffff:192.0.2.3".to_owned()];
         let policy = crate::startup::validate_relay_commands(&commands).unwrap();
         initialize_relay_lists(
             Some(&policy),
@@ -1198,7 +1213,7 @@ mod tests {
         let dir = temp_dir("standalone");
         let blacklist_file = dir.join("blacklist.txt");
         let blocklist_file = dir.join("blocklist.txt");
-        fs::write(&blacklist_file, "192.0.2.1\n192.0.2.9\n").unwrap();
+        fs::write(&blacklist_file, "192.0.2.1\n::ffff:192.0.2.1\n192.0.2.9\n").unwrap();
         fs::write(&blocklist_file, "192.0.2.2\n").unwrap();
         let blacklist_file = blacklist_file.to_str().unwrap();
         let blocklist_file = blocklist_file.to_str().unwrap();
@@ -1210,6 +1225,7 @@ mod tests {
         let blocklist_set = blocklist.read().await;
         assert!(blacklist_set.contains("192.0.2.1"));
         assert!(blacklist_set.contains("192.0.2.9"));
+        assert_eq!(blacklist_set.len(), 2, "mapped and IPv4 entries must deduplicate");
         assert!(blocklist_set.contains("192.0.2.2"));
         assert_eq!(
             fs::read_to_string(blacklist_file).unwrap(),
@@ -2167,4 +2183,41 @@ mod tests {
         unregister_peer(&mut peers, "uuid", 3);
         assert!(peers.is_empty());
     }
+
+    #[test]
+    fn relay_ip_keys_normalize_mapped_and_canonical_ipv6_addresses() {
+        for (input, expected) in [
+            ("192.0.2.1:21117", "192.0.2.1"),
+            ("[::ffff:192.0.2.1]:21117", "192.0.2.1"),
+            ("[::ffff:127.0.0.1]:21117", "127.0.0.1"),
+            ("[::192.0.2.1]:21117", "192.0.2.1"),
+            ("[2001:0DB8:0:0:0:0:0:1]:21117", "2001:db8::1"),
+            ("[::1]:21117", "::1"),
+        ] {
+            let addr: SocketAddr = input.parse().unwrap();
+            assert_eq!(relay_ip_key(addr), expected, "{input}");
+            assert_eq!(normalize_relay_ip(&addr.ip().to_string()), expected, "{input}");
+        }
+        assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
+    }
+
+    #[tokio::test]
+    async fn relay_list_mutations_normalize_equivalent_ip_forms() {
+        let blacklist = RwLock::new(HashSet::new());
+        insert_ips(
+            &blacklist,
+            "192.0.2.1|::ffff:192.0.2.1|2001:0DB8:0:0:0:0:0:1",
+        )
+        .await;
+        {
+            let entries = blacklist.read().await;
+            assert_eq!(entries.len(), 2);
+            assert!(entries.contains("192.0.2.1"));
+            assert!(entries.contains("2001:db8::1"));
+        }
+
+        remove_ips(&blacklist, "::ffff:192.0.2.1|2001:db8::1").await;
+        assert!(blacklist.read().await.is_empty());
+    }
+
 }
