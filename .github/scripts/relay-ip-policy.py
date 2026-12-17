@@ -62,7 +62,10 @@ class Peer:
             except ConnectionClosed:
                 return
             raise AssertionError("WebSocket relay session remained open")
-        data = await asyncio.wait_for(self.reader.read(1), 5)
+        try:
+            data = await asyncio.wait_for(self.reader.read(1), 5)
+        except ConnectionError:
+            return
         assert data == b"", f"TCP relay session remained open or sent data: {data!r}"
 
     async def close(self):
