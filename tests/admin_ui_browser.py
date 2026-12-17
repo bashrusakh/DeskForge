@@ -1150,6 +1150,24 @@ def require_contrast(measurement, label):
     return measurement["ratio"]
 
 
+def measure_toast(page, kind, message, label, measured):
+    toasts = page.locator(f".el-message--{kind}").filter(has_text=message)
+    expect(toasts).to_be_visible()
+    page.wait_for_timeout(50)
+    require(toasts.count() == 1, f"{label}: expected one {kind} toast, found {toasts.count()}")
+    require(toasts.locator(".el-message__content").all_inner_texts() == [message],
+            f"{label}: {kind} toast did not show the expected localized message")
+    measured[f"{kind} toast"] = require_contrast(
+        contrast(toasts.locator(".el-message__content")), f"{label} {kind} toast")
+    icon = toasts.locator(f".el-message-icon--{kind}")
+    expect(icon).to_be_visible()
+    icon_measurement = contrast(icon)
+    require(icon_measurement["ratio"] >= 3.0,
+            f"{label} {kind} toast icon contrast {icon_measurement['ratio']:.2f}:1 "
+            f"({icon_measurement['fg']} on {icon_measurement['bg']})")
+    measured[f"{kind} toast icon"] = icon_measurement["ratio"]
+
+
 def check_contrast_states(page, locator, label):
     locator.scroll_into_view_if_needed()
     ratios = [require_contrast(contrast(locator), label + " default")]
@@ -1181,24 +1199,32 @@ def verify_server_ui_contrast(browser):
             title_row = next(row for row in settings["settings"] if row["name"] == "admin.title")
             title_row.update(desired="Changed title", desired_source="override", saved=True, pending=True)
             entries = {"blocklist": ["192.0.2.10", "192.0.2.11"], "blacklist": []}
+            relay_servers = ["relay.example:21117"]
 
             def api(route):
                 path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
                 if path == "config/product_settings":
                     route.fulfill(json={"code": 0, "data": settings})
+                elif path == "peer/list":
+                    route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
                 elif path == "rustdesk/cmdList":
                     route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
                 elif path == "rustdesk/sendCmd":
-                    cmd = route.request.post_data_json["cmd"]
+                    payload = route.request.post_data_json
+                    cmd = payload["cmd"]
                     if cmd == "rs":
-                        if theme == "dark":
-                            route.fulfill(status=500, json={"code": 500, "message": "Save failed"})
+                        if payload.get("option") == "relay3.example:21117":
+                            if theme == "dark":
+                                route.fulfill(status=500, json={"code": 500, "message": "Save failed"})
+                            else:
+                                route.fulfill(json={"code": 101, "message": "Save failed"})
                         else:
-                            route.fulfill(json={"code": 101, "message": "Save failed"})
+                            relay_servers[:] = [server for server in payload.get("option", "").split(",") if server]
+                            route.fulfill(json={"code": 0, "data": ""})
                         return
                     values = {
                         "h": "must-login\nalways-use-relay",
-                        "rsc": '{"servers":["relay.example:21117"],"locked":false}',
+                        "rsc": json.dumps({"servers": relay_servers, "locked": False}),
                         "aur": "ALWAYS_USE_RELAY: false",
                         "ml": "MUST_LOGIN: true",
                         "u": "192.0.2.10 1 2 3 4 5",
@@ -1234,25 +1260,31 @@ def verify_server_ui_contrast(browser):
             row_danger = blocked.get_by_role("button", name="Delete: 192.0.2.10", exact=True)
             for label, locator in (("solid delete", solid), ("clear list", plain), ("row delete", row_danger)):
                 measured[label] = check_contrast_states(page, locator, f"{theme} {label}")
+            blocked.get_by_role("button", name="Add", exact=True).click()
+            warning_dialog = page.get_by_role("dialog", name="Add: Blocked IPs")
+            expect(warning_dialog).to_be_visible()
+            warning_dialog.get_by_role("button", name="Confirm").click()
+            measure_toast(page, "warning", "Enter IP addresses; use Clear list to remove all entries.",
+                          theme, measured)
+            warning_dialog.get_by_role("button", name="Cancel").click()
+            expect(warning_dialog).not_to_be_visible()
             relay_panel = controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Relay servers"))
-            relay_panel.get_by_role("textbox", name="Relay servers").fill("relay2.example:21117")
-            relay_panel.get_by_role("button", name="Save", exact=True).click()
-            error_toasts = page.locator(".el-message--error")
-            expect(error_toasts.filter(has_text="Operation failed")).to_be_visible()
-            page.wait_for_timeout(50)
-            require(error_toasts.count() == 1,
-                    f"{theme}: relay save failure showed duplicate or missing error toasts")
-            require(error_toasts.locator(".el-message__content").all_inner_texts() == ["Operation failed"],
-                    f"{theme}: relay save failure toast did not show the localized message")
-            measured["error toast"] = require_contrast(
-                contrast(error_toasts.locator(".el-message__content")), f"{theme} error toast")
-            error_icon = error_toasts.locator(".el-message-icon--error")
-            expect(error_icon).to_be_visible()
-            icon_measurement = contrast(error_icon)
-            require(icon_measurement["ratio"] >= 3.0,
-                    f"{theme} error toast icon contrast {icon_measurement['ratio']:.2f}:1 "
-                    f"({icon_measurement['fg']} on {icon_measurement['bg']})")
-            measured["error toast icon"] = icon_measurement["ratio"]
+            relay_input = relay_panel.get_by_role("textbox", name="Relay servers")
+            relay_save = relay_panel.get_by_role("button", name="Save", exact=True)
+            relay_input.fill("relay2.example:21117")
+            relay_save.click()
+            measure_toast(page, "success", "Operation Success", theme, measured)
+            expect(relay_save).to_be_enabled()
+            relay_input.fill("relay3.example:21117")
+            relay_save.click()
+            measure_toast(page, "error", "Operation failed", theme, measured)
+            expect(relay_save).to_be_enabled()
+            page.goto(BASE + "/admin/#/admin/devices", wait_until="domcontentloaded")
+            devices = page.locator(".devices-page")
+            export_button = devices.get_by_role("button", name="Export", exact=True)
+            expect(export_button).to_be_enabled()
+            export_button.click()
+            measure_toast(page, "info", "No records", theme, measured)
             page.goto(BASE + "/admin/#/admin/server/config", wait_until="domcontentloaded")
             tag = page.locator(".product-settings .el-tag--warning")
             expect(tag).to_be_visible()

@@ -103,14 +103,41 @@ test('light and dark tokens override Element Plus surfaces, inputs and tables', 
   assert.match(style, /el-table-fixed-column--right[^{]*\{[^}]*background-color:\s*var\(--color-table-header-bg\)/)
 })
 
-test('error message toasts use the theme danger and surface tokens', () => {
+test('message toasts use theme tokens with readable text and semantic accents', () => {
   const style = src('styles/style.scss')
-  const toast = rule(style, '.el-message.el-message--error')
-  assert.match(toast, /--el-message-bg-color:\s*var\(--color-surface\)/)
-  assert.match(toast, /--el-message-border-color:\s*var\(--color-danger\)/)
-  assert.match(toast, /--el-message-text-color:\s*var\(--color-danger\)/)
+  const errorToast = rule(style, '.el-message.el-message--error')
+  assert.match(errorToast, /--el-message-bg-color:\s*var\(--color-surface\)/)
+  assert.match(errorToast, /--el-message-border-color:\s*var\(--color-danger\)/)
+  assert.match(errorToast, /--el-message-text-color:\s*var\(--color-danger\)/)
+
+  for (const type of ['success', 'warning', 'info']) {
+    const toast = rule(style, `.el-message.el-message--${type}`)
+    assert.match(toast, /--el-message-bg-color:\s*var\(--color-surface\)/, type)
+    assert.match(toast, /--el-message-text-color:\s*var\(--color-text\)/, type)
+  }
+  assert.match(rule(style, '.el-message.el-message--success'),
+    /--el-message-border-color:\s*color-mix\(in srgb,\s*var\(--color-success\) 80%,\s*var\(--color-text\)\)/)
+  assert.match(rule(style, '.el-message.el-message--warning'),
+    /--el-message-border-color:\s*color-mix\(in srgb,\s*var\(--color-warning\) 65%,\s*var\(--color-text\)\)/)
+  assert.match(rule(style, '.el-message.el-message--info'),
+    /--el-message-border-color:\s*var\(--color-muted\)/)
+
+  const iconColors = {
+    success: /color:\s*color-mix\(in srgb,\s*var\(--color-success\) 80%,\s*var\(--color-text\)\)/,
+    warning: /color:\s*color-mix\(in srgb,\s*var\(--color-warning\) 65%,\s*var\(--color-text\)\)/,
+    info: /color:\s*var\(--color-muted\)/,
+  }
+  for (const [type, pattern] of Object.entries(iconColors)) {
+    assert.match(rule(style, `.el-message.el-message--${type} .el-message-icon--${type}`), pattern, type)
+  }
+
   const root = block(style, ':root')
   const dark = block(style, 'html[data-theme="dark"],')
+  for (const scope of [root, dark]) {
+    for (const token of ['--color-surface', '--color-text', '--color-success', '--color-warning', '--color-muted']) {
+      assert.match(scope, new RegExp(token + ':\\s*(?:var\\(--color-[^)]+\\)|#[0-9a-f]{6})'), token)
+    }
+  }
   assert.match(root, /--color-danger:\s*#dc2626/)
   assert.match(root, /--color-surface:\s*#ffffff/)
   assert.match(dark, /--color-danger:\s*#f87171/)

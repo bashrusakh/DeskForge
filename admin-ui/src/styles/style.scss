@@ -218,6 +218,36 @@ body {
   --el-message-text-color: var(--color-danger);
 }
 
+.el-message.el-message--success {
+  --el-message-bg-color: var(--color-surface);
+  --el-message-border-color: color-mix(in srgb, var(--color-success) 80%, var(--color-text));
+  --el-message-text-color: var(--color-text);
+}
+
+.el-message.el-message--warning {
+  --el-message-bg-color: var(--color-surface);
+  --el-message-border-color: color-mix(in srgb, var(--color-warning) 65%, var(--color-text));
+  --el-message-text-color: var(--color-text);
+}
+
+.el-message.el-message--info {
+  --el-message-bg-color: var(--color-surface);
+  --el-message-border-color: var(--color-muted);
+  --el-message-text-color: var(--color-text);
+}
+
+.el-message.el-message--success .el-message-icon--success {
+  color: color-mix(in srgb, var(--color-success) 80%, var(--color-text));
+}
+
+.el-message.el-message--warning .el-message-icon--warning {
+  color: color-mix(in srgb, var(--color-warning) 65%, var(--color-text));
+}
+
+.el-message.el-message--info .el-message-icon--info {
+  color: var(--color-muted);
+}
+
 .el-table {
   color: var(--color-text);
   background: var(--color-surface);
