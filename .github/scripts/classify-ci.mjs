@@ -74,7 +74,7 @@ export function classify(paths, forceFull = false) {
     if (isMetadata(path)) continue;
     if (path.startsWith(".github/")) { full(); enable("validate_config"); continue; }
     // Toolchain updates exercise all source suites and both native images.
-    if (["go.mod", "go.work", ".node-version", "rust-toolchain.toml"].includes(path)) {
+    if (["go.mod", "go.work", ".node-version", ".bun-version", "rust-toolchain.toml"].includes(path)) {
       full(); continue;
     }
     // Shared browser dependencies can select architecture-specific native build tools.
