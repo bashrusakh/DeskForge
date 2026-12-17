@@ -111,11 +111,7 @@ export default class Connection {
     } finally {
       // A refused, failed or completed attempt must release its socket,
       // but never the socket installed by a newer attempt.
-      if (this.ownsAttempt(attempt)) {
-        this._ws?.close();
-        this._ws = undefined;
-        this._hash = undefined;
-      }
+      if (this.ownsAttempt(attempt)) this.close();
     }
   }
 
@@ -478,6 +474,7 @@ export default class Connection {
   }
 
   login(password: string | undefined = undefined) {
+    if (!this._ws || this._closed || !this._hash) return;
     if (password) {
       const salt = this._hash?.salt;
       let p = passwordHash(password, salt!);

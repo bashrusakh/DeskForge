@@ -188,16 +188,115 @@ def capture(page, label, revision, output, report):
                     f"{label}: usage not full width of shared workspace {geometry}")
 
 
+def check_contextual_help(page, editor, translate, label, revision, output, report, touch):
+    row = editor.locator(".setting-row").filter(
+        has=page.locator('[id="product-app.web-client"]'))
+    expect(row).to_be_visible()
+    if revision == "base":
+        details = row.locator("details.setting-details")
+        if details.count():
+            details.locator("summary").click()
+            expect(details).to_contain_text(translate("ProductWebClientHelp"))
+            capture(page, label + "-config-help", revision, output, report)
+            details.locator("summary").click()
+        return
+
+    hint = row.locator(".info-hint__trigger")
+    popup = page.locator(".info-hint-popper:visible")
+    expect(hint).to_be_visible()
+    target = hint.bounding_box()
+    require(target["width"] >= 24 and target["height"] >= 24, "contextual help target too small")
+
+    def verify_open():
+        expect(popup).to_be_visible()
+        expect(popup).to_contain_text(translate("ProductWebClientHelp"))
+        expect(popup).to_contain_text(translate("ProductSourceEnv"))
+        expect(hint).to_have_attribute("aria-describedby", popup.get_attribute("id"))
+
+    if touch:
+        hint.tap()
+        verify_open()
+        capture(page, label + "-config-help", revision, output, report)
+        page.locator(".page-header h1").tap()
+        expect(popup).to_have_count(0)
+        return
+
+    hint.hover()
+    verify_open()
+    popup.hover()
+    # Remain visible beyond the configured 150 ms leave delay.
+    page.wait_for_timeout(300)
+    expect(popup).to_be_visible()
+    capture(page, label + "-config-help", revision, output, report)
+    # The tooltip must close on Escape without consuming the event globally.
+    page.evaluate("""() => {
+        window.hintEscapeSeen = false;
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape') window.hintEscapeSeen = true;
+        }, { once: true });
+    }""")
+    page.keyboard.press("Escape")
+    expect(popup).to_have_count(0)
+    require(page.evaluate("window.hintEscapeSeen"), "tooltip swallowed Escape")
+    page.mouse.move(0, 0)
+    hint.focus()
+    verify_open()
+    page.keyboard.press("Escape")
+    expect(popup).to_have_count(0)
+    expect(hint).to_be_focused()
+
+
+def capture_pending_commands(page, controls, revision, output, held_commands, pending):
+    """Two representative held-request states, identical fixtures on base/head."""
+    for command, count, label, panel, button in (
+        ("h", 2, "check-availability", controls.locator(".mb-15[role=status]"),
+         controls.get_by_role("button", name="Check availability", exact=True)),
+        ("aur", 1, "runtime-refresh",
+         controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Always use relay")),
+         controls.locator(".command-panel").filter(has=page.get_by_role("heading", name="Always use relay"))
+         .get_by_role("button", name="Refresh", exact=True)),
+    ):
+        held_commands.add(command)
+        try:
+            button.click()
+            expect(button).to_be_disabled()
+            for _ in range(200):
+                if len(pending) == count:
+                    break
+                page.wait_for_timeout(10)
+            require(len(pending) == count, f"{revision} {label}: requests were not held")
+            page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            panel.screenshot(path=str(output / f"{revision}-review-{label}-pending.png"), animations="disabled")
+        finally:
+            held_commands.discard(command)
+            while pending:
+                visual_api(pending.pop(0))
+        expect(button).to_be_enabled()
+        page.wait_for_load_state("networkidle")
+
+
 def check_context(browser, width, height, lang, theme, revision, output, report):
     locale, filename = LOCALES[lang]
     catalog = json.loads((CATALOG / filename).read_text(encoding="utf-8"))
     translate = lambda key: catalog[key]["One"]
     label = f"{width}x{height}-{lang}-{theme}"
     prefix = BASE + ("/base/admin/" if revision == "base" else "/admin/")
+    touch = width == 390
     with browser.new_context(locale=locale, viewport={"width": width, "height": height},
-                             color_scheme=theme) as context:
+                             color_scheme=theme, has_touch=touch) as context:
         context.set_default_timeout(15000)
-        context.route("**/api/admin/**", visual_api)
+        held_commands = set()
+        pending = []
+
+        def route_api(route):
+            if "/rustdesk/sendCmd" in route.request.url:
+                payload = route.request.post_data_json
+                if payload["cmd"] in held_commands and not payload.get("option"):
+                    pending.append(route)
+                    return
+            visual_api(route)
+
+        context.route("**/api/admin/**", route_api)
         context.add_init_script(
             "localStorage.setItem('access_token', 'sidebar-test-token');"
             f"localStorage.setItem('lang', {json.dumps(lang)});"
@@ -209,7 +308,7 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         editor = page.locator(".product-settings")
         expect(editor.locator(".setting-row")).to_have_count(len(visual_settings()["settings"]))
         page.wait_for_load_state("networkidle")
-        if revision == "head":
+        if revision == "head" or editor.get_by_role("tab").count() == len(GROUPS):
             expect(editor.get_by_role("tab")).to_have_count(6)
             for key in GROUPS:
                 tab = editor.get_by_role("tab", name=re.compile("^" + re.escape(translate(key))))
@@ -222,6 +321,8 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
                     page.keyboard.press("Enter")
                     expect(mapping).to_have_attribute("open", "")
                 capture(page, label + "-config-" + key, revision, output, report)
+                if key == "ProductGeneral" and (width == 1280 or touch):
+                    check_contextual_help(page, editor, translate, label, revision, output, report, touch)
         else:
             capture(page, label + "-config", revision, output, report)
         page.goto(prefix + "#/admin/server/cmd", wait_until="domcontentloaded")
@@ -229,6 +330,8 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         expect(controls.locator(".data-table").first).to_contain_text("192.0.2.14")
         page.wait_for_load_state("networkidle")
         capture(page, label + "-commands-simple", revision, output, report)
+        if output and (width, height, lang, theme) == (1280, 800, "en", "light"):
+            capture_pending_commands(page, controls, revision, output, held_commands, pending)
         controls.get_by_role("tab", name=translate("Advanced"), exact=True).click()
         expect(controls.get_by_text(translate("CommandCatalog"), exact=True)).to_be_visible()
         capture(page, label + "-commands-advanced", revision, output, report)

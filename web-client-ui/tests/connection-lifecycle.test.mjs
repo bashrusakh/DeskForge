@@ -103,6 +103,7 @@ test('old start completion does not close the new attempt; current failure does'
   await second
   assert.equal(fresh.closed, true)
   assert.equal(c._ws, undefined)
+  assert.equal(c._closed, true)
   assert.equal(events.length, 1)
   assert.match(events[0][2], /network failure/)
 })
@@ -181,4 +182,40 @@ test('verified handshake awaiting the old peer cannot install keys or send after
   assert.deepEqual(fresh.sent, [])
   assert.equal(old.key, undefined)
   assert.equal(fresh.key, undefined)
+})
+
+test('terminal attempt releases decoders and invalidates their generation', async () => {
+  const { c, events } = setup()
+  const ws = socket()
+  const before = c._decoderGeneration
+  let ogvCloses = 0
+  let webCodecsCloses = 0
+  c._start = async () => {
+    c._ws = ws
+    c._videoDecoder = { close() { ogvCloses++ } }
+    c._webcodecs = { close() { webCodecsCloses++ } }
+    throw Error('network failure')
+  }
+  await c.start('peer')
+  assert.equal(ws.closed, true)
+  assert.equal(c._closed, true)
+  assert.equal(c._ws, undefined)
+  assert.equal(c._hash, undefined)
+  assert.equal(c._videoDecoder, undefined)
+  assert.equal(c._webcodecs, undefined)
+  assert.ok(c._decoderGeneration > before)
+  assert.equal(ogvCloses, 1)
+  assert.equal(webCodecsCloses, 1)
+  assert.equal(events.length, 1)
+  c.login('stale input')
+  assert.deepEqual(ws.sent, [])
+})
+
+test('login before a current challenge cannot send stale credentials', () => {
+  const { c, events } = setup()
+  const ws = socket()
+  c._ws = ws
+  c.login('stale input')
+  assert.deepEqual(ws.sent, [])
+  assert.deepEqual(events, [])
 })

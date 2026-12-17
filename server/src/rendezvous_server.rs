@@ -59,6 +59,32 @@ enum Data {
 }
 
 const REG_TIMEOUT: i32 = 30_000;
+// Match the upstream HBBS default and ceiling. The limit covers wire payload,
+// including encryption overhead, not the TCP or WebSocket frame header.
+const DEFAULT_MAX_MESSAGE_KB: usize = 64;
+const MAX_MESSAGE_KB_CAP: usize = 64 << 10;
+
+fn parse_max_message_kb(value: &str) -> ResultType<usize> {
+    match value.parse::<usize>() {
+        Ok(kb) if (1..=MAX_MESSAGE_KB_CAP).contains(&kb) => Ok(kb << 10),
+        _ => bail!("MAX_MESSAGE_KB must be an integer in 1..={MAX_MESSAGE_KB_CAP}"),
+    }
+}
+
+fn control_codec(max_message: usize) -> BytesCodec {
+    let mut codec = BytesCodec::new();
+    codec.set_max_packet_length(max_message);
+    codec
+}
+
+fn control_websocket_config(max_message: usize) -> tungstenite::protocol::WebSocketConfig {
+    tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(max_message))
+        .max_frame_size(Some(max_message.min(16 << 20)))
+        .read_buffer_size(8 * 1024)
+        .write_buffer_size(8 * 1024)
+}
+
 // Upper bound on UDP RegisterPk registrations in flight at once. Registrations
 // are short and mostly wait on SQLite, whose pool defaults to one connection
 // (MAX_DATABASE_CONNECTIONS), so a larger in-flight set only queues: 64 leaves
@@ -166,6 +192,7 @@ pub struct RendezvousServer {
     // Registration work allowed at once, across UDP, TCP and WS; see
     // handle_register_pk.
     registration_slots: Arc<Semaphore>,
+    max_message: usize,
 }
 
 enum LoopFailure {
@@ -182,6 +209,11 @@ impl RendezvousServer {
         // opening listeners. Saved relay-server policy overrides the env/CLI
         // baseline (-r -> RELAY-SERVERS).
         let startup_commands = crate::startup::load_commands()?;
+        let max_message = parse_max_message_kb(&get_arg_or(
+            "max-message-kb",
+            DEFAULT_MAX_MESSAGE_KB.to_string(),
+        ))?;
+        log::info!("MAX_MESSAGE_KB={}", max_message >> 10);
         let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
             &get_arg("relay-servers"),
             startup_commands.as_deref().unwrap_or(&[]),
@@ -234,6 +266,7 @@ impl RendezvousServer {
             }),
             ws_map: Arc::new(Mutex::new(HashMap::new())),
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+            max_message,
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
@@ -1566,7 +1599,8 @@ impl RendezvousServer {
             });
             return;
         }
-        let stream = FramedStream::from(stream, addr);
+        let mut stream = FramedStream::from(stream, addr);
+        stream.codec_mut().set_max_packet_length(self.max_message);
         tokio::spawn(async move {
             let mut stream = stream;
             if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
@@ -1624,7 +1658,7 @@ impl RendezvousServer {
             let ws_stream = crate::common::accept_websocket(
                 stream,
                 callback,
-                8 * 1024,
+                control_websocket_config(self.max_message),
                 crate::common::WS_HANDSHAKE_TIMEOUT_MS,
             )
             .await?;
@@ -1641,7 +1675,7 @@ impl RendezvousServer {
                 }
             }
         } else {
-            let (a, mut b) = Framed::new(stream, BytesCodec::new()).split();
+            let (a, mut b) = Framed::new(stream, control_codec(self.max_message)).split();
             sink = Some(Sink::Tss(SafeTcpStreamSink {
                 sink: a,
                 encrypt: None,
@@ -1879,6 +1913,146 @@ mod tests {
     use sqlx::Connection as _;
     use std::task::Poll;
 
+    #[test]
+    fn control_message_limit_bounds_and_config() {
+        let limit = parse_max_message_kb("64").unwrap();
+        assert_eq!(limit, 65536);
+        assert_eq!(parse_max_message_kb("65536").unwrap(), 64 << 20);
+        for invalid in ["", "0", "-1", "65537", "abc", "999999999999999999999"] {
+            assert!(parse_max_message_kb(invalid).is_err());
+        }
+        let config = control_websocket_config(limit);
+        assert_eq!(config.max_message_size, Some(limit));
+        assert_eq!(config.max_frame_size, Some(limit));
+        assert_eq!(
+            control_websocket_config(64 << 20).max_frame_size,
+            Some(16 << 20)
+        );
+    }
+
+    #[test]
+    fn control_codec_checks_wire_length_before_payload() {
+        use hbb_common::tokio_util::codec::{Decoder, Encoder};
+        let limit = DEFAULT_MAX_MESSAGE_KB << 10;
+        let mut frame = BytesMut::new();
+        BytesCodec::new()
+            .encode(Bytes::from(vec![0; limit]), &mut frame)
+            .unwrap();
+        assert_eq!(
+            control_codec(limit)
+                .decode(&mut frame)
+                .unwrap()
+                .unwrap()
+                .len(),
+            limit
+        );
+        let mut frame = BytesMut::new();
+        BytesCodec::new()
+            .encode(Bytes::from(vec![0; limit + 1]), &mut frame)
+            .unwrap();
+        frame.truncate(3); // only the declared length, no payload
+        assert!(control_codec(limit).decode(&mut frame).is_err());
+    }
+
+    #[tokio::test]
+    async fn bounded_control_transport_preserves_legacy_encrypted_nat_query() {
+        let path = temp_db_path("bounded-encrypted-nat");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let (sign_pk, sign_sk) = sign::KeyPair::generate().unwrap().into_tuple();
+        Arc::make_mut(&mut server.inner).sk = Some(sign_sk);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (socket, addr) = listener.accept().await.unwrap();
+        let task = tokio::spawn(async move {
+            server
+                .handle_listener_inner(socket, addr, "server-key", false)
+                .await
+                .unwrap();
+        });
+        let mut client = FramedStream::from(client, addr);
+
+        // Stock-client version 0 exchange: verify the signed public key,
+        // return our public key and the sealed symmetric key, then encrypt.
+        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
+        let challenge = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        let signed = &challenge.key_exchange().keys[0];
+        let verified = sign::verify(signed, &sign_pk).unwrap();
+        let remote_pk = box_::PublicKey::from_bytes(&verified).unwrap();
+        let (pk, sk) = box_::KeyPair::generate().into_tuple();
+        let key = libsodium_rs::crypto_secretbox::Key::generate();
+        let nonce = box_::Nonce::from_bytes_exact([0; box_::NONCEBYTES]);
+        let sealed = box_::seal(key.as_bytes(), &nonce, &remote_pk, &sk).unwrap();
+        let mut exchange = RendezvousMessage::new();
+        exchange.set_key_exchange(KeyExchange {
+            keys: vec![Bytes::copy_from_slice(pk.as_bytes()), Bytes::from(sealed)],
+            ..Default::default()
+        });
+        client.send(&exchange).await.unwrap();
+        client.set_key(key);
+
+        let mut request = RendezvousMessage::new();
+        request.set_test_nat_request(TestNatRequest::new());
+        client.send(&request).await.unwrap();
+        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        assert_eq!(response.test_nat_response().port, i32::from(addr.port()));
+        timeout(5000, task).await.unwrap().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn bounded_nat_helper_accepts_large_native_online_query() {
+        let path = temp_db_path("bounded-online-query");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        for (limit_kb, count, accepted) in
+            [(64, 5000, true), (64, 10000, false), (256, 10000, true)]
+        {
+            server.max_message = parse_max_message_kb(&limit_kb.to_string()).unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (socket, _) = listener.accept().await.unwrap();
+            // Exercise the non-management path of the NAT helper with loopback
+            // sockets, independent of external network availability.
+            let addr = "192.0.2.1:12345".parse().unwrap();
+            server.handle_listener2(socket, addr).await;
+            let mut client = FramedStream::from(client, addr);
+
+            let mut request = RendezvousMessage::new();
+            request.set_online_request(OnlineRequest {
+                id: "1234567890".to_owned(),
+                peers: (0..count).map(|id| format!("{id:010}")).collect(),
+                ..Default::default()
+            });
+            assert_eq!(
+                request.write_to_bytes().unwrap().len() <= server.max_message,
+                accepted
+            );
+            // The oversized request may be rejected before the full frame has
+            // been written, depending on the socket buffer and scheduling.
+            let sent = client.send(&request).await;
+            if accepted {
+                sent.unwrap();
+                let bytes = client.next_timeout(5000).await.unwrap().unwrap();
+                let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+                assert_eq!(response.online_response().states.len(), count / 8);
+            } else {
+                assert!(!matches!(
+                    timeout(5000, client.next()).await.unwrap(),
+                    Some(Ok(_))
+                ));
+            }
+        }
+        drop(server);
+        let _ = std::fs::remove_file(path);
+    }
+
     async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
         test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
     }
@@ -1909,6 +2083,7 @@ mod tests {
             }),
             ws_map: Default::default(),
             registration_slots: Arc::new(Semaphore::new(limit)),
+            max_message: DEFAULT_MAX_MESSAGE_KB << 10,
         };
         (server, rx)
     }
