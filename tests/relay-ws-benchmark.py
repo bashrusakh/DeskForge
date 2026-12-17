@@ -109,8 +109,8 @@ def measure(binary, client, topology, workload, scratch):
                     cwd, env=client_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     timeout=120,
                 )
-                lines = [line.removeprefix("BENCH_RESULT ")
-                         for line in result.stdout.splitlines() if line.startswith("BENCH_RESULT ")]
+                lines = [line.split("BENCH_RESULT ", 1)[1]
+                         for line in result.stdout.splitlines() if "BENCH_RESULT " in line]
                 if len(lines) != 1:
                     raise RuntimeError(f"missing/duplicate measurement:\n{result.stdout}")
                 return json.loads(lines[0])
@@ -164,11 +164,13 @@ def main():
                                        if line.startswith("model name")), None),
                     "sizes_kib": args.sizes, "repetitions": args.repetitions,
                     "single_total_mibits_s": 100000, "write_kib": 64,
-                    "latency": {"interactive": "RTT", "slow": "reverse one-way"},
+                    "latency": {"interactive": "RTT", "slow": "reverse one-way",
+                                "slow_ws_to_tcp": "reverse one-way"},
                 })
                 for repetition in range(args.repetitions):
                     cases = [(t, w) for t in ("ws", "mixed")
                              for w in ("interactive", "bulk", "idle", "slow")]
+                    cases.append(("mixed", "slow_ws_to_tcp"))
                     rng.shuffle(cases)
                     for topology, workload in cases:
                         order = list(args.sizes)

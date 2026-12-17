@@ -160,7 +160,7 @@ async fn workload(a: &mut Peer, b: &mut Peer, kind: &str) -> Sample {
     match kind {
         "interactive" => {
             let messages = payloads(1, &[64, 128, 256]);
-            for i in 0..500 {
+            for i in 0..4000 {
                 let message = &messages[i % messages.len()];
                 let start = Instant::now();
                 if i % 2 == 0 {
@@ -187,7 +187,10 @@ async fn workload(a: &mut Peer, b: &mut Peer, kind: &str) -> Sample {
             sample.bytes = total_bytes(&ab, count) + total_bytes(&ba, count);
             sample.bulk_send_us = send_ab.max(send_ba);
         }
-        "slow" => {
+        "slow" | "slow_ws_to_tcp" => {
+            if kind == "slow_ws_to_tcp" {
+                std::mem::swap(a, b);
+            }
             let ab = payloads(4, &[64 << 10]);
             let ba = payloads(5, &[128]);
             let (tx, rx) = mpsc::channel(100);
@@ -224,7 +227,17 @@ fn process_stats(pid: u32) -> (u64, u64, u64) {
             .parse::<u64>()
             .unwrap()
     };
-    (cpu_ticks, kib("VmRSS:"), kib("VmHWM:"))
+    let smaps = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap();
+    let rss = smaps
+        .lines()
+        .find_map(|line| line.strip_prefix("Rss:"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    (cpu_ticks, rss, kib("VmHWM:"))
 }
 
 fn percentile_us(sorted: &[u64], p: usize) -> Option<f64> {
