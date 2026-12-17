@@ -241,8 +241,14 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 		}
 		user = service.AllService.UserService.InfoByOauthId(op, openid)
 		if user == nil {
-			oauthConfig := oauthService.InfoByOp(op)
-			if !*oauthConfig.AutoRegister {
+			oauthConfig, err := oauthService.InfoByOp(op)
+			if err != nil {
+				c.HTML(http.StatusOK, "oauth_fail.html", gin.H{
+					"message": "OauthFailed",
+				})
+				return
+			}
+			if oauthConfig.AutoRegister == nil || !*oauthConfig.AutoRegister {
 				//c.String(http.StatusInternalServerError, "пјЊ")
 				oauthCache.UpdateFromOauthUser(oauthUser)
 				if !oauthService.UpdatePendingOauthLogin(cacheKey, oauthCache) {
