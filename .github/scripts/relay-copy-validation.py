@@ -407,6 +407,12 @@ async def main():
                         # Alternate the order to avoid warm-cache and time drift bias.
                         for binary in ((base,head) if i%2==0 else (head,base)):
                             await measure(binary,kind,mode,i)
+    elif phase == "control":
+        with tls_proxy():
+            for kind, mode in [("tw", "tcp_to_ws"), ("ts", "tcp_to_ws"), ("tt", "duplex")]:
+                for i in range(SAMPLES):
+                    for binary in ((base,head) if i%2==0 else (head,base)):
+                        await measure(binary,kind,mode,i)
     elif phase == "syscalls":
         await trace_writes(base, "baseline", "wt")
         await trace_writes(head, "candidate", "wt")
