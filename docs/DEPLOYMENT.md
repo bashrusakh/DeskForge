@@ -59,6 +59,23 @@ which takes precedence over the legacy `RELAY-SERVERS` / `RELAY_SERVERS` names.
 `RENDEZVOUS_SERVERS` and `SOFTWARE_URL` are accepted as portable aliases for their
 hyphenated Rust arguments; explicit CLI/INI and existing hyphenated settings win.
 
+HBBS limits incoming TCP, WebSocket and NAT-helper control messages to 64 KiB
+by default (transport payload including encryption overhead, excluding framing).
+Set `MAX_MESSAGE_KB` in the deployment environment to an integer from 1 to 65536
+if large native online-status queries require it; invalid explicit values fail
+startup. WebSocket frames remain capped at 16 MiB even with a larger message
+limit. The setting is read at HBBS startup. For the bundled Compose deployment,
+change `.env` and run `docker compose up -d` with the same Compose files used
+for deployment to recreate the container with its updated environment; restarting
+an existing container does not reload `.env`. For direct binary deployments,
+restart HBBS with the new environment or INI value.
+Existing installations inherit the new default unless explicitly configured.
+Stock RustDesk sends online-status ID lists without batching; for example, a
+list of 10,000 ten-character IDs exceeds 64 KiB. Such installations should set
+`MAX_MESSAGE_KB=256` before upgrading (or size the limit for their actual list).
+The limit does not affect HBBR session traffic or UDP. No client update is needed
+for requests within the limit.
+
 | Purpose | Default endpoint |
 | --- | --- |
 | API / admin / browser gateway | TCP 21114 |
