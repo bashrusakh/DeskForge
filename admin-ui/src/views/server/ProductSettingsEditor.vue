@@ -22,13 +22,14 @@
         </div>
       </section>
 
-      <el-tabs v-model="activeGroup" class="product-settings-tabs" :aria-label="T('ServerConfig')">
+      <app-tabs v-model="activeGroup" class="product-settings-tabs" :label="T('ServerConfig')">
         <el-tab-pane v-for="group in tabs" :key="group.title" :name="group.title" :label="tabLabel(group)">
-          <page-section :title="T(group.title)" :subtitle="T(group.help)">
+          <page-section :subtitle="T(group.help)">
             <template v-for="section in group.sections" :key="section.title">
               <component :is="section.title === 'ProductLDAPMapping' ? 'details' : 'div'"
                          :class="section.title === 'ProductLDAPMapping' ? 'settings-mapping' : 'settings-fields'"
-                         :open="section.title === 'ProductLDAPMapping' && attention(section.fields) > 0 ? true : undefined">
+                         :open="section.title === 'ProductLDAPMapping' ? mappingOpen : undefined"
+                         @toggle="section.title === 'ProductLDAPMapping' && onMappingToggle($event)">
                 <summary v-if="section.title === 'ProductLDAPMapping'">{{ sectionLabel(section) }}</summary>
                 <p v-if="section.title === 'ProductLDAPMapping'" class="setting-hint">{{ T(section.help) }}</p>
                 <div v-for="field in section.fields.filter(item => visibleField(item, rows[item.name], drafts))"
@@ -131,7 +132,7 @@
             </page-section>
           </template>
         </el-tab-pane>
-      </el-tabs>
+      </app-tabs>
     </template>
   </div>
 </template>
@@ -145,16 +146,13 @@ import { useAppStore } from '@/store/app'
 import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings, connectionDiagnostics } from '@/api/config'
 import PageSection from '@/components/ui/PageSection.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
-import { settingGroups, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField } from './productSettings.mjs'
+import AppTabs from '@/components/ui/AppTabs.vue'
+import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from './productSettings.mjs'
+
 import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
 
 // Tabs are presentation only: all drafts, pending state and API operations retain one owner.
-const tabs = settingGroups.filter(group => group.title !== 'ProductLDAPMapping').map(group => ({
-  ...group,
-  sections: group.title === 'ProductLDAP'
-    ? [group, settingGroups.find(item => item.title === 'ProductLDAPMapping')]
-    : [group],
-}))
+const tabs = settingTabs
 const activeGroup = ref(tabs[0].title)
 const criticalHelp = new Set([
   'rustdesk.id-server', 'rustdesk.api-server', 'rustdesk.ws-host', 'gin.trust-proxy', 'app.show-swagger', 'app.register',
@@ -167,13 +165,15 @@ const snapshot = ref(null)
 const drafts = reactive({})
 const rows = computed(() => Object.fromEntries((snapshot.value?.settings || []).map(row => [row.name, row])))
 const dirty = computed(() => settingFields.some(field => isDirty(field, rows.value[field.name], drafts)))
-const attention = fields => fields.filter(field => rows.value[field.name]?.pending || isDirty(field, rows.value[field.name], drafts)).length
-const withAttention = (title, fields) => {
-  const count = attention(fields)
-  return T(title) + (count ? ' (' + count + ')' : '')
-}
+const attention = fields => attentionCount(fields, rows.value, drafts)
+const withAttention = (title, fields) => attentionLabel(T, title, attention(fields))
 const tabLabel = group => withAttention(group.title, group.sections.flatMap(section => section.fields))
 const sectionLabel = section => withAttention(section.title, section.fields)
+const mappingFields = tabs.find(tab => tab.title === 'ProductLDAP')
+  ?.sections.find(section => section.title === 'ProductLDAPMapping')?.fields || []
+const mappingOpen = ref(false)
+const mappingAttention = computed(() => attention(mappingFields))
+const onMappingToggle = event => { mappingOpen.value = !!event.target?.open }
 const pending = computed(() => (snapshot.value?.settings || []).some(row => row.pending))
 const activeGateway = computed(() => rows.value['rustdesk.ws-proxy']?.value === true)
 const activeWebClient = computed(() => rows.value['app.web-client']?.value === 1)
@@ -280,7 +280,10 @@ async function refresh () {
   error.value = ''
   try {
     const res = await productSettings()
-    if (alive) install(res.data)
+    if (alive) {
+      install(res.data)
+      mappingOpen.value = mappingAttention.value > 0
+    }
   } catch (e) {
     if (alive) fail(e, 'FailedToLoad')
   } finally { busy.value = loading.value = false; attempted.value = true }

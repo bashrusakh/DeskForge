@@ -66,6 +66,42 @@ $primaryColor: #2563eb;
   --sidebar-brand-height: 82px;
   --tag-bg-color: var(--color-surface-2);
 
+  --focus-ring-color: var(--color-primary);
+  --button-primary-solid: var(--color-primary);
+  --button-primary-hover: color-mix(in srgb, var(--color-primary) 86%, var(--color-text));
+  --button-primary-active: color-mix(in srgb, var(--color-primary) 74%, var(--color-text));
+  --button-primary-on: var(--color-surface);
+  --button-primary-ink: color-mix(in srgb, var(--color-primary) 85%, var(--color-text));
+  --button-success-solid: var(--color-success);
+  --button-success-hover: color-mix(in srgb, var(--color-success) 86%, var(--color-surface));
+  --button-success-active: color-mix(in srgb, var(--color-success) 76%, var(--color-surface));
+  --button-success-on: var(--color-text);
+  --button-success-ink: color-mix(in srgb, var(--color-success) 68%, var(--color-text));
+  --button-warning-solid: var(--color-warning);
+  --button-warning-hover: color-mix(in srgb, var(--color-warning) 86%, var(--color-surface));
+  --button-warning-active: color-mix(in srgb, var(--color-warning) 76%, var(--color-surface));
+  --button-warning-on: var(--color-text);
+  --button-warning-ink: color-mix(in srgb, var(--color-warning) 52%, var(--color-text));
+  --button-danger-solid: var(--color-danger);
+  --button-danger-hover: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+  --button-danger-active: color-mix(in srgb, var(--color-danger) 75%, var(--color-text));
+  --button-danger-on: var(--color-surface);
+  --button-danger-ink: color-mix(in srgb, var(--color-danger) 88%, var(--color-text));
+  --button-info-solid: var(--color-muted);
+  --button-info-hover: color-mix(in srgb, var(--color-muted) 85%, var(--color-text));
+  --button-info-active: color-mix(in srgb, var(--color-muted) 75%, var(--color-text));
+  --button-info-on: var(--color-surface);
+  --button-info-ink: var(--color-muted);
+  --button-default-bg: var(--color-surface);
+  --button-default-ink: var(--color-text);
+  --button-default-border: var(--color-border-strong);
+  --button-default-hover-bg: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
+  --button-default-hover-ink: var(--button-primary-ink);
+  --button-default-hover-border: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+  --button-default-active-bg: color-mix(in srgb, var(--color-primary) 18%, var(--color-surface));
+  --button-default-active-ink: var(--button-primary-ink);
+  --button-default-active-border: var(--color-primary);
+
   --el-color-primary: var(--color-primary);
   --el-bg-color: var(--color-surface);
   --el-bg-color-page: var(--color-bg);
@@ -140,6 +176,42 @@ html[data-theme="auto"].dark {
   --color-table-row-hover: #1b2a42;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.32);
   --tag-bg-color: var(--color-surface-2);
+
+  --focus-ring-color: var(--color-primary);
+  --button-primary-solid: var(--color-primary);
+  --button-primary-hover: color-mix(in srgb, var(--color-primary) 86%, var(--color-text));
+  --button-primary-active: color-mix(in srgb, var(--color-primary) 74%, var(--color-text));
+  --button-primary-on: var(--color-surface);
+  --button-primary-ink: var(--color-primary);
+  --button-success-solid: var(--color-success);
+  --button-success-hover: color-mix(in srgb, var(--color-success) 86%, var(--color-text));
+  --button-success-active: color-mix(in srgb, var(--color-success) 74%, var(--color-text));
+  --button-success-on: var(--color-surface);
+  --button-success-ink: var(--color-success);
+  --button-warning-solid: var(--color-warning);
+  --button-warning-hover: color-mix(in srgb, var(--color-warning) 86%, var(--color-text));
+  --button-warning-active: color-mix(in srgb, var(--color-warning) 74%, var(--color-text));
+  --button-warning-on: var(--color-surface);
+  --button-warning-ink: var(--color-warning);
+  --button-danger-solid: var(--color-danger);
+  --button-danger-hover: color-mix(in srgb, var(--color-danger) 86%, var(--color-text));
+  --button-danger-active: color-mix(in srgb, var(--color-danger) 74%, var(--color-text));
+  --button-danger-on: var(--color-surface);
+  --button-danger-ink: var(--color-danger);
+  --button-info-solid: var(--color-muted);
+  --button-info-hover: color-mix(in srgb, var(--color-muted) 86%, var(--color-text));
+  --button-info-active: color-mix(in srgb, var(--color-muted) 74%, var(--color-text));
+  --button-info-on: var(--color-surface);
+  --button-info-ink: var(--color-muted);
+  --button-default-bg: var(--color-surface);
+  --button-default-ink: var(--color-text);
+  --button-default-border: var(--color-border-strong);
+  --button-default-hover-bg: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+  --button-default-hover-ink: var(--button-primary-ink);
+  --button-default-hover-border: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+  --button-default-active-bg: color-mix(in srgb, var(--color-primary) 20%, var(--color-surface));
+  --button-default-active-ink: var(--button-primary-ink);
+  --button-default-active-border: var(--color-primary);
 
   --el-color-primary: var(--color-primary);
   --el-bg-color: var(--color-surface);
@@ -297,10 +369,150 @@ body {
   min-height: var(--control-size-small);
 }
 
+.el-button {
+  --el-button-text-color: var(--button-default-ink);
+  --el-button-bg-color: var(--button-default-bg);
+  --el-button-border-color: var(--button-default-border);
+  --el-button-hover-text-color: var(--button-default-hover-ink);
+  --el-button-hover-bg-color: var(--button-default-hover-bg);
+  --el-button-hover-border-color: var(--button-default-hover-border);
+  --el-button-hover-link-text-color: var(--button-default-hover-ink);
+  --el-button-active-text-color: var(--button-default-active-ink);
+  --el-button-active-bg-color: var(--button-default-active-bg);
+  --el-button-active-border-color: var(--button-default-active-border);
+  --el-button-outline-color: var(--focus-ring-color);
+}
+
+.el-button--primary {
+  --button-solid: var(--button-primary-solid);
+  --button-hover: var(--button-primary-hover);
+  --button-active: var(--button-primary-active);
+  --button-on: var(--button-primary-on);
+  --button-ink: var(--button-primary-ink);
+}
+
+.el-button--success {
+  --button-solid: var(--button-success-solid);
+  --button-hover: var(--button-success-hover);
+  --button-active: var(--button-success-active);
+  --button-on: var(--button-success-on);
+  --button-ink: var(--button-success-ink);
+}
+
+.el-button--warning {
+  --button-solid: var(--button-warning-solid);
+  --button-hover: var(--button-warning-hover);
+  --button-active: var(--button-warning-active);
+  --button-on: var(--button-warning-on);
+  --button-ink: var(--button-warning-ink);
+}
+
+.el-button--danger {
+  --button-solid: var(--button-danger-solid);
+  --button-hover: var(--button-danger-hover);
+  --button-active: var(--button-danger-active);
+  --button-on: var(--button-danger-on);
+  --button-ink: var(--button-danger-ink);
+}
+
+.el-button--info {
+  --button-solid: var(--button-info-solid);
+  --button-hover: var(--button-info-hover);
+  --button-active: var(--button-info-active);
+  --button-on: var(--button-info-on);
+  --button-ink: var(--button-info-ink);
+}
+
+.el-button--primary,
+.el-button--success,
+.el-button--warning,
+.el-button--danger,
+.el-button--info {
+  --el-button-text-color: var(--button-on);
+  --el-button-bg-color: var(--button-solid);
+  --el-button-border-color: var(--button-solid);
+  --el-button-hover-text-color: var(--button-on);
+  --el-button-hover-bg-color: var(--button-hover);
+  --el-button-hover-border-color: var(--button-hover);
+  --el-button-active-text-color: var(--button-on);
+  --el-button-active-bg-color: var(--button-active);
+  --el-button-active-border-color: var(--button-active);
+  --el-button-outline-color: var(--focus-ring-color);
+}
+
+.el-button--primary.is-plain,
+.el-button--success.is-plain,
+.el-button--warning.is-plain,
+.el-button--danger.is-plain,
+.el-button--info.is-plain {
+  --el-button-text-color: var(--button-ink);
+  --el-button-bg-color: var(--color-surface);
+  --el-button-border-color: color-mix(in srgb, var(--button-ink) 65%, var(--color-border));
+  --el-button-hover-text-color: var(--button-on);
+  --el-button-hover-bg-color: var(--button-hover);
+  --el-button-hover-border-color: var(--button-hover);
+  --el-button-active-text-color: var(--button-on);
+  --el-button-active-bg-color: var(--button-active);
+  --el-button-active-border-color: var(--button-active);
+  --el-button-outline-color: var(--focus-ring-color);
+}
+
+.el-button--primary.is-text,
+.el-button--primary.is-link,
+.el-button--success.is-text,
+.el-button--success.is-link,
+.el-button--warning.is-text,
+.el-button--warning.is-link,
+.el-button--danger.is-text,
+.el-button--danger.is-link,
+.el-button--info.is-text,
+.el-button--info.is-link {
+  --el-button-text-color: var(--button-ink);
+  --el-button-bg-color: transparent;
+  --el-button-border-color: transparent;
+  --el-button-hover-text-color: var(--button-ink);
+  --el-button-hover-link-text-color: var(--button-ink);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--button-solid) 8%, var(--color-surface));
+  --el-button-hover-border-color: transparent;
+  --el-button-active-text-color: var(--button-ink);
+  --el-button-active-color: var(--button-ink);
+  --el-button-active-bg-color: color-mix(in srgb, var(--button-solid) 14%, var(--color-surface));
+  --el-button-active-border-color: transparent;
+  --el-button-outline-color: var(--focus-ring-color);
+}
+
+.el-button--primary.is-text:not(.is-disabled):hover,
+.el-button--primary.is-link:not(.is-disabled):hover,
+.el-button--success.is-text:not(.is-disabled):hover,
+.el-button--success.is-link:not(.is-disabled):hover,
+.el-button--warning.is-text:not(.is-disabled):hover,
+.el-button--warning.is-link:not(.is-disabled):hover,
+.el-button--danger.is-text:not(.is-disabled):hover,
+.el-button--danger.is-link:not(.is-disabled):hover,
+.el-button--info.is-text:not(.is-disabled):hover,
+.el-button--info.is-link:not(.is-disabled):hover {
+  background-color: var(--el-button-hover-bg-color);
+}
+
+.el-button--primary.is-text:not(.is-disabled):active,
+.el-button--primary.is-link:not(.is-disabled):active,
+.el-button--success.is-text:not(.is-disabled):active,
+.el-button--success.is-link:not(.is-disabled):active,
+.el-button--warning.is-text:not(.is-disabled):active,
+.el-button--warning.is-link:not(.is-disabled):active,
+.el-button--danger.is-text:not(.is-disabled):active,
+.el-button--danger.is-link:not(.is-disabled):active,
+.el-button--info.is-text:not(.is-disabled):active,
+.el-button--info.is-link:not(.is-disabled):active {
+  background-color: var(--el-button-active-bg-color);
+}
+
 .el-button:focus-visible,
+.el-button.is-text:not(.is-disabled):focus-visible,
 .copyable-text:focus-visible,
 .info-hint__trigger:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid var(--focus-ring-color);
+
   outline-offset: 2px;
 }
 
