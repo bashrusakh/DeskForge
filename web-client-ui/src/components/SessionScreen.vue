@@ -8,7 +8,6 @@ import { remoteSession } from '../session/remote-session'
 import { useI18n } from '../i18n'
 import {
   buttonToButtons,
-  fitDisplayRect,
   mapPointer,
   modifiersFrom,
   pointerMask,
@@ -21,6 +20,7 @@ const store = useSessionStore()
 const { t } = useI18n()
 const shellEl = ref<HTMLDivElement>()
 const rootEl = ref<HTMLDivElement>()
+const canvasView = ref<InstanceType<typeof RemoteCanvas>>()
 const focused = ref(false)
 // Set after the Escape release: the canvas leaves the tab order so Tab can
 // reach the toolbar, until a click captures the keyboard again.
@@ -130,11 +130,17 @@ function remoteCoords(e: PointerEvent | WheelEvent): { x: number; y: number } | 
   const el = rootEl.value
   if (!el || !store.remoteWidth || !store.remoteHeight) return null
   const remote = { width: store.remoteWidth, height: store.remoteHeight }
-  const rect = fitDisplayRect(el.getBoundingClientRect(), remote)
+  const rect = canvasView.value?.getDisplayRect()
+  if (!rect || !rect.width || !rect.height) return null
   return mapPointer(e.clientX, e.clientY, rect, remote, { x: store.remoteX, y: store.remoteY })
 }
 
+function isVideoTarget(e: Event): boolean {
+  return store.displayMode === 'fit' || e.target instanceof HTMLCanvasElement
+}
+
 function onPointerDown(e: PointerEvent): void {
+  if (!isVideoTarget(e)) return
   if (e.button > 2 || !store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
@@ -155,12 +161,14 @@ function onPointerDown(e: PointerEvent): void {
 }
 
 function onPointerUp(e: PointerEvent): void {
+  if (!isVideoTarget(e) && !rootEl.value?.hasPointerCapture(e.pointerId)) return
   const pos = remoteCoords(e)
   if (!pos) return
   remoteSession.inputMouse(pointerMask('up', buttonToButtons(e.button)), pos.x, pos.y, modifiersFrom(e))
 }
 
 function onPointerMove(e: PointerEvent): void {
+  if (!isVideoTarget(e) && !rootEl.value?.hasPointerCapture(e.pointerId)) return
   if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
@@ -169,6 +177,8 @@ function onPointerMove(e: PointerEvent): void {
 }
 
 function onWheel(e: WheelEvent): void {
+  if (!isVideoTarget(e)) return
+  e.preventDefault()
   if (!store.permissions.keyboard) return
   const pos = remoteCoords(e)
   if (!pos) return
@@ -217,12 +227,12 @@ onBeforeUnmount(() => {
       @pointerdown="onPointerDown"
       @pointerup="onPointerUp"
       @pointermove="onPointerMove"
-      @wheel.prevent="onWheel"
+      @wheel="onWheel"
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
       @contextmenu.prevent
     >
-      <RemoteCanvas />
+      <RemoteCanvas ref="canvasView" />
     </div>
     <button
       v-if="!focused && !store.msgbox"

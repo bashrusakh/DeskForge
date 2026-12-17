@@ -64,6 +64,20 @@ export function modifiersFrom(e: {
   }
 }
 
+export type DisplayMode = 'fit' | 'actual'
+
+export function actualDisplaySize(remote: Size, dpr: number): Size {
+  const scale = Number.isFinite(dpr) && dpr > 0 ? dpr : 1
+  return { width: remote.width / scale, height: remote.height / scale }
+}
+
+export function displayRect(container: Rect, remote: Size, mode: DisplayMode, dpr: number): Rect {
+  if (mode === 'fit') return fitDisplayRect(container, remote)
+  const size = actualDisplaySize(remote, dpr)
+  return { left: container.left + (container.width - size.width) / 2,
+    top: container.top + (container.height - size.height) / 2, ...size }
+}
+
 // Aspect-fit content box inside the letterboxed canvas container.
 export function fitDisplayRect(container: Rect, remote: Size): Rect {
   if (!remote.width || !remote.height) return { ...container }

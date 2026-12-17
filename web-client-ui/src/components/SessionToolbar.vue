@@ -36,7 +36,7 @@ const settingsOpen = ref(false)
 const overflowOpen = ref(false)
 const fullscreen = ref(false)
 
-const displays = computed(() => store.peerInfo?.displays ?? [])
+const displays = computed(() => store.displays)
 const quality = computed(() => store.settings['image-quality'] || 'balanced')
 const unreadLabel = computed(() => (store.chatUnread > 99 ? '99+' : String(store.chatUnread)))
 const chatAriaLabel = computed(() =>

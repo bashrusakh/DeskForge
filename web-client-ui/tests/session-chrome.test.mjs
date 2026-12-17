@@ -30,6 +30,7 @@ function setup() {
     lockScreen: () => calls.push(['lockScreen']),
     ctrlAltDel: () => calls.push(['ctrlAltDel']),
     switchDisplay: (display) => calls.push(['switchDisplay', display]),
+    changeDisplayResolution: (size) => calls.push(['changeDisplayResolution', size]),
     setImageQuality: (quality) => calls.push(['setImageQuality', quality]),
     setCodecPreference: (codec) => calls.push(['setCodecPreference', codec]),
     toggleOption: (name) => calls.push(['toggleOption', name]),

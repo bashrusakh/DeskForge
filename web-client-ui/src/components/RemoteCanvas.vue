@@ -5,7 +5,7 @@ import { useSessionStore } from '../store/session'
 import { sessionFrameSink } from '../session/frame-bus'
 import { getCursor } from '../session/cursor-cache'
 import { localCursor, remoteCursorRect } from '../session/cursor-presentation'
-import { fitDisplayRect } from '../session/pointer'
+import { actualDisplaySize, displayRect } from '../session/pointer'
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../session/options'
 import { useI18n } from '../i18n'
 
@@ -16,7 +16,10 @@ const { remoteWidth, remoteHeight, cursor, cursorEmbedded } = storeToRefs(store)
 const container = ref<HTMLDivElement>()
 const remoteCanvas = ref<HTMLCanvasElement>()
 const frameSize = ref({ width: 0, height: 0 })
-const hostSize = ref({ width: 0, height: 0 })
+const stage = ref<HTMLDivElement>()
+const stageSize = ref({ width: 0, height: 0 })
+const dpr = ref(window.devicePixelRatio || 1)
+let dprQuery: MediaQueryList | undefined
 const pointerInside = ref(false)
 
 let detachFormat: (() => void) | undefined
@@ -27,6 +30,16 @@ const displaySize = computed(() =>
     ? { width: remoteWidth.value, height: remoteHeight.value }
     : frameSize.value
 )
+const actualSize = computed(() => actualDisplaySize(displaySize.value, dpr.value))
+const stageStyle = computed(() => store.displayMode === 'actual'
+  ? { width: `${actualSize.value.width}px`, height: `${actualSize.value.height}px` }
+  : { width: '100%', height: '100%' })
+const geometry = computed(() => displayRect(
+  { left: 0, top: 0, ...stageSize.value }, displaySize.value, store.displayMode, dpr.value
+))
+// The canvas backing store remains owned by the frame sink. Input reads the
+// rendered rectangle (including scrolling), not a second fit calculation.
+defineExpose({ getDisplayRect: () => remoteCanvas.value?.getBoundingClientRect() })
 const shape = computed(() => {
   // The bitmap cache is intentionally non-reactive; version invalidates it
   // even when a peer reuses the current cursor ID.
@@ -43,7 +56,7 @@ const peerCursor = computed(() => {
   if (!image || cursorEmbedded.value || !store.cursorPositionKnown ||
       (store.cursorPositionLocal && pointerInside.value && store.permissions.keyboard) ||
       !peerOptionFlag(store.settings, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT)) return
-  const display = fitDisplayRect({ left: 0, top: 0, ...hostSize.value }, displaySize.value)
+  const display = geometry.value
   const rect = remoteCursorRect(
     display, displaySize.value, { x: store.remoteX, y: store.remoteY }, cursor.value, image
   )
@@ -60,7 +73,17 @@ const peerCursor = computed(() => {
 
 function measure(): void {
   const host = container.value
-  if (host) hostSize.value = { width: host.clientWidth, height: host.clientHeight }
+  const bounds = stage.value?.getBoundingClientRect()
+  if (bounds) stageSize.value = { width: bounds.width, height: bounds.height }
+  if (host) store.viewerSize = { width: Math.round(host.clientWidth * dpr.value), height: Math.round(host.clientHeight * dpr.value) }
+}
+
+function measureDpr(): void {
+  dprQuery?.removeEventListener('change', measureDpr)
+  dpr.value = window.devicePixelRatio || 1
+  dprQuery = window.matchMedia(`(resolution: ${dpr.value}dppx)`)
+  dprQuery.addEventListener('change', measureDpr)
+  measure()
 }
 
 onMounted(() => {
@@ -73,10 +96,12 @@ onMounted(() => {
   })
   resizeObserver = new ResizeObserver(measure)
   if (container.value) resizeObserver.observe(container.value)
-  measure()
+  if (stage.value) resizeObserver.observe(stage.value)
+  measureDpr()
 })
 
 onBeforeUnmount(() => {
+  dprQuery?.removeEventListener('change', measureDpr)
   detachFormat?.()
   resizeObserver?.disconnect()
   sessionFrameSink.detach()
@@ -84,9 +109,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" class="remote-canvas" @pointerenter="pointerInside = true" @pointerleave="pointerInside = false">
-    <canvas ref="remoteCanvas" class="remote-canvas__video" :style="{ cursor: pointerStyle }" :aria-label="t('RemoteScreen')"></canvas>
-    <img v-if="peerCursor" class="remote-canvas__cursor" :src="peerCursor.url" :style="peerCursor.style" alt="" aria-hidden="true" draggable="false">
+  <div ref="container" class="remote-canvas" :class="{ 'remote-canvas--actual': store.displayMode === 'actual' }">
+    <div ref="stage" class="remote-canvas__stage" :style="stageStyle">
+      <canvas ref="remoteCanvas" class="remote-canvas__video"
+        :style="{ cursor: pointerStyle, left: geometry.left + 'px', top: geometry.top + 'px', width: geometry.width + 'px', height: geometry.height + 'px' }"
+        :aria-label="t('RemoteScreen')" @pointerenter="pointerInside = true" @pointerleave="pointerInside = false"></canvas>
+      <img v-if="peerCursor" class="remote-canvas__cursor" :src="peerCursor.url" :style="peerCursor.style" alt="" aria-hidden="true" draggable="false">
+    </div>
   </div>
 </template>
 
@@ -99,10 +128,16 @@ onBeforeUnmount(() => {
   background: #000;
 }
 
+.remote-canvas--actual { overflow: auto; }
+.remote-canvas__stage {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+  overflow: hidden;
+}
 .remote-canvas__video {
+  position: absolute;
   display: block;
-  width: 100%;
-  height: 100%;
   object-fit: contain;
 }
 

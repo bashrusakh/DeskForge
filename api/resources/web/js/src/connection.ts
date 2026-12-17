@@ -739,6 +739,13 @@ export default class Connection {
     this._ws?.sendMessage({ misc });
   }
 
+  changeDisplayResolution(display: number, width: number, height: number) {
+    const change_display_resolution = message.DisplayResolution.fromPartial({
+      display, resolution: { width, height },
+    });
+    this._ws?.sendMessage({ misc: message.Misc.fromPartial({ change_display_resolution }) });
+  }
+
   sendChat(text: string) {
     if (!text) return;
     const chat_message = message.ChatMessage.fromPartial({ text });

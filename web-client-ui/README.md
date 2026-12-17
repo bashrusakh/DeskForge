@@ -36,6 +36,16 @@ remote sessions, but the connect screen renders without one.
 
 ## Session video and quality monitor
 
+Display settings distinguish local scaling (fit or actual size, one remote
+pixel per physical viewer pixel, with scrollbars) from remote resolution.
+Local scaling is saved in browser storage and does not change the decoded
+canvas backing store. Remote resolution is an explicit per-session command,
+available on peers from 1.2.4 with advertised modes and keyboard permission.
+Match viewer selects the closest advertised mode to the physical viewer size
+once; resizing or reconnecting never sends a resolution request. The current
+resolution follows peer events; a missing confirmation is reported separately.
+Existing quality presets retain their RustDesk values and native adaptation.
+
 Settings offer Auto or a preferred codec among the browser's advertised
 capabilities. RustDesk negotiates the actual stream; a preference is not a
 forced encoder selection. WebCodecs requires a secure browser context; OGV

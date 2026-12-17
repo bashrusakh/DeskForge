@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  actualDisplaySize,
+  displayRect,
   buttonToButtons,
   fitDisplayRect,
   mapPointer,
@@ -48,4 +50,14 @@ test('passes modifiers and wheel signs', () => {
   assert.deepEqual(wheelDelta(0, 120), { x: 0, y: -1 })
   assert.deepEqual(wheelDelta(-10, 0), { x: 1, y: 0 })
   assert.deepEqual(wheelDelta(0, 0), { x: 0, y: 0 })
+})
+
+test('actual size maps remote pixels to physical viewer pixels', () => {
+  const remote = { width: 1920, height: 1080 }
+  assert.deepEqual(actualDisplaySize(remote, 2), { width: 960, height: 540 })
+  assert.deepEqual(actualDisplaySize(remote, 0), remote)
+  const rect = displayRect({ left: -200, top: 10, width: 960, height: 800 }, remote, 'actual', 2)
+  assert.deepEqual(rect, { left: -200, top: 140, width: 960, height: 540 })
+  assert.deepEqual(mapPointer(280, 410, rect, remote, { x: -1920, y: 0 }), { x: -960, y: 540 })
+  assert.deepEqual(mapPointer(760, 680, rect, remote), { x: 1919, y: 1079 })
 })
