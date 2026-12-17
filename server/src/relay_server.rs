@@ -983,10 +983,10 @@ impl StreamTrait for FramedStream {
         // Relay transports have no server-side payload encryption or send deadline.
         debug_assert!(!self.is_secured() && self.3 == 0);
         // Keep the original sink if output is pending or the transport cannot
-        // gather writes. DynTcpStream itself does not delegate vectored I/O.
-        if mixed && self.write_buffer().is_empty() && self.0.get_ref().0.is_write_vectored() {
+        // gather writes.
+        if mixed && self.write_buffer().is_empty() && self.0.get_ref().is_write_vectored() {
             let parts = self.0.into_parts();
-            let (reader, writer) = tokio::io::split(parts.io.0);
+            let (reader, writer) = tokio::io::split(parts.io);
             let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
             read_parts.read_buf = parts.read_buf;
             read_parts.write_buf = parts.write_buf;

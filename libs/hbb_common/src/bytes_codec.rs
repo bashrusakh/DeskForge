@@ -140,7 +140,7 @@ impl Encoder<Bytes> for BytesCodec {
         }
         let (header, len) = Self::encode_header(data.len())?;
         buf.extend_from_slice(&header[..len]);
-        buf.extend(data);
+        buf.extend_from_slice(&data);
         Ok(())
     }
 }
