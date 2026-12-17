@@ -18,6 +18,8 @@ function metric(value: number | null | undefined, unit: string): string {
       <dd>{{ store.qualityStatus?.codec.toUpperCase() || '—' }}</dd>
       <dt>{{ t('DecodedFps') }}</dt>
       <dd>{{ metric(store.qualityStatus?.decodedFps, 'fps') }}</dd>
+      <dt>{{ t('PresentedFps') }}</dt>
+      <dd>{{ metric(store.qualityStatus?.presentedFps, 'fps') }}</dd>
       <dt>{{ t('VideoBitrate') }}</dt>
       <dd>{{ metric(store.qualityStatus?.videoKbps, 'kbps') }}</dd>
       <dt>{{ t('NetworkDelay') }}</dt>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import type { CanvasSurface } from '@core/frame-sink'
 import { useSessionStore } from '../store/session'
 import { sessionFrameSink } from '../session/frame-bus'
 import { getCursor } from '../session/cursor-cache'
@@ -16,6 +17,9 @@ const { remoteWidth, remoteHeight, cursor, cursorEmbedded } = storeToRefs(store)
 
 const container = ref<HTMLDivElement>()
 const remoteCanvas = ref<HTMLCanvasElement>()
+const legacyCanvas = ref<HTMLCanvasElement>()
+const surface = ref<CanvasSurface>('2d')
+const activeCanvas = computed(() => surface.value === '2d' ? remoteCanvas.value : legacyCanvas.value)
 const frameSize = ref({ width: 0, height: 0 })
 const stage = ref<HTMLDivElement>()
 const stageSize = ref({ width: 0, height: 0 })
@@ -45,7 +49,7 @@ const geometry = computed(() => displayRect(
 // The canvas backing store remains owned by the frame sink. Input reads the
 // rendered rectangle (including scrolling), not a second fit calculation.
 defineExpose({
-  getDisplayRect: () => store.captureReady ? remoteCanvas.value?.getBoundingClientRect() : undefined,
+  getDisplayRect: () => store.captureReady ? activeCanvas.value?.getBoundingClientRect() : undefined,
   focusViewport: () => container.value?.focus({ preventScroll: true }),
 })
 const shape = computed(() => {
@@ -102,16 +106,17 @@ function updateCapture(): void {
 watch(() => store.captureGeneration, updateCapture, { flush: 'sync' })
 
 onMounted(() => {
-  if (remoteCanvas.value) sessionFrameSink.attach(remoteCanvas.value)
+  if (remoteCanvas.value) sessionFrameSink.attach(remoteCanvas.value, legacyCanvas.value)
   updateCapture()
-  detachFormat = sessionFrameSink.onFormat(async ({ width, height, generation }) => {
+  detachFormat = sessionFrameSink.onFormat(async ({ width, height, generation, surface: nextSurface }) => {
     frameSize.value = { width, height }
+    surface.value = nextSurface
     // Wait for the new stage size and canvas CSS geometry, not only decode.
     await nextTick()
-    if (generation !== store.captureGeneration || !store.captureConfirmed || !remoteCanvas.value) return
+    if (generation !== store.captureGeneration || !store.captureConfirmed || !activeCanvas.value) return
     measure()
     await nextTick()
-    if (remoteCanvas.value) store.markCapturePresented(generation)
+    if (activeCanvas.value) store.markCapturePresented(generation)
   })
   resizeObserver = new ResizeObserver(measure)
   if (container.value) resizeObserver.observe(container.value)
@@ -133,7 +138,10 @@ onBeforeUnmount(() => {
     :tabindex="panMode ? 0 : -1" :role="panMode ? 'region' : undefined"
     :aria-label="panMode ? t('PanViewport') : undefined">
     <div ref="stage" class="remote-canvas__stage" :style="stageStyle">
-      <canvas ref="remoteCanvas" class="remote-canvas__video"
+      <canvas v-show="surface === '2d'" ref="remoteCanvas" class="remote-canvas__video"
+        :style="{ cursor: pointerStyle, left: geometry.left + 'px', top: geometry.top + 'px', width: geometry.width + 'px', height: geometry.height + 'px' }"
+        :aria-label="t('RemoteScreen')" @pointerenter="pointerInside = true" @pointerleave="pointerInside = false"></canvas>
+      <canvas v-show="surface === 'webgl'" ref="legacyCanvas" class="remote-canvas__video"
         :style="{ cursor: pointerStyle, left: geometry.left + 'px', top: geometry.top + 'px', width: geometry.width + 'px', height: geometry.height + 'px' }"
         :aria-label="t('RemoteScreen')" @pointerenter="pointerInside = true" @pointerleave="pointerInside = false"></canvas>
       <img v-if="peerCursor" class="remote-canvas__cursor" :src="peerCursor.url" :style="peerCursor.style" alt="" aria-hidden="true" draggable="false">

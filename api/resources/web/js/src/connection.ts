@@ -7,7 +7,7 @@ import { passwordHash, credentialHash, challengeResponse } from "./password";
 import type { SharedPeer, ShareCredential } from "./share";
 import { SessionSink } from "./session-sink";
 import { toDecodePath } from "./decode-path";
-import type { YuvFrame } from "./frame-sink";
+import type { NativeFrame, YuvFrame } from "./frame-sink";
 import { QualityMonitor } from "./quality-monitor";
 import { decompress, mapKey, sleep } from "./common";
 import { getPeers, setPeer } from "./peers-store";
@@ -50,6 +50,8 @@ export default class Connection {
   _decodePathLogged: boolean;
   _ogvAwaitingKey: boolean;
   _decoderGeneration: number;
+  private _presentationSource = "";
+  private _presentationRevision = 0;
   _lastRefreshMs: number;
   _password: Uint8Array | undefined;
   private readonly guest?: Omit<SharedPeer, "credential">;
@@ -310,7 +312,8 @@ export default class Connection {
         if (!test_delay.from_client) {
           this._ws?.sendMessage({ test_delay });
           this._sink.emit({ name: "quality_status", payload: this._quality.sample(
-            performance.now(), test_delay.last_delay, test_delay.target_bitrate
+            performance.now(), test_delay.last_delay, test_delay.target_bitrate,
+            this._sink.takePresentedFrames?.()
           ) });
         }
       } else if (msg?.login_response) {
@@ -400,15 +403,30 @@ export default class Connection {
     this._sink.msgbox(type_, title, text);
   }
 
+  private selectPresentationSource(source: string) {
+    if (source !== this._presentationSource) {
+      // A return to OGV after another stream requires a fresh key frame.
+      if (this._presentationSource === "ogv-vp9") this._ogvAwaitingKey = true;
+      if (!source.startsWith("webcodecs:")) this._webcodecs?.selectCodec(null);
+      this._presentationSource = source;
+      this._presentationRevision++;
+      this._sink.resetFrames?.();
+    }
+    return this._presentationRevision;
+  }
+
   draw(frame: YuvFrame) {
     this._sink.drawFrame(frame);
-    this._quality.decoded();
   }
 
   close() {
     this._closed = true;
     this._peerInfo = undefined;
     this._quality = new QualityMonitor();
+    this._presentationSource = "";
+    this._presentationRevision++;
+    this._sink.resetFrames?.();
+    this._sink.takePresentedFrames?.();
     this._attempt++;
     this._ws?.close();
     this._videoDecoder?.close();
@@ -530,6 +548,7 @@ export default class Connection {
     // VP9 takes the legacy OGV path whenever WebCodecs VP9 is not
     // active (probe pending/unsupported/dead); OGV block unchanged.
     if (vf.vp9s && !this._webCodecsActiveFor("vp9")) {
+      const presentation = this.selectPresentationSource("ogv-vp9");
       const frames = vf.vp9s.frames;
       this._quality.video("vp9", frames);
       // OGV loads asynchronously, including after a display switch. Never
@@ -566,7 +585,8 @@ export default class Connection {
           if (attempt !== this._attempt) return;
           i++;
           if (i == n) this.sendVideoReceived();
-          if (generation === this._decoderGeneration && ok && dec.frameBuffer && n == i) {
+          if (generation === this._decoderGeneration && ok && dec.frameBuffer) this._quality.decoded();
+          if (generation === this._decoderGeneration && presentation === this._presentationRevision && ok && dec.frameBuffer && n == i) {
             this.draw(dec.frameBuffer);
             const now = new Date().getTime();
             var elapsed = now - tm;
@@ -603,12 +623,14 @@ export default class Connection {
         // worker drops frames (key-wait/backpressure), since those
         // outputs never arrive. decode() only enqueues, so this never
         // blocks msgLoop.
+        this.selectPresentationSource("webcodecs:" + codec);
         this._usedCodecs.add(codec);
         this._webcodecs.pushFrames(codec, framed.frames);
       } else {
         // Frame arrived in a codec the probe rejected, not yet probed,
         // or dead this session (VP9 never reaches here: OGV above).
         // Drop + ack (ack-on-receipt) + refresh; no OGV equivalent.
+        this.selectPresentationSource("");
         this._warnUnsupportedCodec(codec);
         this._requestRefresh();
       }
@@ -946,6 +968,9 @@ export default class Connection {
   }
 
   loadVideoDecoder() {
+    this._presentationSource = "";
+    this._presentationRevision++;
+    this._sink.resetFrames?.();
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
     this._stopWebCodecs();
@@ -1022,8 +1047,14 @@ export default class Connection {
         return;
       }
       const pipeline = new WebCodecsPipeline({
-        onYuvFrame: (frame: any) => {
-          if (generation === this._decoderGeneration) this.draw(frame);
+        onYuvFrame: (frame: YuvFrame, codec: string) => {
+          if (generation === this._decoderGeneration && this._presentationSource === "webcodecs:" + codec) this.draw(frame);
+        },
+        onNativeFrame: (frame: NativeFrame, codec: string) =>
+          generation !== this._decoderGeneration || this._presentationSource !== "webcodecs:" + codec ||
+          (this._sink.drawNativeFrame?.(frame) ?? false),
+        onDecoded: (count: number) => {
+          if (generation === this._decoderGeneration) this._quality.decoded(count);
         },
         onNeedKey: (_codec: string) => {
           if (generation === this._decoderGeneration) this._requestRefresh();
@@ -1101,6 +1132,9 @@ export default class Connection {
       );
     }
     if (!newlyDead) return;
+    if (targets.some((c: string) => this._presentationSource === "webcodecs:" + c)) {
+      this.selectPresentationSource("");
+    }
     // VP9 resync only if WebCodecs VP9 actually consumed frames: a
     // failure before the first frame leaves OGV pristine, and a
     // refresh this early could hit the rendezvous socket.

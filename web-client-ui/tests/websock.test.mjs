@@ -38,8 +38,9 @@ class FakeWebSocket {
     this.onclose?.(event)
   }
   packet(id) {
-    // RendezvousMessage.online_response (field 24), states (field 1).
-    this.onmessage?.({ data: Uint8Array.of(0xc2, 1, 3, 10, 1, id).buffer })
+    // RendezvousMessage.register_peer (field 6), serial (field 2).
+    // Use the currently vendored browser schema, not the future WebRTC schema.
+    this.onmessage?.({ data: Uint8Array.of(0x32, 2, 0x10, id).buffer })
   }
 }
 globalThis.WebSocket = FakeWebSocket
@@ -52,7 +53,7 @@ async function opened() {
   assert.equal(await opening, ws)
   return ws
 }
-const state = packet => packet.online_response.states[0]
+const state = packet => packet.register_peer.serial
 
 test('waiter and buffered packets preserve FIFO order', async () => {
   const ws = await opened()
