@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -23,6 +24,17 @@ func TestMFASwaggerContract(t *testing.T) {
 		Definitions map[string]any `json:"definitions" yaml:"definitions"`
 	}
 	var document, embedded, yamlDoc spec
+	var generated *spec
+	if root := os.Getenv("DESKFORGE_SWAGGER_GENERATED"); root != "" {
+		data, err := os.ReadFile(filepath.Join(root, "admin", "admin_swagger.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		generated = new(spec)
+		if err := json.Unmarshal(data, generated); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := json.Unmarshal(read("admin_swagger.json"), &document); err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +56,9 @@ func TestMFASwaggerContract(t *testing.T) {
 		"/admin/user/2fa/disable", "/admin/user/2fa/recovery",
 	} {
 		compare(path, document.Paths[path], embedded.Paths[path], yamlDoc.Paths[path])
+		if generated != nil && !reflect.DeepEqual(document.Paths[path], generated.Paths[path]) {
+			t.Errorf("generated Swagger path %s differs: checked in=%v generated=%v", path, document.Paths[path], generated.Paths[path])
+		}
 	}
 	for _, name := range []string{
 		"admin.LoginResult", "admin.MFAVerifyForm", "admin.MFAEnableForm",
@@ -51,5 +66,8 @@ func TestMFASwaggerContract(t *testing.T) {
 		"admin.MFAEnrollmentPayload", "admin.MFAVerifyResult",
 	} {
 		compare(name, document.Definitions[name], embedded.Definitions[name], yamlDoc.Definitions[name])
+		if generated != nil && !reflect.DeepEqual(document.Definitions[name], generated.Definitions[name]) {
+			t.Errorf("generated Swagger definition %s differs: checked in=%v generated=%v", name, document.Definitions[name], generated.Definitions[name])
+		}
 	}
 }

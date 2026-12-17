@@ -25,7 +25,12 @@ runs:
       run: |
         set -euo pipefail
         # Reserve space for both native archives plus filesystem/archive overhead.
-        used=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" | jq '[.[].actions_caches[].size_in_bytes] | add // 0')
+        entries=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" | jq '[.[].actions_caches[]]')
+        used=$(jq '[.[].size_in_bytes] | add // 0' <<< "$entries")
+        printf 'Actions cache usage: %s bytes (sccache save threshold: %s bytes)\n' "$used" "$((10*1024**3 - 2*1024**3 - 256*1024**2))"
+        jq -r 'group_by(.ref == "refs/heads/main")[] | [(if .[0].ref == "refs/heads/main" then "main" else "other refs" end), (length | tostring), (map(.size_in_bytes) | add | tostring)] | @tsv' <<< "$entries"
+        echo "Ten largest caches (bytes, ref, key):"
+        jq -r 'sort_by(.size_in_bytes) | reverse | .[:10][] | [.size_in_bytes, .ref, .key] | @tsv' <<< "$entries"
         if (( used + 2*1024**3 + 256*1024**2 <= 10*1024**3 )); then
           echo "save=true" >> "$GITHUB_OUTPUT"
         else

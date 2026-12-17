@@ -1377,11 +1377,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let err = timeout(2000, task)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap_err();
+        let err = timeout(2000, task).await.unwrap().unwrap().unwrap_err();
         assert_eq!(
             err.downcast_ref::<Error>().unwrap().kind(),
             std::io::ErrorKind::TimedOut
@@ -1446,10 +1442,13 @@ mod tests {
         drained.unwrap().unwrap();
         assert_eq!(received.as_ref(), reverse.as_ref());
         assert_eq!(forward.as_slice(), expected.as_ref());
-        eprintln!(
+        // Write directly to stderr so CI retains the diagnostic on success.
+        writeln!(
+            std::io::stderr(),
             "relay reverse latency with 100 ms delayed receiver: {:?}",
             reverse_latency
-        );
+        )
+        .unwrap();
         drop(client);
         drop(receiver);
         timeout(5000, task).await.unwrap().unwrap().unwrap();

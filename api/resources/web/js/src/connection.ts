@@ -7,11 +7,13 @@ import { passwordHash, credentialHash, challengeResponse } from "./password";
 import type { SharedPeer, ShareCredential } from "./share";
 import { SessionSink } from "./session-sink";
 import { toDecodePath } from "./decode-path";
-import type { YuvFrame } from "./frame-sink";
+import type { NativeFrame, YuvFrame } from "./frame-sink";
 import { QualityMonitor } from "./quality-monitor";
 import { decompress, mapKey, sleep } from "./common";
 import { getPeers, setPeer } from "./peers-store";
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from "./peer-options";
+import { qualityProfile } from "./quality-profile";
+import { acceptsDisplayFrame } from "./display-protocol";
 import { verify, genBoxKeyPair, genSecretKey, seal } from "./crypto";
 import { isDesktop } from "./platform";
 
@@ -48,6 +50,8 @@ export default class Connection {
   _decodePathLogged: boolean;
   _ogvAwaitingKey: boolean;
   _decoderGeneration: number;
+  private _presentationSource = "";
+  private _presentationRevision = 0;
   _lastRefreshMs: number;
   _password: Uint8Array | undefined;
   private readonly guest?: Omit<SharedPeer, "credential">;
@@ -308,7 +312,8 @@ export default class Connection {
         if (!test_delay.from_client) {
           this._ws?.sendMessage({ test_delay });
           this._sink.emit({ name: "quality_status", payload: this._quality.sample(
-            performance.now(), test_delay.last_delay, test_delay.target_bitrate
+            performance.now(), test_delay.last_delay, test_delay.target_bitrate,
+            this._sink.takePresentedFrames?.()
           ) });
         }
       } else if (msg?.login_response) {
@@ -326,6 +331,14 @@ export default class Connection {
           }
         } else if (r.peer_info) {
           this.handlePeerInfo(r.peer_info);
+        }
+      } else if (msg?.peer_info) {
+        // Unlike LoginResponse.peer_info, this is a partial topology update.
+        // Do not repeat authentication, auto-login or credential writes.
+        if (this._peerInfo) {
+          this._peerInfo = { ...this._peerInfo, displays: msg.peer_info.displays,
+            platform_additions: msg.peer_info.platform_additions };
+          this._sink.emit({ name: "displays_changed", payload: msg.peer_info.displays });
         }
       } else if (msg?.video_frame) {
         this.handleVideoFrame(msg?.video_frame!);
@@ -390,14 +403,30 @@ export default class Connection {
     this._sink.msgbox(type_, title, text);
   }
 
+  private selectPresentationSource(source: string) {
+    if (source !== this._presentationSource) {
+      // A return to OGV after another stream requires a fresh key frame.
+      if (this._presentationSource === "ogv-vp9") this._ogvAwaitingKey = true;
+      if (!source.startsWith("webcodecs:")) this._webcodecs?.selectCodec(null);
+      this._presentationSource = source;
+      this._presentationRevision++;
+      this._sink.resetFrames?.();
+    }
+    return this._presentationRevision;
+  }
+
   draw(frame: YuvFrame) {
     this._sink.drawFrame(frame);
-    this._quality.decoded();
   }
 
   close() {
     this._closed = true;
+    this._peerInfo = undefined;
     this._quality = new QualityMonitor();
+    this._presentationSource = "";
+    this._presentationRevision++;
+    this._sink.resetFrames?.();
+    this._sink.takePresentedFrames?.();
     this._attempt++;
     this._ws?.close();
     this._videoDecoder?.close();
@@ -455,10 +484,15 @@ export default class Connection {
   getOptionMessage(): message.OptionMessage | undefined {
     let n = 0;
     const msg = message.OptionMessage.fromPartial({});
-    const q = this.getImageQualityEnum(this.getImageQuality(), true);
+    const profile = qualityProfile(this.getImageQuality());
+    const q = profile && this.getImageQualityEnum(profile.quality, true);
     const yes = message.OptionMessage_BoolOption.Yes;
     if (q != undefined) {
       msg.image_quality = q;
+      n += 1;
+    }
+    if (profile) {
+      msg.custom_fps = profile.fps;
       n += 1;
     }
     msg.show_remote_cursor = peerOptionFlag(this._options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT)
@@ -495,6 +529,15 @@ export default class Connection {
   }
 
   handleVideoFrame(vf: message.VideoFrame) {
+    // Explicit monitor switches can be acknowledged before queued frames
+    // of the previous video service have drained. A modern peer identifies
+    // those frames, including monitors with identical dimensions.
+    // Reuse the codec pipeline's confirmed display rather than a second
+    // competing current-display field.
+    if (!acceptsDisplayFrame(this._peerInfo?.version, this._display?.display ?? this._peerInfo?.current_display, vf.display)) {
+      this.sendVideoReceived();
+      return;
+    }
     if (!this._firstFrame) {
       this.msgbox("", "", "");
       this._firstFrame = true;
@@ -505,6 +548,7 @@ export default class Connection {
     // VP9 takes the legacy OGV path whenever WebCodecs VP9 is not
     // active (probe pending/unsupported/dead); OGV block unchanged.
     if (vf.vp9s && !this._webCodecsActiveFor("vp9")) {
+      const presentation = this.selectPresentationSource("ogv-vp9");
       const frames = vf.vp9s.frames;
       this._quality.video("vp9", frames);
       // OGV loads asynchronously, including after a display switch. Never
@@ -541,7 +585,8 @@ export default class Connection {
           if (attempt !== this._attempt) return;
           i++;
           if (i == n) this.sendVideoReceived();
-          if (generation === this._decoderGeneration && ok && dec.frameBuffer && n == i) {
+          if (generation === this._decoderGeneration && ok && dec.frameBuffer) this._quality.decoded();
+          if (generation === this._decoderGeneration && presentation === this._presentationRevision && ok && dec.frameBuffer && n == i) {
             this.draw(dec.frameBuffer);
             const now = new Date().getTime();
             var elapsed = now - tm;
@@ -578,12 +623,14 @@ export default class Connection {
         // worker drops frames (key-wait/backpressure), since those
         // outputs never arrive. decode() only enqueues, so this never
         // blocks msgLoop.
+        this.selectPresentationSource("webcodecs:" + codec);
         this._usedCodecs.add(codec);
         this._webcodecs.pushFrames(codec, framed.frames);
       } else {
         // Frame arrived in a codec the probe rejected, not yet probed,
         // or dead this session (VP9 never reaches here: OGV above).
         // Drop + ack (ack-on-receipt) + refresh; no OGV equivalent.
+        this.selectPresentationSource("");
         this._warnUnsupportedCodec(codec);
         this._requestRefresh();
       }
@@ -757,6 +804,13 @@ export default class Connection {
     this._ws?.sendMessage({ misc });
   }
 
+  changeDisplayResolution(display: number, width: number, height: number) {
+    const change_display_resolution = message.DisplayResolution.fromPartial({
+      display, resolution: { width, height },
+    });
+    this._ws?.sendMessage({ misc: message.Misc.fromPartial({ change_display_resolution }) });
+  }
+
   sendChat(text: string) {
     if (!text) return;
     const chat_message = message.ChatMessage.fromPartial({ text });
@@ -871,11 +925,14 @@ export default class Connection {
   }
 
   setImageQuality(value: string) {
-    this.setOption("image-quality", value);
-    const image_quality = this.getImageQualityEnum(value, false);
+    const profile = qualityProfile(value);
+    if (!profile) return;
+    const image_quality = this.getImageQualityEnum(profile.quality, false);
     if (image_quality == undefined) return;
+    this.setOption("image-quality", value);
     const option = message.OptionMessage.fromPartial({
       image_quality,
+      custom_fps: profile.fps,
       supported_decoding: message.SupportedDecoding.fromPartial(this._supportedDecoding),
     });
     const misc = message.Misc.fromPartial({ option });
@@ -911,6 +968,9 @@ export default class Connection {
   }
 
   loadVideoDecoder() {
+    this._presentationSource = "";
+    this._presentationRevision++;
+    this._sink.resetFrames?.();
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
     this._stopWebCodecs();
@@ -987,8 +1047,14 @@ export default class Connection {
         return;
       }
       const pipeline = new WebCodecsPipeline({
-        onYuvFrame: (frame: any) => {
-          if (generation === this._decoderGeneration) this.draw(frame);
+        onYuvFrame: (frame: YuvFrame, codec: string) => {
+          if (generation === this._decoderGeneration && this._presentationSource === "webcodecs:" + codec) this.draw(frame);
+        },
+        onNativeFrame: (frame: NativeFrame, codec: string) =>
+          generation !== this._decoderGeneration || this._presentationSource !== "webcodecs:" + codec ||
+          (this._sink.drawNativeFrame?.(frame) ?? false),
+        onDecoded: (count: number) => {
+          if (generation === this._decoderGeneration) this._quality.decoded(count);
         },
         onNeedKey: (_codec: string) => {
           if (generation === this._decoderGeneration) this._requestRefresh();
@@ -1066,6 +1132,9 @@ export default class Connection {
       );
     }
     if (!newlyDead) return;
+    if (targets.some((c: string) => this._presentationSource === "webcodecs:" + c)) {
+      this.selectPresentationSource("");
+    }
     // VP9 resync only if WebCodecs VP9 actually consumed frames: a
     // failure before the first frame leaves OGV pristine, and a
     // refresh this early could hit the rendezvous socket.
