@@ -107,13 +107,8 @@
         <el-form-item :label="T('Alias')" prop="alias">
           <el-input v-model="formData.alias"></el-input>
         </el-form-item>
-        <details class="credential-options">
-          <summary>{{ T('AddressBookAdvancedCredentials') }}</summary>
-          <el-form-item :label="T('AddressBookPasswordHash')" prop="hash">
-            <el-input v-model="formData.hash" type="password" show-password autocomplete="new-password" />
-            <p class="field-help">{{ T('AddressBookHashHelp') }}</p>
-          </el-form-item>
-        </details>
+        <contact-credentials v-if="formData.collection_id != null"
+                             :draft="formData" :scope-changed="credentialScopeChanged"/>
         <el-form-item :label="T('Hostname')" prop="hostname">
           <el-input v-model="formData.hostname"></el-input>
         </el-form-item>
@@ -197,6 +192,7 @@
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
+  import ContactCredentials from '@/views/address_book/components/ContactCredentials.vue'
 
   const appStore = useAppStore()
   const {
@@ -212,6 +208,7 @@
     formVisible,
     platformList,
     formData,
+    credentialScopeChanged,
     submitting,
     toEdit,
     toAdd,
@@ -307,10 +304,6 @@
 </script>
 
 <style scoped lang="scss">
-.credential-options { margin-bottom: 16px; }
-.credential-options summary { cursor: pointer; margin-bottom: 12px; }
-.field-help { width: 100%; color: var(--color-muted); font-size: 13px; }
-
 .device-id-cell {
   display: flex;
   align-items: center;

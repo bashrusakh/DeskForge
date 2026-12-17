@@ -1287,8 +1287,10 @@
     "One": "设备密码哈希"
   },
   "AddressBookHashHelp": {
-    "One": "可选的预计算哈希，不是明文密码。编辑时留空将保留已存储的值。"
+    "One": "可选的预计算哈希，不是明文密码。同一设备、所有者和地址簿留空时保留原值。"
   },
+  "AddressBookSharedPasswordHelp": { "One": "可选设备密码。同一设备、所有者和地址簿留空时保留原值。" },
+  "AddressBookCredentialScopeChanged": { "One": "更改设备、所有者或地址簿会清除已保存的凭据，除非输入新凭据。" },
   "RevokeSession": {
     "One": "撤销会话"
   },

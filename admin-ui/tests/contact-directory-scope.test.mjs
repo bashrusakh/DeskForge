@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { createContactDraft, contactDraftFromPeer } from '../src/views/address_book/contactDraft.mjs'
+import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.mjs'
 import { createLatestListLoader } from '../src/utils/serverSort.mjs'
 import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from '../src/views/address_book/contactDirectoryScope.mjs'
 
@@ -74,7 +74,8 @@ test('real repository isolates filter/form scope and retry retains edited tags',
   const ok = async () => ({ code: 0, data: { list: [], total: 0 } })
   const context = {
     reactive: x => x, ref: value => ({ value }),
-    createLatestListLoader, createContactDraft, contactDraftFromPeer,
+    computed: fn => ({ get value() { return fn() } }), watch: () => {},
+    createLatestListLoader, createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials,
     ownerId, collectionId, reloadScopedOptions, directoryIssue,
     useCollectionRepositories: () => makeOptions('collections'),
     useTagRepositories: () => makeOptions('tags'),

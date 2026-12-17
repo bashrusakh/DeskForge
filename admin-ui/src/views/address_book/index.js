@@ -1,4 +1,4 @@
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { create as admin_create, list as admin_list, remove as admin_remove, update as admin_update } from '@/api/address_book'
 import { batchUpdateTags, list as my_list, create as my_create, update as my_update, remove as my_remove } from '@/api/my/address_book'
@@ -8,7 +8,7 @@ import { useRepositories as useCollectionRepositories } from '@/views/address_bo
 import { useRepositories as useTagRepositories } from '@/views/tag/index'
 import { simpleData } from '@/api/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
-import { createContactDraft, contactDraftFromPeer } from './contactDraft.mjs'
+import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from './contactDraft.mjs'
 import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from './contactDirectoryScope.mjs'
 
 const apis = {
@@ -82,6 +82,10 @@ export function useRepositories (api_type = 'my') {
   ]
   const formVisible = ref(false)
   const formData = reactive(createContactDraft())
+  const originalScope = ref(null)
+  const credentialScope = computed(() => contactCredentialScope(formData))
+  const credentialScopeChanged = computed(() => originalScope.value !== null && credentialScope.value !== originalScope.value)
+  watch(credentialScope, () => clearContactCredentials(formData), { flush: 'sync' })
   const submitting = ref(false)
   const {
     listRes: collectionListResForUpdate,
@@ -106,6 +110,7 @@ export function useRepositories (api_type = 'my') {
   }
 
   const toEdit = (row) => {
+    originalScope.value = contactCredentialScope(row)
     formVisible.value = true
     //将row中的数据赋值给formData
     Object.keys(formData).forEach(key => {
@@ -119,6 +124,7 @@ export function useRepositories (api_type = 'my') {
 
   }
   const toAdd = () => {
+    originalScope.value = null
     Object.assign(formData, createContactDraft())
     resetFormOptions()
     if (api_type === 'my') {
@@ -184,6 +190,7 @@ export function useRepositories (api_type = 'my') {
   }
 
   const fromPeer = (peer) => {
+    originalScope.value = null
     Object.assign(formData, contactDraftFromPeer(peer))
     resetFormOptions()
     if (api_type === 'my') {
@@ -209,6 +216,7 @@ export function useRepositories (api_type = 'my') {
 
     formVisible,
     formData,
+    credentialScopeChanged,
     submitting,
     toEdit,
     toAdd,
