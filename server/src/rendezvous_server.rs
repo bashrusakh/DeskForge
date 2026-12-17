@@ -154,6 +154,7 @@ const MAX_WEBRTC_ROUTES: usize = 1024;
 const MAX_WEBRTC_ROUTES_PER_IP: usize = 32;
 const MAX_WEBRTC_ROUTES_PER_PEER: usize = 32;
 const MAX_WEBRTC_CANDIDATES_PER_DIRECTION: usize = 256;
+const MAX_WEBRTC_SESSION_KEY_BYTES: usize = 256;
 const MAX_WEBRTC_ENDPOINT_BYTES: usize = 64 * 1024;
 const MAX_WEBRTC_CANDIDATE_BYTES: usize = 4 * 1024;
 
@@ -979,6 +980,7 @@ impl RendezvousServer {
         if ice.session_key.is_empty()
             || ice.candidate.is_empty()
             || ice.candidate.len() > MAX_WEBRTC_CANDIDATE_BYTES
+            || ice.session_key.len() > MAX_WEBRTC_SESSION_KEY_BYTES
         {
             return None;
         }
@@ -1542,6 +1544,17 @@ impl RendezvousServer {
                 });
                 return Ok((msg_out, None));
             }
+            let peer_is_lan = self.is_lan(peer_addr);
+            let is_lan = self.is_lan(addr);
+            // Do not let the new WebRTC path bypass the existing explicit server
+            // relay policy. A symmetric NAT reported by the peer alone is not a
+            // prohibition: only server policy and the established LAN boundary
+            // suppress the offer here.
+            let server_forces_relay =
+                ALWAYS_USE_RELAY.load(Ordering::SeqCst) || (peer_is_lan ^ is_lan);
+            if server_forces_relay {
+                ph.webrtc_sdp_offer.clear();
+            }
             if !ph.webrtc_sdp_offer.is_empty() {
                 let session_key = webrtc_offer_session_key(&ph.webrtc_sdp_offer);
                 let registered = if let Some(session_key) = session_key {
@@ -1560,15 +1573,13 @@ impl RendezvousServer {
                 }
             }
             let mut msg_out = RendezvousMessage::new();
-            let peer_is_lan = self.is_lan(peer_addr);
-            let is_lan = self.is_lan(addr);
             let mut relay_server = self.get_relay_server(addr.ip(), peer_addr.ip());
-            if ALWAYS_USE_RELAY.load(Ordering::SeqCst) || (peer_is_lan ^ is_lan) {
+            if server_forces_relay || (ph.force_relay && ph.webrtc_sdp_offer.is_empty()) {
                 if peer_is_lan {
                     // https://github.com/rustdesk/rustdesk-server/issues/24
                     relay_server = self.inner.local_ip.clone()
                 }
-                ph.nat_type = NatType::SYMMETRIC.into(); // will force relay
+                ph.nat_type = NatType::SYMMETRIC.into(); // will force legacy relay
             }
             let same_intranet: bool = ph.webrtc_sdp_offer.is_empty()
                 && !ws
@@ -1603,6 +1614,10 @@ impl RendezvousServer {
                     socket_addr,
                     nat_type: ph.nat_type,
                     relay_server,
+                    udp_port: ph.udp_port,
+                    force_relay: ph.force_relay,
+                    upnp_port: ph.upnp_port,
+                    socket_addr_v6: ph.socket_addr_v6,
                     webrtc_sdp_offer: ph.webrtc_sdp_offer,
                     ..Default::default()
                 });
@@ -2575,6 +2590,10 @@ mod tests {
         let offer = test_webrtc_offer_endpoint(session_key);
         let request = PunchHoleRequest {
             id: "123456789".to_owned(),
+            udp_port: 52123,
+            force_relay: true,
+            upnp_port: 21118,
+            socket_addr_v6: vec![0x20, 0x01, 0x0d, 0xb8].into(),
             webrtc_sdp_offer: offer.clone(),
             ..Default::default()
         };
@@ -2587,6 +2606,10 @@ mod tests {
         match message.union {
             Some(rendezvous_message::Union::PunchHole(punch)) => {
                 assert_eq!(punch.webrtc_sdp_offer, offer);
+                assert_eq!(punch.udp_port, 52123);
+                assert!(punch.force_relay);
+                assert_eq!(punch.upnp_port, 21118);
+                assert_eq!(punch.socket_addr_v6.as_ref(), &[0x20, 0x01, 0x0d, 0xb8]);
             }
             other => panic!("expected PunchHole with SDP offer, got {other:?}"),
         }
