@@ -47,9 +47,23 @@ func parseLevel(name string) (slog.Level, bool) {
 	}
 }
 
-func formatTime(_ []string, a slog.Attr) slog.Attr {
-	if a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
-		a.Value = slog.StringValue(a.Value.Time().Format("[2006-01-02 15:04:05]"))
+// formatAttr uses the standard TextHandler attribute hook to keep timestamps
+// comparable with native server logs and omit build-machine source paths.
+func formatAttr(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) != 0 {
+		return a
+	}
+	switch a.Key {
+	case slog.TimeKey:
+		if a.Value.Kind() == slog.KindTime {
+			a.Value = slog.StringValue(a.Value.Time().Format("[2006-01-02 15:04:05.000000 -07:00]"))
+		}
+	case slog.SourceKey:
+		if source, ok := a.Value.Any().(*slog.Source); ok && source != nil {
+			short := *source
+			short.File = filepath.Base(short.File)
+			a.Value = slog.AnyValue(&short)
+		}
 	}
 	return a
 }
@@ -117,9 +131,9 @@ func newWithStdout(c *Config, stdout io.Writer) *slog.Logger {
 	handler := slog.NewTextHandler(write, &slog.HandlerOptions{
 		Level:       level,
 		AddSource:   c.ReportCaller,
-		ReplaceAttr: formatTime,
+		ReplaceAttr: formatAttr,
 	})
-	l := slog.New(handler)
+	l := slog.New(handler).With("component", "api")
 	if !known {
 		l.Warn("unknown log level; falling back to debug", "level", c.Level)
 	}
