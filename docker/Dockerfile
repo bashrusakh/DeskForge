@@ -2,7 +2,7 @@
 # Multi-stage build: Rust server + Go API + Web Admin + s6-overlay
 
 # Stage 1: Cache Rust dependencies separately from both local crates.
-FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS rust-chef
+FROM rust:1.100.1-bookworm@sha256:348bbd81d9ca743b08e1093f830fb4c0460cedbf34e99689bb8f68872a33efd8 AS rust-chef
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar
@@ -79,7 +79,7 @@ RUN case "${TARGETARCH}" in \
     cp "/build/server/target/$RUST_TARGET/release/rustdesk-utils" /build/server/release/rustdesk-utils
 
 # Stage 2: Build Go API
-FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS go-toolchain
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-toolchain
 
 ENV GOTOOLCHAIN=local
 RUN apk add --no-cache gcc musl-dev
