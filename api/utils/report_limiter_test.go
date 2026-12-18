@@ -78,6 +78,37 @@ func TestTokenBucketLimiterRefillsAfterWindow(t *testing.T) {
 	}
 }
 
+// TestReportLimiterResolvesAbsentRatesToDocumentedDefaults pins the
+// constructor contract: a non-positive rate means "not configured" (the config
+// boundary rejects an explicit non-positive deployment value) and selects the
+// documented default.
+func TestReportLimiterResolvesAbsentRatesToDocumentedDefaults(t *testing.T) {
+	l := NewReportLimiter(ReportLimiterConfig{})
+	for _, tc := range []struct {
+		name    string
+		limiter *TokenBucketLimiter
+		want    int
+	}{
+		{"heartbeat", l.heartbeat, DefaultHeartbeatRatePerMinute},
+		{"report", l.report, DefaultReportRatePerMinute},
+		{"switch grant", l.switchGrant, DefaultSwitchGrantRatePerMinute},
+	} {
+		if got := int(tc.limiter.capacity); got != tc.want {
+			t.Fatalf("%s capacity = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestTokenBucketLimiterNonPositiveRateDeniesAll pins the primitive's
+// fail-closed state: it is only reachable by constructing the primitive
+// directly, because deployment configuration is validated before this point.
+func TestTokenBucketLimiterNonPositiveRateDeniesAll(t *testing.T) {
+	l := NewTokenBucketLimiter(TokenBucketLimiterConfig{RatePerWindow: 0})
+	if ok, retry := l.Allow("192.0.2.1"); ok || retry <= 0 {
+		t.Fatalf("Allow = %v, %v; want denied with retry", ok, retry)
+	}
+}
+
 func TestReportLimiterClassesAreIndependent(t *testing.T) {
 	clock := newFakeClock()
 	l := NewReportLimiter(ReportLimiterConfig{

@@ -6,19 +6,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
 	"rustdesk-server/api/model"
+	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // newDeviceTokenTestDB opens an isolated SQLite database and wires the
@@ -42,8 +41,7 @@ func newDeviceTokenTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("migrate device token tables: %v", err)
 	}
 	previousDB, previousServices, previousLogger, previousNow := DB, AllService, Logger, deviceTokenNow
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	DB = db
 	Logger = logger
 	AllService = &Service{DeviceTokenService: &DeviceTokenService{}}
@@ -175,8 +173,7 @@ func TestDeviceTokenCreateRejectsPastExpiry(t *testing.T) {
 func TestDeviceTokenOperationsNeverLogSecrets(t *testing.T) {
 	db := newDeviceTokenTestDB(t)
 	var logs bytes.Buffer
-	logger := logrus.New()
-	logger.SetOutput(&logs)
+	logger := apilogger.Discard()
 	Logger = logger
 	base := time.Unix(1_700_000_000, 0)
 	deviceTokenNow = func() time.Time { return base }

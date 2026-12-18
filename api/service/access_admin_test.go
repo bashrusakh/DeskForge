@@ -276,6 +276,58 @@ func TestAccessPolicyAdmin(t *testing.T) {
 	}
 }
 
+// TestResetUnassignedToMustLogin pins the explicit reset-to-inheritance path:
+// the mode is re-derived from the CURRENT MUST_LOGIN, the reset is audited, an
+// unreadable HBBS writes nothing, and the one-way startup initialization does
+// not overwrite the result afterwards.
+func TestResetUnassignedToMustLogin(t *testing.T) {
+	db := newAccessAdminTestDB(t)
+	operator := accessOperator()
+	reader := &fakeMustLogin{value: true}
+	AllService.AccessService.MustLogin = reader
+
+	if mode, err := AllService.AccessService.ResetUnassignedToMustLogin(operator); err != nil ||
+		mode != model.AccessUnassignedLoggedIn {
+		t.Fatalf("reset = %q, %v; want logged_in", mode, err)
+	}
+	if policy := mustLoadAccessPolicy(t, db); policy.Unassigned != model.AccessUnassignedLoggedIn {
+		t.Fatalf("stored mode = %q, want logged_in", policy.Unassigned)
+	}
+
+	reader.value = false
+	if mode, err := AllService.AccessService.ResetUnassignedToMustLogin(operator); err != nil ||
+		mode != model.AccessUnassignedAny {
+		t.Fatalf("reset = %q, %v; want any", mode, err)
+	}
+	if policy := mustLoadAccessPolicy(t, db); policy.Unassigned != model.AccessUnassignedAny {
+		t.Fatalf("stored mode = %q, want any", policy.Unassigned)
+	}
+
+	// A failed MUST_LOGIN read changes nothing and writes no audit entry.
+	audits := len(loadAccessAuditRows(t, db))
+	reader.err = errors.New("hbbs unreachable")
+	if _, err := AllService.AccessService.ResetUnassignedToMustLogin(operator); !errors.Is(err, ErrMustLoginUnavailable) {
+		t.Fatalf("reset error = %v, want ErrMustLoginUnavailable", err)
+	}
+	if policy := mustLoadAccessPolicy(t, db); policy.Unassigned != model.AccessUnassignedAny {
+		t.Fatalf("stored mode = %q after a failed read, want any", policy.Unassigned)
+	}
+	if got := len(loadAccessAuditRows(t, db)); got != audits {
+		t.Fatalf("audit rows = %d after a failed read, want %d", got, audits)
+	}
+
+	// Startup initialization stays one-way: it never overwrites the stored mode.
+	reader.err = nil
+	reader.value = true
+	changed, err := EnsureAccessPolicyInitialized(db, reader)
+	if changed || err != nil {
+		t.Fatalf("EnsureAccessPolicyInitialized = %v, %v; want no change", changed, err)
+	}
+	if policy := mustLoadAccessPolicy(t, db); policy.Unassigned != model.AccessUnassignedAny {
+		t.Fatalf("stored mode = %q, want any kept by one-way initialization", policy.Unassigned)
+	}
+}
+
 // TestAccessPolicyAdminRequireDeployment pins the deployment gate as an
 // optional editable field of the same policy update: an omitted value
 // preserves it, a present one changes it, and the audit names the boolean

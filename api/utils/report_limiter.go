@@ -48,7 +48,10 @@ const (
 // TokenBucketLimiterConfig configures one bounded token-bucket limiter.
 type TokenBucketLimiterConfig struct {
 	// RatePerWindow is both the bucket capacity and the tokens refilled per
-	// Window. A non-positive rate denies every request (fail closed).
+	// Window. The limiter denies every request while it is not positive.
+	// Deployment configuration never supplies a non-positive resolved budget:
+	// an absent setting resolves to its documented default and an explicit
+	// non-positive value stops the API at startup (config.ValidateReportRates).
 	RatePerWindow int
 	// Window is the refill window; zero selects ReportLimiterWindow.
 	Window time.Duration
@@ -195,7 +198,10 @@ func (l *TokenBucketLimiter) TrackedKeys() int {
 }
 
 // ReportLimiterConfig configures the independent pre-login budgets.
-// Non-positive rates select the documented defaults.
+// A non-positive rate means "not configured" and selects the documented
+// default (heartbeat 1200, report 300, switch grant 60 requests per minute).
+// An explicit deployment value must be positive and is validated at startup
+// (config.ValidateReportRates); it is never silently replaced by a default.
 type ReportLimiterConfig struct {
 	HeartbeatRatePerMinute   int
 	ReportRatePerMinute      int

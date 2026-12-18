@@ -23,6 +23,11 @@ import (
 	"rustdesk-server/api/service"
 )
 
+// routerMustLogin is the HBBS MUST_LOGIN seam for this router test.
+type routerMustLogin bool
+
+func (r routerMustLogin) MustLogin() (bool, error) { return bool(r), nil }
+
 // TestAccessRoutesRequireServerAdmin proves the access administration is
 // administrator-only: anonymous and ordinary accounts cannot read the policy,
 // change it or touch rules and grants, while an administrator can.
@@ -59,7 +64,7 @@ func TestAccessRoutesRequireServerAdmin(t *testing.T) {
 	service.Logger = logger
 	service.AllService = &service.Service{
 		UserService:   &service.UserService{},
-		AccessService: &service.AccessService{},
+		AccessService: &service.AccessService{MustLogin: routerMustLogin(true)},
 	}
 	global.DB = db
 	global.Logger = logger
@@ -126,6 +131,7 @@ func TestAccessRoutesRequireServerAdmin(t *testing.T) {
 		}{
 			{http.MethodGet, "/api/admin/access/policy", ""},
 			{http.MethodPost, "/api/admin/access/policy", `{"unassigned":"any"}`},
+			{http.MethodPost, "/api/admin/access/policy/reset", ""},
 			{http.MethodGet, "/api/admin/access/user_group_rule/list", ""},
 			{http.MethodPost, "/api/admin/access/user_group_rule/create", `{"from_group_id":1,"to_group_id":1}`},
 			{http.MethodPost, "/api/admin/access/user_group_rule/delete", `{"id":1}`},
@@ -174,5 +180,25 @@ func TestAccessRoutesRequireServerAdmin(t *testing.T) {
 	}
 	if audits != 1 {
 		t.Fatalf("policy update audit rows = %d, want 1", audits)
+	}
+
+	// The explicit reset re-derives the mode from the CURRENT MUST_LOGIN and
+	// audits the transition like the update above.
+	if code := call(http.MethodPost, "/api/admin/access/policy/reset", "admin", ""); code != 0 {
+		t.Fatalf("admin policy reset code = %d, want success", code)
+	}
+	policy = model.AccessPolicy{}
+	if err := db.Where("id = ?", model.AccessPolicyID).First(&policy).Error; err != nil {
+		t.Fatalf("load policy after reset: %v", err)
+	}
+	if policy.Unassigned != model.AccessUnassignedLoggedIn || !policy.RequireDeployment {
+		t.Fatalf("policy after reset = %+v, want logged_in with the deployment gate kept", policy)
+	}
+	if err := db.Model(&model.ServerAudit{}).Where("action = ?", model.ServerAuditActionAccessPolicyUpdate).
+		Count(&audits).Error; err != nil {
+		t.Fatalf("count reset audit rows: %v", err)
+	}
+	if audits != 2 {
+		t.Fatalf("policy reset audit rows = %d, want 2", audits)
 	}
 }

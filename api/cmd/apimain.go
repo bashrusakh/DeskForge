@@ -177,6 +177,23 @@ var rootCmd = &cobra.Command{
 		return InitGlobal(cmd == cmd.Root())
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Deployment-only settings are validated before any server starts,
+		// but only for the serving command: a maintenance command keeps
+		// working with a broken deployment value (recovery path). An invalid
+		// explicit pre-login budget or HBBR_PORT is a startup error, never a
+		// silent default.
+		if err := global.Config.App.ValidateReportRates(global.Viper); err != nil {
+			return err
+		}
+		// HBBR_PORT owns the local relay port. An invalid explicit value is
+		// reported and the configured/default port is kept, never a silent
+		// fallback; HBBS fails closed on the same value.
+		relayPort, relayErr := config.LocalRelayPort(global.Config.Admin.RelayServerPort)
+		global.Config.Admin.RelayServerPort = relayPort
+		if relayErr != nil {
+			global.Logger.Warn("invalid HBBR_PORT; keeping the configured relay port", "error", relayErr)
+		}
+
 		// Migrate legacy credentials once before loading settings or starting
 		// any request-serving goroutine; completion is recorded atomically with
 		// the data. Keep local recovery commands available: they run through
@@ -382,6 +399,10 @@ func main() {
 func InitGlobal(serve bool) error {
 
 	global.Viper = config.Init(&global.Config, global.ConfigPath)
+	// The internal policy port has one env-only representation, so it is not
+	// part of the viper config struct. Budgets declared only by environment
+	// are resolved here too: Unmarshal would ignore an env-only key.
+	global.Config.App.ResolveReportRates(global.Viper)
 
 	// Maintenance subcommands log to stdout only; a second process sharing the
 	// server's rotating file could lose lines on concurrent rotation.
@@ -837,19 +858,23 @@ func syncPeerProjectionOnce() {
 
 // startInternalCmdListener serves the loopback-only policy channel HBBS uses
 // for registration-continuity decisions. It is started only by rootCmd.Run,
-// never by a CLI maintenance command. A bind failure is logged and the API
-// keeps running: the management plane stays usable and HBBS fails closed when
-// the policy answer is unavailable.
-func startInternalCmdListener() {
-	port := global.Config.Admin.InternalPort
-	listener, err := internalcmd.Listen(port)
+// never by a CLI maintenance command. An invalid RUSTDESK_API_ADMIN_INTERNAL_PORT
+// is a startup error. A bind failure is logged and the API keeps running: the
+// management plane stays usable and HBBS fails closed when the policy answer
+// is unavailable.
+func startInternalCmdListener() error {
+	port, err := config.InternalPort()
+	if err != nil {
+		return fmt.Errorf("internal policy listener: %w", err)
+	}
+	listener, err := internalCmdListen(port)
 	if err != nil {
 		global.Logger.Error(
 			"INTERNAL POLICY LISTENER UNAVAILABLE; HBBS registration-continuity queries will fail closed",
 			"address", fmt.Sprintf("%s:%d", internalcmd.LoopbackHost, port),
 			"error", err,
 		)
-		return
+		return nil
 	}
 	server := internalcmd.NewServer(&service.PolicyHandler{}, global.Logger)
 	go func() {
@@ -857,7 +882,12 @@ func startInternalCmdListener() {
 			global.Logger.Error("internal policy listener stopped", "error", err)
 		}
 	}()
+	return nil
 }
+
+// internalCmdListen is internalcmd.Listen; tests replace it to observe the
+// resolved port without binding it.
+var internalCmdListen = internalcmd.Listen
 
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	if version < customPresetUniqueIndexMigrationVersion ||

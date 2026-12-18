@@ -1,7 +1,6 @@
 package router
 
 import (
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,12 +11,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/utils"
+	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // reportLimitedRoutes is the complete set of routes allowed to consume the
@@ -75,8 +74,7 @@ func TestReportLimiterIsWiredToExactlyThePreLoginReportRoutes(t *testing.T) {
 		global.LoginLimiter, global.ReportLimiter = previousLogin, previousReport
 	})
 	global.Config = config.Config{}
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	global.Logger = logger
 	bundle := i18n.NewBundle(language.English)
 	for _, id := range []string{"ParamsError", "NeedLogin", "NoAccess", "PwdLoginDisabled"} {

@@ -128,7 +128,10 @@ HBBS asks the API for `peer-policy` (registration continuity), `admission` and
 `deploy-policy` decisions over a loopback-only command listener bound to
 `127.0.0.1:21120` (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`). It is
 internal to the same container/host: never publish it, add a Compose port
-mapping, or proxy it.
+mapping, or proxy it. The port is deployment-env-only for both processes, with
+one representation and no config-file setting: an unset or empty value means
+the default, a malformed or out-of-range value stops the API at startup, and
+HBBS treats the same value as unavailable and fails closed.
 One request per connection is `peer-policy <guid> <uuid>`: a 32-character
 lower-case hex GUID and a UUID of 1–128 lower-case hex characters, or `-` for
 an empty UUID. Framing: the client writes the request line and either
@@ -254,6 +257,19 @@ policy and rules; there is no runtime "report-only" or "enforced" switch, and
 the pre-activation report plus the review procedure below is the activation
 gate.
 
+**MUST_LOGIN and the unassigned policy.** HBBS applies `MUST_LOGIN` as its
+outer anonymous gate before it asks the API for admission: with `MUST_LOGIN=Y`
+a connection without a valid token is refused by HBBS and never reaches the
+ACL. The ACL unassigned mode is evaluated afterwards and can only be stricter,
+never looser: it can deny an anonymous device HBBS would admit, but it cannot
+admit one HBBS refused. Startup initialization mirrors `MUST_LOGIN` one-way (a
+stored valid mode is never overwritten), and the mirror is what carries
+`MUST_LOGIN` into admission for paths that do not re-check it directly. In
+steady state the stored mode is that mirror, so the ACL can only narrow the
+`MUST_LOGIN` result; a deliberately stored divergent mode is an administrator
+override outside steady state, and `POST /policy/reset` is the explicit
+reset-to-inheritance path that re-derives the mode from the current value.
+
 **Policy initialization.** After migrations, while the singleton policy row is
 absent or its unassigned mode is empty/unknown, the API reads the actual HBBS
 `MUST_LOGIN` switch over the loopback command port. `MUST_LOGIN=Y` stores
@@ -272,6 +288,7 @@ Endpoints under `/api/admin/access` (all administrator-only):
 | --- | --- |
 | `GET /policy` | `{unassigned, switch_bypass, require_deployment, configured}`; `configured=false` while the stored mode is empty/unknown |
 | `POST /policy` | `{unassigned, require_deployment?}` updates the unassigned mode after validating `any`, `logged_in` or `admin_only`, and the deployment gate when the optional boolean is present; an omitted `require_deployment` keeps its stored value. `switch_bypass` stays read-only (disabled by decision) |
+| `POST /policy/reset` | re-derives the unassigned mode from the CURRENT HBBS `MUST_LOGIN` (`Y` -> `logged_in`, `N` -> `any`), audits it like `POST /policy`, and returns the updated policy view; `503` when HBBS is unavailable |
 | `GET /user_group_rule/list` | page of directional rules; filters `from_group_id`, `to_group_id` |
 | `POST /user_group_rule/create` | `{from_group_id,to_group_id}`; both groups must exist and the pair must be unique; a self pair is the intra-group rule |
 | `POST /user_group_rule/delete` | `{id}` |
@@ -324,11 +341,15 @@ assignments are intentionally not activated.
 
 HBBS authorizes a relay attempt and pushes `relay-grant <uuid> <guid>
 <subject-id>` to the local HBBR command port, which is the HBBR listener itself
-(loopback-gated; that interface already trusts local processes). The push
-always dials `127.0.0.1`, using the port of the chosen relay entry
-(`host:port`), or `HBBR_PORT` / 21117 when the entry has no port. The advertised
-relay hostname is only what clients are told: it is not resolved and does not
-need to be loopback.
+(loopback-gated; that interface already trusts local processes). `HBBR_PORT` is
+the single owner of that local port (default 21117): the push always dials
+`127.0.0.1:HBBR_PORT`, and the API resolves its relay command/WebSocket port
+from the same value (over `admin.relay-server-port`). The advertised relay
+entry is only what clients are told: its hostname and port are never used for
+local delivery, it is not resolved, and it does not need to be loopback. An
+invalid `HBBR_PORT` is never silently defaulted: HBBS refuses the grant (fail
+closed, fixed log line), and the API logs it and keeps the configured/default
+relay port.
 
 Grants are create-once and consume-once. A repeated push for the same uuid and
 target is a no-op that does not extend the TTL; a push for the same uuid with a

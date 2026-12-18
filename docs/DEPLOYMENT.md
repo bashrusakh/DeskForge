@@ -93,11 +93,17 @@ The installer creates directories with mode 770, Compose with 640, and
 `.env` with 600; when using sudo, new files belong to the invoking user/group.
 
 Relay authorization is delivered locally: HBBS pushes a short-lived grant to
-the local HBBR command port over loopback before a relay can pair. The
-advertised relay address is only what clients are told; the grant always goes
-to `127.0.0.1` on the chosen relay entry's port (or `HBBR_PORT`, default 21117
-when the entry has no port). Grants are create-once and expire after 30
-seconds; a parked relay leg is bounded by the same lifetime.
+the local HBBR command port over loopback before a relay can pair. `HBBR_PORT`
+is the single owner of that local port (default 21117): hbbr listens on it,
+HBBS delivers grants to `127.0.0.1:HBBR_PORT`, and the API derives its relay
+command/WebSocket port from it, overriding `admin.relay-server-port`. The
+advertised relay address (`RELAY`, `RUSTDESK_API_RUSTDESK_RELAY_SERVER`) is
+only what clients are told; its hostname/port is never used for local grant
+delivery. An invalid `HBBR_PORT` is never silently defaulted: hbbs refuses
+relay grants (fail closed, fixed log line), while the API logs it and keeps the
+configured/default relay port.
+Grants are create-once and expire after 30 seconds; a parked relay leg is
+bounded by the same lifetime.
 
 The supported topology for relay admission is HBBS and HBBR sharing a host and
 loopback namespace, as in the shipped single-image deployment. With HBBR on
@@ -613,8 +619,20 @@ during upgrades.
   command channel between hbbs and the API in the same container/host, used for
   the `peer-policy`, `admission` and `deploy-policy` queries from hbbs (not only
   registration continuity). It binds `127.0.0.1` only; never publish or
-  port-map it. If the port cannot be bound, the API keeps running and HBBS
-  policy queries fail closed.
+  port-map it. This setting is deployment-env-only for both processes: it has
+  no config-file representation. A malformed or out-of-range value stops the
+  API at startup; hbbs treats the same value as unavailable, logs it and fails
+  closed. If the port cannot be bound, the API keeps running and HBBS policy
+  queries fail closed.
+- `HBBR_PORT` (default `21117`): single owner of HBBR's local port. hbbr
+  listens on it, HBBS delivers relay grants to `127.0.0.1:HBBR_PORT`, and the
+  API resolves its local relay command/WebSocket port from it with precedence
+  `HBBR_PORT` > `RUSTDESK_API_ADMIN_RELAY_SERVER_PORT` (or
+  `admin.relay-server-port`) > `21117`. It must be a TCP port: an invalid
+  value is never silently defaulted (hbbs refuses relay grants and fails
+  closed; the API logs it and keeps the configured/default relay port). The
+  advertised relay address is separate and is never used for local grant
+  delivery.
 - `RUSTDESK_API_GIN_TRUST_PROXY`: comma-separated proxy IPs/CIDRs Gin trusts for
   `ClientIP`. Unset or empty trusts no proxy, so `X-Forwarded-For` is ignored and
   the client IP is the direct connection address. A deployment behind a reverse
@@ -625,7 +643,9 @@ during upgrades.
   window and lock out every user behind it (the default `ban-threshold` is 0,
   which disables banning, but captcha still applies to all of them at 3
   attempts). Invalid entries stop the API at startup. Standalone HTTPS
-  terminates TLS in the API and ignores the setting.
+  terminates TLS in the API and ignores the setting. The login limiter's
+  per-IP attempts, captchas and bans live in memory only: restarting the API
+  clears them, which is also the recovery path after an accidental mass ban.
 - `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` (default `1200`),
   `RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE` (default `300`) and
   `RUSTDESK_API_APP_SWITCH_GRANT_RATE_PER_MINUTE` (default `60`): per-client-IP
@@ -635,9 +655,11 @@ during upgrades.
   Exceeding a budget answers HTTP 429 with `Retry-After` before any HBBS lookup
   or database write, so a limited switch-grant never reaches its loopback HBBS
   registration read. The classes are independent, so heartbeat traffic cannot
-  exhaust the sysinfo/audit or switch-grant budget. A configured `0` or
-  negative value selects
-  the default; it does not disable the limiter. At the defaults, 1200
+  exhaust the sysinfo/audit or switch-grant budget. An explicitly configured
+  value (config file or environment) must be positive: `0` or a negative value
+  stops the API at startup instead of silently selecting the default; an unset
+  value selects the default. A budget never disables the limiter. At the
+  defaults, 1200
   heartbeat/min covers about 300 idle or 60 active devices per IP (roughly 4 or
   20 heartbeats/min each), 300 report/min covers the far rarer
   sysinfo/audit reports, and 60 switch-grant/min covers many devices behind one

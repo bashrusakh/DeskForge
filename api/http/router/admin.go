@@ -146,6 +146,7 @@ func AccessBind(rg *gin.RouterGroup) {
 		cont := &admin.Access{}
 		aR.GET("/policy", cont.Policy)
 		aR.POST("/policy", cont.UpdatePolicy)
+		aR.POST("/policy/reset", cont.ResetPolicy)
 		aR.GET("/user_group_rule/list", cont.UserGroupRuleList)
 		aR.POST("/user_group_rule/create", cont.UserGroupRuleCreate)
 		aR.POST("/user_group_rule/delete", cont.UserGroupRuleDelete)

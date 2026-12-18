@@ -202,8 +202,9 @@ enum GrantPushError {
     InvalidTargetGuid,
     /// No relay server was configured for this session.
     NoRelayServer,
-    /// The relay entry has an explicit but unusable port.
-    InvalidRelayAddress,
+    /// The relay entry has no usable local command port (`HBBR_PORT` is
+    /// invalid or unavailable).
+    InvalidRelayPort,
     /// The local command port refused, timed out or reset.
     Unreachable,
     /// The command port answered something other than `OK`.
@@ -381,6 +382,10 @@ pub struct RendezvousServer {
     registration_slots: Arc<Semaphore>,
     max_message: usize,
     policy: Arc<dyn RegistrationPolicy>,
+    /// Local HBBR command port for relay grants, resolved once at startup
+    /// from `HBBR_PORT` (the single owner). `None` when that value is
+    /// unusable: grants then fail closed instead of using another port.
+    relay_command_port: Option<u16>,
 }
 
 enum LoopFailure {
@@ -434,6 +439,7 @@ impl RendezvousServer {
         };
         // For privacy use per connection key pair
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
+        let relay_command_port = local_relay_command_port_from_env();
         let mut rs = Self {
             tcp_punch: Arc::new(Mutex::new(HashMap::new())),
             attempts: Arc::new(Mutex::new(AdmissionAttempts::default())),
@@ -457,6 +463,7 @@ impl RendezvousServer {
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
             max_message,
             policy: Arc::new(TcpRegistrationPolicy::from_env()),
+            relay_command_port,
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
@@ -868,9 +875,15 @@ impl RendezvousServer {
                         // behind. An empty uuid cannot pair at HBBR and is
                         // forwarded as before, without a grant.
                         if !rf.uuid.is_empty()
-                            && Self::push_relay_grant(&relay_server, &rf.uuid, &guid, operator_id)
-                                .await
-                                .is_err()
+                            && Self::push_relay_grant(
+                                &relay_server,
+                                self.relay_command_port,
+                                &rf.uuid,
+                                &guid,
+                                operator_id,
+                            )
+                            .await
+                            .is_err()
                         {
                             log::warn!(
                                 "Relay request for {} refused: relay grant not delivered",
@@ -1910,9 +1923,9 @@ impl RendezvousServer {
     ///
     /// Admission correlation requires HBBS and HBBR to share a host/loopback
     /// namespace, as in the shipped single-image deployment. The advertised
-    /// relay hostname is what clients are told and is deliberately not
-    /// resolved or required to be loopback: the grant always dials
-    /// `127.0.0.1` on the chosen entry's port (see [`relay_command_port`]).
+    /// relay hostname/port is what clients are told and is deliberately not
+    /// resolved or used for delivery: the grant always dials `127.0.0.1` on
+    /// the deployment's `HBBR_PORT` (see [`local_relay_command_port`]).
     /// With HBBR on another node the push reaches only the local command port
     /// (or nothing) and the attempt fails closed; correlating a remote HBBR
     /// would need a wire/contract change. The command channel is the relay
@@ -1921,6 +1934,7 @@ impl RendezvousServer {
     /// See api/README.md and docs/DEPLOYMENT.md.
     async fn push_relay_grant(
         relay_server: &str,
+        relay_command_port: Option<u16>,
         uuid: &str,
         target_guid: &[u8],
         subject_id: u32,
@@ -1936,12 +1950,11 @@ impl RendezvousServer {
             log::warn!("relay grant: no relay server configured; refusing the relay attempt");
             return Err(GrantPushError::NoRelayServer);
         }
-        let Some(port) = relay_command_port(relay_server) else {
+        let Some(port) = relay_command_port else {
             log::warn!(
-                "relay grant: relay server {:?} has an unusable port; refusing the relay attempt",
-                relay_server
+                "relay grant: local HBBR command port is unavailable; refusing the relay attempt"
             );
-            return Err(GrantPushError::InvalidRelayAddress);
+            return Err(GrantPushError::InvalidRelayPort);
         };
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         log::debug!(
@@ -2595,48 +2608,28 @@ impl RendezvousServer {
     }
 }
 
-/// Command port of the local HBBR for one configured relay entry.
-///
-/// The advertised host is not used for delivery: admission correlation
-/// requires HBBS and HBBR to share the host/loopback namespace, so the push
-/// always dials `127.0.0.1`. The port is the entry's explicit port when it has
-/// one, otherwise the deployment's `HBBR_PORT` (see
-/// [`default_relay_command_port`]) or the default relay port. An explicit but
-/// invalid port makes the entry unusable rather than silently falling back.
-fn relay_command_port(relay_server: &str) -> Option<u16> {
-    let relay_server = relay_server.trim();
-    if relay_server.is_empty() {
-        return None;
-    }
-    let explicit = if let Some(rest) = relay_server.strip_prefix('[') {
-        let (_host, tail) = rest.split_once(']')?;
-        match tail.strip_prefix(':') {
-            Some(port) => Some(port),
-            None if tail.is_empty() => None,
-            None => return None,
-        }
-    } else {
-        match relay_server.rsplit_once(':') {
-            Some((host, port)) if !host.contains(':') => Some(port),
-            // A bare host or a bare IPv6 address has no port.
-            _ => None,
-        }
-    };
-    match explicit {
-        Some(port) => port.parse().ok(),
-        None => Some(default_relay_command_port()),
+/// Local HBBR command port. The advertised relay entry is only what clients
+/// are told, never where a local grant goes, so `HBBR_PORT` is the single
+/// owner. An absent or empty value selects the default relay port; a value
+/// that is not a usable TCP port is unavailable (fail closed), never silently
+/// replaced by the default.
+fn local_relay_command_port(value: Option<&str>) -> Option<u16> {
+    match value.map(str::trim) {
+        None | Some("") => Some(config::RELAY_PORT as u16),
+        Some(value) => value.parse::<u16>().ok().filter(|port| *port != 0),
     }
 }
 
-/// Port of the local HBBR command interface when the relay entry has none:
-/// the deployment's `HBBR_PORT` (the same variable the container entrypoint
-/// passes to hbbr), else the default relay port.
-fn default_relay_command_port() -> u16 {
-    std::env::var("HBBR_PORT")
-        .ok()
-        .and_then(|port| port.parse::<u16>().ok())
-        .filter(|port| *port > 0)
-        .unwrap_or(config::RELAY_PORT as u16)
+/// [`local_relay_command_port`] from the deployment environment, with one
+/// fixed log line when the explicit value is unusable.
+fn local_relay_command_port_from_env() -> Option<u16> {
+    let port = local_relay_command_port(std::env::var("HBBR_PORT").ok().as_deref());
+    if port.is_none() {
+        log::error!(
+            "HBBR_PORT is not a usable TCP port; relay grants cannot be delivered (fail closed)"
+        );
+    }
+    port
 }
 
 /// One `peer-get`/`peer-list` registration item. `status`: 0 = enabled,
@@ -3005,9 +2998,17 @@ mod tests {
                 }),
                 ws_map: Arc::new(Mutex::new(HashMap::new())),
                 policy,
+                relay_command_port: None,
             },
             _serial: serial,
         }
+    }
+
+    /// Point the single local HBBR command port at a fake listener. The
+    /// advertised relay entry no longer selects it.
+    fn use_fake_hbbr_port(server: &mut RendezvousServer, relay: &str) {
+        let port = relay.rsplit_once(':').unwrap().1.parse().unwrap();
+        server.relay_command_port = Some(port);
     }
 
     fn register_pk_msg(id: &str, old_id: &str, uuid: &Bytes, pk: &Bytes) -> RegisterPk {
@@ -4930,6 +4931,7 @@ mod tests {
         ));
 
         let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
         ts.server.relay_servers = Arc::new(vec![relay]);
         let (sink, _controller_end) = tcp_sink().await;
         let mut sink = Some(sink);
@@ -4960,6 +4962,7 @@ mod tests {
         let controller: SocketAddr = "127.0.0.39:5000".parse().unwrap();
         online_peer(&mut ts, "123456789", target).await;
         let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
         ts.server.relay_servers = Arc::new(vec![relay]);
 
         // No attempt: dropped, and the controller's sink is kept.
@@ -5032,6 +5035,7 @@ mod tests {
     async fn relay_response_binds_the_sender_target_session_and_is_forced_and_consumed() {
         let mut ts = test_server().await;
         let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
         ts.server.relay_servers = Arc::new(vec![relay.clone()]);
         let target: SocketAddr = "127.0.0.50:5000".parse().unwrap();
         let other_target: SocketAddr = "127.0.0.51:5000".parse().unwrap();
@@ -5151,6 +5155,7 @@ mod tests {
         let controller: SocketAddr = "127.0.0.56:5000".parse().unwrap();
         let guid = online_peer(&mut ts, "123456789", target).await;
         let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
         ts.server.relay_servers = Arc::new(vec![relay]);
 
         assert!(
@@ -5172,14 +5177,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_grant_lands_on_the_relay_chosen_for_the_attempt() {
+    async fn the_grant_lands_on_the_single_local_command_port() {
         let mut ts = test_server().await;
         let target: SocketAddr = "127.0.0.64:5000".parse().unwrap();
         let controller: SocketAddr = "127.0.0.65:5000".parse().unwrap();
         online_peer(&mut ts, "123456789", target).await;
-        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
-        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
-        ts.server.relay_servers = Arc::new(vec![relay1.clone(), relay2.clone()]);
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        // Two advertised entries, one local HBBR: HBBR_PORT owns delivery,
+        // so rotation between entries cannot change where the grant goes.
+        ts.server.relay_servers = Arc::new(vec![
+            "relay-a.example:21117".to_owned(),
+            "relay-b.example:21117".to_owned(),
+        ]);
+        use_fake_hbbr_port(&mut ts.server, &relay);
 
         let mut msg = RendezvousMessage::new();
         msg.set_request_relay(RequestRelay {
@@ -5199,17 +5209,13 @@ mod tests {
         let Some(rendezvous_message::Union::RequestRelay(rf)) = forwarded.union else {
             panic!("unexpected forwarded message");
         };
-        // Rotating selection may pick either entry; the grant must go to the
-        // command port of the one the target was told to use.
-        let (chosen, other) = if rf.relay_server == relay1 {
-            (&mut commands1, &mut commands2)
-        } else {
-            assert_eq!(rf.relay_server, relay2);
-            (&mut commands2, &mut commands1)
-        };
-        let command = timeout(1000, chosen.recv()).await.unwrap().unwrap();
+        assert!(
+            rf.relay_server == "relay-a.example:21117"
+                || rf.relay_server == "relay-b.example:21117"
+        );
+        let command = timeout(1000, commands.recv()).await.unwrap().unwrap();
         assert!(command.starts_with("relay-grant relay-uuid "));
-        assert!(other.try_recv().is_err());
+        assert!(commands.try_recv().is_err());
     }
 
     /// The target receives the relay attempt, not the controller's session:
@@ -5278,6 +5284,7 @@ mod tests {
         let controller: SocketAddr = "127.0.0.58:5000".parse().unwrap();
         let guid = online_peer(&mut ts, "123456789", target).await;
         let (relay, mut commands) = fake_hbbr_command_port("ERROR").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
         ts.server.relay_servers = Arc::new(vec![relay]);
 
         let (sink, mut controller_end) = tcp_sink().await;
@@ -5317,10 +5324,10 @@ mod tests {
         let controller: SocketAddr = "127.0.0.60:5000".parse().unwrap();
         online_peer(&mut ts, "123456789", target).await;
         let (relay, mut commands) = fake_hbbr_command_port("OK").await;
-        let port = relay.rsplit_once(':').unwrap().1;
-        // The advertised host is public and need not resolve: only the port
-        // selects the local HBBR command interface.
-        ts.server.relay_servers = Arc::new(vec![format!("relay.example:{port}")]);
+        // The advertised host and port are public and need not resolve or
+        // match the local listener: only HBBR_PORT selects delivery.
+        ts.server.relay_servers = Arc::new(vec!["relay.example:1".to_owned()]);
+        use_fake_hbbr_port(&mut ts.server, &relay);
 
         assert!(
             relay_request_with(
@@ -5343,8 +5350,9 @@ mod tests {
         let target: SocketAddr = "127.0.0.61:5000".parse().unwrap();
         let controller: SocketAddr = "127.0.0.62:5000".parse().unwrap();
         online_peer(&mut ts, "123456789", target).await;
-        // Nothing listens on this local port.
-        ts.server.relay_servers = Arc::new(vec!["relay.example:1".to_owned()]);
+        // Nothing listens on this local port; the advertised entry is valid.
+        ts.server.relay_servers = Arc::new(vec!["relay.example:21117".to_owned()]);
+        ts.server.relay_command_port = Some(1);
 
         let (sink, mut controller_end) = tcp_sink().await;
         let mut sink = Some(sink);
@@ -5370,6 +5378,7 @@ mod tests {
     #[tokio::test]
     async fn the_grant_push_takes_no_attempts_lock() {
         let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        let port = relay.rsplit_once(':').unwrap().1.parse().unwrap();
         // Holding the attempts lock across the push would deadlock if the
         // push (or the caller's field copy) took it again; the timeout makes
         // that a failure instead of a hang.
@@ -5377,7 +5386,7 @@ mod tests {
         let guard = attempts.lock().await;
         let pushed = timeout(
             2000,
-            RendezvousServer::push_relay_grant(&relay, "lock-uuid", &[0xab; 16], 3),
+            RendezvousServer::push_relay_grant(&relay, Some(port), "lock-uuid", &[0xab; 16], 3),
         )
         .await;
         assert_eq!(pushed.unwrap(), Ok(()));
@@ -5387,38 +5396,40 @@ mod tests {
     #[tokio::test]
     async fn push_rejects_unrepresentable_arguments() {
         assert_eq!(
-            RendezvousServer::push_relay_grant("127.0.0.1:1", "bad uuid", &[0xab; 16], 0).await,
+            RendezvousServer::push_relay_grant(
+                "relay.example",
+                Some(1),
+                "bad uuid",
+                &[0xab; 16],
+                0
+            )
+            .await,
             Err(GrantPushError::InvalidUuid)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("127.0.0.1:1", "uuid", &[0xab; 15], 0).await,
+            RendezvousServer::push_relay_grant("relay.example", Some(1), "uuid", &[0xab; 15], 0)
+                .await,
             Err(GrantPushError::InvalidTargetGuid)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("", "uuid", &[0xab; 16], 0).await,
+            RendezvousServer::push_relay_grant("", Some(1), "uuid", &[0xab; 16], 0).await,
             Err(GrantPushError::NoRelayServer)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("host:not-a-port", "uuid", &[0xab; 16], 0).await,
-            Err(GrantPushError::InvalidRelayAddress)
+            RendezvousServer::push_relay_grant("relay.example", None, "uuid", &[0xab; 16], 0).await,
+            Err(GrantPushError::InvalidRelayPort)
         );
     }
 
     #[test]
-    fn relay_command_port_uses_the_entry_port_or_the_deployment_default() {
-        assert_eq!(relay_command_port("127.0.0.1:21117"), Some(21117));
-        assert_eq!(relay_command_port("[::1]:21117"), Some(21117));
-        assert_eq!(
-            relay_command_port("relay.example"),
-            Some(default_relay_command_port())
-        );
-        assert_eq!(
-            relay_command_port("::1"),
-            Some(default_relay_command_port())
-        );
-        assert_eq!(relay_command_port(""), None);
-        assert_eq!(relay_command_port("host:not-a-port"), None);
-        assert_eq!(relay_command_port("[::1]junk"), None);
+    fn local_relay_command_port_is_owned_by_the_deployment_env() {
+        assert_eq!(local_relay_command_port(None), Some(21117));
+        assert_eq!(local_relay_command_port(Some("")), Some(21117));
+        assert_eq!(local_relay_command_port(Some("31117")), Some(31117));
+        // Invalid explicit values are unavailable, never the default.
+        assert_eq!(local_relay_command_port(Some("0")), None);
+        assert_eq!(local_relay_command_port(Some("not-a-port")), None);
+        assert_eq!(local_relay_command_port(Some("65536")), None);
     }
 
     #[tokio::test]

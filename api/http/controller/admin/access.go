@@ -81,6 +81,36 @@ func (ct *Access) UpdatePolicy(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+// ResetPolicy re-derives the unassigned-device mode from the current HBBS
+// MUST_LOGIN value and returns the updated policy view.
+// @Tags Access
+// @Summary Reset the unassigned mode from HBBS MUST_LOGIN
+// @Description Re-derives AccessPolicy.Unassigned from the CURRENT HBBS MUST_LOGIN value (Y -> logged_in, N -> any) and audits the change like POST /policy. Startup initialization stays one-way; this is the explicit reset-to-inheritance path. MUST_LOGIN remains HBBS's outer anonymous gate: the unassigned policy applies after it and can only be stricter. HBBS unreachable is 503.
+// @Accept  json
+// @Produce  json
+// @Success 200 {object} response.Response{data=service.AccessPolicyView}
+// @Failure 503 {object} response.Response "HBBS MUST_LOGIN is unavailable"
+// @Router /admin/access/policy/reset [post]
+// @Security token
+func (ct *Access) ResetPolicy(c *gin.Context) {
+	if _, err := service.AllService.AccessService.ResetUnassignedToMustLogin(
+		service.AllService.UserService.CurUser(c),
+	); err != nil {
+		if errors.Is(err, service.ErrMustLoginUnavailable) {
+			response.FailStatus(c, http.StatusServiceUnavailable, 101, "HBBS MUST_LOGIN is unavailable")
+			return
+		}
+		accessFailed(c, err)
+		return
+	}
+	view, err := service.AllService.AccessService.Policy()
+	if err != nil {
+		accessFailed(c, err)
+		return
+	}
+	response.Success(c, view)
+}
+
 // UserGroupRuleList lists directional group rules.
 // @Tags Access
 // @Summary List user group rules

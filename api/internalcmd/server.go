@@ -102,7 +102,7 @@ func NewServer(handler Handler, logger Logger) *Server {
 
 // Listen binds the policy listener to 127.0.0.1:port. Port 0 asks the OS for
 // an ephemeral port (tests); a configured deployment always uses a real port
-// because Admin.Init defaults an unset internal port.
+// because config.InternalPort defaults an unset value.
 func Listen(port int) (net.Listener, error) {
 	if port < 0 || port > 65535 {
 		return nil, fmt.Errorf("internal command: port %d out of range", port)

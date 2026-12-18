@@ -40,11 +40,11 @@ const DEFAULT_INTERNAL_PORT: u16 = 21120;
 
 /// Environment variable shared with the Go API.
 ///
-/// HBBS reads only this environment variable, never the Go config file. The
-/// API resolves `admin.internal-port` from its own `config.yaml` or from this
-/// environment variable (viper), so a port configured only in `config.yaml`
-/// is a deployment misconfiguration: the API listens there while HBBS keeps
-/// querying [`DEFAULT_INTERNAL_PORT`].
+/// It is the single representation of the port: HBBS and the Go API both read
+/// it directly, and there is no config-file setting for it. An empty or unset
+/// value selects [`DEFAULT_INTERNAL_PORT`]; anything that is not a usable TCP
+/// port is unavailable (fail closed) and logged by HBBS, while the Go API
+/// refuses to start.
 const INTERNAL_PORT_ENV: &str = "RUSTDESK_API_ADMIN_INTERNAL_PORT";
 
 /// Maximum concurrent policy queries, matching the API internal command
@@ -179,16 +179,26 @@ pub(crate) async fn registration_allowed(
 
 /// Policy client for the loopback API command listener.
 pub(crate) struct TcpRegistrationPolicy {
-    port: u16,
+    /// `None` when the deployment set an unusable port: every query is then
+    /// unavailable and callers fail closed.
+    port: Option<u16>,
     exchange_timeout: Duration,
     permits: Arc<Semaphore>,
 }
 
 impl TcpRegistrationPolicy {
     /// Build the production client. The port is read once at construction;
-    /// unset, empty, `0` or invalid values mean [`DEFAULT_INTERNAL_PORT`].
+    /// unset or empty means [`DEFAULT_INTERNAL_PORT`], and an invalid value is
+    /// logged and leaves the policy unavailable instead of silently using
+    /// another port.
     pub(crate) fn from_env() -> Self {
         let port = internal_port(std::env::var(INTERNAL_PORT_ENV).ok().as_deref());
+        if port.is_none() {
+            log::error!(
+                "{} is not a usable TCP port; registration and admission policy stays unavailable (fail closed)",
+                INTERNAL_PORT_ENV
+            );
+        }
         Self {
             port,
             exchange_timeout: EXCHANGE_TIMEOUT,
@@ -199,7 +209,7 @@ impl TcpRegistrationPolicy {
     #[cfg(test)]
     fn with_timeout(port: u16, exchange_timeout: Duration) -> Self {
         Self {
-            port,
+            port: Some(port),
             exchange_timeout,
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_QUERIES)),
         }
@@ -292,7 +302,8 @@ impl TcpRegistrationPolicy {
         request: &str,
         exchange_timeout: Duration,
     ) -> Option<Vec<u8>> {
-        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+        let port = self.port?;
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
         let mut stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
             .await
             .ok()?
@@ -458,14 +469,15 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
     }
 }
 
-/// Resolve the configured internal port. An absent, empty, zero or unparsable
-/// value falls back to the default shared with the Go API, matching the Go
-/// side, where `Admin.Init` maps `0` to `DefaultInternalPort`.
-fn internal_port(value: Option<&str>) -> u16 {
-    value
-        .and_then(|value| value.parse::<u16>().ok())
-        .filter(|port| *port != 0)
-        .unwrap_or(DEFAULT_INTERNAL_PORT)
+/// Resolve the configured internal port. An absent or empty value selects the
+/// default shared with the Go API; a value that is not a usable TCP port
+/// (non-numeric, zero or out of range) is unavailable, never silently
+/// replaced by the default. The Go API rejects the same value at startup.
+fn internal_port(value: Option<&str>) -> Option<u16> {
+    match value.map(str::trim) {
+        None | Some("") => Some(DEFAULT_INTERNAL_PORT),
+        Some(value) => value.parse::<u16>().ok().filter(|port| *port != 0),
+    }
 }
 
 #[cfg(test)]
@@ -854,7 +866,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let policy = TcpRegistrationPolicy {
-            port,
+            port: Some(port),
             exchange_timeout: Duration::from_millis(500),
             permits: Arc::new(Semaphore::new(0)),
         };
@@ -875,7 +887,7 @@ mod tests {
         let expected = b"peer-policy abababababababababababababababab 01fe\n".to_vec();
         let (port, server) = serve_once(expected, Some(RESPONSE_MANAGED)).await;
         let policy = TcpRegistrationPolicy {
-            port,
+            port: Some(port),
             exchange_timeout: Duration::from_millis(500),
             permits: Arc::new(Semaphore::new(1)),
         };
@@ -1072,7 +1084,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let policy = TcpRegistrationPolicy {
-            port,
+            port: Some(port),
             exchange_timeout: Duration::from_millis(500),
             permits: Arc::new(Semaphore::new(0)),
         };
@@ -1092,7 +1104,7 @@ mod tests {
         let expected = b"admission abababababababababababababababab 0 punch - -\n".to_vec();
         let (port, server) = serve_once(expected, Some(br#"{"allow":false,"reason":"x"}"#)).await;
         let policy = TcpRegistrationPolicy {
-            port,
+            port: Some(port),
             exchange_timeout: Duration::from_millis(500),
             permits: Arc::new(Semaphore::new(1)),
         };
@@ -1196,7 +1208,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let policy = TcpRegistrationPolicy {
-            port,
+            port: Some(port),
             exchange_timeout: Duration::from_millis(500),
             permits: Arc::new(Semaphore::new(0)),
         };
@@ -1231,11 +1243,26 @@ mod tests {
     }
 
     #[test]
-    fn internal_port_defaults_to_the_shared_value() {
-        assert_eq!(internal_port(None), DEFAULT_INTERNAL_PORT);
-        assert_eq!(internal_port(Some("")), DEFAULT_INTERNAL_PORT);
-        assert_eq!(internal_port(Some("0")), DEFAULT_INTERNAL_PORT);
-        assert_eq!(internal_port(Some("not-a-port")), DEFAULT_INTERNAL_PORT);
-        assert_eq!(internal_port(Some("21121")), 21121);
+    fn internal_port_resolves_the_shared_env_value() {
+        assert_eq!(internal_port(None), Some(DEFAULT_INTERNAL_PORT));
+        assert_eq!(internal_port(Some("")), Some(DEFAULT_INTERNAL_PORT));
+        assert_eq!(internal_port(Some("21121")), Some(21121));
+        // Invalid explicit values are unavailable, never the default.
+        assert_eq!(internal_port(Some("0")), None);
+        assert_eq!(internal_port(Some("not-a-port")), None);
+        assert_eq!(internal_port(Some("65536")), None);
+    }
+
+    #[tokio::test]
+    async fn an_unusable_internal_port_fails_closed() {
+        let policy = TcpRegistrationPolicy {
+            port: None,
+            exchange_timeout: Duration::from_millis(10),
+            permits: Arc::new(Semaphore::new(MAX_CONCURRENT_QUERIES)),
+        };
+        assert_eq!(
+            policy.is_managed(&[0; GUID_BYTES], &Bytes::new()).await,
+            None
+        );
     }
 }

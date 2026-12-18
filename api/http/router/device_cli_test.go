@@ -1,7 +1,6 @@
 package router
 
 import (
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -20,6 +18,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
+	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // TestDeviceCliRouteCredentialClass proves /api/devices/cli accepts exactly a
@@ -52,8 +51,7 @@ func TestDeviceCliRouteCredentialClass(t *testing.T) {
 		service.DB, service.AllService, service.Config, service.Logger = oldDB, oldServices, oldConfig, oldLogger
 		global.Config, global.Logger = oldGlobalConfig, oldGlobalLogger
 	})
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	lookup := &deployRouterLookup{registrations: map[string]service.PeerRegistration{}}
 	service.DB = db
 	service.Config = &config.Config{}

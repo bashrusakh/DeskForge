@@ -6,19 +6,18 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
 	"rustdesk-server/api/model"
+	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // fakeDeployLookup is the HBBS point-read seam for the deployment tests: it
@@ -63,8 +62,7 @@ func newDeviceDeployTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("migrate deployment tables: %v", err)
 	}
 	previousDB, previousServices, previousLogger, previousNow := DB, AllService, Logger, deviceDeployNow
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	DB = db
 	Logger = logger
 	AllService = &Service{

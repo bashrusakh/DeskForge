@@ -143,6 +143,25 @@ func (as *AccessService) UpdateUnassigned(mode string, operator *model.User) err
 	return as.UpdatePolicy(mode, nil, operator)
 }
 
+// ResetUnassignedToMustLogin re-derives the unassigned mode from the CURRENT
+// HBBS MUST_LOGIN value (Y -> logged_in, N -> any) and stores it through
+// UpdatePolicy, so the reset is audited like any other policy mutation. It is
+// the explicit reset-to-inheritance path; startup initialization stays
+// one-way and never overwrites a stored valid mode. An unreadable MUST_LOGIN
+// writes nothing and reports ErrMustLoginUnavailable. The resulting mode is
+// returned.
+func (as *AccessService) ResetUnassignedToMustLogin(operator *model.User) (string, error) {
+	mustLogin, err := as.mustLoginReader().MustLogin()
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrMustLoginUnavailable, err)
+	}
+	mode := MustLoginUnassignedMode(mustLogin)
+	if err := as.UpdatePolicy(mode, nil, operator); err != nil {
+		return "", err
+	}
+	return mode, nil
+}
+
 // accessPolicyUpdateAttempts bounds the read-check-write retries of one policy
 // update when a concurrent writer changes the singleton in between.
 const accessPolicyUpdateAttempts = 3

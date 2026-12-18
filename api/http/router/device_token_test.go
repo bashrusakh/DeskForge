@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
-	"github.com/sirupsen/logrus"
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -26,6 +24,7 @@ import (
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
+	apilogger "rustdesk-server/api/lib/logger"
 )
 
 type deviceTokenEnvelope struct {
@@ -71,8 +70,7 @@ func TestDeviceTokenAdminRoutes(t *testing.T) {
 		service.DB, service.AllService, service.Config, service.Logger = oldDB, oldServices, oldConfig, oldLogger
 		global.Config, global.Localizer, global.Logger, global.Validator = oldGlobalConfig, oldGlobalLocalizer, oldGlobalLogger, oldGlobalValidator
 	})
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	service.DB = db
 	service.Config = &config.Config{}
 	service.Logger = logger

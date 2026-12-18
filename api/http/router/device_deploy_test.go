@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -21,6 +19,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
+	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // deployRouterLookup is the HBBS point-read seam for the device deployment
@@ -103,8 +102,7 @@ func TestDeviceDeployRouteCredentialClass(t *testing.T) {
 		service.DB, service.AllService, service.Config, service.Logger = oldDB, oldServices, oldConfig, oldLogger
 		global.Config, global.Logger = oldGlobalConfig, oldGlobalLogger
 	})
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
+	logger := apilogger.Discard()
 	lookup := &deployRouterLookup{registrations: map[string]service.PeerRegistration{}}
 	service.DB = db
 	service.Config = &config.Config{}
