@@ -710,16 +710,14 @@ impl RendezvousServer {
                             .await
                             .insert(try_into_v4(addr), sink.clone());
                     }
-                    let keep_signaling = match self
-                        .handle_tcp_punch_hole_request(addr, ph, key, ws)
-                        .await
-                    {
-                        Ok(keep_signaling) => keep_signaling,
-                        Err(err) => {
-                            log::error!("failed to handle TCP punch-hole request: {err}");
-                            false
-                        }
-                    };
+                    let keep_signaling =
+                        match self.handle_tcp_punch_hole_request(addr, ph, key, ws).await {
+                            Ok(keep_signaling) => keep_signaling,
+                            Err(err) => {
+                                log::error!("failed to handle TCP punch-hole request: {err}");
+                                false
+                            }
+                        };
                     if !keep_signaling {
                         sink.take();
                     }
@@ -1773,7 +1771,9 @@ impl RendezvousServer {
         key: &str,
         ws: bool,
     ) -> ResultType<bool> {
-        let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, ws, true).await?;
+        let (msg, to_addr) = self
+            .handle_punch_hole_request(addr, ph, key, ws, true)
+            .await?;
         if let Some(peer_addr) = to_addr {
             let keep_signaling = matches!(
                 &msg.union,
@@ -1794,7 +1794,9 @@ impl RendezvousServer {
         ph: PunchHoleRequest,
         key: &str,
     ) -> ResultType<()> {
-        let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, false, false).await?;
+        let (msg, to_addr) = self
+            .handle_punch_hole_request(addr, ph, key, false, false)
+            .await?;
         if let Some(peer_addr) = to_addr {
             let keep_ws = matches!(
                 &msg.union,
@@ -2763,7 +2765,13 @@ mod tests {
             ..Default::default()
         };
         let (message, target) = server
-            .handle_punch_hole_request("198.51.100.10:30000".parse().unwrap(), request, "", false, true)
+            .handle_punch_hole_request(
+                "198.51.100.10:30000".parse().unwrap(),
+                request,
+                "",
+                false,
+                true,
+            )
             .await
             .unwrap();
 
@@ -2856,7 +2864,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-
     #[tokio::test]
     async fn tcp_signaling_sink_lifetime_tracks_webrtc_route() {
         let path = temp_db_path("webrtc-tcp-sink-lifetime");
@@ -2884,10 +2891,21 @@ mod tests {
             webrtc_sdp_offer: test_webrtc_offer_endpoint(TEST_WEBRTC_OFFER_FINGERPRINT),
             ..Default::default()
         });
-        assert!(server
-            .handle_tcp(&offer.write_to_bytes().unwrap(), &mut webrtc_sink, webrtc_addr, "", true)
-            .await);
-        assert!(webrtc_sink.is_some(), "a live WebRTC offer needs its TCP sink");
+        assert!(
+            server
+                .handle_tcp(
+                    &offer.write_to_bytes().unwrap(),
+                    &mut webrtc_sink,
+                    webrtc_addr,
+                    "",
+                    true
+                )
+                .await
+        );
+        assert!(
+            webrtc_sink.is_some(),
+            "a live WebRTC offer needs its TCP sink"
+        );
 
         let (relay_addr, _relay_receiver, _relay_read) = tcp_sink_pair(&server).await;
         let mut relay_sink = server.tcp_punch.lock().await.get(&relay_addr).cloned();
@@ -2896,10 +2914,21 @@ mod tests {
             id: "123456789".to_owned(),
             ..Default::default()
         });
-        assert!(server
-            .handle_tcp(&relay.write_to_bytes().unwrap(), &mut relay_sink, relay_addr, "", true)
-            .await);
-        assert!(relay_sink.is_none(), "RequestRelay uses a fresh one-shot rendezvous connection");
+        assert!(
+            server
+                .handle_tcp(
+                    &relay.write_to_bytes().unwrap(),
+                    &mut relay_sink,
+                    relay_addr,
+                    "",
+                    true
+                )
+                .await
+        );
+        assert!(
+            relay_sink.is_none(),
+            "RequestRelay uses a fresh one-shot rendezvous connection"
+        );
 
         let (legacy_addr, _legacy_receiver, _legacy_read) = tcp_sink_pair(&server).await;
         let mut legacy_sink = server.tcp_punch.lock().await.get(&legacy_addr).cloned();
@@ -2908,10 +2937,21 @@ mod tests {
             id: "123456789".to_owned(),
             ..Default::default()
         });
-        assert!(server
-            .handle_tcp(&legacy.write_to_bytes().unwrap(), &mut legacy_sink, legacy_addr, "", true)
-            .await);
-        assert!(legacy_sink.is_none(), "legacy one-shot requests must release the local sink");
+        assert!(
+            server
+                .handle_tcp(
+                    &legacy.write_to_bytes().unwrap(),
+                    &mut legacy_sink,
+                    legacy_addr,
+                    "",
+                    true
+                )
+                .await
+        );
+        assert!(
+            legacy_sink.is_none(),
+            "legacy one-shot requests must release the local sink"
+        );
         assert_eq!(server.webrtc_routes.lock().await.len(), 1);
 
         server.pm.db.pool.close().await;
@@ -4244,12 +4284,10 @@ mod tests {
             candidate: "{\"candidate\":\"candidate:2 1 UDP 1 192.0.2.2 5001 typ host\"}".to_owned(),
             ..Default::default()
         };
-        assert!(
-            !server
-                .handle_ice_candidate_from_answerer(answerer_ice, peer_addr, true)
-                .await
-                .unwrap()
-        );
+        assert!(!server
+            .handle_ice_candidate_from_answerer(answerer_ice, peer_addr, true)
+            .await
+            .unwrap());
         assert!(
             timeout(100, rx.recv()).await.is_err(),
             "an ICE candidate must not be sent to UDP when the original TCP signaling sink is gone"
