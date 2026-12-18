@@ -153,8 +153,6 @@
         "admin-ui/bun.lock",
         "web-client-ui/package.json",
         "web-client-ui/bun.lock",
-        "api/resources/web/js/package.json",
-        "api/resources/web/js/bun.lock",
         "api/swagger-ui/package.json",
         "api/swagger-ui/bun.lock",
         "server/Cargo.toml",
