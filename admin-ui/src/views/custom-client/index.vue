@@ -1859,7 +1859,10 @@ export default defineComponent({
         const list = data.versions || []
         versions.value = list
         if (data.error || data.message) {
-          versionsError.value = extractApiError(data, 'VersionListError')
+          // Prefer the bounded server explanation when present; the localized
+          // fallback stays for an error state without one.
+          const serverMessage = typeof data.message === 'string' ? data.message.trim() : ''
+          versionsError.value = serverMessage || extractApiError(data, 'VersionListError')
           versionsState.value = 'error'
         } else {
           versionsError.value = ''
