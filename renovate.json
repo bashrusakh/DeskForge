@@ -69,6 +69,12 @@
       "groupName": "Node.js toolchain"
     },
     {
+      "matchManagers": [
+        "bun-version"
+      ],
+      "groupName": "Bun toolchain"
+    },
+    {
       "matchDatasources": [
         "docker"
       ],
@@ -139,12 +145,12 @@
     {
       "description": "Automerge lockfile maintenance only for the tested admin UI and server",
       "matchManagers": [
-        "npm",
+        "bun",
         "cargo"
       ],
       "matchFileNames": [
         "admin-ui/package.json",
-        "admin-ui/package-lock.json",
+        "admin-ui/bun.lock",
         "server/Cargo.toml",
         "server/Cargo.lock"
       ],

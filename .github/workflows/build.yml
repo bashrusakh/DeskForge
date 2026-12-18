@@ -92,7 +92,7 @@ jobs:
       - name: Test change classification
         run: |
           node --test .github/scripts/classify-ci.test.mjs .github/scripts/release-tag.test.mjs
-          node --test .github/scripts/check-yarn-lock.test.mjs
+          node --test .github/scripts/check-bun-lock.test.mjs
           bash .github/scripts/go-docker-cache.test.sh
           bash .github/scripts/go-ci-cache.test.sh
           sh .github/scripts/rust-sccache.test.sh
@@ -149,10 +149,12 @@ jobs:
         run: |
           set -eu
           expected=$(cat .node-version)
-          admin=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.* AS admin-ui-builder$/\1/p' docker/Dockerfile)
-          webclient=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.* AS web-client-ui-builder$/\1/p' docker/Dockerfile)
-          if [ -z "$expected" ] || [ "$admin" != "$expected" ] || [ "$webclient" != "$expected" ]; then
-            printf 'Node.js versions differ: .node-version=%s admin-ui=%s web-client-ui=%s\n' "$expected" "$admin" "$webclient"
+          toolchain=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.* AS js-toolchain$/\1/p' docker/Dockerfile)
+          admin=$(grep -Fxc 'FROM js-toolchain AS admin-ui-builder' docker/Dockerfile || true)
+          swagger=$(grep -Fxc 'FROM js-toolchain AS swagger-ui-builder' docker/Dockerfile || true)
+          webclient=$(grep -Fxc 'FROM js-toolchain AS web-client-ui-builder' docker/Dockerfile || true)
+          if [ -z "$expected" ] || [ "$toolchain" != "$expected" ] || [ "$admin" != "1" ] || [ "$swagger" != "1" ] || [ "$webclient" != "1" ]; then
+            printf 'Node.js versions differ: .node-version=%s shared toolchain=%s admin=%s swagger=%s web client=%s\n' "$expected" "$toolchain" "$admin" "$swagger" "$webclient"
             exit 1
           fi
       - name: Check Rust toolchain version consistency
@@ -288,11 +290,18 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: |
-            admin-ui/package-lock.json
-            api/swagger-ui/package-lock.json
-      - run: npm ci
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Cache Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-admin-${{ hashFiles('.bun-version', 'admin-ui/bun.lock', 'api/swagger-ui/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-bun-admin-
+      - run: bun install --frozen-lockfile
       - run: npm run build
       - name: Cache browser smoke test pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -302,8 +311,13 @@ jobs:
       - name: Build Swagger UI assets
         working-directory: api/swagger-ui
         run: |
-          npm ci
+          bun install --frozen-lockfile --ignore-scripts
           npm run build
+      - name: Check Bun lockfile platform coverage
+        working-directory: .
+        run: |
+          node .github/scripts/check-bun-lock.mjs admin-ui
+          node .github/scripts/check-bun-lock.mjs api/swagger-ui
       # Compare against the actual PR base, only when Admin UI presentation can change.
       - name: Prepare Admin UI visual baseline
         id: visual-base
@@ -315,8 +329,12 @@ jobs:
           fi
           base="$RUNNER_TEMP/admin-ui-base"
           git worktree add --detach "$base" HEAD^1
-          npm --prefix "$base/admin-ui" ci
-          npm --prefix "$base/admin-ui" run build
+          (
+            cd "$base/admin-ui"
+            bun install --lockfile-only --ignore-scripts
+            bun install --frozen-lockfile
+            npm run build
+          )
           echo "DESKFORGE_VISUAL_BASE_DIST=$base/admin-ui/dist" >> "$GITHUB_ENV"
           echo "DESKFORGE_VISUAL_OUTPUT=$RUNNER_TEMP/admin-ui-visual" >> "$GITHUB_ENV"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
@@ -375,26 +393,29 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: |
-            web-client-ui/package-lock.json
-            api/resources/web/js/package-lock.json
-      - run: npm ci
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Cache Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-web-${{ hashFiles('.bun-version', 'web-client-ui/bun.lock', 'api/resources/web/js/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-bun-web-
+      - run: bun install --frozen-lockfile
       - name: Check protobuf generation drift
         working-directory: api/resources/web/js
         run: |
-          # npm rewrites yarn.lock from the platform-specific install; restore
-          # the committed lock so this only reports generation drift.
-          cp yarn.lock "$RUNNER_TEMP/yarn.lock"
-          npm ci
-          cp "$RUNNER_TEMP/yarn.lock" yarn.lock
+          bun install --frozen-lockfile
           python3 ts_proto.py
           git diff --exit-code
-      - name: Check yarn.lock platform coverage
-        # npm ci prunes yarn.lock to this platform's optional dependencies, so
-        # a pruned lock committed to the repository would stay unnoticed above.
+      - name: Check Bun lockfile platform coverage
         working-directory: .
-        run: node .github/scripts/check-yarn-lock.mjs api/resources/web/js
+        run: |
+          node .github/scripts/check-bun-lock.mjs web-client-ui
+          node .github/scripts/check-bun-lock.mjs api/resources/web/js
       - run: npm run typecheck
       - run: npm run build
       - name: Check WS proxy marker in web client bundle
@@ -441,6 +462,45 @@ jobs:
           name: web-client-video-acceptance
           path: ${{ runner.temp }}/deskforge-video-acceptance/
           if-no-files-found: ignore
+
+  windows-swagger-ui:
+    name: Windows Swagger UI build
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Install Swagger UI dependencies
+        working-directory: api/swagger-ui
+        shell: pwsh
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build Swagger UI assets
+        working-directory: api/swagger-ui
+        shell: pwsh
+        run: npm run build
+      - name: Verify generated Swagger UI assets
+        shell: pwsh
+        run: |
+          $assets = @(
+            "api/resources/swagger/index.html",
+            "api/resources/swagger/swagger-ui.css",
+            "api/resources/swagger/swagger-ui-bundle.js"
+          )
+          foreach ($asset in $assets) {
+            if (-not (Test-Path $asset)) {
+              throw "Missing generated Swagger UI asset: $asset"
+            }
+          }
 
   rust:
     timeout-minutes: 45
@@ -551,7 +611,7 @@ jobs:
   ci-gate:
     timeout-minutes: 5
     name: CI gate
-    needs: [changes, go, installer, admin-ui, web-client-ui, rust, docker]
+    needs: [changes, go, installer, admin-ui, web-client-ui, windows-swagger-ui, rust, docker]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     outputs:
@@ -567,6 +627,7 @@ jobs:
           INSTALLER: ${{ needs.installer.result }}
           UI: ${{ needs.admin-ui.result }}
           WEBCLIENT_UI: ${{ needs.web-client-ui.result }}
+          WINDOWS_SWAGGER: ${{ needs.windows-swagger-ui.result }}
           RUST: ${{ needs.rust.result }}
           DOCKER: ${{ needs.docker.result }}
           RUN_GO: ${{ needs.changes.outputs.go }}
@@ -596,6 +657,7 @@ jobs:
           check_result "$RUN_INSTALLER" "$INSTALLER"
           check_result "$RUN_UI" "$UI"
           check_result "$RUN_UI" "$WEBCLIENT_UI"
+          check_result "$RUN_UI" "$WINDOWS_SWAGGER"
           check_result "$RUN_RUST" "$RUST"
           if [ "$RELEASE" = true ]; then
             # The full source suite is required before publication; native images

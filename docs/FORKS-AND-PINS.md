@@ -128,12 +128,11 @@ The mirror covers the shared library, not the complete external build dependency
 The server lockfile is the source of truth for this inventory. Count git-sourced
 packages with `grep -c 'source = "git+' server/Cargo.lock` from the repository
 root. License values come from the pinned manifests; unresolved provenance is
-identified explicitly. The server currently resolves six
+identified explicitly. The server currently resolves five
 git-sourced packages.
 
 | Package | Version | Source (from `server/Cargo.lock`) | License (pinned manifest) | Unique patch over upstream | Consumers in tree | Registry alternative verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `async-speed-limit` | 0.3.1-1 | `git+https://github.com/open-trade/async-speed-limit#8d1851d967b1014eb263bae23053a0e513431a9f` | `MIT OR Apache-2.0` | None documented in tree (direct git dep, no rev in `server/Cargo.toml`; the lock pins the commit) | `server/src/relay_server.rs` (`use async_speed_limit::Limiter`, relay bandwidth limiting) | Unverified in tree; no patch documented, so a registry switch is not ruled out — verify crates.io availability/API at re-pin before switching |
 | `confy` | 0.4.0-2 | `git+https://github.com/rustdesk-org/confy?rev=83db9ec19a2f97e9718aef69e4fc5611bb382479#83db9ec19a2f97e9718aef69e4fc5611bb382479` | `MIT/X11 OR Apache-2.0` | [`store_path_perms` and temporary-file/rename persistence](https://github.com/rustdesk-org/confy/blob/83db9ec19a2f97e9718aef69e4fc5611bb382479/src/lib.rs); missing files return an I/O error | `libs/hbb_common/src/config.rs` (load/store and error handling) | Keep fork pending proof of equivalent persistence and missing-file behavior |
 | `default_net` | 0.1.0 | `git+https://github.com/rustdesk-org/default_net?rev=78f8f70cd85151a3a2c4a3230d80d5272703c02e#78f8f70cd85151a3a2c4a3230d80d5272703c02e` | Unresolved (see note below) | [Default-route MAC selection](https://github.com/rustdesk-org/default_net/tree/78f8f70cd85151a3a2c4a3230d80d5272703c02e); no matching upstream release established | `libs/hbb_common/src/fingerprint.rs` (MAC selection with fallback); called by `version_check_request()` | Separate registry projects are not drop-in replacements; investigate #513 |
 | `machine-uid` | 0.3.0 | `git+https://github.com/rustdesk-org/machine-uid?rev=381ff579c1dc3a6c54db9dfec47c44bcb0246542#381ff579c1dc3a6c54db9dfec47c44bcb0246542` | `MIT` | [Windows WOW64 registry-view handling](https://github.com/rustdesk-org/machine-uid/commit/381ff579c1dc3a6c54db9dfec47c44bcb0246542) | `libs/hbb_common/src/lib.rs` (`get_uuid()`), `src/password_security.rs`, `src/config.rs`; `server/tests/libsodium_compat.rs` | Investigate registry migration and old-to-new encrypted-data compatibility in #511 |
@@ -142,6 +141,9 @@ git-sourced packages.
 
 Notes:
 
+- The relay uses the published TiKV `async-speed-limit` crate (0.4.2) with
+  default features. The registry version and checksum are recorded in
+  `server/Cargo.lock`.
 - The five shared Git dependencies are pinned by full `rev` in the tracked
   `hbb_common` manifest; both lockfiles record the same commits. Re-evaluate
   the pins when re-pinning the tracked copy, rather than following moving

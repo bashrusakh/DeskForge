@@ -51,6 +51,7 @@ func TestRelayListReplayPersistence(t *testing.T) {
 	// Legacy rows can contain packed arguments and short aliases.
 	for _, row := range []model.ServerCmdState{
 		{Target: target, Cmd: "blocklist-add", Option: "192.0.2.1|192.0.2.2"},
+		{Target: target, Cmd: "blocklist-add", Option: "::ffff:192.0.2.9|2001:0DB8:0:0:0:0:0:1"},
 		{Target: target, Cmd: "Ba", Option: "192.0.2.3"},
 		{Target: target, Cmd: "Br", Option: "192.0.2.3"},
 		{Target: target, Cmd: "blacklist-add", Option: "192.0.2.1"},
@@ -61,9 +62,15 @@ func TestRelayListReplayPersistence(t *testing.T) {
 		}
 	}
 	persist("Br", "192.0.2.1")
-	assertOptions("blocklist-add", "192.0.2.2")
+	assertOptions("blocklist-add", "192.0.2.2", "192.0.2.9", "2001:db8::1")
 	assertOptions("Ba")
 	assertOptions("Br")
+	// A legacy mapped-IPv6 row is removed by its equivalent IPv4 address.
+	persist("Br", "192.0.2.9")
+	assertOptions("blocklist-add", "192.0.2.2", "2001:db8::1")
+	// Expanded and compressed IPv6 forms share one persisted key.
+	persist("Br", "2001:0DB8:0:0:0:0:0:1")
+	assertOptions("blocklist-add", "192.0.2.2")
 	persist("Ba", "192.0.2.2|192.0.2.4")
 	assertOptions("blocklist-add", "192.0.2.2", "192.0.2.4")
 	persist("blocklist-remove", "192.0.2.2|192.0.2.4")
@@ -74,8 +81,10 @@ func TestRelayListReplayPersistence(t *testing.T) {
 	assertOptions("blocklist-add", "192.0.2.5", "192.0.2.6")
 	persist("blocklist-remove", "all trailing")
 	assertOptions("blocklist-add")
-	persist("ba", "192.0.2.7")
+	persist("ba", "::ffff:192.0.2.7")
 	assertOptions("blacklist-add", "192.0.2.1", "192.0.2.7")
+	persist("br", "192.0.2.7")
+	assertOptions("blacklist-add", "192.0.2.1")
 	persist("br", "all")
 	assertOptions("blacklist-add")
 	for _, row := range svc.AllCmdStates() {
@@ -138,5 +147,24 @@ func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
 	rows = svc.AllCmdStates()
 	if len(rows) != 1 || rows[0].Cmd != "blocklist-add" || rows[0].Option != "192.0.2.3" {
 		t.Fatalf("clearing blacklist altered blocklist entries: %+v", rows)
+	}
+}
+
+func TestNormalizeRelayListIP(t *testing.T) {
+	for input, want := range map[string]string{
+		"192.0.2.1": "192.0.2.1",
+		"::ffff:192.0.2.1": "192.0.2.1",
+		"::ffff:127.0.0.1": "127.0.0.1",
+		"::192.0.2.1": "192.0.2.1",
+		"::127.0.0.1": "127.0.0.1",
+		"::1": "::1",
+		"::": "0.0.0.0",
+		"2001:0DB8:0:0:0:0:0:1": "2001:db8::1",
+		"fe80::1%eth0": "fe80::1%eth0",
+		"not-an-ip": "not-an-ip",
+	} {
+		if got := normalizeRelayListIP(input); got != want {
+			t.Errorf("normalizeRelayListIP(%q) = %q, want %q", input, got, want)
+		}
 	}
 }

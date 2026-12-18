@@ -1,0 +1,68 @@
+name: Relay IP policy normalization
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/scripts/relay-ip-policy.py"
+      - ".github/workflows/relay-ip-policy.yml"
+      - "api/service/serverCmd.go"
+      - "api/service/server_cmd_relay_list_test.go"
+      - "server/src/relay_server.rs"
+  push:
+    branches: [main]
+    paths:
+      - ".github/scripts/relay-ip-policy.py"
+      - ".github/workflows/relay-ip-policy.yml"
+      - "api/service/serverCmd.go"
+      - "api/service/server_cmd_relay_list_test.go"
+      - "server/src/relay_server.rs"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  relay-ip-policy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            server -> target
+          cache-workspace-crates: false
+          cache-bin: false
+      - name: Build HBBR
+        run: |
+          set -euxo pipefail
+          (cd server && cargo build --release --locked --bin hbbr)
+          cp server/target/release/hbbr /tmp/hbbr
+      - name: Prepare isolated IPv4/IPv6 network
+        run: |
+          set -eux
+          python3 -m venv /tmp/relay-venv
+          /tmp/relay-venv/bin/pip install websockets==15.0.1
+          sudo ip netns add df516
+          sudo ip -n df516 link set lo up
+          sudo ip -n df516 addr add 192.0.2.1/32 dev lo
+          sudo ip -n df516 -6 addr add 2001:db8::1/128 dev lo
+      - name: Verify active and new-connection policy across TCP, IPv6 and forwarded WebSocket addresses
+        run: |
+          set -euo pipefail
+          sudo ip netns exec df516 runuser -u "$(id -un)" -- env \
+            RELAY_TEST_HOST=192.0.2.1 RELAY_TEST_HOST6=2001:db8::1 \
+            /tmp/relay-venv/bin/python -u .github/scripts/relay-ip-policy.py /tmp/hbbr \
+            | tee /tmp/relay-ip-policy.jsonl
+      - name: Save raw samples
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: relay-ip-policy
+          path: /tmp/relay-ip-policy.jsonl
+          if-no-files-found: warn
+      - name: Remove isolated network
+        if: always()
+        run: sudo ip netns delete df516 || true

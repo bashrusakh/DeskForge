@@ -222,6 +222,19 @@ static ANON_FREE_CHANNELS: AtomicUsize = AtomicUsize::new(DEFAULT_ANON_FREE_CHAN
 const BLACKLIST_FILE: &str = "blacklist.txt";
 const BLOCKLIST_FILE: &str = "blocklist.txt";
 
+// Use the same address conversion for peers and configured list entries.
+// This mirrors the existing listener-side try_into_v4 behavior.
+fn relay_ip_key(addr: SocketAddr) -> String {
+    hbb_common::try_into_v4(addr).ip().to_string()
+}
+
+fn normalize_relay_ip(value: &str) -> String {
+    value
+        .parse::<IpAddr>()
+        .map(|ip| relay_ip_key(SocketAddr::new(ip, 0)))
+        .unwrap_or_else(|_| value.to_owned())
+}
+
 // Admission defaults. These are protective infrastructure bounds, not
 // licensing quotas; they are independent of any commercial entitlement.
 // 4096 is the released HBBR connection default.
@@ -1038,8 +1051,9 @@ fn load_list_file(file: &str) -> HashSet<String> {
         let mut contents = String::new();
         if handle.read_to_string(&mut contents).is_ok() {
             for x in contents.split('\n') {
-                if let Some(ip) = x.trim().split(' ').next() {
-                    set.insert(ip.to_owned());
+                let ip = x.trim().split(' ').next().unwrap_or_default();
+                if !ip.is_empty() {
+                    set.insert(normalize_relay_ip(ip));
                 }
             }
         }
@@ -1048,8 +1062,8 @@ fn load_list_file(file: &str) -> HashSet<String> {
 }
 
 fn insert_ips(set: &mut HashSet<String>, ips: &str) {
-    for ip in ips.split('|') {
-        set.insert(ip.to_owned());
+    for ip in ips.split('|').filter(|ip| !ip.is_empty()) {
+        set.insert(normalize_relay_ip(ip));
     }
 }
 
@@ -1057,8 +1071,8 @@ fn remove_ips(set: &mut HashSet<String>, ips: &str) {
     if ips == "all" {
         set.clear();
     } else {
-        for ip in ips.split('|') {
-            set.remove(ip);
+        for ip in ips.split('|').filter(|ip| !ip.is_empty()) {
+            set.remove(&normalize_relay_ip(ip));
         }
     }
 }
@@ -1374,7 +1388,10 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
             }
         }
         RelayCommand::Blacklist(arg) => match arg {
-            Some(ip) => res = format!("{}\n", BLACKLIST.read().await.get(ip).is_some()),
+            Some(ip) => {
+                let ip = normalize_relay_ip(ip);
+                res = format!("{}\n", BLACKLIST.read().await.contains(&ip));
+            }
             None => {
                 for ip in BLACKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
@@ -1392,7 +1409,10 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
             }
         }
         RelayCommand::Blocklist(arg) => match arg {
-            Some(ip) => res = format!("{}\n", BLOCKLIST.read().await.get(ip).is_some()),
+            Some(ip) => {
+                let ip = normalize_relay_ip(ip);
+                res = format!("{}\n", BLOCKLIST.read().await.contains(&ip));
+            }
             None => {
                 for ip in BLOCKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
@@ -1749,8 +1769,8 @@ async fn handle_connection(
     key: &str,
     ws: bool,
 ) {
-    let ip = hbb_common::try_into_v4(addr).ip();
-    if !ws && ip.is_loopback() {
+    let peer_addr = hbb_common::try_into_v4(addr);
+    if !ws && peer_addr.ip().is_loopback() {
         let limiter = limiter.clone();
         tokio::spawn(async move {
             let mut stream = stream;
@@ -1764,8 +1784,8 @@ async fn handle_connection(
         });
         return;
     }
-    let ip = ip.to_string();
-    if BLOCKLIST.read().await.get(&ip).is_some() {
+    let ip = peer_addr.ip().to_string();
+    if BLOCKLIST.read().await.contains(&ip) {
         log::info!("{} blocked", ip);
         return;
     }
@@ -1829,7 +1849,7 @@ async fn make_pair(
         )
         .await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
-        let ip = hbb_common::try_into_v4(addr).ip().to_string();
+        let ip = relay_ip_key(addr);
         if BLOCKLIST.read().await.contains(&ip) {
             log::info!("{} blocked", ip);
             return Ok(());
@@ -2171,7 +2191,7 @@ async fn relay(
     // A clone of the shared pool: every Free pair consumes the same limiter,
     // exactly like the total limiter.
     let free_pool = fair_share().free_limiter.clone();
-    let ip = addr.ip().to_string();
+    let ip = relay_ip_key(addr);
     let mut tm = std::time::Instant::now();
     let mut elapsed = 0;
     let mut last_total = 0;
@@ -2343,26 +2363,48 @@ impl StreamTrait for FramedStream {
     }
 
     fn into_halves(mut self: Box<Self>, raw: bool) -> (RelayRead, RelayWrite) {
-        use hbb_common::tokio_util::codec::{Framed, FramedParts};
+        use hbb_common::{
+            bytes::Buf,
+            bytes_codec::BytesCodec,
+            tokio_util::codec::{Framed, FramedParts},
+        };
 
         debug_assert!(!self.is_secured() && self.3 == 0);
         if raw {
             self.set_raw();
-            // The registration only reads. Retain the original sink if any
-            // pending output exists rather than bypassing those bytes.
-            if self.write_buffer().is_empty() {
-                let parts = self.0.into_parts();
-                let (reader, writer) = tokio::io::split(parts.io);
-                let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
-                read_parts.read_buf = parts.read_buf;
-                read_parts.write_buf = parts.write_buf;
-                let reader =
-                    Framed::from_parts(read_parts).map(|result| result.map(|bytes| bytes.freeze()));
-                let writer = hbb_common::futures_util::sink::unfold(
-                    writer,
-                    |mut writer, mut bytes: Bytes| async move {
-                        while !bytes.is_empty() {
-                            if writer.write_buf(&mut bytes).await? == 0 {
+        }
+        // Preserve pending output and avoid separate header writes on scalar-only transports.
+        if self.write_buffer().is_empty() && (raw || self.0.get_ref().is_write_vectored()) {
+            let parts = self.0.into_parts();
+            let (reader, writer) = tokio::io::split(parts.io);
+            let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
+            read_parts.read_buf = parts.read_buf;
+            read_parts.write_buf = parts.write_buf;
+            let reader =
+                Framed::from_parts(read_parts).map(|result| result.map(|bytes| bytes.freeze()));
+            let writer = hbb_common::futures_util::sink::unfold(
+                writer,
+                move |mut writer, bytes: Bytes| async move {
+                    if raw {
+                        // A single contiguous payload has no gather-write benefit.
+                        // Preserve the original single-write error semantics, including Interrupted.
+                        let mut remaining = bytes.as_ref();
+                        while !remaining.is_empty() {
+                            let written = writer.write(remaining).await?;
+                            if written == 0 {
+                                return Err(Error::new(
+                                    std::io::ErrorKind::WriteZero,
+                                    "failed to write relay payload",
+                                )
+                                .into());
+                            }
+                            remaining = &remaining[written..];
+                        }
+                    } else {
+                        let (header, len) = BytesCodec::encode_header(bytes.len())?;
+                        let mut frame = Buf::chain(&header[..len], bytes);
+                        while frame.has_remaining() {
+                            if writer.write_buf(&mut frame).await? == 0 {
                                 return Err(Error::new(
                                     std::io::ErrorKind::WriteZero,
                                     "failed to write frame to transport",
@@ -2370,12 +2412,12 @@ impl StreamTrait for FramedStream {
                                 .into());
                             }
                         }
-                        writer.flush().await?;
-                        Ok::<_, hbb_common::anyhow::Error>(writer)
-                    },
-                );
-                return (Box::pin(reader), Box::pin(writer));
-            }
+                    }
+                    writer.flush().await?;
+                    Ok::<_, hbb_common::anyhow::Error>(writer)
+                },
+            );
+            return (Box::pin(reader), Box::pin(writer));
         }
 
         let (sink, stream) = self.0.split();
@@ -2516,7 +2558,7 @@ mod tests {
         fs::write(blocklist_file, "192.0.2.2\n").unwrap();
         blacklist.write().await.insert("192.0.2.1".to_owned());
         blocklist.write().await.insert("192.0.2.2".to_owned());
-        let commands = vec!["blocklist-add 192.0.2.3".to_owned()];
+        let commands = vec!["blocklist-add ::ffff:192.0.2.3".to_owned()];
         let policy = crate::startup::validate_relay_commands(&commands).unwrap();
         initialize_relay_lists(
             Some(&policy),
@@ -2546,7 +2588,7 @@ mod tests {
         let dir = temp_dir("standalone");
         let blacklist_file = dir.join("blacklist.txt");
         let blocklist_file = dir.join("blocklist.txt");
-        fs::write(&blacklist_file, "192.0.2.1\n192.0.2.9\n").unwrap();
+        fs::write(&blacklist_file, "192.0.2.1\n::ffff:192.0.2.1\n192.0.2.9\n").unwrap();
         fs::write(&blocklist_file, "192.0.2.2\n").unwrap();
         let blacklist_file = blacklist_file.to_str().unwrap();
         let blocklist_file = blocklist_file.to_str().unwrap();
@@ -2558,10 +2600,19 @@ mod tests {
         let blocklist_set = blocklist.read().await;
         assert!(blacklist_set.contains("192.0.2.1"));
         assert!(blacklist_set.contains("192.0.2.9"));
+        assert_eq!(
+            blacklist_set.len(),
+            2,
+            "mapped and IPv4 entries must deduplicate"
+        );
         assert!(blocklist_set.contains("192.0.2.2"));
+        assert_eq!(blocklist_set.len(), 1);
+        assert!(!blacklist_set.contains(""));
+        assert!(!blocklist_set.contains(""));
+        // Legacy files are normalized in memory and rewritten on mutation.
         assert_eq!(
             fs::read_to_string(blacklist_file).unwrap(),
-            "192.0.2.1\n192.0.2.9\n"
+            "192.0.2.1\n::ffff:192.0.2.1\n192.0.2.9\n"
         );
         assert_eq!(fs::read_to_string(blocklist_file).unwrap(), "192.0.2.2\n");
         drop(blacklist_set);
@@ -4627,6 +4678,186 @@ mod tests {
         }
     }
 
+
+    #[tokio::test]
+    async fn mixed_tcp_sink_gathers_original_payload_across_partial_writes() {
+        use std::{
+            io::{ErrorKind, IoSlice},
+            task::{Context, Poll},
+        };
+        use tokio::io::ReadBuf;
+
+        struct Probe {
+            payload: Bytes,
+            written: usize,
+            failure: Option<(usize, ErrorKind)>,
+            flushed: Arc<AtomicBool>,
+        }
+
+        impl AsyncRead for Probe {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &mut ReadBuf<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Pending
+            }
+        }
+
+        impl AsyncWrite for Probe {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
+                panic!("unexpected scalar write")
+            }
+
+            fn is_write_vectored(&self) -> bool {
+                true
+            }
+
+            fn poll_write_vectored(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                bufs: &[IoSlice<'_>],
+            ) -> Poll<std::io::Result<usize>> {
+                let this = self.get_mut();
+                let header = [1u8, 1];
+                let payload_offset = this.written.saturating_sub(header.len());
+                if this.written < header.len() {
+                    assert_eq!(bufs.len(), 2);
+                    assert_eq!(&*bufs[0], &header[this.written..]);
+                } else {
+                    assert_eq!(bufs.len(), 1);
+                }
+                let actual = &*bufs[bufs.len() - 1];
+                let expected = &this.payload[payload_offset..];
+                assert_eq!(actual.as_ptr(), expected.as_ptr());
+                assert_eq!(actual, expected);
+                if let Some((offset, kind)) = this.failure {
+                    if this.written >= offset {
+                        return match kind {
+                            ErrorKind::TimedOut => Poll::Pending,
+                            ErrorKind::WriteZero => Poll::Ready(Ok(0)),
+                            _ => Poll::Ready(Err(Error::from(kind))),
+                        };
+                    }
+                }
+                let n = if this.written == 0 {
+                    1
+                } else {
+                    (header.len() + this.payload.len() - this.written).min(5)
+                };
+                this.written += n;
+                Poll::Ready(Ok(n))
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                assert_eq!(self.written, self.payload.len() + 2);
+                if let Some((offset, kind)) = self.failure {
+                    assert_eq!(offset, self.written);
+                    return Poll::Ready(Err(Error::from(kind)));
+                }
+                self.flushed.store(true, Ordering::Relaxed);
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_shutdown(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let addr = "192.0.2.1:12345".parse().unwrap();
+        for failure in [
+            None,
+            Some((1, ErrorKind::WriteZero)),
+            Some((6, ErrorKind::BrokenPipe)),
+            Some((6, ErrorKind::Interrupted)),
+            Some((6, ErrorKind::TimedOut)),
+            Some((66, ErrorKind::BrokenPipe)),
+        ] {
+            let payload = Bytes::from(vec![7; 64]);
+            let flushed = Arc::new(AtomicBool::new(false));
+            let transport = with_write_stall_timeout(
+                Probe {
+                    payload: payload.clone(),
+                    written: 0,
+                    failure,
+                    flushed: flushed.clone(),
+                },
+                Duration::from_millis(50),
+            );
+            let (_, mut sink) = Box::new(FramedStream::from(transport, addr)).into_halves(false);
+            let result = timeout(2000, sink.send(payload)).await.unwrap();
+            if let Some((_, kind)) = failure {
+                assert_eq!(
+                    result.unwrap_err().downcast_ref::<Error>().unwrap().kind(),
+                    kind
+                );
+                assert!(!flushed.load(Ordering::Relaxed));
+            } else {
+                result.unwrap();
+                assert!(flushed.load(Ordering::Relaxed));
+            }
+        }
+    }
+
+
+    #[tokio::test]
+    async fn mixed_tcp_split_preserves_read_ahead_and_pending_output() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        for pending in [false, true] {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            let (socket, peer_addr) = listener.accept().await.unwrap();
+            let mut framed = FramedStream::from(
+                with_write_stall_timeout(socket, RELAY_WRITE_STALL_TIMEOUT),
+                peer_addr,
+            );
+            let payload = Bytes::from_static(b"read-ahead");
+            BytesCodec::new()
+                .encode(payload.clone(), framed.read_buffer_mut())
+                .unwrap();
+            let first = Bytes::from_static(b"pending");
+            let second = Bytes::from(vec![9; 16384]);
+            let mut expected = BytesMut::new();
+            if pending {
+                BytesCodec::new()
+                    .encode(first.clone(), &mut expected)
+                    .unwrap();
+                framed.write_buffer_mut().extend_from_slice(&expected);
+            }
+            BytesCodec::new()
+                .encode(second.clone(), &mut expected)
+                .unwrap();
+            // Construct a readable Framed state with deterministic buffered input.
+            framed.0 = hbb_common::tokio_util::codec::Framed::from_parts(framed.0.into_parts());
+            let (mut reader, mut writer) = Box::new(framed).into_halves(false);
+            assert_eq!(
+                timeout(1000, reader.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap(),
+                payload
+            );
+            let mut received = vec![0; expected.len()];
+            let (sent, read) = tokio::join!(
+                writer.send(second),
+                timeout(1000, client.read_exact(&mut received))
+            );
+            sent.unwrap();
+            read.unwrap().unwrap();
+            assert_eq!(received.as_slice(), expected.as_ref());
+        }
+    }
+
     #[tokio::test]
     async fn relay_raw_sink_writes_original_bytes_and_propagates_errors() {
         use std::{
@@ -4674,6 +4905,18 @@ mod tests {
                 let n = buf.len().min(3);
                 this.offset += n;
                 Poll::Ready(Ok(n))
+            }
+
+            fn poll_write_vectored(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &[std::io::IoSlice<'_>],
+            ) -> Poll<io::Result<usize>> {
+                panic!("raw payload must retain scalar writes");
+            }
+
+            fn is_write_vectored(&self) -> bool {
+                true
             }
 
             fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -4764,5 +5007,41 @@ mod tests {
         let mut received = [0; 12];
         remote.read_exact(&mut received).await.unwrap();
         assert_eq!(&received, b"pending next");
+    }
+    #[test]
+    fn relay_list_mutations_normalize_equivalent_ip_keys() {
+        let mut set = HashSet::new();
+        insert_ips(&mut set, "::ffff:192.0.2.1||2001:0DB8:0:0:0:0:0:1|");
+        assert_eq!(set.len(), 2);
+        assert!(set.contains("192.0.2.1"));
+        assert!(set.contains("2001:db8::1"));
+
+        remove_ips(&mut set, "192.0.2.1||2001:db8::1|");
+        assert!(set.is_empty());
+    }
+
+
+    #[test]
+    fn relay_ip_keys_normalize_mapped_and_canonical_ipv6_addresses() {
+        for (input, expected) in [
+            ("192.0.2.1:21117", "192.0.2.1"),
+            ("[::ffff:192.0.2.1]:21117", "192.0.2.1"),
+            ("[::ffff:127.0.0.1]:21117", "127.0.0.1"),
+            ("[::192.0.2.1]:21117", "192.0.2.1"),
+            ("[::127.0.0.1]:21117", "127.0.0.1"),
+            ("[::]:21117", "0.0.0.0"),
+            ("[2001:0DB8:0:0:0:0:0:1]:21117", "2001:db8::1"),
+            ("[::1]:21117", "::1"),
+        ] {
+            let addr: SocketAddr = input.parse().unwrap();
+            assert_eq!(relay_ip_key(addr), expected, "{input}");
+            assert_eq!(
+                normalize_relay_ip(&addr.ip().to_string()),
+                expected,
+                "{input}"
+            );
+        }
+        assert_eq!(normalize_relay_ip("::"), "0.0.0.0");
+        assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
     }
 }

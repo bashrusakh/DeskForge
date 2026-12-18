@@ -14,17 +14,18 @@ const cases = [
   {"paths":["renovate.json"],"want":["validate_config"]},
   {"paths":["api/http/controller/api/login.go"],"want":["go","ui","amd64","arm64"]},
   {"paths":["api/http/router/mfa_test.go"],"want":["go"]},
-  {"paths":["api/resources/web/js/package-lock.json","api/resources/web/js/package.json","api/resources/web/js/yarn.lock"],"want":["go","ui","amd64","arm64"]},
+  {"paths":["api/resources/web/js/package.json","api/resources/web/js/bun.lock"],"want":["go","ui","amd64","arm64"]},
   {"paths":["api/resources/web/js/.npmrc"],"want":["go","ui","amd64","arm64"]},
   {"paths":["api/resources/web/js/src/example.ts"],"want":["go","ui","amd64"]},
   {"paths":["go.mod"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["go.work"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":[".node-version"],"want":["go","rust","ui","installer","amd64","arm64"]},
+  {"paths":[".bun-version"],"want":["ui","amd64","arm64"]},
   {"paths":["rust-toolchain.toml"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
-  {"paths":["admin-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
+  {"paths":["admin-ui/bun.lock"],"want":["ui","amd64","arm64"]},
   {"paths":["web-client-ui/src/App.vue"],"want":["ui","amd64"]},
-  {"paths":["web-client-ui/package-lock.json"],"want":["ui","amd64","arm64"]},
+  {"paths":["web-client-ui/bun.lock"],"want":["ui","amd64","arm64"]},
   {"paths":["web-client-ui/tests/session-store.test.mjs"],"want":["ui"]},
   {"paths":["server/Cargo.lock","libs/hbb_common/src/tcp.rs"],"want":["rust","amd64","arm64"]},
   {"paths":["tests/install_test.sh","compose.standalone.yaml"],"want":["installer","amd64","arm64"]},
@@ -372,13 +373,29 @@ test('selected Go checks require real test execution, vet and build before CI ga
   assert.ok(gate.includes('if [ "$RUN_GO" = true ]; then\n            test "$GO_TESTS" = success\n            test "$GO_VET" = success\n            test "$GO_BUILD" = success'));
 });
 
-test('toolchain consistency covers every language and both Node.js image stages', () => {
+test('Windows Swagger build uses the pinned Bun toolchain and is required by the CI gate', () => {
+  const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
+  const windows = workflow.split('\n  windows-swagger-ui:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
+  assert.ok(windows, 'Windows Swagger job must exist');
+  assert.ok(windows.includes('runs-on: windows-2025'));
+  assert.ok(windows.includes('bun-version-file: .bun-version'));
+  assert.ok(windows.includes('bun install --frozen-lockfile --ignore-scripts'));
+  assert.ok(windows.includes('npm run build'));
+  assert.ok(workflow.includes('windows-swagger-ui, rust, docker'));
+  assert.ok(workflow.includes('check_result "$RUN_UI" "$WINDOWS_SWAGGER"'));
+});
+
+test('toolchain consistency covers every language and the shared Node.js/Bun image stage', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const go = workflow.split('\n  go:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
   assert.ok(go?.includes('Check Go toolchain version consistency'));
   assert.ok(go.includes('Check Node.js toolchain version consistency'));
-  assert.ok(go.includes('AS admin-ui-builder$/'));
-  assert.ok(go.includes('AS web-client-ui-builder$/'));
+  assert.ok(go.includes('AS js-toolchain$/'));
+  assert.ok(go.includes('FROM js-toolchain AS admin-ui-builder'));
+  assert.ok(go.includes('FROM js-toolchain AS swagger-ui-builder'));
+  assert.ok(go.includes('FROM js-toolchain AS web-client-ui-builder'));
+  const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
+  assert.ok(docker.includes('COPY .bun-version /tmp/.bun-version'));
   assert.ok(go.includes('Check Rust toolchain version consistency'));
   assert.ok(go.includes('AS rust-chef$/'));
 });
