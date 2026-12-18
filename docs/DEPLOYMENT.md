@@ -424,12 +424,22 @@ release channel. After the first tagged release under this policy:
 | `beta` | Tested development build from main or an explicit manual branch build; not for production by default. |
 | `sha-<full commit SHA>` | Tested build identified by source commit. |
 
-Stable images report the corresponding Git tag (for example `v1.2.3`) as the
-application version. Beta images report a git-derived prerelease identity
-(for example `v1.2.3-49-g3a7566d`: nearest reachable tag, commit distance and
-abbreviated commit) and expose a beta marker to the admin panel. Local source
-builds without build metadata retain `api/resources/version` and are not beta.
-Stable publication does not require editing that file.
+Every image carries three build identities, reported by the public admin
+configuration endpoint (`GET /api/admin/config/admin`):
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Exact Git tag for a tag push; otherwise the nearest reachable tag; `dev` when the repository has no tags. |
+| `commit` | Short source commit SHA; always present. |
+| `beta` | Channel marker: set only for main-branch or manual beta builds; absent for tag releases and validation builds. |
+
+The channel marker, not the version string, distinguishes beta from stable: a
+main build that happens to sit on a tagged commit reports exactly that tag (for
+example `v1.0.0`) with `beta` set and its commit, while the stable image from the
+same commit reports the same version without the marker. The admin panel shows
+the version with a beta chip when the marker is set. Local source builds without
+build metadata retain `api/resources/version` and are not beta. Stable
+publication does not require editing that file.
 
 There is no scheduled publication. PR validation does not publish images.
 Before the first stable tag is successfully published, the previous `latest`
