@@ -764,7 +764,10 @@ impl RendezvousServer {
                                 let Some(writer) = sink.as_mut() else {
                                     return false;
                                 };
-                                self.ws_map.lock().await.insert(try_into_v4(addr), tx.clone());
+                                self.ws_map
+                                    .lock()
+                                    .await
+                                    .insert(try_into_v4(addr), tx.clone());
                                 return matches!(
                                     timeout(
                                         WS_RENDEZVOUS_SEND_TIMEOUT_MS,
