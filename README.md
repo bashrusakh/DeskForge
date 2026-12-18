@@ -117,11 +117,11 @@ To update either deployment, rerun the standard installer without `--domain`; ex
 
 | Channel | Image tag | Intended use |
 | :--- | :--- | :--- |
-| 🟢 Stable | `stable` / `latest` | Normal deployments |
+| 🟢 Stable | `stable` / `latest` | Official releases only |
 | 📌 Versioned | `MAJOR.MINOR.PATCH` (e.g. `1.0.0`) | Pin a specific release |
-| 🧪 Beta | `beta` | Opt-in development builds |
+| 🧪 Beta | `beta` | Unstable, automatic builds |
 
-Stable tags advance only through stable Git releases. Pin an image digest for exact artifact reproducibility.
+`beta` is republished automatically after every release-relevant push to `main` (docs-only changes excluded) and is unstable. Pin an image digest for exact artifact reproducibility.
 
 ## 🔄 Updating an existing installation
 
