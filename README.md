@@ -54,6 +54,11 @@ Choose your application name, branding, connection endpoints, permissions and re
 
 The same builder also produces a QuickSupport-style support client (the TeamViewer QuickSupport analog): choose **Connection Direction → Incoming Only (QuickSupport)**.
 
+<div align="center">
+  <img src="docs/screenshots/quick-support.png" alt="DeskForge QuickSupport client" width="300">
+  <p><sub>DeskForge · QuickSupport-style client</sub></p>
+</div>
+
 | Client platform | Availability |
 | :--- | :--- |
 | Windows x64 | ✅ Available |
