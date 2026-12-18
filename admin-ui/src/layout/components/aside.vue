@@ -16,6 +16,7 @@
       <div class="server-version" :data-state="serverIdentity.state" :class="{ 'is-unknown': !serverIdentity.version }">
         <span class="server-version__label">{{ T('ServerVersion') }}</span>
         <span class="server-version__value">{{ versionText }}</span>
+        <span v-if="serverIdentity.commit" class="server-version__commit">{{ serverIdentity.commit }}</span>
         <span v-if="serverIdentity.beta" class="server-version__beta">{{ T('ServerVersionBeta') }}</span>
       </div>
     </div>
@@ -150,6 +151,17 @@
 
 .server-version.is-unknown .server-version__value {
   color: var(--color-muted);
+}
+
+.server-version__commit {
+  min-width: 0;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.server-version__commit::before {
+  content: '·';
+  margin-right: 4px;
 }
 
 .server-version__beta {

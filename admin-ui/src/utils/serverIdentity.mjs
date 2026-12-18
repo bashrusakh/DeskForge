@@ -5,8 +5,10 @@
 
 export function readServerIdentity (data) {
   const version = typeof data?.version === 'string' ? data.version.trim() : ''
+  const commit = typeof data?.commit === 'string' ? data.commit.trim() : ''
   return {
     version,
+    commit,
     beta: version !== '' && data?.beta === true,
     state: 'ready',
   }

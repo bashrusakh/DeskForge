@@ -62,6 +62,7 @@ export const useAppStore = defineStore('App', {
       // Public admin config identity: loading until the pre-auth request settles.
       serverIdentity: {
         version: '',
+        commit: '',
         beta: false,
         state: 'loading',
       },
