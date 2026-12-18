@@ -345,13 +345,15 @@ VOLUME /app/data
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD /usr/bin/healthcheck.sh
 
-# Bake the application version and channel identity resolved from git metadata
-# by the build workflow. Local source builds pass neither and keep the
-# checked-in api/resources/version with no beta marker.
+# Bake the application identity resolved from git metadata by the build
+# workflow. Local source builds pass none and keep the checked-in
+# api/resources/version with no commit or beta marker.
 ARG VERSION
+ARG COMMIT
 ARG BETA
 RUN set -eu; \
     if [ -n "${VERSION:-}" ]; then printf '%s' "$VERSION" > /app/resources/version; fi; \
+    if [ -n "${COMMIT:-}" ]; then printf '%s' "$COMMIT" > /app/resources/commit; fi; \
     if [ "${BETA:-}" = "true" ]; then printf '1' > /app/resources/beta; fi
 
 # Entry point
