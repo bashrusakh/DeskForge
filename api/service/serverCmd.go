@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
-	"rustdesk-server/api/model"
 	"time"
+
+	"rustdesk-server/api/model"
 
 	"gorm.io/gorm"
 )
@@ -119,6 +121,29 @@ func relayListArgument(option string) string {
 	return parts[1]
 }
 
+// normalizeRelayListIP mirrors hbb_common::try_into_v4 for relay policy keys.
+// Check mapped addresses before IsLoopback: netip.IsLoopback unmaps them,
+// whereas Rust's Ipv6Addr::is_loopback does not.
+func normalizeRelayListIP(value string) string {
+	addr, err := netip.ParseAddr(value)
+	if err != nil || addr.Zone() != "" {
+		return value
+	}
+	if addr.Is4In6() {
+		return addr.Unmap().String()
+	}
+	if addr.Is4() || addr.IsLoopback() {
+		return addr.String()
+	}
+	raw := addr.As16()
+	for _, b := range raw[:12] {
+		if b != 0 {
+			return addr.String()
+		}
+	}
+	return netip.AddrFrom4([4]byte{raw[12], raw[13], raw[14], raw[15]}).String()
+}
+
 func persistRelayList(target, list string, add bool, option string) error {
 	option = relayListArgument(option)
 	if option == "" {
@@ -145,6 +170,7 @@ func persistRelayList(target, list string, add bool, option string) error {
 				if ip == "" {
 					continue
 				}
+				ip = normalizeRelayListIP(ip)
 				if insert {
 					active[ip] = true
 				} else {
