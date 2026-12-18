@@ -2366,6 +2366,15 @@
   "LicenseStateReasonInvalidQuotas": {
     "One": "存储的许可证配额无法读取，许可证被视为无效。"
   },
+  "LicenseSource": {
+    "One": "来源"
+  },
+  "LicenseSourceOfflineFile": {
+    "One": "离线许可证文件"
+  },
+  "LicenseSourceCloud": {
+    "One": "云账户"
+  },
   "LicenseFeatures": {
     "One": "已授权功能"
   },
@@ -2378,8 +2387,26 @@
   "LicenseQuotasUnset": {
     "One": "未设置配额（无限制）。"
   },
+  "LicenseRelayCaps": {
+    "One": "生效的中继限制"
+  },
+  "LicenseRelayFreeCaps": {
+    "One": "Free：{channels} 个通道，每对 {bandwidth} Mb/s"
+  },
+  "LicenseRelayProCaps": {
+    "One": "Pro：每对 {bandwidth} Mb/s"
+  },
+  "LicenseNoCap": {
+    "One": "无限制"
+  },
   "LicenseExpiresAt": {
     "One": "到期时间"
+  },
+  "LicenseIssuedAt": {
+    "One": "签发时间"
+  },
+  "LicenseNotBefore": {
+    "One": "生效时间"
   },
   "LicenseGraceUntil": {
     "One": "宽限至"
@@ -2407,6 +2434,9 @@
   },
   "LicenseLastSeenAt": {
     "One": "时钟水位"
+  },
+  "LicenseServerTime": {
+    "One": "服务器时间"
   },
   "LicensePublicKeys": {
     "One": "验证密钥"
@@ -3238,6 +3268,9 @@
   },
   "ProductSourceEnv": {
     "One": "部署时设置"
+  },
+  "ProductSourceConfig": {
+    "One": "在配置文件中设置"
   },
   "ProductSourceDefault": {
     "One": "配置默认值"

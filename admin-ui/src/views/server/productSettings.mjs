@@ -60,6 +60,7 @@ export const settingTabs = settingGroups.filter(group => group.title !== 'Produc
 export const sourceLabels = {
   override: 'ProductSourceOverride',
   env: 'ProductSourceEnv',
+  config: 'ProductSourceConfig',
   default: 'ProductSourceDefault',
   deployment: 'ProductSourceLocked',
 }

@@ -1,23 +1,25 @@
 <template>
-  <div class="metrics-page">
-    <page-header :title="T('Metrics')" :subtitle="T('MetricsPageHelp')" :eyebrow="T('Server')">
+  <div class="metrics-page" :aria-busy="loading">
+    <page-header :title="T('Metrics')" :subtitle="T('MetricsPageHelp')">
       <template #actions>
-        <el-button :loading="loading" @click="load">{{ T('Refresh') }}</el-button>
-        <el-button :type="paused ? 'warning' : ''" :aria-pressed="paused" @click="togglePause">
+        <el-button :icon="Refresh" :loading="loading" :disabled="loading" @click="load">{{ T('Refresh') }}</el-button>
+        <el-button :aria-pressed="paused" @click="togglePause">
           {{ paused ? T('MetricsResume') : T('MetricsPause') }}
         </el-button>
       </template>
     </page-header>
 
     <div class="metrics-toolbar">
-      <el-tag v-if="paused" type="info" size="small">{{ T('MetricsPaused') }}</el-tag>
+      <el-tag v-if="paused" type="info" size="small" role="status">{{ T('MetricsPaused') }}</el-tag>
       <span v-else class="metrics-muted">{{ T('MetricsAutoRefresh', { seconds: refreshSeconds }) }}</span>
-      <span class="metrics-muted" aria-live="polite">
+      <span class="metrics-muted">
         {{ lastUpdated ? T('MetricsUpdatedAt', { time: lastUpdatedText }) : '—' }}
       </span>
     </div>
 
-    <div v-if="loading && !snapshot" class="metrics-muted" role="status">{{ T('DashboardLoading') }}</div>
+    <div v-if="loading && !snapshot" role="status" aria-live="polite">
+      <loading-state :title="T('DashboardLoading')" />
+    </div>
     <el-alert
         v-else-if="error && !snapshot"
         type="error"
@@ -37,7 +39,7 @@
 
     <template v-if="snapshot">
       <page-section :title="T('MetricsAPITitle')" :subtitle="T('MetricsAPIHelp')">
-        <el-descriptions :column="1" border size="small">
+        <el-descriptions :column="1" border size="small" label-width="40%">
           <el-descriptions-item v-if="api.version" :label="T('Version')">{{ api.version }}</el-descriptions-item>
           <el-descriptions-item v-if="api.uptime_seconds !== null" :label="T('MetricsUptime')">
             {{ formatUptime(api.uptime_seconds) }}
@@ -53,15 +55,15 @@
         <div class="metrics-block">
           <div class="metrics-subtitle">{{ T('MetricsRateLimitDenials') }}</div>
           <el-table :data="api.rate_limit_denials" size="small" border :empty-text="T('MetricsNoDenials')">
-            <el-table-column prop="class" :label="T('MetricsClass')" />
-            <el-table-column prop="scope" :label="T('MetricsScope')" />
-            <el-table-column prop="count" :label="T('MetricsCount')" align="right" width="120" />
+            <el-table-column prop="class" :label="T('MetricsClass')" show-overflow-tooltip />
+            <el-table-column prop="scope" :label="T('MetricsScope')" show-overflow-tooltip />
+            <el-table-column prop="count" :label="T('MetricsCount')" align="right" min-width="72" />
           </el-table>
         </div>
 
         <div v-if="api.database" class="metrics-block">
           <div class="metrics-subtitle">{{ T('MetricsDatabasePool') }}</div>
-          <el-descriptions :column="1" border size="small">
+          <el-descriptions :column="1" border size="small" label-width="40%">
             <el-descriptions-item v-for="field in DB_FIELDS" :key="field.key" :label="T(field.label)">
               {{ formatValue(api.database[field.key]) }}
             </el-descriptions-item>
@@ -73,10 +75,9 @@
           v-for="server in servers"
           :key="server.key"
           :title="T(server.label)"
-          :subtitle="T('MetricsServerHelp')"
       >
         <div class="metrics-server-head">
-          <el-tag :type="server.data.available ? 'success' : 'danger'" size="small">
+          <el-tag :type="server.data.available ? 'success' : 'warning'" size="small">
             {{ server.data.available ? T('Available') : T('NotAvailable') }}
           </el-tag>
           <span v-if="server.data.port" class="metrics-muted">{{ T('MetricsPort') }}: {{ server.data.port }}</span>
@@ -94,12 +95,16 @@
         <div v-else class="metrics-groups">
           <div v-for="group in server.data.groups" :key="group.key" class="metrics-group">
             <div class="metrics-subtitle">{{ T(group.label) }}</div>
-            <div class="metrics-kv">
-              <template v-for="entry in group.entries" :key="entry.name">
-                <code class="metrics-kv__name">{{ entry.name }}</code>
-                <span class="metrics-kv__value">{{ entry.value }}</span>
-              </template>
-            </div>
+            <el-descriptions :column="1" border size="small" label-width="40%">
+              <el-descriptions-item
+                  v-for="entry in group.entries"
+                  :key="entry.name"
+                  :label="entry.name"
+                  label-class-name="metrics-metric-name"
+              >
+                <span class="metrics-value">{{ entry.value }}</span>
+              </el-descriptions-item>
+            </el-descriptions>
           </div>
         </div>
       </page-section>
@@ -109,15 +114,19 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
 import { metrics as fetchMetrics } from '@/api/metrics'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
+import LoadingState from '@/components/ui/LoadingState.vue'
 
 const REFRESH_MS = 10 * 1000
 const refreshSeconds = REFRESH_MS / 1000
 // Same bound the API applies to a server metrics error text.
 const MAX_ERROR_TEXT = 200
+// Dates and numbers follow the interface language, not the browser locale.
+const appLocale = () => document.documentElement.lang || undefined
 
 const DB_FIELDS = [
   { key: 'max_open_connections', label: 'MetricsDBMaxOpen' },
@@ -164,7 +173,7 @@ const formatValue = value => {
   if (value === null || value === undefined || value === '') return '—'
   if (typeof value === 'boolean') return value ? T('MetricsTrue') : T('MetricsFalse')
   if (typeof value === 'number') {
-    return Number.isSafeInteger(value) ? value.toLocaleString() : String(value)
+    return Number.isSafeInteger(value) ? value.toLocaleString(appLocale()) : String(value)
   }
   return String(value)
 }
@@ -245,17 +254,19 @@ const servers = computed(() => snapshot.value
     ]
   : [])
 
-const lastUpdatedText = computed(() => lastUpdated.value ? lastUpdated.value.toLocaleTimeString() : '')
+const lastUpdatedText = computed(() => lastUpdated.value
+  ? new Intl.DateTimeFormat(appLocale(), { timeStyle: 'medium' }).format(lastUpdated.value)
+  : '')
 
 const load = async () => {
   if (inFlight) return
   inFlight = true
   loading.value = true
-  error.value = ''
   try {
     const res = await fetchMetrics()
     snapshot.value = res?.data && typeof res.data === 'object' ? res.data : {}
     lastUpdated.value = new Date()
+    error.value = ''
   } catch (e) {
     error.value = errorText(e)
   } finally {
@@ -294,31 +305,31 @@ onUnmounted(stopTimer)
 .metrics-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
+  min-width: 0;
 }
 
 .metrics-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: -6px;
+  gap: var(--space-2);
 }
 
 .metrics-muted {
   color: var(--color-muted);
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
   overflow-wrap: anywhere;
 }
 
 .metrics-block {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 
 .metrics-subtitle {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
   color: var(--color-text);
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
   font-weight: 700;
 }
 
@@ -326,43 +337,30 @@ onUnmounted(stopTimer)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 
 .metrics-groups {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
-.metrics-kv {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+.metrics-page :deep(.el-descriptions) {
+  max-width: 1120px;
 }
 
-.metrics-kv__name,
-.metrics-kv__value {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--color-border);
-  font-size: 12px;
+.metrics-page :deep(.el-descriptions__content) {
   overflow-wrap: anywhere;
 }
 
-.metrics-kv__name {
-  background: var(--color-surface-2);
-  color: var(--color-muted);
+.metrics-page :deep(.metrics-metric-name) {
   font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 
-.metrics-kv__value {
+.metrics-value {
   font-variant-numeric: tabular-nums;
-}
-
-.metrics-kv > :nth-last-child(-n + 2) {
-  border-bottom: none;
 }
 </style>

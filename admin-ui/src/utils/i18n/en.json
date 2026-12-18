@@ -2482,6 +2482,15 @@
   "LicenseStateReasonInvalidQuotas": {
     "One": "The stored license quotas are unreadable; the license is treated as invalid."
   },
+  "LicenseSource": {
+    "One": "Source"
+  },
+  "LicenseSourceOfflineFile": {
+    "One": "Offline license file"
+  },
+  "LicenseSourceCloud": {
+    "One": "Cloud account"
+  },
   "LicenseFeatures": {
     "One": "Granted features"
   },
@@ -2494,8 +2503,26 @@
   "LicenseQuotasUnset": {
     "One": "No quotas are set (unlimited)."
   },
+  "LicenseRelayCaps": {
+    "One": "Effective relay caps"
+  },
+  "LicenseRelayFreeCaps": {
+    "One": "Free: {channels} channels, {bandwidth} Mb/s per pair"
+  },
+  "LicenseRelayProCaps": {
+    "One": "Pro: {bandwidth} Mb/s per pair"
+  },
+  "LicenseNoCap": {
+    "One": "no cap"
+  },
   "LicenseExpiresAt": {
     "One": "Expires at"
+  },
+  "LicenseIssuedAt": {
+    "One": "Issued at"
+  },
+  "LicenseNotBefore": {
+    "One": "Valid from"
   },
   "LicenseGraceUntil": {
     "One": "Grace until"
@@ -2523,6 +2550,9 @@
   },
   "LicenseLastSeenAt": {
     "One": "Clock watermark"
+  },
+  "LicenseServerTime": {
+    "One": "Server time"
   },
   "LicensePublicKeys": {
     "One": "Verification keys"
@@ -3252,6 +3282,9 @@
   },
   "ProductSourceEnv": {
     "One": "Set during deployment"
+  },
+  "ProductSourceConfig": {
+    "One": "Set in the configuration file"
   },
   "ProductSourceDefault": {
     "One": "Configuration default"

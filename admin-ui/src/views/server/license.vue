@@ -1,19 +1,34 @@
 <template>
-  <div class="license-page">
+  <div class="license-page" :aria-busy="loading">
     <page-header
         :title="T('License')"
         :subtitle="T('LicensePageHelp')"
-        :eyebrow="T('Server')"
     >
       <template #actions>
-        <el-button :loading="loading" @click="loadStatus">{{ T('Refresh') }}</el-button>
+        <el-button :icon="Refresh" :loading="loading" :disabled="loading" @click="loadStatus">{{ T('Refresh') }}</el-button>
       </template>
     </page-header>
 
-    <div v-if="loading && !loaded" role="status">{{ T('DashboardLoading') }}</div>
-    <el-alert v-else-if="loadError" type="error" :closable="false" show-icon :title="T('FailedToLoad')" />
+    <div v-if="loading && !loaded" role="status" aria-live="polite">
+      <loading-state :title="T('DashboardLoading')" />
+    </div>
+    <el-alert
+        v-else-if="loadError && !loaded"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="T('FailedToLoad')"
+    />
 
-    <template v-else>
+    <template v-else-if="loaded">
+      <el-alert
+          v-if="loadError"
+          class="license-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="T('DashboardRefreshFailedPrevious')"
+      />
       <el-alert
           v-if="!status.enforced"
           class="license-alert"
@@ -44,13 +59,16 @@
       </el-alert>
 
       <page-section :title="T('LicenseStatusTitle')" :subtitle="T('LicenseStatusHelp')">
-        <el-descriptions :column="1" border>
+        <el-descriptions :column="1" border label-width="36%">
           <el-descriptions-item :label="T('LicenseProfile')">
             <el-tag :type="profileTagType(status.profile)">{{ profileLabel(status.profile) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseState')">
             <el-tag :type="stateTagType(status.state)">{{ stateLabel(status.state) }}</el-tag>
             <span v-if="status.state_reason" class="license-hint">{{ stateReasonLabel(status.state_reason) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseSource')">
+            {{ sourceLabel(status.source) }}
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseFeatures')">
             <template v-if="status.features.length">
@@ -71,6 +89,10 @@
             </template>
             <span v-else class="license-hint">{{ T('LicenseQuotasUnset') }}</span>
           </el-descriptions-item>
+          <el-descriptions-item v-if="status.relay_caps" :label="T('LicenseRelayCaps')">
+            <div>{{ T('LicenseRelayFreeCaps', { channels: capOrNone(status.relay_caps.free_channels), bandwidth: capOrNone(status.relay_caps.free_bandwidth_mbps) }) }}</div>
+            <div>{{ T('LicenseRelayProCaps', { bandwidth: capOrNone(status.relay_caps.pro_bandwidth_mbps) }) }}</div>
+          </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseDeniedFeatures')">
             <template v-if="status.denied_features.length">
               <el-tag v-for="id in status.denied_features" :key="id" class="license-chip" type="info">
@@ -81,13 +103,24 @@
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseExpiresAt')">
             {{ status.expires_at ? formatTime(status.expires_at) : '—' }}
-            <span v-if="daysLeft !== null" class="license-hint">
+            <span v-if="daysLeft !== null && status.state !== 'grace'" class="license-hint">
               ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
             </span>
           </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseIssuedAt')">
+            {{ status.issued_at ? formatTime(status.issued_at) : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseNotBefore')">
+            {{ status.not_before ? formatTime(status.not_before) : '—' }}
+          </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseGraceUntil')">
             {{ status.grace_until ? formatTime(status.grace_until) : '—' }}
-            <span class="license-hint">({{ T('LicenseGracePeriod', { days: Math.round((status.grace_period_seconds || 0) / 86400) }) }})</span>
+            <template v-if="status.grace_until">
+              <span v-if="daysLeft !== null && status.state === 'grace'" class="license-hint">
+                ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
+              </span>
+              <span class="license-hint">({{ T('LicenseGracePeriod', { days: Math.round((status.grace_period_seconds || 0) / 86400) }) }})</span>
+            </template>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseScope')">
             <template v-if="status.scope_type">
@@ -103,7 +136,7 @@
             {{ status.policy_version || '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseArtifactHash')">
-            <code v-if="status.artifact_hash" class="license-hash">{{ status.artifact_hash }}</code>
+            <code v-if="status.artifact_hash">{{ status.artifact_hash }}</code>
             <span v-else class="license-hint">—</span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseImportedAt')">
@@ -112,43 +145,53 @@
           <el-descriptions-item :label="T('LicenseLastSeenAt')">
             {{ status.last_seen_at ? formatTime(status.last_seen_at) : '—' }}
           </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseServerTime')">
+            {{ status.now ? formatTime(status.now) : '—' }}
+          </el-descriptions-item>
           <el-descriptions-item :label="T('LicensePublicKeys')">
             {{ T('LicensePublicKeysConfigured', { count: status.public_keys_configured }) }}
           </el-descriptions-item>
         </el-descriptions>
       </page-section>
 
-      <page-section :title="T('LicenseImportTitle')" :subtitle="T('LicenseImportHelp')">
+      <page-section :title="T('LicenseImportTitle')">
         <div class="license-import">
           <el-upload
               :auto-upload="false"
               :show-file-list="false"
+              :disabled="importing"
               accept=".license,.json,application/json"
               :on-change="onFileChange"
           >
-            <el-button>{{ T('LicenseChooseFile') }}</el-button>
+            <el-button :disabled="importing">{{ T('LicenseChooseFile') }}</el-button>
           </el-upload>
-          <label class="license-label" for="license-artifact">{{ T('LicenseArtifactLabel') }}</label>
+          <div class="license-field">
+            <label for="license-artifact">{{ T('LicenseArtifactLabel') }}</label>
+            <info-hint :label="T('LicenseArtifactLabel') + ': ' + T('ProductFieldDetails')">
+              <span>{{ T('LicenseImportHelp') }}</span>
+            </info-hint>
+          </div>
           <el-input
               id="license-artifact"
               v-model="artifact"
               type="textarea"
               :rows="6"
               spellcheck="false"
+              :disabled="importing"
               :placeholder="T('LicenseArtifactPlaceholder')"
           />
           <div class="license-actions">
-            <el-button type="primary" :loading="importing" :disabled="!artifact.trim()" @click="doImport">
+            <el-button type="primary" :loading="importing" :disabled="!artifact.trim() || importing" @click="doImport">
               {{ T('LicenseImportAction') }}
             </el-button>
-            <el-button :disabled="!artifact" @click="artifact = ''">{{ T('Cancel') }}</el-button>
+            <el-button :disabled="!artifact || importing" @click="artifact = ''">{{ T('Cancel') }}</el-button>
           </div>
         </div>
       </page-section>
 
       <page-section :title="T('LicenseProfileTitle')" :subtitle="T('LicenseProfileHelp')">
         <div class="license-profile">
-          <el-radio-group v-model="profileDraft">
+          <el-radio-group v-model="profileDraft" :aria-label="T('LicenseProfile')">
             <el-radio-button value="off">{{ T('LicenseProfileOff') }}</el-radio-button>
             <el-radio-button value="self_hosted">{{ T('LicenseProfileSelfHosted') }}</el-radio-button>
             <el-radio-button value="cloud">{{ T('LicenseProfileCloud') }}</el-radio-button>
@@ -156,7 +199,7 @@
           <el-button
               type="primary"
               :loading="savingProfile"
-              :disabled="profileDraft === status.profile"
+              :disabled="profileDraft === status.profile || savingProfile"
               @click="saveProfile"
           >
             {{ T('Save') }}
@@ -165,7 +208,7 @@
       </page-section>
 
       <page-section :title="T('LicenseResetClockTitle')" :subtitle="T('LicenseResetClockHelp')">
-        <el-button :loading="resettingClock" :disabled="!status.license_id" @click="doResetClock">
+        <el-button :loading="resettingClock" :disabled="!status.license_id || resettingClock" @click="doResetClock">
           {{ T('LicenseResetClockAction') }}
         </el-button>
       </page-section>
@@ -175,7 +218,7 @@
             type="danger"
             plain
             :loading="revoking"
-            :disabled="!status.license_id || status.state === 'revoked'"
+            :disabled="!status.license_id || status.state === 'revoked' || revoking"
             @click="doRevoke"
         >
           {{ T('LicenseRevokeAction') }}
@@ -188,11 +231,14 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
 import { status as getStatus, importLicense, updateProfile, revokeLicense, resetClock } from '@/api/license'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DangerZone from '@/components/ui/DangerZone.vue'
+import InfoHint from '@/components/ui/InfoHint.vue'
+import LoadingState from '@/components/ui/LoadingState.vue'
 
 // Mirrors service.MaxLicenseArtifactBytes: the server is authoritative, this is
 // only an early, friendlier client-side bound.
@@ -225,6 +271,7 @@ const STATUS_DEFAULTS = {
   public_keys_configured: 0,
   grace_period_seconds: 14 * 86400,
   now: 0,
+  relay_caps: null,
 }
 
 const FEATURE_LABELS = {
@@ -275,6 +322,11 @@ const STATE_REASON_LABELS = {
   invalid_quotas: 'LicenseStateReasonInvalidQuotas',
 }
 
+const SOURCE_LABELS = {
+  offline_file: 'LicenseSourceOfflineFile',
+  cloud: 'LicenseSourceCloud',
+}
+
 const status = ref({ ...STATUS_DEFAULTS })
 const profileDraft = ref('off')
 const artifact = ref('')
@@ -292,7 +344,7 @@ const overQuotaEntries = computed(() =>
     name,
     text: T('LicenseOverQuotaEntry', {
       name: quotaLabel(name),
-      used: status.value.usage?.[name] ?? 0,
+      used: status.value.usage?.[name] ?? '—',
       limit: status.value.quotas?.[name] ?? 0,
     }),
   })),
@@ -308,7 +360,7 @@ const daysLeft = computed(() => {
   return Math.max(0, Math.ceil((target - now) / 86400))
 })
 
-const applyStatus = data => {
+const applyStatus = (data, preserveDraft = false) => {
   const next = { ...STATUS_DEFAULTS, ...(data || {}) }
   next.features = Array.isArray(next.features) ? next.features : []
   next.denied_features = Array.isArray(next.denied_features) ? next.denied_features : []
@@ -316,8 +368,13 @@ const applyStatus = data => {
   next.usage = next.usage && typeof next.usage === 'object' ? next.usage : {}
   next.over_quota = Array.isArray(next.over_quota) ? next.over_quota : []
   next.warnings = Array.isArray(next.warnings) ? next.warnings : []
+  next.relay_caps = next.relay_caps && typeof next.relay_caps === 'object'
+    ? { free_channels: 0, free_bandwidth_mbps: 0, pro_bandwidth_mbps: 0, ...next.relay_caps }
+    : null
+  // A background refresh must not discard an unsaved activation-profile draft.
+  const draftDirty = preserveDraft && profileDraft.value !== status.value.profile
   status.value = next
-  profileDraft.value = next.profile
+  if (!draftDirty) profileDraft.value = next.profile
 }
 
 // inspectArtifact returns the signed payload of a pasted artifact, or null
@@ -367,12 +424,13 @@ const confirmImport = async () => {
 }
 
 const loadStatus = async () => {
+  if (loading.value) return
   loading.value = true
-  loadError.value = false
   try {
     const res = await getStatus()
-    applyStatus(res.data)
+    applyStatus(res.data, true)
     loaded.value = true
+    loadError.value = false
   } catch (e) {
     loadError.value = true
   } finally {
@@ -380,7 +438,7 @@ const loadStatus = async () => {
   }
 }
 
-const errorMessage = (e, fallbackKey) => e?.response?.data?.message || e?.message || T(fallbackKey)
+const operationFailed = () => ElMessage.error(T('LicenseOperationFailed'))
 
 const onFileChange = async uploadFile => {
   const raw = uploadFile?.raw
@@ -397,23 +455,23 @@ const onFileChange = async uploadFile => {
 }
 
 const doImport = async () => {
-  if (!artifact.value.trim()) return
+  if (importing.value || !artifact.value.trim()) return
   if (!(await confirmImport())) return
   importing.value = true
   try {
     const res = await importLicense(artifact.value)
-    applyStatus(res.data)
+    applyStatus(res.data, true)
     artifact.value = ''
     ElMessage.success(T('LicenseImported'))
   } catch (e) {
-    ElMessage.error(errorMessage(e, 'LicenseOperationFailed'))
+    operationFailed()
   } finally {
     importing.value = false
   }
 }
 
 const saveProfile = async () => {
-  if (profileDraft.value === status.value.profile) return
+  if (savingProfile.value || profileDraft.value === status.value.profile) return
   if (profileDraft.value !== 'off') {
     try {
       await ElMessageBox.confirm(
@@ -431,13 +489,14 @@ const saveProfile = async () => {
     applyStatus(res.data)
     ElMessage.success(T('LicenseProfileSaved'))
   } catch (e) {
-    ElMessage.error(errorMessage(e, 'LicenseOperationFailed'))
+    operationFailed()
   } finally {
     savingProfile.value = false
   }
 }
 
 const doResetClock = async () => {
+  if (resettingClock.value || !status.value.license_id) return
   try {
     await ElMessageBox.confirm(T('LicenseResetClockConfirm'), T('LicenseConfirmTitle'), {
       confirmButtonText: T('Confirm'),
@@ -450,16 +509,17 @@ const doResetClock = async () => {
   resettingClock.value = true
   try {
     const res = await resetClock()
-    applyStatus(res.data)
+    applyStatus(res.data, true)
     ElMessage.success(T('LicenseResetClockDone'))
   } catch (e) {
-    ElMessage.error(errorMessage(e, 'LicenseOperationFailed'))
+    operationFailed()
   } finally {
     resettingClock.value = false
   }
 }
 
 const doRevoke = async () => {
+  if (revoking.value || !status.value.license_id || status.value.state === 'revoked') return
   try {
     await ElMessageBox.confirm(T('LicenseRevokeConfirm'), T('LicenseConfirmTitle'), {
       confirmButtonText: T('Confirm'),
@@ -475,13 +535,16 @@ const doRevoke = async () => {
     applyStatus(res.data)
     ElMessage.success(T('LicenseRevoked'))
   } catch (e) {
-    ElMessage.error(errorMessage(e, 'LicenseOperationFailed'))
+    operationFailed()
   } finally {
     revoking.value = false
   }
 }
 
-const formatTime = unix => (unix ? new Date(unix * 1000).toLocaleString() : '—')
+const appLocale = () => document.documentElement.lang || undefined
+const formatTime = unix => (unix
+  ? new Intl.DateTimeFormat(appLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(unix * 1000))
+  : '—')
 const profileLabel = profile => T({
   off: 'LicenseProfileOff',
   self_hosted: 'LicenseProfileSelfHosted',
@@ -494,9 +557,14 @@ const stateReasonLabel = reason => {
 }
 const featureLabel = id => T(FEATURE_LABELS[id] || id)
 const quotaLabel = name => (QUOTA_LABELS[name] ? T(QUOTA_LABELS[name]) : name)
+// A stored source outside the bounded set is shown verbatim, never hidden.
+const sourceLabel = source => (SOURCE_LABELS[source] ? T(SOURCE_LABELS[source]) : source || '—')
+// Zero means "no cap" in the relay context; say it instead of showing 0.
+const capOrNone = value => (value ? value : T('LicenseNoCap'))
 const quotaText = (name, limit) => {
   const used = status.value.usage?.[name]
-  return used === undefined ? String(limit) : T('LicenseQuotaUsage', { used, limit })
+  // An absent usage counter is unknown, never zero.
+  return T('LicenseQuotaUsage', { used: used === undefined ? '—' : used, limit })
 }
 
 const profileTagType = profile => ({ off: 'info', self_hosted: 'success', cloud: 'warning' }[profile] || 'info')
@@ -534,40 +602,55 @@ onMounted(loadStatus)
 .license-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
+  min-width: 0;
 }
 
 .license-alert {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 
 .license-chip {
-  margin: 0 6px 6px 0;
+  max-width: 100%;
+  height: auto;
+  margin: 0 var(--space-1) var(--space-1) 0;
+  white-space: normal;
 }
 
 .license-hint {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   color: var(--color-muted);
-  font-size: 12px;
+  font-size: var(--font-size-secondary);
 }
 
-.license-hash {
+.license-page :deep(.el-descriptions) {
+  max-width: 1120px;
+}
+
+.license-page :deep(.el-descriptions__content) {
   overflow-wrap: anywhere;
-  white-space: normal;
 }
 
 .license-import {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: flex-start;
+  min-width: 0;
 }
 
+.license-field,
 .license-actions,
 .license-profile {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-2);
   align-items: center;
+  min-width: 0;
+}
+
+.license-import :deep(.el-textarea) {
+  width: 100%;
+  max-width: 720px;
 }
 </style>

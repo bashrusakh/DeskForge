@@ -2397,6 +2397,15 @@
   "LicenseStateReasonInvalidQuotas": {
     "One": "Сохранённые квоты лицензии не читаются; лицензия считается недействительной."
   },
+  "LicenseSource": {
+    "One": "Источник"
+  },
+  "LicenseSourceOfflineFile": {
+    "One": "Файл офлайн-лицензии"
+  },
+  "LicenseSourceCloud": {
+    "One": "Облачная учётная запись"
+  },
   "LicenseFeatures": {
     "One": "Предоставленные функции"
   },
@@ -2409,8 +2418,26 @@
   "LicenseQuotasUnset": {
     "One": "Квоты не заданы (без ограничений)."
   },
+  "LicenseRelayCaps": {
+    "One": "Действующие лимиты relay"
+  },
+  "LicenseRelayFreeCaps": {
+    "One": "Free: {channels} каналов, {bandwidth} Мбит/с на пару"
+  },
+  "LicenseRelayProCaps": {
+    "One": "Pro: {bandwidth} Мбит/с на пару"
+  },
+  "LicenseNoCap": {
+    "One": "без ограничения"
+  },
   "LicenseExpiresAt": {
     "One": "Истекает"
+  },
+  "LicenseIssuedAt": {
+    "One": "Выдана"
+  },
+  "LicenseNotBefore": {
+    "One": "Действует с"
   },
   "LicenseGraceUntil": {
     "One": "Льготный период до"
@@ -2438,6 +2465,9 @@
   },
   "LicenseLastSeenAt": {
     "One": "Отметка часов"
+  },
+  "LicenseServerTime": {
+    "One": "Время сервера"
   },
   "LicensePublicKeys": {
     "One": "Ключи проверки"
@@ -3278,6 +3308,9 @@
   },
   "ProductSourceEnv": {
     "One": "Задано при развёртывании"
+  },
+  "ProductSourceConfig": {
+    "One": "Задано в файле конфигурации"
   },
   "ProductSourceDefault": {
     "One": "Значение конфигурации по умолчанию"
