@@ -131,7 +131,7 @@ FROM scratch AS go-cache-export
 COPY --from=go-cache-collect /export/ /
 
 # Shared Node.js build toolchain with the pinned Bun package manager.
-# Bun installs dependencies; npm scripts continue to execute with Node.js.
+# Node remains the runtime for project tests; Bun installs and runs package scripts.
 FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS js-toolchain
 COPY .bun-version /tmp/.bun-version
 RUN npm install --global --no-audit --no-fund "bun@$(cat /tmp/.bun-version)" \
@@ -145,16 +145,16 @@ RUN bun install --frozen-lockfile
 COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/jsconfig.json admin-ui/vite.config.js ./
 COPY admin-ui/src ./src
 COPY admin-ui/public ./public
-RUN npm run build
+RUN bun run build
 
 # Official Swagger UI assets, shared by both API documentation pages.
 # Keep dependency installation independent from the build scripts and assets.
 FROM js-toolchain AS swagger-ui-builder
 WORKDIR /build/api/swagger-ui
-COPY api/swagger-ui/package.json api/swagger-ui/bun.lock api/swagger-ui/.npmrc ./
+COPY api/swagger-ui/package.json api/swagger-ui/bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY api/swagger-ui/build.mjs api/swagger-ui/swagger-initializer.js ./
-RUN npm run build
+RUN bun run build
 
 # Stage 3b: Web Client UI (Vue 3 + Element Plus on-demand subset) - build from source inside Docker
 FROM js-toolchain AS web-client-ui-builder
@@ -171,7 +171,7 @@ RUN cd /build/api/resources/web/js && bun install --frozen-lockfile
 COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
 COPY web-client-ui/src ./src
 COPY api/resources/web/js/src /build/api/resources/web/js/src
-RUN npm run build
+RUN bun run build
 
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS s6-stage

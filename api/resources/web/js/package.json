@@ -16,5 +16,9 @@
     "pcm-player": "^0.0.18",
     "wasm-feature-detect": "^1.2.11",
     "zstddec": "^0.3.0"
-  }
+  },
+  "packageManager": "bun@1.4.5",
+  "trustedDependencies": [
+    "@bufbuild/buf"
+  ]
 }
