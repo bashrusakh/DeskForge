@@ -2343,7 +2343,7 @@ export default defineComponent({
   justify-content: space-between;
   gap: var(--space-4);
   min-height: var(--control-size-default);
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .builder-setting-row__label {

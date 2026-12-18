@@ -82,8 +82,11 @@ test('every form field renders exactly once inside its declared tab', () => {
     panes[tab.name] = tabs.slice(open, tabs.indexOf('</el-tab-pane>', open))
   }
   for (const field of Object.keys(FORM_DEFAULTS)) {
-    const binding = new RegExp(`v-model="form\\.${field}"`, 'g')
-    assert.equal([...tabs.matchAll(binding)].length, 1, `${field} must render exactly once`)
+    assert.equal([...tabs.matchAll(new RegExp(`v-model="form\\.${field}"`, 'g'))].length, 1,
+                 `${field} must render exactly once inside the tabs`)
+    // Page-wide: a duplicate render outside the tabs region must fail too.
+    assert.equal([...template.matchAll(new RegExp(`v-model="form\\.${field}"`, 'g'))].length, 1,
+                 `${field} must render exactly once in the whole template`)
     assert.match(panes[FIELD_TAB[field]], new RegExp(`v-model="form\\.${field}"`), `${field} must render in ${FIELD_TAB[field]}`)
   }
 })
@@ -172,7 +175,7 @@ function fixture(platform = 'linux') {
   const context = {
     reactive, ref, computed, nextTick, watch, atob, btoa, URL, T: value => value,
     form: reactive(formState(platform)), formRef: ref(null),
-    activeTab: ref('build'), FIELD_TAB,
+    activeTab: ref('client'), FIELD_TAB,
     serverConfigDefaults: reactive({ key: '' }),
     selectedPresetId: ref(null),
     document: { getElementById: () => null },
@@ -220,7 +223,7 @@ function presetSaveFixture() {
     PRESET_FIELDS,
     form: reactive(formState()),
     formRef: ref(null),
-    activeTab: ref('build'), FIELD_TAB,
+    activeTab: ref('client'), FIELD_TAB,
     serverConfigDefaults: reactive({ key: '' }),
     document: { getElementById: () => null },
     axios,
@@ -429,7 +432,7 @@ function successFixture(platform = 'linux') {
   const context = {
     reactive, ref, computed, nextTick, watch, atob, btoa, URL, T: value => value,
     form: reactive(formState(platform)), formRef: ref(null),
-    activeTab: ref('build'), FIELD_TAB,
+    activeTab: ref('client'), FIELD_TAB,
     serverConfigDefaults: reactive({ key: '' }),
     document: { getElementById: () => null },
     axios, console: { error: () => {}, warn: () => {} },

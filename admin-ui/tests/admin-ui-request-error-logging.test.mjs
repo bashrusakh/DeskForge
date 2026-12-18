@@ -312,7 +312,7 @@ function customClientFixture (apis) {
     // State the preset loader touches.
     form: reactive({}),
     formRef: ref(null),
-    activeTab: ref('build'), FIELD_TAB,
+    activeTab: ref('client'), FIELD_TAB,
     explicitPresetFields: ref(new Set()),
     invalidFields: ref({}),
     serverFieldErrors: ref({}),
