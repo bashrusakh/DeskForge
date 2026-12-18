@@ -37,6 +37,15 @@ export function policySaveOutcome (view, mode, requireDeployment) {
   return applied ? POLICY_OUTCOME.SAVED : POLICY_OUTCOME.NOT_APPLIED
 }
 
+// policyHasChanges reports whether the editable form differs from the values
+// the last server read returned. The save outcome describes exactly that
+// baseline, so it must not stay visible once the form no longer matches it.
+export function policyHasChanges (form, baseline) {
+  if (!baseline) return false
+  return String(form?.unassigned || '') !== String(baseline.unassigned || '') ||
+    !!form?.require_deployment !== !!baseline.require_deployment
+}
+
 export function policyOutcomeKey (outcome) {
   return {
     saved: 'AccessPolicySaved',

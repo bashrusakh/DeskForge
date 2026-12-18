@@ -1579,6 +1579,9 @@
   "RecordCount": {
     "One": "记录数：{count}"
   },
+  "RecordCountUnknown": {
+    "One": "数量不可用"
+  },
   "ConnectionHistory": {
     "One": "连接历史"
   },
@@ -1689,6 +1692,9 @@
   },
   "DeviceSnapshotAt": {
     "One": "在线状态快照（UTC）：{time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "快照早于服务器在线状态窗口，设备状态可能已过期。"
   },
   "DeviceOnline": {
     "One": "在线"
@@ -2622,5 +2628,6 @@
   "DeviceTokenNameRequired": {"One": "请输入令牌名称。"},
   "DeviceTokenScopesRequired": {"One": "请至少选择一个权限范围。"},
   "DeviceTokenScopeUnknown": {"One": "未知的权限范围。"},
-  "DeviceTokenExpiryPast": {"One": "过期时间必须晚于当前时间。"}
+  "DeviceTokenExpiryPast": {"One": "过期时间必须晚于当前时间。"},
+  "DeviceTokenScopeUnknownRaw": {"One": "未知权限范围：{scope}"}
 }

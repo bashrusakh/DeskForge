@@ -24,7 +24,7 @@
             {{ T('BatchAddToAB') }}
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchRevoke">
-            {{ T('RevokeSelectedSessions') }} ({{ selected.length }})
+            {{ T('RevokeSelectedSessions') }}
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
             {{ T('DeleteSelected') }}
@@ -260,7 +260,7 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)

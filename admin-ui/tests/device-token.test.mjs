@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   DEVICE_TOKEN_SCOPES,
   buildTokenPayload,
@@ -26,6 +27,9 @@ test('scopes are canonical and readable from the stored comma string', () => {
   assert.deepEqual(scopesOf(null), [])
   assert.equal(scopeLabelKey('devices:write'), 'DeviceTokenScopeDevicesWrite')
   assert.equal(scopeLabelKey('devices:read'), 'DeviceTokenScopeDevicesRead')
+  // An unknown scope keeps an explicit raw label instead of claiming read.
+  assert.equal(scopeLabelKey('admin:all'), 'DeviceTokenScopeUnknownRaw')
+  assert.equal(scopeLabelKey(''), 'DeviceTokenScopeUnknownRaw')
 })
 
 test('expiry converts the picker value to Unix seconds and empty means no expiry', () => {
@@ -68,4 +72,22 @@ test('row state distinguishes revoked, expired and active tokens', () => {
   assert.equal(tokenStateTagType('revoked'), 'danger')
   assert.equal(tokenStateTagType('expired'), 'warning')
   assert.equal(tokenStateTagType('active'), 'success')
+})
+
+test('the token page keeps one title, an honest count and shared row actions', () => {
+  const view = readFileSync(new URL('../src/views/device-token/index.vue', import.meta.url), 'utf8')
+  // The page header owns the title; the section carries only the count.
+  assert.equal((view.match(/T\('DeviceTokens'\)/g) || []).length, 1)
+  // A failed load reports the count as unavailable, never as zero.
+  assert.match(view, /listRes\.error \? T\('RecordCountUnknown'\) : T\('RecordCount'/)
+  // Revoke is a shared row action, and a revoked row hides it instead of
+  // repeating the state tag as a disabled control.
+  assert.match(view, /<row-actions :actions=/)
+  assert.match(view, /visible: !\(row\.revoked_at > 0\)/)
+  assert.doesNotMatch(view, /:disabled="row\.revoked_at > 0"/)
+  // Unknown scopes render their raw value.
+  assert.match(view, /T\(scopeLabelKey\(scope\), \{ scope \}\)/)
+  // The one-time secret cannot be dismissed by Escape or the header X.
+  assert.match(view, /:close-on-press-escape="false"/)
+  assert.match(view, /:show-close="false"/)
 })

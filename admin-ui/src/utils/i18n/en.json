@@ -1857,6 +1857,9 @@
   "RecordCount": {
     "One": "Records: {count}"
   },
+  "RecordCountUnknown": {
+    "One": "Count unavailable"
+  },
   "LoginClient": {
     "One": "Client"
   },
@@ -1970,6 +1973,9 @@
   },
   "DeviceSnapshotAt": {
     "One": "Presence snapshot (UTC): {time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "Snapshot older than the server presence window; device status may be outdated."
   },
   "DeviceOnline": {
     "One": "Online"
@@ -2704,5 +2710,6 @@
   "DeviceTokenNameRequired": {"One": "Enter a token name."},
   "DeviceTokenScopesRequired": {"One": "Select at least one scope."},
   "DeviceTokenScopeUnknown": {"One": "Unknown scope."},
-  "DeviceTokenExpiryPast": {"One": "The expiry must be in the future."}
+  "DeviceTokenExpiryPast": {"One": "The expiry must be in the future."},
+  "DeviceTokenScopeUnknownRaw": {"One": "Unknown scope: {scope}"}
 }

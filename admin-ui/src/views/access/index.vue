@@ -13,7 +13,7 @@
         {{ T('FailedToLoad') }}
         <el-button text @click="loadPolicy">{{ T('Refresh') }}</el-button>
       </div>
-      <el-form v-else label-position="top" @submit.prevent="savePolicy">
+      <el-form v-else label-position="top" :disabled="policyState.saving" @submit.prevent="savePolicy">
         <div class="policy-grid">
           <el-form-item :label="T('UnassignedMode')">
             <el-select v-model="policyForm.unassigned" class="mode-select" :placeholder="T('AccessPolicyUnset')">
@@ -45,7 +45,7 @@
         />
         <div class="policy-footer">
           <el-button type="primary" native-type="submit" :loading="policyState.saving">{{ T('Save') }}</el-button>
-          <el-tag v-if="policyState.outcome" :type="policyOutcomeTagType(policyState.outcome)">
+          <el-tag v-if="policyState.outcome && !policyDirty" :type="policyOutcomeTagType(policyState.outcome)">
             {{ T(policyOutcomeKey(policyState.outcome)) }}
           </el-tag>
         </div>
@@ -135,7 +135,7 @@
 
     <!-- Pre-activation report -->
     <page-section :title="T('AccessReport')" :subtitle="T('AccessReportHelp')">
-      <div v-if="reportState.loading" role="status">{{ T('TableLoading') }}</div>
+      <div v-if="reportState.loading && !reportState.data" role="status">{{ T('TableLoading') }}</div>
       <div v-else-if="reportState.error" role="alert" class="inline-error inline-error--block">
         <strong>{{ reportState.hbbsUnavailable ? T('AccessReportUnavailable') : T('AccessReportFailed') }}</strong>
         <el-button text @click="getReport">{{ T('Refresh') }}</el-button>
@@ -160,7 +160,7 @@
             <div class="report-count__label">{{ T(row.key) }}</div>
           </div>
         </div>
-        <div class="report-unverified">
+        <div class="report-unverified" v-loading="reportState.loading" :aria-busy="reportState.loading">
           <div class="section-toolbar">
             <strong>{{ T('AccessUnverifiedList') }}</strong>
             <span class="field-hint">{{ T('RecordCount', { count: reportState.data.unverified?.total || 0 }) }}</span>
@@ -202,14 +202,18 @@
         width="480"
         @confirm="submitRule"
     >
+      <div v-if="directoryError.groups" role="alert" class="inline-error">
+        {{ T('Group') }}: {{ T('FailedToLoad') }}
+        <el-button text :disabled="ruleDialog.submitting" @click="loadGroups">{{ T('Refresh') }}</el-button>
+      </div>
       <el-form label-position="top" :disabled="ruleDialog.submitting" @submit.prevent="submitRule">
         <el-form-item :label="T('FromGroup')" required>
-          <el-select v-model="ruleDialog.from_group_id" filterable>
+          <el-select v-model="ruleDialog.from_group_id" filterable :disabled="directoryError.groups">
             <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id"/>
           </el-select>
         </el-form-item>
         <el-form-item :label="T('ToGroup')" required>
-          <el-select v-model="ruleDialog.to_group_id" filterable>
+          <el-select v-model="ruleDialog.to_group_id" filterable :disabled="directoryError.groups">
             <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id"/>
           </el-select>
         </el-form-item>
@@ -225,9 +229,17 @@
         width="480"
         @confirm="submitGrant"
     >
+      <div v-if="directoryError.deviceGroups" role="alert" class="inline-error">
+        {{ T('DeviceGroup') }}: {{ T('FailedToLoad') }}
+        <el-button text :disabled="grantDialog.submitting" @click="loadDeviceGroups">{{ T('Refresh') }}</el-button>
+      </div>
+      <div v-if="grantDialog.grantee_type === 'group' && directoryError.groups" role="alert" class="inline-error">
+        {{ T('Group') }}: {{ T('FailedToLoad') }}
+        <el-button text :disabled="grantDialog.submitting" @click="loadGroups">{{ T('Refresh') }}</el-button>
+      </div>
       <el-form label-position="top" :disabled="grantDialog.submitting" @submit.prevent="submitGrant">
         <el-form-item :label="T('DeviceGroup')" required>
-          <el-select v-model="grantDialog.device_group_id" filterable>
+          <el-select v-model="grantDialog.device_group_id" filterable :disabled="directoryError.deviceGroups">
             <el-option v-for="group in deviceGroups" :key="group.id" :label="group.name" :value="group.id"/>
           </el-select>
         </el-form-item>
@@ -242,7 +254,8 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="T('Grantee')" required>
-          <el-select v-model="grantDialog.grantee_id" filterable>
+          <el-select v-model="grantDialog.grantee_id" filterable
+                     :disabled="grantDialog.grantee_type === 'group' && directoryError.groups">
             <el-option
                 v-for="item in granteeOptions"
                 :key="item.id"
@@ -289,6 +302,7 @@ import {
   granteeLabelKey,
   mustLoginLabelKey,
   normalizeReportPage,
+  policyHasChanges,
   policyOutcomeKey,
   policyOutcomeTagType,
   policyPayload,
@@ -327,8 +341,14 @@ const policyState = reactive({
   data: null, loading: false, error: false, saving: false, outcome: '',
 })
 const policyForm = reactive({ unassigned: '', require_deployment: false })
+// The values the last server read returned. The save outcome describes that
+// baseline and is hidden as soon as the form differs from it.
+const policyBaseline = ref(null)
+const policyDirty = computed(() => policyHasChanges(policyForm, policyBaseline.value))
 
 const loadPolicy = async () => {
+  // A refresh must not overwrite the form while a save/readback is in flight.
+  if (policyState.saving) return
   policyState.loading = true
   policyState.error = false
   policyState.outcome = ''
@@ -337,6 +357,7 @@ const loadPolicy = async () => {
     policyState.data = res.data
     policyForm.unassigned = res.data.unassigned || ''
     policyForm.require_deployment = !!res.data.require_deployment
+    policyBaseline.value = { ...policyForm }
   } else {
     policyState.error = true
   }
@@ -356,6 +377,9 @@ const savePolicy = async () => {
     const res = await updatePolicy(payload).catch(() => false)
     if (!res) {
       policyState.outcome = POLICY_OUTCOME.ERROR
+      // The outcome describes the attempted values, so keep it visible until
+      // the operator edits the form again.
+      policyBaseline.value = { ...policyForm }
       return
     }
     // A POST success alone does not prove the stored value: re-read it and
@@ -367,6 +391,9 @@ const savePolicy = async () => {
       policyForm.require_deployment = !!view.require_deployment
     }
     policyState.outcome = policySaveOutcome(view, payload.unassigned, payload.require_deployment)
+    // The outcome describes the re-read view when it arrived, otherwise the
+    // attempted values; a later edit hides it.
+    policyBaseline.value = { ...policyForm }
     // The saved mode is an input of the report's would-be mode.
     if (policyState.outcome === POLICY_OUTCOME.SAVED) getReport()
   } finally {

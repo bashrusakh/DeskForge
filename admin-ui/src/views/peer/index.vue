@@ -57,6 +57,7 @@
         <template v-if="snapshotLabel">
           {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
           <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+          <span v-if="snapshotAgeLabel">· {{ snapshotAgeLabel }}</span>
         </template>
         <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
@@ -164,28 +165,28 @@
       <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-width="120px">
         <p class="dialog-hint">{{ T('DeviceIdentityReadOnly') }}</p>
         <el-form-item label="ID" prop="id">
-          <el-input :model-value="formData.id || '—'" disabled/>
+          <el-input :model-value="formData.id || '—'" readonly/>
         </el-form-item>
         <el-form-item :label="T('Uuid')" prop="uuid">
-          <el-input :model-value="formData.uuid || '—'" disabled/>
+          <el-input :model-value="formData.uuid || '—'" readonly/>
         </el-form-item>
         <el-form-item :label="T('DeviceRegistrationState')">
-          <el-input :model-value="matchStateLabel(formData.match_state)" disabled/>
+          <el-input :model-value="matchStateLabel(formData.match_state)" readonly/>
         </el-form-item>
         <el-form-item :label="T('DeviceGuid')">
-          <el-input :model-value="formData.guid || '—'" disabled/>
+          <el-input :model-value="formData.guid || '—'" readonly/>
         </el-form-item>
         <el-form-item v-if="formData.quarantine_reason" :label="T('DeviceQuarantineReason')">
-          <el-input :model-value="formData.quarantine_reason" disabled/>
+          <el-input :model-value="formData.quarantine_reason" readonly/>
         </el-form-item>
         <el-form-item :label="T('DeviceHbbsSeen')">
-          <el-input :model-value="hbbsSeenLabel(formData) || '—'" disabled/>
+          <el-input :model-value="hbbsSeenLabel(formData) || '—'" readonly/>
         </el-form-item>
         <el-form-item :label="T('DeviceHttpActivity')">
-          <el-input :model-value="lastSeenAbsolute(formData) || '—'" disabled/>
+          <el-input :model-value="lastSeenAbsolute(formData) || '—'" readonly/>
         </el-form-item>
         <el-form-item :label="T('DeviceInventoryUpdated')">
-          <el-input :model-value="inventoryLabel(formData) || '—'" disabled/>
+          <el-input :model-value="inventoryLabel(formData) || '—'" readonly/>
         </el-form-item>
         <el-form-item :label="T('Username')" prop="username">
           <el-input v-model="formData.username"></el-input>
@@ -224,7 +225,7 @@
     >
       <el-form class="dialog-form" :disabled="assignSubmitting" label-width="140px" @submit.prevent="submitAssign">
         <el-form-item label="ID">
-          <el-input :model-value="assignRow?.id || '#' + (assignRow?.row_id ?? '')" disabled/>
+          <el-input :model-value="assignRow?.id || '#' + (assignRow?.row_id ?? '')" readonly/>
         </el-form-item>
         <el-form-item :label="T('PeerAssignState')">
           <el-tag :type="peerAssignmentStateTagType(assignRow?.assignment_state)">
@@ -260,6 +261,7 @@
         :title="T('PeerImportResultTitle')"
         width="800"
         :show-confirm="false"
+        :cancel-text="T('Close')"
     >
       <p>
         {{ T('PeerImportResultSummary', {
@@ -435,7 +437,7 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel } = usePeerSnapshot(listQuery, listRes, list)
   const matchStateOptions = computed(() => [0, 1, 2, 3].map(value => ({ value, label: T(peerMatchStateKey(value)) })))
   const matchStateLabel = value => T(peerMatchStateKey(value))
   const matchStateTagType = value => value === 1 ? 'success' : value === 2 ? 'danger' : value === 3 ? 'warning' : 'info'

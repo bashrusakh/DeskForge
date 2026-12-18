@@ -1592,6 +1592,9 @@
   "RecordCount": {
     "One": "Записей: {count}"
   },
+  "RecordCountUnknown": {
+    "One": "Количество недоступно"
+  },
   "ConnectionHistory": {
     "One": "История подключений"
   },
@@ -1720,6 +1723,9 @@
   },
   "DeviceSnapshotAt": {
     "One": "Снимок присутствия (UTC): {time}"
+  },
+  "DeviceSnapshotStale": {
+    "One": "Снимок старше окна присутствия сервера; статус устройств может быть устаревшим."
   },
   "DeviceOnline": {
     "One": "В сети"
@@ -2656,5 +2662,6 @@
   "DeviceTokenNameRequired": {"One": "Введите имя токена."},
   "DeviceTokenScopesRequired": {"One": "Выберите хотя бы одну область доступа."},
   "DeviceTokenScopeUnknown": {"One": "Неизвестная область доступа."},
-  "DeviceTokenExpiryPast": {"One": "Срок действия должен быть в будущем."}
+  "DeviceTokenExpiryPast": {"One": "Срок действия должен быть в будущем."},
+  "DeviceTokenScopeUnknownRaw": {"One": "Неизвестная область: {scope}"}
 }

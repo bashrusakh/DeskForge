@@ -23,9 +23,11 @@ export function scopesOf (value) {
 }
 
 export function scopeLabelKey (scope) {
-  return scope === 'devices:write'
-    ? 'DeviceTokenScopeDevicesWrite'
-    : 'DeviceTokenScopeDevicesRead'
+  if (scope === 'devices:write') return 'DeviceTokenScopeDevicesWrite'
+  if (scope === 'devices:read') return 'DeviceTokenScopeDevicesRead'
+  // Unknown or future scopes keep their raw value instead of claiming to be
+  // a read scope the token does not actually carry.
+  return 'DeviceTokenScopeUnknownRaw'
 }
 
 // expiryToUnix converts the date picker value to Unix seconds; empty means 0

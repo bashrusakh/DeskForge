@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import * as peerPresence from '../src/utils/peerPresence.mjs'
 import { createLatestListLoader } from '../src/utils/serverSort.mjs'
 
-const { peerInstant, peerMatchStateKey, peerPresenceValue } = peerPresence
+const { peerInstant, peerMatchStateKey, peerPresenceValue, peerSnapshotAge, peerSnapshotStale } = peerPresence
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 
 test('presence is the API classification; a missing value is unknown, never offline', () => {
@@ -19,18 +19,14 @@ test('presence is the API classification; a missing value is unknown, never offl
   assert.doesNotMatch(state, /peerPresence\(row\.last_online_time/)
 })
 
-test('no client-side presence window or timer can keep a row online past the snapshot', () => {
-  // The server owns the freshness window: the UI has no stale-snapshot
-  // computation left to gate or override the row presence.
-  assert.equal('peerSnapshotStale' in peerPresence, false)
-  assert.equal('validPeerSnapshot' in peerPresence, false)
+test('the snapshot-age cue is informational and never gates a row presence', () => {
+  // The composable has no presence timer of its own: the display clock is the
+  // shared reactive-now composable and it cannot feed the presence function.
   const state = src('composables/usePeerSnapshot.js')
-  for (const pattern of [
-    /setInterval/, /clearInterval/, /performance\.now/,
-    /presence_window_seconds/, /snapshotStale/, /elapsed/,
-  ]) {
-    assert.doesNotMatch(state, pattern)
-  }
+  assert.doesNotMatch(state, /setInterval|clearInterval|performance\.now/)
+  assert.match(state, /const presence = row => peerPresenceValue\(row\?\.presence\)/)
+  assert.match(state, /windowSeconds\.value = data\.presence_window_seconds/)
+  assert.match(state, /peerSnapshotStale\(snapshot\.value, windowSeconds\.value, Math\.floor\(now\.value \/ 1000\)\)/)
   // Presence is a function of the server field alone: no snapshot age,
   // request time or activity timestamp can be passed in to flip it.
   assert.equal(peerPresenceValue.length, 1)
@@ -38,6 +34,20 @@ test('no client-side presence window or timer can keep a row online past the sna
   assert.equal(peerPresenceValue(row.presence), 'offline')
   const onlineRow = { ...row, presence: 'online' }
   assert.equal(peerPresenceValue(onlineRow.presence), 'online')
+})
+
+test('snapshot age and staleness come from the server snapshot and window', () => {
+  assert.equal(peerSnapshotAge(0, 1000), null)
+  assert.equal(peerSnapshotAge(1000, NaN), null)
+  assert.equal(peerSnapshotAge(1000, 1029), 29)
+  // A client clock behind the server snapshot is an age of zero, not negative.
+  assert.equal(peerSnapshotAge(1000, 990), 0)
+  assert.equal(peerSnapshotStale(1000, 30, 1029), false)
+  assert.equal(peerSnapshotStale(1000, 30, 1030), true)
+  // Missing values stay unknown instead of claiming staleness.
+  assert.equal(peerSnapshotStale(0, 30, 1030), false)
+  assert.equal(peerSnapshotStale(1000, 0, 1030), false)
+  assert.equal(peerSnapshotStale(1000, undefined, 1030), false)
 })
 
 test('the snapshot time is informational and never gates presence', () => {
@@ -49,7 +59,12 @@ test('the snapshot time is informational and never gates presence', () => {
     const text = src(path)
     assert.match(text, /DeviceSnapshotAt/)
     assert.match(text, /DashboardPresenceSnapshotUnavailable/)
-    assert.doesNotMatch(text, /DeviceSnapshotStale|snapshotStale/)
+    // The stale cue sits with the snapshot metadata...
+    assert.match(text, /v-if="snapshotStale"[^>]*>\{\{ T\('DeviceSnapshotStale'\) \}\}/)
+    // ...and the status cell still renders only the server presence.
+    const statusStart = text.indexOf('#status=')
+    const statusSlot = text.slice(statusStart, text.indexOf('</template>', statusStart))
+    assert.doesNotMatch(statusSlot, /snapshotStale|snapshotAge/)
   }
 })
 
@@ -105,10 +120,32 @@ test('the All Devices editor cannot create or rewrite registered identity', () =
   const admin = src('views/peer/index.vue')
   assert.doesNotMatch(admin, /@click="toAdd"/)
   assert.doesNotMatch(admin, /const toAdd =/)
-  assert.match(admin, /<el-input :model-value="formData\.id \|\| '—'" disabled\/>/)
-  assert.match(admin, /<el-input :model-value="formData\.uuid \|\| '—'" disabled\/>/)
+  // Read-only identity stays focusable and copyable: readonly, not disabled.
+  assert.match(admin, /<el-input :model-value="formData\.id \|\| '—'" readonly\/>/)
+  assert.match(admin, /<el-input :model-value="formData\.uuid \|\| '—'" readonly\/>/)
+  assert.doesNotMatch(admin, /<el-input :model-value="[^"]*" disabled\/>/)
   const form = src('views/peer/peerForm.mjs')
   for (const field of ['match_state', 'guid', 'quarantine_reason', 'last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'presence']) {
     assert.ok(form.includes(field + ':'), field)
   }
+})
+
+test('selection counts stay in the toolbar instead of the action labels', () => {
+  for (const [path, labels] of [
+    ['views/peer/index.vue', ['BatchAddToAB', 'DeleteSelected']],
+    ['views/my/peer/index.vue', ['BatchAddToAB', 'RevokeSelectedSessions']],
+  ]) {
+    const text = src(path)
+    assert.match(text, /<actions-toolbar :selected="multipleSelection">/)
+    for (const label of labels) {
+      assert.doesNotMatch(text, new RegExp(`T\\('${label}'\\)[^<]*selected\\.length`), label)
+    }
+  }
+})
+
+test('the import result dialog offers one explicit Close action', () => {
+  const admin = src('views/peer/index.vue')
+  const dialog = admin.slice(admin.indexOf('v-model="importResultVisible"'), admin.indexOf('</app-dialog>', admin.indexOf('v-model="importResultVisible"')))
+  assert.match(dialog, /:show-confirm="false"/)
+  assert.match(dialog, /:cancel-text="T\('Close'\)"/)
 })

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   POLICY_OUTCOME,
   UNASSIGNED_MODES,
@@ -8,6 +9,7 @@ import {
   granteeLabelKey,
   mustLoginLabelKey,
   normalizeReportPage,
+  policyHasChanges,
   policyOutcomeKey,
   policyPayload,
   policySaveOutcome,
@@ -15,6 +17,8 @@ import {
   reportMode,
   unassignedModeLabelKey,
 } from '../src/views/access/accessAdmin.mjs'
+
+const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 
 test('policy payload accepts only the three server modes and always sends the deployment flag', () => {
   assert.deepEqual(UNASSIGNED_MODES, ['any', 'logged_in', 'admin_only'])
@@ -84,4 +88,42 @@ test('report paging is clamped to the server bounds', () => {
   assert.deepEqual(normalizeReportPage(0, 0), { page: 1, page_size: 20 })
   assert.deepEqual(normalizeReportPage(2, 500), { page: 2, page_size: 100 })
   assert.deepEqual(normalizeReportPage('3', '10'), { page: 3, page_size: 10 })
+})
+
+test('a save outcome is hidden once the form differs from the last read baseline', () => {
+  const baseline = { unassigned: 'any', require_deployment: false }
+  assert.equal(policyHasChanges({ unassigned: 'any', require_deployment: false }, baseline), false)
+  assert.equal(policyHasChanges({ unassigned: 'logged_in', require_deployment: false }, baseline), true)
+  assert.equal(policyHasChanges({ unassigned: 'any', require_deployment: true }, baseline), true)
+  assert.equal(policyHasChanges({ unassigned: 'any' }, baseline), false)
+  assert.equal(policyHasChanges({}, baseline), true)
+  // Without a baseline nothing can be called changed.
+  assert.equal(policyHasChanges({ unassigned: 'admin_only' }, null), false)
+})
+
+test('the policy form is locked while saving and its outcome follows the baseline', () => {
+  const view = src('views/access/index.vue')
+  assert.match(view, /:disabled="policyState\.saving"/)
+  assert.match(view, /v-if="policyState\.outcome && !policyDirty"/)
+  assert.match(view, /policyHasChanges\(policyForm, policyBaseline\.value\)/)
+  assert.match(view, /policyBaseline\.value = \{ \.\.\.policyForm \}/)
+  // A refresh cannot overwrite the form during the save/readback either.
+  assert.match(view, /if \(policyState\.saving\) return/)
+})
+
+test('a report page change keeps the last report mounted with scoped loading', () => {
+  const view = src('views/access/index.vue')
+  assert.match(view, /v-if="reportState\.loading && !reportState\.data"/)
+  assert.match(view, /class="report-unverified" v-loading="reportState\.loading"/)
+})
+
+test('directory failures are reported inside the create dialogs with retry', () => {
+  const view = src('views/access/index.vue')
+  const dialogs = view.slice(view.indexOf('<!-- Rule create -->'))
+  assert.match(dialogs, /directoryError\.groups/)
+  assert.match(dialogs, /@click="loadGroups"/)
+  assert.match(dialogs, /:disabled="directoryError\.groups"/)
+  assert.match(dialogs, /directoryError\.deviceGroups/)
+  assert.match(dialogs, /@click="loadDeviceGroups"/)
+  assert.match(dialogs, /:disabled="directoryError\.deviceGroups"/)
 })

@@ -7,7 +7,7 @@
       </template>
     </page-header>
 
-    <page-section :title="T('DeviceTokens')" :subtitle="T('RecordCount', { count: listRes.total })">
+    <page-section :subtitle="listRes.error ? T('RecordCountUnknown') : T('RecordCount', { count: listRes.total })">
       <data-table
           :data="listRes.list"
           :loading="listRes.loading"
@@ -19,7 +19,7 @@
         <template #scopes="{ row }">
           <span class="scope-tags">
             <el-tag v-for="scope in scopesOf(row.scopes)" :key="scope" size="small" effect="plain">
-              {{ T(scopeLabelKey(scope)) }}
+              {{ T(scopeLabelKey(scope), { scope }) }}
             </el-tag>
             <span v-if="!scopesOf(row.scopes).length">—</span>
           </span>
@@ -37,14 +37,9 @@
           <span v-else>{{ T('DeviceTokenNever') }}</span>
         </template>
         <template #actions="{ row }">
-          <el-button
-              type="danger"
-              link
-              :disabled="row.revoked_at > 0"
-              @click="revokeRow(row)"
-          >
-            {{ T('DeviceTokenRevoke') }}
-          </el-button>
+          <row-actions :actions="[
+            { id: 'revoke', label: T('DeviceTokenRevoke'), danger: true, run: () => revokeRow(row), visible: !(row.revoked_at > 0) }
+          ]"/>
         </template>
       </data-table>
       <div class="list-page">
@@ -89,13 +84,16 @@
       </el-form>
     </app-dialog>
 
-    <!-- One-time secret: closing clears it and it cannot be reopened. -->
+    <!-- One-time secret: closing clears it and it cannot be reopened. Escape
+         and the header X are disabled so only the explicit Close button ends it. -->
     <app-dialog
         v-model="secretDialog.visible"
         :title="T('DeviceTokenSecretTitle')"
         :show-confirm="false"
         :cancel-text="T('Close')"
         :close-on-click-modal="false"
+        :close-on-press-escape="false"
+        :show-close="false"
         width="560"
         @close="clearSecret"
     >
@@ -116,6 +114,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
+import RowActions from '@/components/ui/RowActions.vue'
 import CopyableText from '@/components/ui/CopyableText.vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
 import { formatTime } from '@/utils/time'
