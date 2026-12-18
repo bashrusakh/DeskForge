@@ -1,4 +1,4 @@
-// Run with: node --test tests/*.test.mjs
+// Run with: bun test --isolate tests/*.test.mjs
 // Issue #96 regression guard: a failing admin-ui HTTP request must never print
 // the raw axios error.
 //

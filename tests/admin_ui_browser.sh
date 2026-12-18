@@ -5,12 +5,12 @@
 set -euo pipefail
 
 test -f admin-ui/dist/index.html || {
-  echo "admin-ui/dist/index.html missing; run (cd admin-ui && bun install --frozen-lockfile && npm run build) first" >&2
+  echo "admin-ui/dist/index.html missing; run (cd admin-ui && bun install --frozen-lockfile && bun run build) first" >&2
   exit 1
 }
 
 test -f api/resources/swagger/index.html || {
-  echo "Swagger UI assets missing; run (cd api/swagger-ui && bun install --frozen-lockfile --ignore-scripts && npm run build)" >&2
+  echo "Swagger UI assets missing; run (cd api/swagger-ui && bun install --frozen-lockfile --ignore-scripts && bun run build)" >&2
   exit 1
 }
 

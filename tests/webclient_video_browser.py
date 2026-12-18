@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -45,7 +46,7 @@ def serve(root):
         url = f"http://127.0.0.1:{port}/webclient/ui/"
         env = dict(os.environ, VITE_DEV_API_TARGET=f"http://127.0.0.1:{assets.server_port}")
         process = subprocess.Popen(
-            ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
+            [shutil.which("bun") or "bun", "--bun", "vite", "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
             cwd=root / "web-client-ui", env=env, start_new_session=True,
         )
         try:

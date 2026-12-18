@@ -58,18 +58,6 @@
     },
     {
       "matchManagers": [
-        "github-actions"
-      ],
-      "matchDepTypes": [
-        "uses-with"
-      ],
-      "matchDepNames": [
-        "node"
-      ],
-      "groupName": "Node.js toolchain"
-    },
-    {
-      "matchManagers": [
         "bun-version"
       ],
       "groupName": "Bun toolchain"
@@ -79,11 +67,9 @@
         "docker"
       ],
       "matchPackageNames": [
-        "node"
+        "oven/bun"
       ],
-      "groupName": "Node.js toolchain",
-      "versioning": "node",
-      "versionCompatibility": "^(?<version>[^-]+)(?<compatibility>-.*)?$"
+      "groupName": "Bun toolchain"
     },
     {
       "matchManagers": [
@@ -108,16 +94,6 @@
         "ghcr.io/bashrusakh/deskforge"
       ],
       "enabled": false
-    },
-    {
-      "matchDatasources": [
-        "node-version"
-      ],
-      "matchPackageNames": [
-        "node"
-      ],
-      "versioning": "node",
-      "groupName": "Node.js toolchain"
     },
     {
       "description": "Automerge stable library patch releases after CI and a three-day release age",
@@ -166,7 +142,7 @@
       ],
       "matchPackageNames": [
         "/^(?:(?:docker\\.io|index\\.docker\\.io)\\/)?(?:library\\/)?[a-z0-9][a-z0-9._-]*$/",
-        "!/(^|\\/)(golang|node|rust)$/"
+        "!/(^|\\/)(golang|bun|rust)$/"
       ],
       "matchUpdateTypes": [
         "patch"

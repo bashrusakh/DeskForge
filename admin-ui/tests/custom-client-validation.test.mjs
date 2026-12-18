@@ -1,4 +1,4 @@
-// Run with: node --test tests/custom-client-validation.test.mjs
+// Run with: bun test --isolate tests/custom-client-validation.test.mjs
 // Exercise the SFC's actual logic with Vue reactivity, not a validator copy.
 //
 // Design: the server is the single source of truth for field FORMAT validity.

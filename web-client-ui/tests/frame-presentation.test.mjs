@@ -1,21 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
-// Use the same TypeScript sources as Vite, resolving only its two imports.
-const coreUrl = new URL('../../api/resources/web/js/src/frame-sink.ts', import.meta.url).href
-const rootUrl = new URL('../../api/resources/web/js/src/web-root.ts', import.meta.url).href
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@core/frame-sink') return nextResolve(coreUrl, context)
-    if (specifier === './web-root' && context.parentURL === coreUrl) return nextResolve(rootUrl, context)
-    return nextResolve(specifier, context)
-  },
-})
+// Bun resolves @core through web-client-ui/tsconfig.json, exactly as Vite does.
 const { SessionFrameSink } = await import('../src/session/frame-bus.ts')
-hooks.deregister()
 
 const frame = (width, height) => ({
   format: { width, height, cropWidth: width, cropHeight: height, cropLeft: 0, cropTop: 0, displayWidth: width, displayHeight: height },
@@ -114,11 +103,11 @@ test('YUV worker echoes the actual coalesced generation and preserves legacy rep
     fetch: () => new Promise(() => {}),
     setTimeout: fn => timers.push(fn),
     console: { log() {}, warn() {} },
+    // Mock only WASM conversion, preserving the actual worker's coalescing
+    // and message-handling code.
+    __stub: input => new Uint8Array(input.format.displayWidth * input.format.displayHeight * 4),
   }
-  runInNewContext(code, context)
-  // Mock only WASM conversion, preserving the actual worker's coalescing
-  // and message-handling code.
-  context.I420ToARGB = input => new Uint8Array(input.format.displayWidth * input.format.displayHeight * 4)
+  runInNewContext(code + '\nI420ToARGB = __stub;', context)
   receive({ data: { ...frame(4, 2), presentationGeneration: 1 } })
   receive({ data: { ...frame(2, 2), presentationGeneration: 2 } })
   timers.shift()()

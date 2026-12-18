@@ -36,7 +36,7 @@ fi
 (
     cd swagger-ui
     bun install --frozen-lockfile --ignore-scripts
-    npm run build
+    bun run build
 )
 
 # Compile the Go code and output it to the release directory

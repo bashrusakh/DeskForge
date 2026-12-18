@@ -8,7 +8,9 @@ result to the browser core source directory.
 
 Fails non-zero when Buf or the plugin is missing or generation fails.
 Run after installing
-dependencies in this directory (`bun install --frozen-lockfile`):
+dependencies in this directory (`bun install --frozen-lockfile --ignore-scripts`;
+the shared package's only install script validates the Buf binary that
+optional dependencies already provide):
 
     python3 ts_proto.py
 """
@@ -22,34 +24,34 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROTOS_DIR = SCRIPT_DIR / "protos"
 BIN_DIR = SCRIPT_DIR / "node_modules" / ".bin"
+BUF = SCRIPT_DIR / "node_modules" / "@bufbuild" / "buf" / "bin" / "buf"
+PLUGIN = SCRIPT_DIR / "node_modules" / "ts-proto" / "protoc-gen-ts_proto"
 STAGING_DIR = SCRIPT_DIR / ".proto-gen-out"
 GENERATED = ["message.ts", "rendezvous.ts"]
 TARGET_DIR = SCRIPT_DIR / "src"
 
 
-def exe_name(name):
-    return f"{name}.cmd" if os.name == "nt" else name
-
-
 def main():
-    buf = BIN_DIR / exe_name("buf")
-    plugin = BIN_DIR / exe_name("protoc-gen-ts_proto")
-    if not buf.exists():
-        sys.exit(f"error: buf not found at {buf}; run bun install --frozen-lockfile in {SCRIPT_DIR}")
-    if not plugin.exists():
-        sys.exit(f"error: ts-proto plugin not found at {plugin}; run bun install --frozen-lockfile in {SCRIPT_DIR}")
+    if not BUF.exists():
+        sys.exit(f"error: buf not found at {BUF}; run bun install --frozen-lockfile in {SCRIPT_DIR}")
+    if not PLUGIN.exists():
+        sys.exit(f"error: ts-proto plugin not found at {PLUGIN}; run bun install --frozen-lockfile in {SCRIPT_DIR}")
     for name in GENERATED:
         if not (PROTOS_DIR / f"{name[:-3]}.proto").exists():
             sys.exit(f"error: vendored proto missing for {name}")
     if not TARGET_DIR.is_dir():
         sys.exit(f"error: target directory missing: {TARGET_DIR}")
 
+    bun = shutil.which("bun")
+    if not bun:
+        sys.exit("error: bun not found on PATH; install Bun from https://bun.sh")
+
     if STAGING_DIR.exists():
         shutil.rmtree(STAGING_DIR)
     env = dict(os.environ)
     env["PATH"] = str(BIN_DIR) + os.pathsep + env.get("PATH", "")
     try:
-        subprocess.run([str(buf), "generate"], cwd=PROTOS_DIR, env=env, check=True)
+        subprocess.run([bun, str(BUF), "generate"], cwd=PROTOS_DIR, env=env, check=True)
     except (OSError, subprocess.CalledProcessError) as e:
         shutil.rmtree(STAGING_DIR, ignore_errors=True)
         sys.exit(f"error: buf generate failed: {e}")

@@ -3,7 +3,9 @@ import { acceptsDisplayFrame } from '../api/resources/web/js/src/display-protoco
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
+
+// Bun executes TypeScript directly; the vm worker source still needs plain JS.
+const stripTypeScriptTypes = source => new Bun.Transpiler({ loader: 'ts' }).transformSync(source);
 
 const modUrl = new URL('../api/resources/web/js/src/webcodecs.js', import.meta.url);
 const mod = await import(modUrl.href);
