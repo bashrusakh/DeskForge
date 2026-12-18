@@ -490,6 +490,147 @@
           <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Terminal')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_terminal" /></el-form-item></el-col>
         </el-row>
 
+        <el-divider content-position="left">{{ T('BuilderGroupInterface') }}</el-divider>
+        <el-row :gutter="20">
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-form-item :label="T('BuilderHidePoweredBy')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_powered_by" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-form-item :label="T('BuilderHideHelpCards')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_help_cards" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-form-item :label="T('BuilderHideUsernameOnCard')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_username_on_card" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-form-item>
+              <template #label>
+                <el-tooltip :content="T('BuilderMainWindowAlwaysOnTopHint')" placement="top">
+                  <span>{{ T('BuilderMainWindowAlwaysOnTop') }}</span>
+                </el-tooltip>
+              </template>
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.main_window_always_on_top" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-divider content-position="left">{{ T('BuilderGroupSettingsAccess') }}</el-divider>
+        <el-row :gutter="20">
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item :label="T('BuilderHideAccountPasswordLogin')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_account_password_login" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item :label="T('BuilderHideGeneralSettings')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_general_settings" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item :label="T('BuilderHideSecuritySettings')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_security_settings" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item :label="T('BuilderHideNetworkSettings')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_network_settings" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item :label="T('BuilderHideServerSettings')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_server_settings" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item :label="T('BuilderHideProxySettings')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_proxy_settings" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item :label="T('BuilderHideRemotePrinterSettings')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_remote_printer_settings" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item :label="T('BuilderHideWebsocketSettings')">
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_websocket_settings" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item>
+              <template #label>
+                <el-tooltip :content="T('BuilderHideStopServiceHint')" placement="top">
+                  <span>{{ T('BuilderHideStopService') }}</span>
+                </el-tooltip>
+              </template>
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_stop_service" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-divider content-position="left">{{ T('BuilderGroupSessionData') }}</el-divider>
+        <el-row :gutter="20">
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item>
+              <template #label>
+                <el-tooltip :content="T('BuilderOneWayClipboardRedirectionHint')" placement="top">
+                  <span>{{ T('BuilderOneWayClipboardRedirection') }}</span>
+                </el-tooltip>
+              </template>
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.one_way_clipboard_redirection" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item>
+              <template #label>
+                <el-tooltip :content="T('BuilderOneWayFileTransferHint')" placement="top">
+                  <span>{{ T('BuilderOneWayFileTransfer') }}</span>
+                </el-tooltip>
+              </template>
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.one_way_file_transfer" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-divider content-position="left">{{ T('BuilderGroupAccessControl') }}</el-divider>
+        <el-row :gutter="20">
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item>
+              <template #label>
+                <el-tooltip :content="T('BuilderAllowLogonScreenPasswordHint')" placement="top">
+                  <span>{{ T('BuilderAllowLogonScreenPassword') }}</span>
+                </el-tooltip>
+              </template>
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.allow_logon_screen_password" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item>
+              <template #label>
+                <el-tooltip :content="T('BuilderDisableChangeIdHint')" placement="top">
+                  <span>{{ T('BuilderDisableChangeId') }}</span>
+                </el-tooltip>
+              </template>
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.disable_change_id" />
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="8">
+            <el-form-item>
+              <template #label>
+                <el-tooltip :content="T('BuilderDisableChangePermanentPasswordHint')" placement="top">
+                  <span>{{ T('BuilderDisableChangePermanentPassword') }}</span>
+                </el-tooltip>
+              </template>
+              <el-switch :active-value="true" :inactive-value="false" v-model="form.disable_change_permanent_password" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
         <el-divider content-position="left">{{ T('Branding') }}</el-divider>
         <p class="branding-mechanics-note">{{ T('BrandingImagesMechanicsNote') }}</p>
         <el-alert
@@ -815,6 +956,24 @@ export default defineComponent({
       app_icon_url: '',
       app_logo_url: '',
       privacy_screen_url: '',
+      hide_powered_by: false,
+      hide_help_cards: false,
+      hide_username_on_card: false,
+      main_window_always_on_top: false,
+      hide_account_password_login: false,
+      hide_general_settings: false,
+      hide_security_settings: false,
+      hide_network_settings: false,
+      hide_server_settings: false,
+      hide_proxy_settings: false,
+      hide_remote_printer_settings: false,
+      hide_websocket_settings: false,
+      hide_stop_service: false,
+      one_way_clipboard_redirection: false,
+      one_way_file_transfer: false,
+      allow_logon_screen_password: false,
+      disable_change_id: false,
+      disable_change_permanent_password: false,
     }
     const form = reactive({ ...FORM_DEFAULTS })
     const explicitPresetFields = ref(new Set())
@@ -1545,7 +1704,7 @@ export default defineComponent({
     // Used by loadPresetIntoForm + saveCurrentAsPreset + submitBuild — extending one
     // without the other reintroduces the "saved but not restored" bug.
     // platform/version/app_name are stored on the preset record itself, not in custom_json.
-    const PRESET_FIELDS = ['server_ip','key','api_server','relay_server','company_name','download_url','website_url','privacy_policy_url','direction','pass_approve_mode','permanent_password','deny_lan','enable_direct_ip','auto_close','hide_cm','theme','remove_wallpaper','remove_new_version_notif','permissions_type','enable_keyboard','enable_clipboard','enable_file_transfer','enable_audio','enable_tcp','enable_remote_restart','enable_recording','enable_blocking_input','enable_remote_modi','enable_printer','enable_camera','enable_terminal','cycle_monitor','x_offline','android_app_id','app_icon_url','app_logo_url','privacy_screen_url']
+    const PRESET_FIELDS = ['server_ip','key','api_server','relay_server','company_name','download_url','website_url','privacy_policy_url','direction','pass_approve_mode','permanent_password','deny_lan','enable_direct_ip','auto_close','hide_cm','theme','remove_wallpaper','remove_new_version_notif','permissions_type','enable_keyboard','enable_clipboard','enable_file_transfer','enable_audio','enable_tcp','enable_remote_restart','enable_recording','enable_blocking_input','enable_remote_modi','enable_printer','enable_camera','enable_terminal','cycle_monitor','x_offline','android_app_id','app_icon_url','app_logo_url','privacy_screen_url','hide_powered_by','hide_help_cards','hide_username_on_card','main_window_always_on_top','hide_account_password_login','hide_general_settings','hide_security_settings','hide_network_settings','hide_server_settings','hide_proxy_settings','hide_remote_printer_settings','hide_websocket_settings','hide_stop_service','one_way_clipboard_redirection','one_way_file_transfer','allow_logon_screen_password','disable_change_id','disable_change_permanent_password']
 
     const captureDraft = () => builderDraftSnapshot(form, submittedFieldNames(), selectedPresetId.value, presetPasswordClearIntent.value)
     const draftBaseline = ref(captureDraft())
