@@ -1978,6 +1978,60 @@
   "BuilderNewBuildHelp": {
     "One": "配置构建参数，并可保存或加载预设。"
   },
+  "BuilderTabClient": {
+    "One": "客户端"
+  },
+  "BuilderSectionTarget": {
+    "One": "构建目标"
+  },
+  "BuilderSectionLinks": {
+    "One": "客户端链接"
+  },
+  "BuilderSectionEndpoints": {
+    "One": "服务器地址"
+  },
+  "BuilderSectionApproval": {
+    "One": "连接确认"
+  },
+  "BuilderSectionConnectionPolicy": {
+    "One": "连接行为"
+  },
+  "BuilderSectionTransferDirection": {
+    "One": "单向传输"
+  },
+  "BuilderTransferDirectionHint": {
+    "One": "单向限制在启用相应传输权限时生效。"
+  },
+  "BuilderSectionAccessRestrictions": {
+    "One": "客户端访问限制"
+  },
+  "BuilderSectionAppearance": {
+    "One": "外观"
+  },
+  "BuilderSectionMainWindow": {
+    "One": "主窗口"
+  },
+  "BuilderSectionAdvanced": {
+    "One": "高级"
+  },
+  "BuilderSectionImages": {
+    "One": "图片"
+  },
+  "BuilderSettingsAccessHint": {
+    "One": "隐藏客户端设置内的页面。连接管理器的可见性在“安全”中配置。"
+  },
+  "BuilderUnsavedChanges": {
+    "One": "未保存的更改"
+  },
+  "BuilderNoPreset": {
+    "One": "未选择预设"
+  },
+  "BuilderBuildActions": {
+    "One": "构建操作"
+  },
+  "BuilderPlatformUnavailableShort": {
+    "One": "该平台不可用于生产构建"
+  },
   "BuilderSelectPreset": {
     "One": "选择预设"
   },
