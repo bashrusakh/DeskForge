@@ -605,6 +605,8 @@ definitions:
     properties:
       error:
         type: boolean
+      message:
+        type: string
       versions:
         items:
           $ref: '#/definitions/admin.versionOption'

@@ -73,12 +73,14 @@ export function classify(paths, forceFull = false) {
     if (path === "renovate.json") { enable("validate_config"); continue; }
     if (isMetadata(path)) continue;
     if (path.startsWith(".github/")) { full(); enable("validate_config"); continue; }
-    // Toolchain updates exercise all source suites and both native images.
+    // Bun only affects JavaScript dependency installation and native image builders.
+    if (path === ".bun-version") { enable("ui", "amd64", "arm64"); continue; }
+    // Go, Node.js and Rust toolchain updates exercise all source suites and native images.
     if (["go.mod", "go.work", ".node-version", "rust-toolchain.toml"].includes(path)) {
       full(); continue;
     }
-    // Shared npm dependencies can select architecture-specific native build tools.
-    if (/^api\/resources\/web\/js\/(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|\.npmrc|\.yarnrc(?:\.yml)?)$/.test(path)) {
+    // Shared browser-core dependencies can select architecture-specific native build tools.
+    if (/^api\/resources\/web\/js\/(?:package\.json|bun\.lock|\.npmrc|bunfig\.toml)$/.test(path)) {
       enable("go", "ui", "amd64", "arm64"); continue;
     }
     // A Go test file is not part of the production Go binary or runtime resources.
@@ -100,7 +102,7 @@ export function classify(paths, forceFull = false) {
     if (path.startsWith("admin-ui/tests/")) { enable("ui"); continue; }
     if (path.startsWith("admin-ui/src/")) { enable("ui", "amd64"); continue; }
     if (path.startsWith("admin-ui/")) {
-      // npm dependencies/config can select architecture-specific native build tools.
+      // JavaScript dependency locks/config can select architecture-specific native build tools.
       enable("ui", "amd64", "arm64"); continue;
     }
     if (path.startsWith("web-client-ui/tests/")) { enable("ui"); continue; }

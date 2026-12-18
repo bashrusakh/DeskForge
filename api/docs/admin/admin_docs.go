@@ -8576,6 +8576,9 @@ const docTemplateadmin = `{
                 "error": {
                     "type": "boolean"
                 },
+                "message": {
+                    "type": "string"
+                },
                 "versions": {
                     "type": "array",
                     "items": {
