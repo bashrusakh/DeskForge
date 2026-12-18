@@ -57,7 +57,9 @@ Open **Custom Client**, then:
 2. Enter the application name, ID server, relay server, API URL and server public key.
    Use addresses that your clients can actually reach, not container-local addresses.
 3. Set branding, connection options and permissions as needed. Save a preset if
-   you want to reuse the configuration.
+   you want to reuse the configuration. For a QuickSupport-style support client,
+   set **Connection Direction** to **Incoming Only (QuickSupport)** under
+   **Security**.
 4. Start the build. Follow its status in the build list.
 5. When complete, download the ZIP from the admin panel. Test the client on a clean
    target machine before distributing it.
