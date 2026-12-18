@@ -11,10 +11,13 @@ Vue 3.5 · Vite 6 · Element Plus 2.8 · Pinia · Vue Router · Axios · Sass
 ## Development
 
 ```bash
-npm install
-npm run dev     # local dev server
+bun install --frozen-lockfile
+npm run dev     # local dev server (Node.js)
 npm run build   # production build → dist/, served by the Go API at /admin/
 ```
+
+Bun installs dependencies using the repository-pinned version in `.bun-version`.
+`npm run` is retained to execute the scripts with the pinned Node.js runtime.
 
 The dev server proxies API calls and both Swagger URL prefixes to the Go backend;
 see `vite.config.js` for the proxy target.
@@ -27,10 +30,10 @@ To run the Chromium smoke tests from the repository root, build both the admin
 UI and the shared Swagger distribution:
 
 ```bash
-npm --prefix admin-ui ci
-npm --prefix admin-ui run build
-npm --prefix api/swagger-ui ci
-npm --prefix api/swagger-ui run build
+(cd admin-ui && bun install --frozen-lockfile)
+(cd admin-ui && npm run build)
+(cd api/swagger-ui && bun install --frozen-lockfile --ignore-scripts)
+(cd api/swagger-ui && npm run build)
 bash tests/admin_ui_browser.sh
 ```
 
