@@ -33,9 +33,9 @@ TARGET_DIR = SCRIPT_DIR / "src"
 
 def main():
     if not BUF.exists():
-        sys.exit(f"error: buf not found at {BUF}; run bun install --frozen-lockfile in {SCRIPT_DIR}")
+        sys.exit(f"error: buf not found at {BUF}; run bun install --frozen-lockfile --ignore-scripts in {SCRIPT_DIR}")
     if not PLUGIN.exists():
-        sys.exit(f"error: ts-proto plugin not found at {PLUGIN}; run bun install --frozen-lockfile in {SCRIPT_DIR}")
+        sys.exit(f"error: ts-proto plugin not found at {PLUGIN}; run bun install --frozen-lockfile --ignore-scripts in {SCRIPT_DIR}")
     for name in GENERATED:
         if not (PROTOS_DIR / f"{name[:-3]}.proto").exists():
             sys.exit(f"error: vendored proto missing for {name}")
