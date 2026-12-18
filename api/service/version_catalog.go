@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
 	"rustdesk-server/api/model"
@@ -24,6 +25,12 @@ const (
 	maxReleasePages      = 10
 	versionCatalogTTL    = 5 * time.Minute
 	githubSourceRefLimit = 128
+	// maxCatalogReleaseConcurrency bounds how many listed releases are
+	// verified concurrently. Each release performs a small fixed number of
+	// provider requests inside the shared 15s catalog budget, so a small window
+	// avoids a long tail of broken releases timing out verified entries without
+	// unbounded fan-out.
+	maxCatalogReleaseConcurrency = 4
 )
 
 var githubRepoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
@@ -359,9 +366,8 @@ func (s *GithubBuildConfigService) getAvailableVersionsWithWorkflowIdentity(ctx 
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		if len(entries) == 0 {
-			return nil, errors.New("configured repository has no valid offline-assets releases")
-		}
+		// fetchReleasesWithConfig guarantees a non-empty verified catalog on
+		// success, so an empty result is never cached as available.
 		s.storeVersions(gcfg.Repo, entries)
 		return entries, nil
 	})
@@ -487,7 +493,7 @@ func (s *GithubBuildConfigService) fetchReleasesWithConfig(ctx context.Context, 
 		path = next
 	}
 
-	entries := make([]AvailableVersion, 0, len(releases))
+	candidates := make([]githubReleaseRecord, 0, len(releases))
 	seen := make(map[string]struct{})
 	for _, release := range releases {
 		if release.Draft || release.TagName == "" || !strings.HasPrefix(release.TagName, assetsReleasePrefix) {
@@ -504,84 +510,217 @@ func (s *GithubBuildConfigService) fetchReleasesWithConfig(ctx context.Context, 
 			return nil, &GithubContractError{Operation: "list releases", Cause: fmt.Errorf("duplicate release for version %q", version)}
 		}
 		seen[version] = struct{}{}
+		candidates = append(candidates, release)
+	}
 
-		releasePath, err := githubRepoPath(gcfg.Repo, fmt.Sprintf("/releases/%d", release.ID))
-		if err != nil {
-			return nil, err
+	outcomes := make([]catalogReleaseOutcome, len(candidates))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(maxCatalogReleaseConcurrency)
+	admittedAll := true
+	for index := range candidates {
+		if err := groupCtx.Err(); err != nil {
+			admittedAll = false
+			break
 		}
-		releaseResp, err := s.ghReq(ctx, gcfg, http.MethodGet, releasePath, nil, http.StatusOK)
-		if err != nil {
-			return nil, fmt.Errorf("resolve assets release %q: %w", version, err)
-		}
-		var releaseDetails struct {
-			ID      int64                      `json:"id"`
-			TagName string                     `json:"tag_name"`
-			Assets  []githubReleaseAssetRecord `json:"assets"`
-		}
-		if err := decodeGithubJSON(releaseResp, "resolve assets release", &releaseDetails); err != nil {
-			releaseResp.Body.Close()
-			return nil, err
-		}
-		releaseResp.Body.Close()
-		if releaseDetails.ID != release.ID || releaseDetails.TagName != release.TagName {
-			return nil, &GithubContractError{Operation: "resolve assets release", Cause: fmt.Errorf("release identity changed for %q", version)}
-		}
-		assets := make([]ReleaseAsset, 0, len(requiredOfflineAssetNames))
-		for _, requiredName := range requiredOfflineAssetNames {
-			var match *githubReleaseAssetRecord
-			for index := range releaseDetails.Assets {
-				asset := &releaseDetails.Assets[index]
-				if asset.Name != requiredName {
-					continue
+		index := index
+		group.Go(func() error {
+			release := candidates[index]
+			entry, err := s.resolveCatalogRelease(groupCtx, gcfg, release, workflowIdentity)
+			if err != nil {
+				if !isSkippableReleaseError(err) {
+					return err
 				}
-				if match != nil {
-					return nil, &GithubContractError{Operation: "resolve assets release", Cause: fmt.Errorf("asset %q is ambiguous", requiredName)}
-				}
-				match = asset
+				outcomes[index].failure = &catalogReleaseFailure{version: strings.TrimPrefix(release.TagName, assetsReleasePrefix), cause: err}
+				return nil
 			}
-			if match == nil {
-				return nil, &GithubContractError{Operation: "resolve assets release", Cause: fmt.Errorf("required asset %q is missing", requiredName)}
-			}
-			assets = append(assets, ReleaseAsset{ID: match.ID, Name: match.Name, Digest: match.Digest})
+			outcomes[index].entry = entry
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		// The errgroup records the initiating failure before it cancels
+		// siblings, so a sibling's post-cancellation transport error is never
+		// reported here. Return no partial catalog.
+		return nil, err
+	}
+	if !admittedAll {
+		// Not every candidate was admitted and no worker initiated a failure:
+		// the parent context was cancelled. errgroup cancels its derived
+		// context when Wait returns, so only the parent context is consulted
+		// here.
+		if err := ctx.Err(); err != nil {
+			return nil, &GithubTransportError{Operation: "resolve releases", Cause: err}
 		}
-		if err := validateReleaseAssets(assets); err != nil {
-			return nil, &GithubContractError{Operation: "resolve assets release", Cause: err}
-		}
+		return nil, &GithubContractError{Operation: "resolve releases", Cause: errors.New("version catalog was interrupted")}
+	}
 
-		sourcePath, err := githubRepoPath(gcfg.Repo, "/git/ref/tags/"+url.PathEscape(version))
-		if err != nil {
-			return nil, err
+	entries := make([]AvailableVersion, 0, len(outcomes))
+	failures := make([]catalogReleaseFailure, 0)
+	for _, outcome := range outcomes {
+		if outcome.failure == nil {
+			entries = append(entries, outcome.entry)
+			continue
 		}
-		resp, err := s.ghReq(ctx, gcfg, http.MethodGet, sourcePath, nil, http.StatusOK)
-		if err != nil {
-			return nil, fmt.Errorf("resolve source tag %q: %w", version, err)
+		// One stale or incomplete release must not hide every other fully
+		// verified version. The release-scoped cause is kept so a totally
+		// failed catalog retains its typed state, and it is rendered through
+		// the safe-diagnostic helper rather than the raw error.
+		failures = append(failures, *outcome.failure)
+		if Logger != nil {
+			Logger.Warn("version catalog: release skipped", "version", outcome.failure.version, "detail", GithubErrorDetail(outcome.failure.cause))
 		}
-		var ref githubRefRecord
-		if err := decodeGithubJSON(resp, "resolve source tag", &ref); err != nil {
-			resp.Body.Close()
-			return nil, err
-		}
-		resp.Body.Close()
-		expectedRef := "refs/tags/" + version
-		if ref.Ref != expectedRef || ref.Object.Type != "commit" || !validGithubSourceSHA(ref.Object.SHA) || len(ref.Object.SHA) > githubSourceRefLimit {
-			return nil, &GithubContractError{Operation: "resolve source tag", Cause: fmt.Errorf("tag %q did not resolve to an immutable source SHA", version)}
-		}
-		entry := AvailableVersion{VersionIdentity: VersionIdentity{
-			Repo:           gcfg.Repo,
-			DisplayVersion: version,
-			BuildRef:       ref.Object.SHA,
-			SourceTag:      version,
-			WorkflowRef:    workflowIdentity.Ref,
-			WorkflowSHA:    workflowIdentity.SHA,
-			AssetsRelease:  AssetsRelease{ID: release.ID, TagName: release.TagName, Name: release.Name, Assets: assets},
-		}}
-		if err := entry.VersionIdentity.validate(); err != nil {
-			return nil, &GithubContractError{Operation: "resolve version identity", Cause: err}
-		}
-		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		// Distinguishes "no usable offline-assets release" from "candidates
+		// existed but none verified" without presenting an empty catalog as
+		// success, and without erasing the per-release typed causes.
+		return nil, &versionCatalogError{failures: failures}
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return compareSemver(entries[i].DisplayVersion, entries[j].DisplayVersion) > 0
 	})
 	return entries, nil
+}
+
+// catalogReleaseOutcome records one candidate's local result slot so a
+// concurrent worker never writes shared state.
+type catalogReleaseOutcome struct {
+	entry   AvailableVersion
+	failure *catalogReleaseFailure
+}
+
+// catalogReleaseFailure records one release-scoped resolution failure for
+// diagnostics. version is the already validated display version and cause is
+// the classified error; neither is ever formatted with the raw provider body.
+type catalogReleaseFailure struct {
+	version string
+	cause   error
+}
+
+// versionCatalogError reports that no verified version could be produced.
+// Without failures the repository had no usable offline-assets release at all;
+// otherwise release candidates existed but every one failed verification. It is
+// deliberately distinct from provider/transport failures, which abort the
+// catalog as their original typed error instead of being collected here.
+type versionCatalogError struct {
+	failures []catalogReleaseFailure
+}
+
+func (e *versionCatalogError) Error() string {
+	if len(e.failures) == 0 {
+		return "configured repository has no usable offline-assets releases"
+	}
+	return fmt.Sprintf("none of %d offline-assets release candidates passed verification", len(e.failures))
+}
+
+// Unwrap preserves each release-scoped cause for typed error inspection.
+func (e *versionCatalogError) Unwrap() []error {
+	causes := make([]error, len(e.failures))
+	for index, failure := range e.failures {
+		causes[index] = failure.cause
+	}
+	return causes
+}
+
+// resolveCatalogRelease verifies one listed offline-assets release against its
+// exact assets and matching source tag. Every returned error is scoped to this
+// release; the caller decides whether it invalidates only the release or the
+// whole catalog.
+func (s *GithubBuildConfigService) resolveCatalogRelease(ctx context.Context, gcfg *model.GithubBuildConfig, release githubReleaseRecord, workflowIdentity WorkflowExecutionIdentity) (AvailableVersion, error) {
+	version := strings.TrimPrefix(release.TagName, assetsReleasePrefix)
+	releasePath, err := githubRepoPath(gcfg.Repo, fmt.Sprintf("/releases/%d", release.ID))
+	if err != nil {
+		return AvailableVersion{}, err
+	}
+	releaseResp, err := s.ghReq(ctx, gcfg, http.MethodGet, releasePath, nil, http.StatusOK)
+	if err != nil {
+		return AvailableVersion{}, fmt.Errorf("resolve assets release %q: %w", version, err)
+	}
+	var releaseDetails struct {
+		ID      int64                      `json:"id"`
+		TagName string                     `json:"tag_name"`
+		Assets  []githubReleaseAssetRecord `json:"assets"`
+	}
+	if err := decodeGithubJSON(releaseResp, "resolve assets release", &releaseDetails); err != nil {
+		releaseResp.Body.Close()
+		return AvailableVersion{}, err
+	}
+	releaseResp.Body.Close()
+	if releaseDetails.ID != release.ID || releaseDetails.TagName != release.TagName {
+		return AvailableVersion{}, &GithubContractError{Operation: "resolve assets release", Cause: fmt.Errorf("release identity changed for %q", version)}
+	}
+	assets := make([]ReleaseAsset, 0, len(requiredOfflineAssetNames))
+	for _, requiredName := range requiredOfflineAssetNames {
+		var match *githubReleaseAssetRecord
+		for index := range releaseDetails.Assets {
+			asset := &releaseDetails.Assets[index]
+			if asset.Name != requiredName {
+				continue
+			}
+			if match != nil {
+				return AvailableVersion{}, &GithubContractError{Operation: "resolve assets release", Cause: fmt.Errorf("asset %q is ambiguous", requiredName)}
+			}
+			match = asset
+		}
+		if match == nil {
+			return AvailableVersion{}, &GithubContractError{Operation: "resolve assets release", Cause: fmt.Errorf("required asset %q is missing", requiredName)}
+		}
+		assets = append(assets, ReleaseAsset{ID: match.ID, Name: match.Name, Digest: match.Digest})
+	}
+	if err := validateReleaseAssets(assets); err != nil {
+		return AvailableVersion{}, &GithubContractError{Operation: "resolve assets release", Cause: err}
+	}
+
+	sourcePath, err := githubRepoPath(gcfg.Repo, "/git/ref/tags/"+url.PathEscape(version))
+	if err != nil {
+		return AvailableVersion{}, err
+	}
+	resp, err := s.ghReq(ctx, gcfg, http.MethodGet, sourcePath, nil, http.StatusOK)
+	if err != nil {
+		return AvailableVersion{}, fmt.Errorf("resolve source tag %q: %w", version, err)
+	}
+	var ref githubRefRecord
+	if err := decodeGithubJSON(resp, "resolve source tag", &ref); err != nil {
+		resp.Body.Close()
+		return AvailableVersion{}, err
+	}
+	resp.Body.Close()
+	expectedRef := "refs/tags/" + version
+	if ref.Ref != expectedRef || ref.Object.Type != "commit" || !validGithubSourceSHA(ref.Object.SHA) || len(ref.Object.SHA) > githubSourceRefLimit {
+		return AvailableVersion{}, &GithubContractError{Operation: "resolve source tag", Cause: fmt.Errorf("tag %q did not resolve to an immutable source SHA", version)}
+	}
+	entry := AvailableVersion{VersionIdentity: VersionIdentity{
+		Repo:           gcfg.Repo,
+		DisplayVersion: version,
+		BuildRef:       ref.Object.SHA,
+		SourceTag:      version,
+		WorkflowRef:    workflowIdentity.Ref,
+		WorkflowSHA:    workflowIdentity.SHA,
+		AssetsRelease:  AssetsRelease{ID: release.ID, TagName: release.TagName, Name: release.Name, Assets: assets},
+	}}
+	if err := entry.VersionIdentity.validate(); err != nil {
+		return AvailableVersion{}, &GithubContractError{Operation: "resolve version identity", Cause: err}
+	}
+	return entry, nil
+}
+
+// isSkippableReleaseError reports whether a per-release resolution failure only
+// invalidates that release. Authentication, authorization, rate-limit, server,
+// and transport failures stay fatal so a partial catalog is never reported as
+// success; a missing provider object or malformed release metadata is scoped to
+// the release being resolved.
+func isSkippableReleaseError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var transportErr *GithubTransportError
+	if errors.As(err, &transportErr) {
+		return false
+	}
+	var apiErr *GithubAPIError
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode == http.StatusNotFound && !apiErr.Retryable
+	}
+	var contractErr *GithubContractError
+	return errors.As(err, &contractErr)
 }

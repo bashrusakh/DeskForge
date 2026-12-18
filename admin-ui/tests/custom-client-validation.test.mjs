@@ -75,10 +75,11 @@ test('Version has a loading-only native prefix without replacing its value or di
 })
 
 test('Version stays loading until its own request settles and preserves explicit selection', async () => {
-  for (const [data, state] of [
-    [{ versions: [{ version: '1.4.8' }] }, 'ready'],
-    [{ versions: [] }, 'empty'],
-    [{ versions: [], error: true, message: 'Provider unavailable' }, 'error'],
+  for (const [data, state, errorMessage] of [
+    [{ versions: [{ version: '1.4.8' }] }, 'ready', ''],
+    [{ versions: [] }, 'empty', ''],
+    [{ versions: [], error: true, message: 'Provider unavailable' }, 'error', 'Provider unavailable'],
+    [{ versions: [], error: true }, 'error', 'VersionListError'],
   ]) {
     const ctx = versionsFixture()
     ctx.form.version = 'saved-version'
@@ -92,8 +93,9 @@ test('Version stays loading until its own request settles and preserves explicit
     assert.equal(ctx.api.versionsReady.value, state === 'ready')
     assert.equal(ctx.form.version, 'saved-version')
     assert.equal(ctx.api.versions.value.length, data.versions.length)
-    // Keep the existing fallback for catalog errors without an API envelope code.
-    assert.equal(ctx.api.versionsError.value, state === 'error' ? 'VersionListError' : '')
+    // The bounded server message is displayed when present; the localized
+    // fallback remains for a catalog error without one.
+    assert.equal(ctx.api.versionsError.value, errorMessage)
   }
 })
 
