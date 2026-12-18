@@ -49,9 +49,10 @@ runs:
           # Stable releases keep the exact Git tag as their version.
           version="$REF_NAME"
         else
-          # Nearest reachable tag, commit distance and abbreviated commit.
-          # --long keeps even a tagged commit distinct from the stable tag.
-          version="$(git describe --tags --long --always)"
+          # Nearest reachable release tag, commit distance and abbreviated commit.
+          # --match ignores non-release tags; --long keeps even a tagged commit
+          # distinct from the stable tag.
+          version="$(git describe --tags --long --always --match 'v[0-9]*.[0-9]*.[0-9]*')"
         fi
         test -n "$version"
         printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"

@@ -328,7 +328,7 @@ test('published Docker images derive the application version and beta identity f
   // git description (nearest tag, commit distance, abbreviated commit).
   assert.ok(action.includes('id: version'));
   assert.ok(action.includes('version="$REF_NAME"'));
-  assert.ok(action.includes('git describe --tags --long --always'));
+  assert.ok(action.includes("git describe --tags --long --always --match 'v[0-9]*.[0-9]*.[0-9]*'"));
   // Beta is an explicit channel marker for main and manual beta builds only.
   assert.ok(action.includes("github.event_name == 'push' && github.ref == 'refs/heads/main'"));
   assert.ok(action.includes("github.event.inputs.beta == 'true'"));
