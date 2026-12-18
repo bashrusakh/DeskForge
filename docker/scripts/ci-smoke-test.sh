@@ -4,7 +4,11 @@ set -euo pipefail
 platform=${1:?platform required}
 image=${2:?image required}
 expected_version=${3:-$(cat api/resources/version)}
+expected_commit=${4:-$(git rev-parse --short HEAD)}
+expected_beta=${5:-false}
 test -n "$expected_version"
+test -n "$expected_commit"
+case "$expected_beta" in true|false) ;; *) echo "Unsupported beta marker: $expected_beta" >&2; exit 1 ;; esac
 case "$platform" in amd64|arm64) ;; *) echo "Unsupported platform: $platform" >&2; exit 1 ;; esac
 
 # Compose uses an explicit .env file. Never overwrite or remove a local one.
@@ -75,12 +79,23 @@ if invalid_limit_logs="$(timeout 10s docker exec -w /tmp -e MAX_RELAY_CONNECTION
 fi
 [[ "$invalid_limit_logs" == *"MAX_RELAY_CONNECTIONS must be an integer"* ]]
 
-# The running API must report the release tag (or the source version for non-release builds).
+# The running API must report the version, the short source commit and the
+# explicit beta channel marker baked at build time.
 for container in "$proxy" "$standalone"; do
   test "$(docker exec "$container" cat /app/resources/version)" = "$expected_version"
+  test "$(docker exec "$container" cat /app/resources/commit)" = "$expected_commit"
+  if [ "$expected_beta" = true ]; then
+    test "$(docker exec "$container" cat /app/resources/beta)" = 1
+  elif docker exec "$container" sh -c 'test -e /app/resources/beta'; then
+    echo "$platform: unexpected beta marker in a non-beta image" >&2
+    exit 1
+  fi
 done
 docker exec "$proxy" curl -fsS http://127.0.0.1:21114/api/version |
   jq -e --arg version "$expected_version" '.code == 0 and .data == $version' >/dev/null
+docker exec "$proxy" curl -fsS http://127.0.0.1:21114/api/admin/config/admin |
+  jq -e --arg version "$expected_version" --arg commit "$expected_commit" --argjson beta "$expected_beta" \
+    '.code == 0 and .data.version == $version and .data.commit == $commit and .data.beta == $beta' >/dev/null
 
 # A legacy public-key override is not permission to generate a new identity.
 # Use isolated storage to verify that startup fails before creating either key.

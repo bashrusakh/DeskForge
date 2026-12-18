@@ -12,12 +12,22 @@
     <div ref="scrollArea" class="scroll-sidebar">
       <menus ref="menu" />
     </div>
+    <div class="sidebar-meta">
+      <div class="server-version" :data-state="serverIdentity.state" :class="{ 'is-unknown': !serverIdentity.version }">
+        <span class="server-version__label">{{ T('ServerVersion') }}</span>
+        <span class="server-version__value">{{ versionText }}</span>
+        <span v-if="serverIdentity.commit" class="server-version__commit">{{ serverIdentity.commit }}</span>
+        <span v-if="serverIdentity.beta" class="server-version__beta">{{ T('ServerVersionBeta') }}</span>
+      </div>
+    </div>
   </div>
 </template>
 <script>
   import Menus from '@/layout/components/menu/index.vue'
   import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from 'vue'
   import { useAppStore } from '@/store/app'
+  import { T } from '@/utils/i18n'
+  import { serverVersionText } from '@/utils/serverIdentity.mjs'
 
   export default defineComponent({
     name: 'GAside',
@@ -25,6 +35,8 @@
     setup () {
       const appStore = useAppStore()
       const setting = computed(() => appStore.setting)
+      const serverIdentity = computed(() => setting.value.serverIdentity)
+      const versionText = computed(() => serverVersionText(serverIdentity.value, T))
 
       const menu = ref(null)
       const scrollArea = ref(null)
@@ -38,6 +50,9 @@
 
       return {
         setting,
+        serverIdentity,
+        versionText,
+        T,
         menu,
         scrollArea,
         revealActive,
@@ -101,9 +116,66 @@
     padding-right: 0;
   }
 
-  .brand-copy {
+  .brand-copy,
+  .sidebar-meta {
     display: none;
   }
+}
+
+.sidebar-meta {
+  flex: 0 0 auto;
+  padding: 8px 18px 12px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.server-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+}
+
+.server-version__label {
+  flex: 0 0 auto;
+}
+
+.server-version__value {
+  min-width: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.server-version.is-unknown .server-version__value {
+  color: var(--color-muted);
+}
+
+.server-version__commit {
+  min-width: 0;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.server-version__commit::before {
+  content: '·';
+  margin-right: 4px;
+}
+
+.server-version__beta {
+  flex: 0 0 auto;
+  padding: 0 var(--space-1);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 16px;
+  text-transform: uppercase;
 }
 
 .scroll-sidebar {
