@@ -31,8 +31,6 @@ test('dashboard uses a compact quick-connect card without duplicate header conte
   assert.equal(count(dashboard, /T\('AllDevices'\)/g), 1)
   assert.doesNotMatch(dashboard, /overview-grid|overview-card|DashboardAccountActivity|linear-gradient/)
   assert.doesNotMatch(dashboard, /T\('DashboardIdInventory'\)/)
-  assert.match(dashboard, /class="kpi-tile" :title="T\('DashboardIdInventoryHelp'\)"/)
-  assert.match(dashboard, /class="kpi-tile" :title="T\('DashboardApiInventoryHelp'\)"/)
   const style = dashboard.slice(dashboard.indexOf('<style'))
   assert.doesNotMatch(style, /::after|quick-connect-panel/)
   assert.match(rule(style, '.quick-connect-card'), /--el-card-padding:/)
@@ -42,10 +40,12 @@ test('dashboard KPI strip keeps online/total context and snapshot controls', () 
   const dashboard = src('views/index/index.vue')
   assert.equal(count(dashboard, /class="kpi-tile"/g), 6)
   assert.match(dashboard, /<section class="kpi-panel" :aria-label="T\('DashboardOverview'\)" :aria-busy="statsSnapshot\.loading">/)
-  assert.match(dashboard, /\{\{\s*stats\.online_ids \?\? '—'\s*\}\}\s*\/\s*\{\{\s*stats\.registered_ids \?\? '—'\s*\}\}/)
+  assert.doesNotMatch(dashboard, /online_ids|registered_ids|HBBSOnlineIDs|HBBSRegisteredIDs|APIOnlineDevices|APIDevices/)
   assert.match(dashboard, /\{\{\s*stats\.online_peers \?\? '—'\s*\}\}\s*\/\s*\{\{\s*stats\.total_peers \?\? '—'\s*\}\}/)
+  assert.match(dashboard, /\{\{\s*stats\.offline_peers \?\? '—'\s*\}\}\s*\/\s*\{\{\s*stats\.unknown_peers \?\? '—'\s*\}\}/)
+  assert.match(dashboard, /presenceSnapshotAt \? T\('DashboardPresenceSnapshotAt', \{ time: presenceSnapshotAt \}\) : T\('DashboardPresenceSnapshotUnavailable'\)/)
   for (const key of [
-    'HBBSOnlineIDs', 'HBBSRegisteredIDs', 'APIOnlineDevices', 'APIDevices',
+    'DeviceOnline', 'DashboardTotalDevices', 'DeviceOffline', 'DashboardUnknown',
     'TotalUsers', 'TotalGroups', 'RecentLogins', 'TotalLogins',
   ]) {
     assert.match(dashboard, new RegExp(`T\\('${key}'\\)`), key)
