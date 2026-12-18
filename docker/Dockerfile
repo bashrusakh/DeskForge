@@ -345,9 +345,14 @@ VOLUME /app/data
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD /usr/bin/healthcheck.sh
 
-# Override the packaged application version only when a release supplies it.
+# Bake the application version and channel identity resolved from git metadata
+# by the build workflow. Local source builds pass neither and keep the
+# checked-in api/resources/version with no beta marker.
 ARG VERSION
-RUN if [ -n "$VERSION" ]; then printf '%s' "$VERSION" > /app/resources/version; fi
+ARG BETA
+RUN set -eu; \
+    if [ -n "${VERSION:-}" ]; then printf '%s' "$VERSION" > /app/resources/version; fi; \
+    if [ "${BETA:-}" = "true" ]; then printf '1' > /app/resources/beta; fi
 
 # Entry point
 ENTRYPOINT ["/init"]

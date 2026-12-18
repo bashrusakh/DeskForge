@@ -320,21 +320,35 @@ test('native PR and release builds share the same action and smoke contract', ()
   assert.ok(action.indexOf('Test exact native image') < action.indexOf('Save populated Go Docker caches'));
 });
 
-test('stable Docker publication supplies the Git tag as the application version', () => {
+test('published Docker images derive the application version and beta identity from git', () => {
   const action = readFileSync(new URL('../actions/native-image/action.yml', import.meta.url), 'utf8');
   const docker = readFileSync(new URL('../../docker/Dockerfile', import.meta.url), 'utf8');
   const smoke = readFileSync(new URL('../../docker/scripts/ci-smoke-test.sh', import.meta.url), 'utf8');
-  const version = "${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}";
-  assert.ok(action.includes('VERSION=' + version));
-  assert.ok(action.includes('EXPECTED_VERSION: ' + version));
-  assert.ok(action.includes('ci-smoke-test.sh "$PLATFORM" "$IMAGE" "$EXPECTED_VERSION"'));
+  // Stable tag pushes keep the exact tag; every other build uses a truthful
+  // git description (nearest tag, commit distance, abbreviated commit).
+  assert.ok(action.includes('id: version'));
+  assert.ok(action.includes('version="$REF_NAME"'));
+  assert.ok(action.includes('git describe --tags --long --always'));
+  // Beta is an explicit channel marker for main and manual beta builds only.
+  assert.ok(action.includes("github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+  assert.ok(action.includes("github.event.inputs.beta == 'true'"));
+  assert.ok(action.includes('VERSION=${{ steps.version.outputs.version }}'));
+  assert.ok(action.includes('BETA=${{ steps.version.outputs.beta }}'));
+  assert.ok(action.includes('EXPECTED_VERSION: ${{ steps.version.outputs.version }}'));
+  assert.ok(action.includes('EXPECTED_BETA: ${{ steps.version.outputs.beta }}'));
+  assert.ok(action.includes('ci-smoke-test.sh "$PLATFORM" "$IMAGE" "$EXPECTED_VERSION" "$EXPECTED_BETA"'));
   assert.ok(docker.includes('ARG VERSION\n'));
-  assert.ok(docker.includes('if [ -n "$VERSION" ]'));
+  assert.ok(docker.includes('ARG BETA\n'));
+  assert.ok(docker.includes('if [ -n "${VERSION:-}" ]'));
   assert.ok(docker.includes("printf '%s' \"$VERSION\" > /app/resources/version"));
+  assert.ok(docker.includes("printf '1' > /app/resources/beta"));
   assert.ok(docker.indexOf('ARG VERSION\n') > docker.indexOf('COPY api/resources /app/resources'));
   assert.ok(smoke.includes('expected_version=${3:-$(cat api/resources/version)}'));
+  assert.ok(smoke.includes('expected_beta=${4:-false}'));
   assert.ok(smoke.includes('/api/version'));
+  assert.ok(smoke.includes('/api/admin/config/admin'));
   assert.ok(smoke.includes('.code == 0 and .data == $version'));
+  assert.ok(smoke.includes('.data.version == $version and .data.beta == $beta'));
 });
 
 test('native action uses an explicit sccache input, not workflow-only vars', () => {
