@@ -123,7 +123,7 @@ func (co *Config) ServerAddresses(c *gin.Context) {
 // AdminConfig returns public admin branding, with optional authenticated greeting data.
 // @Tags ADMIN
 // @Summary Get public admin configuration
-// @Description Public pre-authentication route returning the admin title, the application version and beta marker, and, when a valid api-token is supplied, the personalized greeting. version is the same value /api/version reports; beta is true only for beta-channel images.
+// @Description Public pre-authentication route returning the admin title, the application version, commit and beta marker, and, when a valid api-token is supplied, the personalized greeting. version is the same value /api/version reports; commit is the short source commit; beta is true only for beta-channel images.
 // @Produce  json
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
@@ -132,6 +132,7 @@ func (co *Config) AdminConfig(c *gin.Context) {
 
 	app := service.AllService.AppService
 	version := app.GetAppVersion()
+	commit := app.GetAppCommit()
 	beta := app.IsBeta()
 
 	u := &model.User{}
@@ -147,6 +148,7 @@ func (co *Config) AdminConfig(c *gin.Context) {
 		response.Success(c, &gin.H{
 			"title":   global.Config.Admin.Title,
 			"version": version,
+			"commit":  commit,
 			"beta":    beta,
 		})
 		return
@@ -169,6 +171,7 @@ func (co *Config) AdminConfig(c *gin.Context) {
 		"title":   global.Config.Admin.Title,
 		"hello":   hello,
 		"version": version,
+		"commit":  commit,
 		"beta":    beta,
 	})
 }

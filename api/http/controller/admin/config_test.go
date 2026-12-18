@@ -205,10 +205,10 @@ func TestAppConfigReportsSwaggerFlag(t *testing.T) {
 }
 
 // The public admin config response is the admin panel's single source for the
-// server version and beta marker; /api/version remains the native-client
-// endpoint. Both values come from the resources directory. A valid api-token
-// adds the personalized greeting but keeps the same version and beta values.
-func TestAdminConfigReportsVersionAndBeta(t *testing.T) {
+// server version, commit and beta marker; /api/version remains the native-client
+// endpoint. All three values come from the resources directory. A valid
+// api-token adds the personalized greeting but keeps the same identity values.
+func TestAdminConfigReportsVersionCommitAndBeta(t *testing.T) {
 	previousConfig := global.Config
 	previousServices := service.AllService
 	previousDB := service.DB
@@ -219,7 +219,10 @@ func TestAdminConfigReportsVersionAndBeta(t *testing.T) {
 	})
 
 	resources := t.TempDir()
-	if err := os.WriteFile(filepath.Join(resources, "version"), []byte("v2.3.4-7-gabcdef0\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(resources, "version"), []byte("v2.3.4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(resources, "commit"), []byte("abcdef0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(resources, "beta"), []byte("1"), 0o644); err != nil {
@@ -234,6 +237,7 @@ func TestAdminConfigReportsVersionAndBeta(t *testing.T) {
 		Title   string  `json:"title"`
 		Hello   *string `json:"hello"`
 		Version string  `json:"version"`
+		Commit  string  `json:"commit"`
 		Beta    bool    `json:"beta"`
 	}
 	gin.SetMode(gin.TestMode)
@@ -262,8 +266,11 @@ func TestAdminConfigReportsVersionAndBeta(t *testing.T) {
 	if anonymous.Title != "DeskForge Test" {
 		t.Fatalf("data.title = %q, want DeskForge Test", anonymous.Title)
 	}
-	if anonymous.Version != "v2.3.4-7-gabcdef0" {
-		t.Fatalf("data.version = %q, want v2.3.4-7-gabcdef0", anonymous.Version)
+	if anonymous.Version != "v2.3.4" {
+		t.Fatalf("data.version = %q, want v2.3.4", anonymous.Version)
+	}
+	if anonymous.Commit != "abcdef0" {
+		t.Fatalf("data.commit = %q, want abcdef0", anonymous.Commit)
 	}
 	if !anonymous.Beta {
 		t.Fatal("data.beta = false, want true for a beta marker")
@@ -301,7 +308,8 @@ func TestAdminConfigReportsVersionAndBeta(t *testing.T) {
 	if authenticated.Hello == nil || *authenticated.Hello != "Hello greeter" {
 		t.Fatalf("data.hello = %#v, want the personalized greeting", authenticated.Hello)
 	}
-	if authenticated.Title != anonymous.Title || authenticated.Version != anonymous.Version || authenticated.Beta != anonymous.Beta {
-		t.Fatalf("authenticated data = %+v, want title/version/beta unchanged from %+v", authenticated, anonymous)
+	if authenticated.Title != anonymous.Title || authenticated.Version != anonymous.Version ||
+		authenticated.Commit != anonymous.Commit || authenticated.Beta != anonymous.Beta {
+		t.Fatalf("authenticated data = %+v, want title/version/commit/beta unchanged from %+v", authenticated, anonymous)
 	}
 }

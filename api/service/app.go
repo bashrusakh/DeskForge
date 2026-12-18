@@ -17,14 +17,15 @@ type AppService struct {
 // (gin.resources-path in api/conf/config.yaml) and the historical relative read.
 const defaultResourcesPath = "resources"
 
-// version is populated lazily on the first successful read of the version
-// resource. versionMu guards both the cached value and the read attempt so
+// version and commit are populated lazily on the first successful read of
+// their resource. versionMu guards both cached values and the read attempts so
 // concurrent callers don't race, and so a transient read failure on first call
 // (e.g. the /resources volume not mounted yet inside a container) doesn't
-// permanently freeze the value at "" - subsequent calls will re-try the read.
+// permanently freeze a value at "" - subsequent calls will re-try the read.
 // The previous sync.Once-based variant short-circuited every retry into a no-op.
 var (
 	version   = ""
+	commit    = ""
 	startTime = ""
 	versionMu sync.Mutex
 )
@@ -61,6 +62,23 @@ func (a *AppService) GetAppVersion() string {
 	}
 	version = v
 	return version
+}
+
+// GetAppCommit returns the short source commit baked into release images, with
+// the same resource-path, trimming and retry semantics as GetAppVersion. Local
+// source builds have no commit resource and report "".
+func (a *AppService) GetAppCommit() string {
+	versionMu.Lock()
+	defer versionMu.Unlock()
+	if commit != "" {
+		return commit
+	}
+	v, ok := readAppResource("commit")
+	if !ok {
+		return ""
+	}
+	commit = v
+	return commit
 }
 
 // IsBeta reports whether this image was built for the beta channel. The marker

@@ -33,6 +33,7 @@ func resetVersionCache() {
 	versionMu.Lock()
 	defer versionMu.Unlock()
 	version = ""
+	commit = ""
 }
 
 func TestGetAppVersionUsesResourcesPathAndTrims(t *testing.T) {
@@ -102,6 +103,22 @@ func TestGetAppVersionConcurrentCallersShareTheCachedValue(t *testing.T) {
 		if got != "v9.9.9" {
 			t.Errorf("concurrent GetAppVersion() = %q, want v9.9.9", got)
 		}
+	}
+}
+
+func TestGetAppCommitUsesResourcesPathAndTrims(t *testing.T) {
+	useResourcesDir(t, map[string]string{"commit": "  52391d8\n"})
+
+	if got := (&AppService{}).GetAppCommit(); got != "52391d8" {
+		t.Fatalf("GetAppCommit() = %q, want the trimmed resource value", got)
+	}
+}
+
+func TestGetAppCommitMissingResourceStaysEmpty(t *testing.T) {
+	useResourcesDir(t, map[string]string{"version": "v1.0.0"})
+
+	if got := (&AppService{}).GetAppCommit(); got != "" {
+		t.Fatalf("GetAppCommit() = %q, want empty when the commit resource is absent", got)
 	}
 }
 
