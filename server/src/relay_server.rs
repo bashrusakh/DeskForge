@@ -809,6 +809,44 @@ impl RelayActivity {
     }
 }
 
+// Tracks the limiter debits of one forwarded chunk. Limiter::consume debits
+// synchronously and its future carries no reservation identity, so dropping
+// the forward future would otherwise lose the debit with nothing to refund.
+struct LimiterReservation<'a> {
+    debits: [Option<(&'a Limiter, usize)>; 2],
+    reserved: usize,
+}
+
+impl<'a> LimiterReservation<'a> {
+    fn new() -> Self {
+        Self {
+            debits: [None; 2],
+            reserved: 0,
+        }
+    }
+
+    // Record before consuming: the debit happens at call time even if the
+    // returned future is dropped before its first poll.
+    async fn consume(&mut self, limiter: &'a Limiter, bits: usize) {
+        self.debits[self.reserved] = Some((limiter, bits));
+        self.reserved += 1;
+        limiter.consume(bits).await;
+    }
+
+    // Bytes may now be on the wire; never refund past this point.
+    fn commit(&mut self) {
+        self.reserved = 0;
+    }
+}
+
+impl Drop for LimiterReservation<'_> {
+    fn drop(&mut self) {
+        for (limiter, bits) in self.debits[..self.reserved].iter().flatten() {
+            limiter.unconsume(*bits);
+        }
+    }
+}
+
 async fn forward(
     mut source: RelayRead,
     mut destination: RelayWrite,
@@ -833,13 +871,15 @@ async fn forward(
             .store(activity.elapsed_ms(), Ordering::Relaxed);
         activity.in_flight.fetch_add(1, Ordering::Relaxed);
         let nb = bytes.len() * 8;
+        let mut reservation = LimiterReservation::new();
         if activity.restricted.load(Ordering::Relaxed) {
-            blacklist_limiter.consume(nb).await;
+            reservation.consume(blacklist_limiter, nb).await;
         } else {
-            limiter.consume(nb).await;
+            reservation.consume(limiter, nb).await;
         }
-        total_limiter.consume(nb).await;
+        reservation.consume(total_limiter, nb).await;
         activity.total_bits.fetch_add(nb, Ordering::Relaxed);
+        reservation.commit();
         if !bytes.is_empty() {
             destination.send(bytes).await?;
         }
@@ -1822,6 +1862,150 @@ mod tests {
         drop(a);
         drop(b);
         timeout(5000, task).await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn relay_cancel_during_limiter_wait_refunds_debit() {
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        let (client, source) = tokio::io::duplex(1024);
+        let (destination, _receiver) = tokio::io::duplex(1024);
+        let mut client = FramedStream::from(client, addr);
+        // 2048 bit/s: the chunk is debited synchronously, then sleeps for seconds.
+        let limiter = Limiter::new(2048.);
+        let task = tokio::spawn(relay(
+            addr,
+            FramedStream::from(source, addr),
+            Box::new(FramedStream::from(destination, addr)),
+            false,
+            limiter.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        ));
+        let payload = Bytes::from(vec![7; 512]);
+        client.send_bytes(payload.clone()).await.unwrap();
+        let bits = payload.len() * 8;
+        timeout(1000, async {
+            while limiter.total_bytes_consumed() != bits {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        timeout(1000, async {
+            while limiter.total_bytes_consumed() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        // unconsume saturates, so this only proves at least one refund; the
+        // exactly-once case is discriminated in limiter_refund_is_exactly_once.
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(limiter.total_bytes_consumed(), 0);
+    }
+
+    #[tokio::test]
+    async fn relay_cancel_after_send_commit_does_not_refund() {
+        let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        let (client, source) = tokio::io::duplex(1024);
+        let (destination, mut receiver) = tokio::io::duplex(32);
+        let mut client = FramedStream::from(client, addr);
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let task = tokio::spawn(relay(
+            addr,
+            FramedStream::from(source, addr),
+            Box::new(FramedStream::from(destination, addr)),
+            false,
+            limiter.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        ));
+        let payload = Bytes::from(vec![9; 128]);
+        client.send_bytes(payload.clone()).await.unwrap();
+        let mut prefix = [0; 1];
+        timeout(1000, receiver.read_exact(&mut prefix))
+            .await
+            .unwrap()
+            .unwrap();
+        // The chunk was committed before the blocked send: bytes may already be
+        // on the wire, so the debit must never be refunded after cancellation.
+        let bits = payload.len() * 8;
+        assert_eq!(limiter.total_bytes_consumed(), bits);
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(limiter.total_bytes_consumed(), bits);
+    }
+
+    #[tokio::test]
+    async fn limiter_refund_shortens_only_new_waits() {
+        // 4000 units/s with the default 100 ms refill: the first 1600-bit
+        // debit waits about 0.4 s.
+        let limiter = Limiter::new(4000.);
+        let bits = 1600;
+        let start = tokio::time::Instant::now();
+        let waiting = tokio::spawn({
+            let limiter = limiter.clone();
+            async move {
+                limiter.consume(bits).await;
+                start.elapsed()
+            }
+        });
+        while limiter.total_bytes_consumed() != bits {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let with_reservation;
+        {
+            // A cancelled forward refunds its debit through the guard.
+            let mut reservation = LimiterReservation::new();
+            let wait = reservation.consume(&limiter, bits);
+            tokio::pin!(wait);
+            assert!(timeout(20, &mut wait).await.is_err());
+            // A consumer arriving while the debit is still reserved waits for it.
+            with_reservation = limiter.consume_duration(bits);
+            limiter.unconsume(bits);
+        }
+        // One arriving after the refund does not.
+        let after_refund = limiter.consume_duration(bits);
+        limiter.unconsume(bits);
+        assert!(after_refund + Duration::from_millis(150) <= with_reservation);
+        // The refund never shortens an already scheduled sleep.
+        let waited = timeout(1000, waiting).await.unwrap().unwrap();
+        assert!(waited >= Duration::from_millis(150));
+        assert_eq!(limiter.total_bytes_consumed(), bits);
+    }
+
+    #[tokio::test]
+    async fn limiter_refund_is_exactly_once() {
+        // 4000 units/s: capacity is 400 units, so one 400-unit refund fits in
+        // the bucket while a second one would remain visible as surplus.
+        let limiter = Limiter::new(4000.);
+        // Drain the bucket so exactly one refund restores zero credit.
+        limiter.consume_duration(400);
+
+        {
+            let mut reservation = LimiterReservation::new();
+            let wait = reservation.consume(&limiter, 400);
+            tokio::pin!(wait);
+            assert!(timeout(1, &mut wait).await.is_err());
+        }
+        // After exactly one refund a 399-unit debit still has to wait...
+        let waited = limiter.consume_duration(399);
+        limiter.unconsume(399);
+        assert!(waited > Duration::ZERO);
+        assert_eq!(limiter.total_bytes_consumed(), 400);
+
+        // ...while a second refund (which the guard must never make) leaves
+        // surplus credit and makes the same debit free.
+        limiter.unconsume(400);
+        assert_eq!(limiter.consume_duration(399), Duration::ZERO);
+        limiter.unconsume(399);
     }
 
     #[tokio::test]
