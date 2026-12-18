@@ -9,7 +9,7 @@
       <el-form ref="formRef" :model="form" :rules="rules" :validate-on-rule-change="false" label-position="top" v-loading="submitting">
         <div ref="actionBarRef" class="builder-action-bar" role="region" :aria-label="T('BuilderBuildActions')">
           <div class="builder-action-bar__context">
-            <span class="builder-action-bar__preset">{{ selectedPreset?.name || T('BuilderNoPreset') }}</span>
+            <span class="builder-action-bar__preset" :title="selectedPreset?.name || T('BuilderNoPreset')">{{ selectedPreset?.name || T('BuilderNoPreset') }}</span>
             <span v-if="dirty" class="builder-action-bar__dirty">
               <span class="builder-action-bar__dirty-dot" aria-hidden="true"></span>{{ T('BuilderUnsavedChanges') }}
             </span>
@@ -19,6 +19,7 @@
               <span v-if="versionsState === 'loading'" class="version-hint version-hint--loading">{{ T('VersionListLoading') }}</span>
               <span v-else-if="versionsState === 'empty'" class="version-hint version-hint--empty">{{ T('VersionListEmpty') }}</span>
               <span v-else-if="versionsState === 'error'" class="version-hint version-hint--error">{{ versionsError || T('VersionListError') }}</span>
+              <span v-else-if="versionsState === 'ready'" class="version-hint version-hint--ready">{{ T('BuilderVersionsReady') }}</span>
             </span>
             <span v-if="form.platform && !productionPlatformReady" id="custom-client-platform-status" class="version-hint version-hint--error" role="status">
               {{ T('BuilderPlatformUnavailableShort') }}
@@ -82,7 +83,8 @@
                   <template #error="{ error }">
                     <span :id="fieldErrorId('platform')" aria-live="polite">{{ error }}</span>
                   </template>
-                  <div v-if="form.platform && !productionPlatformReady" class="version-hint version-hint--error" role="alert">
+                  <!-- The sticky bar carries the single live platform announcement; this full message is static so it is not announced twice, and it stays readable when the bar's short form is not. -->
+                  <div v-if="form.platform && !productionPlatformReady" class="version-hint version-hint--error">
                     {{ T('ProductionPlatformUnavailable') }}
                   </div>
                 </el-form-item>
@@ -416,16 +418,15 @@
                     <span :id="fieldErrorId('permanent_password')" aria-live="polite">{{ error }}</span>
                   </template>
                 </el-form-item>
-                <el-form-item :for="fieldInputId('direction')">
-                  <template #label>
-                    <span>{{ T('Direction') }}</span>
+                <el-form-item :label="T('Direction')" :for="fieldInputId('direction')">
+                  <div class="builder-control-with-hint">
+                    <el-select v-model="form.direction" :id="fieldInputId('direction')">
+                      <el-option :label="T('IncomingOnly')" value="incoming" />
+                      <el-option :label="T('OutgoingOnly')" value="outgoing" />
+                      <el-option :label="T('Bidirectional')" value="both" />
+                    </el-select>
                     <info-hint :label="T('Direction')">{{ T('DirectionHint') }}</info-hint>
-                  </template>
-                  <el-select v-model="form.direction" :id="fieldInputId('direction')" style="width:100%">
-                    <el-option :label="T('IncomingOnly')" value="incoming" />
-                    <el-option :label="T('OutgoingOnly')" value="outgoing" />
-                    <el-option :label="T('Bidirectional')" value="both" />
-                  </el-select>
+                  </div>
                 </el-form-item>
               </div>
             </form-section>
@@ -693,12 +694,11 @@
                   </span>
                   <el-switch :aria-label="T('RemoveNewVersionNotif')" :active-value="true" :inactive-value="false" v-model="form.remove_new_version_notif" />
                 </div>
-                <el-form-item :for="fieldInputId('android_app_id')">
-                  <template #label>
-                    <span>{{ T('AndroidAppId') }}</span>
+                <el-form-item :label="T('AndroidAppId')" :for="fieldInputId('android_app_id')">
+                  <div class="builder-control-with-hint">
+                    <el-input v-model="form.android_app_id" :id="fieldInputId('android_app_id')" placeholder="com.carriez.flutter_hbb" />
                     <info-hint :label="T('AndroidAppId')">{{ T('BuilderAndroidAppIdHint') }}</info-hint>
-                  </template>
-                  <el-input v-model="form.android_app_id" :id="fieldInputId('android_app_id')" placeholder="com.carriez.flutter_hbb" />
+                  </div>
                 </el-form-item>
               </div>
             </form-section>
@@ -1491,7 +1491,11 @@ export default defineComponent({
     // focus. Covers server data.fields, upload errors and the hide_cm /
     // approve-mode incompatibility, which all route through this helper.
     const focusFirstInvalid = async (fields) => {
-      const firstInvalidField = serverErrorFieldNames.find((field) => fields?.[field])
+      // Follow the canonical visual order (tab order, then position within the
+      // tab) instead of the server field list's arbitrary order, so the first
+      // focused error is the first one the user would see.
+      const firstInvalidField = Object.keys(FIELD_TAB)
+        .find((field) => serverErrorFieldNames.includes(field) && fields?.[field])
       if (!firstInvalidField) return
       const owningTab = FIELD_TAB[firstInvalidField]
       if (owningTab) activeTab.value = owningTab
@@ -2192,8 +2196,10 @@ export default defineComponent({
   overflow: visible;
 }
 
-// Keep field items clear of the sticky header and action bar when scrolled
-// into view (focusFirstInvalid uses scrollToField).
+// Keep field items and every focusable inside the form clear of the sticky
+// header and action bar when scrolled into view (focus, Tab, scrollToField).
+// The bar height is measured live, so a wrapped bar at 400% zoom stays correct.
+.custom-client :deep(.new-build :is(input, select, textarea, button, a[href], [tabindex], [role='combobox'], [role='switch'], [role='tab'])),
 .custom-client :deep(.el-form-item),
 .builder-setting-row {
   scroll-margin-top: calc(var(--app-header-height, 64px) + var(--builder-action-bar-height, 72px) + 16px);
@@ -2272,7 +2278,9 @@ export default defineComponent({
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
-  color: var(--color-warning);
+  // Semantic warning ink, not --color-warning: the raw warning tone fails
+  // WCAG 1.4.3 at this text size on the bar surface in both themes.
+  color: var(--semantic-warning-ink);
   font-size: var(--font-size-secondary);
   white-space: nowrap;
 }
@@ -2282,7 +2290,8 @@ export default defineComponent({
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: currentColor;
+  // Decorative (aria-hidden), so the warning tone may stay.
+  background: var(--color-warning);
 }
 
 .builder-action-bar__status {
@@ -2304,6 +2313,21 @@ export default defineComponent({
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+
+// Label stays on the form item; contextual help sits beside the control so it
+// never becomes part of the control's accessible name (the label element).
+.builder-control-with-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.builder-control-with-hint :deep(.el-input),
+.builder-control-with-hint :deep(.el-select) {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 // Validation text participates in flow so a wrapped (ru) message pushes the
@@ -2368,6 +2392,7 @@ export default defineComponent({
 
   &--loading { color: var(--color-primary); }
   &--empty   { color: var(--color-text); }
+  &--ready   { color: var(--color-muted); }
   &--error   { color: var(--color-danger); }
 }
 

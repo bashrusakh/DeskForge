@@ -2148,6 +2148,9 @@
   "BuilderPlatformUnavailableShort": {
     "One": "Platform unavailable for production builds"
   },
+  "BuilderVersionsReady": {
+    "One": "Versions available"
+  },
   "BuilderSelectPreset": {
     "One": "Select preset"
   },

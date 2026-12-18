@@ -2032,6 +2032,9 @@
   "BuilderPlatformUnavailableShort": {
     "One": "该平台不可用于生产构建"
   },
+  "BuilderVersionsReady": {
+    "One": "版本可用"
+  },
   "BuilderSelectPreset": {
     "One": "选择预设"
   },

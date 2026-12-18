@@ -2063,6 +2063,9 @@
   "BuilderPlatformUnavailableShort": {
     "One": "Платформа недоступна для production-сборок"
   },
+  "BuilderVersionsReady": {
+    "One": "Версии доступны"
+  },
   "BuilderSelectPreset": {
     "One": "Выберите пресет"
   },

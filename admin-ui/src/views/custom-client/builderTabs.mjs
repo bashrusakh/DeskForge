@@ -9,8 +9,10 @@ export const BUILDER_TABS = [
   { name: 'branding', labelKey: 'Branding' },
 ]
 
-// Every FORM_DEFAULTS key belongs to exactly one tab. focusFirstInvalid uses
-// it to reveal the tab holding a field before focusing that field.
+// Every FORM_DEFAULTS key belongs to exactly one tab. The entry order is the
+// canonical visual field order (tab order, then position within the tab), and
+// focusFirstInvalid follows it to reveal the tab holding a field before
+// focusing that field.
 export const FIELD_TAB = {
   // Client
   platform: 'client',
