@@ -45,8 +45,9 @@ Go (`api/go.mod`) and Bun (`.bun-version`) for JavaScript packages. Bun is the J
 package manager and runtime for build and test scripts; Node.js is not required. Bun installs
 dependencies and blocks untrusted lifecycle scripts by default. Add a package to
 `trustedDependencies` only after reviewing its script. GitHub-hosted runners still execute
-JavaScript-based Actions on their bundled Node.js runtime, which is runner infrastructure outside
-project control. Working directories: repository root for Compose, `server/`, `api/`, and `admin-ui/`.
+JavaScript-based Actions on their bundled Node.js runtime, and the pinned Renovate config
+validator runs as a Node-based container; both are external tool infrastructure outside project
+control. Working directories: repository root for Compose, `server/`, `api/`, and `admin-ui/`.
 
 ## Dev Commands
 
