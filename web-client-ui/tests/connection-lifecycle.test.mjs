@@ -267,3 +267,86 @@ test('clipboard operation receives the lifetime of the originating attempt', asy
   await loop
   assert.deepEqual(events, [{ name: 'clipboard', payload: 'old' }])
 })
+
+test('a reconnect starts a fresh keyframe-refresh throttle window', async (t) => {
+  let now = 1_700_000_000_000
+  t.mock.method(Date, 'now', () => now)
+  const { c } = setup()
+  const old = socket()
+  c._ws = old
+  c._requestRefresh()
+  assert.equal(old.sent.length, 1)
+  const fresh = socket()
+  c._start = async () => { c._ws = fresh; c.sessionAttempt = c._attempt }
+  await c.reconnect()
+  c._requestRefresh()
+  assert.equal(fresh.sent.length, 1, 'the first refresh of a new attempt must not inherit the old window')
+})
+
+test('within one attempt the refresh throttle survives duplicates, the 1s window and display switches', async (t) => {
+  let now = 1_700_000_000_000
+  t.mock.method(Date, 'now', () => now)
+  const loaders = []
+  globalThis.window.OGVLoader = { loadClass: (name, cb) => loaders.push(cb) }
+  t.after(() => { delete globalThis.window.OGVLoader })
+  const events = []
+  const c = new Connection({ emit: e => events.push(e), msgbox() {} })
+  const ws = socket()
+  c._ws = ws
+  c._requestRefresh()
+  assert.equal(ws.sent.length, 1)
+  c._requestRefresh()
+  assert.equal(ws.sent.length, 1, 'a duplicate request inside the window stays throttled')
+  now += 999
+  c._requestRefresh()
+  assert.equal(ws.sent.length, 1, 'still inside the 1s window')
+  now += 1
+  c._requestRefresh()
+  assert.equal(ws.sent.length, 2, 'a request at the 1s boundary sends')
+  const display = { display: 1, width: 1920, height: 1080 }
+  assert.equal(c.handleMisc({ switch_display: display }), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(loaders.length, 1)
+  assert.deepEqual(events.filter(e => e.name === 'switch_display'), [{ name: 'switch_display', payload: display }])
+  c._requestRefresh()
+  assert.equal(ws.sent.length, 2, 'a display switch does not reset the within-attempt window')
+})
+
+test('a stale OGV loader callback from an old attempt cannot refresh the new session', async (t) => {
+  const loaders = []
+  globalThis.window.OGVLoader = { loadClass: (name, cb) => loaders.push(cb) }
+  t.after(() => { delete globalThis.window.OGVLoader })
+  const c = new Connection({ emit() {}, msgbox() {} })
+  c._id = 'peer'
+  const sockets = [socket(), socket()]
+  const fresh = sockets[1]
+  let starts = 0
+  // Stub only the transport: start()/reconnect() still own the real attempt
+  // bookkeeping, and the decoder load under test stays explicit below.
+  c._start = async () => {
+    c._ws = sockets[starts++]
+    c.sessionAttempt = c._attempt
+  }
+  await c.start('peer')
+  c.loadVideoDecoder()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(loaders.length, 1)
+  await c.reconnect()
+  c.loadVideoDecoder()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(loaders.length, 2)
+  assert.equal(c._ws, fresh)
+  let staleClosed = 0
+  c._ogvAwaitingKey = true
+  // Attempt A's loader resolves late: its generation is stale, so it must
+  // neither install its decoder nor request a refresh on attempt B.
+  loaders[0](() => Promise.resolve({ init(done) { done() }, close() { staleClosed++ } }))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(staleClosed, 1)
+  assert.equal(c._videoDecoder, undefined)
+  assert.equal(fresh.sent.length, 0)
+  // The current attempt's loader still requests a refresh while awaiting a key.
+  loaders[1](() => Promise.resolve({ init(done) { done() }, close() {} }))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(fresh.sent.length, 1)
+})
