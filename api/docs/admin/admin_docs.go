@@ -996,6 +996,18 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: created_at, close_time",
                         "name": "sort_by",
                         "in": "query"
@@ -1019,7 +1031,7 @@ const docTemplateadmin = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.AuditConnList"
+                                            "$ref": "#/definitions/model.AuditConnHistoryList"
                                         }
                                     }
                                 }
@@ -1164,6 +1176,18 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: created_at",
                         "name": "sort_by",
                         "in": "query"
@@ -1231,7 +1255,7 @@ const docTemplateadmin = `{
         },
         "/admin/config/admin": {
             "get": {
-                "description": "Public pre-authentication route returning the admin title and, when a valid api-token is supplied, the personalized greeting.",
+                "description": "Public pre-authentication route returning the admin title, the application version and beta marker, and, when a valid api-token is supplied, the personalized greeting. version is the same value /api/version reports; beta is true only for beta-channel images.",
                 "produces": [
                     "application/json"
                 ],
@@ -1313,6 +1337,150 @@ const docTemplateadmin = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/config/connection_diagnostics": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Inspect standalone DNS and TLS status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/config/product_settings": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Read product configuration and precedence",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/config/product_settings/apply": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Apply staged product configuration",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/config/product_settings/reset": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Reset a product configuration override",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/config/product_settings/save": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Save a product configuration override",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }
@@ -2411,6 +2579,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Group name filter",
+                        "name": "name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: name",
                         "name": "sort_by",
                         "in": "query"
@@ -3146,6 +3320,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Group name filter",
+                        "name": "name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort field: name",
                         "name": "sort_by",
                         "in": "query"
@@ -3483,6 +3663,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "ID",
                         "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
                         "in": "query"
                     },
                     {
@@ -4570,6 +4762,12 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Last-online time offset filter",
                         "name": "time_ago",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Heartbeat status: online, offline, unknown",
+                        "name": "presence",
                         "in": "query"
                     },
                     {
@@ -5844,6 +6042,12 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
+                        "description": "Heartbeat status: online, offline, unknown",
+                        "name": "presence",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "ID",
                         "name": "id",
                         "in": "query"
@@ -5852,6 +6056,18 @@ const docTemplateadmin = `{
                         "type": "string",
                         "description": "Hostname filter",
                         "name": "hostname",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Alias filter",
+                        "name": "alias",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Device group ID; 0 means ungrouped",
+                        "name": "group_id",
                         "in": "query"
                     },
                     {
@@ -6423,6 +6639,18 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "description": "Number of share records per page",
                         "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
                         "in": "query"
                     },
                     {
@@ -7283,9 +7511,15 @@ const docTemplateadmin = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
+                        "type": "string",
                         "description": "Username filter",
                         "name": "username",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Email filter",
+                        "name": "email",
                         "in": "query"
                     },
                     {
@@ -7409,6 +7643,43 @@ const docTemplateadmin = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/user/status": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Account status update",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.UserStatusForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }
@@ -7839,7 +8110,6 @@ const docTemplateadmin = `{
                     "minLength": 4
                 },
                 "old_password": {
-                    "description": "Required when the current account has a local password.",
                     "type": "string",
                     "minLength": 4
                 }
@@ -7873,7 +8143,6 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "password": {
-                    "description": "Local password; omit for SSO provisioning. Maximum 72 UTF-8 bytes.",
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 4
@@ -8534,6 +8803,17 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "admin.UserStatusForm": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "status": {
+                    "$ref": "#/definitions/model.StatusCode"
+                }
+            }
+        },
         "admin.UserTokenBatchDeleteForm": {
             "type": "object",
             "required": [
@@ -8577,6 +8857,7 @@ const docTemplateadmin = `{
                     "type": "boolean"
                 },
                 "message": {
+                    "description": "Message is a bounded, safe explanation for the error state. Provider\nURLs, refs, credentials and response bodies never enter it.",
                     "type": "string"
                 },
                 "versions": {
@@ -8817,13 +9098,13 @@ const docTemplateadmin = `{
                 }
             }
         },
-        "model.AuditConnList": {
+        "model.AuditConnHistoryList": {
             "type": "object",
             "properties": {
                 "list": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.AuditConn"
+                        "$ref": "#/definitions/model.AuditConnHistoryRow"
                     }
                 },
                 "page": {
@@ -8834,6 +9115,53 @@ const docTemplateadmin = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "model.AuditConnHistoryRow": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "close_time": {
+                    "type": "integer"
+                },
+                "conn_id": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_at_unix": {
+                    "type": "integer"
+                },
+                "from_name": {
+                    "type": "string"
+                },
+                "from_peer": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "ip": {
+                    "type": "string"
+                },
+                "peer_id": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "uuid": {
+                    "type": "string"
                 }
             }
         },
@@ -9369,6 +9697,12 @@ const docTemplateadmin = `{
                     "type": "integer"
                 },
                 "page_size": {
+                    "type": "integer"
+                },
+                "presence_window_seconds": {
+                    "type": "integer"
+                },
+                "snapshot_at": {
                     "type": "integer"
                 },
                 "total": {
