@@ -25,7 +25,7 @@ Stable releases and development builds ship through separate channels, so you ca
 
 | | |
 | :--- | :--- |
-| 🖥️ **Remote access**<br>RustDesk-compatible ID and relay services, plus browser-based remote control. | 🧩 **Custom Client Builder**<br>Branded Windows and Linux clients built through your own GitHub Actions workflows. |
+| 🖥️ **Remote access**<br>RustDesk-compatible ID and relay services, plus browser-based remote control. | 🧩 **Custom Client Builder**<br>Branded Windows and Linux clients, including a QuickSupport-style support module, built through your own GitHub Actions workflows. |
 | 👥 **Central administration**<br>Users, groups, devices, address books, sharing and audit history. | 🛡️ **Account security**<br>TOTP 2FA, SSO, LDAP, encrypted credentials and explicit proxy trust. |
 
 ## 🖥️ Remote access & administration
@@ -52,12 +52,7 @@ Choose your application name, branding, connection endpoints, permissions and re
   <p><sub>DeskForge · Custom Client Builder</sub></p>
 </div>
 
-The same builder can also produce a QuickSupport-style support client — the analog of TeamViewer QuickSupport — with no separate module tool: set **Connection Direction** to **Incoming Only (QuickSupport)**. The resulting branded client (a single `<App>.exe` on Windows; Linux packages on Linux) only accepts incoming support connections, while normal outgoing connections are hidden or disabled. See the [Client Builder guide](github-build/README.md) for the build procedure.
-
-<div align="center">
-  <img src="docs/screenshots/quick-support.png" alt="DeskForge Custom Client Builder — Incoming Only (QuickSupport)" width="900">
-  <p><sub>DeskForge · QuickSupport-style client</sub></p>
-</div>
+The same builder also produces a QuickSupport-style support client (the TeamViewer QuickSupport analog): choose **Connection Direction → Incoming Only (QuickSupport)**.
 
 | Client platform | Availability |
 | :--- | :--- |

@@ -59,10 +59,7 @@ Open **Custom Client**, then:
 3. Set branding, connection options and permissions as needed. Save a preset if
    you want to reuse the configuration. For a QuickSupport-style support client,
    set **Connection Direction** to **Incoming Only (QuickSupport)** under
-   **Security**: it only accepts incoming support connections, with normal
-   outgoing connections hidden or disabled. There is no separate QuickSupport
-   generator — it is this builder direction. Because such a client is meant to
-   be sent to an end user, apply the credential and distribution caution below.
+   **Security**.
 4. Start the build. Follow its status in the build list.
 5. When complete, download the ZIP from the admin panel. Test the client on a clean
    target machine before distributing it.
