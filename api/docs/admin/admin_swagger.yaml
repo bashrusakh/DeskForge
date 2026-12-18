@@ -2333,9 +2333,10 @@ paths:
   /admin/config/admin:
     get:
       description: Public pre-authentication route returning the admin title, the
-        application version and beta marker, and, when a valid api-token is supplied,
-        the personalized greeting. version is the same value /api/version reports;
-        beta is true only for beta-channel images.
+        application version, commit and beta marker, and, when a valid api-token is
+        supplied, the personalized greeting. version is the same value /api/version
+        reports; commit is the short source commit; beta is true only for beta-channel
+        images.
       produces:
       - application/json
       responses:
