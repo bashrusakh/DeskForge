@@ -163,9 +163,9 @@ func (ct *Dashboard) Health(c *gin.Context) {
 	svc := service.AllService.ServerCmdService
 
 	var (
-		wg                                            sync.WaitGroup
+		wg                                             sync.WaitGroup
 		idOnline, relayOnline, usageOK, databaseOnline bool
-		usageRaw, totalBWRaw, singleBWRaw, limitRaw     string
+		usageRaw, totalBWRaw, singleBWRaw, limitRaw    string
 	)
 
 	run := func(port int, command service.ServerCommand, ok *bool, out *string) {

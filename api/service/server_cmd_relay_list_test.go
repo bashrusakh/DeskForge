@@ -31,7 +31,7 @@ func TestRelayListReplayPersistence(t *testing.T) {
 	target := model.ServerCmdTargetRelayServer
 	persist := func(cmd, option string) {
 		t.Helper()
-		if err := svc.persistCmd(target, cmd, option); err != nil {
+		if err := svc.PersistCmd(target, cmd, option); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -98,7 +98,6 @@ func TestRelayListReplayPersistence(t *testing.T) {
 	}
 }
 
-
 // SQLite's NOCASE simulates a case-insensitive cmd column. The relay uses
 // case-sensitive short aliases, so SQL matching must never mix the two lists.
 func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
@@ -131,17 +130,17 @@ func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
 		}
 	}
 	svc := &ServerCmdService{}
-	if err := svc.persistCmd(target, "Br", "all"); err != nil {
+	if err := svc.PersistCmd(target, "Br", "all"); err != nil {
 		t.Fatal(err)
 	}
 	rows := svc.AllCmdStates()
 	if len(rows) != 1 || rows[0].Cmd != "ba" || rows[0].Option != "192.0.2.2" {
 		t.Fatalf("clearing blocklist altered blacklist aliases: %+v", rows)
 	}
-	if err := svc.persistCmd(target, "Ba", "192.0.2.3"); err != nil {
+	if err := svc.PersistCmd(target, "Ba", "192.0.2.3"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.persistCmd(target, "br", "all"); err != nil {
+	if err := svc.PersistCmd(target, "br", "all"); err != nil {
 		t.Fatal(err)
 	}
 	rows = svc.AllCmdStates()
@@ -152,16 +151,16 @@ func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
 
 func TestNormalizeRelayListIP(t *testing.T) {
 	for input, want := range map[string]string{
-		"192.0.2.1": "192.0.2.1",
-		"::ffff:192.0.2.1": "192.0.2.1",
-		"::ffff:127.0.0.1": "127.0.0.1",
-		"::192.0.2.1": "192.0.2.1",
-		"::127.0.0.1": "127.0.0.1",
-		"::1": "::1",
-		"::": "0.0.0.0",
+		"192.0.2.1":             "192.0.2.1",
+		"::ffff:192.0.2.1":      "192.0.2.1",
+		"::ffff:127.0.0.1":      "127.0.0.1",
+		"::192.0.2.1":           "192.0.2.1",
+		"::127.0.0.1":           "127.0.0.1",
+		"::1":                   "::1",
+		"::":                    "0.0.0.0",
 		"2001:0DB8:0:0:0:0:0:1": "2001:db8::1",
-		"fe80::1%eth0": "fe80::1%eth0",
-		"not-an-ip": "not-an-ip",
+		"fe80::1%eth0":          "fe80::1%eth0",
+		"not-an-ip":             "not-an-ip",
 	} {
 		if got := normalizeRelayListIP(input); got != want {
 			t.Errorf("normalizeRelayListIP(%q) = %q, want %q", input, got, want)

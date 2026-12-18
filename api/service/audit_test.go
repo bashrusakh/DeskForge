@@ -9,9 +9,9 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+	"log/slog"
 
 	"rustdesk-server/api/model"
-	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // newAuditTestDB opens an isolated SQLite database for audit tests and wires
@@ -35,7 +35,7 @@ func newAuditTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("migrate audit tables: %v", err)
 	}
 	previousDB, previousLogger := DB, Logger
-	logger := apilogger.Discard()
+	logger := slog.New(slog.DiscardHandler)
 	DB = db
 	Logger = logger
 	t.Cleanup(func() { DB, Logger = previousDB, previousLogger })

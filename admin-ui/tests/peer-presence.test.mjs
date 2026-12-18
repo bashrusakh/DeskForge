@@ -60,7 +60,7 @@ test('the snapshot time is informational and never gates presence', () => {
     assert.match(text, /DeviceSnapshotAt/)
     assert.match(text, /DashboardPresenceSnapshotUnavailable/)
     // The stale cue sits with the snapshot metadata...
-    assert.match(text, /v-if="snapshotStale"[^>]*>\{\{ T\('DeviceSnapshotStale'\) \}\}/)
+    assert.match(text, /v-if="snapshotStale[^"]*"[^>]*>[^<]*\{\{ T\('DeviceSnapshotStale'\) \}\}/)
     // ...and the status cell still renders only the server presence.
     const statusStart = text.indexOf('#status=')
     const statusSlot = text.slice(statusStart, text.indexOf('</template>', statusStart))
@@ -92,15 +92,18 @@ test('device rows keep HBBS, HTTP and inventory times separate', () => {
     assert.match(text, /<peer-presence :status="presence\(row\)"/)
     assert.match(text, /DashboardPresenceSnapshotUnavailable/)
     for (const value of ['online', 'offline', 'unknown']) {
-      assert.match(text, new RegExp(`<el-option value="${value}"`))
+      assert.match(text, new RegExp(`value: '${value}'`))
     }
   }
   const admin = src('views/peer/index.vue')
   for (const slot of ['lastHbbsSeen', 'lastOnlineTime', 'lastSysinfoAt']) {
     assert.ok(admin.includes(`#${slot}="{ row }"`), slot)
   }
+  // Shared defaults live in columnSettings.mjs; device-management columns in
+  // the page. Both are the All Devices column contract.
+  const columnContract = admin + src('views/peer/columnSettings.mjs')
   for (const name of ['last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'match_state', 'guid']) {
-    assert.ok(admin.includes(`name: '${name}'`), name)
+    assert.ok(columnContract.includes(`name: '${name}'`), name)
   }
 })
 
@@ -111,8 +114,8 @@ test('registration states and the unresolved filter are explicit', () => {
   assert.equal(peerMatchStateKey(3), 'PeerMatchStateRegistrationGone')
   assert.equal(peerMatchStateKey(99), 'DashboardUnknown')
   const admin = src('views/peer/index.vue')
-  assert.match(admin, /v-model="listQuery\.match_state"/)
-  assert.match(admin, /:label="T\('DeviceRegistrationState'\)"/)
+  assert.match(admin, /key: 'match_state'/)
+  assert.match(admin, /label: T\('DeviceRegistrationState'\)/)
   assert.match(admin, /row\.quarantine_reason/)
 })
 
@@ -136,7 +139,7 @@ test('selection counts stay in the toolbar instead of the action labels', () => 
     ['views/my/peer/index.vue', ['BatchAddToAB', 'RevokeSelectedSessions']],
   ]) {
     const text = src(path)
-    assert.match(text, /<actions-toolbar :selected="multipleSelection">/)
+    assert.match(text, /<actions-toolbar :selected="multipleSelection"/)
     for (const label of labels) {
       assert.doesNotMatch(text, new RegExp(`T\\('${label}'\\)[^<]*selected\\.length`), label)
     }

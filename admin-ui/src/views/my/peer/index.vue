@@ -15,8 +15,11 @@
         </template>
       </filter-bar>
       <div v-if="!listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotLabel">
+          {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
+          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        </template>
+        <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled }">

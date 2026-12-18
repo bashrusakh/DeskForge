@@ -13,10 +13,10 @@ import (
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"log/slog"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
-	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -48,7 +48,7 @@ func TestPeerAdminRequestsCannotWriteProjectionFields(t *testing.T) {
 	service.DB = db
 	service.AllService = &service.Service{PeerService: &service.PeerService{}}
 	global.Config = config.Config{Lang: "en"}
-	global.Logger = apilogger.Discard()
+	global.Logger = slog.New(slog.DiscardHandler)
 	bundle := i18n.NewBundle(language.English)
 	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }
 	global.ApiInitValidator()

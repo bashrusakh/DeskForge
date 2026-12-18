@@ -15,9 +15,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"log/slog"
 
 	"rustdesk-server/api/global"
-	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -61,6 +61,7 @@ func setupPeerClaimController(t *testing.T) (*gorm.DB, *controllerClaimLookup) {
 	}
 	previousDB, previousServices := service.DB, service.AllService
 	previousLogger := global.Logger
+	logger := slog.New(slog.DiscardHandler)
 	t.Cleanup(func() {
 		service.DB, service.AllService = previousDB, previousServices
 		global.Logger = previousLogger
@@ -68,7 +69,7 @@ func setupPeerClaimController(t *testing.T) (*gorm.DB, *controllerClaimLookup) {
 	lookup := &controllerClaimLookup{registrations: map[string]service.PeerRegistration{}}
 	service.DB = db
 	service.AllService = &service.Service{PeerService: &service.PeerService{ClaimLookup: lookup}}
-	global.Logger = apilogger.Discard()
+	global.Logger = logger
 	return db, lookup
 }
 

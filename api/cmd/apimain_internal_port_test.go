@@ -5,10 +5,10 @@ import (
 	"net"
 	"testing"
 
+	"log/slog"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
-	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // TestInternalCmdListenerUsesEnvPort pins the env-only representation of the
@@ -17,7 +17,7 @@ import (
 func TestInternalCmdListenerUsesEnvPort(t *testing.T) {
 	t.Setenv(config.InternalPortEnv, "23457")
 	previousLogger := global.Logger
-	global.Logger = apilogger.Discard()
+	global.Logger = slog.New(slog.DiscardHandler)
 	t.Cleanup(func() { global.Logger = previousLogger })
 	previousListen := internalCmdListen
 	t.Cleanup(func() { internalCmdListen = previousListen })

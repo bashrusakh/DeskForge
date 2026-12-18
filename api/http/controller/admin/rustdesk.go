@@ -244,10 +244,11 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 		port = global.Config.Admin.RelayServerPort
 	}
 
+	managed := os.Getenv("DESKFORGE_NATIVE_STARTUP") == "1"
+
 	serverCommandMutation.Lock()
 	defer serverCommandMutation.Unlock()
 	svc := service.AllService.ServerCmdService
-	managed := os.Getenv("DESKFORGE_NATIVE_STARTUP") == "1"
 	// Persist before delivery in the bundled deployment. A daemon can exit
 	// immediately after replying; its replacement must see the saved policy.
 	cmd, option, mutation := service.NativeStartupMutation(rc.Target, rc.Cmd, rc.Option)

@@ -12,7 +12,7 @@ import (
 )
 
 // TestDatabaseAutoUpdateDeviceTokenMigration runs the real startup gate on an
-// install at 296: schema 297 adds the device_api_tokens table with its hash
+// install at 303: schema 304 adds the device_api_tokens table with its hash
 // uniqueness and creator index.
 func TestDatabaseAutoUpdateDeviceTokenMigration(t *testing.T) {
 	db, err := gorm.Open(
@@ -32,7 +32,7 @@ func TestDatabaseAutoUpdateDeviceTokenMigration(t *testing.T) {
 	if err := db.AutoMigrate(&model.Version{}); err != nil {
 		t.Fatalf("create version table: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: 296}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 303}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
 

@@ -16,10 +16,10 @@ import (
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"golang.org/x/text/language"
 	"gorm.io/gorm"
+	"log/slog"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
-	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -78,7 +78,7 @@ func setupPeerAdminController(t *testing.T) (*gorm.DB, *adminPeerLookup) {
 	})
 	global.ApiInitValidator()
 	global.Config = config.Config{Lang: "en"}
-	logger := apilogger.Discard()
+	logger := slog.New(slog.DiscardHandler)
 	global.Logger = logger
 	bundle := i18n.NewBundle(language.English)
 	global.Localizer = func(lang string) *i18n.Localizer { return i18n.NewLocalizer(bundle, lang) }

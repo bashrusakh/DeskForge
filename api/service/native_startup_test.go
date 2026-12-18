@@ -101,8 +101,8 @@ func TestNativeStartupStateExport(t *testing.T) {
 		t.Fatalf("standalone relay override not locked: %v %v", commands, err)
 	}
 	t.Setenv("DESKFORGE_DOMAIN", "")
-	if err := svc.persistCmd("21115", "relay-servers", "a.example:21117,b.example:21117"); err != nil { t.Fatal(err) }
-	if err := svc.persistCmd("21115", "rs", "c.example:21117"); err != nil { t.Fatal(err) }
+	if err := svc.PersistCmd("21115", "relay-servers", "a.example:21117,b.example:21117"); err != nil { t.Fatal(err) }
+	if err := svc.PersistCmd("21115", "rs", "c.example:21117"); err != nil { t.Fatal(err) }
 	commands, err = svc.NativeStartupCommands("21115")
 	if err != nil || !reflect.DeepEqual(commands, []string{"ml N", "must-login Y", "rs c.example:21117"}) {
 		t.Fatalf("relay aliases did not resolve to one setting: %v %v", commands, err)

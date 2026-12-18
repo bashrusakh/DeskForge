@@ -22,6 +22,11 @@ impl Claims {
 }
 
 #[cfg(test)]
+pub fn generate_token(user_id: u32, exp: i64) -> Result<String, String> {
+    generate_token_with_secret(user_id, exp, SECRET.as_bytes())
+}
+
+#[cfg(test)]
 fn generate_token_with_secret(user_id: u32, exp: i64, secret: &[u8]) -> Result<String, String> {
     let key = EncodingKey::from_secret(secret).map_err(|e| e.to_string())?;
     let claims = Claims {

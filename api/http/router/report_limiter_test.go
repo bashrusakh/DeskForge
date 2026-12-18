@@ -12,11 +12,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"golang.org/x/text/language"
+	"log/slog"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/utils"
-	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // reportLimitedRoutes is the complete set of routes allowed to consume the
@@ -74,7 +74,7 @@ func TestReportLimiterIsWiredToExactlyThePreLoginReportRoutes(t *testing.T) {
 		global.LoginLimiter, global.ReportLimiter = previousLogin, previousReport
 	})
 	global.Config = config.Config{}
-	logger := apilogger.Discard()
+	logger := slog.New(slog.DiscardHandler)
 	global.Logger = logger
 	bundle := i18n.NewBundle(language.English)
 	for _, id := range []string{"ParamsError", "NeedLogin", "NoAccess", "PwdLoginDisabled"} {

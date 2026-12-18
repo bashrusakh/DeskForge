@@ -13,12 +13,12 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+	"log/slog"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // TestDeviceCliRouteCredentialClass proves /api/devices/cli accepts exactly a
@@ -51,7 +51,7 @@ func TestDeviceCliRouteCredentialClass(t *testing.T) {
 		service.DB, service.AllService, service.Config, service.Logger = oldDB, oldServices, oldConfig, oldLogger
 		global.Config, global.Logger = oldGlobalConfig, oldGlobalLogger
 	})
-	logger := apilogger.Discard()
+	logger := slog.New(slog.DiscardHandler)
 	lookup := &deployRouterLookup{registrations: map[string]service.PeerRegistration{}}
 	service.DB = db
 	service.Config = &config.Config{}

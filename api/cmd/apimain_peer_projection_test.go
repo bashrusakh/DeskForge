@@ -10,10 +10,10 @@ import (
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"log/slog"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
-	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -57,8 +57,11 @@ func latestVersion(t *testing.T, db *gorm.DB) uint {
 }
 
 func TestDatabaseVersionIncludesPeerProjection(t *testing.T) {
-	if peerProjectionMigrationVersion > DatabaseVersion {
-		t.Fatalf("DatabaseVersion = %d, peer projection version = %d; projection must be included", DatabaseVersion, peerProjectionMigrationVersion)
+	if DatabaseVersion != 305 || peerProjectionMigrationVersion != 295 {
+		t.Fatalf(
+			"DatabaseVersion = %d, peer projection version = %d; want 305 with the projection gated at 295",
+			DatabaseVersion, peerProjectionMigrationVersion,
+		)
 	}
 }
 
@@ -74,7 +77,7 @@ func TestDatabaseAutoUpdatePeerProjectionSkipsEmptyPeerTable(t *testing.T) {
 		if err := seeded.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
 			t.Fatalf("create install tables: %v", err)
 		}
-		if err := seeded.Create(&model.Version{Version: peerProjectionMigrationVersion - 1}).Error; err != nil {
+		if err := seeded.Create(&model.Version{Version: 287}).Error; err != nil {
 			t.Fatalf("seed version: %v", err)
 		}
 	})
@@ -90,7 +93,7 @@ func TestDatabaseAutoUpdatePeerProjectionSkipsEmptyPeerTable(t *testing.T) {
 }
 
 // An unreachable or malformed HBBS answer must leave the recorded version
-// below the projection version so the migration is retried, and the peer row must stay
+// below 295 so the migration is retried, and the peer row must stay
 // unreconciled.
 func TestDatabaseAutoUpdatePeerProjectionFailureDoesNotRecordVersion(t *testing.T) {
 	usePeerProjectionSource(t, &fakePeerRegistrationSource{err: errors.New("hbbs unreachable")})
@@ -102,7 +105,7 @@ func TestDatabaseAutoUpdatePeerProjectionFailureDoesNotRecordVersion(t *testing.
 		if err := seeded.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
 			t.Fatalf("create install tables: %v", err)
 		}
-		if err := seeded.Create(&model.Version{Version: peerProjectionMigrationVersion - 1}).Error; err != nil {
+		if err := seeded.Create(&model.Version{Version: 287}).Error; err != nil {
 			t.Fatalf("seed version: %v", err)
 		}
 		peer = model.Peer{Id: "100", Uuid: base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4})}
@@ -113,8 +116,8 @@ func TestDatabaseAutoUpdatePeerProjectionFailureDoesNotRecordVersion(t *testing.
 	if err == nil || !strings.Contains(err.Error(), "peer GUID projection") || !strings.Contains(err.Error(), "not recorded") {
 		t.Fatalf("DatabaseAutoUpdate() error = %v, want a peer projection diagnostic", err)
 	}
-	if got := latestVersion(t, db); got != peerProjectionMigrationVersion-1 {
-		t.Fatalf("latest database version = %d, want the previous version (retryable)", got)
+	if got := latestVersion(t, db); got != 287 {
+		t.Fatalf("latest database version = %d, want 287 (retryable)", got)
 	}
 	var saved model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
@@ -126,7 +129,7 @@ func TestDatabaseAutoUpdatePeerProjectionFailureDoesNotRecordVersion(t *testing.
 }
 
 // A reachable, unambiguous HBBS answer records the projection together with
-// the projection version.
+// version 295.
 func TestDatabaseAutoUpdatePeerProjectionSuccess(t *testing.T) {
 	rawUuid := []byte{9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6}
 	guid := strings.Repeat("a", 32)
@@ -141,7 +144,7 @@ func TestDatabaseAutoUpdatePeerProjectionSuccess(t *testing.T) {
 		if err := seeded.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
 			t.Fatalf("create install tables: %v", err)
 		}
-		if err := seeded.Create(&model.Version{Version: peerProjectionMigrationVersion - 1}).Error; err != nil {
+		if err := seeded.Create(&model.Version{Version: 287}).Error; err != nil {
 			t.Fatalf("seed version: %v", err)
 		}
 		peer = model.Peer{Id: "100", Uuid: base64.StdEncoding.EncodeToString(rawUuid)}
@@ -169,8 +172,9 @@ func TestDatabaseAutoUpdatePeerProjectionSuccess(t *testing.T) {
 func runMigrateOn(t *testing.T, db *gorm.DB, version uint) error {
 	t.Helper()
 	prevDB, prevLogger := global.DB, global.Logger
+	logger := slog.New(slog.DiscardHandler)
 	global.DB = db
-	global.Logger = apilogger.Discard()
+	global.Logger = logger
 	t.Cleanup(func() { global.DB, global.Logger = prevDB, prevLogger })
 	return Migrate(version)
 }
@@ -180,8 +184,9 @@ func runMigrateOn(t *testing.T, db *gorm.DB, version uint) error {
 func runDatabaseAutoUpdateOn(t *testing.T, db *gorm.DB) error {
 	t.Helper()
 	prevDB, prevLogger, prevGormType := global.DB, global.Logger, global.Config.Gorm.Type
+	logger := slog.New(slog.DiscardHandler)
 	global.DB = db
-	global.Logger = apilogger.Discard()
+	global.Logger = logger
 	global.Config.Gorm.Type = config.TypeSqlite
 	t.Cleanup(func() {
 		global.DB = prevDB
@@ -210,18 +215,19 @@ func TestSyncPeerProjectionOnceSurvivesSourceFailure(t *testing.T) {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	prevDB, prevLogger := global.DB, global.Logger
+	logger := slog.New(slog.DiscardHandler)
 	global.DB = db
-	global.Logger = apilogger.Discard()
+	global.Logger = logger
 	t.Cleanup(func() { global.DB, global.Logger = prevDB, prevLogger })
 
 	usePeerProjectionSource(t, &fakePeerRegistrationSource{err: errors.New("hbbs unreachable")})
 	syncPeerProjectionOnce()
 }
 
-// An install already at the projection version must not rerun the one-shot
-// projection on a later schema bump: no HBBS call, no GUID/assignment rewrite,
-// and only the next version is recorded.
-func TestPeerProjectionDoesNotRerunAfterProjectionVersion(t *testing.T) {
+// An install already at 295 must not rerun the one-shot projection on a later
+// schema bump: no HBBS call, no GUID/assignment rewrite, and only version 296
+// is recorded.
+func TestPeerProjectionDoesNotRerunAfterVersion288(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
@@ -232,7 +238,7 @@ func TestPeerProjectionDoesNotRerunAfterProjectionVersion(t *testing.T) {
 	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
 		t.Fatalf("create install tables: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: peerProjectionMigrationVersion}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 295}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
 	guid := strings.Repeat("a", 32)
@@ -245,11 +251,11 @@ func TestPeerProjectionDoesNotRerunAfterProjectionVersion(t *testing.T) {
 		t.Fatalf("seed peer: %v", err)
 	}
 
-	if err := runMigrateOn(t, db, peerProjectionMigrationVersion+1); err != nil {
-		t.Fatalf("Migrate(next) error = %v", err)
+	if err := runMigrateOn(t, db, 296); err != nil {
+		t.Fatalf("Migrate(296) error = %v", err)
 	}
 	if source.calls != 0 {
-		t.Fatalf("registration source called %d times when upgrading past the projection", source.calls)
+		t.Fatalf("registration source called %d times when upgrading 295 -> 296", source.calls)
 	}
 	var saved model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
@@ -257,21 +263,21 @@ func TestPeerProjectionDoesNotRerunAfterProjectionVersion(t *testing.T) {
 	}
 	if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched ||
 		saved.AssignmentState != model.PeerAssignmentStateUnverified || saved.UserId != 3 {
-		t.Fatalf("peer projection rewritten past the projection: %+v", saved)
+		t.Fatalf("peer projection rewritten on 295 -> 296: %+v", saved)
 	}
 	var versions []model.Version
 	if err := db.Order("id").Find(&versions).Error; err != nil {
 		t.Fatalf("read versions: %v", err)
 	}
-	if len(versions) != 2 || versions[0].Version != peerProjectionMigrationVersion || versions[1].Version != peerProjectionMigrationVersion+1 {
-		t.Fatalf("versions = %#v, want the projection version then the next only", versions)
+	if len(versions) != 2 || versions[0].Version != 295 || versions[1].Version != 296 {
+		t.Fatalf("versions = %#v, want 295 then 296 only", versions)
 	}
 }
 
 // Migration 296 is a column addition only: an install recorded at 295 gains
 // peers.last_sysinfo_at with the zero default, keeps its rows, and does not
 // rerun the 295 projection.
-func TestMigration296AddsLastSysinfoAtOnUpgradeFrom295(t *testing.T) {
+func TestMigration289AddsLastSysinfoAtOnUpgradeFrom288(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
@@ -288,12 +294,12 @@ func TestMigration296AddsLastSysinfoAtOnUpgradeFrom295(t *testing.T) {
 	if err := db.Create(&peer).Error; err != nil {
 		t.Fatalf("seed peer: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: peerProjectionMigrationVersion}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 295}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
-	// A recorded projection install predates the column.
+	// A recorded 295 install predates the column.
 	if err := db.Migrator().DropColumn(&model.Peer{}, "last_sysinfo_at"); err != nil {
-		t.Fatalf("simulate the projection schema: %v", err)
+		t.Fatalf("simulate the 295 schema: %v", err)
 	}
 	if db.Migrator().HasColumn(&model.Peer{}, "last_sysinfo_at") {
 		t.Fatal("last_sysinfo_at still present after drop; the test would not prove the migration")
@@ -320,14 +326,14 @@ func TestMigration296AddsLastSysinfoAtOnUpgradeFrom295(t *testing.T) {
 	}
 }
 
-// Migration 296 is a column addition only: an install recorded at 295 gains
-// peers.note with the empty default, keeps its rows, and does not rerun the 288
+// Migration 303 is a column addition only: an install recorded at 302 gains
+// peers.note with the empty default, keeps its rows, and does not rerun the 295
 // projection.
 func TestMigration296AddsPeerNoteOnUpgradeFrom295(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-296.db")), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "migration-303.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -341,12 +347,12 @@ func TestMigration296AddsPeerNoteOnUpgradeFrom295(t *testing.T) {
 	if err := db.Create(&peer).Error; err != nil {
 		t.Fatalf("seed peer: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: 295}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 302}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
-	// A recorded 295 install predates the column.
+	// A recorded 302 install predates the column.
 	if err := db.Migrator().DropColumn(&model.Peer{}, "note"); err != nil {
-		t.Fatalf("simulate the 295 schema: %v", err)
+		t.Fatalf("simulate the 302 schema: %v", err)
 	}
 	if db.Migrator().HasColumn(&model.Peer{}, "note") {
 		t.Fatal("note still present after drop; the test would not prove the migration")
@@ -356,7 +362,7 @@ func TestMigration296AddsPeerNoteOnUpgradeFrom295(t *testing.T) {
 		t.Fatalf("Migrate(%d) error = %v", DatabaseVersion, err)
 	}
 	if !db.Migrator().HasColumn(&model.Peer{}, "note") {
-		t.Fatal("migration 296 did not add peers.note")
+		t.Fatal("migration 303 did not add peers.note")
 	}
 	var saved model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
@@ -366,17 +372,17 @@ func TestMigration296AddsPeerNoteOnUpgradeFrom295(t *testing.T) {
 		t.Fatalf("peer after migration = %+v, want the existing row with an empty note", saved)
 	}
 	if source.calls != 0 {
-		t.Fatalf("registration source called %d times on 295 -> 296", source.calls)
+		t.Fatalf("registration source called %d times on 302 -> 303", source.calls)
 	}
 	if got := latestVersion(t, db); got != DatabaseVersion {
 		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
 	}
 }
 
-// Migration 292 is an addition only: an install recorded at 291 gains the
+// Migration 299 is an addition only: an install recorded at 298 gains the
 // derived HBBS presence fields with the zero default and the presence snapshot
-// singleton table, keeps its rows, and does not rerun the 288 projection.
-func TestMigration299AddsPresenceOnUpgradeFrom298(t *testing.T) {
+// singleton table, keeps its rows, and does not rerun the 295 projection.
+func TestMigration292AddsPresenceOnUpgradeFrom291(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
@@ -434,10 +440,10 @@ func TestMigration299AddsPresenceOnUpgradeFrom298(t *testing.T) {
 	}
 }
 
-// Migration 293 is an addition only: an install recorded at 292 gains the HBBS
+// Migration 300 is an addition only: an install recorded at 299 gains the HBBS
 // status projection with NULL/zero defaults, keeps its rows, and does not rerun
-// the 288 projection.
-func TestMigration300AddsHbbsStatusOnUpgradeFrom299(t *testing.T) {
+// the 295 projection.
+func TestMigration293AddsHbbsStatusOnUpgradeFrom292(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
@@ -507,7 +513,7 @@ func TestPeerProjectionResumesAfterInterruptedRun(t *testing.T) {
 	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
 		t.Fatalf("create install tables: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: peerProjectionMigrationVersion - 1}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 287}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
 	// State after AutoMigrate and a committed projection whose version row
@@ -525,15 +531,15 @@ func TestPeerProjectionResumesAfterInterruptedRun(t *testing.T) {
 	if err := runDatabaseAutoUpdateOn(t, db); err == nil {
 		t.Fatal("DatabaseAutoUpdate() succeeded with an unreachable HBBS, want retryable failure")
 	}
-	if got := latestVersion(t, db); got != peerProjectionMigrationVersion-1 {
-		t.Fatalf("latest database version after failed run = %d, want the previous version", got)
+	if got := latestVersion(t, db); got != 287 {
+		t.Fatalf("latest database version after failed run = %d, want 287", got)
 	}
 	var versionCount int64
 	if err := db.Model(&model.Version{}).Count(&versionCount).Error; err != nil {
 		t.Fatalf("count versions: %v", err)
 	}
 	if versionCount != 1 {
-		t.Fatalf("version rows after failed run = %d, want the single previous-version row", versionCount)
+		t.Fatalf("version rows after failed run = %d, want the single 287 row", versionCount)
 	}
 	var interrupted model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&interrupted).Error; err != nil {

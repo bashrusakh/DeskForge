@@ -11,9 +11,10 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"time"
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
@@ -56,18 +57,12 @@ func (is *ServerCmdService) Create(u *model.ServerCmd) error {
 }
 
 // PersistCommand records a validated command so it can be replayed after a
-// restart. See persistCmd for the state-machine semantics.
+// restart. See PersistCmd for the state-machine semantics.
 func (is *ServerCmdService) PersistCommand(command ServerCommand) error {
 	if err := command.validate(); err != nil {
 		return err
 	}
-	return is.persistCmd(command.Target(), command.Cmd(), command.Option())
-}
-
-// PersistCmd records a command from its wire parts without grammar validation.
-// Only the legacy (non-managed) admin path uses it.
-func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
-	return is.persistCmd(target, cmd, option)
+	return is.PersistCmd(command.Target(), command.Cmd(), command.Option())
 }
 
 // persistCmd сохраняет применённую set-команду для последующего реаплея на старте.
@@ -76,7 +71,7 @@ func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 //   - `<x>-remove`: удаляем соответствующую сохранённую `<x>-add` с тем же option;
 //   - `<x>-add`: добавляем (без дублей);
 //   - остальное (rs/aur/ml/произвольное): replace по (target, cmd).
-func (is *ServerCmdService) persistCmd(target, cmd, option string) error {
+func (is *ServerCmdService) PersistCmd(target, cmd, option string) error {
 	if cmd == "" || option == "" {
 		return nil
 	}
@@ -393,6 +388,12 @@ func IdHelpCommand() ServerCommand {
 // anonymous access stays allowed).
 func MustLoginCommand() (ServerCommand, error) {
 	return ParseServerCommand(model.ServerCmdTargetIdServer, "must-login", "")
+}
+
+// RelayConfigCommand reads the configured relay list and whether standalone
+// deployment locks it.
+func RelayConfigCommand() ServerCommand {
+	return ServerCommand{target: model.ServerCmdTargetIdServer, name: "rsc"}
 }
 
 // RelayHelpCommand lists the hbbr control commands.
@@ -895,6 +896,23 @@ func sendServerCommand(port int, cmd string, dial serverCommandDial) (string, er
 	return exchangeServerCommand(conn, cmd, serverCommandTimeout)
 }
 
+// SendSocketCmd sends one validated command on the specified loopback address
+// family.
+func (is *ServerCmdService) SendSocketCmd(ty string, port int, command ServerCommand) (string, error) {
+	if err := command.validate(); err != nil {
+		return "", err
+	}
+	network, addr := "tcp6", "[::1]"
+	if ty == "v4" {
+		network, addr = "tcp4", "127.0.0.1"
+	}
+	conn, err := net.DialTimeout(network, fmt.Sprintf("%s:%d", addr, port), serverCommandTimeout)
+	if err != nil {
+		return "", fmt.Errorf("connect to server command port: %w", err)
+	}
+	defer conn.Close()
+	return exchangeServerCommand(conn, command.Wire(), serverCommandTimeout)
+}
 
 // exchangeServerCommand accepts a complete EOF-terminated response, including
 // an empty response. Read one byte beyond the limit to distinguish exactly

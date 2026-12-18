@@ -15,9 +15,9 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+	"log/slog"
 
 	"rustdesk-server/api/model"
-	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // fakeDeployLookup is the HBBS point-read seam for the deployment tests: it
@@ -62,7 +62,7 @@ func newDeviceDeployTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("migrate deployment tables: %v", err)
 	}
 	previousDB, previousServices, previousLogger, previousNow := DB, AllService, Logger, deviceDeployNow
-	logger := apilogger.Discard()
+	logger := slog.New(slog.DiscardHandler)
 	DB = db
 	Logger = logger
 	AllService = &Service{

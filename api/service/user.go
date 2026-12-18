@@ -423,11 +423,6 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 	})
 }
 
-// FlushToken token
-func (us *UserService) FlushToken(u *model.User) error {
-	return DB.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
-}
-
 // FlushTokenByUuid token
 func (us *UserService) FlushTokenByUuid(uuid string) error {
 	return DB.Where("device_uuid = ?", uuid).Delete(&model.UserToken{}).Error
@@ -657,13 +652,6 @@ func (us *UserService) UserThirdInfo(userId uint, op string) *model.UserThird {
 	return ut
 }
 
-// FindLatestUserIdFromLoginLogByUuid uuididid
-func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId string) uint {
-	llog := &model.LoginLog{}
-	DB.Where("uuid = ? and device_id = ?", uuid, deviceId).Order("id desc").First(llog)
-	return llog.UserId
-}
-
 // IsPasswordEmptyById idпјЊ
 func (us *UserService) IsPasswordEmptyById(id uint) bool {
 	u := &model.User{}
@@ -685,6 +673,13 @@ func (us *UserService) IsPasswordEmptyByUsername(username string) bool {
 // IsPasswordEmptyByUser пјЊ
 func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 	return us.IsPasswordEmptyById(u.Id)
+}
+
+// FindLatestUserIdFromLoginLogByUuid uuididid
+func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId string) uint {
+	llog := &model.LoginLog{}
+	DB.Where("uuid = ? and device_id = ?", uuid, deviceId).Order("id desc").First(llog)
+	return llog.UserId
 }
 
 // Register , nil

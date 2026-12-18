@@ -266,14 +266,13 @@ impl Database {
         info: &str,
     ) -> ResultType<InsertPeerOutcome> {
         let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
-        let mut conn = self.pool.acquire().await?;
         match sqlx::query("insert into peer(guid, id, uuid, pk, info) values(?, ?, ?, ?, ?)")
             .bind(&guid)
             .bind(id)
             .bind(uuid)
             .bind(pk)
             .bind(info)
-            .execute(&mut *conn)
+            .execute(&mut *self.pool.acquire().await?)
             .await
         {
             Ok(_) => Ok(InsertPeerOutcome::Inserted(guid)),
@@ -290,8 +289,7 @@ impl Database {
         info: &str,
     ) -> ResultType<UpdatePkOutcome> {
         let mut conn = self.pool.acquire().await?;
-        let done = sqlx::query("update peer set id=?, pk=?, info=? where guid=? and id=?")
-            .bind(id)
+        let done = sqlx::query("update peer set pk=?, info=? where guid=? and id=?")
             .bind(pk)
             .bind(info)
             .bind(guid)
@@ -441,7 +439,7 @@ mod tests {
             .unwrap()
         {
             super::InsertPeerOutcome::Inserted(guid) => guid,
-            _ => panic!("expected a fresh insert"),
+            super::InsertPeerOutcome::IdExists => panic!("fresh database already has the id"),
         };
         assert_eq!(guid.len(), 16);
         let peer = db.get_peer("peer-1").await.unwrap().unwrap();
@@ -466,6 +464,8 @@ mod tests {
         assert_eq!(peer.user, Some(b"user-1".to_vec()));
         assert_eq!(peer.status, Some(7));
         assert!(db.get_peer("missing").await.unwrap().is_none());
+        // An id change is an explicit rename; update_pk never moves a row to
+        // another id because a stale request must not overwrite a renamed one.
         assert!(matches!(
             db.rename_peer(&guid, "peer-1", "peer-2").await.unwrap(),
             super::RenamePeerOutcome::Renamed
@@ -510,74 +510,6 @@ mod tests {
             jobs.push(a);
         }
         hbb_common::futures::future::join_all(jobs).await;
-    }
-
-    #[test]
-    fn test_reject_in_memory_database_urls() {
-        reject_in_memory();
-    }
-
-    #[tokio::main(flavor = "current_thread")]
-    async fn reject_in_memory() {
-        // Exact :memory:, a mode=memory URI, the file: URI spelling and encoded
-        // variants (including an encoded `?mode=memory` inside the filename,
-        // which SQLite decodes as a URI) must all be rejected based on what
-        // SQLite reports for the main database.
-        for url in [
-            ":memory:",
-            "file:foo?mode=memory",
-            "file::memory:?cache=shared",
-            "file:foo?%6dode=%6demory",
-            "file:foo?mode=%6demory",
-            "file:foo%3Fmode%3Dmemory",
-        ] {
-            match super::Database::new(url).await {
-                Ok(_) => panic!("accepted in-memory database URL {url}"),
-                Err(err) => {
-                    assert!(err.to_string().contains("file-backed"), "{url}: {err}")
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn test_reject_empty_database_url() {
-        reject_empty();
-    }
-
-    #[tokio::main(flavor = "current_thread")]
-    async fn reject_empty() {
-        for url in ["", "   "] {
-            match super::Database::new(url).await {
-                Ok(_) => panic!("accepted empty database URL {url:?}"),
-                Err(err) => assert!(err.to_string().contains("must not be empty"), "{err}"),
-            }
-        }
-    }
-
-    #[test]
-    fn test_accept_file_path_with_memory_substrings() {
-        accept_memory_substring_path();
-    }
-
-    #[tokio::main(flavor = "current_thread")]
-    async fn accept_memory_substring_path() {
-        // ":memory:" and "mode=memory" are only special as exact filenames or
-        // query parameters, so ordinary paths containing them must work.
-        let mut names = vec!["mode=memory.db"];
-        // ':' is not a valid character in Windows file names.
-        #[cfg(unix)]
-        names.push(":memory:.db");
-        for name in names {
-            let dir =
-                std::env::temp_dir().join(format!("deskforge-db-url-{}", uuid::Uuid::new_v4()));
-            let path = dir.join("data").join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
-            db.pool.close().await;
-            assert!(path.exists());
-            let _ = std::fs::remove_dir_all(&dir);
-        }
     }
 
     #[tokio::test]
@@ -760,5 +692,72 @@ mod tests {
 
         drop(db);
         let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn test_reject_in_memory_database_urls() {
+        reject_in_memory();
+    }
+
+    #[tokio::main(flavor = "current_thread")]
+    async fn reject_in_memory() {
+        // Exact :memory:, a mode=memory URI, the file: URI spelling and encoded
+        // variants (including an encoded `?mode=memory` inside the filename,
+        // which SQLite decodes as a URI) must all be rejected based on what
+        // SQLite reports for the main database.
+        for url in [
+            ":memory:",
+            "file:foo?mode=memory",
+            "file::memory:?cache=shared",
+            "file:foo?%6dode=%6demory",
+            "file:foo?mode=%6demory",
+            "file:foo%3Fmode%3Dmemory",
+        ] {
+            match super::Database::new(url).await {
+                Ok(_) => panic!("accepted in-memory database URL {url}"),
+                Err(err) => {
+                    assert!(err.to_string().contains("file-backed"), "{url}: {err}")
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_reject_empty_database_url() {
+        reject_empty();
+    }
+
+    #[tokio::main(flavor = "current_thread")]
+    async fn reject_empty() {
+        for url in ["", "   "] {
+            match super::Database::new(url).await {
+                Ok(_) => panic!("accepted empty database URL {url:?}"),
+                Err(err) => assert!(err.to_string().contains("must not be empty"), "{err}"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_accept_file_path_with_memory_substrings() {
+        accept_memory_substring_path();
+    }
+
+    #[tokio::main(flavor = "current_thread")]
+    async fn accept_memory_substring_path() {
+        // ":memory:" and "mode=memory" are only special as exact filenames or
+        // query parameters, so ordinary paths containing them must work.
+        let mut names = vec!["mode=memory.db"];
+        // ':' is not a valid character in Windows file names.
+        #[cfg(unix)]
+        names.push(":memory:.db");
+        for name in names {
+            let dir =
+                std::env::temp_dir().join(format!("deskforge-db-url-{}", uuid::Uuid::new_v4()));
+            let path = dir.join("data").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+            db.pool.close().await;
+            assert!(path.exists());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

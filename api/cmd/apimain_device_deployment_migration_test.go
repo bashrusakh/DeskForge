@@ -12,7 +12,7 @@ import (
 )
 
 // TestDatabaseAutoUpdateDeviceDeploymentMigration runs the real startup gate on
-// an install at 297: schema 298 adds the device_deployments table and the
+// an install at 304: schema 305 adds the device_deployments table and the
 // require_deployment policy column with its false default, keeping the
 // existing policy row. The deployment table keys its surrogate RowId and keeps
 // the peer id as one unique `id` column (no embedded IdModel shadowing).
@@ -39,7 +39,7 @@ func TestDatabaseAutoUpdateDeviceDeploymentMigration(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("seed policy: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: 297}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 304}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
 	}
 

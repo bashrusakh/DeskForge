@@ -2,17 +2,17 @@ package router
 
 import (
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
-	"net/http"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 )
 
 func ApiInit(g *gin.Engine) {
 
-	//  HTML 
+	//  HTML
 	g.LoadHTMLGlob("resources/templates/*")
 
 	frg := g.Group("/api")

@@ -443,10 +443,6 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
             line.expect_args(0, 0)?;
             IdCommand::PeerCounts
         }
-        "relay-config" | "rsc" => {
-            line.expect_args(0, 0)?;
-            IdCommand::RelayConfig
-        }
         "peer-get" => {
             let args = line.expect_args(2, 2)?;
             let command = match args[0] {
@@ -473,6 +469,10 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
         "peer-delete" => {
             let args = line.expect_args(1, 1)?;
             IdCommand::PeerDelete(parse_peer_guid(args[0])?)
+        }
+        "relay-config" | "rsc" => {
+            line.expect_args(0, 0)?;
+            IdCommand::RelayConfig
         }
         "relay-servers" | "rs" => match line.expect_args(0, 1)?.first() {
             None => IdCommand::RelayServers(None),

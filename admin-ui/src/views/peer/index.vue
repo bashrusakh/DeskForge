@@ -7,7 +7,6 @@
     >
       <template #actions>
         <div class="device-table-actions">
-          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
           <el-button @click="toExport">{{ T('Export') }}</el-button>
           <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
         </div>
@@ -57,7 +56,6 @@
         <template v-if="snapshotLabel">
           {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
           <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
-          <span v-if="snapshotAgeLabel">· {{ snapshotAgeLabel }}</span>
         </template>
         <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
@@ -579,6 +577,13 @@
         { value: 'unknown', label: T('DashboardUnknown') },
       ],
     },
+    {
+      key: 'match_state',
+      label: T('DeviceRegistrationState'),
+      component: 'el-select',
+      props: { valueOnClear: null },
+      options: [0, 1, 2, 3].map(value => ({ value, label: T(peerMatchStateKey(value)) })),
+    },
     { key: 'username', label: T('Username'), component: 'el-input' },
     {
       key: 'time_ago',
@@ -842,14 +847,17 @@
   // 批量添加到地址簿 end
 
   const columnSettingVisible = ref(false)
-  const allColumns = ref(cloneColumnSettings([...defaultPeerColumnSettings,
-    { name: 'match_state', visible: true, label: 'DeviceRegistrationState' },
-    { name: 'hbbs_status', visible: true, label: 'DeviceStatus' },
-    { name: 'guid', visible: true, label: 'DeviceGuid' },
-    { name: 'last_hbbs_seen', visible: true, label: 'DeviceHbbsSeen' },
-    { name: 'last_sysinfo_at', visible: true, label: 'DeviceInventoryUpdated' },
+  // Device-management projections on top of the shared defaults: available
+  // in column settings, hidden by default so the standard budget is unchanged.
+  const deviceManagementColumns = [
+    { name: 'match_state', visible: false, label: 'DeviceRegistrationState' },
+    { name: 'hbbs_status', visible: false, label: 'DeviceStatus' },
+    { name: 'guid', visible: false, label: 'DeviceGuid' },
+    { name: 'last_hbbs_seen', visible: false, label: 'DeviceHbbsSeen' },
+    { name: 'last_sysinfo_at', visible: false, label: 'DeviceInventoryUpdated' },
     { name: 'note', visible: false, label: 'Note' },
-  ]))
+  ]
+  const allColumns = ref(cloneColumnSettings([...defaultPeerColumnSettings, ...deviceManagementColumns]))
   const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
   const columnDraft = ref([])
 
@@ -870,10 +878,10 @@
     updated_at: { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
     // Device-management projections; geometry comes from the shared contract.
     match_state: { prop: 'match_state', label: T('DeviceRegistrationState'), type: 'tag', slot: 'registration' },
+    hbbs_status: { prop: 'hbbs_status', label: T('DeviceStatus'), type: 'status', slot: 'hbbsStatus' },
     guid: { prop: 'guid', label: T('DeviceGuid'), type: 'text', slot: 'guid' },
     last_hbbs_seen: { prop: 'last_hbbs_seen', label: T('DeviceHbbsSeen'), type: 'date', slot: 'lastHbbsSeen' },
     last_sysinfo_at: { prop: 'last_sysinfo_at', label: T('DeviceInventoryUpdated'), type: 'date', slot: 'lastSysinfoAt' },
-    hbbs_status: { prop: 'hbbs_status', label: T('DeviceStatus'), type: 'status', slot: 'hbbsStatus' },
     note: { prop: 'note', label: T('Note'), type: 'text' },
   }
 

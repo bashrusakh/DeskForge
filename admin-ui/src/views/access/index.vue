@@ -78,7 +78,7 @@
           ]"/>
         </template>
       </data-table>
-      <div class="list-page">
+      <template #footer>
         <el-pagination
             background
             layout="prev, pager, next, sizes, jumper"
@@ -87,7 +87,7 @@
             v-model:current-page="ruleQuery.page"
             :total="ruleListRes.total"
         />
-      </div>
+      </template>
     </page-section>
 
     <!-- Device-group grants -->
@@ -121,7 +121,7 @@
           ]"/>
         </template>
       </data-table>
-      <div class="list-page">
+      <template #footer>
         <el-pagination
             background
             layout="prev, pager, next, sizes, jumper"
@@ -130,7 +130,7 @@
             v-model:current-page="grantQuery.page"
             :total="grantListRes.total"
         />
-      </div>
+      </template>
     </page-section>
 
     <!-- Pre-activation report -->
@@ -179,7 +179,7 @@
               <span class="consequence consequence--after">{{ row.after }}</span>
             </template>
           </data-table>
-          <div class="list-page">
+          <div class="table-pagination">
             <el-pagination
                 background
                 layout="prev, pager, next, sizes"
@@ -406,10 +406,10 @@ const ruleListRes = reactive({ list: [], total: 0, loading: false, error: false 
 const ruleQuery = reactive({ page: 1, page_size: 10 })
 const getRuleList = createLatestListLoader(ruleQuery, ruleListRes, userGroupRuleList)
 const ruleColumns = computed(() => [
-  { label: T('FromGroup'), slot: 'from', align: 'left', minWidth: 160 },
-  { label: T('ToGroup'), slot: 'to', align: 'left', minWidth: 160 },
-  { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 190 },
-  { label: T('Actions'), slot: 'actions', align: 'right', width: 120 },
+  { label: T('FromGroup'), slot: 'from', minWidth: 160 },
+  { label: T('ToGroup'), slot: 'to', minWidth: 160 },
+  { prop: 'created_at', label: T('CreatedAt'), width: 190 },
+  { label: T('Actions'), slot: 'actions', width: 120 },
 ])
 const ruleDialog = reactive({
   visible: false, submitting: false, from_group_id: null, to_group_id: null,
@@ -459,11 +459,11 @@ const grantListRes = reactive({ list: [], total: 0, loading: false, error: false
 const grantQuery = reactive({ page: 1, page_size: 10 })
 const getGrantList = createLatestListLoader(grantQuery, grantListRes, deviceGroupGrantList)
 const grantColumns = computed(() => [
-  { label: T('DeviceGroup'), slot: 'deviceGroup', align: 'left', minWidth: 160 },
-  { label: T('GranteeType'), slot: 'granteeType', align: 'center', width: 140 },
-  { label: T('Grantee'), slot: 'grantee', align: 'left', minWidth: 160 },
-  { prop: 'created_at', label: T('CreatedAt'), align: 'center', width: 190 },
-  { label: T('Actions'), slot: 'actions', align: 'right', width: 120 },
+  { label: T('DeviceGroup'), slot: 'deviceGroup', minWidth: 160 },
+  { label: T('GranteeType'), slot: 'granteeType', width: 140 },
+  { label: T('Grantee'), slot: 'grantee', minWidth: 160 },
+  { prop: 'created_at', label: T('CreatedAt'), width: 190 },
+  { label: T('Actions'), slot: 'actions', width: 120 },
 ])
 const grantDialog = reactive({
   visible: false, submitting: false, device_group_id: null, grantee_type: 'user', grantee_id: null,
@@ -526,11 +526,11 @@ const reportState = reactive({
 })
 const reportModeState = computed(() => reportMode(reportState.data))
 const unverifiedColumns = computed(() => [
-  { prop: 'id', label: T('DeviceId'), align: 'left', minWidth: 150 },
-  { prop: 'user_id', label: T('UserId'), align: 'center', width: 100 },
-  { label: T('Guid'), slot: 'guid', align: 'left', minWidth: 150 },
-  { label: T('AccessUnverifiedBefore'), slot: 'before', align: 'left', minWidth: 220 },
-  { label: T('AccessUnverifiedAfter'), slot: 'after', align: 'left', minWidth: 260 },
+  { prop: 'id', label: T('DeviceId'), minWidth: 150 },
+  { prop: 'user_id', label: T('UserId'), width: 100 },
+  { label: T('Guid'), slot: 'guid', minWidth: 150 },
+  { label: T('AccessUnverifiedBefore'), slot: 'before', minWidth: 220 },
+  { label: T('AccessUnverifiedAfter'), slot: 'after', minWidth: 260 },
 ])
 let reportGeneration = 0
 
@@ -644,7 +644,7 @@ onMounted(() => {
   align-items: flex-start;
 }
 
-.list-page {
+.table-pagination {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;

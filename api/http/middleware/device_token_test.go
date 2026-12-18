@@ -14,13 +14,13 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+	"log/slog"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	apilogger "rustdesk-server/api/lib/logger"
 )
 
 // newDeviceTokenMiddlewareDB wires an isolated SQLite database and the globals
@@ -59,7 +59,7 @@ func newDeviceTokenMiddlewareDB(t *testing.T) *gorm.DB {
 		DeviceTokenService: &service.DeviceTokenService{},
 	}
 	global.Jwt = &jwt.Jwt{}
-	logger := apilogger.Discard()
+	logger := slog.New(slog.DiscardHandler)
 	global.Logger = logger
 	bundle := i18n.NewBundle(language.English)
 	if err := bundle.AddMessages(language.English,

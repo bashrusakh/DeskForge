@@ -26,67 +26,85 @@ import (
 	"rustdesk-server/api/utils"
 )
 
-// 305 adds DeviceDeployment, the pending identity deployment of one peer id
-// (one row per id, consumed once by the deploy-policy registration check), and
-// AccessPolicy.RequireDeployment, the gate that requires it for NEW
-// registrations. It is a table and column addition only with no data
-// transform: AutoMigrate adds the table and the false-default column, so
-// existing registrations are not affected. The 304 migration below is not
-// rerun by it.
-// 304 adds DeviceApiToken, the separate credential for the stock device
-// deployment/assignment endpoints. It is a new table only with no data
-// transform: the row stores a SHA-256 hash and the scope list, never the
-// secret. Administration lives under /api/admin/device_token; the device
-// endpoints themselves are a later package. The 303 migration below is not
-// rerun by it.
-// 303 adds Peer.Note, the administrator-owned free-form device note. It is a
-// column addition only with no data transform: AutoMigrate adds it with its
-// empty default, so existing rows keep their data and the 295 projection gate
-// below stays gated on crossing 295.
+// DatabaseVersion 305 adds DeviceDeployment, the pending identity deployment of
+// one peer id (one row per id, consumed once by the deploy-policy registration
+// check), and AccessPolicy.RequireDeployment, the gate that requires it for NEW
+// registrations. It is a table and column addition only with no data transform:
+// AutoMigrate adds the table and the false-default column, so existing
+// registrations keep working and enabling the gate later does not cancel them.
 //
-// 302 adds AccessPolicy.SwitchBypass, the opt-in that lets a live switch
-// grant convert pure permission denials into an allow. It is a column addition
-// only with no data transform: AutoMigrate adds it with its false default, so
-// existing rows keep today's decisions unchanged. The row is initialized and
-// edited only by a later admin stage. The 301 migration below is not rerun by it.
-// 301 adds the access policy schema for the ACL matrix: the AccessPolicy
-// singleton (row 1), the directional UserGroupRule and the DeviceGroupGrant. It
-// is a table addition only with no data transform, and it does not create the
-// policy row: the row is initialized later from the actual MUST_LOGIN value,
-// and an absent or empty AccessPolicy.Unassigned means uninitialized, which the
-// evaluator treats as fail-closed for unassigned devices. The 300 and 299
-// migrations below are not rerun by it.
-// 299 adds the HBBS registration status projection to Peer (HbbsStatus,
-// HbbsStatusAt) and the derived HBBS presence fields (HbbsOnline, LastHbbsSeen)
-// with the PresenceSnapshot singleton table: the status marker the device
-// lifecycle reads back and the instant it was confirmed, written only by the
-// projection sync from one registration snapshot instant; 0 means unknown. It
-// is a column/table addition only with no data transform: AutoMigrate adds them
-// with their zero default and old rows stay unknown until the next sync.
-// 298 adds the server-observed audit table (ServerAudit): what a trusted
-// server process actually did, with the operator snapshot. It is a new table
-// only with no data transform. The 297, 296 and 295 migrations below are not
-// rerun by it.
-// 297 adds audit correlation and deduplication columns to AuditConn and
-// AuditFile: RegistrationGuid (the HBBS registration GUID the client report was
-// correlated with at write time; NULL on rows created before this change and
-// never backfilled), Source, Nonce, ConnAuditRef, ConnId (the client connection
-// id carried by file events) and a unique DedupKey. It is a column addition
-// only with no data transform: AutoMigrate adds the columns with their defaults
-// and old rows are not rewritten. The 296 and 295 migrations below are not
-// rerun by it.
-// 296 adds Peer.LastSysinfoAt, the unix seconds of the last accepted
-// /api/sysinfo inventory report. It is a column addition only with no data
-// transform; AutoMigrate adds the column with its zero default. The 295 peer
-// projection below stays gated on crossing 295, so an install already at 295
-// is never rerun by this bump.
-// 295 derives the peer GUID projection from HBBS registrations and records
-// each row's match/assignment state. The projection preflight runs after
-// AutoMigrate and before the version row is written, only on the upgrade that
-// crosses 295, so an unreachable or malformed HBBS answer leaves the install
-// below 295 and the migration is retried on the next start while a later
-// schema bump never reruns it. A fresh install with an empty peer table skips
-// the projection entirely.
+// DatabaseVersion 304 adds DeviceApiToken, the separate credential for the
+// stock device deployment/assignment endpoints. It is a new table only with no
+// data transform: the row stores a SHA-256 hash and the scope list, never the
+// secret. Administration lives under /api/admin/device_token; the device
+// endpoints themselves are a later package.
+//
+// DatabaseVersion 303 adds Peer.Note, the administrator-owned free-form
+// device note. It is a column addition only with no data transform:
+// AutoMigrate adds it with its empty default, so existing rows keep their data
+// and the 295 projection gate below stays gated on crossing 295.
+//
+// DatabaseVersion 302 adds AccessPolicy.SwitchBypass, the opt-in that lets a
+// live switch grant convert pure permission denials into an allow. It is a
+// column addition only with no data transform: AutoMigrate adds it with its
+// false default, so existing rows keep today's decisions unchanged. The
+// singleton row is initialized from the actual HBBS MUST_LOGIN value and the
+// access admin API edits only its unassigned mode; switch_bypass stays
+// read-only by decision.
+//
+// DatabaseVersion 301 adds the access policy schema for the ACL matrix: the
+// AccessPolicy singleton (row 1), the directional UserGroupRule and the
+// DeviceGroupGrant. It is a table addition only with no data transform, and it
+// does not create the policy row: the row is initialized later from the actual
+// MUST_LOGIN value, and an absent or empty AccessPolicy.Unassigned means
+// uninitialized, which the evaluator treats as fail-closed for unassigned
+// devices.
+//
+// DatabaseVersion 300 adds the HBBS registration status projection to Peer
+// (HbbsStatus, HbbsStatusAt): the status marker the device lifecycle reads
+// back and the instant it was confirmed. It is a column addition only with no
+// data transform: AutoMigrate adds a NULL marker and a zero instant, so old
+// rows stay unknown until the next sync.
+//
+// DatabaseVersion 299 adds the derived HBBS presence fields to Peer
+// (HbbsOnline, LastHbbsSeen) and the PresenceSnapshot singleton table. They
+// are written only by the projection sync from one registration snapshot
+// instant; 0 means unknown. It is a column/table addition only with no data
+// transform: AutoMigrate adds them with their zero default and old rows stay
+// unknown until the next sync.
+//
+// DatabaseVersion 298 adds the server-observed audit table (ServerAudit):
+// what a trusted server process actually did, with the operator snapshot, the
+// object identity at event time, the observed result and a bounded context.
+// It is a new table only with no data transform; the client-reported audit
+// tables are unchanged. The 297 audit correlation columns below stay as
+// described.
+//
+// DatabaseVersion 297 adds audit correlation and deduplication columns to
+// AuditConn and AuditFile: RegistrationGuid (the HBBS registration GUID the
+// client report was correlated with at write time; NULL on rows created before
+// this change and never backfilled), Source, Nonce, ConnAuditRef, ConnId (the
+// client connection id carried by file events) and a unique
+// DedupKey. It is a column addition only with no data transform: AutoMigrate
+// adds the columns with their defaults and old rows are not rewritten. The 295
+// peer projection below stays gated on crossing 295, so an install already at
+// 295 is never rerun by this bump.
+//
+// 296 added Peer.LastSysinfoAt, the unix seconds of the last
+// accepted /api/sysinfo inventory report. It is a column addition only with no
+// data transform; AutoMigrate adds the column with its zero default. The 295
+// peer projection below stays gated on crossing 295, so an install already at
+// 295 is never rerun by this bump.
+//
+// peerProjectionMigrationVersion 295 derives the peer GUID projection from HBBS
+// registrations and records each row's match/assignment state. It was
+// renumbered from 288 when main's recorded migrations took 288-294; it is not
+// PR #346's rejected 288, which was withdrawn. The projection
+// preflight runs after AutoMigrate and before the version row is written, only
+// on the upgrade that crosses 295, so an unreachable or malformed HBBS answer
+// leaves the install below 295 and the migration is retried on the next start
+// while a later schema bump never reruns it. A fresh install with an empty
+// peer table skips the projection entirely.
 //
 // 293 widens protocol-bound credentials for authenticated encryption at rest.
 // 292 drops the unused Builder workflow_filename configuration column.
@@ -141,9 +159,9 @@ const (
 	DatabaseVersion                         = 305
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
+	peerProjectionMigrationVersion          = 295
 	buildCapabilityMigrationVersion         = 289
 	builderWorkflowFilenameRemovalVersion   = 292
-	peerProjectionMigrationVersion          = 295
 )
 
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
@@ -191,9 +209,8 @@ var rootCmd = &cobra.Command{
 		relayPort, relayErr := config.LocalRelayPort(global.Config.Admin.RelayServerPort)
 		global.Config.Admin.RelayServerPort = relayPort
 		if relayErr != nil {
-			global.Logger.Warn("invalid HBBR_PORT; keeping the configured relay port", "error", relayErr)
+			global.Logger.Warn(relayErr.Error())
 		}
-
 		// Migrate legacy credentials once before loading settings or starting
 		// any request-serving goroutine; completion is recorded atomically with
 		// the data. Keep local recovery commands available: they run through
@@ -221,13 +238,18 @@ var rootCmd = &cobra.Command{
 		// иначе они откатываются к env/файлам при рестарте.
 		// The bundled services restore their policies before opening listeners.
 		// Keep the legacy startup behavior for manually launched API servers.
+		var replayDone <-chan struct{}
 		if replayServerCmdsEnabled() {
-			replayDone := admin.ReplayServerCmds()
-			startPeerProjectionSync(replayDone)
+			replayDone = admin.ReplayServerCmds()
 		} else {
-			startPeerProjectionSync(nil)
+			done := make(chan struct{})
+			close(done)
+			replayDone = done
 		}
-		startInternalCmdListener()
+		startPeerProjectionSync(replayDone)
+		if err := startInternalCmdListener(); err != nil {
+			return err
+		}
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
@@ -468,6 +490,7 @@ func InitGlobal(serve bool) error {
 	//service
 	service.New(&global.Config, global.DB, global.Logger, global.Jwt, global.Lock)
 
+	// The login limiter is created in RunE after product settings are applied.
 	global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
 		HeartbeatRatePerMinute:   global.Config.App.HeartbeatRatePerMinute,
 		ReportRatePerMinute:      global.Config.App.ReportRatePerMinute,
@@ -703,8 +726,8 @@ func preflightCustomBuildBrandingFieldRows(db *gorm.DB, tableName string, tableM
 }
 
 // preflightPeerProjection derives the peer GUID projection exactly once, on
-// the upgrade that crosses version 288. It compares the last recorded Version
-// row with the target so a later schema bump (for example 288 -> 289) never
+// the upgrade that crosses version 295. It compares the last recorded Version
+// row with the target so a later schema bump (for example 295 -> 296) never
 // clears and rewrites GUIDs, recomputes assignment state, or re-acquires the
 // HBBS dependency. It skips a fresh install whose peer table is empty, and
 // fails closed (so the version is not recorded and the migration is retried)
@@ -741,7 +764,7 @@ func preflightPeerProjection(db *gorm.DB, version uint) error {
 			err, version,
 		)
 	}
-	global.Logger.Info("peer GUID projection", "log", report.Log)
+	global.Logger.Info(fmt.Sprintf("peer GUID projection: %s", report.Log))
 	return nil
 }
 
@@ -796,7 +819,7 @@ func initializeAccessPolicy() {
 		if errors.Is(err, service.ErrMustLoginUnavailable) {
 			global.Logger.Error(service.AccessPolicyInitUnavailableMessage)
 		} else {
-			global.Logger.Error("access policy initialization", "error", err)
+			global.Logger.Error(fmt.Sprintf("access policy initialization: %v", err))
 		}
 		return
 	}
@@ -844,16 +867,16 @@ func syncPeerProjectionOnce() {
 	defer peerProjectionSyncLock.Unlock()
 	report, err := service.SyncPeerProjection(global.DB, peerProjectionSource())
 	if err != nil {
-		global.Logger.Error("peer projection sync", "error", err)
+		global.Logger.Error(fmt.Sprintf("peer projection sync: %v", err))
 		return
 	}
 	// A steady state tick performs one presence-snapshot update and no
 	// peer-row writes; keep it out of the info log.
 	if report.Created+report.Updated+report.Gone > 0 {
-		global.Logger.Info("peer projection sync", "log", report.Log)
+		global.Logger.Info(fmt.Sprintf("peer projection sync: %s", report.Log))
 		return
 	}
-	global.Logger.Debug("peer projection sync", "log", report.Log)
+	global.Logger.Debug(fmt.Sprintf("peer projection sync: %s", report.Log))
 }
 
 // startInternalCmdListener serves the loopback-only policy channel HBBS uses
@@ -869,17 +892,16 @@ func startInternalCmdListener() error {
 	}
 	listener, err := internalCmdListen(port)
 	if err != nil {
-		global.Logger.Error(
-			"INTERNAL POLICY LISTENER UNAVAILABLE; HBBS registration-continuity queries will fail closed",
-			"address", fmt.Sprintf("%s:%d", internalcmd.LoopbackHost, port),
-			"error", err,
-		)
+		global.Logger.Error(fmt.Sprintf(
+			"INTERNAL POLICY LISTENER UNAVAILABLE on %s:%d: %v; HBBS registration-continuity queries will fail closed",
+			internalcmd.LoopbackHost, port, err,
+		))
 		return nil
 	}
 	server := internalcmd.NewServer(&service.PolicyHandler{}, global.Logger)
 	go func() {
 		if err := server.Serve(listener); err != nil {
-			global.Logger.Error("internal policy listener stopped", "error", err)
+			global.Logger.Error(fmt.Sprintf("internal policy listener stopped: %v", err))
 		}
 	}()
 	return nil
@@ -948,8 +970,8 @@ func Migrate(version uint) error {
 			&model.GithubBuildConfig{},
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},
-			&model.ProductSetting{},
 			&model.PresenceSnapshot{},
+			&model.ProductSetting{},
 		); err != nil {
 			return err
 		}

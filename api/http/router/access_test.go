@@ -14,10 +14,10 @@ import (
 	"golang.org/x/text/language"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"log/slog"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
-	apilogger "rustdesk-server/api/lib/logger"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
@@ -58,7 +58,7 @@ func TestAccessRoutesRequireServerAdmin(t *testing.T) {
 		service.DB, service.AllService, service.Config, service.Logger = oldDB, oldServices, oldConfig, oldLogger
 		global.DB, global.Config, global.Localizer, global.Logger = oldGlobalDB, oldGlobalConfig, oldGlobalLocalizer, oldGlobalLogger
 	})
-	logger := apilogger.Discard()
+	logger := slog.New(slog.DiscardHandler)
 	service.DB = db
 	service.Config = &config.Config{App: config.App{TokenExpire: time.Hour}}
 	service.Logger = logger

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"log/slog"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"log/slog"
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
@@ -68,8 +68,7 @@ func newAccessPolicyInitDB(t *testing.T) (*gorm.DB, *bytes.Buffer) {
 	}
 	var output bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{
-		Level: slog.LevelDebug,
-		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.TimeKey {
 				return slog.Attr{}
 			}

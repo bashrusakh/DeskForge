@@ -37,20 +37,27 @@ if command -v google-chrome >/dev/null 2>&1; then
 fi
 "$python" tests/webclient_video_browser.py "$root" "$output/head" head
 if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
-  base="$tmp/base"
-  git worktree add --detach "$base" "$VIDEO_BASE_SHA"
-  (
-    cd "$base/web-client-ui"
-    bun install --lockfile-only --ignore-scripts
-    bun install --frozen-lockfile
-  )
-  (
-    cd "$base/api/resources/web/js"
-    # The base revision predates the Bun migration and carries both npm and Yarn
-    # locks. The original CI used package-lock.json; import that exact baseline.
-    rm -f yarn.lock
-    bun install --lockfile-only --ignore-scripts
-    bun install --frozen-lockfile
-  )
-  "$python" tests/webclient_video_browser.py "$base" "$output/base" base
+  # A stacked PR's base SHA can predate this test (and the UI it exercises);
+  # the HEAD test cannot pass against such a base tree, so only compare when
+  # the base carries the same test contract.
+  if ! git cat-file -e "$VIDEO_BASE_SHA:tests/webclient_video_browser.py" 2>/dev/null; then
+    echo "Skipping base comparison: $VIDEO_BASE_SHA does not contain tests/webclient_video_browser.py"
+  else
+    base="$tmp/base"
+    git worktree add --detach "$base" "$VIDEO_BASE_SHA"
+    (
+      cd "$base/web-client-ui"
+      bun install --lockfile-only --ignore-scripts
+      bun install --frozen-lockfile
+    )
+    (
+      cd "$base/api/resources/web/js"
+      # The base revision predates the Bun migration and carries both npm and Yarn
+      # locks. The original CI used package-lock.json; import that exact baseline.
+      rm -f yarn.lock
+      bun install --lockfile-only --ignore-scripts
+      bun install --frozen-lockfile
+    )
+    "$python" tests/webclient_video_browser.py "$base" "$output/base" base
+  fi
 fi

@@ -42,7 +42,7 @@
           ]"/>
         </template>
       </data-table>
-      <div class="list-page">
+      <template #footer>
         <el-pagination
             background
             layout="prev, pager, next, sizes, jumper"
@@ -51,7 +51,7 @@
             v-model:current-page="listQuery.page"
             :total="listRes.total"
         />
-      </div>
+      </template>
     </page-section>
 
     <!-- Create: the secret never leaves this local dialog state. -->
@@ -145,13 +145,13 @@ const listQuery = reactive({ page: 1, page_size: 10 })
 const getList = createLatestListLoader(listQuery, listRes, tokenList)
 
 const columns = computed(() => [
-  { prop: 'name', label: T('Name'), align: 'left', minWidth: 160 },
-  { label: T('DeviceTokenScopes'), slot: 'scopes', align: 'left', minWidth: 180 },
-  { label: T('DeviceTokenCreatedBy'), slot: 'createdBy', align: 'left', minWidth: 140 },
-  { label: T('DeviceTokenExpiresAt'), slot: 'expiresAt', align: 'left', minWidth: 170 },
-  { label: T('Status'), slot: 'state', align: 'center', width: 120 },
-  { label: T('DeviceTokenLastUsed'), slot: 'lastUsed', align: 'left', minWidth: 170 },
-  { label: T('Actions'), slot: 'actions', align: 'right', width: 150 },
+  { prop: 'name', label: T('Name'), minWidth: 160 },
+  { label: T('DeviceTokenScopes'), slot: 'scopes', minWidth: 180 },
+  { label: T('DeviceTokenCreatedBy'), slot: 'createdBy', minWidth: 140 },
+  { label: T('DeviceTokenExpiresAt'), slot: 'expiresAt', minWidth: 170 },
+  { label: T('Status'), slot: 'state', width: 120 },
+  { label: T('DeviceTokenLastUsed'), slot: 'lastUsed', minWidth: 170 },
+  { label: T('Actions'), slot: 'actions', width: 150 },
 ])
 
 const createDialog = reactive({
@@ -234,7 +234,7 @@ onMounted(() => {
 </script>
 
 <style scoped lang="scss">
-.device-token-page .list-page {
+.device-token-page .table-pagination {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;

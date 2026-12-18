@@ -27,6 +27,7 @@ type App struct {
 	RequireAdminMFA  bool          `mapstructure:"require-admin-mfa"`
 	CaptchaThreshold int           `mapstructure:"captcha-threshold"`
 	BanThreshold     int           `mapstructure:"ban-threshold"`
+	ApiBase          string        `mapstructure:"api-base"`
 	// Pre-login report budgets per client IP, in requests per minute. Each
 	// class has its own token bucket. An absent value selects the documented
 	// defaults in utils (heartbeat 1200, sysinfo/audit 300, switch-grant 60);

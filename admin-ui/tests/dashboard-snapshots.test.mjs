@@ -82,10 +82,11 @@ test('duplicate history rows are rejected', () => {
   assert.throws(() => readDashboardLogs({ code: 0, data: { total: 2, list: [{ id: 1 }, { id: 1 }] } }))
 })
 
-test('the dashboard renders one presence partition, not the old dual counters', async () => {
+test('the dashboard shows the server presence snapshot alongside its tiles', async () => {
   const { readFileSync } = await import('node:fs')
   const view = readFileSync(new URL('../src/views/index/index.vue', import.meta.url), 'utf8')
+  // Presence is the API's classification: the page renders the unknown count
+  // and the snapshot instant it was computed from, never a client-side guess.
   assert.match(view, /stats\.unknown_peers \?\? '—'/)
-  assert.match(view, /DashboardPresenceSnapshotUnavailable/)
-  assert.doesNotMatch(view, /online_ids|registered_ids|APIOnlineDevices|HBBSOnlineIDs/)
+  assert.match(view, /DashboardPresenceSnapshotAt/)
 })

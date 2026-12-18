@@ -934,9 +934,17 @@ async fn make_pair_(
                             register_peer(&mut peers, &rf.uuid, stream, token, |stream| {
                                 // Reserve both session slots at the first registration.
                                 // The partner consumes no additional session capacity.
-                                sessions.clone().try_acquire_many_owned(2).ok().map(|permit| {
-                                    (Box::new(stream) as Box<dyn StreamTrait>, permit, paired_tx)
-                                })
+                                sessions
+                                    .clone()
+                                    .try_acquire_many_owned(2)
+                                    .ok()
+                                    .map(|permit| {
+                                        (
+                                            Box::new(stream) as Box<dyn StreamTrait>,
+                                            permit,
+                                            paired_tx,
+                                        )
+                                    })
                             });
                         (registration, remaining)
                     };
@@ -1682,6 +1690,8 @@ mod tests {
             uuid: uuid.clone(),
             ..Default::default()
         });
+        // Every relay pair needs a live HBBS grant.
+        assert_eq!(grant(&uuid, [0xab; 16], 1).await, "OK");
         tcp.send(&request).await.unwrap();
         timeout(5000, async {
             while !PEERS.lock().await.contains_key(&uuid) {
@@ -1777,10 +1787,13 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let limiter = Limiter::new(1024. * 1024. * 1024.);
         let mut request = RendezvousMessage::new();
+        let uuid = uuid::Uuid::new_v4().to_string();
         request.set_request_relay(RequestRelay {
-            uuid: uuid::Uuid::new_v4().to_string(),
+            uuid: uuid.clone(),
             ..Default::default()
         });
+        // Every relay pair needs a live HBBS grant.
+        assert_eq!(grant(&uuid, [0xab; 16], 1).await, "OK");
         let mut first = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let first_task = tokio::spawn(make_pair(
@@ -2862,6 +2875,16 @@ mod tests {
         assert_eq!(normalize_relay_ip("::"), "0.0.0.0");
         assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
     }
+    fn limiter() -> Limiter {
+        <Limiter>::new(1_000_000_000 as _)
+    }
+
+    /// Issue a relay grant through the real command path, as HBBS would.
+    async fn grant(uuid: &str, target: [u8; 16], subject: u32) -> String {
+        let line = format!(
+            "relay-grant {uuid} {} {subject}",
+            libsodium_rs::utils::bin2hex(&target)
+        );
+        check_cmd(line.as_bytes(), limiter(), false).await
+    }
 }
-
-

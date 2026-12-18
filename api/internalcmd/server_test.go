@@ -98,7 +98,7 @@ type recordingLogger struct {
 func (l *recordingLogger) Debug(msg string, args ...any) { l.record(append([]any{msg}, args...)...) }
 func (l *recordingLogger) Warn(msg string, args ...any)  { l.record(append([]any{msg}, args...)...) }
 
-func (l *recordingLogger) record(args ...interface{}) {
+func (l *recordingLogger) record(args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.messages = append(l.messages, fmt.Sprint(args...))
