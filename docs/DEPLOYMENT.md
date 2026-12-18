@@ -425,8 +425,11 @@ release channel. After the first tagged release under this policy:
 | `sha-<full commit SHA>` | Tested build identified by source commit. |
 
 Stable images report the corresponding Git tag (for example `v1.2.3`) as the
-application version. Beta and local source builds retain the version from
-`api/resources/version`. Stable publication does not require editing that file.
+application version. Beta images report a git-derived prerelease identity
+(for example `v1.2.3-49-g3a7566d`: nearest reachable tag, commit distance and
+abbreviated commit) and expose a beta marker to the admin panel. Local source
+builds without build metadata retain `api/resources/version` and are not beta.
+Stable publication does not require editing that file.
 
 There is no scheduled publication. PR validation does not publish images.
 Before the first stable tag is successfully published, the previous `latest`
