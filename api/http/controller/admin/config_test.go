@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -195,5 +197,57 @@ func TestAppConfigReportsSwaggerFlag(t *testing.T) {
 		if recorder.Code != http.StatusOK || payload.Data.ShowSwagger == nil || *payload.Data.ShowSwagger != enabled {
 			t.Fatalf("show_swagger=%d: status=%d body=%s", enabled, recorder.Code, recorder.Body.String())
 		}
+	}
+}
+
+// The public admin config response is the admin panel's single source for the
+// server version and beta marker; /api/version remains the native-client
+// endpoint. Both values come from the resources directory.
+func TestAdminConfigReportsVersionAndBeta(t *testing.T) {
+	previousConfig := global.Config
+	previousServices := service.AllService
+	t.Cleanup(func() {
+		global.Config = previousConfig
+		service.AllService = previousServices
+	})
+
+	resources := t.TempDir()
+	if err := os.WriteFile(filepath.Join(resources, "version"), []byte("v2.3.4-7-gabcdef0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(resources, "beta"), []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	global.Config.Gin.ResourcesPath = resources
+	global.Config.Admin.Title = "DeskForge Test"
+	service.AllService = &service.Service{AppService: &service.AppService{}}
+
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/api/admin/config/admin", nil)
+	(&Config{}).AdminConfig(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			Title   string `json:"title"`
+			Version string `json:"version"`
+			Beta    bool   `json:"beta"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid response: %v", err)
+	}
+	if payload.Data.Title != "DeskForge Test" {
+		t.Fatalf("data.title = %q, want DeskForge Test", payload.Data.Title)
+	}
+	if payload.Data.Version != "v2.3.4-7-gabcdef0" {
+		t.Fatalf("data.version = %q, want v2.3.4-7-gabcdef0", payload.Data.Version)
+	}
+	if !payload.Data.Beta {
+		t.Fatal("data.beta = false, want true for a beta marker")
 	}
 }

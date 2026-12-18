@@ -123,12 +123,16 @@ func (co *Config) ServerAddresses(c *gin.Context) {
 // AdminConfig returns public admin branding, with optional authenticated greeting data.
 // @Tags ADMIN
 // @Summary Get public admin configuration
-// @Description Public pre-authentication route returning the admin title and, when a valid api-token is supplied, the personalized greeting.
+// @Description Public pre-authentication route returning the admin title, the application version and beta marker, and, when a valid api-token is supplied, the personalized greeting. version is the same value /api/version reports; beta is true only for beta-channel images.
 // @Produce  json
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
 // @Router /admin/config/admin [get]
 func (co *Config) AdminConfig(c *gin.Context) {
+
+	app := service.AllService.AppService
+	version := app.GetAppVersion()
+	beta := app.IsBeta()
 
 	u := &model.User{}
 	token := c.GetHeader("api-token")
@@ -141,7 +145,9 @@ func (co *Config) AdminConfig(c *gin.Context) {
 
 	if u.Id == 0 {
 		response.Success(c, &gin.H{
-			"title": global.Config.Admin.Title,
+			"title":   global.Config.Admin.Title,
+			"version": version,
+			"beta":    beta,
 		})
 		return
 	}
@@ -160,8 +166,10 @@ func (co *Config) AdminConfig(c *gin.Context) {
 	//replace {{username}} to username
 	hello = strings.Replace(hello, "{{username}}", u.Username, -1)
 	response.Success(c, &gin.H{
-		"title": global.Config.Admin.Title,
-		"hello": hello,
+		"title":   global.Config.Admin.Title,
+		"hello":   hello,
+		"version": version,
+		"beta":    beta,
 	})
 }
 
