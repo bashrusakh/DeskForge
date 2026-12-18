@@ -879,3 +879,98 @@ test('connection discards queued video from a previously confirmed display befor
   assert.equal(acknowledged, 1);
   assert.notEqual(conn._firstFrame, true);
 });
+
+// ACK-contract fixture: the same real Connection with only the transport
+// boundary stubbed. Acks, refresh requests and decoded-output notifications
+// are recorded instead of sent, so each assertion observes exactly what
+// handleVideoFrame did and in which order.
+function loadAckConnection() {
+  const { conn } = loadConnection();
+  conn._firstFrame = true;
+  const acks = [];
+  const refreshes = [];
+  const decoded = [];
+  const events = [];
+  conn.sendVideoReceived = () => { acks.push('ack'); events.push('ack'); };
+  conn._requestRefresh = () => refreshes.push('refresh');
+  conn._quality = { video() {}, decoded() { decoded.push('decoded'); } };
+  return { conn, acks, refreshes, decoded, events };
+}
+
+test('connection acks a WebCodecs frame on receipt, without decoder output', () => {
+  const { conn, acks, refreshes, decoded, events } = loadAckConnection();
+  const pushed = [];
+  conn._webcodecs = {
+    selectCodec() {},
+    pushFrames(codec, frames) { pushed.push({ codec, frames }); events.push('push'); },
+  };
+  conn._probedDecoding = { vp9: CODECS.vp9 };
+  const frames = [{ data: new Uint8Array([1]), key: true, pts: 0 }];
+  conn.handleVideoFrame({ display: 0, vp9s: { frames } });
+  assert.deepEqual(pushed, [{ codec: 'vp9', frames }]);
+  // The ack follows the enqueue immediately: no decoded output ever ran,
+  // so the peer is released even if the worker drops these frames.
+  assert.deepEqual(events, ['push', 'ack']);
+  assert.equal(acks.length, 1);
+  assert.equal(decoded.length, 0);
+  assert.equal(refreshes.length, 0);
+});
+
+test('connection acks OGV VP9 after the last frame of a batch completes, not on receipt', () => {
+  const { conn, acks } = loadAckConnection();
+  const completions = [];
+  conn._videoDecoder = {
+    processFrame(data, callback) { completions.push(callback); },
+  };
+  conn.handleVideoFrame({ display: 0, vp9s: { frames: [
+    { data: new Uint8Array([1]), key: true, pts: 0 },
+    { data: new Uint8Array([2]), key: false, pts: 1 },
+  ] } });
+  assert.equal(completions.length, 2);
+  assert.equal(acks.length, 0); // OGV does not ack on receipt
+  completions[0](true);
+  assert.equal(acks.length, 0); // nor after the first frame completes
+  completions[1](true);
+  assert.equal(acks.length, 1); // one ack once every frame completed
+});
+
+test('connection acks one batched OGV frame set exactly once, not once per frame', () => {
+  const { conn, acks } = loadAckConnection();
+  const completions = [];
+  conn._videoDecoder = {
+    processFrame(data, callback) { completions.push(callback); },
+  };
+  conn.handleVideoFrame({ display: 0, vp9s: { frames: Array.from({ length: 5 }, (_, i) => ({
+    data: new Uint8Array([i]), key: i === 0, pts: i,
+  })) } });
+  assert.equal(completions.length, 5);
+  for (const complete of completions.slice(0, -1)) {
+    complete(true);
+    assert.equal(acks.length, 0);
+  }
+  completions.at(-1)(true);
+  assert.equal(acks.length, 1); // a batch of N is one ack, not N
+});
+
+test('connection acks once and refreshes once when OGV awaits a key frame', () => {
+  const { conn, acks, refreshes } = loadAckConnection();
+  conn._ogvAwaitingKey = true;
+  let submitted = 0;
+  conn._videoDecoder = { processFrame() { submitted++; } };
+  conn.handleVideoFrame({ display: 0, vp9s: { frames: [
+    { data: new Uint8Array([1]), key: false, pts: 0 },
+    { data: new Uint8Array([2]), key: false, pts: 1 },
+  ] } });
+  assert.equal(submitted, 0); // nothing is submitted without a key frame
+  assert.equal(acks.length, 1);
+  assert.equal(refreshes.length, 1);
+});
+
+test('connection acks once and refreshes once for an unsupported codec frame', () => {
+  const { conn, acks, refreshes } = loadAckConnection();
+  conn.handleVideoFrame({ display: 0, h264s: { frames: [
+    { data: new Uint8Array([1]), key: true, pts: 0 },
+  ] } });
+  assert.equal(acks.length, 1);
+  assert.equal(refreshes.length, 1);
+});
