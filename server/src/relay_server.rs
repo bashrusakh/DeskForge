@@ -1017,26 +1017,48 @@ impl StreamTrait for FramedStream {
     }
 
     fn into_halves(mut self: Box<Self>, raw: bool) -> (RelayRead, RelayWrite) {
-        use hbb_common::tokio_util::codec::{Framed, FramedParts};
+        use hbb_common::{
+            bytes::Buf,
+            bytes_codec::BytesCodec,
+            tokio_util::codec::{Framed, FramedParts},
+        };
 
         debug_assert!(!self.is_secured() && self.3 == 0);
         if raw {
             self.set_raw();
-            // The registration only reads. Retain the original sink if any
-            // pending output exists rather than bypassing those bytes.
-            if self.write_buffer().is_empty() {
-                let parts = self.0.into_parts();
-                let (reader, writer) = tokio::io::split(parts.io);
-                let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
-                read_parts.read_buf = parts.read_buf;
-                read_parts.write_buf = parts.write_buf;
-                let reader =
-                    Framed::from_parts(read_parts).map(|result| result.map(|bytes| bytes.freeze()));
-                let writer = hbb_common::futures_util::sink::unfold(
-                    writer,
-                    |mut writer, mut bytes: Bytes| async move {
-                        while !bytes.is_empty() {
-                            if writer.write_buf(&mut bytes).await? == 0 {
+        }
+        // Preserve pending output and avoid separate header writes on scalar-only transports.
+        if self.write_buffer().is_empty() && (raw || self.0.get_ref().is_write_vectored()) {
+            let parts = self.0.into_parts();
+            let (reader, writer) = tokio::io::split(parts.io);
+            let mut read_parts = FramedParts::new::<Bytes>(reader, parts.codec);
+            read_parts.read_buf = parts.read_buf;
+            read_parts.write_buf = parts.write_buf;
+            let reader =
+                Framed::from_parts(read_parts).map(|result| result.map(|bytes| bytes.freeze()));
+            let writer = hbb_common::futures_util::sink::unfold(
+                writer,
+                move |mut writer, bytes: Bytes| async move {
+                    if raw {
+                        // A single contiguous payload has no gather-write benefit.
+                        // Preserve the original single-write error semantics, including Interrupted.
+                        let mut remaining = bytes.as_ref();
+                        while !remaining.is_empty() {
+                            let written = writer.write(remaining).await?;
+                            if written == 0 {
+                                return Err(Error::new(
+                                    std::io::ErrorKind::WriteZero,
+                                    "failed to write relay payload",
+                                )
+                                .into());
+                            }
+                            remaining = &remaining[written..];
+                        }
+                    } else {
+                        let (header, len) = BytesCodec::encode_header(bytes.len())?;
+                        let mut frame = Buf::chain(&header[..len], bytes);
+                        while frame.has_remaining() {
+                            if writer.write_buf(&mut frame).await? == 0 {
                                 return Err(Error::new(
                                     std::io::ErrorKind::WriteZero,
                                     "failed to write frame to transport",
@@ -1044,12 +1066,12 @@ impl StreamTrait for FramedStream {
                                 .into());
                             }
                         }
-                        writer.flush().await?;
-                        Ok::<_, hbb_common::anyhow::Error>(writer)
-                    },
-                );
-                return (Box::pin(reader), Box::pin(writer));
-            }
+                    }
+                    writer.flush().await?;
+                    Ok::<_, hbb_common::anyhow::Error>(writer)
+                },
+            );
+            return (Box::pin(reader), Box::pin(writer));
         }
 
         let (sink, stream) = self.0.split();
@@ -1803,6 +1825,184 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mixed_tcp_sink_gathers_original_payload_across_partial_writes() {
+        use std::{
+            io::{ErrorKind, IoSlice},
+            task::{Context, Poll},
+        };
+        use tokio::io::ReadBuf;
+
+        struct Probe {
+            payload: Bytes,
+            written: usize,
+            failure: Option<(usize, ErrorKind)>,
+            flushed: Arc<AtomicBool>,
+        }
+
+        impl AsyncRead for Probe {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &mut ReadBuf<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Pending
+            }
+        }
+
+        impl AsyncWrite for Probe {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
+                panic!("unexpected scalar write")
+            }
+
+            fn is_write_vectored(&self) -> bool {
+                true
+            }
+
+            fn poll_write_vectored(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                bufs: &[IoSlice<'_>],
+            ) -> Poll<std::io::Result<usize>> {
+                let this = self.get_mut();
+                let header = [1u8, 1];
+                let payload_offset = this.written.saturating_sub(header.len());
+                if this.written < header.len() {
+                    assert_eq!(bufs.len(), 2);
+                    assert_eq!(&*bufs[0], &header[this.written..]);
+                } else {
+                    assert_eq!(bufs.len(), 1);
+                }
+                let actual = &*bufs[bufs.len() - 1];
+                let expected = &this.payload[payload_offset..];
+                assert_eq!(actual.as_ptr(), expected.as_ptr());
+                assert_eq!(actual, expected);
+                if let Some((offset, kind)) = this.failure {
+                    if this.written >= offset {
+                        return match kind {
+                            ErrorKind::TimedOut => Poll::Pending,
+                            ErrorKind::WriteZero => Poll::Ready(Ok(0)),
+                            _ => Poll::Ready(Err(Error::from(kind))),
+                        };
+                    }
+                }
+                let n = if this.written == 0 {
+                    1
+                } else {
+                    (header.len() + this.payload.len() - this.written).min(5)
+                };
+                this.written += n;
+                Poll::Ready(Ok(n))
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                assert_eq!(self.written, self.payload.len() + 2);
+                if let Some((offset, kind)) = self.failure {
+                    assert_eq!(offset, self.written);
+                    return Poll::Ready(Err(Error::from(kind)));
+                }
+                self.flushed.store(true, Ordering::Relaxed);
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_shutdown(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let addr = "192.0.2.1:12345".parse().unwrap();
+        for failure in [
+            None,
+            Some((1, ErrorKind::WriteZero)),
+            Some((6, ErrorKind::BrokenPipe)),
+            Some((6, ErrorKind::Interrupted)),
+            Some((6, ErrorKind::TimedOut)),
+            Some((66, ErrorKind::BrokenPipe)),
+        ] {
+            let payload = Bytes::from(vec![7; 64]);
+            let flushed = Arc::new(AtomicBool::new(false));
+            let transport = with_write_stall_timeout(
+                Probe {
+                    payload: payload.clone(),
+                    written: 0,
+                    failure,
+                    flushed: flushed.clone(),
+                },
+                Duration::from_millis(50),
+            );
+            let (_, mut sink) = Box::new(FramedStream::from(transport, addr)).into_halves(false);
+            let result = timeout(2000, sink.send(payload)).await.unwrap();
+            if let Some((_, kind)) = failure {
+                assert_eq!(
+                    result.unwrap_err().downcast_ref::<Error>().unwrap().kind(),
+                    kind
+                );
+                assert!(!flushed.load(Ordering::Relaxed));
+            } else {
+                result.unwrap();
+                assert!(flushed.load(Ordering::Relaxed));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn mixed_tcp_split_preserves_read_ahead_and_pending_output() {
+        use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        for pending in [false, true] {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            let (socket, peer_addr) = listener.accept().await.unwrap();
+            let mut framed = FramedStream::from(
+                with_write_stall_timeout(socket, RELAY_WRITE_STALL_TIMEOUT),
+                peer_addr,
+            );
+            let payload = Bytes::from_static(b"read-ahead");
+            BytesCodec::new()
+                .encode(payload.clone(), framed.read_buffer_mut())
+                .unwrap();
+            let first = Bytes::from_static(b"pending");
+            let second = Bytes::from(vec![9; 16384]);
+            let mut expected = BytesMut::new();
+            if pending {
+                BytesCodec::new()
+                    .encode(first.clone(), &mut expected)
+                    .unwrap();
+                framed.write_buffer_mut().extend_from_slice(&expected);
+            }
+            BytesCodec::new()
+                .encode(second.clone(), &mut expected)
+                .unwrap();
+            // Construct a readable Framed state with deterministic buffered input.
+            framed.0 = hbb_common::tokio_util::codec::Framed::from_parts(framed.0.into_parts());
+            let (mut reader, mut writer) = Box::new(framed).into_halves(false);
+            assert_eq!(
+                timeout(1000, reader.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap(),
+                payload
+            );
+            let mut received = vec![0; expected.len()];
+            let (sent, read) = tokio::join!(
+                writer.send(second),
+                timeout(1000, client.read_exact(&mut received))
+            );
+            sent.unwrap();
+            read.unwrap().unwrap();
+            assert_eq!(received.as_slice(), expected.as_ref());
+        }
+    }
+
+    #[tokio::test]
     async fn relay_raw_sink_writes_original_bytes_and_propagates_errors() {
         use std::{
             io,
@@ -1849,6 +2049,18 @@ mod tests {
                 let n = buf.len().min(3);
                 this.offset += n;
                 Poll::Ready(Ok(n))
+            }
+
+            fn poll_write_vectored(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &[std::io::IoSlice<'_>],
+            ) -> Poll<io::Result<usize>> {
+                panic!("raw payload must retain scalar writes");
+            }
+
+            fn is_write_vectored(&self) -> bool {
+                true
             }
 
             fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {

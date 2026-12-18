@@ -8,7 +8,7 @@ use libsodium_rs::{
 };
 use protobuf::Message;
 use std::{
-    io::{self, Error, ErrorKind},
+    io::{self, Error, ErrorKind, IoSlice},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     ops::{Deref, DerefMut},
     pin::Pin,
@@ -330,6 +330,18 @@ impl AsyncWrite for DynTcpStream {
         AsyncWrite::poll_write(Pin::new(&mut self.0), cx, buf)
     }
 
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        AsyncWrite::poll_write_vectored(Pin::new(&mut self.0), cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.0.is_write_vectored()
+    }
+
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         AsyncWrite::poll_flush(Pin::new(&mut self.0), cx)
     }
@@ -425,6 +437,49 @@ impl Encrypt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dyn_tcp_stream_preserves_vectored_capability_and_fallback() {
+        use tokio::io::AsyncWriteExt;
+
+        struct ScalarOnly;
+        impl AsyncRead for ScalarOnly {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                _: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                Poll::Pending
+            }
+        }
+        impl AsyncWrite for ScalarOnly {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                buf: &[u8],
+            ) -> Poll<io::Result<usize>> {
+                assert_eq!(buf, b"ab");
+                Poll::Ready(Ok(buf.len()))
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let bufs = [IoSlice::new(b"ab"), IoSlice::new(b"cd")];
+        let mut scalar = DynTcpStream(Box::new(ScalarOnly));
+        assert!(!scalar.is_write_vectored());
+        assert_eq!(scalar.write_vectored(&bufs).await.unwrap(), 2);
+
+        let mut vectored = DynTcpStream(Box::new(io::Cursor::new(Vec::<u8>::new())));
+        assert!(vectored.is_write_vectored());
+        assert_eq!(vectored.write_vectored(&bufs).await.unwrap(), 4);
+    }
 
     const INITIATOR_PK: [u8; 32] = [1u8; 32];
     const RESPONDER_PK: [u8; 32] = [2u8; 32];
