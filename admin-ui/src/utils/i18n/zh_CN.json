@@ -3547,5 +3547,20 @@
   },
   "ServerMetrics": {
     "One": "指标"
+  },
+  "ServerVersion": {
+    "One": "版本"
+  },
+  "ServerVersionBeta": {
+    "One": "测试版"
+  },
+  "ServerVersionLoading": {
+    "One": "加载中…"
+  },
+  "ServerVersionUnknown": {
+    "One": "未知"
+  },
+  "ServerVersionUnavailable": {
+    "One": "不可用"
   }
 }

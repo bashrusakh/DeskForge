@@ -2,7 +2,7 @@
 # Multi-stage build: Rust server + Go API + Web Admin + s6-overlay
 
 # Stage 1: Cache Rust dependencies separately from both local crates.
-FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS rust-chef
+FROM rust:1.100.1-bookworm@sha256:348bbd81d9ca743b08e1093f830fb4c0460cedbf34e99689bb8f68872a33efd8 AS rust-chef
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar
@@ -79,7 +79,7 @@ RUN case "${TARGETARCH}" in \
     cp "/build/server/target/$RUST_TARGET/release/rustdesk-utils" /build/server/release/rustdesk-utils
 
 # Stage 2: Build Go API
-FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS go-toolchain
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-toolchain
 
 ENV GOTOOLCHAIN=local
 RUN apk add --no-cache gcc musl-dev
@@ -131,8 +131,8 @@ FROM scratch AS go-cache-export
 COPY --from=go-cache-collect /export/ /
 
 # Shared Node.js build toolchain with the pinned Bun package manager.
-# Bun installs dependencies; npm scripts continue to execute with Node.js.
-FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS js-toolchain
+# Node remains the runtime for project tests; Bun installs and runs package scripts.
+FROM node:26.15.1-bookworm@sha256:6b66aa7127c32ec7d85f8848f27144d574d5a8dae9616489ade726b912329eae AS js-toolchain
 COPY .bun-version /tmp/.bun-version
 RUN npm install --global --no-audit --no-fund "bun@$(cat /tmp/.bun-version)" \
     && test "$(bun --version)" = "$(cat /tmp/.bun-version)"
@@ -145,16 +145,16 @@ RUN bun install --frozen-lockfile
 COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/jsconfig.json admin-ui/vite.config.js ./
 COPY admin-ui/src ./src
 COPY admin-ui/public ./public
-RUN npm run build
+RUN bun run build
 
 # Official Swagger UI assets, shared by both API documentation pages.
 # Keep dependency installation independent from the build scripts and assets.
 FROM js-toolchain AS swagger-ui-builder
 WORKDIR /build/api/swagger-ui
-COPY api/swagger-ui/package.json api/swagger-ui/bun.lock api/swagger-ui/.npmrc ./
+COPY api/swagger-ui/package.json api/swagger-ui/bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY api/swagger-ui/build.mjs api/swagger-ui/swagger-initializer.js ./
-RUN npm run build
+RUN bun run build
 
 # Stage 3b: Web Client UI (Vue 3 + Element Plus on-demand subset) - build from source inside Docker
 FROM js-toolchain AS web-client-ui-builder
@@ -171,7 +171,7 @@ RUN cd /build/api/resources/web/js && bun install --frozen-lockfile
 COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
 COPY web-client-ui/src ./src
 COPY api/resources/web/js/src /build/api/resources/web/js/src
-RUN npm run build
+RUN bun run build
 
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS s6-stage
@@ -345,9 +345,16 @@ VOLUME /app/data
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD /usr/bin/healthcheck.sh
 
-# Override the packaged application version only when a release supplies it.
+# Bake the application identity resolved from git metadata by the build
+# workflow. Local source builds pass none and keep the checked-in
+# api/resources/version with no commit or beta marker.
 ARG VERSION
-RUN if [ -n "$VERSION" ]; then printf '%s' "$VERSION" > /app/resources/version; fi
+ARG COMMIT
+ARG BETA
+RUN set -eu; \
+    if [ -n "${VERSION:-}" ]; then printf '%s' "$VERSION" > /app/resources/version; fi; \
+    if [ -n "${COMMIT:-}" ]; then printf '%s' "$COMMIT" > /app/resources/commit; fi; \
+    if [ "${BETA:-}" = "true" ]; then printf '1' > /app/resources/beta; fi
 
 # Entry point
 ENTRYPOINT ["/init"]

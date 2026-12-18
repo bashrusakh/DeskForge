@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -215,6 +218,48 @@ func TestVersionCatalogSkipsUnverifiableSourceTagButKeepsValidVersions(t *testin
 	}
 }
 
+func TestVersionCatalogLogsSkippedReleaseDiagnosticsWithoutProviderData(t *testing.T) {
+	var output strings.Builder
+	previousLogger := Logger
+	Logger = slog.New(slog.NewTextHandler(&output, nil))
+	t.Cleanup(func() { Logger = previousLogger })
+
+	newVersionCatalogDB(t, "owner/repo")
+	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
+			return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
+		case strings.HasSuffix(req.URL.Path, "/releases"):
+			return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.7"},{"id":2,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
+		case req.URL.Path == "/repos/owner/repo/releases/1":
+			return githubResponse(http.StatusOK, testReleaseDetails(1, "offline-assets-1.4.7"), nil), nil
+		case req.URL.Path == "/repos/owner/repo/releases/2":
+			return githubResponse(http.StatusOK, testReleaseDetails(2, "offline-assets-1.4.8"), nil), nil
+		case req.URL.Path == "/repos/owner/repo/git/ref/tags/1.4.7":
+			return githubResponse(http.StatusNotFound, `{"message":"private provider detail github_pat_secret"}`, nil), nil
+		case req.URL.Path == "/repos/owner/repo/git/ref/tags/1.4.8":
+			return githubResponse(http.StatusOK, `{"ref":"refs/tags/1.4.8","object":{"sha":"`+strings.Repeat("a", 40)+`","type":"commit"}}`, nil), nil
+		default:
+			return githubResponse(http.StatusNotFound, `{"message":"unexpected endpoint"}`, nil), nil
+		}
+	}))
+	entries, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+	if err != nil || len(entries) != 1 || entries[0].DisplayVersion != "1.4.8" {
+		t.Fatalf("GetAvailableVersions() = %#v, %v; want the verified release retained", entries, err)
+	}
+	logged := output.String()
+	for _, want := range []string{"release skipped", "1.4.7", "status=404"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("skipped-release log = %q, want %q", logged, want)
+		}
+	}
+	for _, forbidden := range []string{"private provider detail", "github_pat_secret", "api.github.com"} {
+		if strings.Contains(logged, forbidden) {
+			t.Fatalf("skipped-release log leaked %q: %q", forbidden, logged)
+		}
+	}
+}
+
 func TestVersionCatalogSkipsReleaseDeletedAfterListing(t *testing.T) {
 	newVersionCatalogDB(t, "owner/repo")
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -324,6 +369,49 @@ func TestVersionCatalogFailsInsteadOfReturningEmptyCatalog(t *testing.T) {
 	if err == nil || entries != nil {
 		t.Fatalf("GetAvailableVersions() = %#v, %v; want an error when no release is verifiable", entries, err)
 	}
+	// The total failure keeps the per-release typed cause instead of
+	// collapsing to a plain message.
+	var catalogErr *versionCatalogError
+	if !errors.As(err, &catalogErr) || len(catalogErr.failures) != 1 || catalogErr.failures[0].version != "1.4.8" {
+		t.Fatalf("GetAvailableVersions() error = %T %v, want one release-scoped catalog failure", err, err)
+	}
+	if got, want := GithubSafeErrorMessage(err), "no offline-assets release passed verification"; got != want {
+		t.Fatalf("GithubSafeErrorMessage() = %q, want %q", got, want)
+	}
+	detail := GithubErrorDetail(err)
+	for _, want := range []string{"release 1.4.8", "status=404", "terminal=true"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("GithubErrorDetail() = %q, want %q", detail, want)
+		}
+	}
+	if strings.Contains(detail, "missing source tag") || strings.Contains(detail, "api.github.com") {
+		t.Fatalf("GithubErrorDetail() leaked provider data: %q", detail)
+	}
+}
+
+func TestVersionCatalogDistinguishesMissingAssetsReleasesFromFailedCandidates(t *testing.T) {
+	newVersionCatalogDB(t, "owner/repo")
+	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
+			return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
+		case strings.HasSuffix(req.URL.Path, "/releases"):
+			return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"not-an-assets-release"}]`, nil), nil
+		default:
+			return githubResponse(http.StatusNotFound, `{"message":"unexpected endpoint"}`, nil), nil
+		}
+	}))
+	entries, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+	if err == nil || entries != nil {
+		t.Fatalf("GetAvailableVersions() = %#v, %v; want an error without offline-assets releases", entries, err)
+	}
+	var catalogErr *versionCatalogError
+	if !errors.As(err, &catalogErr) || len(catalogErr.failures) != 0 {
+		t.Fatalf("GetAvailableVersions() error = %T %v, want an empty catalog error", err, err)
+	}
+	if got, want := GithubSafeErrorMessage(err), "configured repository has no usable offline-assets releases"; got != want {
+		t.Fatalf("GithubSafeErrorMessage() = %q, want %q", got, want)
+	}
 }
 
 func TestVersionCatalogSkipsInvalidReleaseAssetsButKeepsValidVersions(t *testing.T) {
@@ -416,6 +504,79 @@ func TestVersionCatalogConcurrentCallsShareOneRefresh(t *testing.T) {
 	}
 	if atomic.LoadInt32(&releases) != 1 || atomic.LoadInt32(&refs) != 1 {
 		t.Fatalf("refresh requests = releases:%d refs:%d, want one each", releases, refs)
+	}
+}
+
+func TestVersionCatalogResolvesReleasesWithBoundedConcurrency(t *testing.T) {
+	newVersionCatalogDB(t, "owner/repo")
+	const releaseCount = maxCatalogReleaseConcurrency * 2
+	sha := strings.Repeat("a", 40)
+
+	blocked := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(blocked) }) }
+	t.Cleanup(releaseAll)
+	windowFilled := make(chan struct{})
+	var windowOnce sync.Once
+	var inFlight, maxInFlight int32
+
+	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
+			return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
+		case strings.HasSuffix(req.URL.Path, "/releases"):
+			records := make([]string, 0, releaseCount)
+			for id := 1; id <= releaseCount; id++ {
+				records = append(records, fmt.Sprintf(`{"id":%d,"tag_name":"offline-assets-1.4.%d"}`, id, id))
+			}
+			return githubResponse(http.StatusOK, "["+strings.Join(records, ",")+"]", nil), nil
+		case strings.Contains(req.URL.Path, "/releases/"):
+			id := strings.TrimPrefix(req.URL.Path, "/repos/owner/repo/releases/")
+			current := atomic.AddInt32(&inFlight, 1)
+			for {
+				max := atomic.LoadInt32(&maxInFlight)
+				if current <= max || atomic.CompareAndSwapInt32(&maxInFlight, max, current) {
+					break
+				}
+			}
+			if current == int32(maxCatalogReleaseConcurrency) {
+				windowOnce.Do(func() { close(windowFilled) })
+			}
+			<-blocked
+			atomic.AddInt32(&inFlight, -1)
+			idNumber, err := strconv.ParseInt(id, 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			return githubResponse(http.StatusOK, testReleaseDetails(idNumber, "offline-assets-1.4."+id), nil), nil
+		case strings.HasPrefix(req.URL.Path, "/repos/owner/repo/git/ref/tags/"):
+			version := strings.TrimPrefix(req.URL.Path, "/repos/owner/repo/git/ref/tags/")
+			return githubResponse(http.StatusOK, `{"ref":"refs/tags/`+version+`","object":{"sha":"`+sha+`","type":"commit"}}`, nil), nil
+		default:
+			return githubResponse(http.StatusNotFound, `{"message":"unexpected endpoint"}`, nil), nil
+		}
+	}))
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+		done <- err
+	}()
+	windowObserved := true
+	select {
+	case <-windowFilled:
+	case <-time.After(5 * time.Second):
+		windowObserved = false
+	}
+	releaseAll()
+	if err := <-done; err != nil {
+		t.Fatalf("GetAvailableVersions() error = %v", err)
+	}
+	if !windowObserved {
+		t.Fatal("catalog did not fill the bounded concurrency window; release resolution is still sequential")
+	}
+	if got := atomic.LoadInt32(&maxInFlight); got != int32(maxCatalogReleaseConcurrency) {
+		t.Fatalf("max concurrent release resolutions = %d, want the bounded window %d", got, maxCatalogReleaseConcurrency)
 	}
 }
 

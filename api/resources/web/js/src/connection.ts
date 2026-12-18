@@ -102,6 +102,9 @@ export default class Connection {
     const attempt = ++this._attempt;
     this._closed = false;
     this._hash = undefined;
+    // The keyframe-refresh rate limit belongs to one attempt: a reconnect
+    // must not inherit the previous attempt's throttle window.
+    this._lastRefreshMs = 0;
     try {
       await this._start(id, attempt);
     } catch (e: any) {

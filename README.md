@@ -25,7 +25,7 @@ Stable releases and development builds ship through separate channels, so you ca
 
 | | |
 | :--- | :--- |
-| 🖥️ **Remote access**<br>RustDesk-compatible ID and relay services, plus browser-based remote control. | 🧩 **Custom Client Builder**<br>Branded Windows and Linux clients built through your own GitHub Actions workflows. |
+| 🖥️ **Remote access**<br>RustDesk-compatible ID and relay services, plus browser-based remote control. | 🧩 **Custom Client Builder**<br>Branded Windows and Linux clients, including a QuickSupport-style support module, built through your own GitHub Actions workflows. |
 | 👥 **Central administration**<br>Users, groups, devices, address books, sharing and audit history. | 🛡️ **Account security**<br>TOTP 2FA, SSO, LDAP, encrypted credentials and explicit proxy trust. |
 
 ## 🖥️ Remote access & administration
@@ -50,6 +50,13 @@ Choose your application name, branding, connection endpoints, permissions and re
 <div align="center">
   <img src="docs/screenshots/client-builder.png" alt="DeskForge Custom Client Builder" width="900">
   <p><sub>DeskForge · Custom Client Builder</sub></p>
+</div>
+
+The same builder also produces a QuickSupport-style support client (the TeamViewer QuickSupport analog): choose **Connection Direction → Incoming Only (QuickSupport)**.
+
+<div align="center">
+  <img src="docs/screenshots/quick-support.png" alt="DeskForge QuickSupport client" width="300">
+  <p><sub>DeskForge · QuickSupport-style client</sub></p>
 </div>
 
 | Client platform | Availability |
@@ -110,11 +117,11 @@ To update either deployment, rerun the standard installer without `--domain`; ex
 
 | Channel | Image tag | Intended use |
 | :--- | :--- | :--- |
-| 🟢 Stable | `stable` / `latest` | Normal deployments |
+| 🟢 Stable | `stable` / `latest` | Official releases only |
 | 📌 Versioned | `MAJOR.MINOR.PATCH` (e.g. `1.0.0`) | Pin a specific release |
-| 🧪 Beta | `beta` | Opt-in development builds |
+| 🧪 Beta | `beta` | Unstable, automatic builds |
 
-Stable tags advance only through stable Git releases. Pin an image digest for exact artifact reproducibility.
+`beta` is republished automatically after every release-relevant push to `main` (docs-only changes excluded) and is unstable. Pin an image digest for exact artifact reproducibility.
 
 ## 🔄 Updating an existing installation
 

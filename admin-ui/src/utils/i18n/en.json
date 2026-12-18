@@ -3561,5 +3561,20 @@
   },
   "ServerMetrics": {
     "One": "Metrics"
+  },
+  "ServerVersion": {
+    "One": "Version"
+  },
+  "ServerVersionBeta": {
+    "One": "Beta"
+  },
+  "ServerVersionLoading": {
+    "One": "Loading…"
+  },
+  "ServerVersionUnknown": {
+    "One": "Unknown"
+  },
+  "ServerVersionUnavailable": {
+    "One": "Unavailable"
   }
 }

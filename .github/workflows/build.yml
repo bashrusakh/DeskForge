@@ -302,7 +302,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-bun-admin-
       - run: bun install --frozen-lockfile
-      - run: npm run build
+      - run: bun run build
       - name: Cache browser smoke test pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -312,7 +312,7 @@ jobs:
         working-directory: api/swagger-ui
         run: |
           bun install --frozen-lockfile --ignore-scripts
-          npm run build
+          bun run build
       - name: Check Bun lockfile platform coverage
         working-directory: .
         run: |
@@ -333,8 +333,9 @@ jobs:
             cd "$base/admin-ui"
             bun install --lockfile-only --ignore-scripts
             bun install --frozen-lockfile
-            npm run build
+            bun run build
           )
+
           echo "DESKFORGE_VISUAL_BASE_DIST=$base/admin-ui/dist" >> "$GITHUB_ENV"
           echo "DESKFORGE_VISUAL_OUTPUT=$RUNNER_TEMP/admin-ui-visual" >> "$GITHUB_ENV"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
@@ -405,22 +406,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-bun-web-
       - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: api/resources/web/js
       - name: Check protobuf generation drift
         working-directory: api/resources/web/js
         run: |
-          bun install --frozen-lockfile
           python3 ts_proto.py
           git diff --exit-code
+      - run: bun run typecheck
+      - run: bun run build
       - name: Check Bun lockfile platform coverage
         working-directory: .
         run: |
           node .github/scripts/check-bun-lock.mjs web-client-ui
           node .github/scripts/check-bun-lock.mjs api/resources/web/js
-      - run: npm run typecheck
-      - run: npm run build
       - name: Check WS proxy marker in web client bundle
         run: grep -rq 'deskforgeWsProxy' ../api/resources/web/ui/assets
-      - run: npm test
+      - run: bun run test
       - run: node --test ../tests/webcodecs.test.mjs ../tests/yuv-worker.test.mjs
       - run: node --test ../tests/webclient-core.test.mjs
       - name: WebRTC browser contract

@@ -15,15 +15,12 @@ bun install --frozen-lockfile
 # @core resolves to ../api/resources/web/js/src, so that shared package's
 # dependencies must be installed in its own tree too (CI and Docker do this).
 (cd ../api/resources/web/js && bun install --frozen-lockfile)
-npm run dev        # Vite on :8889, proxies /api, /ws and /webclient-* to :21114
-npm run typecheck  # vue-tsc --noEmit (TS + SFC templates)
-npm test           # node --test tests/*.test.mjs
-npm run build      # writes ../api/resources/web/ui (gitignored)
-npm run preview
+bun run dev        # Vite on :8889, proxies /api, /ws and /webclient-* to :21114
+bun run typecheck  # vue-tsc --noEmit (TS + SFC templates)
+bun run test           # node --test tests/*.test.mjs
+bun run build      # writes ../api/resources/web/ui (gitignored)
+bun run preview
 ```
-
-Bun installs dependencies using the repository-pinned version in `.bun-version`.
-`npm run` and `npm test` are retained so scripts and tests execute with Node.js.
 
 `VITE_DEV_API_TARGET` overrides the dev proxy target (default
 `http://127.0.0.1:21114`). The dev server needs a running API for login and
@@ -140,7 +137,7 @@ original language.
 
 ## Tests
 
-`npm test` runs the node:test suites against the TS sources directly (Node type
+`bun run test` runs the node:test suites against the TS sources directly (Node type
 stripping): store/sink behavior, connect flow, pointer mapping, keymap, MFA
 state, session chrome and i18n completeness/fallback/persistence.
 

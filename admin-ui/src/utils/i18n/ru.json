@@ -3587,5 +3587,20 @@
   },
   "ServerMetrics": {
     "One": "Метрики"
+  },
+  "ServerVersion": {
+    "One": "Версия"
+  },
+  "ServerVersionBeta": {
+    "One": "Бета"
+  },
+  "ServerVersionLoading": {
+    "One": "Загрузка…"
+  },
+  "ServerVersionUnknown": {
+    "One": "Неизвестно"
+  },
+  "ServerVersionUnavailable": {
+    "One": "Недоступно"
   }
 }

@@ -4,6 +4,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
 import ruBase from 'element-plus/es/locale/lang/ru'
 import { admin, app, server } from '@/api/config'
+import { readServerIdentity } from '@/utils/serverIdentity.mjs'
 
 const SIDEBAR_WIDTH = '240px'
 const RU_SIDEBAR_WIDTH = '264px'
@@ -57,6 +58,13 @@ export const useAppStore = defineStore('App', {
       appConfig: {
         web_client: null,
         show_swagger: 0,
+      },
+      // Public admin config identity: loading until the pre-auth request settles.
+      serverIdentity: {
+        version: '',
+        commit: '',
+        beta: false,
+        state: 'loading',
       },
       rustdeskConfig: {
         'id_server': '',
@@ -132,7 +140,11 @@ export const useAppStore = defineStore('App', {
       return admin().then(res => {
         this.replaceAdminTitle(res.data.title)
         this.setting.hello = res.data.hello
+        this.setting.serverIdentity = readServerIdentity(res.data)
       }).catch(err => {
+        // Keep a previously loaded identity; only report a failure while unknown.
+        const identity = this.setting?.serverIdentity
+        if (identity && identity.state !== 'ready') identity.state = 'error'
         // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
         console.warn('Failed to load admin config:', err?.message || String(err))
       })

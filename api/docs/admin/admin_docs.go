@@ -1279,7 +1279,7 @@ const docTemplateadmin = `{
         },
         "/admin/config/admin": {
             "get": {
-                "description": "Public pre-authentication route returning the admin title and, when a valid api-token is supplied, the personalized greeting.",
+                "description": "Public pre-authentication route returning the admin title, the application version, commit and beta marker, and, when a valid api-token is supplied, the personalized greeting. version is the same value /api/version reports; commit is the short source commit; beta is true only for beta-channel images.",
                 "produces": [
                     "application/json"
                 ],
@@ -9763,6 +9763,10 @@ const docTemplateadmin = `{
             "properties": {
                 "error": {
                     "type": "boolean"
+                },
+                "message": {
+                    "description": "Message is a bounded, safe explanation for the error state. Provider\nURLs, refs, credentials and response bodies never enter it.",
+                    "type": "string"
                 },
                 "versions": {
                     "type": "array",

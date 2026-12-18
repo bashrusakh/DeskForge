@@ -722,6 +722,11 @@ definitions:
     properties:
       error:
         type: boolean
+      message:
+        description: |-
+          Message is a bounded, safe explanation for the error state. Provider
+          URLs, refs, credentials and response bodies never enter it.
+        type: string
       versions:
         items:
           $ref: '#/definitions/admin.versionOption'
@@ -1912,6 +1917,15 @@ definitions:
       wait_duration_ms:
         type: integer
     type: object
+  service.LicenseRelayCaps:
+    properties:
+      free_bandwidth_mbps:
+        type: number
+      free_channels:
+        type: integer
+      pro_bandwidth_mbps:
+        type: number
+    type: object
   service.LicenseStatus:
     properties:
       artifact_hash:
@@ -1965,6 +1979,8 @@ definitions:
           format: int64
           type: integer
         type: object
+      relay_caps:
+        $ref: '#/definitions/service.LicenseRelayCaps'
       scope_identifier:
         type: string
       scope_type:
@@ -2844,8 +2860,11 @@ paths:
       - Auth
   /admin/config/admin:
     get:
-      description: Public pre-authentication route returning the admin title and,
-        when a valid api-token is supplied, the personalized greeting.
+      description: Public pre-authentication route returning the admin title, the
+        application version, commit and beta marker, and, when a valid api-token is
+        supplied, the personalized greeting. version is the same value /api/version
+        reports; commit is the short source commit; beta is true only for beta-channel
+        images.
       produces:
       - application/json
       responses:
@@ -6379,9 +6398,8 @@ paths:
       consumes:
       - application/json
       description: Permanently removes the given audit rows; unknown ids are ignored.
-        The optional audit retention purge does not cover server-observed rows,
-        so an administrator deletes them explicitly. The deletion itself is not
-        audited.
+        The optional audit retention purge does not cover server-observed rows, so
+        an administrator deletes them explicitly. The deletion itself is not audited.
       parameters:
       - description: Server audit row ids to delete
         in: body
@@ -6409,9 +6427,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: 'Permanently removes one audit row. Audit history is kept until
-        an administrator deletes it; the optional audit retention purge does not
-        cover server-observed rows. The deletion itself is not audited.'
+      description: Permanently removes one audit row. Audit history is kept until
+        an administrator deletes it; the optional audit retention purge does not cover
+        server-observed rows. The deletion itself is not audited.
       parameters:
       - description: Server audit row to delete
         in: body
