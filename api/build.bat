@@ -7,7 +7,9 @@ go env -w GOOS=windows
 go env -w GOARCH=amd64
 swag init -g cmd/apimain.go --output docs/api --instanceName api --exclude http/controller/admin
 swag init -g cmd/apimain.go --output docs/admin --instanceName admin --exclude http/controller/api
-call npm --prefix swagger-ui ci || exit /b 1
+pushd swagger-ui || exit /b 1
+call bun install --frozen-lockfile --ignore-scripts || exit /b 1
+popd
 call npm --prefix swagger-ui run build || exit /b 1
 go build -tags timberjack_nozstd -o release/apimain.exe cmd/apimain.go
 xcopy resources release\resources /E /I /Y

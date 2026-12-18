@@ -11,7 +11,7 @@ Vue 3.5 · Vite 6 · Element Plus 2.8 · Pinia · Vue Router · Axios · Sass
 ## Development
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run dev     # local dev server
 bun run build   # production build → dist/, served by the Go API at /admin/
 ```

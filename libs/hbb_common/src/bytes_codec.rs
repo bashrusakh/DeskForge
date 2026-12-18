@@ -43,6 +43,18 @@ impl BytesCodec {
         self.max_packet_length = n;
     }
 
+    /// Encode the length prefix for a non-raw RustDesk frame.
+    pub fn encode_header(len: usize) -> io::Result<([u8; 4], usize)> {
+        let tag = match len {
+            0..=0x3F => 0,
+            0x40..=0x3FFF => 1,
+            0x4000..=0x3FFFFF => 2,
+            0x400000..=MAX_FRAME_LENGTH => 3,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Overflow")),
+        };
+        Ok((((len as u32) << 2 | tag).to_le_bytes(), tag as usize + 1))
+    }
+
     fn decode_head(&mut self, src: &mut BytesMut) -> io::Result<Option<usize>> {
         if src.is_empty() {
             return Ok(None);
@@ -126,20 +138,9 @@ impl Encoder<Bytes> for BytesCodec {
             buf.put(data);
             return Ok(());
         }
-        if data.len() <= 0x3F {
-            buf.put_u8((data.len() << 2) as u8);
-        } else if data.len() <= 0x3FFF {
-            buf.put_u16_le((data.len() << 2) as u16 | 0x1);
-        } else if data.len() <= 0x3FFFFF {
-            let h = (data.len() << 2) as u32 | 0x2;
-            buf.put_u16_le((h & 0xFFFF) as u16);
-            buf.put_u8((h >> 16) as u8);
-        } else if data.len() <= MAX_FRAME_LENGTH {
-            buf.put_u32_le((data.len() << 2) as u32 | 0x3);
-        } else {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Overflow"));
-        }
-        buf.extend(data);
+        let (header, len) = Self::encode_header(data.len())?;
+        buf.extend_from_slice(&header[..len]);
+        buf.extend_from_slice(&data);
         Ok(())
     }
 }
@@ -147,6 +148,30 @@ impl Encoder<Bytes> for BytesCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frame_header_wire_boundaries() {
+        let cases: &[(usize, &[u8])] = &[
+            (0, &[0]),
+            (0x3F, &[0xFC]),
+            (0x40, &[1, 1]),
+            (0x3FFF, &[0xFD, 0xFF]),
+            (0x4000, &[2, 0, 1]),
+            (0x3FFFFF, &[0xFE, 0xFF, 0xFF]),
+            (0x400000, &[3, 0, 0, 1]),
+            (MAX_FRAME_LENGTH, &[0xFF; 4]),
+        ];
+        for &(len, expected) in cases {
+            let (header, size) = BytesCodec::encode_header(len).unwrap();
+            assert_eq!(&header[..size], expected);
+        }
+        for len in [MAX_FRAME_LENGTH + 1, usize::MAX] {
+            assert_eq!(
+                BytesCodec::encode_header(len).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+    }
+
     #[test]
     fn test_codec1() {
         let mut codec = BytesCodec::new();

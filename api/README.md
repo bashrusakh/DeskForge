@@ -25,11 +25,11 @@ For local development, build the shared UI assets from the repository root:
 (cd api/swagger-ui && bun run build)
 ```
 
-The official `swagger-ui-dist` npm distribution is managed by
-[`swagger-ui/package.json`](swagger-ui/package.json) and its `bun.lock`.
+The official `swagger-ui-dist` distribution is managed by
+[`swagger-ui/package.json`](swagger-ui/package.json) and `swagger-ui/bun.lock`.
 [`swagger-ui/build.mjs`](swagger-ui/build.mjs) copies the required assets and
 license notices to `resources/swagger/`. Docker and the API release build
-scripts package them automatically. Node.js is required only at build time.
+scripts package them automatically. Bun and Node.js are required only at build time.
 
 The two documentation pages share these local assets; their respective
 `doc.json` routes serve the `api` and `admin` specifications registered with

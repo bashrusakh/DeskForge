@@ -8,7 +8,7 @@ result to the browser core source directory.
 
 Fails non-zero when Buf or the plugin is missing or generation fails.
 Run after installing
-dependencies in this directory (bun install):
+dependencies in this directory (`bun install --frozen-lockfile`):
 
     python3 ts_proto.py
 """
@@ -35,9 +35,9 @@ def main():
     buf = BIN_DIR / exe_name("buf")
     plugin = BIN_DIR / exe_name("protoc-gen-ts_proto")
     if not buf.exists():
-        sys.exit(f"error: buf not found at {buf}; run bun install in {SCRIPT_DIR}")
+        sys.exit(f"error: buf not found at {buf}; run bun install --frozen-lockfile in {SCRIPT_DIR}")
     if not plugin.exists():
-        sys.exit(f"error: ts-proto plugin not found at {plugin}; run bun install in {SCRIPT_DIR}")
+        sys.exit(f"error: ts-proto plugin not found at {plugin}; run bun install --frozen-lockfile in {SCRIPT_DIR}")
     for name in GENERATED:
         if not (PROTOS_DIR / f"{name[:-3]}.proto").exists():
             sys.exit(f"error: vendored proto missing for {name}")

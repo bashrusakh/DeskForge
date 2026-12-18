@@ -270,6 +270,97 @@ func TestResolveWorkflowExecutionResolvesOwnedDefaultRef(t *testing.T) {
 	}
 }
 
+func TestResolveWorkflowExecutionClassifiesMissingSelectorAsApprovalRequired(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		selector     string
+		status       int
+		repoStatus   int
+		wantApproval bool
+	}{
+		{name: "missing legacy branch", status: http.StatusNotFound, wantApproval: true},
+		{name: "missing approved tag", selector: "refs/tags/workflow-v1", status: http.StatusNotFound, wantApproval: true},
+		{name: "missing repository", status: http.StatusNotFound, repoStatus: http.StatusNotFound},
+		{name: "unauthorized", status: http.StatusUnauthorized},
+		{name: "provider outage", status: http.StatusInternalServerError},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var repoLookups int
+			withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/repos/owner/repo" {
+					repoLookups++
+					status := test.repoStatus
+					if status == 0 {
+						status = http.StatusOK
+					}
+					return githubResponse(status, `{"message":"bounded failure"}`, nil), nil
+				}
+				return githubResponse(test.status, `{"message":"bounded failure"}`, nil), nil
+			}))
+			_, err := (&GithubBuildConfigService{}).resolveWorkflowExecution(context.Background(), &model.GithubBuildConfig{Repo: "owner/repo", Branch: test.selector})
+			var approvalErr *WorkflowRefApprovalError
+			gotApproval := errors.As(err, &approvalErr)
+			if gotApproval != test.wantApproval {
+				t.Fatalf("resolveWorkflowExecution() error = %T %v, approval=%v; want approval=%v", err, err, gotApproval, test.wantApproval)
+			}
+			// Repository reachability is only probed after a 404 from the ref
+			// lookup; the probe never turns an unreachable repository into an
+			// approval problem.
+			wantLookups := 0
+			if test.status == http.StatusNotFound {
+				wantLookups = 1
+			}
+			if repoLookups != wantLookups {
+				t.Fatalf("repository lookups = %d, want %d", repoLookups, wantLookups)
+			}
+			if test.wantApproval {
+				if got := GithubSafeErrorMessage(err); got != "workflow reference approval is required" {
+					t.Fatalf("GithubSafeErrorMessage() = %q, want actionable approval message", got)
+				}
+				return
+			}
+			var apiErr *GithubAPIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != test.status {
+				t.Fatalf("resolveWorkflowExecution() error = %T %v, want GithubAPIError %d", err, err, test.status)
+			}
+		})
+	}
+}
+
+func TestResolveWorkflowExecutionPreservesMissingTagObjectError(t *testing.T) {
+	tagObjectSHA := strings.Repeat("c", 40)
+	var paths []string
+	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		paths = append(paths, req.URL.Path)
+		switch req.URL.Path {
+		case "/repos/owner/repo/git/ref/tags/workflow-v1":
+			return githubResponse(http.StatusOK, `{"ref":"refs/tags/workflow-v1","object":{"sha":"`+tagObjectSHA+`","type":"tag"}}`, nil), nil
+		case "/repos/owner/repo/git/tags/" + tagObjectSHA:
+			// The ref resolved, so the repository is reachable; a missing
+			// nested object is provider inconsistency, not selector approval.
+			return githubResponse(http.StatusNotFound, `{"message":"tag object missing"}`, nil), nil
+		case "/repos/owner/repo":
+			return githubResponse(http.StatusOK, `{}`, nil), nil
+		default:
+			return githubResponse(http.StatusNotFound, `{"message":"unexpected endpoint"}`, nil), nil
+		}
+	}))
+	_, err := (&GithubBuildConfigService{}).resolveWorkflowExecution(context.Background(), &model.GithubBuildConfig{Repo: "owner/repo", Branch: "refs/tags/workflow-v1"})
+	var approvalErr *WorkflowRefApprovalError
+	if errors.As(err, &approvalErr) {
+		t.Fatalf("resolveWorkflowExecution() error = %T %v, want provider error instead of an approval problem", err, err)
+	}
+	var apiErr *GithubAPIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+		t.Fatalf("resolveWorkflowExecution() error = %T %v, want GithubAPIError 404", err, err)
+	}
+	for _, path := range paths {
+		if path == "/repos/owner/repo" {
+			t.Fatalf("repository probe ran after the tag ref had already resolved: %v", paths)
+		}
+	}
+}
+
 func TestResolveWorkflowExecutionRejectsConfiguredSHAAsDispatchSelector(t *testing.T) {
 	workflowSHA := strings.Repeat("b", 64)
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {

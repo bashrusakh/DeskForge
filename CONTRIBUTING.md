@@ -41,8 +41,10 @@ Branch prefixes (loose convention, not enforced): `feature/` new functionality Â
 ## Getting Started
 
 Prerequisites: Docker (`docker/Dockerfile`, root `compose.yaml`), Rust (`server/Cargo.toml`),
-Go (`api/go.mod`), Node (`admin-ui/package.json`). Working directories: repository root for Compose,
-`server/`, `api/`, and `admin-ui/`.
+Go (`api/go.mod`), Node.js (`.node-version`) and Bun (`.bun-version`) for JavaScript packages.
+Bun installs dependencies and blocks untrusted lifecycle scripts by default. Add a package to
+`trustedDependencies` only after reviewing its script. Node.js remains the runtime for build and
+test scripts. Working directories: repository root for Compose, `server/`, `api/`, and `admin-ui/`.
 
 ## Dev Commands
 

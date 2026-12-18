@@ -12,6 +12,7 @@
       "devDependencies": {
         "@element-plus/icons-vue": "2.3.2",
         "@vitejs/plugin-vue": "6.1.1",
+        "rolldown": "~1.4.0",
         "sass": "^1.43.4",
         "typescript": "5.9.3",
         "vite": "8.4.3",
@@ -19,9 +20,6 @@
       },
     },
   },
-  "trustedDependencies": [
-    "@parcel/watcher",
-  ],
   "packages": {
     "@babel/helper-string-parser": ["@babel/helper-string-parser@7.29.17", "", {}, "sha512-iY5lvqFhfgMXp4o4zWads4NvQZXizBxzCoADPOgFMcMwk1XefAdBJbc9i1y94aflY57lokjOjRTa3AOOW9R7BQ=="],
 

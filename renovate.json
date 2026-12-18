@@ -69,6 +69,12 @@
       "groupName": "Node.js toolchain"
     },
     {
+      "matchManagers": [
+        "bun-version"
+      ],
+      "groupName": "Bun toolchain"
+    },
+    {
       "matchDatasources": [
         "docker"
       ],
