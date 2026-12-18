@@ -52,6 +52,13 @@ Choose your application name, branding, connection endpoints, permissions and re
   <p><sub>DeskForge · Custom Client Builder</sub></p>
 </div>
 
+The same builder can also produce a QuickSupport-style support client — the analog of TeamViewer QuickSupport — with no separate module tool: set **Connection Direction** to **Incoming Only (QuickSupport)**. The resulting branded client (a single `<App>.exe` on Windows; Linux packages on Linux) only accepts incoming support connections, while normal outgoing connections are hidden or disabled. See the [Client Builder guide](github-build/README.md) for the build procedure.
+
+<div align="center">
+  <img src="docs/screenshots/quick-support.png" alt="DeskForge Custom Client Builder — Incoming Only (QuickSupport)" width="900">
+  <p><sub>DeskForge · QuickSupport-style client</sub></p>
+</div>
+
 | Client platform | Availability |
 | :--- | :--- |
 | Windows x64 | ✅ Available |
