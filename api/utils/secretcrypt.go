@@ -355,6 +355,14 @@ var canonicalCustomBuilderFieldTypes = map[string]canonicalCustomBuilderFieldTyp
 	"one_way_file_transfer":             canonicalCustomBuilderBool,
 	"disable_change_id":                 canonicalCustomBuilderBool,
 	"disable_change_permanent_password": canonicalCustomBuilderBool,
+	"hide_general_settings":             canonicalCustomBuilderBool,
+	"hide_security_settings":            canonicalCustomBuilderBool,
+	"hide_network_settings":             canonicalCustomBuilderBool,
+	"hide_server_settings":              canonicalCustomBuilderBool,
+	"hide_proxy_settings":               canonicalCustomBuilderBool,
+	"hide_remote_printer_settings":      canonicalCustomBuilderBool,
+	"hide_websocket_settings":           canonicalCustomBuilderBool,
+	"hide_stop_service":                 canonicalCustomBuilderBool,
 }
 
 // EncryptCustomBuilderJSON encrypts custom_json only when it contains a
@@ -524,6 +532,14 @@ var canonicalBuildinBoolKeys = map[string]struct{}{
 	"onewayfiletransfer":             {},
 	"disablechangeid":                {},
 	"disablechangepermanentpassword": {},
+	"hidegeneralsettings":            {},
+	"hidesecuritysettings":           {},
+	"hidenetworksettings":            {},
+	"hideserversettings":             {},
+	"hideproxysettings":              {},
+	"hideremoteprintersettings":      {},
+	"hidewebsocketsettings":          {},
+	"hidestopservice":                {},
 }
 
 func isCanonicalBuildinBoolKey(compact string) bool {

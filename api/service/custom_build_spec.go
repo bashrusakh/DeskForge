@@ -143,6 +143,14 @@ type BuildSpec struct {
 	OneWayFileTransfer             *bool
 	DisableChangeID                *bool
 	DisableChangePermanentPassword *bool
+	HideGeneralSettings            *bool
+	HideSecuritySettings           *bool
+	HideNetworkSettings            *bool
+	HideServerSettings             *bool
+	HideProxySettings              *bool
+	HideRemotePrinterSettings      *bool
+	HideWebsocketSettings          *bool
+	HideStopService                *bool
 
 	// stringPresence distinguishes an authored empty string from an omitted
 	// field while keeping the presence bookkeeping internal to the typed
@@ -218,6 +226,14 @@ var buildSpecBoolFields = []buildSpecBoolField{
 	{name: "one_way_file_transfer", persisted: true, get: func(spec BuildSpec) *bool { return spec.OneWayFileTransfer }, set: func(spec *BuildSpec, value *bool) { spec.OneWayFileTransfer = value }},
 	{name: "disable_change_id", persisted: true, get: func(spec BuildSpec) *bool { return spec.DisableChangeID }, set: func(spec *BuildSpec, value *bool) { spec.DisableChangeID = value }},
 	{name: "disable_change_permanent_password", persisted: true, get: func(spec BuildSpec) *bool { return spec.DisableChangePermanentPassword }, set: func(spec *BuildSpec, value *bool) { spec.DisableChangePermanentPassword = value }},
+	{name: "hide_general_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideGeneralSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideGeneralSettings = value }},
+	{name: "hide_security_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideSecuritySettings }, set: func(spec *BuildSpec, value *bool) { spec.HideSecuritySettings = value }},
+	{name: "hide_network_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideNetworkSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideNetworkSettings = value }},
+	{name: "hide_server_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideServerSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideServerSettings = value }},
+	{name: "hide_proxy_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideProxySettings }, set: func(spec *BuildSpec, value *bool) { spec.HideProxySettings = value }},
+	{name: "hide_remote_printer_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideRemotePrinterSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideRemotePrinterSettings = value }},
+	{name: "hide_websocket_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideWebsocketSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideWebsocketSettings = value }},
+	{name: "hide_stop_service", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideStopService }, set: func(spec *BuildSpec, value *bool) { spec.HideStopService = value }},
 }
 
 // NormalizedBuild is the service-owned result consumed by persistence and
@@ -895,6 +911,14 @@ func EncodeCustomTxt(spec BuildSpec) (string, error) {
 		{spec.OneWayFileTransfer, "one-way-file-transfer"},
 		{spec.DisableChangeID, "disable-change-id"},
 		{spec.DisableChangePermanentPassword, "disable-change-permanent-password"},
+		{spec.HideGeneralSettings, "hide-general-settings"},
+		{spec.HideSecuritySettings, "hide-security-settings"},
+		{spec.HideNetworkSettings, "hide-network-settings"},
+		{spec.HideServerSettings, "hide-server-settings"},
+		{spec.HideProxySettings, "hide-proxy-settings"},
+		{spec.HideRemotePrinterSettings, "hide-remote-printer-settings"},
+		{spec.HideWebsocketSettings, "hide-websocket-settings"},
+		{spec.HideStopService, "hide-stop-service"},
 	} {
 		if field.value != nil {
 			settings[field.key] = yn(*field.value)
@@ -966,6 +990,14 @@ var nativeCustomTxtSafeSettings = map[string]struct{}{
 	"one-way-file-transfer":             {},
 	"disable-change-id":                 {},
 	"disable-change-permanent-password": {},
+	"hide-general-settings":             {},
+	"hide-security-settings":            {},
+	"hide-network-settings":             {},
+	"hide-server-settings":              {},
+	"hide-proxy-settings":               {},
+	"hide-remote-printer-settings":      {},
+	"hide-websocket-settings":           {},
+	"hide-stop-service":                 {},
 }
 
 var nativeCustomTxtPasswordDependentSettings = map[string]struct{}{

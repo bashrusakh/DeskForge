@@ -96,6 +96,14 @@ func TestPublicCustomTxtAcceptsBuildinOptions(t *testing.T) {
 		"one-way-file-transfer":             "N",
 		"disable-change-id":                 "Y",
 		"disable-change-permanent-password": "N",
+		"hide-general-settings":             "Y",
+		"hide-security-settings":            "N",
+		"hide-network-settings":             "Y",
+		"hide-server-settings":              "N",
+		"hide-proxy-settings":               "Y",
+		"hide-remote-printer-settings":      "N",
+		"hide-websocket-settings":           "Y",
+		"hide-stop-service":                 "N",
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(mustJSON(t, map[string]any{"default-settings": want})))
 	got, err := PublicCustomTxt(encoded)
@@ -472,6 +480,14 @@ func TestBuildCustomTxtBuildinOptions(t *testing.T) {
 		{"one_way_file_transfer", "one-way-file-transfer"},
 		{"disable_change_id", "disable-change-id"},
 		{"disable_change_permanent_password", "disable-change-permanent-password"},
+		{"hide_general_settings", "hide-general-settings"},
+		{"hide_security_settings", "hide-security-settings"},
+		{"hide_network_settings", "hide-network-settings"},
+		{"hide_server_settings", "hide-server-settings"},
+		{"hide_proxy_settings", "hide-proxy-settings"},
+		{"hide_remote_printer_settings", "hide-remote-printer-settings"},
+		{"hide_websocket_settings", "hide-websocket-settings"},
+		{"hide_stop_service", "hide-stop-service"},
 	}
 	omitted, err := BuildCustomTxtFromForm(map[string]any{"permissions_type": "custom"})
 	if err != nil {
@@ -551,6 +567,14 @@ func TestBuildCustomTxtOverrideBooleanMatrix(t *testing.T) {
 		{"one_way_file_transfer", "one-way-file-transfer"},
 		{"disable_change_id", "disable-change-id"},
 		{"disable_change_permanent_password", "disable-change-permanent-password"},
+		{"hide_general_settings", "hide-general-settings"},
+		{"hide_security_settings", "hide-security-settings"},
+		{"hide_network_settings", "hide-network-settings"},
+		{"hide_server_settings", "hide-server-settings"},
+		{"hide_proxy_settings", "hide-proxy-settings"},
+		{"hide_remote_printer_settings", "hide-remote-printer-settings"},
+		{"hide_websocket_settings", "hide-websocket-settings"},
+		{"hide_stop_service", "hide-stop-service"},
 	}
 	for _, value := range []bool{true, false} {
 		raw := map[string]any{"permanent_password": "secret", "pass_approve_mode": "password"}
@@ -1019,6 +1043,14 @@ func TestCanonicalPersistedPRESETFieldsAndCustomTxtBoundary(t *testing.T) {
 		"one_way_file_transfer":             false,
 		"disable_change_id":                 true,
 		"disable_change_permanent_password": false,
+		"hide_general_settings":             true,
+		"hide_security_settings":            false,
+		"hide_network_settings":             true,
+		"hide_server_settings":              false,
+		"hide_proxy_settings":               true,
+		"hide_remote_printer_settings":      false,
+		"hide_websocket_settings":           true,
+		"hide_stop_service":                 false,
 		"android_app_id":                    "com.example.client",
 		"app_icon_url":                      "/upload/icon.png",
 		"app_logo_url":                      "/upload/logo.png",

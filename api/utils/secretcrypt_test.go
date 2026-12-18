@@ -200,6 +200,14 @@ func TestBuildinBoolOptionsArePublicAndNonSecret(t *testing.T) {
 		"one_way_file_transfer":             false,
 		"disable_change_id":                 true,
 		"disable_change_permanent_password": true,
+		"hide_general_settings":             true,
+		"hide_security_settings":            false,
+		"hide_network_settings":             true,
+		"hide_server_settings":              false,
+		"hide_proxy_settings":               true,
+		"hide_remote_printer_settings":      false,
+		"hide_websocket_settings":           true,
+		"hide_stop_service":                 false,
 	}
 	payload, err := json.Marshal(settings)
 	if err != nil {
