@@ -349,6 +349,13 @@ func classifyGithubStatus(status int, headers http.Header) (retryable, terminal 
 	}
 }
 
+// isGithubNotFoundError reports whether err is a provider 404. Callers decide
+// whether that means a missing per-resource object or an unusable selector.
+func isGithubNotFoundError(err error) bool {
+	var apiErr *GithubAPIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
+}
+
 var (
 	githubBearerPattern = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]+`)
 	githubTokenPattern  = regexp.MustCompile(`(?:gh[pousr]_[A-Za-z0-9_]*|github_pat_[A-Za-z0-9_]*)`)
