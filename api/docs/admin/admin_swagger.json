@@ -276,6 +276,52 @@
                 }
             }
         },
+        "/admin/access/policy/reset": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Re-derives AccessPolicy.Unassigned from the CURRENT HBBS MUST_LOGIN value (Y -\u003e logged_in, N -\u003e any) and audits the change like POST /policy. Startup initialization stays one-way; this is the explicit reset-to-inheritance path. MUST_LOGIN remains HBBS's outer anonymous gate: the unassigned policy applies after it and can only be stricter. HBBS unreachable is 503.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Access"
+                ],
+                "summary": "Reset the unassigned mode from HBBS MUST_LOGIN",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.AccessPolicyView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "503": {
+                        "description": "HBBS MUST_LOGIN is unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/access/report": {
             "get": {
                 "security": [
