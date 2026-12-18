@@ -2631,5 +2631,10 @@
   "ProductBuilderRelayHelp": {"One":"Пустое значение использует единственный настроенный relay. Для нескольких relay укажите публичный адрес для собираемых клиентов."},
   "CommandRelayConfigLocked": {"One":"Список relay управляется конфигурацией standalone."},
   "CommandRelayConfigUnavailable": {"One":"Настроенный список недоступен. Редактирование отключено, чтобы не заменить его списком после проверки доступности."},
-  "CommandRelayConfigUnconfirmed": {"One":"Команда отправлена, но действующая конфигурация не подтверждена. Обновите список перед повтором."}
+  "CommandRelayConfigUnconfirmed": {"One":"Команда отправлена, но действующая конфигурация не подтверждена. Обновите список перед повтором."},
+  "ServerVersion": { "One": "Версия" },
+  "ServerVersionBeta": { "One": "Бета" },
+  "ServerVersionLoading": { "One": "Загрузка…" },
+  "ServerVersionUnknown": { "One": "Неизвестно" },
+  "ServerVersionUnavailable": { "One": "Недоступно" }
 }
