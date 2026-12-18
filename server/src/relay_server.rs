@@ -828,6 +828,7 @@ impl<'a> LimiterReservation<'a> {
     // Record before consuming: the debit happens at call time even if the
     // returned future is dropped before its first poll.
     async fn consume(&mut self, limiter: &'a Limiter, bits: usize) {
+        debug_assert!(self.reserved < self.debits.len());
         self.debits[self.reserved] = Some((limiter, bits));
         self.reserved += 1;
         limiter.consume(bits).await;
@@ -841,6 +842,8 @@ impl<'a> LimiterReservation<'a> {
 
 impl Drop for LimiterReservation<'_> {
     fn drop(&mut self) {
+        // unconsume() does not reschedule sleeps already issued: a refund only
+        // helps consumers arriving afterwards, never one already waiting.
         for (limiter, bits) in self.debits[..self.reserved].iter().flatten() {
             limiter.unconsume(*bits);
         }
@@ -872,6 +875,7 @@ async fn forward(
         activity.in_flight.fetch_add(1, Ordering::Relaxed);
         let nb = bytes.len() * 8;
         let mut reservation = LimiterReservation::new();
+        // Both branches debit through the same reservation and refund path.
         if activity.restricted.load(Ordering::Relaxed) {
             reservation.consume(blacklist_limiter, nb).await;
         } else {
@@ -1975,9 +1979,12 @@ mod tests {
         let after_refund = limiter.consume_duration(bits);
         limiter.unconsume(bits);
         assert!(after_refund + Duration::from_millis(150) <= with_reservation);
-        // The refund never shortens an already scheduled sleep.
+        // The refund never shortens an already scheduled sleep: the waiting
+        // task's delay was fixed at ~400 ms, and only a recalculated sleep
+        // could bring it near zero. Timers never complete early, so 350 ms
+        // keeps a margin while still discriminating.
         let waited = timeout(1000, waiting).await.unwrap().unwrap();
-        assert!(waited >= Duration::from_millis(150));
+        assert!(waited >= Duration::from_millis(350));
         assert_eq!(limiter.total_bytes_consumed(), bits);
     }
 
@@ -2006,6 +2013,27 @@ mod tests {
         limiter.unconsume(400);
         assert_eq!(limiter.consume_duration(399), Duration::ZERO);
         limiter.unconsume(399);
+    }
+
+    #[tokio::test]
+    async fn limiter_reservation_refunds_every_debit() {
+        // The restricted and normal branches share one guard, so a dropped
+        // reservation must refund both of its entries.
+        let fast = Limiter::new(1024. * 1024. * 1024.);
+        let slow = Limiter::new(2048.);
+        let bits = 512;
+        {
+            let mut reservation = LimiterReservation::new();
+            let wait = async {
+                reservation.consume(&fast, bits).await;
+                reservation.consume(&slow, bits).await;
+            };
+            tokio::pin!(wait);
+            // The fast debit completes, the slow one stays reserved.
+            assert!(timeout(1, &mut wait).await.is_err());
+        }
+        assert_eq!(fast.total_bytes_consumed(), 0);
+        assert_eq!(slow.total_bytes_consumed(), 0);
     }
 
     #[tokio::test]
