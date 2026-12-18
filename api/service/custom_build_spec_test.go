@@ -84,6 +84,43 @@ func TestPublicCustomTxtRedactsPrivateNativeSettings(t *testing.T) {
 	}
 }
 
+func TestPublicCustomTxtAcceptsBuildinOptions(t *testing.T) {
+	want := map[string]string{
+		"hide-powered-by-me":                "Y",
+		"hide-help-cards":                   "N",
+		"hide-username-on-card":             "Y",
+		"main-window-always-on-top":         "N",
+		"hide-account-password-login":       "Y",
+		"allow-logon-screen-password":       "N",
+		"one-way-clipboard-redirection":     "Y",
+		"one-way-file-transfer":             "N",
+		"disable-change-id":                 "Y",
+		"disable-change-permanent-password": "N",
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(mustJSON(t, map[string]any{"default-settings": want})))
+	got, err := PublicCustomTxt(encoded)
+	if err != nil {
+		t.Fatalf("PublicCustomTxt() error = %v", err)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(got)
+	if err != nil {
+		t.Fatalf("public custom_.txt is not standard base64: %v", err)
+	}
+	var public map[string]any
+	if err := json.Unmarshal(decoded, &public); err != nil {
+		t.Fatalf("public custom_.txt is not client-compatible JSON: %v", err)
+	}
+	settings, ok := public["default-settings"].(map[string]any)
+	if !ok {
+		t.Fatalf("public default-settings = %T, want object", public["default-settings"])
+	}
+	for key, value := range want {
+		if settings[key] != value {
+			t.Errorf("public default-settings[%q] = %v, want %q", key, settings[key], value)
+		}
+	}
+}
+
 func TestPublicCustomTxtFailsClosedForMalformedOrUnsafePayloads(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -96,6 +133,7 @@ func TestPublicCustomTxtFailsClosedForMalformedOrUnsafePayloads(t *testing.T) {
 		{name: "unsafe nested field", encoded: base64.StdEncoding.EncodeToString([]byte(`{"default-settings":{"payload-key":"payload-secret"}}`))},
 		{name: "null nested setting", encoded: base64.StdEncoding.EncodeToString([]byte(`{"default-settings":{"enable-audio":null}}`))},
 		{name: "unknown persisted-only branding field", encoded: base64.StdEncoding.EncodeToString([]byte(`{"company_name":"Acme Ltd"}`))},
+		{name: "unknown buildin setting", encoded: base64.StdEncoding.EncodeToString([]byte(`{"default-settings":{"hide-powered-by":"Y"}}`))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := PublicCustomTxt(test.encoded)
@@ -419,6 +457,68 @@ func TestBuildCustomTxtBooleanSemantics(t *testing.T) {
 	}
 }
 
+func TestBuildCustomTxtBuildinOptions(t *testing.T) {
+	fields := []struct {
+		input string
+		key   string
+	}{
+		{"hide_powered_by", "hide-powered-by-me"},
+		{"hide_help_cards", "hide-help-cards"},
+		{"hide_username_on_card", "hide-username-on-card"},
+		{"main_window_always_on_top", "main-window-always-on-top"},
+		{"hide_account_password_login", "hide-account-password-login"},
+		{"allow_logon_screen_password", "allow-logon-screen-password"},
+		{"one_way_clipboard_redirection", "one-way-clipboard-redirection"},
+		{"one_way_file_transfer", "one-way-file-transfer"},
+		{"disable_change_id", "disable-change-id"},
+		{"disable_change_permanent_password", "disable-change-permanent-password"},
+	}
+	omitted, err := BuildCustomTxtFromForm(map[string]any{"permissions_type": "custom"})
+	if err != nil {
+		t.Fatalf("BuildCustomTxtFromForm() error = %v", err)
+	}
+	omittedSettings := nestedSettings(t, decodeCustomTxt(t, omitted), "default-settings")
+	for _, field := range fields {
+		for _, value := range []bool{true, false} {
+			t.Run(field.input+"/"+yn(value), func(t *testing.T) {
+				encoded, err := BuildCustomTxtFromForm(map[string]any{field.input: value})
+				if err != nil {
+					t.Fatalf("BuildCustomTxtFromForm() error = %v", err)
+				}
+				settings := nestedSettings(t, decodeCustomTxt(t, encoded), "default-settings")
+				if got := settings[field.key]; got != yn(value) {
+					t.Errorf("default-settings.%s = %v, want %q", field.key, got, yn(value))
+				}
+			})
+		}
+		t.Run(field.input+"/omitted", func(t *testing.T) {
+			if got, ok := omittedSettings[field.key]; ok {
+				t.Errorf("default-settings.%s = %v, want absent", field.key, got)
+			}
+		})
+	}
+
+	// Preset restore: every authored value survives PersistedJSON and rebuilds
+	// the same native payload.
+	t.Run("preset restore", func(t *testing.T) {
+		raw := map[string]any{"permissions_type": "custom"}
+		for index, field := range fields {
+			raw[field.input] = index%2 == 0
+		}
+		first, err := NormalizeCustomBuild(raw, BuildRecordContext{Platform: "windows", AppName: "rustqs"})
+		if err != nil {
+			t.Fatalf("NormalizeCustomBuild() error = %v", err)
+		}
+		restored, err := NormalizeCustomBuildJSON(first.PersistedJSON, BuildRecordContext{Platform: "windows", AppName: "rustqs"})
+		if err != nil {
+			t.Fatalf("NormalizeCustomBuildJSON(persisted) error = %v", err)
+		}
+		if restored.CustomTxt != first.CustomTxt {
+			t.Error("restored custom_txt differs from the original build")
+		}
+	})
+}
+
 func TestBuildCustomTxtOverrideBooleanMatrix(t *testing.T) {
 	fields := []struct {
 		input string
@@ -441,6 +541,16 @@ func TestBuildCustomTxtOverrideBooleanMatrix(t *testing.T) {
 		{"enable_printer", "enable-remote-printer"},
 		{"enable_camera", "enable-camera"},
 		{"enable_terminal", "enable-terminal"},
+		{"hide_powered_by", "hide-powered-by-me"},
+		{"hide_help_cards", "hide-help-cards"},
+		{"hide_username_on_card", "hide-username-on-card"},
+		{"main_window_always_on_top", "main-window-always-on-top"},
+		{"hide_account_password_login", "hide-account-password-login"},
+		{"allow_logon_screen_password", "allow-logon-screen-password"},
+		{"one_way_clipboard_redirection", "one-way-clipboard-redirection"},
+		{"one_way_file_transfer", "one-way-file-transfer"},
+		{"disable_change_id", "disable-change-id"},
+		{"disable_change_permanent_password", "disable-change-permanent-password"},
 	}
 	for _, value := range []bool{true, false} {
 		raw := map[string]any{"permanent_password": "secret", "pass_approve_mode": "password"}
@@ -866,43 +976,53 @@ func TestCanonicalPersistedPRESETFieldsAndCustomTxtBoundary(t *testing.T) {
 	// the one used to resolve local /upload/... assets for the build runner.
 	setBrandingConfigForTest(t, "http://localhost:21114", "https://deskforge.example")
 	raw := map[string]any{
-		"server_ip":                "id.example:21116",
-		"key":                      validRustDeskPublicKey,
-		"api_server":               "https://api.example",
-		"relay_server":             "relay.example:21117",
-		"company_name":             "DeskForge",
-		"download_url":             "https://download.example/client",
-		"website_url":              "https://www.example.com",
-		"privacy_policy_url":       "https://www.example.com/privacy",
-		"direction":                "incoming",
-		"pass_approve_mode":        "password-click",
-		"permanent_password":       "secret",
-		"deny_lan":                 false,
-		"enable_direct_ip":         true,
-		"auto_close":               false,
-		"hide_cm":                  false,
-		"theme":                    "dark",
-		"remove_wallpaper":         true,
-		"remove_new_version_notif": false,
-		"permissions_type":         "full",
-		"enable_keyboard":          false,
-		"enable_clipboard":         true,
-		"enable_file_transfer":     false,
-		"enable_audio":             true,
-		"enable_tcp":               false,
-		"enable_remote_restart":    true,
-		"enable_recording":         false,
-		"enable_blocking_input":    true,
-		"enable_remote_modi":       false,
-		"enable_printer":           true,
-		"enable_camera":            false,
-		"enable_terminal":          true,
-		"cycle_monitor":            true,
-		"x_offline":                false,
-		"android_app_id":           "com.example.client",
-		"app_icon_url":             "/upload/icon.png",
-		"app_logo_url":             "/upload/logo.png",
-		"privacy_screen_url":       "/upload/privacy.png",
+		"server_ip":                         "id.example:21116",
+		"key":                               validRustDeskPublicKey,
+		"api_server":                        "https://api.example",
+		"relay_server":                      "relay.example:21117",
+		"company_name":                      "DeskForge",
+		"download_url":                      "https://download.example/client",
+		"website_url":                       "https://www.example.com",
+		"privacy_policy_url":                "https://www.example.com/privacy",
+		"direction":                         "incoming",
+		"pass_approve_mode":                 "password-click",
+		"permanent_password":                "secret",
+		"deny_lan":                          false,
+		"enable_direct_ip":                  true,
+		"auto_close":                        false,
+		"hide_cm":                           false,
+		"theme":                             "dark",
+		"remove_wallpaper":                  true,
+		"remove_new_version_notif":          false,
+		"permissions_type":                  "full",
+		"enable_keyboard":                   false,
+		"enable_clipboard":                  true,
+		"enable_file_transfer":              false,
+		"enable_audio":                      true,
+		"enable_tcp":                        false,
+		"enable_remote_restart":             true,
+		"enable_recording":                  false,
+		"enable_blocking_input":             true,
+		"enable_remote_modi":                false,
+		"enable_printer":                    true,
+		"enable_camera":                     false,
+		"enable_terminal":                   true,
+		"cycle_monitor":                     true,
+		"x_offline":                         false,
+		"hide_powered_by":                   true,
+		"hide_help_cards":                   false,
+		"hide_username_on_card":             true,
+		"main_window_always_on_top":         false,
+		"hide_account_password_login":       true,
+		"allow_logon_screen_password":       false,
+		"one_way_clipboard_redirection":     true,
+		"one_way_file_transfer":             false,
+		"disable_change_id":                 true,
+		"disable_change_permanent_password": false,
+		"android_app_id":                    "com.example.client",
+		"app_icon_url":                      "/upload/icon.png",
+		"app_logo_url":                      "/upload/logo.png",
+		"privacy_screen_url":                "/upload/privacy.png",
 	}
 	got, err := NormalizeCustomBuild(raw, BuildRecordContext{Platform: "windows", AppName: "rustqs"})
 	if err != nil {
