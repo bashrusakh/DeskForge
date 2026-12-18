@@ -191,7 +191,7 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 		// Load product overrides before starting any request-serving goroutines.
-		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
+		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv, configInFile)
 		if err := settings.Apply(&global.Config); err != nil {
 			return err
 		}
@@ -244,6 +244,9 @@ var rootCmd = &cobra.Command{
 			global.Logger.Error("license recovery failed", "error", err)
 		}
 		logMFAPolicy()
+		// Unknown or zero Free-tier quota entries are not limits; say so once
+		// instead of letting a typo be silently ignored.
+		service.WarnFreeQuotaConfig()
 		// Bounded audit retention and dead-row purge. Retention is disabled
 		// unless audit.retention-days is explicitly positive. Keep the handle
 		// so shutdown drains an in-flight purge instead of abandoning it.
@@ -255,6 +258,13 @@ var rootCmd = &cobra.Command{
 		http.ApiInit()
 		return nil
 	},
+}
+
+// configInFile reports whether a product-setting key is explicitly present in
+// the deployment configuration file, so the settings status shows the real
+// source instead of collapsing file values into "default".
+func configInFile(key string) bool {
+	return global.Viper != nil && global.Viper.InConfig(key)
 }
 
 // Legacy startup replay applies unless the bundled managed startup is active.
@@ -362,7 +372,7 @@ var resetProductSettingCmd = &cobra.Command{
 	Short: "Remove saved product overrides; restart API to apply fallback values",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
+		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv, configInFile)
 		if err := settings.Reset(args[0]); err != nil {
 			return err
 		}

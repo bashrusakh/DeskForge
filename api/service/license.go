@@ -70,6 +70,17 @@ type Entitlements struct {
 	Warnings    []LicenseWarning  `json:"warnings"`
 }
 
+// LicenseRelayCaps is the effective commercial relay context, read-only in
+// the admin status. Zero means that dimension has no cap. FreeChannels is the
+// resolved Free per-user cap (an explicit Free quota entry overrides
+// license.relay.free-channels); the Pro channel cap, when the license grants
+// one, is in the quotas map.
+type LicenseRelayCaps struct {
+	FreeChannels      uint64  `json:"free_channels"`
+	FreeBandwidthMbps float64 `json:"free_bandwidth_mbps"`
+	ProBandwidthMbps  float64 `json:"pro_bandwidth_mbps"`
+}
+
 // LicenseStatus is the secret-free admin view returned by the API: no
 // signature, no artifact file, no public keys.
 type LicenseStatus struct {
@@ -105,6 +116,7 @@ type LicenseStatus struct {
 	PublicKeysConfigured int               `json:"public_keys_configured"`
 	GracePeriodSeconds   int64             `json:"grace_period_seconds"`
 	Now                  int64             `json:"now"`
+	RelayCaps            LicenseRelayCaps  `json:"relay_caps"`
 }
 
 // licenseSnapshot is the cached stored input of the evaluation. It is
@@ -242,6 +254,11 @@ func (s *LicenseService) Status() LicenseStatus {
 	}
 	if Config != nil {
 		status.PublicKeysConfigured = len(Config.License.PublicKeyStrings())
+		status.RelayCaps = LicenseRelayCaps{
+			FreeChannels:      boundedRelayChannels(freeRelayChannels()),
+			FreeBandwidthMbps: Config.License.Relay.FreeBandwidthMbps,
+			ProBandwidthMbps:  Config.License.Relay.ProBandwidthMbps,
+		}
 	}
 	// Password login can be disabled, leaving SSO as the only login entry.
 	// SSO sign-in is never gated by the tariff, so a missing sso feature only

@@ -11418,6 +11418,20 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "service.LicenseRelayCaps": {
+            "type": "object",
+            "properties": {
+                "free_bandwidth_mbps": {
+                    "type": "number"
+                },
+                "free_channels": {
+                    "type": "integer"
+                },
+                "pro_bandwidth_mbps": {
+                    "type": "number"
+                }
+            }
+        },
         "service.LicenseStatus": {
             "type": "object",
             "properties": {
@@ -11491,6 +11505,9 @@ const docTemplateadmin = `{
                         "type": "integer",
                         "format": "int64"
                     }
+                },
+                "relay_caps": {
+                    "$ref": "#/definitions/service.LicenseRelayCaps"
                 },
                 "scope_identifier": {
                     "type": "string"

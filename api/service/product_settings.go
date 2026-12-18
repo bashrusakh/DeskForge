@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -109,18 +108,6 @@ func sessionLifetime() productField {
 	}
 }
 
-func trustedProxyList(value string) error {
-	if strings.TrimSpace(value) == "" { return nil }
-	for _, item := range strings.Split(value, ",") {
-		item = strings.TrimSpace(item)
-		if net.ParseIP(item) != nil { continue }
-		_, network, err := net.ParseCIDR(item)
-		if err != nil { return errors.New("expected comma-separated proxy IP addresses or CIDRs") }
-		if bits, _ := network.Mask.Size(); bits == 0 { return errors.New("trusting all proxies is not allowed") }
-	}
-	return nil
-}
-
 func gatewayField() productField {
 	return productField{
 		name: "rustdesk.ws-proxy", env: "DESKFORGE_WS_PROXY", group: "connection", standaloneLocked: true,
@@ -144,7 +131,7 @@ var productCatalog = append([]productField{
 	field("rustdesk.id-server", "RUSTDESK_API_RUSTDESK_ID_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.IdServer }, endpoint(false)),
 	field("rustdesk.api-server", "RUSTDESK_API_RUSTDESK_API_SERVER", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.ApiServer }, endpoint(false, "http", "https")),
 	gatewayField(),
-	field("gin.trust-proxy", "RUSTDESK_API_GIN_TRUST_PROXY", "connection", true, func(c *config.Config) *string { return &c.Gin.TrustProxy }, trustedProxyList),
+	field("gin.trust-proxy", "RUSTDESK_API_GIN_TRUST_PROXY", "connection", true, func(c *config.Config) *string { return &c.Gin.TrustProxy }, config.ValidateTrustedProxies),
 	field("rustdesk.ws-host", "RUSTDESK_API_RUSTDESK_WS_HOST", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.WsHost }, endpoint(true, "ws", "wss")),
 	field("app.register", "RUSTDESK_API_APP_REGISTER", "security", false, func(c *config.Config) *bool { return &c.App.Register }, nil),
 	field("app.require-admin-mfa", "RUSTDESK_API_APP_REQUIRE_ADMIN_MFA", "security", false, func(c *config.Config) *bool { return &c.App.RequireAdminMFA }, nil),
@@ -192,8 +179,17 @@ type ProductSettings struct {
 	restartRequested bool
 }
 
-func NewProductSettings(db *gorm.DB, baseline config.Config, getenv func(string) string) *ProductSettings {
+// NewProductSettings builds the immutable startup baseline. getenv reads the
+// process environment; an empty value is treated as absent, matching Viper's
+// AutomaticEnv. The optional configInFile reports whether a catalog key is
+// explicitly present in the deployment configuration file, so the status can
+// distinguish "config file" from "default" instead of collapsing both.
+func NewProductSettings(db *gorm.DB, baseline config.Config, getenv func(string) string, configInFile ...func(string) bool) *ProductSettings {
 	s := &ProductSettings{db: db, base: baseline, sources: make(map[string]string), standalone: getenv("DESKFORGE_DOMAIN") != ""}
+	inFile := func(string) bool { return false }
+	if len(configInFile) > 0 && configInFile[0] != nil {
+		inFile = configInFile[0]
+	}
 	gateway := s.standalone || getenv("DESKFORGE_WS_PROXY") == "1"
 	s.base.Rustdesk.WsProxy = &gateway
 	s.generation = uuid.NewString()
@@ -202,10 +198,17 @@ func NewProductSettings(db *gorm.DB, baseline config.Config, getenv func(string)
 		s.restart = make(chan struct{})
 	}
 	for _, f := range productCatalog {
-		s.sources[f.name] = "default"
-		// Viper's normal environment binding ignores empty variables.
-		if getenv(f.env) != "" { s.sources[f.name] = "env" }
-		if s.isLocked(f) { s.sources[f.name] = "deployment" }
+		switch {
+		case getenv(f.env) != "":
+			s.sources[f.name] = "env"
+		case inFile(f.name):
+			s.sources[f.name] = "config"
+		default:
+			s.sources[f.name] = "default"
+		}
+		if s.isLocked(f) {
+			s.sources[f.name] = "deployment"
+		}
 	}
 	return s
 }

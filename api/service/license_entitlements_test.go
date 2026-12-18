@@ -522,3 +522,46 @@ func TestEntitlementsContextBoundsSnapshotLoad(t *testing.T) {
 		t.Fatalf("cached entitlements with cancelled context = %+v, want Pro", ent)
 	}
 }
+
+func TestFreeQuotaProblems(t *testing.T) {
+	problems := freeQuotaProblems(map[string]uint64{
+		model.LicenseQuotaUsers:         0,
+		"not_a_quota":                   3,
+		model.LicenseQuotaRelayChannels: 0,
+		model.LicenseQuotaAssignments:   2,
+	})
+	if len(problems) != 3 {
+		t.Fatalf("problems = %v, want three (zero users, unknown name, zero relay_channels)", problems)
+	}
+	joined := strings.Join(problems, "\n")
+	for _, want := range []string{`"users"`, `"not_a_quota"`, `"relay_channels"`} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %s in %v", want, problems)
+		}
+	}
+	if strings.Contains(joined, "assignments") {
+		t.Fatalf("positive known quota reported: %v", problems)
+	}
+	if got := freeQuotaProblems(nil); len(got) != 0 {
+		t.Fatalf("empty quotas = %v", got)
+	}
+}
+
+func TestWarnFreeQuotaConfigLogsProblems(t *testing.T) {
+	env := newLicenseTestEnv(t)
+	Config.License.FreeQuotas = map[string]uint64{
+		"not_a_quota":                 3,
+		model.LicenseQuotaUsers:       0,
+		model.LicenseQuotaAssignments: 1,
+	}
+	WarnFreeQuotaConfig()
+	logged := env.logBuf.String()
+	for _, want := range []string{"not_a_quota", "users"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("startup log missing %s: %s", want, logged)
+		}
+	}
+	if strings.Contains(logged, "assignments") {
+		t.Fatalf("positive known quota reported: %s", logged)
+	}
+}

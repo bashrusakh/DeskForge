@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,13 +77,21 @@ type RateLimitGlobal struct {
 // for registration-continuity policy. It is never published.
 const DefaultInternalPort = 21120
 
+// InternalPortEnv is the single authoritative representation of the internal
+// command port, shared with HBBS (server/src/api_policy.rs). It is read from
+// the process environment only: a config-file value would let the API listen
+// on a port HBBS never queries.
+const InternalPortEnv = "RUSTDESK_API_ADMIN_INTERNAL_PORT"
+
 type Admin struct {
 	Title           string `mapstructure:"title"`
 	Hello           string `mapstructure:"hello"`
 	HelloFile       string `mapstructure:"hello-file"`
 	IdServerPort    int    `mapstructure:"id-server-port"`
 	RelayServerPort int    `mapstructure:"relay-server-port"`
-	InternalPort    int    `mapstructure:"internal-port"`
+	// InternalPort is environment-only (InternalPortEnv); it deliberately has
+	// no config-file representation.
+	InternalPort int `mapstructure:"-"`
 }
 
 // Audit bounds stored audit/login history. Retention is opt-in: zero keeps
@@ -131,6 +140,35 @@ func (a *Admin) Init() {
 	}
 }
 
+// internalPortFromEnv resolves the shared internal port from the process
+// environment, its only representation. Unset, empty, zero, out-of-range or
+// unparsable values fall back to DefaultInternalPort with a warning, matching
+// HBBS (server/src/api_policy.rs).
+func internalPortFromEnv() int {
+	raw, ok := os.LookupEnv(InternalPortEnv)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return DefaultInternalPort
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || port <= 0 || port > 65535 {
+		fmt.Fprintf(os.Stderr, "Invalid %s=%q, using %d\n", InternalPortEnv, raw, DefaultInternalPort)
+		return DefaultInternalPort
+	}
+	return port
+}
+
+// freeQuotaNames is the bounded v1 Free-tier quota vocabulary whose
+// environment overrides are bound explicitly. model.LicenseQuotaNames is the
+// authoritative set (the config package stays independent of model); a test
+// keeps the two identical.
+var freeQuotaNames = []string{
+	"users",
+	"managed_devices",
+	"relay_channels",
+	"address_book_entries",
+	"assignments",
+}
+
 // readConfig keeps YAML and environment precedence identical for both API
 // startup and the native key-generation preflight.
 func readConfig(v *viper.Viper, path string) error {
@@ -166,7 +204,6 @@ func readConfig(v *viper.Viper, path string) error {
 		"app.rate-limit.global.admin",
 		"app.rate-limit.global.sensitive",
 		"audit.retention-days",
-		"admin.internal-port",
 		"license.public-keys",
 		"license.clock-skew",
 		"license.relay.free-channels",
@@ -174,6 +211,12 @@ func readConfig(v *viper.Viper, path string) error {
 		"license.relay.pro-bandwidth-mbps",
 	} {
 		_ = v.BindEnv(key)
+	}
+	// Bind each bounded Free-tier quota explicitly: a map entry cannot be
+	// overridden through the parent key, and an older config file may not
+	// list it at all.
+	for _, name := range freeQuotaNames {
+		_ = v.BindEnv("license.free-quotas." + name)
 	}
 	v.SetDefault("app.show-swagger", 1)
 	v.SetConfigFile(path)
@@ -190,6 +233,9 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	if err := v.Unmarshal(rowVal); err != nil {
 		panic(fmt.Errorf("fatal error config: %w", err))
 	}
+	if err := rowVal.License.Relay.Validate(); err != nil {
+		panic(fmt.Errorf("fatal error config: %w", err))
+	}
 	if err := resolveLDAPTLS(v, &rowVal.Ldap); err != nil {
 		panic(err)
 	}
@@ -201,6 +247,10 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	if err := checkLegacyPublicKey(v, &rowVal.Rustdesk); err != nil {
 		panic(err)
 	}
+	if v.InConfig("admin.internal-port") {
+		fmt.Fprintln(os.Stderr, "Deprecated admin.internal-port in the config file is ignored; set RUSTDESK_API_ADMIN_INTERNAL_PORT instead.")
+	}
+	rowVal.Admin.InternalPort = internalPortFromEnv()
 	rowVal.Admin.Init()
 	return v
 }

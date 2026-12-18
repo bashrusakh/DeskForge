@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 
 	"gorm.io/gorm"
@@ -303,6 +304,43 @@ func warnLicenseQuotaUnset(name string) {
 	}
 	if Logger != nil {
 		Logger.Warn("license quota is not set: no limit is enforced", "quota", name)
+	}
+}
+
+// freeQuotaProblems names every configured Free-tier quota entry that cannot
+// take effect: an unknown name is ignored by the evaluator, and a zero value
+// enforces no limit. relay_channels is the documented exception: zero falls
+// back to license.relay.free-channels. Messages are stable and sorted so a
+// startup log is reproducible.
+func freeQuotaProblems(quotas map[string]uint64) []string {
+	names := make([]string, 0, len(quotas))
+	for name := range quotas {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	problems := make([]string, 0, len(names))
+	for _, name := range names {
+		switch {
+		case !model.IsKnownLicenseQuota(name):
+			problems = append(problems, fmt.Sprintf("unknown license free quota %q is ignored", name))
+		case name == model.LicenseQuotaRelayChannels && quotas[name] == 0:
+			problems = append(problems, "license free quota \"relay_channels\" is 0: using license.relay.free-channels")
+		case quotas[name] == 0:
+			problems = append(problems, fmt.Sprintf("license free quota %q is 0: no limit is enforced", name))
+		}
+	}
+	return problems
+}
+
+// WarnFreeQuotaConfig reports unusable Free-tier quota entries once at
+// startup, so an unknown name or a zero limit is visible instead of silently
+// ignored.
+func WarnFreeQuotaConfig() {
+	if Config == nil || Logger == nil {
+		return
+	}
+	for _, problem := range freeQuotaProblems(Config.License.FreeQuotas) {
+		Logger.Warn(problem)
 	}
 }
 

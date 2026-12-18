@@ -300,8 +300,7 @@ func TestParseLicenseArtifactMalformed(t *testing.T) {
 	}
 }
 
-func TestLicenseProfileOffPreservesBehavior(t *testing.T) {
-	env := newLicenseTestEnv(t)
+func TestLicenseProfileOffPreservesBehavior(t *testing.T) {	env := newLicenseTestEnv(t)
 
 	ent := env.svc.Entitlements()
 	if ent.Enforced || ent.Pro {
@@ -745,5 +744,25 @@ func TestRecoverLogsLicenseWarningsOnce(t *testing.T) {
 	}
 	if strings.Contains(env.logBuf.String(), "license warning") {
 		t.Fatalf("identical warning logged twice: %s", env.logBuf.String())
+	}
+}
+
+// The admin status exposes the effective relay caps read-only, after the Free
+// quota override, so the license page can show what the relay actually gets.
+func TestStatusReportsEffectiveRelayCaps(t *testing.T) {
+	env := newLicenseTestEnv(t)
+	Config.License.Relay = config.LicenseRelay{
+		FreeChannels:      2,
+		FreeBandwidthMbps: 5,
+		ProBandwidthMbps:  32,
+	}
+	status := env.svc.Status()
+	if status.RelayCaps != (LicenseRelayCaps{FreeChannels: 2, FreeBandwidthMbps: 5, ProBandwidthMbps: 32}) {
+		t.Fatalf("relay caps = %+v", status.RelayCaps)
+	}
+	// An explicit Free quota relay_channels entry is the effective Free cap.
+	Config.License.FreeQuotas = map[string]uint64{model.LicenseQuotaRelayChannels: 4}
+	if got := env.svc.Status().RelayCaps.FreeChannels; got != 4 {
+		t.Fatalf("free relay channels = %d, want the free-quotas override 4", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/http/router"
@@ -80,9 +81,14 @@ func bodyLimitConfig() middleware.BodyLimitConfig {
 
 // configureTrustedProxies disables forwarded-header trust unless the operator
 // explicitly configures proxies. Standalone TLS always uses the peer address.
+// A configured list is validated by config.ValidateTrustedProxies, so a
+// zero-length prefix (trust every peer) is rejected wherever it is applied.
 func configureTrustedProxies(g *gin.Engine, domain, configured string) error {
 	if domain != "" || strings.TrimSpace(configured) == "" {
 		return g.SetTrustedProxies(nil)
+	}
+	if err := config.ValidateTrustedProxies(configured); err != nil {
+		return fmt.Errorf("invalid RUSTDESK_API_GIN_TRUST_PROXY: %w", err)
 	}
 	proxies := strings.Split(configured, ",")
 	for i := range proxies {

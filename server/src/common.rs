@@ -183,22 +183,6 @@ pub(crate) fn env_positive_usize(name: &str, default: usize) -> usize {
     positive_usize_or_default(name, std::env::var(name).ok(), default)
 }
 
-/// Parse a non-negative integer from `raw`, warning and using `default` for a
-/// negative, non-numeric or absent value. Zero is a valid value.
-#[allow(dead_code)] // used by hbbs only
-pub(crate) fn usize_or_default(name: &str, raw: Option<String>, default: usize) -> usize {
-    match raw {
-        Some(raw) => match raw.trim().parse::<usize>() {
-            Ok(value) => value,
-            _ => {
-                log::warn!("Invalid {}={:?}, using default {}", name, raw, default);
-                default
-            }
-        },
-        None => default,
-    }
-}
-
 /// hbbs's `.env` loader rewrites `A_B` keys to `A-B` environment names while
 /// Docker passes the variables verbatim; accept both spellings.
 #[allow(dead_code)] // used by hbbs only
@@ -210,8 +194,9 @@ pub(crate) fn env_with_dash_alias(name: &str) -> Option<String> {
 
 /// Parse a comma-separated list of trusted reverse-proxy IPs or CIDRs.
 ///
-/// Invalid entries are ignored with a warning so a typo never silently trusts
-/// a remote peer. An empty value trusts no proxy.
+/// Invalid entries, and entries whose prefix length is 0 (`0.0.0.0/0`,
+/// `::/0`: trusting every peer would let any client spoof forwarded headers),
+/// are ignored with a warning. An empty value trusts no proxy.
 pub(crate) fn parse_trusted_proxies(name: &str, raw: &str) -> Vec<IpNetwork> {
     let mut proxies = Vec::new();
     for item in raw.split(',') {
@@ -225,6 +210,11 @@ pub(crate) fn parse_trusted_proxies(name: &str, raw: &str) -> Vec<IpNetwork> {
             .and_then(|ip| IpNetwork::new(ip, if ip.is_ipv4() { 32 } else { 128 }).ok())
             .or_else(|| item.parse::<IpNetwork>().ok());
         match parsed {
+            Some(network) if network.prefix() == 0 => log::warn!(
+                "Invalid {} entry {:?}: trusting every address is not allowed, ignoring",
+                name,
+                item
+            ),
             Some(network) => proxies.push(network),
             None => log::warn!("Invalid {} entry {:?}, ignoring", name, item),
         }
@@ -687,6 +677,14 @@ mod proxy_tests {
     fn invalid_trusted_entries_are_ignored() {
         assert_eq!(trusted("127.0.0.1, nonsense, 10.0.0.0/8, ::1").len(), 3);
         assert!(trusted("").is_empty());
+        // A zero-length prefix trusts every peer, which would let any client
+        // spoof forwarded headers: it is never accepted.
+        assert!(trusted("0.0.0.0/0").is_empty());
+        assert!(trusted("::/0").is_empty());
+        assert_eq!(
+            trusted("0.0.0.0/0, 192.0.2.7, ::/0, 2001:db8::/32").len(),
+            2
+        );
     }
 
     #[test]
@@ -791,15 +789,6 @@ mod proxy_tests {
         assert_eq!(positive_usize_or_default("X", Some("-1".into()), 5), 5);
         assert_eq!(positive_usize_or_default("X", Some("abc".into()), 5), 5);
         assert_eq!(positive_usize_or_default("X", None, 5), 5);
-    }
-
-    #[test]
-    fn non_negative_limit_parsing_accepts_zero() {
-        assert_eq!(usize_or_default("X", Some("0".into()), 5), 0);
-        assert_eq!(usize_or_default("X", Some(" 9 ".into()), 5), 9);
-        assert_eq!(usize_or_default("X", Some("-1".into()), 5), 5);
-        assert_eq!(usize_or_default("X", Some("abc".into()), 5), 5);
-        assert_eq!(usize_or_default("X", None, 5), 5);
     }
 
     #[test]

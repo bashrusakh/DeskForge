@@ -71,6 +71,25 @@ func TestTrustedProxiesSafeByDefault(t *testing.T) {
 	}
 }
 
+func TestTrustedProxiesRejectUniversalTrust(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// The environment/config-file path must apply the same rule the product
+	// settings UI enforces: a zero-length prefix trusts every peer, which lets
+	// any client spoof forwarded headers.
+	for _, configured := range []string{"0.0.0.0/0", "::/0", "127.0.0.1, 0.0.0.0/0"} {
+		g := ipEngine(t)
+		if err := configureTrustedProxies(g, "", configured); err == nil {
+			t.Fatalf("configureTrustedProxies accepted %q", configured)
+		}
+	}
+	// Standalone TLS ignores the setting (no proxy header is trusted), so it
+	// is not an applied representation there.
+	t.Setenv("DESKFORGE_DOMAIN", "desk.example.org")
+	if err := configureTrustedProxies(ipEngine(t), "desk.example.org", "0.0.0.0/0"); err != nil {
+		t.Fatalf("standalone rejected an ignored setting: %v", err)
+	}
+}
+
 // TestUploadBodyLimitFallback: a custom/older config.yaml without
 // request-body-limit-upload leaves the value at 0. The upload rule must still
 // raise the bound above the 1 MiB global default (up to the 6 MiB fallback)

@@ -2,6 +2,7 @@ use crate::api_policy::{registration_allowed, RegistrationPolicy};
 use crate::common::*;
 use crate::database;
 use hbb_common::{
+    anyhow::anyhow,
     bytes::Bytes,
     log,
     rendezvous_proto::*,
@@ -212,6 +213,28 @@ pub(crate) struct PeerMap {
     pub(crate) db: database::Database,
 }
 
+/// Parse the optional persisted-registration cap.
+///
+/// Unset or empty means unlimited (`0`). An explicitly invalid value aborts
+/// startup instead of silently becoming unlimited: an operator who set a cap
+/// must never end up with none.
+fn registered_peer_limit(raw: Option<String>) -> ResultType<usize> {
+    match raw {
+        None => Ok(0),
+        Some(raw) => {
+            let value = raw.trim();
+            if value.is_empty() {
+                return Ok(0);
+            }
+            value.parse::<usize>().map_err(|_| {
+                anyhow!(
+                    "Invalid HBBS_MAX_REGISTERED_PEERS={raw:?}: use 0 for unlimited or a positive integer"
+                )
+            })
+        }
+    }
+}
+
 impl PeerMap {
     pub(crate) async fn new() -> ResultType<Self> {
         let db = std::env::var("DB_URL").unwrap_or({
@@ -234,11 +257,8 @@ impl PeerMap {
             env_with_dash_alias("HBBS_MAX_PEERS_IN_MEMORY"),
             DEFAULT_MAX_PEERS_IN_MEMORY,
         );
-        let max_registered_peers = usize_or_default(
-            "HBBS_MAX_REGISTERED_PEERS",
-            env_with_dash_alias("HBBS_MAX_REGISTERED_PEERS"),
-            0,
-        );
+        let max_registered_peers =
+            registered_peer_limit(env_with_dash_alias("HBBS_MAX_REGISTERED_PEERS"))?;
         log::info!(
             "HBBS_MAX_PEERS_IN_MEMORY={}, HBBS_MAX_REGISTERED_PEERS={}",
             max_peers,
@@ -1392,6 +1412,20 @@ mod tests {
         assert!(!pm.is_peer_online("123456789", 30_000).await);
         drop(pm);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn registered_peer_limit_never_turns_an_explicit_value_into_unlimited() {
+        assert_eq!(registered_peer_limit(None).unwrap(), 0);
+        assert_eq!(registered_peer_limit(Some("".into())).unwrap(), 0);
+        assert_eq!(registered_peer_limit(Some(" 0 ".into())).unwrap(), 0);
+        assert_eq!(registered_peer_limit(Some("12".into())).unwrap(), 12);
+        for raw in ["-1", "abc", "1.5", "18446744073709551616"] {
+            assert!(
+                registered_peer_limit(Some(raw.into())).is_err(),
+                "{raw} silently became unlimited"
+            );
+        }
     }
 
     #[test]

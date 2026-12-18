@@ -140,7 +140,8 @@ an operation with an unknown outcome.
 
 HBBS asks the API for registration-continuity policy over a loopback-only
 command listener bound to `127.0.0.1:21120`
-(`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`). It is internal to the
+(`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`; environment-only, shared
+verbatim by the API and HBBS). It is internal to the
 same container/host: never publish it, add a Compose port mapping, or proxy it.
 One request per connection is `peer-policy <guid> <uuid>`: a 32-character
 lower-case hex GUID and a UUID of 1–128 lower-case hex characters, or `-` for
@@ -744,7 +745,7 @@ Settings (`api/conf/config.yaml`, `license:` section):
 | --- | --- | --- | --- |
 | `public-keys` | `RUSTDESK_API_LICENSE_PUBLIC_KEYS` | empty | Comma-separated standard base64 Ed25519 **public** keys (32 bytes). Multiple keys support rotation. No default key; a 64-byte private key is rejected, but a 32-byte seed cannot be distinguished from a public key - only configure public keys. The issuance key never ships with the server. Empty disables import. |
 | `clock-skew` | `RUSTDESK_API_LICENSE_CLOCK_SKEW` | `5m` | Tolerance before the system clock is considered rolled back relative to the persisted watermark. |
-| `free-quotas` | (config file only; map value) | empty | Quotas applied in commercial mode without a valid license (Free tier). 0/unset = no limit (warning). |
+| `free-quotas` | `RUSTDESK_API_LICENSE_FREE_QUOTAS_<NAME>` per name | empty | Quotas applied in commercial mode without a valid license (Free tier). 0/unset = no limit (warning). Unknown names are ignored with a startup warning. |
 
 Artifact (at most 64 KiB):
 

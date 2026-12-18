@@ -73,6 +73,30 @@ const ANONYMOUS_SCOPE: &str = "anonymous";
 /// deployment knob (`RELAY_ANON_FREE_CHANNELS`), not a final tariff.
 const DEFAULT_ANON_FREE_CHANNELS: usize = 8;
 
+/// Resolve the shared anonymous pool cap.
+///
+/// Unlike the identified per-user relay caps, `0` here is not "no cap": the
+/// anonymous pool has no identity to charge, so removing its cap would let
+/// unauthenticated clients consume the whole relay, and reading `0` as "zero
+/// channels" would deny every anonymous relay. An empty, explicit `0` or an
+/// invalid value therefore keeps the protective default and is logged; only a
+/// positive value changes the pool.
+fn anon_free_channels(raw: Option<String>) -> usize {
+    match raw {
+        None => DEFAULT_ANON_FREE_CHANNELS,
+        Some(raw) if raw.trim().is_empty() => DEFAULT_ANON_FREE_CHANNELS,
+        Some(raw) => match raw.trim().parse::<usize>() {
+            Ok(value) if value > 0 => value,
+            _ => {
+                log::warn!(
+                    "Invalid RELAY_ANON_FREE_CHANNELS={raw:?}: 0 is not \"no cap\" for the anonymous pool; using protective default {DEFAULT_ANON_FREE_CHANNELS}"
+                );
+                DEFAULT_ANON_FREE_CHANNELS
+            }
+        },
+    }
+}
+
 /// One relay authorization pushed by HBBS: which target registration and
 /// subject the session was admitted for, when it stops being valid and the
 /// bounded commercial context of the admission. The target and subject are
@@ -1264,8 +1288,9 @@ fn check_params() -> ResultType<()> {
         "SINGLE_BANDWIDTH: {}Mb/s",
         SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64 / 1024. / 1024.
     );
-    let anon_channels =
-        crate::common::env_positive_usize("RELAY_ANON_FREE_CHANNELS", DEFAULT_ANON_FREE_CHANNELS);
+    let anon_channels = anon_free_channels(crate::common::env_with_dash_alias(
+        "RELAY_ANON_FREE_CHANNELS",
+    ));
     ANON_FREE_CHANNELS.store(anon_channels, Ordering::SeqCst);
     log::info!("RELAY_ANON_FREE_CHANNELS: {}", anon_channels);
     let max_connections = relay_max_connections(
@@ -3390,6 +3415,30 @@ mod tests {
     }
 
     #[test]
+    fn anonymous_pool_cap_is_never_removed_or_zeroed() {
+        assert_eq!(anon_free_channels(None), DEFAULT_ANON_FREE_CHANNELS);
+        assert_eq!(
+            anon_free_channels(Some("".into())),
+            DEFAULT_ANON_FREE_CHANNELS
+        );
+        // 0 must not mean "no cap" (unlimited anonymous relays) and must not
+        // mean "zero channels" (no anonymous relays): keep the protection.
+        assert_eq!(
+            anon_free_channels(Some("0".into())),
+            DEFAULT_ANON_FREE_CHANNELS
+        );
+        assert_eq!(
+            anon_free_channels(Some("abc".into())),
+            DEFAULT_ANON_FREE_CHANNELS
+        );
+        assert_eq!(
+            anon_free_channels(Some("-1".into())),
+            DEFAULT_ANON_FREE_CHANNELS
+        );
+        assert_eq!(anon_free_channels(Some(" 16 ".into())), 16);
+    }
+
+    #[test]
     fn anonymous_scope_request_uses_the_configured_pool() {
         let context = RelayGrantContext {
             class: RelayGrantClass::Free,
@@ -4678,7 +4727,6 @@ mod tests {
         }
     }
 
-
     #[tokio::test]
     async fn mixed_tcp_sink_gathers_original_payload_across_partial_writes() {
         use std::{
@@ -4805,7 +4853,6 @@ mod tests {
             }
         }
     }
-
 
     #[tokio::test]
     async fn mixed_tcp_split_preserves_read_ahead_and_pending_output() {
@@ -5019,7 +5066,6 @@ mod tests {
         remove_ips(&mut set, "192.0.2.1||2001:db8::1|");
         assert!(set.is_empty());
     }
-
 
     #[test]
     fn relay_ip_keys_normalize_mapped_and_canonical_ipv6_addresses() {

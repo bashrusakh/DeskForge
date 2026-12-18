@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -58,6 +59,25 @@ type LicenseRelay struct {
 	// ProBandwidthMbps is the per-pair bandwidth cap of the Pro tier. It never
 	// raises HBBR's protective SINGLE_BANDWIDTH cap, only lowers it.
 	ProBandwidthMbps float64 `mapstructure:"pro-bandwidth-mbps"`
+}
+
+// Validate rejects explicit relay caps that cannot be caps. Zero keeps its
+// documented meaning (no commercial cap for that dimension); a negative, NaN
+// or infinite value is a configuration error instead of silently disabling a
+// cap the operator asked for.
+func (r LicenseRelay) Validate() error {
+	for _, entry := range []struct {
+		name  string
+		value float64
+	}{
+		{"license.relay.free-bandwidth-mbps", r.FreeBandwidthMbps},
+		{"license.relay.pro-bandwidth-mbps", r.ProBandwidthMbps},
+	} {
+		if math.IsNaN(entry.value) || math.IsInf(entry.value, 0) || entry.value < 0 {
+			return fmt.Errorf("%s must be a finite non-negative number, got %v", entry.name, entry.value)
+		}
+	}
+	return nil
 }
 
 // EffectiveClockSkew resolves the configured skew with the protective default.

@@ -37,13 +37,13 @@ use std::{net::SocketAddr, sync::Arc};
 /// with [`INTERNAL_PORT_ENV`].
 const DEFAULT_INTERNAL_PORT: u16 = 21120;
 
-/// Environment variable shared with the Go API.
+/// Environment variable shared with the Go API. It is the single
+/// authoritative representation of the port: the API reads it from the
+/// process environment only (never a config-file key), and HBBS reads the
+/// same variable so both sides always agree.
 ///
-/// HBBS reads only this environment variable, never the Go config file. The
-/// API resolves `admin.internal-port` from its own `config.yaml` or from this
-/// environment variable (viper), so a port configured only in `config.yaml`
-/// is a deployment misconfiguration: the API listens there while HBBS keeps
-/// querying [`DEFAULT_INTERNAL_PORT`].
+/// hbbs's `.env` loader rewrites `A_B` keys to `A-B`, so both spellings are
+/// accepted via [`crate::common::env_with_dash_alias`].
 const INTERNAL_PORT_ENV: &str = "RUSTDESK_API_ADMIN_INTERNAL_PORT";
 
 /// Maximum concurrent policy queries, matching the API internal command
@@ -208,7 +208,7 @@ impl TcpRegistrationPolicy {
     /// Build the production client. The port is read once at construction;
     /// unset, empty, `0` or invalid values mean [`DEFAULT_INTERNAL_PORT`].
     pub(crate) fn from_env() -> Self {
-        let port = internal_port(std::env::var(INTERNAL_PORT_ENV).ok().as_deref());
+        let port = internal_port_from(crate::common::env_with_dash_alias);
         Self {
             port,
             exchange_timeout: EXCHANGE_TIMEOUT,
@@ -467,10 +467,28 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
 /// value falls back to the default shared with the Go API, matching the Go
 /// side, where `Admin.Init` maps `0` to `DefaultInternalPort`.
 fn internal_port(value: Option<&str>) -> u16 {
-    value
-        .and_then(|value| value.parse::<u16>().ok())
-        .filter(|port| *port != 0)
-        .unwrap_or(DEFAULT_INTERNAL_PORT)
+    match value {
+        None | Some("") => DEFAULT_INTERNAL_PORT,
+        Some(raw) => match raw.trim().parse::<u16>() {
+            Ok(port) if port != 0 => port,
+            _ => {
+                log::warn!(
+                    "Invalid {}={:?}, using {}",
+                    INTERNAL_PORT_ENV,
+                    raw,
+                    DEFAULT_INTERNAL_PORT
+                );
+                DEFAULT_INTERNAL_PORT
+            }
+        },
+    }
+}
+
+/// Resolve the internal port through `lookup`, which must accept both the
+/// underscore and dash spellings of [`INTERNAL_PORT_ENV`] like every other
+/// hbbs setting. The dash form is what hbbs's `.env` loader produces.
+fn internal_port_from(lookup: impl Fn(&str) -> Option<String>) -> u16 {
+    internal_port(lookup(INTERNAL_PORT_ENV).as_deref())
 }
 
 #[cfg(test)]
@@ -1122,5 +1140,35 @@ mod tests {
         assert_eq!(internal_port(Some("0")), DEFAULT_INTERNAL_PORT);
         assert_eq!(internal_port(Some("not-a-port")), DEFAULT_INTERNAL_PORT);
         assert_eq!(internal_port(Some("21121")), 21121);
+        assert_eq!(internal_port(Some(" 21121 ")), 21121);
+    }
+
+    #[test]
+    fn internal_port_reads_the_dash_alias_of_the_shared_variable() {
+        // hbbs's .env loader rewrites RUSTDESK_API_ADMIN_INTERNAL_PORT to
+        // RUSTDESK-API-ADMIN-INTERNAL-PORT; the dash form must resolve to the
+        // same port the API listens on. No other test uses these variables.
+        // The Go side pins the same literal in api/config/admin_test.go.
+        assert_eq!(INTERNAL_PORT_ENV, "RUSTDESK_API_ADMIN_INTERNAL_PORT");
+        let dashed = INTERNAL_PORT_ENV.replace('_', "-");
+        std::env::remove_var(INTERNAL_PORT_ENV);
+        std::env::remove_var(&dashed);
+        std::env::set_var(&dashed, "23456");
+        assert_eq!(
+            internal_port_from(crate::common::env_with_dash_alias),
+            23456
+        );
+        // Underscore keeps precedence when both spellings exist.
+        std::env::set_var(INTERNAL_PORT_ENV, "23457");
+        assert_eq!(
+            internal_port_from(crate::common::env_with_dash_alias),
+            23457
+        );
+        std::env::remove_var(INTERNAL_PORT_ENV);
+        std::env::remove_var(&dashed);
+        assert_eq!(
+            internal_port_from(crate::common::env_with_dash_alias),
+            DEFAULT_INTERNAL_PORT
+        );
     }
 }

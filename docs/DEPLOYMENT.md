@@ -313,17 +313,22 @@ WebSocket relay traffic and are independent of any commercial license:
 | `RELAY_MAX_ACTIVE_PAIRS` | 1024 | Concurrently relaying pairs |
 | `RELAY_MAX_CONNECTIONS_PER_IP` | 128 | Concurrent relay connections per source IP |
 | `RELAY_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted |
-| `RELAY_ANON_FREE_CHANNELS` | 8 | Shared channel cap of anonymous Free relay pairs when commercial mode is on |
+| `RELAY_ANON_FREE_CHANNELS` | 8 | Shared channel cap of anonymous Free relay pairs when commercial mode is on; `0`/invalid keeps the protective default (never "no cap") |
 | `RELAY_PRO_RESERVED_SHARE` | 0.5 | Largest share of the total relay bandwidth reserved for Pro pairs (0..0.99) |
 
 Positive integers only; a zero or invalid value for a numeric limit logs a
 warning and falls back to its default (for `RELAY_PRO_RESERVED_SHARE`: a
-number outside 0..0.99 or a non-number). The relay connection budget is the
+number outside 0..0.99 or a non-number). `RELAY_ANON_FREE_CHANNELS` follows the
+same fallback deliberately: unlike the identified per-user caps, `0` is not
+"no cap" for the anonymous pool (it would let unauthenticated clients consume
+the relay) and not "zero channels" (it would deny every anonymous relay), so it
+keeps the protective default. The relay connection budget is the
 exception: `RELAY_MAX_CONNECTIONS` and `MAX_RELAY_CONNECTIONS` must be an
 integer within the supported range (at least 2), and an invalid value aborts
 HBBR startup with a diagnostic instead of falling back. This does not apply to
-`RELAY_TRUSTED_PROXIES`: invalid proxy entries are ignored with a warning, and
-an explicitly empty value trusts no proxy. Excess connections are closed
+`RELAY_TRUSTED_PROXIES`: invalid proxy entries (including a zero-length prefix
+such as `0.0.0.0/0`, which would trust every peer) are ignored with a warning,
+and an explicitly empty value trusts no proxy. Excess connections are closed
 immediately and the relay log names the rejected limit (for example
 `admission rejected: pending cap`); rejection logging is rate-limited (the
 first and every 1000th) so a connection flood cannot flood the log.
@@ -400,14 +405,17 @@ infrastructure bounds, independent of any commercial license:
 | `HBBS_MAX_CONNECTIONS_PER_IP` | 512 | Concurrent connections per source IP |
 | `MAX_MESSAGE_KB` | 64 | Largest accepted control message, in KiB (1..65536), on raw TCP and WebSocket connections |
 | `HBBS_MAX_PEERS_IN_MEMORY` | 100000 | Entries kept in the in-memory peer cache |
-| `HBBS_MAX_REGISTERED_PEERS` | 0 (unlimited) | Optional cap on persisted registrations; 0 disables it |
+| `HBBS_MAX_REGISTERED_PEERS` | 0 (unlimited) | Optional cap on persisted registrations; 0 disables it, an invalid value aborts startup |
 | `HBBS_MAX_TRACKED_IPS` | 100000 | Entries kept in each per-IP rate-limit map |
 | `HBBS_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted |
 
 Positive integers only (`HBBS_MAX_REGISTERED_PEERS` is the exception: 0 means
+unlimited, and an explicitly invalid value aborts startup instead of becoming
 unlimited); a zero or invalid value for a numeric limit logs a warning and
 falls back to its default. Invalid `HBBS_TRUSTED_PROXIES` entries
-are ignored with a warning; an explicitly empty value trusts no proxy. Excess
+(including a zero-length prefix such as `0.0.0.0/0` or `::/0`, which would
+trust every peer) are ignored with a warning; an explicitly empty value trusts
+no proxy. Excess
 connections are closed immediately and the hbbs log names the rejected limit
 (for example `admission rejected: per-ip connection cap`); rejection logging
 is rate-limited (the first and every 1000th) so a connection flood cannot
@@ -477,7 +485,9 @@ info at most 256 bytes. Out-of-shape registrations get
 database.
 
 `HBBS_MAX_REGISTERED_PEERS` optionally caps the number of persisted
-registrations. `0` (the default) means unlimited. When the cap is set and the
+registrations. `0` (the default) means unlimited. An explicitly invalid value
+(for example `-1` or `abc`) aborts HBBS startup with a diagnostic instead of
+silently becoming unlimited. When the cap is set and the
 peer table already holds that many rows, registrations of new ids are rejected
 with `TOO_FREQUENT` and a rate-limited log; an existing registration is still
 updated in place and registrations are never deleted to stay under the cap.
@@ -1256,15 +1266,19 @@ configuration disables import.
 | `RUSTDESK_API_LICENSE_PUBLIC_KEYS` | empty | Comma-separated base64 Ed25519 public keys for offline license verification |
 | `RUSTDESK_API_LICENSE_CLOCK_SKEW` | 5m | Tolerance before a clock rollback is declared |
 | `RUSTDESK_API_LICENSE_RELAY_FREE_CHANNELS` | 1 | Concurrent outgoing relay pairs per authenticated Free user (`0` = no cap) |
-| `RUSTDESK_API_LICENSE_RELAY_FREE_BANDWIDTH_MBPS` | 5 | Per-pair Free relay bandwidth cap in Mb/s (`0` = no cap) |
-| `RUSTDESK_API_LICENSE_RELAY_PRO_BANDWIDTH_MBPS` | 32 | Per-pair Pro relay bandwidth cap in Mb/s (`0` = no cap) |
+| `RUSTDESK_API_LICENSE_RELAY_FREE_BANDWIDTH_MBPS` | 5 | Per-pair Free relay bandwidth cap in Mb/s (`0` = no cap; a negative or non-finite value aborts startup) |
+| `RUSTDESK_API_LICENSE_RELAY_PRO_BANDWIDTH_MBPS` | 32 | Per-pair Pro relay bandwidth cap in Mb/s (`0` = no cap; a negative or non-finite value aborts startup) |
 
 The relay values are protective starting defaults, not final tariffs; the
 bandwidth unit is binary, matching HBBR's own Mb/s settings.
 
-Free-tier quotas are a map and are configured only in the config file:
-`license.free-quotas` (`users`, `managed_devices`, `address_book_entries`,
-`assignments`, `relay_channels`; 0/unset = no limit). A positive
+Free-tier quotas are a map, `license.free-quotas` (`users`,
+`managed_devices`, `address_book_entries`, `assignments`, `relay_channels`;
+0/unset = no limit). Each of the five bounded names can also be set through
+its own environment variable, `RUSTDESK_API_LICENSE_FREE_QUOTAS_<NAME>`
+(for example `RUSTDESK_API_LICENSE_FREE_QUOTAS_USERS`); the environment wins
+over the config file, and an unknown name or a zero entry is reported at
+startup and either ignored or treated as no limit. A positive
 `relay_channels` is the Free per-user relay pair cap and overrides
 `license.relay.free-channels`; it never applies to the anonymous pool, whose cap
 is HBBR's `RELAY_ANON_FREE_CHANNELS`. A zero or unset `relay_channels` means
@@ -1727,7 +1741,10 @@ is added.
   runner and has no operational-address fallback.
 - `RUSTDESK_API_ADMIN_INTERNAL_PORT` (default `21120`): loopback-only internal
   command channel between hbbs and the API in the same container/host, used for
-  registration-continuity policy. It binds `127.0.0.1` only; never publish or
+  registration-continuity policy. It is environment-only (there is no
+  `config.yaml` key); both the API and HBBS read this one variable, and HBBS
+  also accepts the `RUSTDESK-API-ADMIN-INTERNAL-PORT` dash spelling produced by
+  its `.env` loader. It binds `127.0.0.1` only; never publish or
   port-map it. If the port cannot be bound, the API keeps running and HBBS
   policy queries fail closed.
 
