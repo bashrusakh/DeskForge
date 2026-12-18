@@ -1604,7 +1604,8 @@ func (s *GithubBuildConfigService) resolveWorkflowExecution(ctx context.Context,
 		return WorkflowExecutionIdentity{}, err
 	}
 	if strings.HasPrefix(ref, "refs/tags/") {
-		return s.resolveWorkflowTag(ctx, config, strings.TrimPrefix(ref, "refs/tags/"), false)
+		identity, err := s.resolveWorkflowTag(ctx, config, strings.TrimPrefix(ref, "refs/tags/"), false)
+		return identity, classifyWorkflowSelectorError(ref, err)
 	}
 	lookupRef := ref
 	refPrefix := "heads"
@@ -1619,7 +1620,7 @@ func (s *GithubBuildConfigService) resolveWorkflowExecution(ctx context.Context,
 	}
 	resp, err := s.ghReq(ctx, config, http.MethodGet, path, nil, http.StatusOK)
 	if err != nil {
-		return WorkflowExecutionIdentity{}, fmt.Errorf("resolve workflow execution ref %q: %w", ref, err)
+		return WorkflowExecutionIdentity{}, classifyWorkflowSelectorError(ref, fmt.Errorf("resolve workflow execution ref %q: %w", ref, err))
 	}
 	defer resp.Body.Close()
 	var record githubRefRecord
@@ -1642,6 +1643,17 @@ func (s *GithubBuildConfigService) resolveWorkflowExecution(ctx context.Context,
 		return WorkflowExecutionIdentity{Ref: ref, SHA: record.Object.SHA}, nil
 	}
 	return WorkflowExecutionIdentity{}, &GithubContractError{Operation: "resolve workflow execution", Cause: errors.New("unsupported workflow ref type")}
+}
+
+// classifyWorkflowSelectorError turns a missing provider workflow selector
+// into an approval problem: the mutable legacy branch and a deleted approved
+// tag are both remediated by approving a current workflow tag. Other provider
+// or transport failures keep their original classification.
+func classifyWorkflowSelectorError(ref string, err error) error {
+	if err == nil || !isGithubNotFoundError(err) {
+		return err
+	}
+	return &WorkflowRefApprovalError{Reason: fmt.Sprintf("workflow selector %q is not available", ref)}
 }
 
 // workflowTagCandidate is one annotated tag occurrence discovered while

@@ -270,6 +270,42 @@ func TestResolveWorkflowExecutionResolvesOwnedDefaultRef(t *testing.T) {
 	}
 }
 
+func TestResolveWorkflowExecutionClassifiesMissingSelectorAsApprovalRequired(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		selector     string
+		status       int
+		wantApproval bool
+	}{
+		{name: "missing legacy branch", status: http.StatusNotFound, wantApproval: true},
+		{name: "missing approved tag", selector: "refs/tags/workflow-v1", status: http.StatusNotFound, wantApproval: true},
+		{name: "unauthorized", status: http.StatusUnauthorized},
+		{name: "provider outage", status: http.StatusInternalServerError},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			withGithubTransport(t, githubRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				return githubResponse(test.status, `{"message":"bounded failure"}`, nil), nil
+			}))
+			_, err := (&GithubBuildConfigService{}).resolveWorkflowExecution(context.Background(), &model.GithubBuildConfig{Repo: "owner/repo", Branch: test.selector})
+			var approvalErr *WorkflowRefApprovalError
+			gotApproval := errors.As(err, &approvalErr)
+			if gotApproval != test.wantApproval {
+				t.Fatalf("resolveWorkflowExecution() error = %T %v, approval=%v; want approval=%v", err, err, gotApproval, test.wantApproval)
+			}
+			if test.wantApproval {
+				if got := GithubSafeErrorMessage(err); got != "workflow reference approval is required" {
+					t.Fatalf("GithubSafeErrorMessage() = %q, want actionable approval message", got)
+				}
+				return
+			}
+			var apiErr *GithubAPIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != test.status {
+				t.Fatalf("resolveWorkflowExecution() error = %T %v, want GithubAPIError %d", err, err, test.status)
+			}
+		})
+	}
+}
+
 func TestResolveWorkflowExecutionRejectsConfiguredSHAAsDispatchSelector(t *testing.T) {
 	workflowSHA := strings.Repeat("b", 64)
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {

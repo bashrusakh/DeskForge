@@ -510,6 +510,9 @@ func (ct *CustomBuild) List(c *gin.Context) {
 type versionsResponse struct {
 	Versions []versionOption `json:"versions"`
 	Error    bool            `json:"error"`
+	// Message is a bounded, safe explanation for the error state. Provider
+	// URLs, refs, credentials and response bodies never enter it.
+	Message string `json:"message,omitempty"`
 }
 
 // versionOption keeps the normal user contract capability-based. Provider
@@ -533,7 +536,7 @@ func (ct *CustomBuild) Versions(c *gin.Context) {
 	versions, err := service.AllService.GithubBuildConfigService.GetAvailableVersions(ctx)
 	if err != nil {
 		global.Logger.Warn(fmt.Sprintf("GetAvailableVersions failed: %s", service.GithubErrorDetail(err)))
-		response.Success(c, versionsResponse{Versions: []versionOption{}, Error: true})
+		response.Success(c, versionsResponse{Versions: []versionOption{}, Error: true, Message: service.GithubSafeErrorMessage(err)})
 		return
 	}
 	options := make([]versionOption, 0, len(versions))
