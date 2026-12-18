@@ -7,9 +7,9 @@ const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'ut
 const t = key => key
 
 test('a reported version and commit are trimmed and the version carries the beta marker', () => {
-  const identity = readServerIdentity({ version: ' v1.0.0-49-g3a7566d ', commit: ' 3a7566d ', beta: true })
-  assert.deepEqual(identity, { version: 'v1.0.0-49-g3a7566d', commit: '3a7566d', beta: true, state: 'ready' })
-  assert.equal(serverVersionText(identity, t), 'v1.0.0-49-g3a7566d')
+  const identity = readServerIdentity({ version: ' v1.2.3 ', commit: ' 3a7566d ', beta: true })
+  assert.deepEqual(identity, { version: 'v1.2.3', commit: '3a7566d', beta: true, state: 'ready' })
+  assert.equal(serverVersionText(identity, t), 'v1.2.3')
 })
 
 test('empty, missing or malformed versions are unknown and never beta', () => {
