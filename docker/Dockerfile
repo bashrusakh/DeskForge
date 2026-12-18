@@ -132,7 +132,7 @@ COPY --from=go-cache-collect /export/ /
 
 # Shared Node.js build toolchain with the pinned Bun package manager.
 # Node remains the runtime for project tests; Bun installs and runs package scripts.
-FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 AS js-toolchain
+FROM node:26.15.1-bookworm@sha256:6b66aa7127c32ec7d85f8848f27144d574d5a8dae9616489ade726b912329eae AS js-toolchain
 COPY .bun-version /tmp/.bun-version
 RUN npm install --global --no-audit --no-fund "bun@$(cat /tmp/.bun-version)" \
     && test "$(bun --version)" = "$(cat /tmp/.bun-version)"
