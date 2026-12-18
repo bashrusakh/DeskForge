@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
 	"rustdesk-server/api/model"
@@ -24,6 +25,12 @@ const (
 	maxReleasePages      = 10
 	versionCatalogTTL    = 5 * time.Minute
 	githubSourceRefLimit = 128
+	// maxCatalogReleaseConcurrency bounds how many listed releases are
+	// verified concurrently. Each release performs a small fixed number of
+	// provider requests inside the shared 15s catalog budget, so a small window
+	// avoids a long tail of broken releases timing out verified entries without
+	// unbounded fan-out.
+	maxCatalogReleaseConcurrency = 4
 )
 
 var githubRepoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
@@ -359,9 +366,8 @@ func (s *GithubBuildConfigService) getAvailableVersionsWithWorkflowIdentity(ctx 
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		if len(entries) == 0 {
-			return nil, errors.New("configured repository has no valid offline-assets releases")
-		}
+		// fetchReleasesWithConfig guarantees a non-empty verified catalog on
+		// success, so an empty result is never cached as available.
 		s.storeVersions(gcfg.Repo, entries)
 		return entries, nil
 	})
@@ -487,7 +493,7 @@ func (s *GithubBuildConfigService) fetchReleasesWithConfig(ctx context.Context, 
 		path = next
 	}
 
-	entries := make([]AvailableVersion, 0, len(releases))
+	candidates := make([]githubReleaseRecord, 0, len(releases))
 	seen := make(map[string]struct{})
 	for _, release := range releases {
 		if release.Draft || release.TagName == "" || !strings.HasPrefix(release.TagName, assetsReleasePrefix) {
@@ -504,23 +510,116 @@ func (s *GithubBuildConfigService) fetchReleasesWithConfig(ctx context.Context, 
 			return nil, &GithubContractError{Operation: "list releases", Cause: fmt.Errorf("duplicate release for version %q", version)}
 		}
 		seen[version] = struct{}{}
+		candidates = append(candidates, release)
+	}
 
-		entry, err := s.resolveCatalogRelease(ctx, gcfg, release, workflowIdentity)
-		if err != nil {
-			if isSkippableReleaseError(err) {
-				// One stale or incomplete release must not hide every other
-				// fully verified version. Provider and transport failures are
-				// not skippable and abort below.
-				continue
-			}
-			return nil, err
+	outcomes := make([]catalogReleaseOutcome, len(candidates))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(maxCatalogReleaseConcurrency)
+	admittedAll := true
+	for index := range candidates {
+		if err := groupCtx.Err(); err != nil {
+			admittedAll = false
+			break
 		}
-		entries = append(entries, entry)
+		index := index
+		group.Go(func() error {
+			release := candidates[index]
+			entry, err := s.resolveCatalogRelease(groupCtx, gcfg, release, workflowIdentity)
+			if err != nil {
+				if !isSkippableReleaseError(err) {
+					return err
+				}
+				outcomes[index].failure = &catalogReleaseFailure{version: strings.TrimPrefix(release.TagName, assetsReleasePrefix), cause: err}
+				return nil
+			}
+			outcomes[index].entry = entry
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		// The errgroup records the initiating failure before it cancels
+		// siblings, so a sibling's post-cancellation transport error is never
+		// reported here. Return no partial catalog.
+		return nil, err
+	}
+	if !admittedAll {
+		// Not every candidate was admitted and no worker initiated a failure:
+		// the parent context was cancelled. errgroup cancels its derived
+		// context when Wait returns, so only the parent context is consulted
+		// here.
+		if err := ctx.Err(); err != nil {
+			return nil, &GithubTransportError{Operation: "resolve releases", Cause: err}
+		}
+		return nil, &GithubContractError{Operation: "resolve releases", Cause: errors.New("version catalog was interrupted")}
+	}
+
+	entries := make([]AvailableVersion, 0, len(outcomes))
+	failures := make([]catalogReleaseFailure, 0)
+	for _, outcome := range outcomes {
+		if outcome.failure == nil {
+			entries = append(entries, outcome.entry)
+			continue
+		}
+		// One stale or incomplete release must not hide every other fully
+		// verified version. The release-scoped cause is kept so a totally
+		// failed catalog retains its typed state, and it is rendered through
+		// the safe-diagnostic helper rather than the raw error.
+		failures = append(failures, *outcome.failure)
+		if Logger != nil {
+			Logger.Warn("version catalog: release skipped", "version", outcome.failure.version, "detail", GithubErrorDetail(outcome.failure.cause))
+		}
+	}
+	if len(entries) == 0 {
+		// Distinguishes "no usable offline-assets release" from "candidates
+		// existed but none verified" without presenting an empty catalog as
+		// success, and without erasing the per-release typed causes.
+		return nil, &versionCatalogError{failures: failures}
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return compareSemver(entries[i].DisplayVersion, entries[j].DisplayVersion) > 0
 	})
 	return entries, nil
+}
+
+// catalogReleaseOutcome records one candidate's local result slot so a
+// concurrent worker never writes shared state.
+type catalogReleaseOutcome struct {
+	entry   AvailableVersion
+	failure *catalogReleaseFailure
+}
+
+// catalogReleaseFailure records one release-scoped resolution failure for
+// diagnostics. version is the already validated display version and cause is
+// the classified error; neither is ever formatted with the raw provider body.
+type catalogReleaseFailure struct {
+	version string
+	cause   error
+}
+
+// versionCatalogError reports that no verified version could be produced.
+// Without failures the repository had no usable offline-assets release at all;
+// otherwise release candidates existed but every one failed verification. It is
+// deliberately distinct from provider/transport failures, which abort the
+// catalog as their original typed error instead of being collected here.
+type versionCatalogError struct {
+	failures []catalogReleaseFailure
+}
+
+func (e *versionCatalogError) Error() string {
+	if len(e.failures) == 0 {
+		return "configured repository has no usable offline-assets releases"
+	}
+	return fmt.Sprintf("none of %d offline-assets release candidates passed verification", len(e.failures))
+}
+
+// Unwrap preserves each release-scoped cause for typed error inspection.
+func (e *versionCatalogError) Unwrap() []error {
+	causes := make([]error, len(e.failures))
+	for index, failure := range e.failures {
+		causes[index] = failure.cause
+	}
+	return causes
 }
 
 // resolveCatalogRelease verifies one listed offline-assets release against its

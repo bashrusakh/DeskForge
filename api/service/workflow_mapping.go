@@ -1535,34 +1535,54 @@ type workflowTagCandidateOutcome struct {
 // and whose nested object is exactly a commit. Lightweight tags, unverified
 // tags, malformed refs, and missing provider objects all fail closed.
 func (s *GithubBuildConfigService) resolveWorkflowTag(ctx context.Context, config *model.GithubBuildConfig, tag string, enforceSelectorPolicy bool) (WorkflowExecutionIdentity, error) {
-	tag, err := workflowTagLabel(tag)
+	tag, record, err := s.resolveWorkflowTagRef(ctx, config, tag)
 	if err != nil {
 		return WorkflowExecutionIdentity{}, err
 	}
+	return s.resolveWorkflowTagIdentity(ctx, config, tag, record, enforceSelectorPolicy)
+}
+
+// resolveWorkflowTagRef resolves the annotated tag ref for one provider-derived
+// tag label. The returned record is the listed ref object; a missing or
+// malformed ref fails closed.
+func (s *GithubBuildConfigService) resolveWorkflowTagRef(ctx context.Context, config *model.GithubBuildConfig, tag string) (string, githubRefRecord, error) {
+	tag, err := workflowTagLabel(tag)
+	if err != nil {
+		return "", githubRefRecord{}, err
+	}
 	if config == nil {
-		return WorkflowExecutionIdentity{}, errors.New("GitHub build config is missing")
+		return "", githubRefRecord{}, errors.New("GitHub build config is missing")
 	}
 	ref := "refs/tags/" + tag
 	path, err := githubRepoPath(config.Repo, "/git/ref/tags/"+url.PathEscape(tag))
 	if err != nil {
-		return WorkflowExecutionIdentity{}, err
+		return "", githubRefRecord{}, err
 	}
 	resp, err := s.ghReq(ctx, config, http.MethodGet, path, nil, http.StatusOK)
 	if err != nil {
-		return WorkflowExecutionIdentity{}, fmt.Errorf("resolve workflow tag: %w", err)
+		return "", githubRefRecord{}, fmt.Errorf("resolve workflow tag: %w", err)
 	}
 	defer resp.Body.Close()
 	var record githubRefRecord
 	if err := decodeGithubJSON(resp, "resolve workflow tag", &record); err != nil {
-		return WorkflowExecutionIdentity{}, err
+		return "", githubRefRecord{}, err
 	}
 	if record.Ref != ref || record.Object.Type != "tag" || !validGithubSourceSHA(record.Object.SHA) {
-		return WorkflowExecutionIdentity{}, &GithubContractError{
+		return "", githubRefRecord{}, &GithubContractError{
 			Operation: "resolve workflow tag",
 			Cause:     errors.New("workflow tag is missing or lightweight"),
 		}
 	}
+	return tag, record, nil
+}
 
+// resolveWorkflowTagIdentity resolves the annotated tag object behind an
+// already-listed ref and requires a verified signature whose nested object is
+// exactly a commit. The ref lookup already proved repository reachability, so a
+// missing nested object is provider inconsistency rather than a selector
+// approval problem.
+func (s *GithubBuildConfigService) resolveWorkflowTagIdentity(ctx context.Context, config *model.GithubBuildConfig, tag string, record githubRefRecord, enforceSelectorPolicy bool) (WorkflowExecutionIdentity, error) {
+	ref := "refs/tags/" + tag
 	tagPath, err := githubRepoPath(config.Repo, "/git/tags/"+url.PathEscape(record.Object.SHA))
 	if err != nil {
 		return WorkflowExecutionIdentity{}, err
@@ -1604,8 +1624,14 @@ func (s *GithubBuildConfigService) resolveWorkflowExecution(ctx context.Context,
 		return WorkflowExecutionIdentity{}, err
 	}
 	if strings.HasPrefix(ref, "refs/tags/") {
-		identity, err := s.resolveWorkflowTag(ctx, config, strings.TrimPrefix(ref, "refs/tags/"), false)
-		return identity, classifyWorkflowSelectorError(ref, err)
+		tag, record, err := s.resolveWorkflowTagRef(ctx, config, strings.TrimPrefix(ref, "refs/tags/"))
+		if err != nil {
+			return WorkflowExecutionIdentity{}, s.classifyWorkflowSelectorError(ctx, config, ref, err)
+		}
+		// The ref lookup proved the selector and repository exist. A missing
+		// nested tag object keeps its provider classification instead of being
+		// misreported as an approval problem.
+		return s.resolveWorkflowTagIdentity(ctx, config, tag, record, false)
 	}
 	lookupRef := ref
 	refPrefix := "heads"
@@ -1620,7 +1646,7 @@ func (s *GithubBuildConfigService) resolveWorkflowExecution(ctx context.Context,
 	}
 	resp, err := s.ghReq(ctx, config, http.MethodGet, path, nil, http.StatusOK)
 	if err != nil {
-		return WorkflowExecutionIdentity{}, classifyWorkflowSelectorError(ref, fmt.Errorf("resolve workflow execution ref %q: %w", ref, err))
+		return WorkflowExecutionIdentity{}, s.classifyWorkflowSelectorError(ctx, config, ref, fmt.Errorf("resolve workflow execution ref %q: %w", ref, err))
 	}
 	defer resp.Body.Close()
 	var record githubRefRecord
@@ -1645,14 +1671,30 @@ func (s *GithubBuildConfigService) resolveWorkflowExecution(ctx context.Context,
 	return WorkflowExecutionIdentity{}, &GithubContractError{Operation: "resolve workflow execution", Cause: errors.New("unsupported workflow ref type")}
 }
 
-// classifyWorkflowSelectorError turns a missing provider workflow selector
+// classifyWorkflowSelectorError turns a missing provider workflow selector ref
 // into an approval problem: the mutable legacy branch and a deleted approved
-// tag are both remediated by approving a current workflow tag. Other provider
-// or transport failures keep their original classification.
-func classifyWorkflowSelectorError(ref string, err error) error {
-	if err == nil || !isGithubNotFoundError(err) {
+// tag are both remediated by approving a current workflow tag. A 404 on a ref
+// endpoint is ambiguous because GitHub also returns it when the repository is
+// missing or invisible to the PAT, so the selector is only reclassified after a
+// successful repository lookup proves reachability; otherwise the original
+// provider error is preserved. Other provider or transport failures keep their
+// original classification.
+func (s *GithubBuildConfigService) classifyWorkflowSelectorError(ctx context.Context, config *model.GithubBuildConfig, ref string, err error) error {
+	if err == nil || !isGithubNotFoundError(err) || config == nil {
 		return err
 	}
+	repoPath, pathErr := githubRepoPath(config.Repo, "")
+	if pathErr != nil {
+		return err
+	}
+	// One bounded extra request only on the 404 path: without it a typo in
+	// owner/name or an unreadable repository would be reported as an approval
+	// problem, which the operator cannot remediate by approving a tag.
+	repoResp, repoErr := s.ghReq(ctx, config, http.MethodGet, repoPath, nil, http.StatusOK)
+	if repoErr != nil {
+		return err
+	}
+	repoResp.Body.Close()
 	return &WorkflowRefApprovalError{Reason: fmt.Sprintf("workflow selector %q is not available", ref)}
 }
 

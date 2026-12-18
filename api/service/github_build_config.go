@@ -723,6 +723,10 @@ func GithubErrorHTTPStatus(err error) (int, bool) {
 	if errors.As(err, &capabilityErr) {
 		return http.StatusServiceUnavailable, true
 	}
+	var catalogErr *versionCatalogError
+	if errors.As(err, &catalogErr) {
+		return http.StatusBadGateway, true
+	}
 	var apiErr *GithubAPIError
 	if errors.As(err, &apiErr) {
 		return http.StatusBadGateway, true
@@ -766,9 +770,16 @@ func GithubErrorDetail(err error) string {
 		return ""
 	}
 	detail := GithubSafeErrorMessage(err)
-	var apiErr *GithubAPIError
-	if errors.As(err, &apiErr) {
-		detail = fmt.Sprintf("%s (status=%d, retryable=%t, terminal=%t)", detail, apiErr.StatusCode, apiErr.Retryable, apiErr.Terminal)
+	var catalogErr *versionCatalogError
+	if errors.As(err, &catalogErr) {
+		for _, failure := range catalogErr.failures {
+			detail = fmt.Sprintf("%s; release %s: %s", detail, failure.version, GithubErrorDetail(failure.cause))
+		}
+	} else {
+		var apiErr *GithubAPIError
+		if errors.As(err, &apiErr) {
+			detail = fmt.Sprintf("%s (status=%d, retryable=%t, terminal=%t)", detail, apiErr.StatusCode, apiErr.Retryable, apiErr.Terminal)
+		}
 	}
 	if len(detail) > githubDiagnosticLimit {
 		return detail[:githubDiagnosticLimit] + "…"
@@ -782,6 +793,13 @@ func GithubErrorDetail(err error) string {
 func GithubSafeErrorMessage(err error) string {
 	if err == nil {
 		return "GitHub build operation failed"
+	}
+	var catalogErr *versionCatalogError
+	if errors.As(err, &catalogErr) {
+		if len(catalogErr.failures) == 0 {
+			return "configured repository has no usable offline-assets releases"
+		}
+		return "no offline-assets release passed verification"
 	}
 	if IsSecretEncryptionConfigurationError(err) {
 		return "secret encryption is not configured"
